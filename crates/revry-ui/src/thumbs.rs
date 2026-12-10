@@ -34,7 +34,8 @@ pub fn cache_dir() -> PathBuf {
         .join("thumbs")
 }
 
-/// Cache file of a clip. A changed file (size or time) gets a new name.
+/// Cache file of a clip. A changed file (size or time) or a new thumbnail
+/// size gets a new name.
 pub fn cache_path(dir: &Path, clip: &Clip) -> PathBuf {
     let nanos = clip
         .modified
@@ -42,6 +43,7 @@ pub fn cache_path(dir: &Path, clip: &Clip) -> PathBuf {
         .map_or(0, |d| d.as_nanos());
     let mut key = fnv(&clip.bytes.to_le_bytes(), path_hash(&clip.path));
     key = fnv(&nanos.to_le_bytes(), key);
+    key = fnv(&THUMB_PX.0.to_le_bytes(), key);
     dir.join(format!("{key:016x}.png"))
 }
 

@@ -75,6 +75,31 @@ pub(crate) fn add_copy_stream(
     Ok(())
 }
 
+/// Make the first video stream and the first audio stream the default ones
+/// and clear the flag of the others. A player then starts with track 1, the
+/// "All" mix of a clip.
+pub(crate) fn mark_default_streams(octx: &mut format::context::Output) {
+    let (mut video, mut audio) = (true, true);
+    for i in 0..octx.nb_streams() as usize {
+        // SAFETY: `i` is below `nb_streams`, so the stream pointer is
+        // valid while `octx` lives and no other reference reads it here.
+        unsafe {
+            let st = *(*octx.as_mut_ptr()).streams.add(i);
+            let first = match (*(*st).codecpar).codec_type {
+                ff::ffi::AVMediaType::AVMEDIA_TYPE_VIDEO => &mut video,
+                ff::ffi::AVMediaType::AVMEDIA_TYPE_AUDIO => &mut audio,
+                _ => continue,
+            };
+            if *first {
+                (*st).disposition |= ff::ffi::AV_DISPOSITION_DEFAULT as i32;
+            } else {
+                (*st).disposition &= !(ff::ffi::AV_DISPOSITION_DEFAULT as i32);
+            }
+            *first = false;
+        }
+    }
+}
+
 /// The default MP4 handler names. They are not track titles.
 const DEFAULT_HANDLERS: [&str; 2] = ["SoundHandler", "VideoHandler"];
 
@@ -150,6 +175,7 @@ pub fn save(
     for s in streams {
         add_copy_stream(&mut octx, s.parameters.clone(), stream_metadata(s))?;
     }
+    mark_default_streams(&mut octx);
     octx.write_header_with(container.header_options())?;
     // The muxer sets the stream time bases in the header step.
     let out_tb: Vec<Rational> = octx.streams().map(|s| s.time_base()).collect();
@@ -339,6 +365,9 @@ pub(crate) struct Selector {
     start_ns: Option<i64>,
     /// For each input stream: dropped, or past the range end.
     done: Vec<bool>,
+    /// The reference stream is decoded and cut later, so it keeps its
+    /// packets before the start (the decoder needs them).
+    preroll: bool,
 }
 
 impl Selector {
@@ -348,6 +377,19 @@ impl Selector {
             reference,
             start_ns: if range_ns.is_some() { None } else { Some(0) },
             done: kept.iter().map(|k| !k).collect(),
+            preroll: false,
+        }
+    }
+
+    /// A selection for a reference stream that the caller re-encodes. The
+    /// output starts at `range.0` exactly, not at a keyframe. The reference
+    /// stream keeps all packets from the first one (a keyframe before the
+    /// start) up to the end.
+    pub(crate) fn exact(range_ns: (i64, i64), reference: usize, kept: &[bool]) -> Self {
+        Self {
+            start_ns: Some(range_ns.0),
+            preroll: true,
+            ..Self::new(Some(range_ns), reference, kept)
         }
     }
 
@@ -379,7 +421,7 @@ impl Selector {
             // An open GOP has leading pictures that show before the
             // keyframe and need frames before it. They would get a
             // negative pts, and a decoder cannot show them.
-            if pts_ns.is_some_and(|t| self.start_ns.is_some_and(|s| t < s)) {
+            if !self.preroll && pts_ns.is_some_and(|t| self.start_ns.is_some_and(|s| t < s)) {
                 return Pick::Skip;
             }
             // Decode order: a packet with dts before the end can still be
@@ -444,6 +486,7 @@ pub fn remux(input: &Path, output: &Path, opts: &RemuxOptions) -> Result<(), Enc
         .or_else(|| map.iter().position(Option::is_some))
         .ok_or(EncodeError::Empty)?;
 
+    mark_default_streams(&mut octx);
     octx.write_header_with(container.header_options())?;
     let out_tb: Vec<Rational> = octx.streams().map(|s| s.time_base()).collect();
 

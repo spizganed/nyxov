@@ -43,6 +43,29 @@ struct TrackMix {
     acc: VecDeque<f32>,
 }
 
+impl TrackMix {
+    /// Add `samples` that start at frame `first` of the mixer.
+    fn add(&mut self, first: i64, samples: &[f32]) {
+        let frames = (samples.len() / CHANNELS) as i64;
+        let base = self.next_block * BLOCK_FRAMES as i64;
+        // Frame offsets from `base`: frames before the next block are
+        // late, frames from `MAX_AHEAD_FRAMES` on are too far ahead.
+        let start = (first - base).max(0);
+        let end = (first + frames - base).min(MAX_AHEAD_FRAMES);
+        if end <= start {
+            return;
+        }
+        let (lo, hi) = (start as usize * CHANNELS, end as usize * CHANNELS);
+        if self.acc.len() < hi {
+            self.acc.resize(hi, 0.0);
+        }
+        let skip = (base + start - first) as usize * CHANNELS;
+        for (d, s) in self.acc.range_mut(lo..hi).zip(&samples[skip..]) {
+            *d += s;
+        }
+    }
+}
+
 #[derive(Debug)]
 struct Source {
     track: Track,
@@ -89,7 +112,8 @@ impl Mixer {
 
     /// Add interleaved stereo samples of source `id`. `pts_ns` is the time
     /// of the first frame. Samples for blocks that are already out are
-    /// dropped (late join).
+    /// dropped (late join). If the mixer has a [`Track::All`] track, the
+    /// samples go into it too.
     pub fn push(&mut self, id: u32, track: Track, pts_ns: i64, samples: &[f32]) {
         let Some(t) = self.tracks.iter().position(|m| m.track == track) else {
             return;
@@ -109,22 +133,11 @@ impl Mixer {
         let first = src.next_frame;
         src.next_frame += frames;
 
-        let mix = &mut self.tracks[t];
-        let base = mix.next_block * BLOCK_FRAMES as i64;
-        // Frame offsets from `base`: frames before the next block are
-        // late, frames from `MAX_AHEAD_FRAMES` on are too far ahead.
-        let start = (first - base).max(0);
-        let end = (first + frames - base).min(MAX_AHEAD_FRAMES);
-        if end <= start {
-            return;
-        }
-        let (lo, hi) = (start as usize * CHANNELS, end as usize * CHANNELS);
-        if mix.acc.len() < hi {
-            mix.acc.resize(hi, 0.0);
-        }
-        let skip = (base + start - first) as usize * CHANNELS;
-        for (d, s) in mix.acc.range_mut(lo..hi).zip(&samples[skip..]) {
-            *d += s;
+        self.tracks[t].add(first, samples);
+        if track != Track::All
+            && let Some(all) = self.tracks.iter_mut().find(|m| m.track == Track::All)
+        {
+            all.add(first, samples);
         }
     }
 
@@ -150,7 +163,10 @@ impl Mixer {
                 let n = BLOCK_FRAMES * CHANNELS;
                 let take = n.min(mix.acc.len());
                 let mut samples: Vec<f32> =
-                    mix.acc.drain(..take).map(|s| s.clamp(-1.0, 1.0)).collect();
+                    mix.acc
+                        .drain(..take)
+                        .map(revry_core::limit::soft_limit)
+                        .collect();
                 samples.resize(n, 0.0);
                 out.push(MixedBlock {
                     track: mix.track,
@@ -209,6 +225,20 @@ mod tests {
     }
 
     #[test]
+    fn all_track_sums_every_track() {
+        let mut m = Mixer::new(&[Track::All, Track::Game, Track::Comms], ORIGIN, 0);
+        m.push(1, Track::Game, ORIGIN, &constant(0.25, BLOCK_FRAMES));
+        m.push(2, Track::Comms, ORIGIN, &constant(0.5, BLOCK_FRAMES));
+        // A track that the mixer does not have still adds to All.
+        m.push(3, Track::Mic, ORIGIN, &constant(0.125, BLOCK_FRAMES));
+        let b = m.pop_ready(ORIGIN + BLOCK_NS);
+        assert_eq!(b.len(), 3);
+        assert_eq!(b[0].track, Track::All);
+        assert!(b[0].samples.iter().all(|s| *s == 0.75));
+        assert!(of(&b, Track::Game)[0].samples.iter().all(|s| *s == 0.25));
+    }
+
+    #[test]
     fn next_ready_is_the_first_time_a_block_pops() {
         let mut m = Mixer::new(&[Track::Game], ORIGIN, 30_000_000);
         let t = m.next_ready_ns();
@@ -239,15 +269,18 @@ mod tests {
     }
 
     #[test]
-    fn clamps() {
+    fn soft_limits_the_sum() {
         let mut m = mixer();
         m.push(1, Track::Game, ORIGIN, &constant(0.8, BLOCK_FRAMES));
         m.push(2, Track::Game, ORIGIN, &constant(0.8, BLOCK_FRAMES));
         m.push(3, Track::Comms, ORIGIN, &constant(-0.9, BLOCK_FRAMES));
         m.push(4, Track::Comms, ORIGIN, &constant(-0.9, BLOCK_FRAMES));
         let b = m.pop_ready(ORIGIN + BLOCK_NS);
-        assert!(of(&b, Track::Game)[0].samples.iter().all(|s| *s == 1.0));
-        assert!(of(&b, Track::Comms)[0].samples.iter().all(|s| *s == -1.0));
+        let game = revry_core::limit::soft_limit(1.6);
+        let comms = revry_core::limit::soft_limit(-1.8);
+        assert!(game < 1.0 && comms > -1.0);
+        assert!(of(&b, Track::Game)[0].samples.iter().all(|s| *s == game));
+        assert!(of(&b, Track::Comms)[0].samples.iter().all(|s| *s == comms));
     }
 
     #[test]

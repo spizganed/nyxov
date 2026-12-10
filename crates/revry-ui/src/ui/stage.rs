@@ -17,12 +17,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
-use gpui_kit::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::InputState;
-use gpui_kit::component::slider::{SliderEvent, SliderState};
+use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{Disableable, IconName, Sizable, h_flex, v_flex};
+use gpui_kit::component::menu::ContextMenuExt;
+use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Animation, AnimationExt, AnyElement, App, AppContext, Bounds, Context, ElementId, Entity,
@@ -35,12 +35,15 @@ pub use deck::DeckTab;
 use jobs::{Job, Snack};
 pub use upload::UploadRemotes;
 
-use super::widgets::{key_hint, keycap, message};
+use super::widgets::{ClipAction, clip_menu, message};
+use crate::assets::PENCIL;
 use crate::cloud::CloudPaths;
 use crate::edit::{self, Format, Handle, MAX_GAIN, SaveBlock, SaveFacts, TrackMix, Trim};
 use crate::library::{Clip, format_timecode};
+use crate::assets::{VOLUME_ON, VOLUME_X};
 use crate::media::{self, ClipFacts, Decoder, DecoderEvent, VideoFrame, VideoInfo};
-use crate::tokens::{Look, Motion, PROGRESS_DELAY, size, space, text};
+use crate::playback::{self, Player};
+use crate::tokens::{Look, Motion, PROGRESS_DELAY, player, size, space, text};
 
 /// A new picture size goes to the decoder only when it differs by more
 /// than this many pixels, so a window drag does not rebuild the scaler on
@@ -54,15 +57,6 @@ pub struct PlayStats {
     pub presented: u64,
     /// Frames decoded but replaced before they were drawn.
     pub dropped: u64,
-}
-
-/// What the stage shows when no clip is open.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum EmptyHint {
-    /// The library is empty: how to save the first clip.
-    NoClips { hotkey: String },
-    /// Clips exist, none is open.
-    PickClip,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -93,6 +87,13 @@ pub enum StageEvent {
     },
     /// "Connect a provider" in the Upload popover: open Settings, Cloud.
     OpenCloud,
+    /// The user changed the player volume (percent) or mute. The app saves
+    /// it.
+    Volume { volume: u8, muted: bool },
+    /// A rename, show or delete of the open clip.
+    Clip(ClipAction),
+    /// The back button: leave the clip for the library.
+    Back,
 }
 
 struct Bench {
@@ -111,7 +112,6 @@ enum Load<T> {
 /// What the loader task of a clip finds.
 enum Loaded {
     Facts(Result<ClipFacts, String>),
-    Keyframes(Vec<Duration>),
     Strip(usize, Result<PathBuf, String>),
 }
 
@@ -120,7 +120,6 @@ struct Editor {
     /// File size, for the estimate.
     bytes: u64,
     facts: Load<ClipFacts>,
-    keyframes: Vec<Duration>,
     strip: Vec<Option<Result<PathBuf, String>>>,
     /// Set when the decoder reports the duration.
     trim: Option<Trim>,
@@ -129,6 +128,8 @@ struct Editor {
     source_format: Format,
     format: Format,
     drag: Option<Handle>,
+    /// Fraction of the clip from the pointer to the grabbed handle at press.
+    grab: f32,
     /// Stops the loader work.
     cancel: Arc<AtomicBool>,
     _subs: Vec<Subscription>,
@@ -170,9 +171,16 @@ impl Editor {
 
 pub struct Stage {
     clip: Option<StageClip>,
-    hint: EmptyHint,
     phase: Phase,
     decoder: Option<Decoder>,
+    /// The audio of the clip. `None` until the tracks are known, and for a
+    /// clip without audio.
+    audio: Option<Player>,
+    /// Player volume in percent and mute. They do not belong to a clip.
+    volume: u8,
+    muted: bool,
+    volume_slider: Option<Entity<SliderState>>,
+    _volume_sub: Option<Subscription>,
     info: Option<VideoInfo>,
     generation: u64,
     /// A seek waits for its first frame.
@@ -223,12 +231,16 @@ impl EventEmitter<StageEvent> for Stage {}
 impl Stage {
     /// `cache_dir` holds the strip frames; `socket` is the daemon socket
     /// for Shrink; `cloud` finds rclone for Upload.
-    pub fn new(hint: EmptyHint, cache_dir: PathBuf, socket: PathBuf, cloud: CloudPaths) -> Self {
+    pub fn new(cache_dir: PathBuf, socket: PathBuf, cloud: CloudPaths) -> Self {
         Self {
             clip: None,
-            hint,
             phase: Phase::Empty,
             decoder: None,
+            audio: None,
+            volume: 100,
+            muted: false,
+            volume_slider: None,
+            _volume_sub: None,
             info: None,
             generation: 0,
             seeking: false,
@@ -307,13 +319,6 @@ impl Stage {
         self.shrink_open
     }
 
-    pub fn set_hint(&mut self, hint: EmptyHint, cx: &mut Context<Self>) {
-        if self.hint != hint {
-            self.hint = hint;
-            cx.notify();
-        }
-    }
-
     /// The daemon answers: Shrink can run.
     pub fn set_daemon_running(&mut self, running: bool, cx: &mut Context<Self>) {
         if self.daemon_running != running {
@@ -364,6 +369,13 @@ impl Stage {
         cx.notify();
     }
 
+    /// The open file moved or got a new title. Keep the decoder, the editor
+    /// and the playhead.
+    pub fn set_path(&mut self, clip: StageClip, cx: &mut Context<Self>) {
+        self.clip = Some(clip);
+        cx.notify();
+    }
+
     fn new_editor(&self, path: &std::path::Path, cx: &mut Context<Self>) -> Editor {
         let meta = std::fs::metadata(path).ok();
         let bytes = meta.as_ref().map_or(0, |m| m.len());
@@ -377,7 +389,7 @@ impl Stage {
         };
         let outs = crate::thumbs::strip_paths(&self.cache_dir, &clip, size::STRIP_COUNT);
         let cancel = Arc::new(AtomicBool::new(false));
-        // FFmpeg runs on the background executor: audio facts, keyframes,
+        // FFmpeg runs on the background executor: audio facts,
         // then the strip frames. A new clip drops this task with the old
         // editor, so a result never reaches the wrong editor.
         let load = {
@@ -390,18 +402,6 @@ impl Stage {
                     .await;
                 if this
                     .update(cx, |this, cx| this.on_loaded(Loaded::Facts(facts), cx))
-                    .is_err()
-                {
-                    return;
-                }
-                // Without keyframes, In stays where the user puts it and
-                // the export snaps it.
-                let (p, c) = (path.clone(), cancel.clone());
-                let keys = bg
-                    .spawn(async move { media::keyframes(&p, &c).unwrap_or_default() })
-                    .await;
-                if this
-                    .update(cx, |this, cx| this.on_loaded(Loaded::Keyframes(keys), cx))
                     .is_err()
                 {
                     return;
@@ -426,7 +426,6 @@ impl Stage {
         Editor {
             bytes,
             facts: Load::Loading,
-            keyframes: Vec::new(),
             strip: vec![None; size::STRIP_COUNT],
             trim: None,
             mix: Vec::new(),
@@ -434,6 +433,7 @@ impl Stage {
             source_format: format,
             format,
             drag: None,
+            grab: 0.0,
             cancel,
             _subs: Vec::new(),
             _load: load,
@@ -445,7 +445,12 @@ impl Stage {
             return;
         };
         match msg {
-            Loaded::Facts(Ok(facts)) => {
+            Loaded::Facts(Ok(mut facts)) => {
+                // A track titled "All" is the sum of the others, and Save
+                // writes a fresh one: the editor lists only the others.
+                let titles: Vec<&str> = facts.audio.iter().map(|t| t.title.as_str()).collect();
+                let mut derived = revry_encode::derived_all(&titles).into_iter();
+                facts.audio.retain(|_| !derived.next().unwrap_or(false));
                 let mut subs = Vec::new();
                 let mut sliders = Vec::new();
                 for ix in 0..facts.audio.len() {
@@ -467,15 +472,9 @@ impl Stage {
                 ed.sliders = sliders;
                 ed._subs = subs;
                 ed.facts = Load::Ready(facts);
+                self.start_audio();
             }
             Loaded::Facts(Err(e)) => ed.facts = Load::Failed(e),
-            Loaded::Keyframes(keys) => {
-                ed.keyframes = keys;
-                // An In that was set before the keyframes came snaps now.
-                if let Some(trim) = &mut ed.trim {
-                    trim.set_start(edit::snap_back(&ed.keyframes, trim.start()));
-                }
-            }
             Loaded::Strip(n, result) => {
                 if let Some(slot) = ed.strip.get_mut(n) {
                     *slot = Some(result);
@@ -498,6 +497,7 @@ impl Stage {
 
     fn close_decoder(&mut self) {
         self.decoder = None;
+        self.audio = None;
         self.info = None;
         self.generation += 1;
         self.playing = false;
@@ -518,9 +518,53 @@ impl Stage {
 
     fn media_now(&self) -> Duration {
         match (self.playing, self.clock) {
+            // The sound is the clock when it plays; the picture follows it.
+            (true, _) if self.audio.as_ref().is_some_and(Player::ready) => self
+                .audio
+                .as_ref()
+                .map_or(self.position, Player::position)
+                .min(self.duration()),
             (true, Some((wall, media))) => (media + wall.elapsed()).min(self.duration()),
             _ => self.position,
         }
+    }
+
+    /// Open the audio player for the tracks of the clip. The editor mix
+    /// gives the gains, so the preview is what Save writes.
+    fn start_audio(&mut self) {
+        let (Some(clip), Some(ed)) = (&self.clip, &self.editor) else {
+            return;
+        };
+        let Load::Ready(facts) = &ed.facts else {
+            return;
+        };
+        let titles: Vec<&str> = facts.audio.iter().map(|t| t.title.as_str()).collect();
+        let picked = playback::select_tracks(&titles);
+        if picked.is_empty() {
+            return;
+        }
+        let streams = picked.iter().map(|&i| facts.audio[i].stream).collect();
+        let player = Player::open(clip.path.clone(), streams, Vec::new(), self.position);
+        player.set_volume(playback::volume_gain(f32::from(self.volume) / 100.0, self.muted));
+        player.set_playing(self.playing);
+        self.audio = Some(player);
+        self.push_gains();
+    }
+
+    /// Send the gains of the editor to the audio player.
+    fn push_gains(&self) {
+        let (Some(audio), Some(ed)) = (&self.audio, &self.editor) else {
+            return;
+        };
+        let Load::Ready(facts) = &ed.facts else {
+            return;
+        };
+        let titles: Vec<&str> = facts.audio.iter().map(|t| t.title.as_str()).collect();
+        let gains = playback::select_tracks(&titles)
+            .into_iter()
+            .map(|i| ed.mix.get(i).map_or(1.0, |m| m.output_gain()))
+            .collect();
+        audio.set_gains(gains);
     }
 
     /// The range that playback loops in: only a real trim, not the whole
@@ -539,18 +583,79 @@ impl Stage {
             self.playing = false;
             self.clock = None;
         } else {
-            if let Some(range) = self.loop_range() {
-                let to = range.wrap(self.position);
-                if to != self.position {
-                    self.seek_to(to);
-                }
-            } else if self.ended && self.position + Duration::from_millis(50) >= self.duration() {
-                self.seek_to(Duration::ZERO);
+            if let Some(to) = play_from(
+                self.loop_range(),
+                self.position,
+                self.duration(),
+                self.ended,
+            ) {
+                self.seek_to(to);
             }
             self.playing = true;
             self.clock = Some((Instant::now(), self.position));
         }
+        if let Some(audio) = &self.audio {
+            audio.set_playing(self.playing);
+        }
         cx.notify();
+    }
+
+    /// Set the saved volume and mute (the app calls it once at start).
+    pub fn init_volume(&mut self, volume: u8, muted: bool, cx: &mut Context<Self>) {
+        self.volume = volume.min(100);
+        self.muted = muted;
+        let slider = cx.new(|_| {
+            SliderState::new()
+                .min(0.0)
+                .max(100.0)
+                .step(1.0)
+                .default_value(f32::from(self.volume))
+        });
+        self._volume_sub = Some(cx.subscribe(&slider, |this, _, ev: &SliderEvent, cx| {
+            // The file is written when the drag ends.
+            let (SliderEvent::Change(v) | SliderEvent::Release(v)) = ev;
+            let commit = matches!(ev, SliderEvent::Release(_));
+            this.set_volume(v.start().round() as u8, commit, cx);
+        }));
+        self.volume_slider = Some(slider);
+        self.apply_volume();
+        cx.notify();
+    }
+
+    /// The M key and the speaker button.
+    pub fn toggle_volume_mute(&mut self, cx: &mut Context<Self>) {
+        self.muted = !self.muted;
+        self.apply_volume();
+        cx.emit(StageEvent::Volume {
+            volume: self.volume,
+            muted: self.muted,
+        });
+        cx.notify();
+    }
+
+    /// A move of the volume slider unmutes. `commit` ends a drag and saves.
+    fn set_volume(&mut self, volume: u8, commit: bool, cx: &mut Context<Self>) {
+        self.volume = volume.min(100);
+        if volume > 0 {
+            self.muted = false;
+        }
+        self.apply_volume();
+        if commit {
+            cx.emit(StageEvent::Volume {
+                volume: self.volume,
+                muted: self.muted,
+            });
+        }
+        cx.notify();
+    }
+
+    fn apply_volume(&self) {
+        if let Some(audio) = &self.audio {
+            audio.set_volume(playback::volume_gain(
+                f32::from(self.volume) / 100.0,
+                self.muted,
+            ));
+        }
     }
 
     /// Seek by `step` back or forward.
@@ -571,6 +676,9 @@ impl Stage {
         let to = to.min(self.duration());
         self.generation += 1;
         decoder.seek(to, self.generation);
+        if let Some(audio) = &self.audio {
+            audio.seek(to);
+        }
         self.seeking = true;
         self.ended = false;
         self.position = to;
@@ -582,13 +690,11 @@ impl Stage {
         }
     }
 
-    /// The I key: In at the playhead, back to the keyframe before it.
+    /// The I key: In at the playhead.
     pub fn mark_in(&mut self, cx: &mut Context<Self>) {
         let now = self.media_now();
-        if let Some(ed) = self.editor.as_mut()
-            && let Some(trim) = &mut ed.trim
-        {
-            trim.mark_in(edit::snap_back(&ed.keyframes, now));
+        if let Some(trim) = self.editor.as_mut().and_then(|e| e.trim.as_mut()) {
+            trim.mark_in(now);
             cx.notify();
         }
     }
@@ -634,6 +740,7 @@ impl Stage {
     pub fn toggle_mute(&mut self, ix: usize, cx: &mut Context<Self>) {
         if let Some(mix) = self.editor.as_mut().and_then(|e| e.mix.get_mut(ix)) {
             mix.muted = !mix.muted;
+            self.push_gains();
             cx.notify();
         }
     }
@@ -641,6 +748,7 @@ impl Stage {
     fn set_gain(&mut self, ix: usize, gain: f32, cx: &mut Context<Self>) {
         if let Some(mix) = self.editor.as_mut().and_then(|e| e.mix.get_mut(ix)) {
             mix.gain = gain.clamp(0.0, MAX_GAIN);
+            self.push_gains();
             cx.notify();
         }
     }
@@ -669,7 +777,7 @@ impl Stage {
         if self.phase != Phase::Ready {
             Some("The clip is still opening.")
         } else if !self.daemon_running {
-            Some("The daemon runs Shrink. Start it in the sidebar.")
+            Some("The daemon runs Shrink. Start it in the status bar.")
         } else if self.job.is_some() {
             Some("Wait until the current save, shrink or upload ends.")
         } else {
@@ -687,18 +795,23 @@ impl Stage {
     }
 
     /// Escape: cancel the running job, else close the popover or the
-    /// message.
-    pub fn dismiss(&mut self, cx: &mut Context<Self>) {
-        if let Some(job) = &self.job {
+    /// message. False when there was nothing to dismiss, so the app can
+    /// leave the clip.
+    pub fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
+        let done = if let Some(job) = &self.job {
             job.cancel();
+            true
         } else if self.shrink_open {
             self.shrink_open = false;
+            true
         } else if self.upload_open {
             self.upload_open = false;
+            true
         } else {
-            self.snack = None;
-        }
+            self.snack.take().is_some()
+        };
         cx.notify();
+        done
     }
 
     /// Take decoder events and pick the frame to show now.
@@ -758,13 +871,19 @@ impl Stage {
             let now = self.media_now();
             self.position = now;
             if let Some(range) = self.loop_range() {
-                if !self.seeking && now >= range.end() {
-                    self.seek_to(range.start());
+                // Play stops at Out. The next play starts at In.
+                if !self.seeking && range_finished(Some(range), now) {
+                    self.position = range.end();
+                    self.playing = false;
+                    self.clock = None;
                 }
             } else if self.ended && self.next.is_none() && now >= self.duration() {
                 self.playing = false;
                 self.clock = None;
             }
+        }
+        if let Some(audio) = &self.audio {
+            audio.set_playing(self.playing);
         }
     }
 
@@ -909,13 +1028,20 @@ impl Stage {
             .children(self.render_snack(look, cx))
     }
 
-    fn render_message(&self, look: &Look) -> impl IntoElement {
-        let body = match (&self.phase, &self.hint) {
-            (Phase::Failed(msg), _) => {
-                let name = self
-                    .clip
-                    .as_ref()
-                    .map_or_else(String::new, |c| c.title.to_string());
+    /// The clip cannot play: say why.
+    fn render_failure(&self, msg: &str, look: &Look) -> impl IntoElement {
+        let name = self
+            .clip
+            .as_ref()
+            .map_or_else(String::new, |c| c.title.to_string());
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p(space::XL)
+            .child(
                 message(
                     format!("Cannot play {name}"),
                     format!(
@@ -924,43 +1050,8 @@ impl Stage {
                     ),
                     look,
                 )
-                .id("stage-error")
-                .into_any_element()
-            }
-            (_, EmptyHint::NoClips { hotkey }) => v_flex()
-                .id("stage-empty")
-                .gap(space::MD)
-                .items_center()
-                .child(message(
-                    "No clips yet",
-                    "Revry keeps the last moments in a replay buffer. Save one when \
-                     something good happens.",
-                    look,
-                ))
-                .child(key_hint("Press", hotkey, "to save a clip", look))
-                .test_support()
-                .into_any_element(),
-            (_, EmptyHint::PickClip) => v_flex()
-                .id("stage-pick")
-                .gap(space::MD)
-                .items_center()
-                .child(message(
-                    "Pick a clip",
-                    "Select a clip in the library to watch it here.",
-                    look,
-                ))
-                .child(key_hint("Browse with", "Up", "and", look).child(keycap("Down", look)))
-                .test_support()
-                .into_any_element(),
-        };
-        div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .p(space::XL)
-            .child(body)
+                .id("stage-error"),
+            )
     }
 
     fn render_transport(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1013,6 +1104,49 @@ impl Stage {
                     ),
             )
             .child(self.render_scrub(fraction, duration, ready, look, cx))
+            .child(self.render_volume(look, cx))
+    }
+
+    fn render_volume(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
+        let silent = self.muted || self.volume == 0;
+        let (icon, tip) = if self.muted {
+            (VOLUME_X, "Unmute (M)")
+        } else if self.volume == 0 {
+            (VOLUME_X, "Mute (M)")
+        } else {
+            (VOLUME_ON, "Mute (M)")
+        };
+        h_flex()
+            .id("volume")
+            .flex_shrink_0()
+            .gap(space::SM)
+            .child(
+                Button::new("mute")
+                    .ghost()
+                    .w(size::TARGET)
+                    .h(size::TARGET)
+                    .child(reveal(
+                        Icon::empty().path(icon).w(size::ICON).h(size::ICON),
+                        ("volume-icon", usize::from(silent)),
+                        cx,
+                    ))
+                    .accessibility_label("Mute")
+                    .tooltip(tip)
+                    .selected(self.muted)
+                    .toggled(self.muted)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_volume_mute(cx))),
+            )
+            .when_some(self.volume_slider.as_ref(), |el, slider| {
+                el.child(
+                    div().w(player::VOLUME_W).child(
+                        Slider::new(slider)
+                            .horizontal()
+                            .disabled(self.muted)
+                            .accessibility_label("Volume"),
+                    ),
+                )
+            })
+            .text_color(look.c(|p| p.text_muted))
     }
 
     fn render_scrub(
@@ -1109,6 +1243,26 @@ impl Stage {
     }
 }
 
+/// Where Play starts. `None` plays from the playhead. With a trim range,
+/// a playhead outside the range goes to In. Without one, a clip that ended
+/// goes to 0.
+fn play_from(
+    range: Option<Trim>,
+    now: Duration,
+    duration: Duration,
+    ended: bool,
+) -> Option<Duration> {
+    match range {
+        Some(range) => Some(range.wrap(now)).filter(|to| *to != now),
+        None => (ended && now + Duration::from_millis(50) >= duration).then_some(Duration::ZERO),
+    }
+}
+
+/// True when playback must stop: the playhead reached Out.
+fn range_finished(range: Option<Trim>, now: Duration) -> bool {
+    range.is_some_and(|r| now >= r.end())
+}
+
 /// Fade `el` in with the Reveal role. A new `id` replays the fade. With
 /// reduced motion the fade stays (it does not move content).
 pub(crate) fn reveal<E>(el: E, id: impl Into<ElementId>, cx: &App) -> AnyElement
@@ -1177,7 +1331,10 @@ impl Render for Stage {
         }
         let look = *Look::global(cx);
         let has_clip = self.clip.is_some();
-        let failed = matches!(self.phase, Phase::Failed(_));
+        let failed = match &self.phase {
+            Phase::Failed(msg) => Some(msg.clone()),
+            _ => None,
+        };
         let title = self.clip.as_ref().map(|clip| {
             h_flex()
                 .id("stage-title")
@@ -1188,6 +1345,14 @@ impl Render for Stage {
                 .bg(look.c(|p| p.panel))
                 .border_b_1()
                 .border_color(look.c(|p| p.border))
+                .child(
+                    Button::new("back-to-library")
+                        .ghost()
+                        .icon(IconName::ArrowLeft)
+                        .label("Library")
+                        .tooltip("Back to the library (Esc)")
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(StageEvent::Back))),
+                )
                 .child(
                     h_flex()
                         .flex_1()
@@ -1200,6 +1365,16 @@ impl Render for Stage {
                                 .text_size(text::BODY)
                                 .text_color(look.c(|p| p.text))
                                 .child(clip.title.clone()),
+                        )
+                        .child(
+                            Button::new("rename-clip")
+                                .ghost()
+                                .xsmall()
+                                .icon(gpui_kit::component::Icon::empty().path(PENCIL))
+                                .tooltip("Rename (F2)")
+                                .on_click(cx.listener(|_, _, _, cx| {
+                                    cx.emit(StageEvent::Clip(ClipAction::Rename))
+                                })),
                         )
                         .child(
                             div()
@@ -1218,17 +1393,27 @@ impl Render for Stage {
             .relative()
             .bg(look.c(|p| p.canvas))
             .when_some(title, |el, title| {
-                el.child(title.child(self.render_actions(&look, cx)))
+                let stage = cx.entity();
+                el.child(
+                    title
+                        .child(self.render_actions(&look, cx))
+                        .context_menu(move |menu, _, _| {
+                            let stage = stage.clone();
+                            clip_menu(menu, move |action, _, cx| {
+                                stage.update(cx, |_, cx| cx.emit(StageEvent::Clip(action)))
+                            })
+                        }),
+                )
             })
-            .map(|el| {
-                if has_clip && !failed {
-                    el.child(self.render_picture(&look, cx))
-                        .child(self.render_transport(&look, cx))
-                        .child(self.render_deck(&look, cx))
-                } else {
-                    el.child(self.render_message(&look))
-                        .children(self.render_snack(&look, cx))
-                }
+            .map(|el| match failed {
+                Some(msg) => el
+                    .child(self.render_failure(&msg, &look))
+                    .children(self.render_snack(&look, cx)),
+                None if has_clip => el
+                    .child(self.render_picture(&look, cx))
+                    .child(self.render_transport(&look, cx))
+                    .child(self.render_deck(&look, cx)),
+                None => el,
             })
     }
 }
@@ -1236,6 +1421,43 @@ impl Render for Stage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn range(from: u64, to: u64) -> Trim {
+        let mut t = Trim::new(Duration::from_secs(60));
+        t.set_end(Duration::from_secs(to));
+        t.set_start(Duration::from_secs(from));
+        t
+    }
+
+    #[test]
+    fn play_starts_at_in_when_outside_the_range() {
+        let s = Duration::from_secs;
+        let r = Some(range(10, 20));
+        assert_eq!(play_from(r, s(3), s(60), false), Some(s(10)));
+        assert_eq!(play_from(r, s(40), s(60), false), Some(s(10)));
+        // At Out (where a stopped play rests), Play restarts at In.
+        assert_eq!(play_from(r, s(20), s(60), false), Some(s(10)));
+        assert_eq!(play_from(r, s(15), s(60), false), None);
+        assert_eq!(play_from(r, s(10), s(60), false), None);
+    }
+
+    #[test]
+    fn play_without_a_range_restarts_only_after_the_end() {
+        let s = Duration::from_secs;
+        assert_eq!(play_from(None, s(30), s(60), false), None);
+        assert_eq!(play_from(None, s(60), s(60), true), Some(Duration::ZERO));
+        assert_eq!(play_from(None, s(30), s(60), true), None);
+    }
+
+    #[test]
+    fn play_stops_at_out() {
+        let s = Duration::from_secs;
+        let r = Some(range(10, 20));
+        assert!(!range_finished(r, s(19)));
+        assert!(range_finished(r, s(20)));
+        assert!(range_finished(r, s(25)));
+        assert!(!range_finished(None, s(25)));
+    }
 
     #[test]
     fn tick_steps_scale_with_length() {

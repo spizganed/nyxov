@@ -6,9 +6,11 @@
 //! Nothing in a clip marks it as a game or a desktop recording, so the
 //! library has no Games and Desktop filters.
 
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
 /// File extensions that the library lists.
@@ -159,6 +161,9 @@ pub fn arrange(
     shown
 }
 
+/// The error of a rename onto a name that exists.
+pub const NAME_TAKEN: &str = "A file with that name exists. Pick another name.";
+
 /// The path that a rename of `path` to the file stem `name` makes. The
 /// folder and the extension stay. An error says what to change.
 pub fn rename_target(path: &Path, name: &str) -> Result<PathBuf, String> {
@@ -182,7 +187,7 @@ pub fn rename_target(path: &Path, name: &str) -> Result<PathBuf, String> {
     }
     let target = path.with_file_name(file);
     if target != path && target.symlink_metadata().is_ok() {
-        return Err("A file with that name exists. Pick another name.".into());
+        return Err(NAME_TAKEN.into());
     }
     Ok(target)
 }
@@ -260,6 +265,139 @@ pub fn format_date(t: SystemTime) -> String {
                 .to_string()
         })
         .unwrap_or_default()
+}
+
+/// The line under a card title: size and date.
+pub fn card_detail(clip: &Clip) -> String {
+    format!("{}  {}", format_size(clip.bytes), format_date(clip.modified))
+}
+
+/// The local calendar day of `t`.
+pub fn local_day(t: SystemTime) -> Date {
+    jiff::Timestamp::try_from(t)
+        .map(|ts| ts.to_zoned(jiff::tz::TimeZone::system()).date())
+        .unwrap_or_default()
+}
+
+/// The header of a day: "Today", "Yesterday", else "Monday 9 December
+/// 2026".
+pub fn day_label(day: Date, today: Date) -> String {
+    if day == today {
+        "Today".into()
+    } else if today.yesterday().is_ok_and(|y| y == day) {
+        "Yesterday".into()
+    } else {
+        day.strftime("%A %-d %B %Y").to_string()
+    }
+}
+
+/// A run of clips in the shown list. `label` is the day header, or `None`
+/// for the one group of a sort that is not by date.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Group {
+    pub label: Option<String>,
+    pub range: Range<usize>,
+}
+
+/// Group a list that is newest first by day. `days[i]` is the day of the
+/// clip at `i`. Clips of one day are next to each other.
+pub fn day_groups(days: &[Date], today: Date) -> Vec<Group> {
+    let mut groups: Vec<Group> = Vec::new();
+    for (ix, day) in days.iter().enumerate() {
+        match groups.last_mut() {
+            Some(last) if days[last.range.start] == *day => last.range.end = ix + 1,
+            _ => groups.push(Group {
+                label: Some(day_label(*day, today)),
+                range: ix..ix + 1,
+            }),
+        }
+    }
+    groups
+}
+
+/// One group with no header, for a sort that is not by date.
+pub fn one_group(count: usize) -> Vec<Group> {
+    if count == 0 {
+        return Vec::new();
+    }
+    vec![Group {
+        label: None,
+        range: 0..count,
+    }]
+}
+
+/// Columns of the clip grid for `avail` pixels: as many cards of at least
+/// `min_card` with `gap` between as fit, and at least 1.
+pub fn grid_columns(avail: f32, min_card: f32, gap: f32) -> usize {
+    (((avail + gap) / (min_card + gap)).floor() as usize).max(1)
+}
+
+/// Width of one card when `cols` cards and their gaps fill `avail`.
+pub fn card_width(avail: f32, cols: usize, gap: f32) -> f32 {
+    let cols = cols.max(1) as f32;
+    ((avail - gap * (cols - 1.0)) / cols).max(0.0)
+}
+
+/// What the grid draws, top to bottom.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GridLine {
+    Header(String),
+    /// A row of cards: indices into the shown list.
+    Row(Range<usize>),
+}
+
+/// Lay the groups out in rows of `cols` cards. A header comes before each
+/// labelled group, and a row never crosses a group.
+pub fn grid_lines(groups: &[Group], cols: usize) -> Vec<GridLine> {
+    let cols = cols.max(1);
+    let mut lines = Vec::new();
+    for group in groups {
+        if let Some(label) = &group.label {
+            lines.push(GridLine::Header(label.clone()));
+        }
+        let mut at = group.range.start;
+        while at < group.range.end {
+            let end = (at + cols).min(group.range.end);
+            lines.push(GridLine::Row(at..end));
+            at = end;
+        }
+    }
+    lines
+}
+
+/// An arrow key in the grid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Arrow {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+/// The card that `step` reaches from card `from`. `rows` are the card rows
+/// of the grid. Left and right walk the whole list, so they pass from the
+/// end of a row to the next one. Up and down keep the column, or go to the
+/// last card of a shorter row. At an edge the card stays.
+pub fn grid_step(rows: &[Range<usize>], from: usize, step: Arrow) -> usize {
+    let Some(last) = rows.last().map(|r| r.end.saturating_sub(1)) else {
+        return from;
+    };
+    let row = rows.iter().position(|r| r.contains(&from));
+    match (step, row) {
+        (Arrow::Left, _) => from.saturating_sub(1),
+        (Arrow::Right, _) => (from + 1).min(last),
+        (Arrow::Up, Some(r)) if r > 0 => {
+            let col = from - rows[r].start;
+            let above = &rows[r - 1];
+            above.start + col.min(above.len() - 1)
+        }
+        (Arrow::Down, Some(r)) if r + 1 < rows.len() => {
+            let col = from - rows[r].start;
+            let below = &rows[r + 1];
+            below.start + col.min(below.len() - 1)
+        }
+        _ => from,
+    }
 }
 
 /// The mono detail line of a row: duration, size, date.
@@ -388,6 +526,107 @@ mod tests {
         assert!(rename_target(&a, ".hidden").is_err());
         assert!(rename_target(&a, "b").unwrap_err().contains("exists"));
         assert!(rename_target(&a, &"n".repeat(300)).is_err());
+    }
+
+    fn day(y: i16, m: i8, d: i8) -> Date {
+        Date::new(y, m, d).unwrap()
+    }
+
+    #[test]
+    fn day_labels() {
+        let today = day(2026, 12, 10);
+        assert_eq!(day_label(today, today), "Today");
+        assert_eq!(day_label(day(2026, 12, 9), today), "Yesterday");
+        assert_eq!(day_label(day(2026, 12, 8), today), "Tuesday 8 December 2026");
+        // Yesterday across a month and a year.
+        assert_eq!(day_label(day(2025, 12, 31), day(2026, 1, 1)), "Yesterday");
+    }
+
+    #[test]
+    fn days_group_in_runs() {
+        let today = day(2026, 12, 10);
+        let days = [
+            today,
+            today,
+            day(2026, 12, 9),
+            day(2026, 12, 1),
+            day(2026, 12, 1),
+        ];
+        let groups = day_groups(&days, today);
+        let got: Vec<_> = groups
+            .iter()
+            .map(|g| (g.label.as_deref().unwrap(), g.range.clone()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("Today", 0..2),
+                ("Yesterday", 2..3),
+                ("Tuesday 1 December 2026", 3..5)
+            ]
+        );
+        assert!(day_groups(&[], today).is_empty());
+        assert_eq!(one_group(3)[0].range, 0..3);
+        assert!(one_group(0).is_empty());
+    }
+
+    #[test]
+    fn column_math() {
+        // 240 px cards with 16 px gaps: 3 columns need 752 px.
+        assert_eq!(grid_columns(751., 240., 16.), 2);
+        assert_eq!(grid_columns(752., 240., 16.), 3);
+        assert_eq!(grid_columns(100., 240., 16.), 1);
+        assert_eq!(grid_columns(0., 240., 16.), 1);
+        // The cards fill the row.
+        assert_eq!(card_width(752., 3, 16.), 240.);
+        assert_eq!(card_width(800., 3, 16.), 256.);
+        assert_eq!(card_width(100., 1, 16.), 100.);
+    }
+
+    #[test]
+    fn rows_do_not_cross_groups() {
+        let groups = [
+            Group {
+                label: Some("Today".into()),
+                range: 0..5,
+            },
+            Group {
+                label: Some("Yesterday".into()),
+                range: 5..6,
+            },
+        ];
+        assert_eq!(
+            grid_lines(&groups, 3),
+            [
+                GridLine::Header("Today".into()),
+                GridLine::Row(0..3),
+                GridLine::Row(3..5),
+                GridLine::Header("Yesterday".into()),
+                GridLine::Row(5..6),
+            ]
+        );
+        // No label: no header.
+        assert_eq!(grid_lines(&one_group(2), 3), [GridLine::Row(0..2)]);
+        assert!(grid_lines(&[], 3).is_empty());
+    }
+
+    #[test]
+    fn arrows_walk_the_grid() {
+        // Rows: 0..3, 3..5, 5..6.
+        let rows = [0..3, 3..5, 5..6];
+        assert_eq!(grid_step(&rows, 2, Arrow::Right), 3);
+        assert_eq!(grid_step(&rows, 5, Arrow::Right), 5);
+        assert_eq!(grid_step(&rows, 0, Arrow::Left), 0);
+        assert_eq!(grid_step(&rows, 3, Arrow::Left), 2);
+        assert_eq!(grid_step(&rows, 1, Arrow::Down), 4);
+        // The row below is shorter: the last card.
+        assert_eq!(grid_step(&rows, 2, Arrow::Down), 4);
+        assert_eq!(grid_step(&rows, 4, Arrow::Down), 5);
+        assert_eq!(grid_step(&rows, 5, Arrow::Down), 5);
+        assert_eq!(grid_step(&rows, 4, Arrow::Up), 1);
+        assert_eq!(grid_step(&rows, 5, Arrow::Up), 3);
+        assert_eq!(grid_step(&rows, 1, Arrow::Up), 1);
+        assert_eq!(grid_step(&[], 0, Arrow::Down), 0);
     }
 
     #[test]

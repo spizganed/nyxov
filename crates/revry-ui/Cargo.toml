@@ -20,7 +20,7 @@ revry-cloud = { workspace = true }
 # gpui-kit makes breaking releases each week. Keep the exact pin (ADR 002).
 # No default features: they select the upstream `gpui-pre` engine too.
 gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-fast", "component", "assets", "x11"] }
-ffmpeg-next = { version = "9.1", default-features = false, features = ["codec", "format", "software-scaling"] }
+ffmpeg-next = { version = "9.1", default-features = false, features = ["codec", "format", "software-scaling", "software-resampling"] }
 log.workspace = true
 libc.workspace = true
 jiff.workspace = true
@@ -35,6 +35,12 @@ async-channel = "2"
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 ring = "0.17"
+# Move a clip to the Trash and bring it back (freedesktop Trash spec).
+trash = "5"
+# The file manager call (ShowItems). The same major version that GPUI uses.
+zbus = "5"
+
+pipewire = { version = "0.10", features = ["v0_3_65"] }
 
 [dev-dependencies]
 gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-fast", "component", "assets", "x11", "test-support"] }

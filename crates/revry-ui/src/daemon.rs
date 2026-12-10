@@ -103,7 +103,7 @@ impl DaemonState {
             ),
             Self::Running(s) if s.buffering => FooterView {
                 tone: Tone::Live,
-                text: format!("REC {}s", s.buffer_seconds),
+                text: "REC".to_string(),
                 hint: None,
                 action: None,
             },
@@ -256,7 +256,7 @@ mod tests {
     #[test]
     fn footer_states() {
         let rec = status(true, false, false).footer();
-        assert_eq!((rec.tone, rec.text.as_str()), (Tone::Live, "REC 60s"));
+        assert_eq!((rec.tone, rec.text.as_str()), (Tone::Live, "REC"));
         assert_eq!(rec.action, None);
         let paused = status(false, true, false).footer();
         assert_eq!(paused.action, Some(FooterAction::Resume));
@@ -273,7 +273,7 @@ mod tests {
     fn footer_shows_the_save_key_hint() {
         let hint = Some("Save key not bound. Bind revry clip in your desktop's shortcut settings");
         let rec = status_with(true, false, false, hint).footer();
-        assert_eq!(rec.text, "REC 60s");
+        assert_eq!(rec.text, "REC");
         assert_eq!(
             rec.hint.as_deref(),
             Some("Save key not bound. Bind revry clip in your desktop's shortcut settings")
@@ -354,7 +354,7 @@ mod tests {
         });
         let state = poll(&sock);
         server.join().unwrap();
-        assert_eq!(state.footer().text, "REC 42s");
+        assert_eq!(state.footer().text, "REC");
     }
 
     #[test]

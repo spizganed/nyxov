@@ -1,4 +1,5 @@
-//! The window content: sidebar (library, status footer) and stage.
+//! The window content: the navigation rail, the page (library grid, clip
+//! or settings) and the status bar.
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -8,30 +9,38 @@ use std::time::{Instant, SystemTime};
 use gpui_kit::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
+use gpui_kit::component::menu::ContextMenuExt;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{IconName, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, AppContext, Context, Entity, FocusHandle, FontWeight,
-    InteractiveElement, IntoElement, ObjectFit, ParentElement, Render, ScrollStrategy,
-    SharedString, StatefulInteractiveElement, Styled, StyledImage, Task, UniformListScrollHandle,
-    Window, div, img, uniform_list,
+    Animation, AnimationExt, AnyElement, AppContext, BoxShadow, Context, Entity, FocusHandle,
+    FontWeight, InteractiveElement, IntoElement, ObjectFit, ParentElement, Render, ScrollHandle,
+    SharedString, StatefulInteractiveElement, Styled, StyledImage, Task, Window, div, img, point,
+    px,
 };
+use jiff::civil::Date;
 use revry_core::Config;
 use revry_core::ipc::{DaemonInfo, Request, Response};
 
 use super::setup::{Mode, Setup, SetupEvent, SetupOptions};
-use super::stage::reveal;
-use super::stage::{EmptyHint, Stage, StageClip, StageEvent};
-use super::widgets::{Segment, dot, error_line, message, note, segmented};
+use super::stage::{Stage, StageClip, StageEvent};
+use super::widgets::{
+    ClipAction, Eased, Segment, clip_menu, dot, enter, error_line, key_hint, message, note,
+    segmented,
+};
 use super::*;
+use crate::files;
 use crate::daemon::{self, DaemonState, FooterAction, Tone};
-use crate::library::{self, Clip, ScanError, SortKey, detail_line};
+use crate::library::{
+    self, Clip, GridLine, Group, ScanError, SortKey, Arrow, card_detail, card_width,
+    detail_line, format_duration, grid_columns, grid_lines, grid_step, local_day,
+};
 use crate::prefs::Prefs;
 use crate::setup::{Category, Step};
 use crate::thumbs::{self, ClipMeta};
 use crate::tokens::{
-    DAEMON_START_TIMEOUT, Look, Motion, STATUS_POLL, ThemeName, TypePreset, size, space, text,
+    DAEMON_START_TIMEOUT, Look, Motion, SNACK_HIDE, STATUS_POLL, ThemeName, TypePreset, size, space, text,
 };
 use crate::update::{self, Release, UpdateMode, UpdateState};
 
@@ -42,11 +51,34 @@ const START_DAEMON_ENV: &str = "REVRY_START_DAEMON";
 /// What fills the window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
-    /// The library and the stage.
+    /// The library or the clip, see `Page`.
     Main,
     /// The first-launch wizard.
     Wizard,
     Settings,
+}
+
+/// The page of `Screen::Main`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    /// The grid of clips.
+    Library,
+    /// One clip: the player and the editor.
+    Clip,
+}
+
+/// A rail item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RailItem {
+    Library,
+    Settings,
+}
+
+/// What is under the pointer, for the hover springs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Hover {
+    Card(u64),
+    Rail(RailItem),
 }
 
 /// Library load state.
@@ -66,6 +98,15 @@ struct Rename {
     error: Option<String>,
 }
 
+/// A short message over the window. A delete shows Undo.
+struct Toast {
+    id: u64,
+    error: bool,
+    text: SharedString,
+    /// The path of a clip that Undo brings back from the Trash.
+    undo: Option<PathBuf>,
+}
+
 pub struct RevryApp {
     opts: AppOptions,
     prefs: Prefs,
@@ -74,6 +115,17 @@ pub struct RevryApp {
     clips: Vec<Clip>,
     /// Filtered and sorted indices into `clips`, refreshed on state changes.
     shown_cache: Vec<usize>,
+    page: Page,
+    grid_scroll: ScrollHandle,
+    /// Columns of the grid in the last frame, for the arrow keys.
+    columns: usize,
+    hover: Option<Hover>,
+    /// The clip whose card collapses before it leaves the list.
+    leaving: Option<PathBuf>,
+    /// Cards of new clips fade in. `enter_seq` tells the timer that clears
+    /// the set if it is the latest.
+    entering: HashSet<PathBuf>,
+    enter_seq: u64,
     meta: HashMap<PathBuf, ClipMeta>,
     requested: HashSet<PathBuf>,
     selected: Option<PathBuf>,
@@ -84,15 +136,14 @@ pub struct RevryApp {
     /// The title field of the clip that is being renamed.
     rename_input: Entity<InputState>,
     rename: Option<Rename>,
-    list_scroll: UniformListScrollHandle,
+    toast: Option<Toast>,
+    toast_id: u64,
     stage: Entity<Stage>,
     daemon: DaemonState,
     start_at: Option<Instant>,
     dir_stamp: Option<SystemTime>,
     scan_seq: u64,
     scan_task: Option<Task<()>>,
-    /// Count of sidebar toggles: the animation key.
-    toggles: u32,
     /// Clips that wait for a thumbnail. The thumbnail tasks read it.
     thumbs: async_channel::Sender<Clip>,
     screen: Screen,
@@ -115,16 +166,14 @@ pub struct RevryApp {
 
 impl RevryApp {
     pub fn new(opts: AppOptions, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let hint = EmptyHint::NoClips {
-            hotkey: opts.hotkey.clone(),
-        };
-        let stage = cx.new(|_| {
-            Stage::new(
-                hint,
+        let stage = cx.new(|cx| {
+            let mut stage = Stage::new(
                 opts.thumbs_dir.clone(),
                 opts.socket.clone(),
                 opts.cloud.clone(),
-            )
+            );
+            stage.init_volume(opts.prefs.volume, opts.prefs.muted, cx);
+            stage
         });
         let stage_events = cx.subscribe_in(
             &stage,
@@ -132,6 +181,17 @@ impl RevryApp {
             |this, _, ev: &StageEvent, window, cx| match ev {
                 StageEvent::Created { path, source } => this.on_created(path, source, cx),
                 StageEvent::OpenCloud => this.open_settings(Category::Cloud, window, cx),
+                StageEvent::Volume { volume, muted } => {
+                    this.prefs.volume = *volume;
+                    this.prefs.muted = *muted;
+                    this.save_prefs();
+                }
+                StageEvent::Clip(action) => {
+                    if let Some(path) = this.target_path(cx) {
+                        this.clip_action(*action, path, window, cx);
+                    }
+                }
+                StageEvent::Back => this.back_to_library(window, cx),
             },
         );
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search clips (Ctrl+F)"));
@@ -242,6 +302,13 @@ impl RevryApp {
             library: Library::Loading,
             clips: Vec::new(),
             shown_cache: Vec::new(),
+            page: Page::Library,
+            grid_scroll: ScrollHandle::new(),
+            columns: 3,
+            hover: None,
+            leaving: None,
+            entering: HashSet::new(),
+            enter_seq: 0,
             meta: HashMap::new(),
             requested: HashSet::new(),
             selected: None,
@@ -249,7 +316,8 @@ impl RevryApp {
             query: String::new(),
             rename_input,
             rename: None,
-            list_scroll: UniformListScrollHandle::new(),
+            toast: None,
+            toast_id: 0,
             stage,
             daemon: if opts.background {
                 DaemonState::Unknown
@@ -260,7 +328,6 @@ impl RevryApp {
             dir_stamp: None,
             scan_seq: 0,
             scan_task: None,
-            toggles: 0,
             thumbs,
             screen: Screen::Main,
             setup: None,
@@ -328,12 +395,17 @@ impl RevryApp {
         &self.stage
     }
 
-    pub fn sidebar_collapsed(&self) -> bool {
-        self.prefs.sidebar_collapsed
-    }
-
     pub fn screen(&self) -> Screen {
         self.screen
+    }
+
+    pub fn page(&self) -> Page {
+        self.page
+    }
+
+    /// Columns of the clip grid in the last frame.
+    pub fn columns(&self) -> usize {
+        self.columns
     }
 
     /// The wizard or the settings page, while one exists.
@@ -722,8 +794,19 @@ impl RevryApp {
         cx: &mut Context<Self>,
     ) {
         self.dir_stamp = stamp;
+        // A clip that is new after the first scan fades in.
+        let known: Option<HashSet<PathBuf>> = (self.library == Library::Ready)
+            .then(|| self.clips.iter().map(|c| c.path.clone()).collect());
         match result {
             Ok(clips) => {
+                if let Some(known) = &known {
+                    let fresh = clips
+                        .iter()
+                        .filter(|c| !known.contains(&c.path))
+                        .map(|c| c.path.clone())
+                        .collect();
+                    self.fade_in(fresh, cx);
+                }
                 self.library = Library::Ready;
                 self.clips = clips;
             }
@@ -750,17 +833,31 @@ impl RevryApp {
             && !self.clips.iter().any(|c| &c.path == sel)
         {
             self.selected = None;
+            self.page = Page::Library;
             self.stage.update(cx, |stage, cx| stage.close(cx));
         }
-        let hint = if self.clips.is_empty() {
-            EmptyHint::NoClips {
-                hotkey: self.opts.hotkey.clone(),
-            }
-        } else {
-            EmptyHint::PickClip
-        };
-        self.stage.update(cx, |stage, cx| stage.set_hint(hint, cx));
         cx.notify();
+    }
+
+    /// Let the cards of `paths` fade in. The set clears itself when the
+    /// fade ends, so a card that appears later does not fade.
+    fn fade_in(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let motion = Motion::Enter.duration(cx.reduce_motion());
+        if paths.is_empty() || motion.is_zero() {
+            return;
+        }
+        self.entering.extend(paths);
+        self.enter_seq += 1;
+        let seq = self.enter_seq;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(motion).await;
+            let _ = this.update(cx, |this, _| {
+                if this.enter_seq == seq {
+                    this.entering.clear();
+                }
+            });
+        })
+        .detach();
     }
 
     fn stage_clip(&self, clip: &Clip) -> StageClip {
@@ -774,11 +871,13 @@ impl RevryApp {
     }
 
     fn refresh_stage_title(&mut self, cx: &mut Context<Self>) {
-        let Some(clip) = self
-            .selected
-            .as_ref()
-            .and_then(|sel| self.clips.iter().find(|c| &c.path == sel))
-        else {
+        if self.page != Page::Clip {
+            return;
+        }
+        let Some(shown) = self.stage.read(cx).clip().map(|c| c.path.clone()) else {
+            return;
+        };
+        let Some(clip) = self.clips.iter().find(|c| c.path == shown) else {
             return;
         };
         let clip = self.stage_clip(clip);
@@ -789,6 +888,17 @@ impl RevryApp {
         });
     }
 
+    /// The clip an action acts on: the clip the stage shows on the Clip
+    /// page, the selected card in the library.
+    fn target_path(&self, cx: &App) -> Option<PathBuf> {
+        if self.page == Page::Clip {
+            self.stage.read(cx).clip().map(|c| c.path.clone())
+        } else {
+            self.selected.clone()
+        }
+    }
+
+    /// Open the clip in the player: the Clip page.
     fn open_path(&mut self, path: &Path, cx: &mut Context<Self>) {
         let clip = self
             .clips
@@ -808,37 +918,119 @@ impl RevryApp {
         let stage_clip = self.stage_clip(&clip);
         self.stage
             .update(cx, |stage, cx| stage.open(stage_clip, cx));
-        let shown = self.shown();
-        if let Some(ix) = shown.iter().position(|c| c.path == clip.path) {
-            self.list_scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
-        }
+        self.page = Page::Clip;
         cx.notify();
     }
 
-    fn select_offset(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let shown = self.shown_ix();
-        if shown.is_empty() {
-            return;
-        }
-        let current = self
-            .selected
-            .as_ref()
-            .and_then(|sel| shown.iter().position(|&ix| &self.clips[ix].path == sel));
-        let next = match current {
-            None if delta > 0 => 0,
-            None => shown.len() - 1,
-            Some(ix) => ix.saturating_add_signed(delta).min(shown.len() - 1),
-        };
-        let path = self.clips[shown[next]].path.clone();
-        self.open_path(&path, cx);
+    /// Select the card of `path` and scroll it into view.
+    fn select_path(&mut self, path: &Path, cx: &mut Context<Self>) {
+        self.selected = Some(path.to_path_buf());
+        self.scroll_to_selected();
+        cx.notify();
     }
 
-    /// Enter in the search field: open the first match and go back to the
-    /// list, so the arrow keys work.
-    fn open_first_match(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(&ix) = self.shown_ix().first() {
-            let path = self.clips[ix].path.clone();
+    /// Leave the clip: stop the player, keep the selection and the scroll
+    /// position of the grid.
+    fn back_to_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.page == Page::Library {
+            return;
+        }
+        self.rename = None;
+        self.page = Page::Library;
+        self.stage.update(cx, |stage, cx| stage.close(cx));
+        window.focus(&self.focus, cx);
+        self.scroll_to_selected();
+        cx.notify();
+    }
+
+    /// The day groups of the shown clips. Only the sort by date groups.
+    fn groups(&self) -> Vec<Group> {
+        if self.prefs.sort != SortKey::Date {
+            return library::one_group(self.shown_cache.len());
+        }
+        let days: Vec<Date> = self
+            .shown_cache
+            .iter()
+            .map(|&ix| local_day(self.clips[ix].modified))
+            .collect();
+        library::day_groups(&days, local_day(SystemTime::now()))
+    }
+
+    /// The card rows of the grid, as ranges of the shown list.
+    fn card_rows(&self) -> Vec<Range<usize>> {
+        grid_lines(&self.groups(), self.columns)
+            .into_iter()
+            .filter_map(|line| match line {
+                GridLine::Row(range) => Some(range),
+                GridLine::Header(_) => None,
+            })
+            .collect()
+    }
+
+    fn scroll_to_selected(&self) {
+        let Some(sel) = &self.selected else {
+            return;
+        };
+        let Some(at) = self
+            .shown_cache
+            .iter()
+            .position(|&ix| &self.clips[ix].path == sel)
+        else {
+            return;
+        };
+        let line = grid_lines(&self.groups(), self.columns)
+            .iter()
+            .position(|l| matches!(l, GridLine::Row(r) if r.contains(&at)));
+        if let Some(line) = line {
+            self.grid_scroll.scroll_to_item(line);
+        }
+    }
+
+    /// An arrow key in the grid moves the selection.
+    fn select_step(&mut self, step: Arrow, cx: &mut Context<Self>) {
+        let count = self.shown_cache.len();
+        if count == 0 {
+            return;
+        }
+        let current = self.selected.as_ref().and_then(|sel| {
+            self.shown_cache
+                .iter()
+                .position(|&ix| &self.clips[ix].path == sel)
+        });
+        let next = match (current, step) {
+            (None, Arrow::Right | Arrow::Down) => 0,
+            (None, _) => count - 1,
+            (Some(at), step) => grid_step(&self.card_rows(), at, step),
+        };
+        let path = self.clips[self.shown_cache[next]].path.clone();
+        self.select_path(&path, cx);
+    }
+
+    /// Enter in the grid: open the selected clip.
+    fn open_selected(&mut self, cx: &mut Context<Self>) {
+        if let Some(path) = self.selected.clone() {
             self.open_path(&path, cx);
+        }
+    }
+
+    fn set_hover(&mut self, item: Hover, on: bool, cx: &mut Context<Self>) {
+        let next = match (on, self.hover) {
+            (true, _) => Some(item),
+            (false, Some(now)) if now == item => None,
+            (false, _) => return,
+        };
+        if self.hover != next {
+            self.hover = next;
+            cx.notify();
+        }
+    }
+
+    /// Enter in the search field: select the first match and go back to
+    /// the grid, so the arrow keys work.
+    fn open_first_match(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(&ix) = self.shown_cache.first() {
+            let path = self.clips[ix].path.clone();
+            self.select_path(&path, cx);
         }
         window.focus(&self.focus, cx);
     }
@@ -847,9 +1039,7 @@ impl RevryApp {
         if self.screen != Screen::Main {
             return;
         }
-        if self.prefs.sidebar_collapsed {
-            self.toggle_sidebar(cx);
-        }
+        self.back_to_library(window, cx);
         let handle = gpui_kit::Focusable::focus_handle(self.search.read(cx), cx);
         window.focus(&handle, cx);
     }
@@ -872,9 +1062,7 @@ impl RevryApp {
 
     /// Make the title of `path` a text field with the file stem.
     fn start_rename(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        if self.screen != Screen::Main
-            || self.prefs.sidebar_collapsed
-            || self.stage.read(cx).job_source() == Some(path.as_path())
+        if self.screen != Screen::Main || self.stage.read(cx).job_source() == Some(path.as_path())
         {
             return;
         }
@@ -883,12 +1071,258 @@ impl RevryApp {
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
         self.rename = Some(Rename { path, error: None });
+        self.scroll_to_selected();
         self.rename_input.update(cx, |s, cx| {
             s.set_value(stem, window, cx);
             s.select_all(window, cx);
             s.focus(window, cx);
         });
         cx.notify();
+    }
+
+    /// A clip action from the menu, the title bar or a key.
+    fn clip_action(
+        &mut self,
+        action: ClipAction,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            ClipAction::Rename => self.start_rename(path, window, cx),
+            ClipAction::ShowInFileManager => {
+                let task = cx
+                    .background_executor()
+                    .spawn(async move { files::show_in_file_manager(&path) });
+                cx.spawn(async move |this, cx| {
+                    if let Err(e) = task.await {
+                        let _ = this.update(cx, |this, cx| this.show_toast(true, e, None, cx));
+                    }
+                })
+                .detach();
+            }
+            ClipAction::Delete => self.delete_clip(path, cx),
+        }
+    }
+
+    /// Show a message over the window. A success hides after `SNACK_HIDE`;
+    /// an error stays until closed.
+    fn show_toast(
+        &mut self,
+        error: bool,
+        text: impl Into<SharedString>,
+        undo: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        self.toast_id += 1;
+        let id = self.toast_id;
+        self.toast = Some(Toast {
+            id,
+            error,
+            text: text.into(),
+            undo,
+        });
+        if !error {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(SNACK_HIDE).await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.toast.as_ref().is_some_and(|t| t.id == id) {
+                        this.toast = None;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    /// Move the clip to the Trash. The next clip (or the one before it)
+    /// becomes the selection, and opens when the Clip page is open. A toast
+    /// offers Undo.
+    fn delete_clip(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if self.screen != Screen::Main {
+            return;
+        }
+        if self.stage.read(cx).job_source() == Some(path.as_path()) {
+            self.show_toast(
+                true,
+                "Wait for the current job to finish before deleting this clip.",
+                None,
+                cx,
+            );
+            return;
+        }
+        let Some(clip) = self.clips.iter().find(|c| c.path == path).cloned() else {
+            return;
+        };
+        let shown = self.shown_ix();
+        let here = shown.iter().position(|&ix| self.clips[ix].path == path);
+        let neighbor = here.and_then(|at| {
+            shown
+                .get(at + 1)
+                .or_else(|| at.checked_sub(1).and_then(|before| shown.get(before)))
+                .map(|&ix| self.clips[ix].path.clone())
+        });
+        let thumbs_dir = self.opts.thumbs_dir.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { files::trash_clip(&clip, &thumbs_dir) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(()) => this.collapse_then_delete(path, neighbor, cx),
+                Err(e) => this.show_toast(true, e, None, cx),
+            });
+        })
+        .detach();
+    }
+
+    /// The file is in the Trash. A card in view collapses first (Panel
+    /// role), then the clip leaves the list.
+    fn collapse_then_delete(
+        &mut self,
+        path: PathBuf,
+        neighbor: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        let motion = Motion::Panel.duration(cx.reduce_motion());
+        if motion.is_zero() || self.page != Page::Library {
+            self.finish_delete(path, neighbor, cx);
+            return;
+        }
+        self.leaving = Some(path.clone());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(motion).await;
+            let _ = this.update(cx, |this, cx| this.finish_delete(path, neighbor, cx));
+        })
+        .detach();
+    }
+
+    fn finish_delete(&mut self, path: PathBuf, neighbor: Option<PathBuf>, cx: &mut Context<Self>) {
+        self.leaving = None;
+        self.clips.retain(|c| c.path != path);
+        self.meta.remove(&path);
+        self.requested.remove(&path);
+        if self.rename.as_ref().is_some_and(|r| r.path == path) {
+            self.rename = None;
+        }
+        self.refresh_shown();
+        if self.selected.as_ref() == Some(&path) {
+            self.selected = None;
+            match neighbor {
+                Some(next) if self.page == Page::Clip => self.open_path(&next, cx),
+                Some(next) => self.select_path(&next, cx),
+                None => {
+                    self.page = Page::Library;
+                    self.stage.update(cx, |stage, cx| stage.close(cx));
+                }
+            }
+        }
+        self.show_toast(false, "Clip moved to Trash", Some(path), cx);
+        self.rescan(cx);
+    }
+
+    /// Bring the deleted clip back from the Trash. Its card fades in.
+    fn undo_delete(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.toast = None;
+        cx.notify();
+        let original = path.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { files::restore_clip(&original) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(()) => {
+                    this.rescan(cx);
+                    // On the Clip page the stage keeps its clip and `selected`
+                    // stays in step with it.
+                    if this.page == Page::Library {
+                        this.select_path(&path, cx);
+                    }
+                }
+                Err(e) => this.show_toast(true, e, None, cx),
+            });
+        })
+        .detach();
+    }
+
+    fn render_toast(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let toast = self.toast.as_ref()?;
+        let color = if toast.error {
+            look.c(|p| p.danger_text)
+        } else {
+            look.c(|p| p.text)
+        };
+        let undo = toast.undo.clone();
+        // `enter` makes its element relative, so the overlay is the parent.
+        Some(
+            div()
+                .absolute()
+                .bottom(size::BAR)
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .p(space::LG)
+                .child(enter(
+                    h_flex()
+                        .id("toast")
+                        .max_w(size::SNACK_W)
+                        .gap(space::MD)
+                        .px(space::MD)
+                        .py(space::SM)
+                        .bg(look.c(|p| p.panel))
+                        .border_1()
+                        .border_color(look.c(|p| p.border))
+                        .rounded(size::RADIUS_LG)
+                        .when(toast.error, |el| {
+                            el.child(
+                                gpui_kit::component::Icon::new(IconName::TriangleAlert)
+                                    .small()
+                                    .text_color(color),
+                            )
+                        })
+                        .child(
+                            div()
+                                .id("toast-text")
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(text::BODY)
+                                .text_color(color)
+                                .child(toast.text.clone())
+                                .test_support(),
+                        )
+                        .when_some(undo, |el, path| {
+                            el.child(
+                                Button::new("toast-undo")
+                                    .ghost()
+                                    .small()
+                                    .label("Undo")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.undo_delete(path.clone(), cx)
+                                    })),
+                            )
+                        })
+                        .child(
+                            Button::new("toast-close")
+                                .ghost()
+                                .xsmall()
+                                .icon(IconName::Close)
+                                .tooltip("Close")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.toast = None;
+                                    cx.notify();
+                                })),
+                        )
+                        .test_support(),
+                    ("toast", toast.id as usize),
+                    cx.reduce_motion(),
+                ))
+                .into_any_element(),
+        )
     }
 
     fn cancel_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -917,8 +1351,7 @@ impl RevryApp {
         let name = self.rename_input.read(cx).value().to_string();
         let result = library::rename_target(&path, &name).and_then(|target| {
             if target != path {
-                std::fs::rename(&path, &target)
-                    .map_err(|e| format!("Cannot rename the file: {e}."))?;
+                files::rename_noreplace(&path, &target)?;
             }
             Ok(target)
         });
@@ -965,8 +1398,12 @@ impl RevryApp {
             self.selected = Some(new.clone());
         }
         self.rescan(cx);
-        if was_open {
-            self.open_path(&new, cx);
+        if was_open && self.page == Page::Clip {
+            let clip = self.clips.iter().find(|c| c.path == new).cloned();
+            if let Some(clip) = clip {
+                let stage_clip = self.stage_clip(&clip);
+                self.stage.update(cx, |s, cx| s.set_path(stage_clip, cx));
+            }
         }
     }
 
@@ -999,13 +1436,6 @@ impl RevryApp {
 
     fn mute(&mut self, ix: usize, cx: &mut Context<Self>) {
         self.on_stage(cx, |s, cx| s.toggle_mute(ix, cx));
-    }
-
-    pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
-        self.prefs.sidebar_collapsed = !self.prefs.sidebar_collapsed;
-        self.toggles += 1;
-        self.save_prefs();
-        cx.notify();
     }
 
     fn run_footer_action(&mut self, action: FooterAction, cx: &mut Context<Self>) {
@@ -1044,44 +1474,9 @@ impl RevryApp {
         cx.notify();
     }
 
-    fn render_header(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
-        h_flex()
-            .id("sidebar-header")
-            .flex_shrink_0()
-            .h(size::BAR)
-            .px(space::MD)
-            .gap(space::SM)
-            .border_b_1()
-            .border_color(look.c(|p| p.border))
-            .child(brand_mark())
-            .child(
-                div()
-                    .flex_1()
-                    .text_size(text::TITLE)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(look.c(|p| p.text))
-                    .child("Revry"),
-            )
-            .child(
-                Button::new("open-settings")
-                    .ghost()
-                    .icon(IconName::Settings)
-                    .tooltip("Settings (Ctrl+,)")
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.open_settings(Category::Recording, window, cx)
-                    })),
-            )
-            .child(
-                Button::new("sidebar-toggle")
-                    .ghost()
-                    .icon(IconName::PanelLeftClose)
-                    .tooltip("Collapse sidebar (Ctrl+B)")
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
-            )
-    }
-
-    fn render_list_header(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
-        let shown = self.shown_ix().len();
+    /// The header of the library: title, count, search and sort.
+    fn render_library_header(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
+        let shown = self.shown_cache.len();
         let count = if self.query.trim().is_empty() {
             self.clips.len().to_string()
         } else {
@@ -1099,32 +1494,35 @@ impl RevryApp {
             look,
             move |ix, _, cx| entity.update(cx, |this, cx| this.set_sort(SortKey::ALL[ix], cx)),
         );
-        v_flex()
+        h_flex()
             .id("library-header")
             .flex_shrink_0()
-            .px(space::MD)
-            .pt(space::MD)
-            .pb(space::XS)
-            .gap(space::SM)
+            .h(size::BAR)
+            .px(space::XL)
+            .gap(space::MD)
             .child(
-                h_flex()
-                    .gap(space::SM)
-                    .text_size(text::DETAIL)
-                    .text_color(look.c(|p| p.text_muted))
-                    .child(div().flex_1().child("All clips"))
-                    .when(self.library == Library::Ready, |el| {
-                        el.child(
-                            div()
-                                .id("clip-count")
-                                .font_family(look.mono_font())
-                                .child(count)
-                                .test_support(),
-                        )
-                    }),
+                div()
+                    .text_size(text::TITLE)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(look.c(|p| p.text))
+                    .child("Library"),
             )
+            .when(self.library == Library::Ready, |el| {
+                el.child(
+                    div()
+                        .id("clip-count")
+                        .font_family(look.mono_font())
+                        .text_size(text::DETAIL)
+                        .text_color(look.c(|p| p.text_muted))
+                        .child(count)
+                        .test_support(),
+                )
+            })
+            .child(div().flex_1())
             .when(!self.clips.is_empty(), |el| {
                 el.child(
                     div()
+                        .w(size::SEARCH_W)
                         .on_action(
                             cx.listener(|this, _: &Escape, window, cx| {
                                 this.clear_search(window, cx)
@@ -1132,129 +1530,17 @@ impl RevryApp {
                         )
                         .child(Input::new(&self.search).id("search-input").small()),
                 )
-                // The control keeps its own width, so its thumb lines up.
-                .child(h_flex().child(sort))
+                .child(sort)
             })
     }
 
-    fn render_rows(
+    /// The Library page: header, then the grid or a message.
+    fn render_library(
         &mut self,
-        range: Range<usize>,
+        look: &Look,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Vec<impl IntoElement + use<>> {
-        let look = *Look::global(cx);
-        let focused = self.focus.is_focused(window);
-        let shown = self.shown_cache.clone();
-        let renaming = self
-            .rename
-            .as_ref()
-            .map(|r| (r.path.clone(), r.error.clone()));
-        range
-            .filter_map(|ix| shown.get(ix).map(|&c| self.clips[c].clone()))
-            .map(|clip| {
-                let rename_here = renaming
-                    .as_ref()
-                    .filter(|(p, _)| *p == clip.path)
-                    .map(|(_, e)| e.clone());
-                let selected = self.selected.as_ref() == Some(&clip.path);
-                let meta = self.meta.get(&clip.path);
-                let detail = detail_line(&clip, meta.and_then(|m| m.duration));
-                let thumb = meta.map(|m| m.thumb.clone());
-                let path = clip.path.clone();
-                div()
-                    .id(("clip", clip.id()))
-                    .h(size::ROW)
-                    .px(space::SM)
-                    .py(space::XXS)
-                    .child(
-                        h_flex()
-                            .size_full()
-                            .px(space::SM)
-                            .gap(space::MD)
-                            .rounded(size::RADIUS)
-                            .border_2()
-                            .border_color(if selected && focused {
-                                look.c(|p| p.focus)
-                            } else {
-                                look.c(|p| p.panel).opacity(0.0)
-                            })
-                            .when(selected, |el| el.bg(look.c(|p| p.selected)))
-                            .when(!selected, |el| el.hover(|s| s.bg(look.c(|p| p.hover))))
-                            .child(thumb_box(thumb, &look))
-                            .child(match rename_here {
-                                Some(error) => v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap(space::XXS)
-                                    .child(
-                                        div()
-                                            .on_action(cx.listener(
-                                                |this, _: &Escape, window, cx| {
-                                                    this.cancel_rename(window, cx)
-                                                },
-                                            ))
-                                            .child(
-                                                Input::new(&self.rename_input)
-                                                    .id("rename-input")
-                                                    .small(),
-                                            ),
-                                    )
-                                    .child(match error {
-                                        Some(e) => error_line("rename-error", e, &look)
-                                            .test_support()
-                                            .into_any_element(),
-                                        None => div()
-                                            .truncate()
-                                            .font_family(look.mono_font())
-                                            .text_size(text::DETAIL)
-                                            .text_color(look.c(|p| p.text_muted))
-                                            .child(detail)
-                                            .into_any_element(),
-                                    }),
-                                None => v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap(space::XXS)
-                                    .child(
-                                        div()
-                                            .truncate()
-                                            .text_size(text::BODY)
-                                            .text_color(look.c(|p| p.text))
-                                            .when(selected, |el| el.font_weight(FontWeight::MEDIUM))
-                                            .child(clip.title.clone()),
-                                    )
-                                    .child(
-                                        div()
-                                            .truncate()
-                                            .font_family(look.mono_font())
-                                            .text_size(text::DETAIL)
-                                            .text_color(look.c(|p| p.text_muted))
-                                            .child(detail),
-                                    ),
-                            }),
-                    )
-                    .on_click(
-                        cx.listener(move |this, ev: &gpui_kit::ClickEvent, window, cx| {
-                            if this.rename.as_ref().is_some_and(|r| r.path == path) {
-                                // A click in the title field is not a row click.
-                                return;
-                            }
-                            this.commit_rename(true, window, cx);
-                            window.focus(&this.focus, cx);
-                            this.open_path(&path, cx);
-                            if ev.click_count() >= 2 {
-                                this.start_rename(path.clone(), window, cx);
-                            }
-                        }),
-                    )
-                    .test_support()
-            })
-            .collect()
-    }
-
-    fn render_library(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
-        let shown = self.shown_ix();
+    ) -> AnyElement {
         let body = match &self.library {
             Library::Loading => div()
                 .id("library-loading")
@@ -1279,29 +1565,31 @@ impl RevryApp {
                 v_flex()
                     .id("library-empty")
                     .flex_1()
-                    .p(space::LG)
-                    .gap(space::XS)
-                    .text_size(text::BODY)
-                    .text_color(look.c(|p| p.text_muted))
-                    .child(
-                        div()
-                            .text_color(look.c(|p| p.text))
-                            .child("Your saved clips appear here."),
-                    )
-                    .child(div().child("Folder:"))
+                    .items_center()
+                    .justify_center()
+                    .gap(space::MD)
+                    .p(space::XL)
+                    .child(message(
+                        "No clips yet",
+                        "Revry keeps the last moments in a replay buffer. Save one when \
+                         something good happens.",
+                        look,
+                    ))
+                    .child(key_hint("Press", &self.opts.hotkey, "to save a clip", look))
                     .child(
                         div()
                             .font_family(look.mono_font())
                             .text_size(text::DETAIL)
-                            .child(folder),
+                            .text_color(look.c(|p| p.text_muted))
+                            .child(format!("Clips go to {folder}")),
                     )
                     .test_support()
                     .into_any_element()
             }
-            Library::Ready if shown.is_empty() => v_flex()
+            Library::Ready if self.shown_cache.is_empty() => v_flex()
                 .id("library-no-match")
                 .flex_1()
-                .p(space::LG)
+                .p(space::XL)
                 .gap(space::SM)
                 .items_start()
                 .text_size(text::BODY)
@@ -1319,24 +1607,264 @@ impl RevryApp {
                 )
                 .test_support()
                 .into_any_element(),
-            _ => uniform_list(
-                "clip-list",
-                shown.len(),
-                cx.processor(|this, range, window, cx| this.render_rows(range, window, cx)),
-            )
-            .track_scroll(&self.list_scroll)
-            .flex_1()
-            .pb(space::SM)
-            .into_any_element(),
+            _ => self.render_grid(look, window, cx),
         };
         v_flex()
-            .flex_1()
-            .min_h_0()
-            .child(self.render_list_header(look, cx))
+            .id("library")
+            .size_full()
+            .child(self.render_library_header(look, cx))
             .child(body)
+            .into_any_element()
     }
 
-    fn render_footer(&self, look: &Look, rail: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The grid: day headers and rows of cards in one scroll area. Each
+    /// line is a direct child, so `grid_scroll` can scroll to a row.
+    fn render_grid(
+        &mut self,
+        look: &Look,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let rem = window.rem_size();
+        let pad = space::XL.to_pixels(rem);
+        let gap = f32::from(space::MD.to_pixels(rem));
+        let avail =
+            f32::from(window.viewport_size().width - size::RAIL.to_pixels(rem) - pad * 2.0);
+        let cols = grid_columns(avail, f32::from(size::CARD_MIN_W.to_pixels(rem)), gap);
+        self.columns = cols;
+        let width = card_width(avail, cols, gap).floor();
+        let shown: Vec<Clip> = self
+            .shown_cache
+            .iter()
+            .map(|&ix| self.clips[ix].clone())
+            .collect();
+        let lines = grid_lines(&self.groups(), cols);
+        let focused = self.focus.is_focused(window);
+        let lines: Vec<AnyElement> = lines
+            .into_iter()
+            .enumerate()
+            .map(|(ix, line)| match line {
+                GridLine::Header(label) => div()
+                    .id(("day", ix))
+                    .pt(space::LG)
+                    .pb(space::SM)
+                    .text_size(text::BODY)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(look.c(|p| p.text))
+                    .child(label)
+                    .test_support()
+                    .into_any_element(),
+                GridLine::Row(range) => h_flex()
+                    .id(("row", ix))
+                    .gap(px(gap))
+                    .pb(px(gap))
+                    .items_start()
+                    .children(
+                        range
+                            .map(|i| self.render_card(&shown[i], width, focused, look, window, cx))
+                            .collect::<Vec<_>>(),
+                    )
+                    .test_support()
+                    .into_any_element(),
+            })
+            .collect();
+        v_flex()
+            .id("clip-grid")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.grid_scroll)
+            .px(pad)
+            .pt(space::XXS)
+            .pb(space::XL)
+            .children(lines)
+            .test_support()
+            .into_any_element()
+    }
+
+    /// One card: thumbnail with the length, then title, size and date. It
+    /// rises and its shadow grows under the pointer (Press spring).
+    fn render_card(
+        &self,
+        clip: &Clip,
+        width: f32,
+        focused: bool,
+        look: &Look,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let look = *look;
+        let id = clip.id();
+        let selected = self.selected.as_ref() == Some(&clip.path);
+        let hovered = self.hover == Some(Hover::Card(id));
+        let renaming = self
+            .rename
+            .as_ref()
+            .filter(|r| r.path == clip.path)
+            .map(|r| r.error.clone());
+        let meta = self.meta.get(&clip.path);
+        let duration = meta.and_then(|m| m.duration);
+        let thumb = meta.map(|m| m.thumb.clone());
+        let thumb_h = (width * 9.0 / 16.0).round();
+        let reduce = cx.reduce_motion();
+        let fade_in = self.entering.contains(&clip.path);
+        let collapse = (self.leaving.as_ref() == Some(&clip.path))
+            .then(|| Motion::Panel.duration(reduce))
+            .filter(|d| !d.is_zero());
+        let rename_field = renaming.as_ref().map(|_| {
+            div()
+                .on_action(cx.listener(|this, _: &Escape, window, cx| {
+                    this.cancel_rename(window, cx)
+                }))
+                .child(Input::new(&self.rename_input).id("rename-input").small())
+        });
+        let (open_path, menu_path) = (clip.path.clone(), clip.path.clone());
+        let on_click = cx.listener(move |this, _: &gpui_kit::ClickEvent, window, cx| {
+            if this.rename.as_ref().is_some_and(|r| r.path == open_path) {
+                // A click in the title field is not a card click.
+                return;
+            }
+            this.commit_rename(true, window, cx);
+            window.focus(&this.focus, cx);
+            this.open_path(&open_path, cx);
+        });
+        let on_hover = cx.listener(move |this, hovered: &bool, _, cx| {
+            this.set_hover(Hover::Card(id), *hovered, cx)
+        });
+        let app = cx.entity();
+        let clip = clip.clone();
+        Eased::new(("card-lift", id), hovered, move |lift| {
+            let ring = if selected {
+                look.c(|p| p.signal)
+            } else {
+                look.c(|p| p.border)
+            };
+            let mut shadow: Vec<BoxShadow> = look.card_shadow(lift);
+            if selected && focused {
+                // The keyboard focus ring sits outside the selection ring.
+                shadow.push(BoxShadow {
+                    color: look.c(|p| p.focus),
+                    offset: point(px(0.), px(0.)),
+                    blur_radius: px(0.),
+                    spread_radius: size::FOCUS,
+                    inset: false,
+                });
+            }
+            let title = match renaming {
+                Some(error) => v_flex()
+                    .gap(space::XXS)
+                    .children(rename_field)
+                    .child(match error {
+                        Some(e) => error_line("rename-error", e, &look)
+                            .test_support()
+                            .into_any_element(),
+                        None => card_detail_line(&clip, &look).into_any_element(),
+                    })
+                    .into_any_element(),
+                None => v_flex()
+                    .gap(space::XXS)
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(text::BODY)
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(look.c(|p| p.text))
+                            .child(clip.title.clone()),
+                    )
+                    .child(card_detail_line(&clip, &look))
+                    .into_any_element(),
+            };
+            let card = div()
+                .id(("clip", id))
+                .w(px(width))
+                .flex_shrink_0()
+                .overflow_hidden()
+                .rounded(size::RADIUS_LG)
+                .border_2()
+                .border_color(ring)
+                .bg(if selected {
+                    look.c(|p| p.selected)
+                } else {
+                    Look::mix(look.c(|p| p.panel), look.c(|p| p.lift), lift)
+                })
+                .shadow(shadow)
+                .cursor_pointer()
+                .child(card_thumb(thumb, thumb_h, duration, &look))
+                .child(
+                    div()
+                        .px(space::SM)
+                        .py(space::SM)
+                        .min_w_0()
+                        .child(title),
+                )
+                .on_click(on_click)
+                .on_hover(on_hover)
+                .test_support()
+                .context_menu(move |menu, _, _| {
+                    let (app, path) = (app.clone(), menu_path.clone());
+                    clip_menu(menu, move |action, window, cx| {
+                        let path = path.clone();
+                        app.update(cx, |this, cx| this.clip_action(action, path, window, cx))
+                    })
+                });
+            let slot = div()
+                .w(px(width))
+                .flex_shrink_0()
+                .relative()
+                .top(-size::LIFT * lift)
+                .child(card);
+            if let Some(motion) = collapse {
+                slot.overflow_hidden()
+                    .with_animation(
+                        ("card-out", id),
+                        Animation::new(motion).with_easing(Motion::ease),
+                        move |el, t| el.w(px(width * (1.0 - t))).opacity(1.0 - t),
+                    )
+                    .into_any_element()
+            } else if fade_in {
+                enter(slot, ("card-in", id), reduce)
+            } else {
+                slot.into_any_element()
+            }
+        })
+        .into_any_element()
+    }
+
+    /// The Clip page: the stage, with the rename bar over it while the
+    /// title is edited.
+    fn render_clip_page(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+        let renaming = self.rename.as_ref().map(|r| r.error.clone());
+        v_flex()
+            .id("clip-page")
+            .size_full()
+            .when_some(renaming, |el, error| {
+                el.child(
+                    v_flex()
+                        .id("rename-bar")
+                        .flex_shrink_0()
+                        .px(space::LG)
+                        .py(space::SM)
+                        .gap(space::XS)
+                        .bg(look.c(|p| p.panel))
+                        .border_b_1()
+                        .border_color(look.c(|p| p.border))
+                        .child(
+                            div()
+                                .w(size::FIELD_W)
+                                .on_action(cx.listener(|this, _: &Escape, window, cx| {
+                                    this.cancel_rename(window, cx)
+                                }))
+                                .child(Input::new(&self.rename_input).id("rename-input").small()),
+                        )
+                        .children(error.map(|e| error_line("rename-error", e, look).test_support())),
+                )
+            })
+            .child(div().flex_1().min_h_0().child(self.stage.clone()))
+            .into_any_element()
+    }
+
+    fn render_footer(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
         let view = self.daemon.footer();
         let mark = match view.tone {
             Tone::Live => dot(look.c(|p| p.signal)).into_any_element(),
@@ -1353,48 +1881,12 @@ impl RevryApp {
             _ => look.c(|p| p.text),
         };
         let action = view.action.map(|action| {
-            let button = Button::new("daemon-action")
+            Button::new("daemon-action")
                 .small()
                 .outline()
-                .on_click(cx.listener(move |this, _, _, cx| this.run_footer_action(action, cx)));
-            if rail {
-                let icon = match action {
-                    FooterAction::StartDaemon => IconName::Play,
-                    FooterAction::Resume => IconName::Play,
-                };
-                button.icon(icon).tooltip(action.label())
-            } else {
-                button.label(action.label())
-            }
+                .label(action.label())
+                .on_click(cx.listener(move |this, _, _, cx| this.run_footer_action(action, cx)))
         });
-        if rail {
-            return v_flex()
-                .id("status-footer")
-                .flex_shrink_0()
-                .items_center()
-                .py(space::MD)
-                .gap(space::SM)
-                .border_t_1()
-                .border_color(look.c(|p| p.border))
-                .child(
-                    div()
-                        .id("status-mark")
-                        .size(size::TARGET)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(mark)
-                        .tooltip({
-                            let text: SharedString = view.text.clone().into();
-                            move |window, cx| {
-                                gpui_kit::component::tooltip::Tooltip::new(text.clone())
-                                    .build(window, cx)
-                            }
-                        }),
-                )
-                .children(action)
-                .into_any_element();
-        }
         h_flex()
             .id("status-footer")
             .flex_shrink_0()
@@ -1402,6 +1894,7 @@ impl RevryApp {
             .px(space::MD)
             .py(space::SM)
             .gap(space::SM)
+            .bg(look.c(|p| p.panel))
             .border_t_1()
             .border_color(look.c(|p| p.border))
             .child(
@@ -1434,7 +1927,6 @@ impl RevryApp {
                     }),
             )
             .children(action)
-            .into_any_element()
     }
 
     /// A quiet note above the status footer when a release is out.
@@ -1529,93 +2021,112 @@ impl RevryApp {
         Some(column.into_any_element())
     }
 
-    fn render_sidebar(
+    /// One item of the rail: an icon over its label. The background and the
+    /// text ease to the hover look with the Press spring.
+    fn rail_item(
         &self,
+        item: RailItem,
+        id: &'static str,
+        label: &'static str,
+        icon: IconName,
+        active: bool,
         look: &Look,
-        window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let collapsed = self.prefs.sidebar_collapsed;
-        let content = if collapsed {
+    ) -> AnyElement {
+        let look = *look;
+        let hovered = self.hover == Some(Hover::Rail(item));
+        let on_hover = cx.listener(move |this, on: &bool, _, cx| {
+            this.set_hover(Hover::Rail(item), *on, cx)
+        });
+        let on_click = cx.listener(move |this, _: &gpui_kit::ClickEvent, window, cx| match item {
+            RailItem::Library => this.show_library(window, cx),
+            RailItem::Settings => this.open_settings(Category::Recording, window, cx),
+        });
+        Eased::new((id, 1usize), hovered, move |t| {
+            let color = if active {
+                look.c(|p| p.text)
+            } else {
+                Look::mix(look.c(|p| p.text_muted), look.c(|p| p.text), t)
+            };
             v_flex()
-                .id("sidebar-rail")
-                .w(size::RAIL)
-                .h_full()
-                .child(
-                    h_flex()
-                        .flex_shrink_0()
-                        .h(size::BAR)
-                        .justify_center()
-                        .border_b_1()
-                        .border_color(look.c(|p| p.border))
-                        .child(brand_mark()),
-                )
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .items_center()
-                        .pt(space::SM)
-                        .gap(space::XS)
-                        .child(
-                            Button::new("sidebar-toggle")
-                                .ghost()
-                                .icon(IconName::PanelLeftOpen)
-                                .tooltip("Expand sidebar (Ctrl+B)")
-                                .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
-                        )
-                        .child(
-                            Button::new("open-settings")
-                                .ghost()
-                                .icon(IconName::Settings)
-                                .tooltip("Settings (Ctrl+,)")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.open_settings(Category::Recording, window, cx)
-                                })),
-                        ),
-                )
-                .child(self.render_footer(look, true, cx))
+                .id(id)
+                .w_full()
+                .h(size::RAIL_ITEM_H)
+                .items_center()
+                .justify_center()
+                .gap(space::XXS)
+                .rounded(size::RADIUS)
+                .cursor_pointer()
+                .bg(if active {
+                    look.c(|p| p.selected)
+                } else {
+                    Look::mix(look.c(|p| p.panel), look.c(|p| p.hover), t)
+                })
+                .text_color(color)
+                .child(gpui_kit::component::Icon::new(icon).text_color(color))
+                .child(div().text_size(text::DETAIL).child(label))
+                .on_click(on_click)
+                .on_hover(on_hover)
+                .tooltip(move |window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new(label).build(window, cx)
+                })
                 .test_support()
                 .into_any_element()
-        } else {
-            v_flex()
-                .id("sidebar-content")
-                .w(size::SIDEBAR)
-                .h_full()
-                .child(self.render_header(look, cx))
-                .child(self.render_library(look, cx))
-                .children(self.render_update(look, cx))
-                .child(self.render_footer(look, false, cx))
-                .test_support()
-                .into_any_element()
-        };
-        let rem = window.rem_size();
-        let (from, to) = if collapsed {
-            (size::SIDEBAR.to_pixels(rem), size::RAIL.to_pixels(rem))
-        } else {
-            (size::RAIL.to_pixels(rem), size::SIDEBAR.to_pixels(rem))
-        };
-        let motion = Motion::Panel.duration(cx.reduce_motion());
-        div()
-            .id("sidebar")
+        })
+        .into_any_element()
+    }
+
+    /// The navigation rail: the brand, Library and Settings.
+    fn render_rail(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
+        let main = self.screen == Screen::Main;
+        v_flex()
+            .id("rail")
             .flex_shrink_0()
+            .w(size::RAIL)
             .h_full()
-            .overflow_hidden()
             .bg(look.c(|p| p.panel))
             .border_r_1()
             .border_color(look.c(|p| p.border))
-            .child(content)
-            .map(|el| {
-                if self.toggles == 0 || motion.is_zero() {
-                    el.w(to).into_any_element()
-                } else {
-                    el.with_animation(
-                        ("sidebar-width", self.toggles),
-                        Animation::new(motion).with_easing(Motion::ease),
-                        move |el, t| el.w(from + (to - from) * t),
-                    )
-                    .into_any_element()
-                }
-            })
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .h(size::BAR)
+                    .justify_center()
+                    .child(brand_mark()),
+            )
+            .child(
+                v_flex()
+                    .flex_1()
+                    .px(space::XS)
+                    .gap(space::XS)
+                    .child(self.rail_item(
+                        RailItem::Library,
+                        "rail-library",
+                        "Library",
+                        IconName::GalleryVerticalEnd,
+                        main,
+                        look,
+                        cx,
+                    ))
+                    .child(self.rail_item(
+                        RailItem::Settings,
+                        "rail-settings",
+                        "Settings",
+                        IconName::Settings,
+                        self.screen == Screen::Settings,
+                        look,
+                        cx,
+                    )),
+            )
+            .test_support()
+    }
+
+    /// The Library item: close Settings, leave the clip.
+    fn show_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.screen == Screen::Settings {
+            self.close_setup(window, cx);
+        }
+        self.back_to_library(window, cx);
     }
 }
 
@@ -1629,28 +2140,30 @@ pub(super) fn brand_mark() -> impl IntoElement {
     .size(size::BRAND)
 }
 
-/// A 16:9 thumbnail slot. The slot keeps its size while the image loads,
-/// so rows do not move.
-fn thumb_box(thumb: Option<Result<PathBuf, String>>, look: &Look) -> impl IntoElement {
+/// The thumbnail of a card: 16:9, with the length in a badge. The slot
+/// keeps its height while the image loads, so cards do not move.
+fn card_thumb(
+    thumb: Option<Result<PathBuf, String>>,
+    height: f32,
+    duration: Option<std::time::Duration>,
+    look: &Look,
+) -> impl IntoElement {
     let slot = div()
-        .flex_shrink_0()
-        .w(size::THUMB_W)
-        .h(size::THUMB_H)
-        .rounded(size::RADIUS)
+        .relative()
+        .w_full()
+        .h(px(height))
         .overflow_hidden()
-        .border_1()
-        .border_color(look.c(|p| p.border))
         .bg(look.c(|p| p.stage))
         .flex()
         .items_center()
         .justify_center();
-    match thumb {
+    let slot = match thumb {
         Some(Ok(path)) => slot.child(
             img(path)
                 .size_full()
                 .object_fit(ObjectFit::Cover)
                 .with_fallback({
-                    let color = look.c(|p| p.text_muted);
+                    let color = look.c(|p| p.on_stage);
                     move || {
                         gpui_kit::component::Icon::new(IconName::TriangleAlert)
                             .text_color(color)
@@ -1661,30 +2174,60 @@ fn thumb_box(thumb: Option<Result<PathBuf, String>>, look: &Look) -> impl IntoEl
         Some(Err(_)) => slot.child(
             gpui_kit::component::Icon::new(IconName::TriangleAlert)
                 .small()
-                .text_color(look.c(|p| p.text_muted)),
+                .text_color(look.c(|p| p.on_stage)),
         ),
         None => slot.bg(look.c(|p| p.hover)),
-    }
+    };
+    slot.children(duration.map(|d| {
+        div()
+            .absolute()
+            .bottom(space::XS)
+            .right(space::XS)
+            .px(space::XS)
+            .rounded(size::RADIUS)
+            .bg(look.c(|p| p.stage).opacity(0.78))
+            .font_family(look.mono_font())
+            .text_size(text::DETAIL)
+            .text_color(look.c(|p| p.on_stage))
+            .child(format_duration(d))
+    }))
+}
+
+/// Size and date under the title of a card.
+fn card_detail_line(clip: &Clip, look: &Look) -> impl IntoElement {
+    div()
+        .truncate()
+        .font_family(look.mono_font())
+        .text_size(text::DETAIL)
+        .text_color(look.c(|p| p.text_muted))
+        .child(card_detail(clip))
 }
 
 impl RevryApp {
-    /// Run `f` on the stage only while the library screen shows, so keys
-    /// do not change a clip that is hidden behind Settings.
+    /// Run `f` on the stage only while the Clip page shows, so keys do not
+    /// change a clip that is hidden behind the library or Settings.
     fn on_stage(
         &mut self,
         cx: &mut Context<Self>,
         f: impl FnOnce(&mut Stage, &mut Context<Stage>),
     ) {
-        if self.screen == Screen::Main {
+        if self.screen == Screen::Main && self.page == Page::Clip {
             self.stage.update(cx, f);
         }
     }
 
+    /// Escape: close the rename field, else the popover or job of the
+    /// stage, else leave the clip. On the Library page it does nothing.
     fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.screen {
-            Screen::Main if self.rename.is_some() => self.cancel_rename(window, cx),
-            Screen::Main => self.stage.update(cx, |s, cx| s.dismiss(cx)),
-            Screen::Settings => {
+        match (self.screen, self.page) {
+            (Screen::Main, _) if self.rename.is_some() => self.cancel_rename(window, cx),
+            (Screen::Main, Page::Clip) => {
+                if !self.stage.update(cx, |s, cx| s.dismiss(cx)) {
+                    self.back_to_library(window, cx);
+                }
+            }
+            (Screen::Main, Page::Library) | (Screen::Wizard, _) => {}
+            (Screen::Settings, _) => {
                 let recording = self
                     .setup
                     .as_ref()
@@ -1693,27 +2236,37 @@ impl RevryApp {
                     self.close_setup(window, cx);
                 }
             }
-            Screen::Wizard => {}
         }
     }
 
-    fn render_main(
-        &mut self,
-        look: &Look,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        h_flex()
+    /// The rail, the page, the update note and the status bar.
+    fn render_shell(&self, look: &Look, page: AnyElement, cx: &mut Context<Self>) -> AnyElement {
+        v_flex()
             .size_full()
-            .items_start()
-            .child(self.render_sidebar(look, window, cx))
-            .child(div().flex_1().h_full().min_w_0().child(self.stage.clone()))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .items_start()
+                    .child(self.render_rail(look, cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .h_full()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .child(page),
+                    ),
+            )
+            .children(self.render_update(look, cx))
+            .child(self.render_footer(look, cx))
+            .children(self.render_toast(look, cx))
             .when_some(self.opts.config_error.clone(), |el, err| {
                 el.child(
                     div()
                         .id("config-error")
                         .absolute()
-                        .bottom_0()
+                        .bottom(size::BAR)
                         .right_0()
                         .m(space::LG)
                         .p(space::MD)
@@ -1736,13 +2289,31 @@ impl RevryApp {
 impl Render for RevryApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let look = *Look::global(cx);
+        let reduce = cx.reduce_motion();
+        // The page enters once when the page changes (Enter role): the
+        // final layout is built first, then one animation runs.
         let body = match (&self.screen, &self.setup) {
-            (Screen::Wizard | Screen::Settings, Some(setup)) => reveal(
+            (Screen::Wizard, Some(setup)) => enter(
                 div().size_full().child(setup.clone()),
-                ("setup-screen", self.screen as usize),
-                cx,
+                ("page", 1usize),
+                reduce,
             ),
-            _ => self.render_main(&look, window, cx),
+            (Screen::Settings, Some(setup)) => {
+                let page = enter(
+                    div().size_full().child(setup.clone()),
+                    ("page", 2usize),
+                    reduce,
+                );
+                self.render_shell(&look, page, cx)
+            }
+            _ => {
+                let (key, page) = match self.page {
+                    Page::Library => (3usize, self.render_library(&look, window, cx)),
+                    Page::Clip => (4usize, self.render_clip_page(&look, cx)),
+                };
+                let page = enter(div().size_full().child(page), ("page", key), reduce);
+                self.render_shell(&look, page, cx)
+            }
         };
         div()
             .id("revry-app")
@@ -1755,11 +2326,16 @@ impl Render for RevryApp {
             .on_action(cx.listener(|this, _: &TogglePlay, _, cx| {
                 this.on_stage(cx, |s, cx| s.toggle_play(cx));
             }))
-            .on_action(cx.listener(|this, _: &SeekBack, _, cx| {
-                this.on_stage(cx, |s, cx| s.seek_by(true, SEEK_STEP, cx));
+            .on_action(cx.listener(|this, _: &ToggleMute, _, cx| {
+                this.on_stage(cx, |s, cx| s.toggle_volume_mute(cx));
             }))
-            .on_action(cx.listener(|this, _: &SeekForward, _, cx| {
-                this.on_stage(cx, |s, cx| s.seek_by(false, SEEK_STEP, cx));
+            .on_action(cx.listener(|this, _: &SeekBack, _, cx| match this.page {
+                Page::Library if this.screen == Screen::Main => this.select_step(Arrow::Left, cx),
+                _ => this.on_stage(cx, |s, cx| s.seek_by(true, SEEK_STEP, cx)),
+            }))
+            .on_action(cx.listener(|this, _: &SeekForward, _, cx| match this.page {
+                Page::Library if this.screen == Screen::Main => this.select_step(Arrow::Right, cx),
+                _ => this.on_stage(cx, |s, cx| s.seek_by(false, SEEK_STEP, cx)),
             }))
             .on_action(cx.listener(|this, _: &SetIn, _, cx| {
                 this.on_stage(cx, |s, cx| s.mark_in(cx));
@@ -1797,26 +2373,31 @@ impl Render for RevryApp {
             .on_action(cx.listener(|this, _: &MuteTrack3, _, cx| this.mute(2, cx)))
             .on_action(cx.listener(|this, _: &MuteTrack4, _, cx| this.mute(3, cx)))
             .on_action(cx.listener(|this, _: &SelectPrev, _, cx| {
-                if this.screen == Screen::Main {
-                    this.select_offset(-1, cx)
+                if this.screen == Screen::Main && this.page == Page::Library {
+                    this.select_step(Arrow::Up, cx)
                 }
             }))
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| {
-                if this.screen == Screen::Main {
-                    this.select_offset(1, cx)
+                if this.screen == Screen::Main && this.page == Page::Library {
+                    this.select_step(Arrow::Down, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &OpenClip, _, cx| {
+                if this.screen == Screen::Main && this.page == Page::Library {
+                    this.open_selected(cx)
                 }
             }))
             .on_action(
                 cx.listener(|this, _: &FocusSearch, window, cx| this.focus_search(window, cx)),
             )
             .on_action(cx.listener(|this, _: &RenameClip, window, cx| {
-                if let Some(path) = this.selected.clone() {
+                if let Some(path) = this.target_path(cx) {
                     this.start_rename(path, window, cx)
                 }
             }))
-            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
-                if this.screen == Screen::Main {
-                    this.toggle_sidebar(cx)
+            .on_action(cx.listener(|this, _: &DeleteClip, _, cx| {
+                if let Some(path) = this.target_path(cx) {
+                    this.delete_clip(path, cx)
                 }
             }))
             .on_action(cx.listener(|this, _: &ThemeOledPitch, w, cx| {

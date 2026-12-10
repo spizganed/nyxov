@@ -25,6 +25,7 @@ pub use edit::{ExportError, ExportOptions, TrackEdit, export};
 pub use encoder::Encoder;
 pub use frame::{EncodedPacket, PixelFormat, Plane, TIME_BASE_DEN, VideoFrame};
 pub use gpu::{GpuFrame, Importer};
+pub use mix::{ALL_TITLE, derived_all};
 pub use mux::{Container, RemuxOptions, mute_tracks, remux, save, save_mkv, stream_title, trim};
 pub use probe::probe;
 pub use shrink::{

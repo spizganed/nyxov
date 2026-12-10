@@ -11,7 +11,7 @@
 //!   stats file in a temporary directory.
 //!
 //! The output is H.264 (it plays in Discord, browsers and phones) and one
-//! Opus audio track "Mix" that adds all input tracks (`mix.rs`). The encoder
+//! Opus audio track "All" that adds all input tracks (`mix.rs`). The encoder
 //! candidates come from `candidates`, limited to H.264. Each option set of a
 //! candidate gets the job rate control on top (`with_rate`). `Auto` has no
 //! software candidate: the spec allows software only on user request.
@@ -33,7 +33,7 @@ use revry_core::GpuProfile;
 use crate::backend::{Backend, BackendPreference, Candidate, Codec, EncoderOptions, candidates};
 use crate::frame::{EncodedPacket, TIME_BASE_DEN};
 use crate::gpu::{self, BufRef};
-use crate::mix::Mixer;
+use crate::mix::{ALL_TITLE, Mixer, derived_streams};
 use crate::mux::{Container, add_copy_stream, copied_metadata, stream_metadata};
 use crate::{EncodeError, init};
 
@@ -57,12 +57,10 @@ pub const FALLBACK_AUDIO_KBPS: u32 = 48;
 /// The mix gets `MIX_AUDIO_KBPS` only when it uses at most this share of the
 /// stream budget.
 const MAX_MIX_SHARE: f64 = 0.25;
-/// Title of the mixed audio track.
-const MIX_TITLE: &str = "Mix";
 /// Bytes in one MB of the target.
 const MB: f64 = 1_000_000.0;
 /// Time base of the video encoder.
-const ENC_TB: Rational = Rational(1, 90_000);
+pub(crate) const ENC_TB: Rational = Rational(1, 90_000);
 
 /// What the user wants.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -267,8 +265,10 @@ fn open_mixer(
     if probe.audio.is_empty() {
         return Ok(None);
     }
-    let mut mixer = Mixer::open(kbps * 1000, MIX_TITLE)?;
-    for &ai in &probe.audio {
+    let mut mixer = Mixer::open(kbps * 1000, ALL_TITLE)?;
+    // An "All" track of the input is derived: the mix adds the others.
+    let derived = derived_streams(ictx, &probe.audio);
+    for &ai in probe.audio.iter().filter(|i| !derived.contains(i)) {
         let st = ictx
             .stream(ai)
             .ok_or_else(|| ShrinkError::BadInput("audio stream vanished".into()))?;
@@ -446,11 +446,11 @@ struct Probe {
     audio: Vec<usize>,
 }
 
-const NS: Rational = Rational(1, 1_000_000_000);
+pub(crate) const NS: Rational = Rational(1, 1_000_000_000);
 
 /// Pixels to cut from the coded picture: the container frame cropping.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct Crop {
+pub(crate) struct Crop {
     top: u32,
     bottom: u32,
     left: u32,
@@ -459,7 +459,7 @@ struct Crop {
 
 impl Crop {
     /// Read the frame-cropping side data of stream parameters.
-    fn from_parameters(par: &codec::Parameters) -> Self {
+    pub(crate) fn from_parameters(par: &codec::Parameters) -> Self {
         use ff::ffi::AVPacketSideDataType::AV_PKT_DATA_FRAME_CROPPING;
         // SAFETY: `as_ptr` gives the valid `AVCodecParameters` of `par`.
         // `coded_side_data` points to `nb_coded_side_data` entries, and each
@@ -495,11 +495,20 @@ impl Crop {
     }
 
     /// Size left after the crop, or `None` when nothing is left.
-    fn apply_to(self, width: u32, height: u32) -> Option<(u32, u32)> {
+    pub(crate) fn apply_to(self, width: u32, height: u32) -> Option<(u32, u32)> {
         let w = width.checked_sub(self.left.checked_add(self.right)?)?;
         let h = height.checked_sub(self.top.checked_add(self.bottom)?)?;
         (w > 0 && h > 0).then_some((w, h))
     }
+}
+
+/// The frame rate of a video stream. A stream with no rate gets 30 fps.
+pub(crate) fn stream_fps(st: &format::stream::Stream<'_>) -> Rational {
+    let positive = |f: Rational| f.numerator() > 0 && f.denominator() > 0;
+    [st.avg_frame_rate(), st.rate()]
+        .into_iter()
+        .find(|f| positive(*f))
+        .unwrap_or(Rational(30, 1))
 }
 
 fn scan(input: &Path) -> Result<Probe, ShrinkError> {
@@ -509,20 +518,7 @@ fn scan(input: &Path) -> Result<Probe, ShrinkError> {
         .best(media::Type::Video)
         .ok_or_else(|| ShrinkError::BadInput("no video stream".into()))?;
     let crop = Crop::from_parameters(&video.parameters());
-    let (video_idx, fps) = {
-        let f = video.avg_frame_rate();
-        let f = if f.numerator() > 0 && f.denominator() > 0 {
-            f
-        } else {
-            let r = video.rate();
-            if r.numerator() > 0 && r.denominator() > 0 {
-                r
-            } else {
-                Rational(30, 1)
-            }
-        };
-        (video.index(), f)
-    };
+    let (video_idx, fps) = (video.index(), stream_fps(&video));
     let tbs: Vec<Rational> = ictx.streams().map(|s| s.time_base()).collect();
     let audio: Vec<usize> = ictx
         .streams()
@@ -577,9 +573,9 @@ fn again(e: &ff::Error) -> bool {
 }
 
 /// Output file with its stream time bases (known after the header).
-struct Out {
-    octx: format::context::Output,
-    tb: Vec<Rational>,
+pub(crate) struct Out {
+    pub(crate) octx: format::context::Output,
+    pub(crate) tb: Vec<Rational>,
 }
 
 impl Out {
@@ -600,9 +596,9 @@ impl Out {
 }
 
 /// Video: decoder, scaler, optional VA-API uploader and encoder.
-struct VideoPipe<'a> {
+pub(crate) struct VideoPipe<'a> {
     dec: decoder::Video,
-    enc: encoder::Video,
+    pub(crate) enc: encoder::Video,
     /// VA-API frames context for CPU-frame upload when encoding with VA-API.
     upload: Option<&'a BufRef>,
     /// The scaler and the input (format, width, height) it was built for.
@@ -616,23 +612,71 @@ struct VideoPipe<'a> {
     crop: Crop,
     coded: (u32, u32),
     /// Time of the last frame in ns, for progress.
-    last_ns: i64,
+    pub(crate) last_ns: i64,
+    /// Frames outside `[from, to)` ns of the output timeline are dropped.
+    /// A trim sets it: the decoder starts at a keyframe before the start.
+    window_ns: Option<(i64, i64)>,
+    /// The last frame before the window start. It is on screen at the
+    /// start, so it opens the window at time 0 when no frame starts there.
+    held: Option<frame::Video>,
+    /// Index of the video stream in the output file.
+    out_index: usize,
 }
 
-impl VideoPipe<'_> {
-    fn send(&mut self, pkt: &ff::Packet, out: &mut Option<Out>) -> Result<(), ShrinkError> {
+impl<'a> VideoPipe<'a> {
+    /// A pipe from the decoder of `vst` into `enc`. Output times start at
+    /// `origin_ns` of the input clock. `fmt` is the pixel format that the
+    /// encoder takes (or the software format of the VA-API frames).
+    /// `out_index` is the output stream of the video.
+    pub(crate) fn open(
+        vst: &format::stream::Stream<'_>,
+        enc: encoder::Video,
+        upload: Option<&'a BufRef>,
+        fmt: Pixel,
+        crop: Crop,
+        origin_ns: i64,
+        window_ns: Option<(i64, i64)>,
+        out_index: usize,
+    ) -> Result<Self, EncodeError> {
+        let mut dec = codec::context::Context::from_parameters(vst.parameters())?.decoder();
+        // The decoder needs the packet time base for the times of its frames.
+        dec.set_packet_time_base(vst.time_base());
+        let dec = dec.video()?;
+        let coded = (dec.width(), dec.height());
+        let (width, height) = (enc.width(), enc.height());
+        Ok(Self {
+            dec,
+            enc,
+            upload,
+            scaler: None,
+            in_tb: vst.time_base(),
+            origin_pts: origin_ns.rescale(NS, vst.time_base()),
+            width,
+            height,
+            fmt,
+            crop,
+            coded,
+            last_ns: 0,
+            window_ns,
+            held: None,
+            out_index,
+        })
+    }
+
+    pub(crate) fn send(&mut self, pkt: &ff::Packet, out: &mut Option<Out>) -> Result<(), EncodeError> {
         self.dec.send_packet(pkt)?;
         self.drain_dec(out)
     }
 
-    fn finish(&mut self, out: &mut Option<Out>) -> Result<(), ShrinkError> {
+    pub(crate) fn finish(&mut self, out: &mut Option<Out>) -> Result<(), EncodeError> {
         self.dec.send_eof()?;
         self.drain_dec(out)?;
+        self.flush_held(out)?;
         self.enc.send_eof()?;
         self.drain_enc(out)
     }
 
-    fn drain_dec(&mut self, out: &mut Option<Out>) -> Result<(), ShrinkError> {
+    fn drain_dec(&mut self, out: &mut Option<Out>) -> Result<(), EncodeError> {
         let mut f = frame::Video::empty();
         loop {
             match self.dec.receive_frame(&mut f) {
@@ -647,7 +691,7 @@ impl VideoPipe<'_> {
     /// size is left alone: the decoder has cropped it already. Returns
     /// whether the frame changed. The cropped planes may be unaligned, so
     /// the caller sends such a frame through the scaler.
-    fn cut_padding(&self, f: &mut frame::Video) -> Result<bool, ShrinkError> {
+    fn cut_padding(&self, f: &mut frame::Video) -> Result<bool, EncodeError> {
         if self.crop.is_none() || (f.width(), f.height()) != self.coded {
             return Ok(false);
         }
@@ -668,10 +712,40 @@ impl VideoPipe<'_> {
         Ok(true)
     }
 
-    fn encode(&mut self, f: &mut frame::Video, out: &mut Option<Out>) -> Result<(), ShrinkError> {
+    fn encode(&mut self, f: &mut frame::Video, out: &mut Option<Out>) -> Result<(), EncodeError> {
         let ts = f.timestamp().or(f.pts()).unwrap_or(0);
         self.last_ns = ts.rescale(self.in_tb, NS) - self.origin_pts.rescale(self.in_tb, NS);
+        if let Some((from, to)) = self.window_ns {
+            if self.last_ns < from {
+                self.held = Some(f.clone());
+                return Ok(());
+            }
+            if self.last_ns > from {
+                self.flush_held(out)?;
+            }
+            self.held = None;
+            if self.last_ns >= to {
+                return Ok(());
+            }
+        }
         let pts = (ts - self.origin_pts).rescale(self.in_tb, ENC_TB);
+        self.emit(f, pts, out)
+    }
+
+    /// Encode the held frame at the start of the window.
+    fn flush_held(&mut self, out: &mut Option<Out>) -> Result<(), EncodeError> {
+        if let (Some(mut f), Some((from, _))) = (self.held.take(), self.window_ns) {
+            self.emit(&mut f, from.rescale(NS, ENC_TB), out)?;
+        }
+        Ok(())
+    }
+
+    fn emit(
+        &mut self,
+        f: &mut frame::Video,
+        pts: i64,
+        out: &mut Option<Out>,
+    ) -> Result<(), EncodeError> {
         let cropped = self.cut_padding(f)?;
         let same = !cropped
             && f.format() == self.fmt
@@ -718,14 +792,14 @@ impl VideoPipe<'_> {
         self.drain_enc(out)
     }
 
-    fn drain_enc(&mut self, out: &mut Option<Out>) -> Result<(), ShrinkError> {
+    fn drain_enc(&mut self, out: &mut Option<Out>) -> Result<(), EncodeError> {
         let mut pkt = ff::Packet::empty();
         loop {
             match self.enc.receive_packet(&mut pkt) {
                 Ok(()) => {
                     if let Some(o) = out {
-                        pkt.set_stream(0);
-                        pkt.rescale_ts(ENC_TB, o.tb[0]);
+                        pkt.set_stream(self.out_index);
+                        pkt.rescale_ts(ENC_TB, o.tb[self.out_index]);
                         pkt.write_interleaved(&mut o.octx)?;
                     }
                 }
@@ -789,7 +863,7 @@ const RATE_KEYS: [&str; 12] = [
 ///
 /// The candidate set keeps its other keys, for example `bf` of the full
 /// VA-API set. The keys in `job` replace the keys of the same name.
-fn with_rate(set: &EncoderOptions, job: EncoderOptions) -> EncoderOptions {
+pub(crate) fn with_rate(set: &EncoderOptions, job: EncoderOptions) -> EncoderOptions {
     let mut out: EncoderOptions = set
         .iter()
         .filter(|(k, _)| !RATE_KEYS.contains(k) && !job.iter().any(|(j, _)| j == k))
@@ -799,7 +873,7 @@ fn with_rate(set: &EncoderOptions, job: EncoderOptions) -> EncoderOptions {
     out
 }
 
-fn open_video(
+pub(crate) fn open_video(
     c: &Candidate,
     options: &EncoderOptions,
     width: u32,
@@ -869,31 +943,11 @@ fn run_pass(
     prog: &mut Progress<'_>,
 ) -> Result<(), ShrinkError> {
     let mut ictx = format::input(input)?;
-    let tbs: Vec<Rational> = ictx.streams().map(|s| s.time_base()).collect();
     let (mut vpipe, mut out, mut mixer) = {
         let vst = ictx
             .stream(probe.video)
             .ok_or_else(|| ShrinkError::BadInput("video stream vanished".into()))?;
-        let mut dec = codec::context::Context::from_parameters(vst.parameters())?.decoder();
-        // The decoder needs the packet time base for the times of its frames.
-        dec.set_packet_time_base(vst.time_base());
-        let dec = dec.video()?;
-        let (width, height) = (venc.width(), venc.height());
-        let (dec_w, dec_h) = (dec.width(), dec.height());
-        let vpipe = VideoPipe {
-            dec,
-            enc: venc,
-            upload,
-            scaler: None,
-            in_tb: tbs[probe.video],
-            origin_pts: probe.origin_ns.rescale(NS, tbs[probe.video]),
-            width,
-            height,
-            fmt: vfmt,
-            crop: probe.crop,
-            coded: (dec_w, dec_h),
-            last_ns: 0,
-        };
+        let vpipe = VideoPipe::open(&vst, venc, upload, vfmt, probe.crop, probe.origin_ns, None, 0)?;
         let mut mixer = None;
         let out = match output {
             None => None,
@@ -970,7 +1024,7 @@ fn container_header(c: Container) -> Dictionary<'static> {
 ///
 /// Shrink writes H.264 only. It never falls back to a software encoder in
 /// `Auto`.
-fn usable(
+pub(crate) fn usable(
     profile: &GpuProfile,
     preference: BackendPreference,
 ) -> Result<Vec<Candidate>, EncodeError> {
@@ -993,6 +1047,60 @@ fn usable(
         return Err(EncodeError::NoEncoder(skipped));
     }
     Ok(out)
+}
+
+/// Frames between keyframes of an encode: 2 s.
+pub(crate) fn default_gop(fps: Rational) -> u32 {
+    (fps.numerator() as u32 * 2 / fps.denominator().max(1) as u32).max(1)
+}
+
+/// An open video encoder for a single pass.
+pub(crate) struct OpenedVideo {
+    pub(crate) enc: encoder::Video,
+    /// The VA-API frames context that `enc` uploads into.
+    pub(crate) upload: Option<BufRef>,
+    /// The pixel format that the encoder takes.
+    pub(crate) fmt: Pixel,
+}
+
+/// Open the first candidate and option set that works, for one pass of a
+/// job with rate control `rate`. The size is the output size.
+pub(crate) fn open_single_pass(
+    cands: &[Candidate],
+    rate: Rate,
+    (w, h): (u32, u32),
+    fps: Rational,
+) -> Result<OpenedVideo, EncodeError> {
+    let mut attempts = Vec::new();
+    for c in cands {
+        let upload = if c.backend == Backend::Vaapi {
+            match gpu::vaapi_upload_frames(c.vendor, w, h) {
+                Ok(f) => Some(f),
+                Err(e) => {
+                    attempts.push(format!("{}: {e}", c.encoder));
+                    continue;
+                }
+            }
+        } else {
+            None
+        };
+        let fmt = match c.backend {
+            Backend::Software => Pixel::YUV420P,
+            Backend::Nvenc | Backend::Vaapi => Pixel::NV12,
+        };
+        for set in &c.option_sets {
+            let gop = default_gop(fps);
+            let o = with_rate(
+                set,
+                video_options(c.backend, c.codec, rate, Pass::Single, false, gop, None),
+            );
+            match open_video(c, &o, w, h, fps, fmt, upload.as_ref()) {
+                Ok(enc) => return Ok(OpenedVideo { enc, upload, fmt }),
+                Err(e) => attempts.push(format!("{} {:?}: {e}", c.encoder, o)),
+            }
+        }
+    }
+    Err(EncodeError::NoEncoder(attempts))
 }
 
 /// Whether Shrink has an encoder for `profile`. A cheap check with no file
@@ -1114,7 +1222,7 @@ fn shrink_inner(
             .ok_or_else(|| ShrinkError::BadInput("crop leaves no picture".into()))?;
         (w & !1, h & !1)
     };
-    let gop = (probe.fps.numerator() as u32 * 2 / probe.fps.denominator().max(1) as u32).max(1);
+    let gop = default_gop(probe.fps);
     let tmp = TempDir::new()?;
     let stats = tmp.0.join("pass.log");
     let stats = stats.to_string_lossy().into_owned();

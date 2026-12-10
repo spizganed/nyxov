@@ -13,7 +13,7 @@ use gpui_kit::component::{Disableable, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Context, CursorStyle, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, ObjectFit, ParentElement, Pixels, StatefulInteractiveElement, Styled,
+    MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement, Pixels, StatefulInteractiveElement, Styled,
     StyledImage, canvas, div, img, relative,
 };
 
@@ -66,7 +66,7 @@ impl Stage {
             DeckTab::Audio => div()
                 .text_size(text::DETAIL)
                 .text_color(look.c(|p| p.text_muted))
-                .child("The saved file gets one track that mixes the tracks at these levels. The preview plays without sound.")
+                .child("The saved file gets one track that mixes the tracks at these levels. The preview plays the same mix.")
                 .into_any_element(),
         };
         let tab = |id: &'static str, label: &'static str, key: &str, which: DeckTab| {
@@ -181,37 +181,52 @@ impl Stage {
         (x - b.origin.x).as_f32() / w
     }
 
+    /// A press on a handle grabs it where it is: the handle does not move
+    /// until the pointer moves. A press elsewhere seeks.
     fn strip_press(&mut self, x: Pixels, cx: &mut Context<Self>) {
         let at = self.strip_fraction(x);
         let width = self.strip_bounds.get().size.width.as_f32().max(1.0);
         let tolerance = size::HANDLE_HIT.as_f32() / width;
-        let handle = self
-            .trim()
-            .and_then(|t| edit::pick_handle(&t, at, tolerance));
-        if let Some(ed) = self.editor.as_mut() {
-            ed.drag = handle;
+        let grabbed = self.trim().and_then(|t| {
+            let handle = edit::pick_handle(&t, at, tolerance)?;
+            let (a, b) = t.fractions();
+            Some((handle, if handle == Handle::In { a } else { b } - at))
+        });
+        let Some(ed) = self.editor.as_mut() else {
+            return;
+        };
+        match grabbed {
+            Some((handle, grab)) => {
+                ed.drag = Some(handle);
+                ed.grab = grab;
+                // Repaint, so the window starts to follow the pointer.
+                cx.notify();
+            }
+            None => {
+                ed.drag = None;
+                self.strip_move(x, cx);
+            }
         }
-        self.strip_move(x, cx);
     }
 
     fn strip_move(&mut self, x: Pixels, cx: &mut Context<Self>) {
-        let at = self.strip_fraction(x).clamp(0.0, 1.0);
-        let t = self.duration().mul_f32(at);
+        let at = self.strip_fraction(x);
+        let duration = self.duration();
         let Some(ed) = self.editor.as_mut() else {
             return;
         };
         let to = match (ed.drag, ed.trim.as_mut()) {
             (Some(Handle::In), Some(trim)) => {
-                trim.set_start(edit::snap_back(&ed.keyframes, t));
+                trim.set_start(duration.mul_f32((at + ed.grab).clamp(0.0, 1.0)));
                 trim.start()
             }
             (Some(Handle::Out), Some(trim)) => {
-                trim.set_end(t);
+                trim.set_end(duration.mul_f32((at + ed.grab).clamp(0.0, 1.0)));
                 trim.end()
             }
-            _ => t,
+            _ => duration.mul_f32(at.clamp(0.0, 1.0)),
         };
-        // The picture follows the pointer. Skip seeks under one frame at
+        // The picture follows the handle. Skip seeks under one frame at
         // 60 fps.
         if to.abs_diff(self.position) >= Duration::from_millis(16) {
             self.seek(to, cx);
@@ -237,6 +252,8 @@ impl Stage {
         let (a, b) = ed.trim.map_or((0.0, 1.0), |t| t.fractions());
         let playhead = edit::fraction(self.position, self.duration());
         let bounds = self.strip_bounds.clone();
+        let dragging = ed.drag.is_some();
+        let this = cx.entity().downgrade();
         let signal = look.c(|p| p.signal);
         let dim = look.c(|p| p.panel).opacity(DIM_OUTSIDE);
         let frames = ed.strip.iter().enumerate().map(|(n, slot)| {
@@ -295,9 +312,30 @@ impl Stage {
             .relative()
             .size_full()
             .child(
-                canvas(move |bnd, _, _| bounds.set(bnd), |_, _, _, _| {})
-                    .absolute()
-                    .size_full(),
+                canvas(
+                    move |bnd, _, _| bounds.set(bnd),
+                    move |_, _, window, _| {
+                        // While a handle is dragged, the window gets the
+                        // pointer, so the drag goes on outside the strip.
+                        if !dragging {
+                            return;
+                        }
+                        let moved = this.clone();
+                        window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
+                            if phase.bubble() && ev.pressed_button == Some(MouseButton::Left) {
+                                let _ = moved.update(cx, |t, cx| t.strip_move(ev.position.x, cx));
+                            }
+                        });
+                        let released = this.clone();
+                        window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                            if phase.bubble() {
+                            let _ = released.update(cx, |t, cx| t.strip_release(cx));
+                            }
+                        });
+                    },
+                )
+                .absolute()
+                .size_full(),
             )
             .child(reveal(
                 h_flex().size_full().children(frames),
@@ -369,17 +407,7 @@ impl Stage {
                             this.strip_press(ev.position.x, cx);
                         }),
                     )
-                    .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
-                        let dragging = this.editor.as_ref().is_some_and(|e| e.drag.is_some());
-                        if ev.pressed_button == Some(MouseButton::Left) && dragging {
-                            this.strip_move(ev.position.x, cx);
-                        }
-                    }))
                     .on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| this.strip_release(cx)),
-                    )
-                    .on_mouse_up_out(
                         MouseButton::Left,
                         cx.listener(|this, _, _, cx| this.strip_release(cx)),
                     )

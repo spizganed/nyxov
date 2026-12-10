@@ -11,7 +11,14 @@ pub const VOLUME_ON: &str = "revry/icons/volume-2.svg";
 /// Speaker with a cross: a muted track.
 pub const VOLUME_X: &str = "revry/icons/volume-x.svg";
 
-const ICONS: [(&str, &[u8]); 2] = [
+/// Pencil: rename.
+pub const PENCIL: &str = "revry/icons/pencil.svg";
+/// Bin: move to the Trash.
+pub const TRASH: &str = "revry/icons/trash-2.svg";
+
+const ICONS: [(&str, &[u8]); 4] = [
+    (PENCIL, include_bytes!("../assets/icons/pencil.svg")),
+    (TRASH, include_bytes!("../assets/icons/trash-2.svg")),
     (VOLUME_ON, include_bytes!("../assets/icons/volume-2.svg")),
     (VOLUME_X, include_bytes!("../assets/icons/volume-x.svg")),
 ];
@@ -45,7 +52,7 @@ mod tests {
 
     #[test]
     fn serves_the_revry_icons_and_the_kit_icons() {
-        for path in [VOLUME_ON, VOLUME_X] {
+        for path in [VOLUME_ON, VOLUME_X, PENCIL, TRASH] {
             let bytes = Assets.load(path).unwrap().unwrap();
             assert!(bytes.starts_with(b"<svg"), "{path}");
         }

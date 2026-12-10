@@ -1133,7 +1133,8 @@ fn synthetic_audio(tracks: &[Track], tx: &SyncSender<AudioChunk>, flags: &Flags)
     let mut next = Instant::now();
     while !flags.stop.load(Ordering::Relaxed) {
         let pts = start + (pos as i64 * 1_000_000_000) / i64::from(revry_audio::SAMPLE_RATE);
-        for (i, &track) in tracks.iter().enumerate() {
+        // `All` has no source: the mixer adds every source to it.
+        for (i, &track) in tracks.iter().enumerate().filter(|(_, t)| **t != Track::All) {
             let freq = 220.0 * (i as f32 + 2.0);
             let samples: Vec<f32> = (0..CHUNK)
                 .flat_map(|n| {

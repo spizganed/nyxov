@@ -274,7 +274,7 @@ impl Stage {
                 true,
                 format!(
                     "Shrink failed: no answer from the daemon ({e}). \
-                     Check the daemon status in the sidebar, then try again."
+                     Check the daemon status in the status bar, then try again."
                 ),
             ),
         };
@@ -393,7 +393,9 @@ impl Stage {
                     .outline()
                     .label("Cancel")
                     .tooltip("Cancel (Esc)")
-                    .on_click(cx.listener(|this, _, _, cx| this.dismiss(cx))),
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.dismiss(cx);
+                    })),
             );
             return reveal(busy, ("actions-busy", self.job_seq as usize), cx);
         }

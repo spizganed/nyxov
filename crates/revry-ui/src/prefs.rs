@@ -11,19 +11,36 @@ use crate::library::SortKey;
 use crate::tokens::{ThemeName, TypePreset};
 use crate::update::UpdateMode;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
     pub theme: ThemeName,
     #[serde(rename = "type")]
     pub preset: TypePreset,
-    pub sidebar_collapsed: bool,
     /// Order of the clip list.
     pub sort: SortKey,
     /// What the app does about new releases.
     pub updates: UpdateMode,
     /// Unix seconds of the last update check. 0 when never.
     pub last_update_check: u64,
+    /// Player volume in percent, 0 to 100.
+    pub volume: u8,
+    /// The player is muted. The volume stays for the unmute.
+    pub muted: bool,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self {
+            theme: ThemeName::default(),
+            preset: TypePreset::default(),
+            sort: SortKey::default(),
+            updates: UpdateMode::default(),
+            last_update_check: 0,
+            volume: 100,
+            muted: false,
+        }
+    }
 }
 
 /// Path of `ui.toml`.
@@ -67,10 +84,11 @@ mod tests {
         let prefs = Prefs {
             theme: ThemeName::DaylightPaper,
             preset: TypePreset::B,
-            sidebar_collapsed: true,
             sort: SortKey::Size,
             updates: UpdateMode::Auto,
             last_update_check: 1_700_000_000,
+            volume: 35,
+            muted: true,
         };
         prefs.save(&path).unwrap();
         assert_eq!(Prefs::load(&path), prefs);
@@ -78,6 +96,9 @@ mod tests {
         assert!(text.contains("theme = \"daylight-paper\""), "{text}");
         assert!(text.contains("sort = \"size\""), "{text}");
         assert!(text.contains("updates = \"auto\""), "{text}");
+        assert!(text.contains("volume = 35") && text.contains("muted = true"), "{text}");
+        std::fs::write(&path, "sort = \"size\"").unwrap();
+        assert_eq!((Prefs::load(&path).volume, Prefs::load(&path).muted), (100, false));
         std::fs::write(&path, "theme = 5").unwrap();
         assert_eq!(Prefs::load(&path), Prefs::default());
     }

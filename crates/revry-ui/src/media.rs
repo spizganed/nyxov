@@ -4,8 +4,8 @@
 //! The player decodes with the GPU when it can (NVDEC through CUDA, else
 //! VA-API) and copies each frame to memory. Then swscale scales it to the
 //! size on screen and converts it to BGRA, and GPUI gets one image for each
-//! frame. Without a GPU decoder the CPU decodes. The player has no audio
-//! (muted by design).
+//! frame. Without a GPU decoder the CPU decodes. The audio of the player
+//! is in `playback`.
 
 use std::ffi::{c_int, c_void};
 use std::path::{Path, PathBuf};

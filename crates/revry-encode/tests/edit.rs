@@ -11,15 +11,21 @@ use revry_encode::{
     AUDIO_CHANNELS, AUDIO_FRAME, AUDIO_RATE, AudioEncoder, ExportError, ExportOptions, TrackEdit,
     export, save_mkv,
 };
+use revry_encode::BackendPreference;
 
 const SECONDS: u32 = 6;
 const AMPLITUDE: f32 = 0.3;
 
 /// 6 s of 720p video with two Opus sine tracks ("Game", "Mic"), as MKV.
 fn make_source(path: &Path) {
+    make_source_with(path, &["Game", "Mic"]);
+}
+
+/// The same with one sine track for each title.
+fn make_source_with(path: &Path, titles: &[&str]) {
     let (buf, vparams) = record(SECONDS, 10);
     let mut streams = vec![vparams];
-    for (i, title) in ["Game", "Mic"].iter().enumerate() {
+    for (i, title) in titles.iter().enumerate() {
         let mut enc = AudioEncoder::open(128_000, i + 1, title).expect("libopus");
         let block_ns = 1_000_000_000 * AUDIO_FRAME as i64 / i64::from(AUDIO_RATE);
         for n in 0..(i64::from(SECONDS) * 1_000_000_000 / block_ns) {
@@ -157,15 +163,16 @@ fn trim_and_drop_one_track() {
             stream: 2,
             gain: 0.0,
         }],
+        ..Default::default()
     };
     let seen = run(&src, &out, &opts).expect("export");
     let (dur, _) = probe(&out);
-    // 1 s GOP: the start snaps back by less than 1 s.
-    assert!((3.0..=4.1).contains(&dur), "duration {dur}");
+    // 2 s is a keyframe (1 s GOP): the video is a stream copy.
+    assert!((3.0..=3.2).contains(&dur), "duration {dur}");
     let s = streams(&out);
     assert_eq!(s.len(), 2, "{s:?}");
     assert_eq!(s[0].0, "H264");
-    assert_eq!(s[1], ("OPUS".into(), Some("Mix".into())));
+    assert_eq!(s[1], ("OPUS".into(), Some("All".into())));
     assert!(seen.windows(2).all(|w| w[0] <= w[1]), "not monotonic");
     assert_eq!(seen.last(), Some(&1.0));
     assert!(seen.len() <= 101);
@@ -183,7 +190,7 @@ fn save_mixes_all_tracks_into_one() {
         let s = streams(&out);
         assert_eq!(s.len(), 2, "{s:?}");
         assert_eq!(s[0].0, "H264");
-        assert_eq!(s[1], ("OPUS".into(), Some("Mix".into())));
+        assert_eq!(s[1], ("OPUS".into(), Some("All".into())));
         // Both 0.3 sines are in the mix: the peak is above one track.
         let p = peak(&out, 1);
         assert!((0.45..=0.7).contains(&p), "{name} peak {p}");
@@ -204,6 +211,7 @@ fn muted_track_is_not_in_the_mix() {
             stream: 1,
             gain: 0.0,
         }],
+        ..Default::default()
     };
     run(&src, &out, &opts).expect("export");
     let s = streams(&out);
@@ -231,6 +239,7 @@ fn gain_scales_one_track_in_the_mix() {
                 gain: 0.5,
             },
         ],
+        ..Default::default()
     };
     run(&src, &out, &opts).expect("export");
     let p = peak(&out, 1);
@@ -255,6 +264,7 @@ fn all_tracks_muted_leaves_no_audio() {
                 gain: 0.0,
             },
         ],
+        ..Default::default()
     };
     run(&src, &out, &opts).expect("export");
     let s = streams(&out);
@@ -274,6 +284,7 @@ fn gain_above_one_is_limited() {
             stream: 1,
             gain: 8.0,
         }],
+        ..Default::default()
     };
     run(&src, &out, &opts).expect("export");
     let after = peak(&out, 1);
@@ -410,7 +421,7 @@ fn audio_only_input_exports_the_mix() {
     make_audio_source(&src, &[&[(0, 3)], &[(0, 3)]]);
     let out = dir.path().join("out.mkv");
     run(&src, &out, &ExportOptions::default()).expect("export");
-    assert_eq!(streams(&out), vec![("OPUS".into(), Some("Mix".into()))]);
+    assert_eq!(streams(&out), vec![("OPUS".into(), Some("All".into()))]);
     let (dur, _) = probe(&out);
     assert!((dur - 3.0).abs() <= 0.2, "duration {dur}");
     let p = peak(&out, 0);
@@ -420,6 +431,7 @@ fn audio_only_input_exports_the_mix() {
     let opts = ExportOptions {
         range_ns: Some((1_000_000_000, 2_000_000_000)),
         audio: Vec::new(),
+        ..Default::default()
     };
     run(&src, &cut, &opts).expect("export range");
     let (dur, _) = probe(&cut);
@@ -450,4 +462,86 @@ fn gaps_and_an_early_end_keep_the_timing_of_the_mix() {
         let p = peak_between(&all, a, b);
         assert!((0.25..=0.36).contains(&p), "{a}..{b} s: {p}");
     }
+}
+
+/// Time in s of the first video packet and the default flag of each stream.
+fn first_video_pts_and_defaults(path: &Path) -> (f64, Vec<bool>) {
+    ff::init().unwrap();
+    let mut ictx = ff::format::input(path).unwrap();
+    let defaults = ictx
+        .streams()
+        .map(|s| s.disposition().contains(ff::format::stream::Disposition::DEFAULT))
+        .collect();
+    let tb = ictx.stream(0).unwrap().time_base();
+    let (_, pkt) = ictx.packets().find(|(s, _)| s.index() == 0).unwrap();
+    let pts = pkt.pts().or(pkt.dts()).unwrap();
+    (pts as f64 * f64::from(tb.numerator()) / f64::from(tb.denominator()), defaults)
+}
+
+#[test]
+fn trim_start_between_frames_keeps_the_frame_on_screen() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src.mkv");
+    make_source(&src);
+    let out = dir.path().join("out.mkv");
+    // 10 fps: the frames are at 2.4 s and 2.5 s. 2.45 s is between them and
+    // between the keyframes. The frame of 2.4 s is on screen at 2.45 s, so
+    // the clip starts with it at time 0.
+    let mut profile = dev_profile(10);
+    profile.recommended.codec = "hevc".into();
+    let opts = ExportOptions {
+        range_ns: Some((2_450_000_000, 5_000_000_000)),
+        profile: Some(profile),
+        backend: BackendPreference::Software,
+        ..Default::default()
+    };
+    run(&src, &out, &opts).expect("export");
+    let (first, defaults) = first_video_pts_and_defaults(&out);
+    assert!(first.abs() < 1e-3, "first video pts {first}");
+    // Video and the first audio stream are the defaults.
+    assert_eq!(defaults, [true, true]);
+}
+
+#[test]
+fn trim_start_between_keyframes_is_exact() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src.mkv");
+    make_source(&src);
+    let out = dir.path().join("out.mkv");
+    // 2.5 s is between the keyframes at 2 s and 3 s: the video is encoded
+    // again from the start, so the clip is 2.5 s, not 3.0 s. The profile
+    // prefers HEVC, but the source is H.264, so the encode stays H.264.
+    let mut profile = dev_profile(10);
+    profile.recommended.codec = "hevc".into();
+    let opts = ExportOptions {
+        range_ns: Some((2_500_000_000, 5_000_000_000)),
+        profile: Some(profile),
+        backend: BackendPreference::Software,
+        ..Default::default()
+    };
+    let seen = run(&src, &out, &opts).expect("export");
+    let (dur, _) = probe(&out);
+    assert!((2.3..=2.7).contains(&dur), "duration {dur}");
+    let s = streams(&out);
+    assert_eq!(s.len(), 2, "{s:?}");
+    assert_eq!(s[0].0, "H264");
+    assert_eq!(s[1], ("OPUS".into(), Some("All".into())));
+    assert_eq!(seen.last(), Some(&1.0));
+    no_part_files(dir.path());
+}
+
+#[test]
+fn all_track_of_the_input_is_replaced_by_a_fresh_mix() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src.mkv");
+    // "All" is the first track, as the daemon writes it.
+    make_source_with(&src, &["All", "Game", "Mic"]);
+    let out = dir.path().join("out.mkv");
+    run(&src, &out, &ExportOptions::default()).expect("export");
+    let s = streams(&out);
+    assert_eq!(s.len(), 2, "{s:?}");
+    assert_eq!(s[1], ("OPUS".into(), Some("All".into())));
+    // Game and Mic only: three 0.3 sines would peak above 0.7.
+    let p = peak(&out, 1);
+    assert!((0.45..=0.7).contains(&p), "peak {p}");
 }

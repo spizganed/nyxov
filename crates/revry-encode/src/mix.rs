@@ -28,8 +28,6 @@ const NS: Rational = Rational(1, 1_000_000_000);
 const FRAME_TB: Rational = Rational(1, AUDIO_RATE);
 /// Samples of one encoder block.
 const BLOCK: usize = AUDIO_FRAME * AUDIO_CHANNELS;
-/// Level where the limiter starts to bend the sum.
-const KNEE: f32 = 0.8;
 /// A frame that starts at most this many frames (2 ms) away from the end
 /// of its track continues the track. Rounded container timestamps and the
 /// resampler delay cause such small offsets.
@@ -38,17 +36,40 @@ const JITTER: i64 = AUDIO_RATE as i64 / 500;
 /// order. The MP4 demuxer reads by file position within 1 s.
 const LAG: i64 = AUDIO_RATE as i64;
 
-/// Add the tracks without a fixed divisor, so a quiet or silent track never
-/// lowers the others. A soft limiter bends only the peaks above `KNEE`
-/// towards 1.0, so a loud sum does not clip hard.
-fn limit(x: f32) -> f32 {
-    let a = x.abs();
-    if a <= KNEE {
-        x
-    } else {
-        let room = 1.0 - KNEE;
-        x.signum() * (KNEE + room * ((a - KNEE) / room).tanh())
-    }
+/// Title of the track that holds the mix of the other tracks. The daemon
+/// writes it first in a clip with split tracks, and `export` and `shrink`
+/// write it as their only audio track.
+pub const ALL_TITLE: &str = "All";
+
+/// For each track title: whether the track is derived. A track titled
+/// "All" is the sum of the other tracks, so it is derived when the clip
+/// has other tracks. The mix of a clip leaves it out and writes a fresh
+/// "All" track. An "All" track with no other track is not derived.
+pub fn derived_all<S: AsRef<str>>(titles: &[S]) -> Vec<bool> {
+    let all = |t: &S| t.as_ref() == ALL_TITLE;
+    let others = titles.iter().any(|t| !all(t));
+    titles.iter().map(|t| others && all(t)).collect()
+}
+
+/// The audio streams of `ictx` (stream indices in `audio`) that are
+/// derived (see [`derived_all`]).
+pub(crate) fn derived_streams(
+    ictx: &ff::format::context::Input,
+    audio: &[usize],
+) -> Vec<usize> {
+    let titles: Vec<String> = audio
+        .iter()
+        .map(|&i| {
+            ictx.stream(i)
+                .and_then(|s| crate::mux::stream_title(&s.metadata()))
+                .unwrap_or_default()
+        })
+        .collect();
+    audio
+        .iter()
+        .zip(derived_all(&titles))
+        .filter_map(|(&i, d)| d.then_some(i))
+        .collect()
 }
 
 /// A contiguous run of interleaved stereo samples on a `Line`.
@@ -232,7 +253,7 @@ impl Timeline {
             l.take(n, &mut mixed);
         }
         for m in &mut mixed {
-            *m = limit(*m);
+            *m = revry_core::limit::soft_limit(*m);
         }
         self.next = Some(stop);
         Some((n, mixed))
@@ -434,16 +455,16 @@ fn again(e: &ff::Error) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[test]
-    fn limiter_keeps_quiet_samples_and_bounds_loud_ones() {
-        assert_eq!(limit(0.5), 0.5);
-        assert_eq!(limit(-0.8), -0.8);
-        assert!((0.99..=1.0).contains(&limit(3.0)));
-        assert!((-1.0..=-0.99).contains(&limit(-3.0)));
-        assert!(limit(1.0) > limit(0.9));
+    fn all_track_is_derived_only_next_to_other_tracks() {
+        use super::derived_all;
+        assert_eq!(derived_all(&["All", "Game", "Mic"]), [true, false, false]);
+        assert_eq!(derived_all(&["All"]), [false]);
+        assert_eq!(derived_all(&["Game", "Mic"]), [false, false]);
+        assert_eq!(derived_all::<&str>(&[]), Vec::<bool>::new());
     }
+
+    use super::*;
 
     const F: i64 = AUDIO_FRAME as i64;
 

@@ -4,15 +4,70 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::base::spring;
+use gpui_kit::{Animation, AnimationExt, AnyElement};
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
-use gpui_kit::component::{Disableable, Selectable, Sizable, h_flex};
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Div, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, Rems, RenderOnce,
     SharedString, Stateful, Styled, Window, div, relative, transparent_black,
 };
 
+use crate::assets::{PENCIL, TRASH};
 use crate::tokens::{Look, Motion, size, space, text};
+
+/// Fade `el` in and let it rise from `Motion::Enter.shift` to its place
+/// (Enter role). A new `id` replays it. With reduced motion only the fade
+/// stays. Use it for a page, a toast or a new card.
+pub fn enter<E>(el: E, id: impl Into<ElementId>, reduce: bool) -> AnyElement
+where
+    E: IntoElement + Styled + 'static,
+{
+    let motion = Motion::Enter.duration(reduce);
+    if motion.is_zero() {
+        return el.into_any_element();
+    }
+    let shift = Motion::Enter.shift(reduce);
+    el.with_animation(
+        id,
+        Animation::new(motion).with_easing(Motion::ease),
+        move |el, t| el.opacity(t).relative().top(shift * (1.0 - t)),
+    )
+    .into_any_element()
+}
+
+/// An element that eases between two looks with the Press spring: `build`
+/// gets 0 at rest and 1 while `on` is true (hover). The value follows the
+/// spring, so a hover that ends half way turns back from where it is.
+#[derive(IntoElement)]
+pub struct Eased {
+    id: ElementId,
+    on: bool,
+    build: Box<dyn FnOnce(f32) -> AnyElement>,
+}
+
+impl Eased {
+    pub fn new(
+        id: impl Into<ElementId>,
+        on: bool,
+        build: impl FnOnce(f32) -> AnyElement + 'static,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            on,
+            build: Box::new(build),
+        }
+    }
+}
+
+impl RenderOnce for Eased {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let target = if self.on { 1.0f32 } else { 0.0 };
+        let t = spring(self.id, target, Motion::press_spring(), window, cx);
+        (self.build)(t.clamp(0.0, 1.0))
+    }
+}
 
 /// A key cap: a hotkey in mono type inside a hairline box.
 pub fn keycap(label: impl Into<SharedString>, look: &Look) -> Div {
@@ -309,4 +364,60 @@ pub fn error_line(
                 .mt(space::XXS),
         )
         .child(div().flex_1().min_w_0().child(text_.into()))
+}
+
+/// What the user can do with a clip from a menu or a button.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClipAction {
+    Rename,
+    ShowInFileManager,
+    Delete,
+}
+
+/// The right-click menu of a clip. `run` gets the chosen action.
+pub fn clip_menu(
+    menu: PopupMenu,
+    run: impl Fn(ClipAction, &mut Window, &mut App) + Clone + 'static,
+) -> PopupMenu {
+    // `PopupMenuItem::new` fixes the text at a small size, so each row is an
+    // element: the label takes the body size and the row grows with it.
+    let item = |label: &'static str, icon: Icon, action: ClipAction, danger: bool| {
+        let run = run.clone();
+        PopupMenuItem::element(move |_, cx| {
+            let look = *Look::global(cx);
+            let color = if danger {
+                look.c(|p| p.danger_text)
+            } else {
+                look.c(|p| p.text)
+            };
+            h_flex()
+                .gap(space::SM)
+                .py(space::XS)
+                .text_size(text::BODY)
+                .text_color(color)
+                .child(icon.clone().small().text_color(color))
+                .child(label)
+        })
+        .accessibility_label(label)
+        .on_click(move |_, window, cx| run(action, window, cx))
+    };
+    menu.item(item(
+        "Rename",
+        Icon::empty().path(PENCIL),
+        ClipAction::Rename,
+        false,
+    ))
+        .item(item(
+            "Show in file manager",
+            IconName::FolderOpen.into(),
+            ClipAction::ShowInFileManager,
+            false,
+        ))
+        .separator()
+        .item(item(
+            "Delete",
+            Icon::empty().path(TRASH),
+            ClipAction::Delete,
+            true,
+        ))
 }

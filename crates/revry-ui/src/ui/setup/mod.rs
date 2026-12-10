@@ -926,7 +926,7 @@ impl Setup {
         let hint = match mode_ix {
             0 => "Clip Discord jokes and browser moments too, no game needed.",
             1 => "The encoder runs only while one of these apps runs.",
-            _ => "Nothing records until you resume from the tray, the sidebar or `revry resume`.",
+            _ => "Nothing records until you resume from the tray, the status bar or `revry resume`.",
         };
         let mut rows = vec![field_row("Mode", Some(hint.into()), mode, look).into_any_element()];
         match &self.draft.capture {

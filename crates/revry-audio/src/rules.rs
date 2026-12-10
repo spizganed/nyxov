@@ -8,23 +8,29 @@ use crate::graph::{NodeInfo, NodeKind};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Track {
-    /// Track 1: the focused game or app.
+    /// The sum of all other tracks. It is the first track of a split clip,
+    /// so a player that plays track 1 plays everything. No stream routes
+    /// to it: the mixer adds every stream to it.
+    All,
+    /// The focused game or app.
     Game,
-    /// Track 2: voice chat (Discord, TeamSpeak, Mumble).
+    /// Voice chat (Discord, TeamSpeak, Mumble).
     Comms,
-    /// Track 3: the microphone.
+    /// The microphone.
     Mic,
-    /// Track 4: browsers, music players, notifications.
+    /// Browsers, music players, notifications.
     Background,
 }
 
 impl Track {
-    /// All tracks in file order.
-    pub const ALL: [Track; 4] = [Track::Game, Track::Comms, Track::Mic, Track::Background];
+    /// The tracks that streams route to, in file order. It has no
+    /// [`Track::All`].
+    pub const ROUTED: [Track; 4] = [Track::Game, Track::Comms, Track::Mic, Track::Background];
 
     /// The track title in the container.
     pub fn title(self) -> &'static str {
         match self {
+            Track::All => "All",
             Track::Game => "Game",
             Track::Comms => "Comms",
             Track::Mic => "Mic",
@@ -93,10 +99,11 @@ impl Default for RoutingRules {
 }
 
 impl RoutingRules {
-    /// The tracks this rule set writes, in file order.
+    /// The tracks this rule set writes, in file order. A split set starts
+    /// with the `All` mix.
     pub fn tracks(&self) -> Vec<Track> {
         if self.split {
-            Track::ALL.to_vec()
+            [Track::All].into_iter().chain(Track::ROUTED).collect()
         } else {
             vec![Track::Game, Track::Mic]
         }
@@ -284,6 +291,14 @@ mod tests {
         );
         assert_eq!(classify(&source(true), &r, None), Some(Track::Mic));
         assert_eq!(r.tracks(), vec![Track::Game, Track::Mic]);
+    }
+
+    #[test]
+    fn split_starts_with_the_all_mix() {
+        assert_eq!(
+            RoutingRules::default().tracks(),
+            [Track::All, Track::Game, Track::Comms, Track::Mic, Track::Background]
+        );
     }
 
     #[test]

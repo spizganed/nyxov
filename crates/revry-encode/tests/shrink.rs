@@ -126,7 +126,7 @@ fn shrink_to_one_mb() {
     let (dur, codecs) = probe(&out);
     assert!((dur - f64::from(SECONDS)).abs() <= 0.2, "duration {dur}");
     assert_eq!(codecs, ["h264", "opus"]);
-    assert_eq!(audio_titles(&out), [Some("Mix".into())]);
+    assert_eq!(audio_titles(&out), [Some("All".into())]);
 
     assert!(seen.windows(2).all(|w| w[0] <= w[1]), "not monotonic");
     assert_eq!(seen.last(), Some(&1.0));
@@ -147,7 +147,7 @@ fn shrink_crf_to_mkv_and_small_target_mix() {
     let (dur, codecs) = probe(&out);
     assert!((dur - f64::from(SECONDS)).abs() <= 0.2, "duration {dur}");
     assert_eq!(codecs, ["h264", "opus"]);
-    assert_eq!(audio_titles(&out), [Some("Mix".into())]);
+    assert_eq!(audio_titles(&out), [Some("All".into())]);
 
     // A small target lowers the mix to 48 kbit/s (96 kbit/s is more than a
     // quarter of the budget).
@@ -166,7 +166,7 @@ fn shrink_crf_to_mkv_and_small_target_mix() {
     let (dur, codecs) = probe(&out);
     assert!((dur - f64::from(SECONDS)).abs() <= 0.2, "duration {dur}");
     assert_eq!(codecs, ["h264", "opus"]);
-    assert_eq!(audio_titles(&out), [Some("Mix".into())]);
+    assert_eq!(audio_titles(&out), [Some("All".into())]);
 }
 
 #[test]

@@ -2,8 +2,14 @@
 //!
 //! Video and other non-audio tracks are stream copies. The audio tracks
 //! that are not muted go through the decoder, their gain and `Mixer` into
-//! one Opus track titled "Mix". The packet selection is the one of `remux`
-//! (`mux::Selector`).
+//! one Opus track titled "All". A track titled "All" in the input is
+//! derived (the sum of the others), so the mix leaves it out. The packet
+//! selection is the one of `remux` (`mux::Selector`).
+//!
+//! The trim start is exact. When the video has a keyframe at the start (or
+//! there is no trim start), the video stays a stream copy. Else the video
+//! is decoded from the keyframe before the start and encoded again with the
+//! hardware encoder of Shrink, in the codec and at the bitrate of the source.
 
 use std::fmt;
 use std::fs::OpenOptions;
@@ -11,20 +17,30 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use ff::{Rational, Rescale, format, media};
+use ff::format::Pixel;
+use ff::{Rational, Rescale, codec, format, media};
 use ffmpeg_next as ff;
+use revry_core::GpuProfile;
 
 use crate::audio::DEFAULT_AUDIO_BITRATE;
 use crate::frame::{EncodedPacket, TIME_BASE_DEN};
-use crate::mix::Mixer;
+use crate::backend::{BackendPreference, Codec, candidates};
+use crate::mix::{ALL_TITLE, Mixer, derived_streams};
 use crate::mux::{
-    Container, DtsFill, Pick, Selector, add_copy_stream, copied_metadata, open_output,
-    stream_metadata, to_ns, write_remuxed,
+    Container, DtsFill, Pick, Selector, add_copy_stream, copied_metadata, mark_default_streams,
+    open_output, stream_metadata, to_ns, write_remuxed,
+};
+use crate::shrink::{
+    Crop, MIN_VIDEO_KBPS, OpenedVideo, Out, Rate, VideoPipe, open_single_pass, stream_fps,
 };
 use crate::{EncodeError, init};
 
-/// Title of the mixed audio track.
-const MIX_TITLE: &str = "Mix";
+/// A keyframe up to this long before the trim start counts as at the
+/// start: container times are rounded to 1 ms.
+const KEY_TOLERANCE_NS: i64 = 1_000_000;
+/// Opus bitrate of the mix, in kbit/s, that the container rate of the
+/// source includes for each audio track when it has no video rate.
+const SOURCE_AUDIO_KBPS: i64 = 128;
 
 /// What happens to one audio stream of the input.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -38,12 +54,17 @@ pub struct TrackEdit {
 /// What `export` changes.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ExportOptions {
-    /// Keep [in, out) in ns, same meaning as `RemuxOptions::range_ns`
-    /// (the start snaps back to the video keyframe at or before `in`).
+    /// Keep [in, out) in ns. The output starts at `in` exactly. If the
+    /// video has no keyframe at `in`, `export` encodes the video again.
     /// `None` keeps the whole file.
     pub range_ns: Option<(i64, i64)>,
     /// Audio streams not listed enter the mix at gain 1.0.
     pub audio: Vec<TrackEdit>,
+    /// The GPU profile for an encode of the video. `None`: `export` detects
+    /// the GPU when it needs the profile.
+    pub profile: Option<GpuProfile>,
+    /// Which encoder backend an encode of the video uses.
+    pub backend: BackendPreference,
 }
 
 /// Export error.
@@ -102,9 +123,17 @@ impl From<ff::Error> for ExportError {
     }
 }
 
-/// Write `output` from `input`: stream copy for the video, and one Opus
-/// track "Mix" of all audio tracks at their gains. Gain 0.0 leaves a track
-/// out. With no audio left, the output has no audio track.
+/// Write `output` from `input`: the video, and one Opus track "All" of the
+/// audio tracks at their gains. Gain 0.0 leaves a track out. A track
+/// titled "All" in the input is left out when other tracks exist. With no
+/// audio left, the output has no audio track.
+///
+/// The video is a stream copy, except when the trim start is not on a
+/// keyframe: then the video is encoded again from the start to the end
+/// (codec and bitrate of the source, hardware encoder). That needs a GPU
+/// profile (see `ExportOptions::profile`). When the encoder of the source
+/// codec cannot open, the next candidate of the profile is used. Without an
+/// encoder the result is an error.
 ///
 /// The Opus bitrate is `DEFAULT_AUDIO_BITRATE`. The mix adds the tracks and
 /// limits the peaks (see `mix.rs`).
@@ -238,41 +267,58 @@ fn publish_no_overwrite(part: &Path, output: &Path) -> Result<(), ExportError> {
 enum Lane {
     Drop,
     Copy,
+    /// The video that `Job::video` decodes and encodes again.
+    Video,
     /// An audio stream in the mix.
     Mix,
 }
 
 /// The output file with the state of each stream.
-struct Job {
-    octx: format::context::Output,
+struct Job<'a> {
+    /// The output file. `Some` until the end (`VideoPipe` takes an option).
+    out: Option<Out>,
     lanes: Vec<Lane>,
+    /// The video of an exact trim.
+    video: Option<VideoPipe<'a>>,
     /// The mixed audio and its output stream index.
     mixer: Option<(Mixer, usize)>,
     dts_fill: Vec<DtsFill>,
     /// Input index to output index.
     map: Vec<Option<usize>>,
     in_tb: Vec<Rational>,
-    out_tb: Vec<Rational>,
 }
 
-impl Job {
+impl Job<'_> {
+    fn out(&mut self) -> &mut Out {
+        self.out.as_mut().expect("the output is open until the end")
+    }
+
     /// Write one selected packet of input stream `i`.
     fn emit(&mut self, i: usize, pkt: ff::Packet, start_ns: i64) -> Result<(), ExportError> {
         match &mut self.lanes[i] {
             Lane::Drop => {}
-            Lane::Copy => write_remuxed(
-                &mut self.octx,
-                pkt,
-                &mut self.dts_fill[i],
-                start_ns,
-                self.in_tb[i],
-                self.map[i],
-                &self.out_tb,
-            )?,
+            Lane::Copy => {
+                let o = self.out.as_mut().expect("the output is open until the end");
+                write_remuxed(
+                    &mut o.octx,
+                    pkt,
+                    &mut self.dts_fill[i],
+                    start_ns,
+                    self.in_tb[i],
+                    self.map[i],
+                    &o.tb,
+                )?;
+            }
+            Lane::Video => {
+                if let Some(v) = &mut self.video {
+                    v.send(&pkt, &mut self.out)?;
+                }
+            }
             Lane::Mix => {
                 if let Some((m, oi)) = &mut self.mixer {
+                    let o = self.out.as_mut().expect("the output is open until the end");
                     for p in m.send(i, &pkt, start_ns)? {
-                        write_encoded(&mut self.octx, *oi, self.out_tb[*oi], &p)?;
+                        write_encoded(&mut o.octx, *oi, o.tb[*oi], &p)?;
                     }
                 }
             }
@@ -327,7 +373,33 @@ fn run(
     // The last edit of a stream wins.
     let gain_of = |i: usize| opts.audio.iter().rfind(|e| e.stream == i).map(|e| e.gain);
 
-    let mut mixer = Mixer::open(DEFAULT_AUDIO_BITRATE, MIX_TITLE)?;
+    let audio: Vec<usize> = ictx
+        .streams()
+        .filter(|s| s.parameters().medium() == media::Type::Audio)
+        .map(|s| s.index())
+        .collect();
+    // An "All" track is the sum of the others: the new mix replaces it.
+    let derived = derived_streams(&ictx, &audio);
+
+    // An exact trim start that is not on a keyframe needs a video encode.
+    let video = ictx.streams().best(media::Type::Video).map(|s| s.index());
+    let exact = match (opts.range_ns, video) {
+        (Some((a, _)), Some(v)) => !starts_on_keyframe(input, v, a)?,
+        _ => false,
+    };
+    let opened = match (exact, video) {
+        (true, Some(v)) => {
+            let st = ictx.stream(v).ok_or(EncodeError::UnknownStream(v))?;
+            Some(open_video_encoder(&ictx, &st, audio.len(), opts)?)
+        }
+        _ => None,
+    };
+    let (mut enc, upload, fmt) = match opened {
+        Some(OpenedVideo { enc, upload, fmt }) => (Some(enc), upload, fmt),
+        None => (None, None, Pixel::NV12),
+    };
+    let mut video_pipe = None;
+    let mut mixer = Mixer::open(DEFAULT_AUDIO_BITRATE, ALL_TITLE)?;
     let mut lanes = Vec::new();
     let mut map: Vec<Option<usize>> = Vec::new();
     let mut in_tb = Vec::new();
@@ -338,6 +410,10 @@ fn run(
         let is_audio = ist.parameters().medium() == media::Type::Audio;
         let gain = if is_audio { gain_of(ist.index()) } else { None };
         match gain {
+            _ if derived.contains(&ist.index()) => {
+                lanes.push(Lane::Drop);
+                map.push(None);
+            }
             Some(0.0) => {
                 lanes.push(Lane::Drop);
                 map.push(None);
@@ -351,6 +427,31 @@ fn run(
                 )?;
                 lanes.push(Lane::Mix);
                 map.push(None);
+            }
+            _ if exact && Some(ist.index()) == video => {
+                let (Some(e), Some((from, to))) = (enc.take(), opts.range_ns) else {
+                    return Err(EncodeError::UnknownStream(ist.index()).into());
+                };
+                let crop = Crop::from_parameters(&ist.parameters());
+                let index = octx.nb_streams() as usize;
+                let pipe = VideoPipe::open(
+                    &ist,
+                    e,
+                    upload.as_ref(),
+                    fmt,
+                    crop,
+                    from,
+                    Some((0, to - from)),
+                    index,
+                )?;
+                map.push(Some(index));
+                add_copy_stream(
+                    &mut octx,
+                    codec::Parameters::from(&pipe.enc),
+                    copied_metadata(&ist),
+                )?;
+                video_pipe = Some(pipe);
+                lanes.push(Lane::Video);
             }
             _ => {
                 map.push(Some(octx.nb_streams() as usize));
@@ -382,6 +483,7 @@ fn run(
         .or_else(|| (0..lanes.len()).find(|i| is_kept(*i)))
         .ok_or(EncodeError::Empty)?;
 
+    mark_default_streams(&mut octx);
     octx.write_header_with(container.header_options())?;
     let out_tb: Vec<Rational> = octx.streams().map(|s| s.time_base()).collect();
 
@@ -407,15 +509,18 @@ fn run(
         ictx.seek(ts, ..ts)?;
     }
     let kept: Vec<bool> = lanes.iter().map(|l| !matches!(l, Lane::Drop)).collect();
-    let mut select = Selector::new(opts.range_ns, reference, &kept);
+    let mut select = match opts.range_ns {
+        Some(range) if exact => Selector::exact(range, reference, &kept),
+        range => Selector::new(range, reference, &kept),
+    };
     let mut job = Job {
-        octx,
+        out: Some(Out { octx, tb: out_tb }),
         lanes,
+        video: video_pipe,
         mixer,
         dts_fill,
         map,
         in_tb,
-        out_tb,
     };
     // Packets read before the start is known, with their input index.
     let mut held: Vec<(usize, ff::Packet)> = Vec::new();
@@ -454,13 +559,101 @@ fn run(
         }
     }
     let start = select.start_ns().unwrap_or(0);
+    if let Some(v) = &mut job.video {
+        v.finish(&mut job.out)?;
+    }
     if let Some((m, oi)) = &mut job.mixer {
+        let o = job.out.as_mut().expect("the output is open until the end");
         for p in m.finish(start)? {
-            write_encoded(&mut job.octx, *oi, job.out_tb[*oi], &p)?;
+            write_encoded(&mut o.octx, *oi, o.tb[*oi], &p)?;
         }
     }
-    job.octx.write_trailer()?;
+    job.out().octx.write_trailer()?;
     Ok(())
+}
+
+/// Whether the video of `input` has a keyframe at `in_ns`: the keyframe at
+/// or before it is at most `KEY_TOLERANCE_NS` earlier.
+fn starts_on_keyframe(input: &Path, video: usize, in_ns: i64) -> Result<bool, ExportError> {
+    let mut ictx = format::input(input)?;
+    let ts = in_ns / 1000;
+    ictx.seek(ts, ..ts)?;
+    let tb = ictx
+        .stream(video)
+        .ok_or(EncodeError::UnknownStream(video))?
+        .time_base();
+    for (s, pkt) in ictx.packets() {
+        if s.index() == video && pkt.is_key() {
+            let Some(t) = pkt.pts().or(pkt.dts()) else {
+                return Ok(true);
+            };
+            return Ok(is_on_keyframe(in_ns, to_ns(t, tb)));
+        }
+    }
+    Ok(true)
+}
+
+/// Whether a trim start `in_ns` is on the keyframe at `key_ns`, the last
+/// one at or before it. Pure.
+fn is_on_keyframe(in_ns: i64, key_ns: i64) -> bool {
+    in_ns - key_ns <= KEY_TOLERANCE_NS
+}
+
+/// The bitrate of the source video in kbit/s. The stream says it, else the
+/// container rate less the audio.
+fn source_video_kbps(ictx: &format::context::Input, st: &format::stream::Stream<'_>, audio: usize) -> u32 {
+    // SAFETY: `codecpar` is valid while the input is open.
+    let stream_bps = unsafe { (*st.parameters().as_ptr()).bit_rate };
+    let kbps = if stream_bps > 0 {
+        stream_bps / 1000
+    } else {
+        ictx.bit_rate() / 1000 - SOURCE_AUDIO_KBPS * audio as i64
+    };
+    u32::try_from(kbps).unwrap_or(0).max(MIN_VIDEO_KBPS)
+}
+
+/// The GPU profile of this machine, as the daemon picks it.
+fn detect_profile() -> Option<GpuProfile> {
+    let gpus = revry_core::gpu::probe_drm(Path::new("/sys/class/drm"));
+    let vendor = revry_core::gpu::pick_gpu(&gpus).and_then(|g| g.vendor());
+    let caps = vendor.and_then(crate::probe);
+    let set = revry_core::ProfileSet::builtin();
+    revry_core::gpu::resolve_profile(&set, &gpus, None, caps.as_ref()).cloned()
+}
+
+/// Open the encoder for the video of an exact trim. It has the size of the
+/// picture without the container crop. The candidates of the source codec
+/// come first, so a HEVC clip stays HEVC. The other candidates keep the
+/// order of the profile and serve as the fallback.
+fn open_video_encoder(
+    ictx: &format::context::Input,
+    st: &format::stream::Stream<'_>,
+    audio: usize,
+    opts: &ExportOptions,
+) -> Result<OpenedVideo, ExportError> {
+    let profile = opts
+        .profile
+        .clone()
+        .or_else(detect_profile)
+        .ok_or_else(|| EncodeError::Profile("no GPU profile for the video encode".into()))?;
+    let mut cands = candidates(&profile, u32::MAX, opts.backend)?;
+    let source = match st.parameters().id() {
+        codec::Id::H264 => Some(Codec::H264),
+        codec::Id::HEVC => Some(Codec::Hevc),
+        codec::Id::AV1 => Some(Codec::Av1),
+        _ => None,
+    };
+    cands.sort_by_key(|c| Some(c.codec) != source);
+    let dec = codec::context::Context::from_parameters(st.parameters())?
+        .decoder()
+        .video()?;
+    let (w, h) = Crop::from_parameters(&st.parameters())
+        .apply_to(dec.width(), dec.height())
+        .ok_or_else(|| EncodeError::Profile("crop leaves no picture".into()))?;
+    let rate = Rate::Vbr {
+        kbps: source_video_kbps(ictx, st, audio),
+    };
+    Ok(open_single_pass(&cands, rate, (w & !1, h & !1), stream_fps(st))?)
 }
 
 /// Write an Opus packet (times in microseconds) to output stream `index`.
@@ -485,6 +678,18 @@ fn write_encoded(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_start_on_a_keyframe_keeps_the_stream_copy() {
+        // The keyframe at the start, or 1 ms before (container rounding).
+        assert!(is_on_keyframe(5_000_000_000, 5_000_000_000));
+        assert!(is_on_keyframe(5_000_000_000, 4_999_000_000));
+        // A start after the keyframe (or on a later frame) needs an encode.
+        assert!(!is_on_keyframe(5_033_000_000, 5_000_000_000));
+        assert!(!is_on_keyframe(5_002_000_000, 5_000_000_000));
+        // The first keyframe is after the start (a start of 0).
+        assert!(is_on_keyframe(0, 40_000_000));
+    }
 
     #[test]
     fn create_part_file_is_unique_and_preserves_existing_part() {

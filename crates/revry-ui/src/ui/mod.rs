@@ -1,5 +1,6 @@
-//! Views. `RevryApp` is the window content: the sidebar (library and status
-//! footer) and the stage (player, transport, action strip and editor deck).
+//! Views. `RevryApp` is the window content: the navigation rail, the page
+//! (library grid, or the stage with player, transport, action strip and editor
+//! deck, or settings) and the status bar.
 
 mod app;
 mod setup;
@@ -19,7 +20,7 @@ use revry_core::config::{Config, config_path};
 use crate::cloud::CloudPaths;
 use crate::setup::Session;
 
-pub use app::{RevryApp, Screen};
+pub use app::{Page, RevryApp, Screen};
 pub use setup::{CloudPanel, Mode, Setup, SetupEvent, SetupOptions};
 pub use stage::{DeckTab, PlayStats, Stage, StageEvent, UploadRemotes};
 
@@ -32,20 +33,24 @@ gpui_kit::actions!(
     [
         /// Play or pause the open clip.
         TogglePlay,
+        /// Mute or unmute the player.
+        ToggleMute,
         /// Seek back by `SEEK_STEP`.
         SeekBack,
         /// Seek forward by `SEEK_STEP`.
         SeekForward,
-        /// Select and open the clip above.
+        /// Select the card above in the library grid.
         SelectPrev,
-        /// Select and open the clip below.
+        /// Select the card below in the library grid.
         SelectNext,
-        /// Collapse or expand the sidebar.
-        ToggleSidebar,
+        /// Open the selected clip.
+        OpenClip,
         /// Focus the clip search field.
         FocusSearch,
         /// Rename the selected clip.
         RenameClip,
+        /// Move the selected clip to the Trash.
+        DeleteClip,
         ThemeOledPitch,
         ThemeStudioCharcoal,
         ThemeDaylightPaper,
@@ -161,16 +166,19 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("space", TogglePlay, plain),
         KeyBinding::new("k", TogglePlay, plain),
+        KeyBinding::new("m", ToggleMute, plain),
         KeyBinding::new("left", SeekBack, plain),
         KeyBinding::new("j", SeekBack, plain),
         KeyBinding::new("right", SeekForward, plain),
         KeyBinding::new("l", SeekForward, plain),
         KeyBinding::new("up", SelectPrev, plain),
         KeyBinding::new("down", SelectNext, plain),
+        KeyBinding::new("enter", OpenClip, plain),
         KeyBinding::new("i", SetIn, plain),
         KeyBinding::new("o", SetOut, plain),
         KeyBinding::new("f", ToggleFormat, plain),
         KeyBinding::new("f2", RenameClip, plain),
+        KeyBinding::new("delete", DeleteClip, plain),
         KeyBinding::new("escape", Dismiss, plain),
         KeyBinding::new("ctrl-s", SaveClip, ctx),
         KeyBinding::new("ctrl-shift-s", OpenShrink, ctx),
@@ -182,7 +190,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("alt-2", MuteTrack2, ctx),
         KeyBinding::new("alt-3", MuteTrack3, ctx),
         KeyBinding::new("alt-4", MuteTrack4, ctx),
-        KeyBinding::new("ctrl-b", ToggleSidebar, ctx),
         KeyBinding::new("ctrl-f", FocusSearch, ctx),
         KeyBinding::new("ctrl-q", Quit, None),
     ]);

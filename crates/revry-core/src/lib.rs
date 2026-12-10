@@ -5,6 +5,7 @@ pub mod config;
 pub mod gnome;
 pub mod gpu;
 pub mod ipc;
+pub mod limit;
 pub mod profile;
 
 pub use config::{CaptureMode, Config, ContainerKind, EncodeOverrides, HotkeyConfig};

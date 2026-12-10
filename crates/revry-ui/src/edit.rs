@@ -1,4 +1,4 @@
-//! Editor rules without UI: the trim range, handle picking, keyframe snap,
+//! Editor rules without UI: the trim range, handle picking,
 //! the size estimate, the Save rules, the output name and the error text.
 //! The stage uses them; unit tests cover them.
 
@@ -144,16 +144,6 @@ pub fn pick_handle(trim: &Trim, at: f32, tolerance: f32) -> Option<Handle> {
         return Some(if at >= b { Handle::Out } else { Handle::In });
     }
     Some(if da <= db { Handle::In } else { Handle::Out })
-}
-
-/// The keyframe at or before `t`. Save copies the streams without a
-/// re-encode, so the output starts at that keyframe. Without known
-/// keyframes, `t` stays.
-pub fn snap_back(keyframes: &[Duration], t: Duration) -> Duration {
-    match keyframes.partition_point(|k| *k <= t) {
-        0 => keyframes.first().map_or(t, |_| Duration::ZERO).min(t),
-        n => keyframes[n - 1],
-    }
 }
 
 /// One step of the arrow keys. `frame` is a fine step.
@@ -337,6 +327,7 @@ pub fn export_options(trim: &Trim, tracks: &[(usize, TrackMix)]) -> ExportOption
                 gain: mix.output_gain(),
             })
             .collect(),
+        ..ExportOptions::default()
     }
 }
 
@@ -444,16 +435,6 @@ mod tests {
         t.set_end(s(20.0));
         assert_eq!(pick_handle(&t, 0.205, 0.02), Some(Handle::Out));
         assert_eq!(pick_handle(&t, 0.195, 0.02), Some(Handle::In));
-    }
-
-    #[test]
-    fn snap_back_finds_the_keyframe_before() {
-        let keys = [s(0.0), s(2.0), s(4.0)];
-        assert_eq!(snap_back(&keys, s(3.9)), s(2.0));
-        assert_eq!(snap_back(&keys, s(4.0)), s(4.0));
-        assert_eq!(snap_back(&keys, s(9.0)), s(4.0));
-        assert_eq!(snap_back(&[], s(3.3)), s(3.3));
-        assert_eq!(snap_back(&[s(1.0)], s(0.5)), Duration::ZERO);
     }
 
     #[test]

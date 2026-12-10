@@ -95,7 +95,7 @@ async fn empty_library_says_how_to_save_a_clip(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.find("library-empty").visible());
-        assert!(window.find("stage-empty").visible());
+        assert!(window.try_find("clip-grid").is_none());
         assert!(window.try_find("clip-count").is_some());
         // No daemon: the footer offers Start.
         assert!(window.find("status-text").visible());
@@ -106,7 +106,7 @@ async fn empty_library_says_how_to_save_a_clip(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn arrow_keys_select_and_open_clips(cx: &mut TestAppContext) {
+async fn arrow_keys_select_enter_opens_and_escape_goes_back(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     clip(dir.path(), "Revry_2026-12-09_14-03-22.mkv", 30);
@@ -120,51 +120,128 @@ async fn arrow_keys_select_and_open_clips(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("library-empty").is_none());
-        assert!(window.find("stage-pick").visible());
-        window.press("down", cx);
-        window.press("down", cx);
+        assert!(window.find("clip-grid").visible());
+        window.press("right", cx);
+        window.press("right", cx);
     })
     .unwrap();
     cx.update(|cx| {
         let app = app.read(cx);
         assert_eq!(app.clips().len(), 3);
+        // 1280 px minus the rail (88 px) and the padding (60 px) hold 4
+        // cards of 15 rem with 15 px gaps.
+        assert_eq!(app.columns(), 4);
         let second = &app.clips()[1];
         assert_eq!(second.title, "Replay 14:03:22");
         assert_eq!(app.selected(), Some(second.path.as_path()));
-        let stage = app.stage().read(cx);
-        assert_eq!(
-            stage.clip().map(|c| c.title.as_ref()),
-            Some("Replay 14:03:22")
-        );
+        // The arrows select. Only Enter opens.
+        assert_eq!(app.page(), ui::Page::Library);
+        assert!(app.stage().read(cx).clip().is_none());
     });
     cx.update_window(handle, |_, window, cx| {
-        window.press("up", cx);
-        // Up at the first clip stays there.
-        window.press("up", cx);
+        window.press("left", cx);
+        // Left at the first card stays there.
+        window.press("left", cx);
     })
     .unwrap();
     cx.update(|cx| {
         let app = app.read(cx);
         assert_eq!(app.selected(), Some(app.clips()[0].path.as_path()));
     });
+    // Down in a single row of cards stays.
+    cx.update_window(handle, |_, window, cx| window.press("down", cx))
+        .unwrap();
+    cx.update(|cx| {
+        let app = app.read(cx);
+        assert_eq!(app.selected(), Some(app.clips()[0].path.as_path()));
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert!(window.find("back-to-library").visible());
+        assert!(window.try_find("clip-grid").is_none());
+    })
+    .unwrap();
+    cx.update(|cx| {
+        let app = app.read(cx);
+        assert_eq!(app.page(), ui::Page::Clip);
+        assert_eq!(
+            app.stage().read(cx).clip().map(|c| c.title.as_ref()),
+            Some("Replay 14:05:00")
+        );
+    });
+    // Escape leaves the clip. The selection stays.
+    cx.update_window(handle, |_, window, cx| {
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.find("clip-grid").visible());
+    })
+    .unwrap();
+    cx.update(|cx| {
+        let app = app.read(cx);
+        assert_eq!(app.page(), ui::Page::Library);
+        assert_eq!(app.selected(), Some(app.clips()[0].path.as_path()));
+        assert!(app.stage().read(cx).clip().is_none());
+    });
+    // The back button does the same.
+    cx.update_window(handle, |_, window, cx| {
+        window.press("enter", cx);
+        window.render_frame(cx);
+        window.click("back-to-library", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("clip-grid").visible());
+    })
+    .unwrap();
+    cx.update(|cx| assert_eq!(app.read(cx).page(), ui::Page::Library));
 }
 
 #[gpui_kit::test]
-async fn sidebar_collapses_to_a_rail_and_back(cx: &mut TestAppContext) {
+async fn the_rail_reaches_the_library_and_settings(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     cx.update(|cx| cx.set_reduce_motion(true));
     let (handle, app) = open(options(dir.path(), cache.path()), cx).await;
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert!(window.try_find("sidebar-rail").is_none());
-        window.click("sidebar-toggle", cx);
-        assert!(window.find("sidebar-rail").visible());
-        window.press("ctrl-b", cx);
-        assert!(window.try_find("sidebar-rail").is_none());
+        assert!(window.find("rail").visible());
+        window.click("rail-settings", cx);
+        window.render_frame(cx);
+        // The rail stays on the settings page.
+        assert!(window.find("rail-library").visible());
     })
     .unwrap();
-    cx.update(|cx| assert!(!app.read(cx).sidebar_collapsed()));
+    cx.update(|cx| assert_eq!(app.read(cx).screen(), ui::Screen::Settings));
+    cx.update_window(handle, |_, window, cx| {
+        window.click("rail-library", cx);
+        window.render_frame(cx);
+        assert!(window.find("library-empty").visible());
+    })
+    .unwrap();
+    cx.update(|cx| assert_eq!(app.read(cx).screen(), ui::Screen::Main));
+}
+
+#[gpui_kit::test]
+async fn cards_group_by_day_and_other_sorts_do_not(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    sized_clip(dir.path(), "today.mkv", 10, 10);
+    sized_clip(dir.path(), "old.mkv", 20, 40 * 86_400);
+    let (handle, _app) = open(options(dir.path(), cache.path()), cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        // Two days: a header and a row for each.
+        assert!(window.try_find(("day", 0usize)).is_some());
+        assert!(window.try_find(("day", 2usize)).is_some());
+        window.click(("sort", 1usize), cx);
+        window.render_frame(cx);
+        assert!(window.try_find(("day", 0usize)).is_none());
+        assert!(window.try_find(("row", 0usize)).is_some());
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]
@@ -319,7 +396,8 @@ async fn open_clip_with(
     let (handle, app) = open(opts, cx).await;
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        window.press("down", cx);
+        window.press("right", cx);
+        window.press("enter", cx);
     })
     .unwrap();
     wait_for(cx, handle, &app, "the first frame", |app, cx| {
@@ -357,16 +435,16 @@ async fn trim_keys_set_in_and_out_and_save_writes_a_new_clip(cx: &mut TestAppCon
     })
     .unwrap();
 
-    // I at 1.2 s snaps back to the keyframe at 1.0 s; O at 2.5 s stays.
+    // I at 1.2 s and O at 2.5 s stay where the playhead is (no keyframe snap).
     let stage = cx.update(|cx| app.read(cx).stage().clone());
     cx.update(|cx| stage.update(cx, |s, cx| s.seek(secs(1.2), cx)));
     cx.update_window(handle, |_, window, cx| window.press("i", cx))
         .unwrap();
-    wait_for(cx, handle, &app, "In to snap to the keyframe", |app, cx| {
+    wait_for(cx, handle, &app, "In to follow the playhead", |app, cx| {
         app.stage()
             .read(cx)
             .trim()
-            .is_some_and(|t| t.start().abs_diff(secs(1.0)) < secs(0.02))
+            .is_some_and(|t| t.start().abs_diff(secs(1.2)) < secs(0.05))
     });
     cx.update(|cx| stage.update(cx, |s, cx| s.seek(secs(2.5), cx)));
     cx.update_window(handle, |_, window, cx| window.press("o", cx))
@@ -445,7 +523,7 @@ async fn shrink_needs_the_daemon_and_opens_a_popover(cx: &mut TestAppContext) {
             shrink
                 .description()
                 .unwrap()
-                .contains("Start it in the sidebar")
+                .contains("Start it in the status bar")
         );
     })
     .unwrap();
@@ -506,7 +584,7 @@ async fn wizard_opens_on_first_launch_and_walks_the_steps(cx: &mut TestAppContex
         window.render_frame(cx);
         assert!(window.find("wizard").visible());
         assert!(
-            window.try_find("sidebar-content").is_none(),
+            window.try_find("rail").is_none(),
             "no library behind it"
         );
         assert_eq!(window.find("wizard-back").disabled(), Some(true));
@@ -646,7 +724,9 @@ async fn settings_change_saves_config_and_recommended_resets(cx: &mut TestAppCon
         assert!(window.find("folder-input").visible());
         window.click("advanced-toggle", cx);
         window.render_frame(cx);
-        assert!(window.find("evdev").visible());
+        // The status bar takes height from the page, so the switch can sit
+        // below the fold: it exists once the drawer is open.
+        window.find("evdev");
         window.press("escape", cx);
     })
     .unwrap();
@@ -746,7 +826,8 @@ async fn upload_without_rclone_says_what_to_do(cx: &mut TestAppContext) {
     // test checks only the state after the first frame.
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        window.press("down", cx);
+        window.press("right", cx);
+        window.press("enter", cx);
     })
     .unwrap();
     wait_for(cx, handle, &app, "the first frame", |app, cx| {
@@ -966,7 +1047,7 @@ async fn sort_and_search_change_the_list(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.find("library-no-match").visible());
-        assert!(window.try_find("clip-list").is_none());
+        assert!(window.try_find("clip-grid").is_none());
         // Escape clears the search.
         window.press("escape", cx);
     })
@@ -978,10 +1059,10 @@ async fn sort_and_search_change_the_list(cx: &mut TestAppContext) {
     })
     .unwrap();
     assert_eq!(shown_titles(&app, cx), ["bravo", "Charlie", "alpha"]);
-    // Down walks the sorted list.
+    // Right walks the sorted list.
     cx.update_window(handle, |_, window, cx| {
-        window.press("down", cx);
-        window.press("down", cx);
+        window.press("right", cx);
+        window.press("right", cx);
     })
     .unwrap();
     cx.update(|cx| {
@@ -999,7 +1080,7 @@ async fn f2_renames_the_clip_on_disk(cx: &mut TestAppContext) {
     let (handle, app) = open(options(dir.path(), cache.path()), cx).await;
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        window.press("down", cx);
+        window.press("right", cx);
         window.press("f2", cx);
         window.render_frame(cx);
         assert!(window.find("rename-input").visible());
@@ -1020,8 +1101,6 @@ async fn f2_renames_the_clip_on_disk(cx: &mut TestAppContext) {
     cx.update(|cx| {
         let app = app.read(cx);
         assert_eq!(app.selected(), Some(new.as_path()));
-        let stage = app.stage().read(cx);
-        assert_eq!(stage.clip().map(|c| c.path.as_path()), Some(new.as_path()));
     });
     // A name that exists stays on screen with the reason.
     cx.update_window(handle, |_, window, cx| {
