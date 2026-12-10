@@ -13,3 +13,4 @@ rclone.conf
 **/client_secret*.json
 credentials*.json
 /.mtty/
+/packaging/linux/.Packager-appimage.toml

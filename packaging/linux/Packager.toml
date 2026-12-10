@@ -55,3 +55,14 @@ generate-desktop-entry = false
 # portal reads the app ID from the name `dev.revry.Revry.desktop`, so the
 # AppImage ships both names.
 files = { "revry.desktop" = "usr/share/applications/revry.desktop", "dev.revry.Revry.desktop" = "usr/share/applications/dev.revry.Revry.desktop" }
+# These libraries load plugins or drivers from a path set at build time
+# (Ubuntu: /usr/lib/x86_64-linux-gnu/...). A bundled copy does not find
+# them on other distributions: PipeWire then cannot create a stream, and
+# VA-API finds no driver. The AppImage uses the copies of the host system.
+excluded-libraries = [
+  "libpipewire-0.3.so*",
+  "libva.so*",
+  "libva-drm.so*",
+  "libva-x11.so*",
+  "libvulkan.so*",
+]
