@@ -377,6 +377,10 @@ pub const HANDLE_HOVER: f32 = 0.8;
 /// A success snackbar hides after this time. An error stays until closed.
 pub const SNACK_HIDE: Duration = Duration::from_secs(8);
 
+/// In full screen the player controls hide after this time without pointer
+/// movement.
+pub const CONTROLS_HIDE: Duration = Duration::from_millis(2500);
+
 /// Motion roles. Each state change uses one of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Motion {
@@ -388,7 +392,8 @@ pub enum Motion {
     /// A page, toast or new card enters: it fades in and rises
     /// `size::ENTER_SHIFT`. With reduced motion only the fade stays.
     Enter,
-    /// A late image (thumbnail, first video frame) appears.
+    /// A late image (thumbnail, first video frame) appears. The full screen
+    /// controls fade in and out with it.
     Reveal,
     /// Looping indicator (spinner, REC pulse).
     Pulse,

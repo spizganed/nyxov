@@ -2216,10 +2216,13 @@ impl RevryApp {
         }
     }
 
-    /// Escape: close the rename field, else the popover or job of the
+    /// Escape: leave full screen, else close the rename field, else the popover or job of the
     /// stage, else leave the clip. On the Library page it does nothing.
     fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match (self.screen, self.page) {
+            (Screen::Main, Page::Clip) if self.stage.read(cx).is_fullscreen() => {
+                self.stage.update(cx, |s, cx| s.set_fullscreen(false, window, cx))
+            }
             (Screen::Main, _) if self.rename.is_some() => self.cancel_rename(window, cx),
             (Screen::Main, Page::Clip) => {
                 if !self.stage.update(cx, |s, cx| s.dismiss(cx)) {
@@ -2290,6 +2293,13 @@ impl Render for RevryApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let look = *Look::global(cx);
         let reduce = cx.reduce_motion();
+        // Full screen belongs to the Clip page: any other page leaves it.
+        let on_clip = self.screen == Screen::Main && self.page == Page::Clip;
+        if !on_clip && self.stage.read(cx).is_fullscreen() {
+            self.stage.update(cx, |s, cx| s.set_fullscreen(false, window, cx));
+        }
+        self.stage.update(cx, |s, _| s.sync_fullscreen(window));
+        let fullscreen = on_clip && self.stage.read(cx).is_fullscreen();
         // The page enters once when the page changes (Enter role): the
         // final layout is built first, then one animation runs.
         let body = match (&self.screen, &self.setup) {
@@ -2306,6 +2316,7 @@ impl Render for RevryApp {
                 );
                 self.render_shell(&look, page, cx)
             }
+            _ if fullscreen => div().size_full().child(self.stage.clone()).into_any_element(),
             _ => {
                 let (key, page) = match self.page {
                     Page::Library => (3usize, self.render_library(&look, window, cx)),
@@ -2325,6 +2336,9 @@ impl Render for RevryApp {
             .font_family(look.ui_font())
             .on_action(cx.listener(|this, _: &TogglePlay, _, cx| {
                 this.on_stage(cx, |s, cx| s.toggle_play(cx));
+            }))
+            .on_action(cx.listener(|this, _: &ToggleFullscreen, window, cx| {
+                this.on_stage(cx, |s, cx| s.toggle_fullscreen(window, cx));
             }))
             .on_action(cx.listener(|this, _: &ToggleMute, _, cx| {
                 this.on_stage(cx, |s, cx| s.toggle_volume_mute(cx));

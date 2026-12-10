@@ -75,6 +75,8 @@ gpui_kit::actions!(
         /// Cancel the running save, shrink or upload, else close the popover
         /// or the message.
         Dismiss,
+        /// Enter or leave full screen for the player.
+        ToggleFullscreen,
         /// Switch the output format between MKV and MP4.
         ToggleFormat,
         ShowTrimTab,
@@ -176,7 +178,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("enter", OpenClip, plain),
         KeyBinding::new("i", SetIn, plain),
         KeyBinding::new("o", SetOut, plain),
-        KeyBinding::new("f", ToggleFormat, plain),
+        KeyBinding::new("f", ToggleFullscreen, plain),
+        KeyBinding::new("shift-f", ToggleFormat, plain),
         KeyBinding::new("f2", RenameClip, plain),
         KeyBinding::new("delete", DeleteClip, plain),
         KeyBinding::new("escape", Dismiss, plain),

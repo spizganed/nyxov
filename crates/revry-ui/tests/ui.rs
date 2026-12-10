@@ -495,8 +495,8 @@ async fn audio_tab_and_format_override(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.find("audio-empty").visible());
-        // F switches the format; a new format alone is a change to save.
-        window.press("f", cx);
+        // Shift+F switches the format; a new format alone is a change to save.
+        window.press("shift-f", cx);
     })
     .unwrap();
     cx.update(|cx| assert_eq!(stage.read(cx).save_block(), None));
@@ -1497,4 +1497,41 @@ async fn sftp_form_shows_key_file_field_only_for_sftp(cx: &mut TestAppContext) {
         assert!(window.try_find("sftp-key-file").is_none());
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+async fn f_and_escape_toggle_full_screen_and_keep_the_clip(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    video_clip(&dir.path().join("clip.mkv"), 1);
+    let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
+    let stage = cx.update(|cx| app.read(cx).stage().clone());
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("fullscreen").visible());
+        window.press("f", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.update(|cx| assert!(stage.read(cx).is_fullscreen()));
+    cx.update_window(handle, |_, window, cx| {
+        // The controls show over the picture.
+        assert!(window.find("play").visible());
+        // Escape leaves full screen first; the clip stays open.
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.find("back-to-library").visible());
+    })
+    .unwrap();
+    cx.update(|cx| {
+        assert!(!stage.read(cx).is_fullscreen());
+        assert!(stage.read(cx).is_ready());
+    });
+    // The button enters it again.
+    cx.update_window(handle, |_, window, cx| {
+        window.click("fullscreen", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.update(|cx| assert!(stage.read(cx).is_fullscreen()));
 }

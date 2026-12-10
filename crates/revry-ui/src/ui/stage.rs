@@ -25,7 +25,7 @@ use gpui_kit::component::menu::ContextMenuExt;
 use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, App, AppContext, Bounds, Context, ElementId, Entity,
+    Animation, AnimationExt, AnyElement, App, AppContext, Bounds, ClickEvent, Context, ElementId, Entity,
     EventEmitter, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
     ObjectFit, ParentElement, Pixels, Render, RenderImage, SharedString, Styled, StyledImage,
     Subscription, Task, Window, canvas, div, img, relative,
@@ -36,14 +36,14 @@ use jobs::{Job, Snack};
 pub use upload::UploadRemotes;
 
 use super::widgets::{ClipAction, clip_menu, message};
-use crate::assets::PENCIL;
+use crate::assets::{MAXIMIZE, MINIMIZE, PENCIL};
 use crate::cloud::CloudPaths;
 use crate::edit::{self, Format, Handle, MAX_GAIN, SaveBlock, SaveFacts, TrackMix, Trim};
 use crate::library::{Clip, format_timecode};
 use crate::assets::{VOLUME_ON, VOLUME_X};
 use crate::media::{self, ClipFacts, Decoder, DecoderEvent, VideoFrame, VideoInfo};
 use crate::playback::{self, Player};
-use crate::tokens::{Look, Motion, PROGRESS_DELAY, player, size, space, text};
+use crate::tokens::{CONTROLS_HIDE, Look, Motion, PROGRESS_DELAY, player, size, space, text};
 
 /// A new picture size goes to the decoder only when it differs by more
 /// than this many pixels, so a window drag does not rebuild the scaler on
@@ -224,6 +224,15 @@ pub struct Stage {
     tab_seq: u64,
     job_seq: u64,
     _input_subs: Vec<Subscription>,
+    /// The player fills the window. The stage keeps the flag, the window
+    /// follows it.
+    fullscreen: bool,
+    /// The window reported full screen since the flag was set. A later
+    /// report of no full screen means the window manager left it.
+    fullscreen_seen: bool,
+    /// Last pointer movement, for the hide of the controls.
+    last_motion: Instant,
+    hide_task: Option<Task<()>>,
 }
 
 impl EventEmitter<StageEvent> for Stage {}
@@ -278,7 +287,80 @@ impl Stage {
             tab_seq: 0,
             job_seq: 0,
             _input_subs: Vec::new(),
+            fullscreen: false,
+            fullscreen_seen: false,
+            last_motion: Instant::now(),
+            hide_task: None,
         }
+    }
+
+    pub fn is_fullscreen(&self) -> bool {
+        self.fullscreen
+    }
+
+    /// Enter or leave full screen. The clip, the decoder and the play
+    /// clock stay as they are.
+    pub fn set_fullscreen(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.fullscreen == on {
+            return;
+        }
+        self.fullscreen = on;
+        self.fullscreen_seen = false;
+        window.toggle_fullscreen();
+        self.note_motion(cx);
+        cx.notify();
+    }
+
+    pub fn toggle_fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_fullscreen(!self.fullscreen, window, cx);
+    }
+
+    /// Follow the window: drop the flag when the window manager left full
+    /// screen. The app calls it on each render.
+    pub fn sync_fullscreen(&mut self, window: &Window) {
+        if !self.fullscreen {
+            return;
+        }
+        if window.is_fullscreen() {
+            self.fullscreen_seen = true;
+        } else if self.fullscreen_seen {
+            self.fullscreen = false;
+        }
+    }
+
+    /// The pointer moved: show the controls and start the hide timer when
+    /// none runs.
+    fn note_motion(&mut self, cx: &mut Context<Self>) {
+        if !self.fullscreen {
+            return;
+        }
+        let hidden = self.last_motion.elapsed() >= CONTROLS_HIDE;
+        self.last_motion = Instant::now();
+        if hidden {
+            cx.notify();
+        }
+        if self.hide_task.is_some() {
+            return;
+        }
+        self.hide_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let left = this
+                    .update(cx, |this, _| CONTROLS_HIDE.saturating_sub(this.last_motion.elapsed()))
+                    .unwrap_or_default();
+                if left.is_zero() {
+                    break;
+                }
+                cx.background_executor().timer(left).await;
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.hide_task = None;
+                cx.notify();
+            });
+        }));
+    }
+
+    fn controls_shown(&self) -> bool {
+        !self.fullscreen || self.last_motion.elapsed() < CONTROLS_HIDE
     }
 
     pub fn clip(&self) -> Option<&StageClip> {
@@ -996,6 +1078,11 @@ impl Stage {
             .min_h_0()
             .relative()
             .bg(look.c(|p| p.stage))
+            .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
+                if ev.click_count() == 2 {
+                    this.toggle_fullscreen(window, cx);
+                }
+            }))
             .child(
                 canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {})
                     .absolute()
@@ -1105,6 +1192,42 @@ impl Stage {
             )
             .child(self.render_scrub(fraction, duration, ready, look, cx))
             .child(self.render_volume(look, cx))
+            .child(self.render_fullscreen_button(cx))
+    }
+
+    fn render_fullscreen_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let (icon, tip) = if self.fullscreen {
+            (MINIMIZE, "Exit full screen (F)")
+        } else {
+            (MAXIMIZE, "Full screen (F)")
+        };
+        Button::new("fullscreen")
+            .ghost()
+            .w(size::TARGET)
+            .h(size::TARGET)
+            .child(Icon::empty().path(icon).w(size::ICON).h(size::ICON))
+            .accessibility_label("Full screen")
+            .tooltip(tip)
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_fullscreen(window, cx)))
+    }
+
+    /// The controls over the picture in full screen. They fade out after
+    /// `CONTROLS_HIDE` without pointer movement and back in on movement.
+    fn render_overlay(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
+        let shown = self.controls_shown();
+        let motion = Motion::Reveal.duration(cx.reduce_motion());
+        div()
+            .id("fullscreen-controls")
+            .absolute()
+            .bottom_0()
+            .left_0()
+            .right_0()
+            .child(self.render_transport(look, cx))
+            .with_animation(
+                ("fullscreen-controls", usize::from(shown)),
+                Animation::new(motion).with_easing(Motion::ease),
+                move |el, t| el.opacity(if shown { t } else { 1.0 - t }),
+            )
     }
 
     fn render_volume(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1387,12 +1510,16 @@ impl Render for Stage {
                         ),
                 )
         });
+        let fullscreen = self.fullscreen && has_clip;
         v_flex()
             .id("stage")
             .size_full()
             .relative()
             .bg(look.c(|p| p.canvas))
-            .when_some(title, |el, title| {
+            .when(fullscreen, |el| {
+                el.on_mouse_move(cx.listener(|this, _, _, cx| this.note_motion(cx)))
+            })
+            .when_some(title.filter(|_| !fullscreen), |el, title| {
                 let stage = cx.entity();
                 el.child(
                     title
@@ -1409,6 +1536,9 @@ impl Render for Stage {
                 Some(msg) => el
                     .child(self.render_failure(&msg, &look))
                     .children(self.render_snack(&look, cx)),
+                None if fullscreen => el
+                    .child(self.render_picture(&look, cx))
+                    .child(self.render_overlay(&look, cx)),
                 None if has_clip => el
                     .child(self.render_picture(&look, cx))
                     .child(self.render_transport(&look, cx))
