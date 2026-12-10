@@ -1,6 +1,7 @@
 //! Daemon link: `Status` polling over IPC, Resume, Shrink jobs, and
 //! starting `revry-daemon` when it does not run.
 
+use std::ffi::OsStr;
 use std::io;
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
@@ -207,11 +208,25 @@ pub fn daemon_program() -> PathBuf {
         .unwrap_or_else(|| "revry-daemon".into())
 }
 
+/// The command that starts a daemon. In an AppImage it is `$APPIMAGE daemon`:
+/// the daemon gets its own mount, so it outlives the UI instance. Else it is
+/// `program` itself.
+fn start_command(program: &Path, appimage: Option<&OsStr>) -> (PathBuf, Vec<&'static str>) {
+    match appimage {
+        Some(image) => (PathBuf::from(image), vec!["daemon"]),
+        None => (program.to_path_buf(), Vec::new()),
+    }
+}
+
 /// Start the daemon in its own process group, so it stays when the UI
 /// closes. Its output goes to the journal of the session (inherited
 /// stderr is closed on purpose: the UI has no terminal).
 pub fn start(program: &Path) -> io::Result<()> {
+    let appimage = std::env::var_os("APPIMAGE").filter(|v| !v.is_empty());
+    let (program, args) = start_command(program, appimage.as_deref());
+    let program = program.as_path();
     let mut child = Command::new(program)
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -231,6 +246,15 @@ pub fn start(program: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_appimage_starts_its_own_daemon() {
+        let prog = Path::new("/mnt/usr/bin/revry-daemon");
+        let (p, args) = start_command(prog, Some(OsStr::new("/home/me/Revry.AppImage")));
+        assert_eq!((p, args), ("/home/me/Revry.AppImage".into(), vec!["daemon"]));
+        let (p, args) = start_command(prog, None);
+        assert_eq!((p.as_path(), args), (prog, vec![]));
+    }
 
     fn status(buffering: bool, paused: bool, halted: bool) -> DaemonState {
         status_with(buffering, paused, halted, None)

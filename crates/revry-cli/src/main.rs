@@ -38,6 +38,8 @@ enum Cmd {
     },
     /// Print a paste-ready system and environment report
     Doctor,
+    /// Run the daemon in this process (replaces `revry`)
+    Daemon,
     /// Open the GUI
     Ui,
 }
@@ -55,6 +57,7 @@ fn main() -> ExitCode {
 fn run(cmd: Cmd) -> Result<(), String> {
     let req = match cmd {
         Cmd::Ui => return spawn_ui(),
+        Cmd::Daemon => return exec_daemon(),
         Cmd::Doctor => return doctor::run(),
         Cmd::Clip => Request::Clip,
         Cmd::Status => Request::Status,
@@ -113,6 +116,20 @@ fn send_to(path: &Path, req: &Request, timeout: Option<Duration>) -> Result<Resp
     })
 }
 
+/// Replace this process with `revry-daemon`: the one next to this binary,
+/// else from `PATH`. Inside an AppImage the daemon then runs from the mount
+/// of this process.
+fn exec_daemon() -> Result<(), String> {
+    use std::os::unix::process::CommandExt;
+    let program = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join("revry-daemon")))
+        .filter(|path| path.exists())
+        .unwrap_or_else(|| "revry-daemon".into());
+    let err = Command::new(&program).exec();
+    Err(format!("cannot start {}: {err}", program.display()))
+}
+
 fn spawn_ui() -> Result<(), String> {
     let sibling = std::env::current_exe()
         .ok()
@@ -158,5 +175,7 @@ mod tests {
 
         let doctor = Cli::try_parse_from(["revry", "doctor"]).unwrap();
         assert_eq!(doctor.command, Some(Cmd::Doctor));
+        let daemon = Cli::try_parse_from(["revry", "daemon"]).unwrap();
+        assert_eq!(daemon.command, Some(Cmd::Daemon));
     }
 }

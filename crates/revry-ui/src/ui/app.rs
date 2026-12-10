@@ -31,6 +31,7 @@ use super::widgets::{
 };
 use super::*;
 use crate::files;
+use crate::autostart;
 use crate::daemon::{self, DaemonState, FooterAction, Tone};
 use crate::library::{
     self, Clip, GridLine, Group, ScanError, SortKey, Arrow, card_detail, card_width,
@@ -141,6 +142,8 @@ pub struct RevryApp {
     stage: Entity<Stage>,
     daemon: DaemonState,
     start_at: Option<Instant>,
+    /// The first daemon poll came in.
+    polled: bool,
     dir_stamp: Option<SystemTime>,
     scan_seq: u64,
     scan_task: Option<Task<()>>,
@@ -325,6 +328,7 @@ impl RevryApp {
                 DaemonState::NotRunning
             },
             start_at: None,
+            polled: false,
             dir_stamp: None,
             scan_seq: 0,
             scan_task: None,
@@ -343,6 +347,9 @@ impl RevryApp {
             opts,
         };
         app.rescan(cx);
+        if app.opts.background {
+            autostart::apply(app.prefs.start_with_system);
+        }
         // An AppImage update stops the old daemon and asks the new app
         // to start its own one (see `restart`).
         if std::env::var_os(START_DAEMON_ENV).is_some() {
@@ -435,6 +442,7 @@ impl RevryApp {
             install: self.opts.install.clone(),
             updates: self.prefs.updates,
             update: self.update.clone(),
+            start_with_system: self.prefs.start_with_system,
         }
     }
 
@@ -520,6 +528,11 @@ impl RevryApp {
             SetupEvent::Updates(mode) => {
                 self.prefs.updates = mode;
                 self.save_prefs();
+            }
+            SetupEvent::StartWithSystem(on) => {
+                self.prefs.start_with_system = on;
+                self.save_prefs();
+                autostart::apply(on);
             }
             SetupEvent::CheckUpdate => self.check_update(true, cx),
             SetupEvent::InstallUpdate => self.install_update(None, cx),
@@ -719,6 +732,16 @@ impl RevryApp {
 
     /// Set the daemon state (the poller and tests call it).
     pub fn on_daemon(&mut self, state: DaemonState, cx: &mut Context<Self>) {
+        // The first poll starts a daemon that is not running. The wizard
+        // starts it when it ends, and the Start button covers later failures.
+        let first_poll = !std::mem::replace(&mut self.polled, true);
+        if first_poll
+            && state == DaemonState::NotRunning
+            && self.opts.background
+            && !self.opts.first_launch
+        {
+            self.run_footer_action(FooterAction::StartDaemon, cx);
+        }
         let state = match (state, self.start_at) {
             (DaemonState::NotRunning, Some(at)) if at.elapsed() < DAEMON_START_TIMEOUT => {
                 DaemonState::Starting

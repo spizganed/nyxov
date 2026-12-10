@@ -63,6 +63,8 @@ pub enum SetupEvent {
     RunWizard,
     /// The user chose what the app does about updates. `ui.toml` keeps it.
     Updates(UpdateMode),
+    /// The user turned "Start with system" on or off. `ui.toml` keeps it.
+    StartWithSystem(bool),
     /// Check for a new release now.
     CheckUpdate,
     /// Download and install the release that was found.
@@ -86,6 +88,8 @@ pub struct SetupOptions {
     /// changes after that.
     pub updates: UpdateMode,
     pub update: UpdateState,
+    /// The "Start with system" preference when the page opens.
+    pub start_with_system: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -228,6 +232,7 @@ pub struct Setup {
     look: (ThemeName, TypePreset),
     updates: UpdateMode,
     update: UpdateState,
+    start_with_system: bool,
     gpu: Gpu,
     info: Option<DaemonInfo>,
     daemon_running: bool,
@@ -335,6 +340,7 @@ impl Setup {
             look,
             updates: opts.updates,
             update: opts.update.clone(),
+            start_with_system: opts.start_with_system,
             gpu,
             info,
             daemon_running,

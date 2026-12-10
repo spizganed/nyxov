@@ -44,7 +44,7 @@ Revry keeps the last minutes of your screen in a ring buffer in RAM. You press a
 
 Download packages for `v0.1.0` from [GitHub Releases](https://github.com/spizganed/revry/releases/latest) (verify with `SHA256SUMS`):
 
-- **AppImage** (`Revry-0.1.0-x86_64.AppImage`): `chmod +x Revry-0.1.0-x86_64.AppImage` and run it (or double-click).
+- **AppImage** (`Revry-0.1.0-x86_64.AppImage`): `chmod +x Revry-0.1.0-x86_64.AppImage` and run it (or double-click). The app starts the daemon when it opens. By default the AppImage also starts the daemon at login (an XDG autostart entry). Turn this off with **Start with system** in Settings, Recording. `revry daemon` runs the daemon in the foreground.
 - **Ubuntu 26.04 / Debian** (`.deb`): `sudo apt install ./revry_0.1.0_amd64.deb`
 - **Fedora 43+** (`.rpm`): enable [RPM Fusion](https://rpmfusion.org/Configuration) (`rpmfusion-free` and `rpmfusion-nonfree`) for `ffmpeg-libs`, then `sudo dnf install ./revry-0.1.0-1.x86_64.rpm`. (Fedora 43–44 ship FFmpeg 8 / `libavcodec.so.62`; Fedora 45+ ships FFmpeg 9 / `libavcodec.so.63`, which requires building from source or using the Flatpak/AppImage.)
 - **Arch / CachyOS (AUR)**: install `revry` (the release, built from source) or `revry-git` (the main branch) from `packaging/linux/aur/` or your AUR helper. Arch has FFmpeg 9, so the prebuilt tarball does not run there; the AppImage does.

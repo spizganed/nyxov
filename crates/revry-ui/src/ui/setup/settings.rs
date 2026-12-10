@@ -73,6 +73,7 @@ impl Setup {
         let fps = self.draft.encode.fps.unwrap_or(base_fps);
         let buffer_custom = self.custom_buffer || !BUFFER_CHOICES.contains(&buffer);
         let fps_custom = self.custom_fps || !FPS_CHOICES.contains(&fps);
+        let on = self.start_with_system;
         let entity = cx.entity();
         let mut buffer_segments: Vec<Segment> = BUFFER_CHOICES
             .iter()
@@ -186,6 +187,21 @@ impl Setup {
             )
             .into_any_element(),
             field_row("Quality", Some(quality_hint), quality_control, look).into_any_element(),
+            field_row(
+                "Start with system",
+                Some("Record from login, with no window open.".into()),
+                Switch::new("start-with-system")
+                    .checked(on)
+                    .label(if on { "On" } else { "Off" })
+                    .tooltip("Start the replay buffer when you log in")
+                    .on_click(cx.listener(|this, on: &bool, _, cx| {
+                        this.start_with_system = *on;
+                        cx.emit(SetupEvent::StartWithSystem(*on));
+                        cx.notify();
+                    })),
+                look,
+            )
+            .into_any_element(),
             field_row("GPU", None, self.gpu_panel(look), look).into_any_element(),
         ]
     }

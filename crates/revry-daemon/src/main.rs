@@ -56,6 +56,11 @@ fn main() -> ExitCode {
     let path = args.socket.unwrap_or_else(revry_core::ipc::socket_path);
     let listener = match bind(&path) {
         Ok(l) => l,
+        // A second starter (systemd unit and autostart entry) is no error.
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+            log::info!("{e}; exiting");
+            return ExitCode::SUCCESS;
+        }
         Err(e) => {
             log::error!("cannot bind {}: {e}", path.display());
             return ExitCode::FAILURE;

@@ -27,6 +27,8 @@ pub struct Prefs {
     pub volume: u8,
     /// The player is muted. The volume stays for the unmute.
     pub muted: bool,
+    /// Start the daemon at login (XDG autostart entry).
+    pub start_with_system: bool,
 }
 
 impl Default for Prefs {
@@ -39,6 +41,7 @@ impl Default for Prefs {
             last_update_check: 0,
             volume: 100,
             muted: false,
+            start_with_system: true,
         }
     }
 }
@@ -89,6 +92,7 @@ mod tests {
             last_update_check: 1_700_000_000,
             volume: 35,
             muted: true,
+            start_with_system: false,
         };
         prefs.save(&path).unwrap();
         assert_eq!(Prefs::load(&path), prefs);

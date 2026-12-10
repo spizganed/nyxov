@@ -6,6 +6,7 @@
 //! preferences in `ui.toml`.
 
 pub mod assets;
+pub mod autostart;
 pub mod cloud;
 pub mod daemon;
 pub mod edit;
