@@ -20,12 +20,32 @@ use revry_core::ipc::{HotkeyBackend, HotkeyInfo};
 /// The bound key state. A backend writes it when it binds.
 pub type SharedInfo = Arc<Mutex<HotkeyInfo>>;
 
-fn set_info(info: &SharedInfo, backend: HotkeyBackend, trigger: Option<String>) {
+/// Mark `hotkey` as bound. On GNOME, warn if a GNOME key binding uses
+/// the same key: GNOME then takes the key before the backend sees it.
+fn set_info(info: &SharedInfo, backend: HotkeyBackend, trigger: Option<String>, hotkey: &Hotkey) {
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+    let hint = revry_core::gnome::is_gnome(&desktop)
+        .then(|| revry_core::gnome::installed_conflict(&hotkey.label()))
+        .flatten()
+        .map(|by| clash_hint(&hotkey.label(), &by));
+    if let Some(h) = &hint {
+        log::warn!("hotkey: {h}");
+    }
     *info.lock().unwrap_or_else(|e| e.into_inner()) = HotkeyInfo {
         backend,
         trigger,
-        hint: None,
+        hint,
     };
+}
+
+/// The warning for a save key that the GNOME binding `by` (`schema key`)
+/// also uses.
+fn clash_hint(key: &str, by: &str) -> String {
+    let name = by.rsplit(' ').next().unwrap_or(by);
+    format!(
+        "GNOME also uses {key} for {name}. \
+         Pick another key in Revry setup, or remove it in GNOME Settings > Keyboard."
+    )
 }
 
 #[cfg(target_os = "linux")]
@@ -37,7 +57,7 @@ fn set_unbound(info: &SharedInfo, backend: HotkeyBackend, hotkey: &Hotkey) {
     *info.lock().unwrap_or_else(|e| e.into_inner()) = HotkeyInfo {
         backend,
         trigger: None,
-        hint: Some(hint),
+        hint: Some(format!("Save key not bound. {hint}")),
     };
 }
 
@@ -376,7 +396,7 @@ mod portal {
             if s.id() == "save-clip" {
                 if let Some(t) = portal_bound_trigger(s.trigger_description()) {
                     log::info!("hotkey portal: {} bound to {t}", s.id());
-                    set_info(info, HotkeyBackend::Portal, Some(t));
+                    set_info(info, HotkeyBackend::Portal, Some(t), hotkey);
                 } else {
                     log::warn!("hotkey portal: {} has no trigger", s.id());
                     set_unbound(info, HotkeyBackend::Portal, hotkey);
@@ -506,7 +526,7 @@ mod x11 {
             .check()?;
         }
         log::info!("hotkey x11: grabbed {}", hotkey.portal_trigger());
-        set_info(info, HotkeyBackend::X11, Some(hotkey.label()));
+        set_info(info, HotkeyBackend::X11, Some(hotkey.label()), hotkey);
         let mut filter = PressFilter::default();
         loop {
             match conn.wait_for_event()? {
@@ -562,7 +582,7 @@ mod evdev {
             );
         } else {
             log::info!("hotkey evdev: reading {opened} devices");
-            set_info(&info, HotkeyBackend::Evdev, Some(hotkey.label()));
+            set_info(&info, HotkeyBackend::Evdev, Some(hotkey.label()), &hotkey);
         }
     }
 
@@ -641,6 +661,18 @@ mod tests {
         assert!(!f.press());
         f.release();
         assert!(f.press());
+    }
+
+    #[test]
+    fn clash_hint_names_the_gnome_action() {
+        assert_eq!(
+            super::clash_hint(
+                "Alt+F10",
+                "org.gnome.desktop.wm.keybindings toggle-maximized"
+            ),
+            "GNOME also uses Alt+F10 for toggle-maximized. Pick another key in Revry \
+             setup, or remove it in GNOME Settings > Keyboard."
+        );
     }
 
     #[test]

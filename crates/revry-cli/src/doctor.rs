@@ -4,6 +4,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use revry_core::config::{self, Config};
+use revry_core::gnome;
 use revry_core::gpu::{self, PciGpu};
 use revry_core::ipc::{self, DaemonInfo, Request, Response, StatusInfo};
 use revry_core::profile::{GpuProfile, ProfileSet, Vendor};
@@ -179,89 +180,18 @@ fn global_shortcuts_line(exported: bool, desktop: &str) -> String {
             .then(gnome_provider_present)
             .flatten();
     let line = format_global_shortcuts(exported, backend, provider, desktop);
-    if line != "available"
-        || !desktop
-            .to_ascii_lowercase()
-            .split(':')
-            .any(|d| d == "gnome")
-    {
+    if line != "available" || !gnome::is_gnome(desktop) {
         return line;
     }
     let key = Config::load(&config::config_path())
         .unwrap_or_default()
         .hotkey
         .save_clip;
-    let taken = GNOME_KEY_SCHEMAS
-        .iter()
-        .filter_map(|schema| run_cmd("gsettings", &["list-recursively", schema]))
-        .find_map(|out| find_gnome_conflict(&out, &key));
+    let taken = gnome::installed_conflict(&key);
     match taken {
         Some(by) => format!("available, but {key} is taken by GNOME ({by})"),
         None => line,
     }
-}
-
-/// The GNOME schemas whose keys can take a global key before the portal.
-const GNOME_KEY_SCHEMAS: [&str; 5] = [
-    "org.gnome.desktop.wm.keybindings",
-    "org.gnome.shell.keybindings",
-    "org.gnome.mutter.keybindings",
-    "org.gnome.mutter.wayland.keybindings",
-    "org.gnome.settings-daemon.plugins.media-keys",
-];
-
-/// A key as a sorted modifier list and a lower-case key name.
-/// Takes the config form (`Ctrl+Shift+S`) or the GTK form (`<Control><Shift>s`).
-fn normalize_accel(text: &str) -> Option<(Vec<&'static str>, String)> {
-    let mut mods = Vec::new();
-    let mut add = |name: &str| -> Option<()> {
-        let m = match name.to_ascii_lowercase().as_str() {
-            "ctrl" | "control" | "primary" => "ctrl",
-            "alt" | "mod1" => "alt",
-            "shift" => "shift",
-            "super" | "mod4" | "logo" | "meta" | "win" => "super",
-            _ => return None,
-        };
-        if !mods.contains(&m) {
-            mods.push(m);
-        }
-        Some(())
-    };
-    let mut rest = text.trim();
-    let key = if rest.starts_with('<') {
-        while let Some(r) = rest.strip_prefix('<') {
-            let (name, after) = r.split_once('>')?;
-            add(name)?;
-            rest = after;
-        }
-        rest
-    } else {
-        let mut parts: Vec<&str> = rest.split('+').map(str::trim).collect();
-        let key = parts.pop()?;
-        for p in parts {
-            add(p)?;
-        }
-        key
-    };
-    if key.is_empty() {
-        return None;
-    }
-    mods.sort_unstable();
-    Some((mods, key.to_ascii_lowercase()))
-}
-
-/// The `schema key` in `gsettings list-recursively` text that binds
-/// `save_key`, if any.
-fn find_gnome_conflict(gsettings: &str, save_key: &str) -> Option<String> {
-    let want = normalize_accel(save_key)?;
-    gsettings.lines().find_map(|line| {
-        let mut it = line.splitn(3, ' ');
-        let (schema, key, value) = (it.next()?, it.next()?, it.next()?);
-        let hit = value
-            .split(['\'', '"'])
-            .any(|v| normalize_accel(v).is_some_and(|a| a == want));
-        hit.then(|| format!("{schema} {key}"))
-    })
 }
 
 fn summarize_profile(gpu_entries: &[GpuEntry], info: Option<&DaemonInfo>) -> (String, String) {
@@ -903,36 +833,6 @@ mod tests {
         assert!(bus_names_contain(busctl, GNOME_SHORTCUTS_PROVIDER));
         let gdbus = "(['org.freedesktop.DBus', 'org.gnome.Settings'],)";
         assert!(!bus_names_contain(gdbus, GNOME_SHORTCUTS_PROVIDER));
-    }
-
-    #[test]
-    fn finds_a_gnome_key_conflict() {
-        let text = "org.gnome.desktop.wm.keybindings toggle-maximized ['<Alt>F10']\n\
-                    org.gnome.desktop.wm.keybindings close ['<Alt>F4']\n\
-                    org.gnome.desktop.wm.keybindings switch-windows ['<Super>Tab', '<Alt>Tab']\n\
-                    org.gnome.desktop.wm.keybindings maximize @as []\n\
-                    org.gnome.settings-daemon.plugins.media-keys screenshot ['<Primary><Shift>s']\n";
-        let find = |k| find_gnome_conflict(text, k);
-        assert_eq!(
-            find("Alt+F10").as_deref(),
-            Some("org.gnome.desktop.wm.keybindings toggle-maximized")
-        );
-        assert_eq!(find("alt+f10").as_deref(), find("Alt+F10").as_deref());
-        assert_eq!(find("Alt+F9"), None);
-        assert_eq!(find("F10"), None);
-        assert_eq!(
-            find("Ctrl+Shift+S").as_deref(),
-            Some("org.gnome.settings-daemon.plugins.media-keys screenshot")
-        );
-        assert_eq!(
-            find("Super+Tab").as_deref(),
-            Some("org.gnome.desktop.wm.keybindings switch-windows")
-        );
-        assert_eq!(find("Alt+"), None);
-        assert_eq!(
-            normalize_accel("<Mod4><Ctrl>x"),
-            normalize_accel("Super+Control+X")
-        );
     }
 
     #[test]

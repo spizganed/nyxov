@@ -117,10 +117,9 @@ impl DaemonState {
         if let Self::Running(s) = self
             && let Some(key_hint) = &s.hotkey_hint
         {
-            let key = format!("Save key not bound. {key_hint}");
             footer.hint = Some(match footer.hint.take() {
-                Some(own) => format!("{own} {key}"),
-                None => key,
+                Some(own) => format!("{own} {key_hint}"),
+                None => key_hint.clone(),
             });
         }
         footer
@@ -271,8 +270,8 @@ mod tests {
     }
 
     #[test]
-    fn footer_shows_the_unbound_save_key() {
-        let hint = Some("Bind revry clip in your desktop's shortcut settings");
+    fn footer_shows_the_save_key_hint() {
+        let hint = Some("Save key not bound. Bind revry clip in your desktop's shortcut settings");
         let rec = status_with(true, false, false, hint).footer();
         assert_eq!(rec.text, "REC 60s");
         assert_eq!(

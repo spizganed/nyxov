@@ -68,7 +68,8 @@ impl ContainerKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HotkeyConfig {
-    /// Save-clip key, for example `Alt+F10`.
+    /// Save-clip key, for example `Alt+F10`. The default is Alt+F9 on
+    /// GNOME (see `gnome::default_save_key`), else Alt+F10.
     pub save_clip: String,
     /// Read keys from `/dev/input/event*`. The user must be in the
     /// `input` group. Off by default.
@@ -78,7 +79,10 @@ pub struct HotkeyConfig {
 impl Default for HotkeyConfig {
     fn default() -> Self {
         Self {
-            save_clip: "Alt+F10".into(),
+            save_clip: crate::gnome::default_save_key(
+                &std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default(),
+            )
+            .into(),
             evdev: false,
         }
     }
@@ -460,7 +464,8 @@ mod tests {
     fn empty_file_gives_defaults() {
         let c = Config::from_toml("").unwrap();
         assert_eq!(c, Config::default());
-        assert_eq!(c.hotkey.save_clip, "Alt+F10");
+        let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+        assert_eq!(c.hotkey.save_clip, crate::gnome::default_save_key(&desktop));
         assert!(c.save_cue && c.audio_split && !c.notify && !c.hotkey.evdev);
         assert_eq!(c.container, ContainerKind::Mkv);
         assert_eq!(

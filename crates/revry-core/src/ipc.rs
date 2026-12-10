@@ -52,8 +52,10 @@ pub struct StatusInfo {
     pub retained_seconds: u32,
     /// Video frames dropped because the encoder was late, since start.
     pub drops: u64,
-    /// How to bind the save key by hand, when no backend could bind it.
-    /// `None` while a backend still binds and when a key is bound.
+    /// A full sentence for the user: how to bind the save key by hand
+    /// when no backend could bind it, or a warning that GNOME also uses
+    /// the bound key. `None` while a backend still binds and when the
+    /// key is bound with no clash.
     pub hotkey_hint: Option<String>,
 }
 
@@ -76,8 +78,7 @@ pub struct HotkeyInfo {
     /// `trigger_description`, else the config key such as `Alt+F10`).
     /// `None` until a backend binds.
     pub trigger: Option<String>,
-    /// How to bind the key by hand. `None` while a backend still binds
-    /// and when a key is bound.
+    /// See `StatusInfo::hotkey_hint`.
     pub hint: Option<String>,
 }
 

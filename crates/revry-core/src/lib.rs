@@ -2,6 +2,7 @@
 //! profile resolver, and the IPC protocol.
 
 pub mod config;
+pub mod gnome;
 pub mod gpu;
 pub mod ipc;
 pub mod profile;

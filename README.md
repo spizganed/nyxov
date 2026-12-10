@@ -86,7 +86,7 @@ The release build writes `revry`, `revry-daemon` and `revry-ui` to `target/relea
 
 ## Usage
 
-Press `Alt+F10` to save a clip. The default folder is `~/Videos/Revry`.
+Press `Alt+F10` (`Alt+F9` on GNOME) to save a clip. The default folder is `~/Videos/Revry`.
 
 ```sh
 revry clip                       # save the buffer as a clip
@@ -101,7 +101,7 @@ revry ui                            # open the desktop app
 ## Save key per desktop
 
 - KDE Plasma: the `GlobalShortcuts` portal binds `Alt+F10`. Change it in the system shortcut settings.
-- GNOME: the portal binds the key. It needs `gnome-control-center`. Without it, bind `revry clip` in Settings > Keyboard. GNOME uses `Alt+F10` for "Toggle maximization" by default and takes the key first. Pick another key in Revry, or remove that shortcut in Settings > Keyboard > Keyboard Shortcuts > Windows.
+- GNOME: the portal binds the key. It needs `gnome-control-center`. Without it, bind `revry clip` in Settings > Keyboard. GNOME uses `Alt+F10` for "Toggle maximization", so the default save key on GNOME is `Alt+F9`. If your save key is a GNOME shortcut, the app footer and `revry doctor` show a warning. Pick another key in Revry, or remove that shortcut in Settings > Keyboard > Keyboard Shortcuts.
 - Hyprland: add `bind = ALT, F10, global, dev.revry.Revry:save-clip` to `hyprland.conf`.
 - sway: add `bindsym Alt+F10 exec revry clip` to the sway config. sway has no `GlobalShortcuts` portal.
 - X11: Revry grabs the key itself.
