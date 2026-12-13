@@ -194,6 +194,8 @@ fn run_loop(
 ) {
     let mut pacer = FramePacer::new(fps);
     let mut staging: Option<(u32, u32, ID3D11Texture2D)> = None;
+    let mut got_first = false;
+    let mut idle_timeouts: u32 = 0;
     let timeout_ms = (1000 / fps.max(1)).clamp(5, 50);
 
     while !stop.load(Ordering::Relaxed) {
@@ -209,6 +211,10 @@ fn run_loop(
                     let mut desc = D3D11_TEXTURE2D_DESC::default();
                     unsafe { tex.GetDesc(&mut desc) };
                     let (w, h) = (desc.Width, desc.Height);
+                    if !got_first {
+                        log::info!("dxgi: first frame {}x{} format={:?}", w, h, desc.Format);
+                        got_first = true;
+                    }
                     let need_new = staging
                         .as_ref()
                         .is_none_or(|(sw, sh, _)| *sw != w || *sh != h);
@@ -287,7 +293,15 @@ fn run_loop(
                     Err(TrySendError::Disconnected(_)) => return,
                 }
             }
-            Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => continue,
+            Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => {
+                if !got_first {
+                    idle_timeouts += 1;
+                    if idle_timeouts == 100 {
+                        log::info!("dxgi: waiting for first frame (desktop idle or display asleep)");
+                    }
+                }
+                continue;
+            }
             Err(e) if e.code() == DXGI_ERROR_ACCESS_LOST => {
                 log::warn!("DXGI output duplication lost; reopening");
                 staging = None;
