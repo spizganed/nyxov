@@ -136,7 +136,7 @@ impl Mixer {
     pub fn push(&mut self, id: u32, track: Track, pts_ns: i64, samples: &[f32]) {
         let t = match self.tracks.iter().position(|m| m.track == track) {
             Some(ix) => ix,
-            None if self.dynamic && matches!(track, Track::App(_)) => {
+            None if self.dynamic && matches!(track, Track::App(_) | Track::Desktop) => {
                 let sync_block = self
                     .tracks
                     .first()
@@ -406,5 +406,38 @@ mod tests {
         let mut m = Mixer::new(&[game()], ORIGIN, 40_000_000);
         assert!(m.pop_ready(ORIGIN + BLOCK_NS).is_empty());
         assert_eq!(m.pop_ready(ORIGIN + 3 * BLOCK_NS).len(), 1);
+    }
+
+    #[test]
+    fn dynamic_mixer_accepts_desktop_fallback_and_sums_into_all() {
+        let mut m = Mixer::new(&[Track::All, Track::Mic], ORIGIN, 0).with_dynamic(true);
+        m.push(1, Track::Desktop, ORIGIN, &constant(0.25, BLOCK_FRAMES));
+        m.push(2, Track::Mic, ORIGIN, &constant(0.5, BLOCK_FRAMES));
+        let b = m.pop_ready(ORIGIN + BLOCK_NS);
+        assert_eq!(b.len(), 3);
+        assert!(of(&b, Track::All)[0].samples.iter().all(|s| (*s - 0.75).abs() < 1e-6));
+        assert!(of(&b, Track::Mic)[0].samples.iter().all(|s| (*s - 0.5).abs() < 1e-6));
+        assert!(of(&b, Track::Desktop)[0].samples.iter().all(|s| (*s - 0.25).abs() < 1e-6));
+    }
+
+    #[test]
+    fn dynamic_mixer_adds_app_mid_stream_and_sums_into_all() {
+        let mut m = Mixer::new(&[Track::All, Track::Mic], ORIGIN, 0).with_dynamic(true);
+        m.push(2, Track::Mic, ORIGIN, &constant(0.25, BLOCK_FRAMES));
+        let b0 = m.pop_ready(ORIGIN + BLOCK_NS);
+        assert_eq!(b0.len(), 2);
+
+        let browser = Track::App("Firefox".into());
+        m.push(2, Track::Mic, ORIGIN + BLOCK_NS, &constant(0.25, BLOCK_FRAMES));
+        m.push(
+            0x8000_0400,
+            browser.clone(),
+            ORIGIN + BLOCK_NS,
+            &constant(0.5, BLOCK_FRAMES),
+        );
+        let b1 = m.pop_ready(ORIGIN + 2 * BLOCK_NS);
+        assert_eq!(b1.len(), 3);
+        assert!(of(&b1, Track::All)[0].samples.iter().all(|s| (*s - 0.75).abs() < 1e-6));
+        assert!(of(&b1, browser)[0].samples.iter().all(|s| (*s - 0.5).abs() < 1e-6));
     }
 }

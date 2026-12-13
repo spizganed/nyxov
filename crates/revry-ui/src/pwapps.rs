@@ -97,9 +97,77 @@ pub fn parse(json: &str, split: bool) -> Result<Vec<AudioApp>, String> {
     Ok(apps)
 }
 
-/// Run `pw-dump` and read the apps. An error says what to do.
+/// One audio input source (microphone) from PipeWire.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AudioSource {
+    pub id: u32,
+    /// PipeWire `node.name`.
+    pub name: String,
+    /// Human-readable label (`node.description`, `node.nick`, or `node.name`).
+    pub description: String,
+    pub is_default: bool,
+}
+
+/// Read input microphone sources (`Audio/Source` and `Audio/Source/Virtual`)
+/// from `pw-dump` JSON, marking the current default source.
+pub fn parse_sources(json: &str) -> Result<Vec<AudioSource>, String> {
+    let v: Value = serde_json::from_str(json).map_err(|e| format!("cannot read pw-dump: {e}"))?;
+    let mut default_name: Option<String> = None;
+    for obj in v.as_array().into_iter().flatten() {
+        if obj.get("type").and_then(Value::as_str) != Some("PipeWire:Interface:Metadata") {
+            continue;
+        }
+        for entry in obj
+            .get("metadata")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if entry.get("key").and_then(Value::as_str) == Some("default.audio.source")
+                && let Some(name) = entry.pointer("/value/name").and_then(Value::as_str)
+            {
+                default_name = Some(name.to_string());
+            }
+        }
+    }
+    let mut sources: Vec<AudioSource> = Vec::new();
+    for obj in v.as_array().into_iter().flatten() {
+        if obj.get("type").and_then(Value::as_str) != Some("PipeWire:Interface:Node") {
+            continue;
+        }
+        let Some(props) = obj.pointer("/info/props") else {
+            continue;
+        };
+        let text = |k: &str| props.get(k).and_then(Value::as_str).map(str::to_string);
+        if !matches!(
+            text("media.class").as_deref(),
+            Some("Audio/Source" | "Audio/Source/Virtual")
+        ) {
+            continue;
+        }
+        let Some(name) = text("node.name").filter(|n| !n.trim().is_empty()) else {
+            continue;
+        };
+        let id = obj.get("id").and_then(Value::as_u64).unwrap_or(0) as u32;
+        let description = text("node.description")
+            .or_else(|| text("node.nick"))
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| name.clone());
+        let is_default = default_name.as_deref() == Some(name.as_str());
+        sources.push(AudioSource {
+            id,
+            name,
+            description,
+            is_default,
+        });
+    }
+    sources.sort_by_key(|s| s.description.to_lowercase());
+    Ok(sources)
+}
+
+/// Run `pw-dump` and read both app audio streams and microphone sources.
 #[cfg(target_os = "linux")]
-pub fn detect(split: bool) -> Result<Vec<AudioApp>, String> {
+pub fn detect_all(split: bool) -> Result<(Vec<AudioApp>, Vec<AudioSource>), String> {
     let out = Command::new("pw-dump")
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -108,7 +176,54 @@ pub fn detect(split: bool) -> Result<Vec<AudioApp>, String> {
     if !out.status.success() {
         return Err("pw-dump cannot reach PipeWire. Check that PipeWire runs".into());
     }
-    parse(&String::from_utf8_lossy(&out.stdout), split)
+    let json = String::from_utf8_lossy(&out.stdout);
+    let apps = parse(&json, split)?;
+    let sources = parse_sources(&json)?;
+    Ok((apps, sources))
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn detect_all(_split: bool) -> Result<(Vec<AudioApp>, Vec<AudioSource>), String> {
+    Ok((Vec::new(), Vec::new()))
+}
+
+/// Switch the system default microphone so `revry-daemon` captures it on the
+/// `Mic` track. Uses `wpctl set-default <id>` with a `pactl` fallback.
+#[cfg(target_os = "linux")]
+pub fn set_default_source(source: &AudioSource) -> Result<(), String> {
+    if let Ok(status) = Command::new("wpctl")
+        .args(["set-default", &source.id.to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        && status.success()
+    {
+        return Ok(());
+    }
+    let status = Command::new("pactl")
+        .args(["set-default-source", &source.name])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|e| format!("Cannot switch microphone (need wpctl or pactl): {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("Failed to set default microphone.".into())
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn set_default_source(_source: &AudioSource) -> Result<(), String> {
+    Ok(())
+}
+
+/// Run `pw-dump` and read the apps. An error says what to do.
+#[cfg(target_os = "linux")]
+pub fn detect(split: bool) -> Result<Vec<AudioApp>, String> {
+    detect_all(split).map(|(apps, _)| apps)
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -163,5 +278,37 @@ mod tests {
     fn bad_json_is_an_error() {
         assert!(parse("not json", true).is_err());
         assert_eq!(parse("[]", true).unwrap(), []);
+        assert!(parse_sources("not json").is_err());
+        assert_eq!(parse_sources("[]").unwrap(), []);
+    }
+
+    #[test]
+    fn parses_microphone_sources_and_default() {
+        let json = r#"[
+            {"id": 10, "type": "PipeWire:Interface:Metadata", "metadata": [
+                {"key": "default.audio.source", "value": {"name": "alsa_input.usb-mic"}}
+            ]},
+            {"id": 44, "type": "PipeWire:Interface:Node", "info": {"props": {
+                "media.class": "Audio/Source",
+                "node.name": "alsa_input.usb-mic",
+                "node.description": "USB Condenser Mic"
+            }}},
+            {"id": 45, "type": "PipeWire:Interface:Node", "info": {"props": {
+                "media.class": "Audio/Source/Virtual",
+                "node.name": "rnnoise_source",
+                "node.nick": "Noise Cancelled Mic"
+            }}},
+            {"id": 46, "type": "PipeWire:Interface:Node", "info": {"props": {
+                "media.class": "Audio/Sink",
+                "node.name": "alsa_output.speakers"
+            }}}
+        ]"#;
+        let sources = parse_sources(json).unwrap();
+        assert_eq!(sources.len(), 2);
+        assert_eq!(sources[0].description, "Noise Cancelled Mic");
+        assert!(!sources[0].is_default);
+        assert_eq!(sources[1].id, 44);
+        assert_eq!(sources[1].description, "USB Condenser Mic");
+        assert!(sources[1].is_default);
     }
 }

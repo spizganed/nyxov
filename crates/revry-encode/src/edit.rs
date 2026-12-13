@@ -51,13 +51,50 @@ pub struct TrackEdit {
     pub gain: f32,
 }
 
+/// One kept segment `[start_ns, end_ns)` of a multi-part clip export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TrimSegment {
+    /// Segment start in nanoseconds (inclusive).
+    pub start_ns: i64,
+    /// Segment end in nanoseconds (exclusive).
+    pub end_ns: i64,
+}
+
+impl TrimSegment {
+    /// Create a segment from nanoseconds `[start_ns, end_ns)`.
+    pub const fn from_ns(start_ns: i64, end_ns: i64) -> Self {
+        Self { start_ns, end_ns }
+    }
+
+    /// Create a segment from seconds `[start_secs, end_secs)`.
+    pub fn from_secs(start_secs: f64, end_secs: f64) -> Self {
+        Self {
+            start_ns: (start_secs * 1_000_000_000.0).round() as i64,
+            end_ns: (end_secs * 1_000_000_000.0).round() as i64,
+        }
+    }
+
+    /// Segment duration in nanoseconds (`end_ns - start_ns`).
+    pub const fn duration_ns(&self) -> i64 {
+        self.end_ns - self.start_ns
+    }
+}
+
 /// What `export` changes.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ExportOptions {
     /// Keep [in, out) in ns. The output starts at `in` exactly. If the
     /// video has no keyframe at `in`, `export` encodes the video again.
-    /// `None` keeps the whole file.
+    /// `None` keeps the whole file. Ignored when `segments` is non-empty.
     pub range_ns: Option<(i64, i64)>,
+    /// Multi-part trim segments `[start_ns, end_ns)` to keep and concatenate
+    /// in ascending, non-overlapping order.
+    ///
+    /// - Empty: uses `range_ns` (existing single-range fast path).
+    /// - 1 segment: uses the single-range fast path for that segment.
+    /// - 2+ segments: cleanly concatenates all kept segments into one output
+    ///   file with continuous video and audio timestamps.
+    pub segments: Vec<TrimSegment>,
     /// Audio streams not listed enter the mix at gain 1.0.
     pub audio: Vec<TrackEdit>,
     /// The GPU profile for an encode of the video. `None`: `export` detects
@@ -157,22 +194,28 @@ pub fn export(
     if cancel.load(Ordering::Relaxed) {
         return Err(ExportError::Cancelled);
     }
-    if let Some((a, b)) = opts.range_ns
-        && (a < 0 || b <= a)
-    {
-        return Err(EncodeError::BadRange(a, b).into());
+    if opts.segments.is_empty() {
+        if let Some((a, b)) = opts.range_ns
+            && (a < 0 || b <= a)
+        {
+            return Err(EncodeError::BadRange(a, b).into());
+        }
+    } else {
+        validate_segments(&opts.segments)?;
     }
     check_paths(input, output)?;
     let part = create_part_file(output)?;
 
-    let result = run(
-        input,
-        &part,
-        Container::from_path(output),
-        opts,
-        progress,
-        cancel,
-    )
+    let container = Container::from_path(output);
+    let result = if opts.segments.len() >= 2 {
+        run_multi(input, &part, container, opts, progress, cancel)
+    } else {
+        let range_ns = match opts.segments.first() {
+            Some(seg) => Some((seg.start_ns, seg.end_ns)),
+            None => opts.range_ns,
+        };
+        run(input, &part, container, range_ns, opts, progress, cancel)
+    }
     .and_then(|()| publish_no_overwrite(&part, output));
     if result.is_err() {
         let _ = std::fs::remove_file(&part);
@@ -180,6 +223,22 @@ pub fn export(
         progress(1.0);
     }
     result
+}
+
+/// Validate that all segments have `0 <= start_ns < end_ns` and are sorted
+/// and non-overlapping (`segments[i].start_ns >= segments[i - 1].end_ns`).
+fn validate_segments(segments: &[TrimSegment]) -> Result<(), EncodeError> {
+    for seg in segments {
+        if seg.start_ns < 0 || seg.end_ns <= seg.start_ns {
+            return Err(EncodeError::BadRange(seg.start_ns, seg.end_ns));
+        }
+    }
+    for pair in segments.windows(2) {
+        if pair[1].start_ns < pair[0].end_ns {
+            return Err(EncodeError::BadRange(pair[1].start_ns, pair[0].end_ns));
+        }
+    }
+    Ok(())
 }
 
 /// Fail if `output` exists or is `input`.
@@ -325,6 +384,47 @@ impl Job<'_> {
         }
         Ok(())
     }
+
+    /// Write one selected packet of input stream `i` for a multi-segment window
+    /// `[from_ns, ..)` placed at `[out_offset_ns, out_end_ns)` in the output.
+    fn emit_segment(
+        &mut self,
+        i: usize,
+        pkt: ff::Packet,
+        from_ns: i64,
+        out_offset_ns: i64,
+        out_end_ns: i64,
+    ) -> Result<(), ExportError> {
+        match &mut self.lanes[i] {
+            Lane::Drop => {}
+            Lane::Copy => {
+                let o = self.out.as_mut().expect("the output is open until the end");
+                write_remuxed(
+                    &mut o.octx,
+                    pkt,
+                    &mut self.dts_fill[i],
+                    from_ns - out_offset_ns,
+                    self.in_tb[i],
+                    self.map[i],
+                    &o.tb,
+                )?;
+            }
+            Lane::Video => {
+                if let Some(v) = &mut self.video {
+                    v.send(&pkt, &mut self.out)?;
+                }
+            }
+            Lane::Mix => {
+                if let Some((m, oi)) = &mut self.mixer {
+                    let o = self.out.as_mut().expect("the output is open until the end");
+                    for p in m.send_segment(i, &pkt, from_ns, out_offset_ns, out_end_ns)? {
+                        write_encoded(&mut o.octx, *oi, o.tb[*oi], &p)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Reports 0..1 in whole percent steps, and never goes back.
@@ -354,6 +454,7 @@ fn run(
     input: &Path,
     part: &Path,
     container: Container,
+    range_ns: Option<(i64, i64)>,
     opts: &ExportOptions,
     progress: &mut dyn FnMut(f64),
     cancel: &AtomicBool,
@@ -383,7 +484,7 @@ fn run(
 
     // An exact trim start that is not on a keyframe needs a video encode.
     let video = ictx.streams().best(media::Type::Video).map(|s| s.index());
-    let exact = match (opts.range_ns, video) {
+    let exact = match (range_ns, video) {
         (Some((a, _)), Some(v)) => !starts_on_keyframe(input, v, a)?,
         _ => false,
     };
@@ -429,7 +530,7 @@ fn run(
                 map.push(None);
             }
             _ if exact && Some(ist.index()) == video => {
-                let (Some(e), Some((from, to))) = (enc.take(), opts.range_ns) else {
+                let (Some(e), Some((from, to))) = (enc.take(), range_ns) else {
                     return Err(EncodeError::UnknownStream(ist.index()).into());
                 };
                 let crop = Crop::from_parameters(&ist.parameters());
@@ -491,7 +592,7 @@ fn run(
     let duration_ns = Some(ictx.duration())
         .filter(|d| *d > 0)
         .map(|d| d.rescale(Rational(1, 1_000_000), Rational(1, 1_000_000_000)));
-    let end_ns = match (opts.range_ns, duration_ns) {
+    let end_ns = match (range_ns, duration_ns) {
         (Some((_, b)), Some(d)) => Some(b.min(d)),
         (Some((_, b)), None) => Some(b),
         (None, d) => d,
@@ -502,14 +603,14 @@ fn run(
         end_ns,
     };
 
-    if let Some((a, _)) = opts.range_ns {
+    if let Some((a, _)) = range_ns {
         // Same seek as `remux`: the demuxer picks the keyframe at or
         // before the in point.
         let ts = a / 1000;
         ictx.seek(ts, ..ts)?;
     }
     let kept: Vec<bool> = lanes.iter().map(|l| !matches!(l, Lane::Drop)).collect();
-    let mut select = match opts.range_ns {
+    let mut select = match range_ns {
         Some(range) if exact => Selector::exact(range, reference, &kept),
         range => Selector::new(range, reference, &kept),
     };
@@ -565,6 +666,222 @@ fn run(
     if let Some((m, oi)) = &mut job.mixer {
         let o = job.out.as_mut().expect("the output is open until the end");
         for p in m.finish(start)? {
+            write_encoded(&mut o.octx, *oi, o.tb[*oi], &p)?;
+        }
+    }
+    job.out().octx.write_trailer()?;
+    Ok(())
+}
+
+/// Multi-segment export: decodes and concatenates `opts.segments` cleanly into
+/// one output file with continuous video and audio timestamps.
+fn run_multi(
+    input: &Path,
+    part: &Path,
+    container: Container,
+    opts: &ExportOptions,
+    progress: &mut dyn FnMut(f64),
+    cancel: &AtomicBool,
+) -> Result<(), ExportError> {
+    let mut ictx = format::input(input)?;
+    let mut octx = open_output(part, container)?;
+
+    for e in &opts.audio {
+        match ictx.stream(e.stream) {
+            Some(s) if s.parameters().medium() == media::Type::Audio => {}
+            _ => return Err(EncodeError::UnknownStream(e.stream).into()),
+        }
+        if e.gain.is_nan() || e.gain.is_infinite() || e.gain < 0.0 {
+            return Err(EncodeError::Profile(format!("bad gain {}", e.gain)).into());
+        }
+    }
+    let gain_of = |i: usize| opts.audio.iter().rfind(|e| e.stream == i).map(|e| e.gain);
+
+    let audio: Vec<usize> = ictx
+        .streams()
+        .filter(|s| s.parameters().medium() == media::Type::Audio)
+        .map(|s| s.index())
+        .collect();
+    let derived = derived_streams(&ictx, &audio);
+
+    let video = ictx.streams().best(media::Type::Video).map(|s| s.index());
+    let opened = match video {
+        Some(v) => {
+            let st = ictx.stream(v).ok_or(EncodeError::UnknownStream(v))?;
+            Some(open_video_encoder(&ictx, &st, audio.len(), opts)?)
+        }
+        None => None,
+    };
+    let (mut enc, upload, fmt) = match opened {
+        Some(OpenedVideo { enc, upload, fmt }) => (Some(enc), upload, fmt),
+        None => (None, None, Pixel::NV12),
+    };
+
+    let first = opts.segments[0];
+    let mut video_pipe = None;
+    let mut mixer = Mixer::open(DEFAULT_AUDIO_BITRATE, ALL_TITLE)?;
+    let mut lanes = Vec::new();
+    let mut map: Vec<Option<usize>> = Vec::new();
+    let mut in_tb = Vec::new();
+    let mut dts_fill = Vec::new();
+    for ist in ictx.streams() {
+        in_tb.push(ist.time_base());
+        dts_fill.push(DtsFill::new(&ist));
+        let is_audio = ist.parameters().medium() == media::Type::Audio;
+        let gain = if is_audio { gain_of(ist.index()) } else { None };
+        match gain {
+            _ if derived.contains(&ist.index()) => {
+                lanes.push(Lane::Drop);
+                map.push(None);
+            }
+            Some(0.0) => {
+                lanes.push(Lane::Drop);
+                map.push(None);
+            }
+            _ if is_audio => {
+                mixer.add(
+                    ist.index(),
+                    ist.parameters(),
+                    ist.time_base(),
+                    gain.unwrap_or(1.0),
+                )?;
+                lanes.push(Lane::Mix);
+                map.push(None);
+            }
+            _ if Some(ist.index()) == video => {
+                let Some(e) = enc.take() else {
+                    return Err(EncodeError::UnknownStream(ist.index()).into());
+                };
+                let crop = Crop::from_parameters(&ist.parameters());
+                let index = octx.nb_streams() as usize;
+                let pipe = VideoPipe::open(
+                    &ist,
+                    e,
+                    upload.as_ref(),
+                    fmt,
+                    crop,
+                    first.start_ns,
+                    Some((0, first.duration_ns())),
+                    index,
+                )?;
+                map.push(Some(index));
+                add_copy_stream(
+                    &mut octx,
+                    codec::Parameters::from(&pipe.enc),
+                    copied_metadata(&ist),
+                )?;
+                video_pipe = Some(pipe);
+                lanes.push(Lane::Video);
+            }
+            _ => {
+                map.push(Some(octx.nb_streams() as usize));
+                add_copy_stream(&mut octx, ist.parameters(), copied_metadata(&ist))?;
+                lanes.push(Lane::Copy);
+            }
+        }
+    }
+    let mixer = if mixer.is_empty() {
+        None
+    } else {
+        let index = octx.nb_streams() as usize;
+        add_copy_stream(
+            &mut octx,
+            mixer.stream_params().parameters.clone(),
+            stream_metadata(mixer.stream_params()),
+        )?;
+        Some((mixer, index))
+    };
+
+    let is_kept = |i: usize| !matches!(lanes[i], Lane::Drop);
+    let reference = ictx
+        .streams()
+        .best(media::Type::Video)
+        .map(|s| s.index())
+        .filter(|i| is_kept(*i))
+        .or_else(|| (0..lanes.len()).find(|i| is_kept(*i)))
+        .ok_or(EncodeError::Empty)?;
+
+    mark_default_streams(&mut octx);
+    octx.write_header_with(container.header_options())?;
+    let out_tb: Vec<Rational> = octx.streams().map(|s| s.time_base()).collect();
+
+    let total_ns: i64 = opts.segments.iter().map(TrimSegment::duration_ns).sum();
+    let mut prog = Progress {
+        cb: progress,
+        last: -1,
+        end_ns: Some(total_ns),
+    };
+    let kept: Vec<bool> = lanes.iter().map(|l| !matches!(l, Lane::Drop)).collect();
+    let mut job = Job {
+        out: Some(Out { octx, tb: out_tb }),
+        lanes,
+        video: video_pipe,
+        mixer,
+        dts_fill,
+        map,
+        in_tb,
+    };
+
+    let mut out_offset_ns: i64 = 0;
+    for (seg_idx, seg) in opts.segments.iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(ExportError::Cancelled);
+        }
+        let seg_dur = seg.duration_ns();
+        let out_end_ns = out_offset_ns + seg_dur;
+        if seg_idx > 0 {
+            for d in &mut job.dts_fill {
+                d.reset_input();
+            }
+            if let (Some(v), Some(vp)) = (video, job.video.as_mut()) {
+                let st = ictx.stream(v).ok_or(EncodeError::UnknownStream(v))?;
+                vp.begin_segment(&st, seg.start_ns, seg.end_ns, out_offset_ns)?;
+            }
+        }
+        if seg.start_ns > 0 || seg_idx > 0 {
+            let ts = seg.start_ns / 1000;
+            ictx.seek(ts, ..ts)?;
+        }
+        let mut select = Selector::exact((seg.start_ns, seg.end_ns), reference, &kept);
+        for (ist, pkt) in ictx.packets() {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(ExportError::Cancelled);
+            }
+            let i = ist.index();
+            let tb = job.in_tb[i];
+            let pts_ns = pkt.pts().map(|t| to_ns(t, tb));
+            let dts_ns = pkt.dts().map(|t| to_ns(t, tb));
+            match select.pick(i, pkt.is_key(), pts_ns, dts_ns) {
+                Pick::Skip | Pick::Hold => continue,
+                Pick::Stop => break,
+                Pick::Write => {}
+            }
+            job.emit_segment(i, pkt, seg.start_ns, out_offset_ns, out_end_ns)?;
+            if i == reference
+                && let Some(t) = pts_ns.or(dts_ns)
+            {
+                let pos = out_offset_ns + (t - seg.start_ns).clamp(0, seg_dur);
+                prog.at(0, pos);
+            }
+        }
+        if let Some(v) = &mut job.video {
+            v.end_segment(&mut job.out)?;
+        }
+        if let Some((m, oi)) = &mut job.mixer {
+            let o = job.out.as_mut().expect("the output is open until the end");
+            for p in m.end_segment(seg.start_ns, out_offset_ns, out_end_ns)? {
+                write_encoded(&mut o.octx, *oi, o.tb[*oi], &p)?;
+            }
+        }
+        out_offset_ns = out_end_ns;
+    }
+
+    if let Some(v) = &mut job.video {
+        v.finish_encoder(&mut job.out)?;
+    }
+    if let Some((m, oi)) = &mut job.mixer {
+        let o = job.out.as_mut().expect("the output is open until the end");
+        for p in m.finish_segments()? {
             write_encoded(&mut o.octx, *oi, o.tb[*oi], &p)?;
         }
     }
@@ -756,5 +1073,43 @@ mod tests {
         publish_no_overwrite(&part, &fresh).unwrap();
         assert_eq!(std::fs::read(&fresh).unwrap(), b"new");
         assert!(!part.exists());
+    }
+
+    #[test]
+    fn trim_segment_validation() {
+        assert!(validate_segments(&[TrimSegment::from_secs(0.0, 2.0)]).is_ok());
+        assert!(
+            validate_segments(&[
+                TrimSegment::from_secs(0.0, 2.0),
+                TrimSegment::from_secs(2.0, 4.0),
+                TrimSegment::from_secs(5.5, 8.25),
+            ])
+            .is_ok()
+        );
+        // Negative start.
+        assert!(validate_segments(&[TrimSegment::from_ns(-1, 100)]).is_err());
+        // Empty / reversed range.
+        assert!(validate_segments(&[TrimSegment::from_ns(100, 100)]).is_err());
+        assert!(validate_segments(&[TrimSegment::from_ns(200, 100)]).is_err());
+        // Overlapping or out-of-order segments.
+        assert!(
+            validate_segments(&[
+                TrimSegment::from_secs(0.0, 3.0),
+                TrimSegment::from_secs(2.5, 5.0),
+            ])
+            .is_err()
+        );
+        assert!(
+            validate_segments(&[
+                TrimSegment::from_secs(4.0, 5.0),
+                TrimSegment::from_secs(1.0, 2.0),
+            ])
+            .is_err()
+        );
+        // from_secs conversion.
+        let seg = TrimSegment::from_secs(1.5, 3.25);
+        assert_eq!(seg.start_ns, 1_500_000_000);
+        assert_eq!(seg.end_ns, 3_250_000_000);
+        assert_eq!(seg.duration_ns(), 1_750_000_000);
     }
 }

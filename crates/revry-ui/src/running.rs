@@ -6,10 +6,9 @@
 //! and `.exe`, so the list drops `.exe`.
 //!
 //! Sources, in order:
-//! 1. Steam games: a process tree under Steam's `reaper` (`SteamLaunch AppId=<id>`),
-//!    a process with `SteamAppId` / `SteamGameId` in `/proc/<pid>/environ`, or a
-//!    process whose `/proc/<pid>/exe` or command line sits under
-//!    `steamapps/common/<installdir>`. The title comes from `appmanifest_<id>.acf`
+//! 1. Steam games: a process tree under Steam's `reaper` (`SteamLaunch AppId=<id>`)
+//!    or a process whose command line sits under `steamapps/common/<installdir>`.
+//!    The title comes from `appmanifest_<id>.acf`
 //!    and the icon from Steam's `appcache/librarycache`.
 //!    The game process is the helper-free descendant with the most CPU time.
 //! 2. Wine and Proton programs outside Steam: a process named `*.exe`.
@@ -101,8 +100,6 @@ struct Proc {
     ppid: u32,
     comm: String,
     args: Vec<String>,
-    exe: Option<PathBuf>,
-    steam_app_id: Option<String>,
     /// User and system CPU time, in clock ticks.
     ticks: u64,
 }
@@ -116,10 +113,23 @@ impl Proc {
         let arg0 = self.args.first().map(String::as_str).unwrap_or("");
         let arg0 = if arg0.contains('\\') {
             arg0
+        } else if let Some((before_flag, _)) = arg0.split_once(" -") {
+            before_flag
+        } else if arg0.contains('/') {
+            // Preserve spaces in Linux install paths (e.g. `dota 2 beta/game/bin/dota2`)
+            // while still stripping trailing arguments after the basename.
+            arg0
         } else {
             arg0.split_whitespace().next().unwrap_or("")
         };
         let base = arg0.rsplit(['/', '\\']).next().filter(|b| !b.is_empty());
+        let base = base.map(|b| {
+            if arg0.contains('\\') {
+                b
+            } else {
+                b.split_whitespace().next().unwrap_or(b)
+            }
+        });
         base.unwrap_or(&self.comm).trim().to_string()
     }
 }
@@ -169,10 +179,11 @@ fn read_procs(root: &Path) -> HashMap<u32, Proc> {
             .ok()
             .and_then(|s| parse_stat(&s))
             .unwrap_or((0, 0));
-        let exe = std::fs::read_link(dir.join("exe")).ok();
-        let steam_app_id = std::fs::read(dir.join("environ"))
-            .ok()
-            .and_then(|raw| environ_app_id(&raw));
+        // Avoid reading `/proc/<pid>/exe` and `/proc/<pid>/environ`: both invoke
+        // kernel `ptrace_may_access(PTRACE_MODE_READ_FSCREDS)`, which can trip or
+        // get audited by Linux anti-cheats (e.g. EAC v2). Steam games are still
+        // detected via the `reaper` ancestor (`SteamLaunch AppId=`) and `cmdline`
+        // `steamapps/common/` matching.
         out.insert(
             pid,
             Proc {
@@ -180,8 +191,6 @@ fn read_procs(root: &Path) -> HashMap<u32, Proc> {
                 ppid,
                 comm,
                 args,
-                exe,
-                steam_app_id,
                 ticks,
             },
         );
@@ -203,28 +212,6 @@ fn parse_stat(stat: &str) -> Option<(u32, u64)> {
 #[cfg(target_os = "linux")]
 fn is_valid_app_id(id: &str) -> bool {
     !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) && id != "0"
-}
-
-/// The Steam app ID from `/proc/<pid>/environ` (`SteamAppId` or `SteamGameId`).
-#[cfg(target_os = "linux")]
-fn environ_app_id(raw: &[u8]) -> Option<String> {
-    let mut game_id = None;
-    for entry in raw.split(|&b| b == 0) {
-        let Ok(s) = std::str::from_utf8(entry) else {
-            continue;
-        };
-        if let Some(v) = s.strip_prefix("SteamAppId=") {
-            if is_valid_app_id(v) {
-                return Some(v.to_string());
-            }
-        } else if game_id.is_none()
-            && let Some(v) = s.strip_prefix("SteamGameId=")
-            && is_valid_app_id(v)
-        {
-            game_id = Some(v.to_string());
-        }
-    }
-    game_id
 }
 
 /// The id of `SteamLaunch AppId=<id>` in a reaper command line.
@@ -404,20 +391,16 @@ impl SteamLibrary {
         self.titles.get(id).cloned()
     }
 
-    /// Match a process whose exe or command line sits under
+    /// Match a process whose command line sits under
     /// `steamapps/common/<installdir>/`.
     fn path_app_id(&self, p: &Proc) -> Option<String> {
         if self.by_installdir.is_empty() {
             return None;
         }
-        let exe = p.exe.as_ref().map(|e| e.to_string_lossy());
-        exe.as_deref()
-            .into_iter()
-            .chain(p.args.iter().map(String::as_str))
-            .find_map(|raw| {
-                let dir = steamapps_common_dir(raw)?;
-                self.by_installdir.get(&dir.to_lowercase()).cloned()
-            })
+        p.args.iter().find_map(|raw| {
+            let dir = steamapps_common_dir(raw)?;
+            self.by_installdir.get(&dir.to_lowercase()).cloned()
+        })
     }
 }
 
@@ -647,7 +630,7 @@ pub fn scan(roots: &ScanRoots, audio: &[AudioApp]) -> Vec<RunningApp> {
         }
     };
 
-    // 1. Steam games: reaper ancestor, SteamAppId/SteamGameId environ, or steamapps path.
+    // 1. Steam games: reaper ancestor or steamapps/common/ cmdline path.
     let sroots = steam_roots(&roots.home);
     let libs = steam_libraries(&sroots);
     let steam = SteamLibrary::load(&libs);
@@ -668,11 +651,7 @@ pub fn scan(roots: &ScanRoots, audio: &[AudioApp]) -> Vec<RunningApp> {
             cur = parent.ppid;
         }
         if matched.is_none() {
-            matched = p
-                .steam_app_id
-                .clone()
-                .or_else(|| steam.path_app_id(p))
-                .map(|id| (id, 0));
+            matched = steam.path_app_id(p).map(|id| (id, 0));
         }
         if let Some((id, depth)) = matched {
             groups.entry(id).or_default().push((p, depth));
@@ -1177,7 +1156,7 @@ mod tests {
     }
 
     #[test]
-    fn steam_launcher_matches_environ_and_secondary_library_with_nested_icon() {
+    fn steam_launcher_matches_reaper_and_secondary_library_with_nested_icon() {
         let f = Fixture::new();
         let extra = f.dir.path().join("extra-steam");
         f.write(
@@ -1197,19 +1176,30 @@ mod tests {
             "home/.local/share/Steam/appcache/librarycache/230410/header.jpg",
             "jpg",
         );
-        // Detached launcher (ppid = 1, no reaper ancestor), identified by SteamAppId.
-        f.proc(50, 1, "Launcher.exe", &["C:\\Tools\\Launcher.exe"], 40);
-        f.environ(50, &["HOME=/home/u", "SteamAppId=230410"]);
+        // Launcher under Steam reaper, matched against the secondary library manifest.
+        f.proc(
+            49,
+            1,
+            "reaper",
+            &["reaper", "SteamLaunch", "AppId=230410", "--"],
+            1,
+        );
+        f.proc(50, 49, "Launcher.exe", &["C:\\Tools\\Launcher.exe"], 40);
 
-        // Second game identified only by SteamGameId, with flat librarycache icon.
+        // Second game matched via steamapps/common/ in cmdline, with flat librarycache icon.
         f.write(
             "extra-steam/steamapps/appmanifest_730.acf",
             "\"AppState\"\n{\n\t\"appid\"\t\t\"730\"\n\t\"name\"\t\t\"Counter-Strike 2\"\n\t\"installdir\"\t\t\"Counter-Strike Global Offensive\"\n}\n",
         );
         let flat_icon = "home/.local/share/Steam/appcache/librarycache/730_icon.jpg";
         f.write(flat_icon, "jpg");
-        f.proc(51, 1, "cs2", &["/opt/cs2"], 30);
-        f.environ(51, &["SteamGameId=730"]);
+        f.proc(
+            51,
+            1,
+            "cs2",
+            &["/extra-steam/steamapps/common/Counter-Strike Global Offensive/game/bin/cs2"],
+            30,
+        );
 
         let apps = scan(&f.roots(), &[]);
         assert_eq!(apps.len(), 2);
@@ -1229,7 +1219,7 @@ mod tests {
     }
 
     #[test]
-    fn steam_game_matches_steamapps_path_in_cmdline_and_exe() {
+    fn steam_game_matches_steamapps_path_in_cmdline_without_reading_exe_or_environ() {
         let f = Fixture::new();
         f.write(
             "home/.local/share/Steam/steamapps/appmanifest_230410.acf",
@@ -1239,7 +1229,7 @@ mod tests {
             "home/.local/share/Steam/steamapps/appmanifest_570.acf",
             "\"AppState\"\n{\n\t\"appid\"\t\t\"570\"\n\t\"name\"\t\t\"Dota 2\"\n\t\"installdir\"\t\t\"dota 2 beta\"\n}\n",
         );
-        // Wine cmdline path without reaper or environ.
+        // Wine cmdline path without reaper.
         f.proc(
             60,
             1,
@@ -1247,13 +1237,23 @@ mod tests {
             &["Z:\\mnt\\games\\SteamLibrary\\steamapps\\common\\Warframe\\Tools\\Launcher.exe"],
             20,
         );
-        // Native /proc/<pid>/exe symlink without reaper or environ.
-        f.proc(61, 1, "dota2", &["dota2"], 20);
+        // Native cmdline path without reaper.
+        f.proc(
+            61,
+            1,
+            "dota2",
+            &["/home/u/.local/share/Steam/steamapps/common/dota 2 beta/game/bin/dota2"],
+            20,
+        );
+        // Anti-cheat safety: processes with only /proc/<pid>/exe or /proc/<pid>/environ
+        // must not be matched because we never read those files.
+        f.proc(62, 1, "ignored_game", &["/opt/ignored_game"], 20);
+        f.environ(62, &["SteamAppId=230410"]);
         let target = f
             .dir
             .path()
-            .join("home/.local/share/Steam/steamapps/common/dota 2 beta/game/bin/dota2");
-        f.exe_link(61, &target);
+            .join("home/.local/share/Steam/steamapps/common/dota 2 beta/game/bin/ignored_game");
+        f.exe_link(62, &target);
 
         let apps = scan(&f.roots(), &[]);
         assert_eq!(apps.len(), 2);

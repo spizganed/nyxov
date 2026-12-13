@@ -59,7 +59,7 @@ async fn open(opts: AppOptions, cx: &mut TestAppContext) -> (AnyWindowHandle, En
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(Bounds::new(
                         Default::default(),
-                        size(px(1280.), px(800.)),
+                        size(px(1280.), px(1000.)),
                     ))),
                     ..Default::default()
                 },
@@ -263,8 +263,8 @@ async fn daemon_states_change_the_footer(cx: &mut TestAppContext) {
     });
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        // Recording: no action, no Start button.
-        assert!(window.try_find("daemon-action").is_none());
+        // Recording: Pause action is offered in the footer.
+        assert!(window.find("daemon-action").visible());
     })
     .unwrap();
     cx.update(|cx| {
@@ -470,7 +470,8 @@ async fn trim_keys_set_in_and_out_and_save_writes_a_new_clip(cx: &mut TestAppCon
     wait_for(cx, handle, &app, "the saved clip", |app, _| {
         app.selected() == Some(edited.as_path())
     });
-    assert!(source.exists());
+    // Default purge-on-trim removes the original copy once the trimmed clip is saved.
+    assert!(!source.exists());
     let len = revry_ui::media::probe_duration(&edited).unwrap();
     assert!(len < secs(2.0), "saved length {len:?}");
     cx.update_window(handle, |_, window, cx| {

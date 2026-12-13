@@ -41,6 +41,7 @@ SolidCompression=yes
 WizardStyle=modern
 CloseApplications=force
 RestartApplications=no
+ChangesEnvironment=yes
 
 [Languages]
 Name: "en"; MessagesFile: "compiler:Default.isl"
@@ -60,21 +61,145 @@ Name: "{autodesktop}\Revry"; Filename: "{app}\revry-ui.exe"; IconFilename: "{app
 
 [Run]
 Filename: "{app}\revry-ui.exe"; Description: "{cm:LaunchProgram,Revry}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\revry-ui.exe"; Flags: nowait postinstall; Check: ShouldRelaunchAfterUpdate
 
 [UninstallRun]
 ; Remove Start-with-Windows registry key if enabled in Settings.
 Filename: "{sys}\reg.exe"; Parameters: "delete HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v Revry /f"; Flags: runhidden; RunOnceId: "RevryAutostart"
 
 [CustomMessages]
-en.DeleteSettings=Delete your Revry settings and cache too?%n%nYour saved clips in Videos\Revry are kept. Select No to keep settings for a later install.
+en.DeleteSettings=Delete your Revry settings too?%n%nYour saved clips in Videos\Revry are kept. Select No to keep settings for a later install.
 
 [Code]
+function NormalizePathEntry(const S: String): String;
+begin
+  Result := Lowercase(RemoveBackslashUnlessRoot(Trim(S)));
+end;
+
+procedure AddToUserPath(const Dir: String);
+var
+  OldPath, Rest, Entry, Target: String;
+  SepPos: Integer;
+begin
+  if not RegQueryStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', OldPath) then
+    OldPath := '';
+
+  Target := NormalizePathEntry(Dir);
+  Rest := OldPath;
+  while Rest <> '' do
+  begin
+    SepPos := Pos(';', Rest);
+    if SepPos > 0 then
+    begin
+      Entry := Copy(Rest, 1, SepPos - 1);
+      Delete(Rest, 1, SepPos);
+    end
+    else
+    begin
+      Entry := Rest;
+      Rest := '';
+    end;
+    if NormalizePathEntry(Entry) = Target then
+      Exit;
+  end;
+
+  if OldPath = '' then
+    OldPath := Dir
+  else if Copy(OldPath, Length(OldPath), 1) = ';' then
+    OldPath := OldPath + Dir
+  else
+    OldPath := OldPath + ';' + Dir;
+
+  RegWriteExpandStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', OldPath);
+end;
+
+procedure RemoveFromUserPath(const Dir: String);
+var
+  OldPath, NewPath, Rest, Entry, Target: String;
+  SepPos: Integer;
+  Removed: Boolean;
+begin
+  if not RegQueryStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', OldPath) then
+    Exit;
+
+  Target := NormalizePathEntry(Dir);
+  Rest := OldPath;
+  NewPath := '';
+  Removed := False;
+  while Rest <> '' do
+  begin
+    SepPos := Pos(';', Rest);
+    if SepPos > 0 then
+    begin
+      Entry := Copy(Rest, 1, SepPos - 1);
+      Delete(Rest, 1, SepPos);
+    end
+    else
+    begin
+      Entry := Rest;
+      Rest := '';
+    end;
+    if NormalizePathEntry(Entry) = Target then
+      Removed := True
+    else if Trim(Entry) <> '' then
+    begin
+      if NewPath = '' then
+        NewPath := Entry
+      else
+        NewPath := NewPath + ';' + Entry;
+    end;
+  end;
+
+  if Removed then
+    RegWriteExpandStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', NewPath);
+end;
+
+procedure StopRevryProcesses;
+var
+  ResultCode: Integer;
+  RevryExe: String;
+begin
+  RevryExe := ExpandConstant('{app}\revry.exe');
+  if FileExists(RevryExe) then
+  begin
+    Exec(RevryExe, 'quit', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Sleep(300);
+  end;
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM revry-daemon.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM revry-ui.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(200);
+end;
+
+function ShouldRelaunchAfterUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  StopRevryProcesses;
+  Result := '';
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+    AddToUserPath(ExpandConstant('{app}'));
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
-  if (CurUninstallStep = usPostUninstall) and not UninstallSilent then
-    if SuppressibleMsgBox(CustomMessage('DeleteSettings'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES then
-    begin
-      DelTree(ExpandConstant('{userappdata}\revry'), True, True, True);
-      DelTree(ExpandConstant('{localappdata}\revry'), True, True, True);
-    end;
+  if CurUninstallStep = usUninstall then
+    StopRevryProcesses;
+
+  if CurUninstallStep = usPostUninstall then
+  begin
+    RemoveFromUserPath(ExpandConstant('{app}'));
+    RemoveDir(ExpandConstant('{app}'));
+    // Always clear the runtime cache (thumbnails and daemon.sock).
+    DelTree(ExpandConstant('{localappdata}\revry'), True, True, True);
+    if not UninstallSilent then
+      if SuppressibleMsgBox(CustomMessage('DeleteSettings'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES then
+        DelTree(ExpandConstant('{userappdata}\revry'), True, True, True);
+  end;
 end;

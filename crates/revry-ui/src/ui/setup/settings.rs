@@ -17,7 +17,8 @@ use gpui_kit::{
 use revry_audio::RoutingRules;
 use revry_core::profile::Vendor;
 
-use super::{Mode, Num, Setup, SetupEvent};
+use super::{Diagnostics, Mode, Num, Setup, SetupEvent, Sources, running_row};
+use crate::prefs::CloseAction;
 use crate::setup::{self, BUFFER_CHOICES, Category, FPS_CHOICES, Quality};
 use crate::tokens::{Look, ThemeName, TypePreset, size, space, text};
 use crate::ui::stage::reveal;
@@ -49,6 +50,23 @@ fn seconds_label(s: u32) -> String {
     }
 }
 
+/// Strip a surrounding markdown code fence (e.g. ```` ```text\n...\n``` ````)
+/// for display inside the UI box while preserving the fenced text for clipboard
+/// copy.
+fn strip_markdown_fences(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    let Some(rest) = trimmed.strip_prefix("```") else {
+        return trimmed;
+    };
+    let Some((_, body)) = rest.split_once('\n') else {
+        return trimmed;
+    };
+    let Some(inner) = body.strip_suffix("```") else {
+        return trimmed;
+    };
+    inner.trim_end_matches(['\r', '\n'])
+}
+
 impl Setup {
     fn category_lead(category: Category) -> &'static str {
         match category {
@@ -73,7 +91,6 @@ impl Setup {
         let fps = self.draft.encode.fps.unwrap_or(base_fps);
         let buffer_custom = self.custom_buffer || !BUFFER_CHOICES.contains(&buffer);
         let fps_custom = self.custom_fps || !FPS_CHOICES.contains(&fps);
-        let on = self.start_with_system;
         let entity = cx.entity();
         let mut buffer_segments: Vec<Segment> = BUFFER_CHOICES
             .iter()
@@ -161,6 +178,35 @@ impl Setup {
             (None, Some(v)) => format!("Now a custom value, {v}. See Advanced.").into(),
             _ => format!("Balanced is {base_quality} for this GPU. Lower is better.").into(),
         };
+        let close_selected = match self.close_action {
+            None => Some(0),
+            Some(CloseAction::Tray) => Some(1),
+            Some(CloseAction::Quit) => Some(2),
+        };
+        let entity = cx.entity();
+        let close_control = segmented(
+            "close-action",
+            vec![
+                Segment::new("Ask", "Ask what to do when closing the window"),
+                Segment::new("Tray", "Minimize to tray and keep recording"),
+                Segment::new("Quit", "Stop the daemon and quit Revry completely"),
+            ],
+            close_selected,
+            size::SEGMENT_WIDE_W,
+            look,
+            move |ix, _, cx| {
+                let action = match ix {
+                    1 => Some(CloseAction::Tray),
+                    2 => Some(CloseAction::Quit),
+                    _ => None,
+                };
+                entity.update(cx, |this, cx| {
+                    this.close_action = action;
+                    cx.emit(SetupEvent::CloseAction(action));
+                    cx.notify();
+                });
+            },
+        );
         vec![
             field_row(
                 "Replay length",
@@ -187,18 +233,11 @@ impl Setup {
             )
             .into_any_element(),
             field_row("Quality", Some(quality_hint), quality_control, look).into_any_element(),
+            self.start_with_system_row("Start with system", look, cx),
             field_row(
-                "Start with system",
-                Some("Record from login, with no window open.".into()),
-                Switch::new("start-with-system")
-                    .checked(on)
-                    .label(if on { "On" } else { "Off" })
-                    .tooltip("Start the replay buffer when you log in")
-                    .on_click(cx.listener(|this, on: &bool, _, cx| {
-                        this.start_with_system = *on;
-                        cx.emit(SetupEvent::StartWithSystem(*on));
-                        cx.notify();
-                    })),
+                "When closing window",
+                Some("Choose whether clicking X keeps recording in the tray or quits Revry.".into()),
+                close_control,
                 look,
             )
             .into_any_element(),
@@ -440,25 +479,262 @@ impl Setup {
         ]
     }
 
-    fn audio_advanced(&self, look: &Look) -> Vec<AnyElement> {
-        let rules = RoutingRules::default();
-        let list = |names: &[String]| {
-            div()
-                .font_family(look.mono_font())
-                .text_size(text::DETAIL)
-                .text_color(look.c(|p| p.text_muted))
-                .child(names.join(", "))
-        };
-        let excluded = if self.draft.audio_exclude.is_empty() {
-            note(
-                "None. Add app names to `audio_exclude` in config.toml to never record them.",
+    pub(super) fn start_with_system_row(
+        &self,
+        title: &'static str,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let on = self.start_with_system;
+        field_row(
+            title,
+            Some("Record from login, with no window open.".into()),
+            Switch::new("start-with-system")
+                .checked(on)
+                .label(if on { "On" } else { "Off" })
+                .tooltip("Start the replay buffer when you log in")
+                .on_click(cx.listener(|this, on: &bool, _, cx| {
+                    this.start_with_system = *on;
+                    cx.emit(SetupEvent::StartWithSystem(*on));
+                    cx.notify();
+                })),
+            look,
+        )
+        .into_any_element()
+    }
+
+    fn mic_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+        let control: AnyElement = match &self.sources {
+            Sources::Loading => h_flex()
+                .id("mics-loading")
+                .gap(space::SM)
+                .child(Spinner::new().xsmall().color(look.c(|p| p.text_muted)))
+                .child(note("Looking for microphones", look))
+                .into_any_element(),
+            Sources::Failed(e) => error_line("mics-error", format!("{e}."), look).into_any_element(),
+            Sources::Ready(sources) if sources.is_empty() => note(
+                "No input microphones found. Revry records your system default microphone.",
                 look,
             )
-            .into_any_element()
-        } else {
-            list(&self.draft.audio_exclude).into_any_element()
+            .id("mics-empty")
+            .into_any_element(),
+            Sources::Ready(sources) => v_flex()
+                .id("mic-list")
+                .w_full()
+                .gap(space::XS)
+                .children(sources.iter().enumerate().map(|(ix, source)| {
+                    let selected = source.is_default
+                        || (self.mic_device.as_deref() == Some(source.name.as_str())
+                            && !sources.iter().any(|s| s.is_default));
+                    let source_clone = source.clone();
+                    Button::new(("mic-source", ix))
+                        .small()
+                        .ghost()
+                        .w_full()
+                        .selected(selected)
+                        .when(selected, |b| b.bg(look.c(|p| p.selected)))
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .gap(space::SM)
+                                .child(div().size(size::ICON).flex_shrink_0().when(
+                                    selected,
+                                    |el| {
+                                        el.child(
+                                            gpui_kit::component::Icon::new(IconName::Check)
+                                                .small()
+                                                .text_color(look.c(|p| p.text)),
+                                        )
+                                    },
+                                ))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(text::BODY)
+                                        .text_color(look.c(|p| p.text))
+                                        .child(source.description.clone()),
+                                ),
+                        )
+                        .tooltip(format!("Use {} as the Mic track input", source.description))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.select_mic(source_clone.clone(), cx);
+                        }))
+                }))
+                .when_some(self.mic_error.clone(), |el, e| {
+                    el.child(error_line("mic-error", e, look))
+                })
+                .test_support()
+                .into_any_element(),
         };
-        let _ = rules;
+        field_row(
+            "Microphone",
+            Some("Choose the input device recorded to the Mic track.".into()),
+            control,
+            look,
+        )
+        .into_any_element()
+    }
+
+    fn exclude_apps_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+        let setup = cx.entity();
+        let entity = setup.clone();
+        let look_copy = *look;
+        let picker = gpui_kit::component::popover::Popover::new("exclude-running-popover")
+            .anchor(gpui_kit::Anchor::TopLeft)
+            .trigger(
+                Button::new("pick-exclude-app")
+                    .small()
+                    .outline()
+                    .label("Pick a running app")
+                    .dropdown_caret(true)
+                    .tooltip("Choose a running app to exclude from audio capture")
+                    .selected(self.exclude_picker_open),
+            )
+            .open(self.exclude_picker_open)
+            .on_open_change(move |open, _, cx| {
+                entity.update(cx, |this, cx| this.set_exclude_picker_open(*open, cx));
+            })
+            .content(move |_, _, cx| {
+                let this = setup.read(cx);
+                let excluded: Vec<String> = this
+                    .draft
+                    .audio_exclude
+                    .iter()
+                    .map(|a| a.to_lowercase())
+                    .collect();
+                let body: AnyElement = match &this.running {
+                    super::Running::Loading => h_flex()
+                        .id("exclude-running-loading")
+                        .gap(space::SM)
+                        .child(Spinner::new().xsmall().color(look_copy.c(|p| p.text_muted)))
+                        .child(note("Looking for running apps", &look_copy))
+                        .into_any_element(),
+                    super::Running::Ready(list) if list.is_empty() => v_flex()
+                        .items_start()
+                        .gap(space::SM)
+                        .child(note("No running apps found.", &look_copy))
+                        .into_any_element(),
+                    super::Running::Ready(list) => v_flex()
+                        .id("exclude-running-list")
+                        .max_h(size::PICKER_H)
+                        .overflow_y_scroll()
+                        .border_1()
+                        .border_color(look_copy.c(|p| p.border))
+                        .rounded(size::RADIUS)
+                        .children(list.iter().enumerate().map(|(ix, app)| {
+                            let is_added = excluded.contains(&app.name.to_lowercase());
+                            let setup = setup.clone();
+                            let name = app.name.clone();
+                            running_row(app, ix, is_added, &look_copy).child(
+                                Button::new(("pick-exclude-running", ix))
+                                    .xsmall()
+                                    .outline()
+                                    .label(if is_added { "Excluded" } else { "Exclude" })
+                                    .disabled(is_added)
+                                    .tooltip(format!("Never record audio from {name}"))
+                                    .on_click(move |_, _, cx| {
+                                        setup.update(cx, |this, cx| this.pick_exclude_app(&name, cx))
+                                    }),
+                            )
+                        }))
+                        .into_any_element(),
+                };
+                v_flex()
+                    .w(size::POPOVER_W)
+                    .gap(space::SM)
+                    .child(
+                        div()
+                            .text_size(text::BODY)
+                            .text_color(look_copy.c(|p| p.text))
+                            .child("Exclude a running app"),
+                    )
+                    .child(body)
+            });
+        let chips = self.draft.audio_exclude.iter().enumerate().map(|(ix, app)| {
+            h_flex()
+                .id(("exclude-chip", ix))
+                .gap(space::XS)
+                .pl(space::SM)
+                .h(size::SEGMENT_H)
+                .border_1()
+                .border_color(look.c(|p| p.border))
+                .rounded(size::RADIUS)
+                .bg(look.c(|p| p.canvas))
+                .child(
+                    div()
+                        .font_family(look.mono_font())
+                        .text_size(text::DETAIL)
+                        .text_color(look.c(|p| p.text))
+                        .child(app.clone()),
+                )
+                .child(
+                    Button::new(("remove-exclude-app", ix))
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::Close)
+                        .tooltip(format!("Remove {app}"))
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.remove_exclude_app(ix, cx)),
+                        ),
+                )
+                .test_support()
+        });
+        let editor = v_flex()
+            .items_start()
+            .gap(space::SM)
+            .child(picker)
+            .child(
+                h_flex()
+                    .gap(space::SM)
+                    .when_some(self.inputs.exclude_app.clone(), |el, input| {
+                        el.child(
+                            div()
+                                .w(size::FIELD_W)
+                                .child(Input::new(&input).id("exclude-app-input").small()),
+                        )
+                    })
+                    .child(
+                        Button::new("add-exclude-app")
+                            .small()
+                            .outline()
+                            .icon(IconName::Plus)
+                            .label("Add")
+                            .tooltip("Exclude this app from audio capture (Enter)")
+                            .on_click(cx.listener(|this, _, _, cx| this.add_exclude_app(cx))),
+                    ),
+            )
+            .when_some(self.exclude_error, |el, e| {
+                el.child(error_line("exclude-app-error", e, look))
+            })
+            .map(|el| {
+                if self.draft.audio_exclude.is_empty() {
+                    el.child(note(
+                        "No excluded apps. Add an app (e.g. spotify) to never record its audio.",
+                        look,
+                    ))
+                } else {
+                    el.child(
+                        h_flex()
+                            .id("exclude-chips")
+                            .flex_wrap()
+                            .gap(space::SM)
+                            .children(chips),
+                    )
+                }
+            });
+        field_row(
+            "Excluded apps",
+            Some("Apps whose audio is never recorded.".into()),
+            editor,
+            look,
+        )
+        .into_any_element()
+    }
+
+    fn audio_advanced(&self, look: &Look) -> Vec<AnyElement> {
+        let _ = RoutingRules::default();
         vec![
             field_row(
                 "Per-app tracks",
@@ -467,13 +743,6 @@ impl Setup {
                     "Each app that plays audio gets its own track named after the app, plus All (mixed) and Mic.",
                     look,
                 ),
-                look,
-            )
-            .into_any_element(),
-            field_row(
-                "Excluded apps",
-                Some("Never record".into()),
-                excluded,
                 look,
             )
             .into_any_element(),
@@ -609,7 +878,7 @@ impl Setup {
                             .test_support(),
                     )
                     .child(note(
-                        "Instant replay clips with hardware encoding on Linux.",
+                        "Instant replay clips with hardware encoding.",
                         look,
                     ))
                     .child(note("MIT license", look)),
@@ -632,6 +901,8 @@ impl Setup {
             field_row("Version", None, self.update_status(look, cx), look).into_any_element(),
         ];
         rows.extend(self.update_mode_rows(look, cx));
+        rows.push(self.diagnostics_row(look, cx));
+        rows.push(self.logs_folder_row(look, cx));
         rows.push(
             field_row(
                 "Credits",
@@ -645,6 +916,139 @@ impl Setup {
             .into_any_element(),
         );
         rows
+    }
+
+    fn diagnostics_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+        let running = self.diagnostics == Diagnostics::Running;
+        let has_output = matches!(
+            self.diagnostics,
+            Diagnostics::Ready(_) | Diagnostics::Failed(_)
+        );
+        let run_label = match self.diagnostics {
+            Diagnostics::Idle => "Run diagnostics",
+            Diagnostics::Running => "Running...",
+            Diagnostics::Ready(_) | Diagnostics::Failed(_) => "Re-run",
+        };
+        let copy_label = if self.diagnostics_copied {
+            "Copied"
+        } else {
+            "Copy for bug report"
+        };
+        let buttons = h_flex()
+            .flex_wrap()
+            .gap(space::SM)
+            .child(
+                Button::new("run-diagnostics")
+                    .small()
+                    .outline()
+                    .label(run_label)
+                    .tooltip("Run revry doctor to inspect GPU, capture, audio and daemon health")
+                    .disabled(running)
+                    .on_click(cx.listener(|this, _, _, cx| this.run_diagnostics(cx))),
+            )
+            .child(
+                Button::new("copy-diagnostics")
+                    .small()
+                    .outline()
+                    .icon(IconName::Copy)
+                    .label(copy_label)
+                    .tooltip("Copy the diagnostics output to the clipboard")
+                    .disabled(!has_output)
+                    .on_click(cx.listener(|this, _, _, cx| this.copy_diagnostics(cx))),
+            );
+        let body: AnyElement = match &self.diagnostics {
+            Diagnostics::Idle => note(
+                "Click Run diagnostics to check GPU, capture, audio and daemon status.",
+                look,
+            )
+            .into_any_element(),
+            Diagnostics::Running => h_flex()
+                .id("diagnostics-running")
+                .gap(space::SM)
+                .child(Spinner::new().xsmall().color(look.c(|p| p.text_muted)))
+                .child(note("Running revry doctor...", look))
+                .into_any_element(),
+            Diagnostics::Failed(e) => {
+                error_line("diagnostics-error", e.clone(), look).into_any_element()
+            }
+            Diagnostics::Ready(output) => {
+                let display = strip_markdown_fences(output);
+                div()
+                    .id("diagnostics-output")
+                    .w_full()
+                    .min_h(gpui_kit::px(180.))
+                    .max_h(gpui_kit::px(260.))
+                    .overflow_y_scroll()
+                    .p(space::MD)
+                    .bg(look.c(|p| p.panel))
+                    .border_1()
+                    .border_color(look.c(|p| p.border))
+                    .rounded(size::RADIUS)
+                    .font_family(look.mono_font())
+                    .text_size(text::DETAIL)
+                    .text_color(look.c(|p| p.text))
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .pb(space::XS)
+                            .children(display.lines().map(|line| {
+                                div().child(if line.is_empty() {
+                                    " ".to_string()
+                                } else {
+                                    line.to_string()
+                                })
+                            })),
+                    )
+                    .test_support()
+                    .into_any_element()
+            }
+        };
+        field_row(
+            "Diagnostics",
+            Some("Run revry doctor and copy the output for bug reports.".into()),
+            v_flex()
+                .w_full()
+                .items_start()
+                .gap(space::SM)
+                .child(buttons)
+                .child(body),
+            look,
+        )
+        .into_any_element()
+    }
+
+    fn logs_folder_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+        let dir = crate::files::state_dir().display().to_string();
+        field_row(
+            "Logs & state",
+            Some("Local Revry state, socket and log files.".into()),
+            v_flex()
+                .w_full()
+                .items_start()
+                .gap(space::SM)
+                .child(
+                    div()
+                        .id("logs-folder-path")
+                        .font_family(look.mono_font())
+                        .text_size(text::DETAIL)
+                        .text_color(look.c(|p| p.text_muted))
+                        .child(dir),
+                )
+                .child(
+                    Button::new("open-logs-folder")
+                        .small()
+                        .outline()
+                        .icon(IconName::FolderOpen)
+                        .label("Open logs folder")
+                        .tooltip("Open the Revry logs and state folder in the file manager")
+                        .on_click(cx.listener(|this, _, _, cx| this.open_logs_folder(cx))),
+                )
+                .when_some(self.diagnostics_error.clone(), |el, e| {
+                    el.child(error_line("logs-folder-error", e, look))
+                }),
+            look,
+        )
+        .into_any_element()
     }
 
     /// The check result, the release notes and the update buttons.
@@ -678,25 +1082,26 @@ impl Setup {
         };
         let column = v_flex().w_full().gap(space::SM).items_start();
         match &self.update {
-            UpdateState::Idle => {
-                column
-                    .child(line("Not checked yet.".into()))
-                    .child(check("Check now", false, cx))
-            }
+            UpdateState::Idle => column
+                .child(line("Not checked yet.".into()))
+                .child(check("Check for updates", false, cx)),
             UpdateState::Checking => column
                 .child(busy("Checking for updates...".into()))
-                .child(check("Check now", true, cx)),
+                .child(check("Check for updates", true, cx)),
             UpdateState::UpToDate => column
                 .child(line(format!(
-                    "Revry {} is the latest version.",
+                    "Up to date — Revry {} is the latest version.",
                     update::VERSION
                 )))
-                .child(check("Check now", false, cx)),
+                .child(check("Check for updates", false, cx)),
             UpdateState::Available(release) => {
                 let can = self.opts.install.can_self_update();
                 let page = release.page.clone();
                 column
-                    .child(line(format!("Revry {} is available.", release.version)))
+                    .child(line(format!(
+                        "Update available — Revry {}.",
+                        release.version
+                    )))
                     .child(
                         div()
                             .id("update-notes")
@@ -732,12 +1137,12 @@ impl Setup {
                                         ),
                                 )
                             })
-                            .child(check("Check now", false, cx)),
+                            .child(check("Check for updates", false, cx)),
                     )
             }
             UpdateState::Installing(release) => column
                 .child(busy(format!("Installing Revry {}...", release.version)))
-                .child(check("Check now", true, cx)),
+                .child(check("Check for updates", true, cx)),
             UpdateState::Ready(version) => column
                 .child(line(format!(
                     "Revry {version} is ready. Restart to use it."
@@ -752,7 +1157,7 @@ impl Setup {
                 ),
             UpdateState::Failed(e) => column
                 .child(error_line("update-status", e.clone(), look))
-                .child(check("Check now", false, cx)),
+                .child(check("Check for updates", false, cx)),
         }
         .into_any_element()
     }
@@ -873,9 +1278,34 @@ impl Setup {
                 self.recording_advanced(look, cx),
             ),
             Category::Capture => (self.capture_rows(false, look, cx), Vec::new()),
-            Category::Audio => (self.audio_rows(look, cx), self.audio_advanced(look)),
+            Category::Audio => {
+                let mut rows = self.audio_rows(look, cx);
+                rows.push(self.mic_row(look, cx));
+                rows.push(self.exclude_apps_row(look, cx));
+                (rows, self.audio_advanced(look))
+            }
             Category::Saving => {
-                let mut rows = vec![self.folder_row(look, cx), self.container_row(look, cx)];
+                let purge = self.purge_original_after_trim;
+                let purge_row = field_row(
+                    "Delete original after trim",
+                    Some("Move the original clip to Trash after saving a trimmed copy.".into()),
+                    Switch::new("purge-original-after-trim")
+                        .checked(purge)
+                        .label(if purge { "On" } else { "Off" })
+                        .tooltip("Delete the original clip after saving a trimmed copy")
+                        .on_click(cx.listener(|this, on: &bool, _, cx| {
+                            this.purge_original_after_trim = *on;
+                            cx.emit(SetupEvent::PurgeOriginalAfterTrim(*on));
+                            cx.notify();
+                        })),
+                    look,
+                )
+                .into_any_element();
+                let mut rows = vec![
+                    self.folder_row(look, cx),
+                    self.container_row(look, cx),
+                    purge_row,
+                ];
                 rows.extend(self.key_rows(look, cx));
                 (rows, self.saving_advanced(look, cx))
             }
@@ -1034,5 +1464,26 @@ impl Setup {
             )
             .child(footer)
             .test_support()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_markdown_fences;
+
+    #[test]
+    fn strips_surrounding_markdown_code_fences() {
+        assert_eq!(
+            strip_markdown_fences("```text\nRevry: 0.1.0\nDaemon: running\n```\n"),
+            "Revry: 0.1.0\nDaemon: running"
+        );
+        assert_eq!(
+            strip_markdown_fences("```\nplain line\n```"),
+            "plain line"
+        );
+        assert_eq!(
+            strip_markdown_fences("Revry: 0.1.0\nDaemon: stopped"),
+            "Revry: 0.1.0\nDaemon: stopped"
+        );
     }
 }

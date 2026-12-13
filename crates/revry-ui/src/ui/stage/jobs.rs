@@ -140,7 +140,7 @@ impl Stage {
         let (Some(clip), Some(ed)) = (&self.clip, &self.editor) else {
             return;
         };
-        let Some(trim) = ed.trim else {
+        let Some(trim) = ed.trim.as_ref() else {
             return;
         };
         let source = clip.path.clone();
@@ -153,7 +153,7 @@ impl Stage {
                 .collect(),
             _ => Vec::new(),
         };
-        let opts = edit::export_options(&trim, &tracks);
+        let opts = edit::export_options(trim, &tracks);
         let output = edit::output_path(&source, ed.format, |p| p.symlink_metadata().is_ok());
         let cancel = Arc::new(AtomicBool::new(false));
         let progress = Arc::new(AtomicU32::new(0));
@@ -202,10 +202,12 @@ impl Stage {
         let name = file_name(output);
         match msg {
             SaveMsg::Done => {
+                let purge_original = self.purge_original_after_trim && output != job.source;
                 self.show_snack(false, format!("Saved as {name}"), cx);
                 cx.emit(StageEvent::Created {
                     path: output.to_path_buf(),
                     source: job.source.clone(),
+                    purge_original,
                 });
             }
             SaveMsg::Cancelled => {
@@ -257,6 +259,7 @@ impl Stage {
                         cx.emit(StageEvent::Created {
                             path,
                             source: job.source.clone(),
+                            purge_original: false,
                         });
                         (false, msg)
                     }
@@ -362,6 +365,7 @@ impl Stage {
                 cx.emit(StageEvent::Created {
                     path,
                     source: job.source.clone(),
+                    purge_original: false,
                 });
                 (false, text)
             }
@@ -585,15 +589,21 @@ impl Stage {
                         .test_support(),
                 )
             })
-            .child(
+            .child({
+                let save_disabled = save_reason.is_some();
                 Button::new("save")
                     .small()
                     .primary()
                     .label("Save")
                     .tooltip(save_tip)
-                    .disabled(save_reason.is_some())
-                    .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
-            )
+                    .disabled(save_disabled)
+                    .when(save_disabled, |b| {
+                        b.bg(look.c(|p| p.hover))
+                            .border_color(look.c(|p| p.border))
+                            .text_color(look.c(|p| p.text_muted))
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| this.save(cx)))
+            })
             .child(self.render_shrink(look, cx))
             .child(self.render_upload(look, cx));
         reveal(idle, ("actions-idle", self.job_seq as usize), cx)

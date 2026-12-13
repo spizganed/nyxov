@@ -107,6 +107,49 @@ fn any_match(list: &[String], node: &NodeInfo) -> bool {
         .any(|p| names.iter().flatten().any(|n| matches(p, n)))
 }
 
+fn is_revry_token(token: &str) -> bool {
+    let base = token
+        .trim()
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(token)
+        .trim();
+    let base = base.strip_suffix(".exe").unwrap_or(base).trim();
+    base == "revry"
+        || base
+            .strip_prefix("revry")
+            .and_then(|rest| rest.chars().next())
+            .is_some_and(|c| !c.is_alphanumeric())
+}
+
+fn is_revry_name(raw: &str) -> bool {
+    let lower = raw.trim().to_lowercase();
+    if lower.is_empty() {
+        return false;
+    }
+    if is_revry_token(&lower) {
+        return true;
+    }
+    let mut rest = lower.as_str();
+    while let Some((_, after_open)) = rest.split_once('[') {
+        let Some((inside, after_close)) = after_open.split_once(']') else {
+            break;
+        };
+        if is_revry_token(inside) {
+            return true;
+        }
+        rest = after_close;
+    }
+    false
+}
+
+/// True when `node` belongs to Revry itself (e.g. daemon save chime or UI clip preview).
+fn is_self_node(node: &NodeInfo) -> bool {
+    is_revry_name(&node.node_name)
+        || node.app_name.as_deref().is_some_and(is_revry_name)
+        || node.binary.as_deref().is_some_and(is_revry_name)
+}
+
 fn is_generic_app_name(name: &str) -> bool {
     let lower = name.trim().to_lowercase();
     matches!(
@@ -180,6 +223,7 @@ pub fn display_app_name(node: &NodeInfo) -> String {
 /// The track of one node, or `None` when Revry does not capture it.
 ///
 /// - A source goes to `Mic` only when it is the default source.
+/// - Revry's own audio nodes (save chime, preview playback) always return `None`.
 /// - Excluded apps (`rules.exclude`) return `None`.
 /// - With `split` off, every app stream goes to `Desktop`.
 /// - With `split` on, each app gets its own `Track::App(name)` track.
@@ -191,7 +235,7 @@ pub fn classify(
     match node.kind {
         NodeKind::Source { is_default } => is_default.then_some(Track::Mic),
         NodeKind::AppOutput => {
-            if any_match(&rules.exclude, node) {
+            if is_self_node(node) || any_match(&rules.exclude, node) {
                 return None;
             }
             if !rules.split {
@@ -268,6 +312,68 @@ mod tests {
         assert_eq!(
             classify(&app("Discord", "Discord"), &r, None),
             Some(Track::App("Discord".into()))
+        );
+    }
+
+    #[test]
+    fn revry_own_nodes_are_always_excluded() {
+        let split_on = RoutingRules::default();
+        let split_off = RoutingRules {
+            split: false,
+            ..RoutingRules::default()
+        };
+
+        let self_nodes = [
+            app("revry-ui", "Revry"),
+            app("/usr/bin/revry-ui", "revry-ui"),
+            app("/usr/bin/revry-daemon", "revry-daemon"),
+            app("revry-daemon", "PipeWire ALSA [revry-daemon]"),
+            NodeInfo {
+                id: 1,
+                serial: 10,
+                node_name: "PipeWire ALSA [revry-daemon]".into(),
+                kind: NodeKind::AppOutput,
+                app_name: Some("PipeWire ALSA [revry-daemon]".into()),
+                binary: None,
+            },
+            NodeInfo {
+                id: 1,
+                serial: 10,
+                node_name: "ALSA plug-in [revry-daemon]".into(),
+                kind: NodeKind::AppOutput,
+                app_name: None,
+                binary: None,
+            },
+            NodeInfo {
+                id: 1,
+                serial: 10,
+                node_name: "Revry".into(),
+                kind: NodeKind::AppOutput,
+                app_name: Some("Revry".into()),
+                binary: None,
+            },
+            app("C:\\Program Files\\Revry\\revry-ui.exe", "Revry"),
+            app("revry-daemon.exe", "revry-daemon"),
+            app("revry.exe", "Revry"),
+        ];
+
+        for node in &self_nodes {
+            assert_eq!(classify(node, &split_on, None), None, "node={node:?}");
+            assert_eq!(classify(node, &split_off, None), None, "node={node:?}");
+        }
+
+        // Unrelated bracketed ALSA apps still classify normally.
+        let firefox_alsa = NodeInfo {
+            id: 1,
+            serial: 10,
+            node_name: "PipeWire ALSA [firefox]".into(),
+            kind: NodeKind::AppOutput,
+            app_name: Some("PipeWire ALSA [firefox]".into()),
+            binary: Some("firefox".into()),
+        };
+        assert_eq!(
+            classify(&firefox_alsa, &split_on, None),
+            Some(Track::App("PipeWire ALSA [firefox]".into()))
         );
     }
 

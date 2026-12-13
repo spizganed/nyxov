@@ -41,11 +41,29 @@ const TARGET: usize = RATE as usize / 10;
 /// Frames that the mixer adds in one step.
 const CHUNK: usize = 1024;
 
+/// Which tracks in `titles` are a redundant derived `"All"` mix.
+/// `"All"` is only redundant when at least one non-`"Mic"` separate track
+/// exists (actual per-app split tracks). On clips with only `["All", "Mic"]`,
+/// `"All"` is the desktop audio and must stay visible and playable.
+pub fn derived_all_tracks<S: AsRef<str>>(titles: &[S]) -> Vec<bool> {
+    let derived = revry_encode::derived_all(titles);
+    let has_split_track = titles
+        .iter()
+        .enumerate()
+        .any(|(i, t)| !derived[i] && !t.as_ref().trim().eq_ignore_ascii_case("mic"));
+    if has_split_track {
+        derived
+    } else {
+        vec![false; titles.len()]
+    }
+}
+
 /// The audio tracks that the preview plays: the indices into `titles`.
 /// A track titled "All" is the derived sum of the others, so it is left out
-/// when separate tracks exist. A clip with only that track plays it.
+/// when separate per-app tracks exist. A clip with only `["All"]` or
+/// `["All", "Mic"]` keeps `"All"`.
 pub fn select_tracks<S: AsRef<str>>(titles: &[S]) -> Vec<usize> {
-    let separate: Vec<usize> = revry_encode::derived_all(titles)
+    let separate: Vec<usize> = derived_all_tracks(titles)
         .into_iter()
         .enumerate()
         .filter_map(|(i, derived)| (!derived).then_some(i))
@@ -663,6 +681,7 @@ mod tests {
     #[test]
     fn only_track_plays_even_when_titled_all() {
         assert_eq!(select_tracks(&["All"]), [0]);
+        assert_eq!(select_tracks(&["All", "Mic"]), [0, 1]);
         assert_eq!(select_tracks::<&str>(&[]), Vec::<usize>::new());
     }
 

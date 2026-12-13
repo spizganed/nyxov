@@ -161,11 +161,14 @@ impl Setup {
                  stay on this PC too.",
                 vec![self.cloud.clone().into_any_element()],
             ),
-            Step::Updates => (
-                "Revry can look for a new version on GitHub. It sends no data about you or \
-                 your clips. You can change this later in Settings, About.",
-                self.update_mode_rows(look, cx),
-            ),
+            Step::Updates => {
+                let mut rows = vec![self.start_with_system_row("Launch on startup", look, cx)];
+                rows.extend(self.update_mode_rows(look, cx));
+                (
+                    "Choose whether Revry starts when you log in, and how it checks for updates.",
+                    rows,
+                )
+            }
         };
         let body = v_flex()
             .id(("wizard-card", step.index()))

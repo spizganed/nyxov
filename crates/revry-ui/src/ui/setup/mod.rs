@@ -20,7 +20,7 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Disableable, IconName, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, AppContext, Context, Div, Entity, EventEmitter, FocusHandle,
+    Anchor, AnyElement, AppContext, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle,
     InteractiveElement, IntoElement, KeyDownEvent, ObjectFit, ParentElement, PathPromptOptions,
     Render, SharedString, Stateful, StatefulInteractiveElement, Styled, StyledImage, Subscription,
     Task, Window, div, img,
@@ -32,7 +32,8 @@ pub use cloud::CloudPanel;
 
 use super::widgets::{Segment, error_line, field_row, keycap, note, segmented};
 use crate::cloud::CloudPaths;
-use crate::pwapps::{self, AudioApp};
+use crate::prefs::CloseAction;
+use crate::pwapps::{self, AudioApp, AudioSource};
 use crate::running::{self, RunningApp, ScanRoots};
 use crate::setup::{
     self, Category, GpuReport, Mods, Session, Step, generation_label, vendor_label,
@@ -65,6 +66,12 @@ pub enum SetupEvent {
     Updates(UpdateMode),
     /// The user turned "Start with system" on or off. `ui.toml` keeps it.
     StartWithSystem(bool),
+    /// The user changed what happens when closing the window. `ui.toml` keeps it.
+    CloseAction(Option<CloseAction>),
+    /// The user toggled deleting the original clip after trim. `ui.toml` keeps it.
+    PurgeOriginalAfterTrim(bool),
+    /// The user selected a microphone device. `ui.toml` keeps it.
+    MicDevice(Option<String>),
     /// Ask the daemon to open the Wayland GlobalShortcuts picker.
     ConfigureShortcuts,
     /// Check for a new release now.
@@ -92,6 +99,12 @@ pub struct SetupOptions {
     pub update: UpdateState,
     /// The "Start with system" preference when the page opens.
     pub start_with_system: bool,
+    /// What happens when the window close button is clicked.
+    pub close_action: Option<CloseAction>,
+    /// Whether to delete/trash the original clip after saving a trimmed clip.
+    pub purge_original_after_trim: bool,
+    /// Preferred microphone device name.
+    pub mic_device: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -108,11 +121,27 @@ enum Apps {
     Failed(String),
 }
 
+#[derive(Debug, Clone, PartialEq)]
+enum Sources {
+    Loading,
+    Ready(Vec<AudioSource>),
+    Failed(String),
+}
+
 /// The apps in the "Pick a running app" list.
 #[derive(Debug, Clone, PartialEq)]
 enum Running {
     Loading,
     Ready(Vec<RunningApp>),
+}
+
+/// Output of `revry doctor` in Settings → About.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Diagnostics {
+    Idle,
+    Running,
+    Ready(String),
+    Failed(String),
 }
 
 /// The number fields of the Advanced drawer of Recording.
@@ -221,6 +250,7 @@ struct NumField {
 #[derive(Default)]
 struct Inputs {
     app: Option<Entity<InputState>>,
+    exclude_app: Option<Entity<InputState>>,
     dir: Option<Entity<InputState>>,
     nums: Vec<(Num, NumField)>,
 }
@@ -235,12 +265,19 @@ pub struct Setup {
     updates: UpdateMode,
     update: UpdateState,
     start_with_system: bool,
+    close_action: Option<CloseAction>,
+    purge_original_after_trim: bool,
+    mic_device: Option<String>,
     gpu: Gpu,
     info: Option<DaemonInfo>,
     daemon_running: bool,
     apps: Apps,
+    sources: Sources,
+    mic_error: Option<String>,
     /// The picker of running apps (Specific apps mode).
     picker_open: bool,
+    /// The picker of running apps for audio exclusion.
+    exclude_picker_open: bool,
     running: Running,
     /// Scans `/proc` while the picker is open. Dropping it stops the scan.
     scan_task: Option<Task<()>>,
@@ -255,10 +292,17 @@ pub struct Setup {
     /// Empty the app field after an Add.
     clear_app_input: bool,
     app_error: Option<&'static str>,
+    /// Empty the exclude app field after an Add.
+    clear_exclude_input: bool,
+    exclude_error: Option<&'static str>,
     recording_key: bool,
     key_error: Option<&'static str>,
     key_focus: FocusHandle,
     cue_error: Option<String>,
+    diagnostics: Diagnostics,
+    diagnostics_copied: bool,
+    diagnostics_error: Option<String>,
+    diagnostics_task: Option<Task<()>>,
     save_error: Option<String>,
     /// The "Saved" note and its id, so a late timer does not hide a newer
     /// note.
@@ -314,17 +358,25 @@ impl Setup {
                     let Ok(split) = this.read_with(cx, |this, _| this.draft.audio_split) else {
                         return;
                     };
-                    let apps = cx
+                    let result = cx
                         .background_executor()
-                        .spawn(async move { pwapps::detect(split) })
+                        .spawn(async move { pwapps::detect_all(split) })
                         .await;
                     let alive = this.update(cx, |this, cx| {
-                        let apps = match apps {
-                            Ok(list) => Apps::Ready(list),
-                            Err(e) => Apps::Failed(e),
+                        let (apps, sources) = match result {
+                            Ok((a, s)) => (Apps::Ready(a), Sources::Ready(s)),
+                            Err(e) => (Apps::Failed(e.clone()), Sources::Failed(e)),
                         };
+                        let mut changed = false;
                         if this.apps != apps {
                             this.apps = apps;
+                            changed = true;
+                        }
+                        if this.sources != sources {
+                            this.sources = sources;
+                            changed = true;
+                        }
+                        if changed {
                             cx.notify();
                         }
                     });
@@ -343,6 +395,9 @@ impl Setup {
             updates: opts.updates,
             update: opts.update.clone(),
             start_with_system: opts.start_with_system,
+            close_action: opts.close_action,
+            purge_original_after_trim: opts.purge_original_after_trim,
+            mic_device: opts.mic_device.clone(),
             gpu,
             info,
             daemon_running,
@@ -351,7 +406,14 @@ impl Setup {
             } else {
                 Apps::Ready(Vec::new())
             },
+            sources: if opts.background {
+                Sources::Loading
+            } else {
+                Sources::Ready(Vec::new())
+            },
+            mic_error: None,
             picker_open: false,
+            exclude_picker_open: false,
             running: Running::Loading,
             scan_task: None,
             inputs: Inputs::default(),
@@ -360,10 +422,16 @@ impl Setup {
             sync_inputs: false,
             clear_app_input: false,
             app_error: None,
+            clear_exclude_input: false,
+            exclude_error: None,
             recording_key: false,
             key_error: None,
             key_focus: cx.focus_handle(),
             cue_error: None,
+            diagnostics: Diagnostics::Idle,
+            diagnostics_copied: false,
+            diagnostics_error: None,
+            diagnostics_task: None,
             save_error: None,
             saved_note: None,
             note_seq: 0,
@@ -420,6 +488,40 @@ impl Setup {
         cx.notify();
     }
 
+    /// Set the microphone sources (tests).
+    pub fn set_sources(&mut self, sources: Vec<AudioSource>, cx: &mut Context<Self>) {
+        self.sources = Sources::Ready(sources);
+        cx.notify();
+    }
+
+    fn select_mic(&mut self, source: AudioSource, cx: &mut Context<Self>) {
+        self.mic_error = None;
+        self.mic_device = Some(source.name.clone());
+        if let Sources::Ready(list) = &mut self.sources {
+            for s in list.iter_mut() {
+                s.is_default = s.name == source.name;
+            }
+        }
+        cx.emit(SetupEvent::MicDevice(Some(source.name.clone())));
+        if self.opts.background {
+            let target = source.clone();
+            cx.spawn(async move |this, cx| {
+                let res = cx
+                    .background_executor()
+                    .spawn(async move { pwapps::set_default_source(&target) })
+                    .await;
+                if let Err(e) = res {
+                    let _ = this.update(cx, |this, cx| {
+                        this.mic_error = Some(e);
+                        cx.notify();
+                    });
+                }
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
     /// Set the running apps of the picker (tests).
     pub fn set_running(&mut self, apps: Vec<RunningApp>, cx: &mut Context<Self>) {
         self.running = Running::Ready(apps);
@@ -437,10 +539,27 @@ impl Setup {
             return;
         }
         self.picker_open = open;
-        self.scan_task = None;
         if open {
+            self.exclude_picker_open = false;
             self.running = Running::Loading;
             self.start_scan(cx);
+        } else if !self.exclude_picker_open {
+            self.scan_task = None;
+        }
+        cx.notify();
+    }
+
+    fn set_exclude_picker_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.exclude_picker_open == open {
+            return;
+        }
+        self.exclude_picker_open = open;
+        if open {
+            self.picker_open = false;
+            self.running = Running::Loading;
+            self.start_scan(cx);
+        } else if !self.picker_open {
+            self.scan_task = None;
         }
         cx.notify();
     }
@@ -504,8 +623,76 @@ impl Setup {
             self.mode = mode;
             self.page_seq += 1;
             self.recording_key = false;
+            if mode == Mode::Settings(Category::About)
+                && self.opts.background
+                && self.diagnostics == Diagnostics::Idle
+            {
+                self.run_diagnostics(cx);
+            }
             cx.notify();
         }
+    }
+
+    pub(super) fn run_diagnostics(&mut self, cx: &mut Context<Self>) {
+        self.diagnostics = Diagnostics::Running;
+        self.diagnostics_copied = false;
+        self.diagnostics_error = None;
+        self.diagnostics_task = Some(cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { crate::daemon::run_doctor() })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.diagnostics = match result {
+                    Ok(out) => Diagnostics::Ready(out),
+                    Err(e) => Diagnostics::Failed(e),
+                };
+                this.diagnostics_task = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    pub(super) fn copy_diagnostics(&mut self, cx: &mut Context<Self>) {
+        let text = match &self.diagnostics {
+            Diagnostics::Ready(out) | Diagnostics::Failed(out) => out.clone(),
+            Diagnostics::Idle | Diagnostics::Running => return,
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.diagnostics_copied = true;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_secs(2))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.diagnostics_copied {
+                    this.diagnostics_copied = false;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(super) fn open_logs_folder(&mut self, cx: &mut Context<Self>) {
+        self.diagnostics_error = None;
+        let dir = crate::files::state_dir();
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { crate::files::open_folder(&dir) })
+                .await;
+            if let Err(e) = res {
+                let _ = this.update(cx, |this, cx| {
+                    this.diagnostics_error = Some(e);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
     }
 
     fn edit(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Config)) {
@@ -599,6 +786,18 @@ impl Setup {
             );
             self.inputs.app = Some(input);
         }
+        if self.inputs.exclude_app.is_none() {
+            let input =
+                cx.new(|cx| InputState::new(window, cx).placeholder("App or process name, e.g. spotify"));
+            self._subs.push(
+                cx.subscribe(&input, |this, _, ev: &InputEvent, cx| match ev {
+                    InputEvent::PressEnter { .. } => this.add_exclude_app(cx),
+                    InputEvent::Change if this.exclude_error.take().is_some() => cx.notify(),
+                    _ => {}
+                }),
+            );
+            self.inputs.exclude_app = Some(input);
+        }
         if self.inputs.dir.is_none() {
             let value = self.draft.save_dir.display().to_string();
             let input = cx.new(|cx| {
@@ -665,6 +864,11 @@ impl Setup {
         {
             app.update(cx, |s, cx| s.set_value("", window, cx));
         }
+        if std::mem::take(&mut self.clear_exclude_input)
+            && let Some(app) = &self.inputs.exclude_app
+        {
+            app.update(cx, |s, cx| s.set_value("", window, cx));
+        }
         if std::mem::take(&mut self.sync_inputs) {
             if let Some(dir) = &self.inputs.dir {
                 let value = self.draft.save_dir.display().to_string();
@@ -717,6 +921,37 @@ impl Setup {
                 && ix < apps.len()
             {
                 apps.remove(ix);
+            }
+        });
+    }
+
+    fn add_exclude_app(&mut self, cx: &mut Context<Self>) {
+        let Some(input) = self.inputs.exclude_app.clone() else {
+            return;
+        };
+        let name = input.read(cx).value().to_string();
+        match setup::add_app(&mut self.draft.audio_exclude, &name) {
+            Ok(()) => {
+                self.exclude_error = None;
+                self.clear_exclude_input = true;
+            }
+            Err(e) => self.exclude_error = Some(e),
+        }
+        self.save_error = None;
+        cx.notify();
+    }
+
+    fn pick_exclude_app(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.exclude_error = None;
+        self.edit(cx, |c| {
+            let _ = setup::add_app(&mut c.audio_exclude, name);
+        });
+    }
+
+    fn remove_exclude_app(&mut self, ix: usize, cx: &mut Context<Self>) {
+        self.edit(cx, |c| {
+            if ix < c.audio_exclude.len() {
+                c.audio_exclude.remove(ix);
             }
         });
     }
@@ -1532,7 +1767,7 @@ impl Setup {
         let details = [
             "Download and install new releases. A restart uses them.",
             "Check once a day and show a note when a release is out.",
-            "Make no request to GitHub. You can still use Check now.",
+            "Make no request to GitHub. You can still use Check for updates.",
         ];
         let choices = v_flex()
             .id("update-mode")
@@ -1545,10 +1780,9 @@ impl Setup {
                         let selected = self.updates == mode;
                         let off = mode == UpdateMode::Auto && !can;
                         let tip = if off {
-                            format!(
-                                "This install cannot update itself. {}",
-                                blocked.unwrap_or("")
-                            )
+                            blocked
+                                .unwrap_or("This install cannot update itself.")
+                                .to_string()
                         } else {
                             detail.to_string()
                         };
@@ -1565,6 +1799,7 @@ impl Setup {
                             .child(
                                 h_flex()
                                     .w_full()
+                                    .items_start()
                                     .gap(space::SM)
                                     .child(div().size(size::ICON).flex_shrink_0().when(
                                         selected,
@@ -1578,16 +1813,23 @@ impl Setup {
                                     ))
                                     .child(
                                         v_flex()
+                                            .flex_1()
                                             .min_w_0()
                                             .items_start()
                                             .child(
                                                 div()
+                                                    .w_full()
+                                                    .whitespace_normal()
+                                                    .text_left()
                                                     .text_size(text::BODY)
                                                     .text_color(look.c(|p| p.text))
                                                     .child(mode.label()),
                                             )
                                             .child(
                                                 div()
+                                                    .w_full()
+                                                    .whitespace_normal()
+                                                    .text_left()
                                                     .text_size(text::DETAIL)
                                                     .text_color(look.c(|p| p.text_muted))
                                                     .child(detail),

@@ -154,7 +154,10 @@ pub fn reset_recommended(category: Category, config: &mut Config) {
             config.encode = Default::default();
         }
         Category::Capture => config.capture = d.capture,
-        Category::Audio => config.audio_split = d.audio_split,
+        Category::Audio => {
+            config.audio_split = d.audio_split;
+            config.audio_exclude = d.audio_exclude;
+        }
         Category::Saving => {
             config.container = d.container;
             config.save_cue = d.save_cue;

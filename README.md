@@ -4,7 +4,7 @@
 
 <h1 align="center">Revry</h1>
 
-<p align="center">Instant-replay clip recorder for Linux and Windows 11.</p>
+<p align="center">Fast, lightweight instant-replay clip recorder for Windows and Linux.</p>
 
 <p align="center">
   <a href="https://github.com/spizganed/revry/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/spizganed/revry"></a>
@@ -13,145 +13,65 @@
 </p>
 
 <p align="center">
-  <img src="docs/media/library.png" alt="The Revry clip library" width="800">
+  <img src="docs/media/library-oled.png" alt="Revry clip library (OLED theme)" width="800">
 </p>
 
-Revry keeps the last minutes of your screen in a ring buffer in RAM. You press a key and Revry saves the buffer as a clip. A background daemon records. The desktop app starts on demand and costs nothing when closed.
+Revry quietly records the last few minutes of your screen in memory. Press one shortcut whenever something great happens to save a clip—no heavy overlay, and zero UI overhead when the window is closed.
 
 ## Features
 
-- Hardware encoding with NVENC (NVIDIA) and VA-API (AMD, Intel on Linux) through FFmpeg 8.
-- Capture on Linux (Wayland `xdg-desktop-portal` + PipeWire with zero-copy DMA-BUF import, and X11) and Windows 11 (DXGI Desktop Duplication, WASAPI loopback + mic, Win32 `RegisterHotKey`).
-- Anti-cheat-safe process scanning (Toolhelp on Windows with zero DLL injection, hooking, or `OpenProcess`).
-- Dynamic per-app audio tracks: a mixed "All" track first (any player plays it), `Mic`, and one track per active application named after the app (idle apps are automatically pruned from new clips). Remember per-app **Always mute** defaults in the editor, or exclude apps via `audio_exclude`.
-- MKV clips by default. Fragmented MP4 is an option.
-- Frame-exact trim: stream copy when the start is on a keyframe, else a re-encode in the source codec. Save mixes the audio tracks, at the levels you set, into one "All" track.
-- Shrink to a target size with live progress bar and ETA: one-click **Export for Discord (10 MB + Copy)**, presets for Discord limits (20 MB free, 50 MB Nitro Basic, 500 MB Nitro), custom sizes, and **GIF export** (15 fps, two-pass palette, respects In/Out trim, copies straight to clipboard).
-- Clip library: a grid of clips by day, **Starred** favorites filter, right-click menu and editor header buttons to Star, **Copy clip** (paste straight into Discord with `Ctrl+V`), Rename, Show in file manager, or Delete (to the Trash, with Undo). Player with sound, volume, scrollable audio mixer (`Alt+1`–`Alt+9`), and full screen.
-- First-launch wizard and a settings page. On Wayland desktops with `GlobalShortcuts` v2 (like KDE Plasma), click **Change shortcut** in Settings to open the native shortcut picker directly.
-- Upload to your own cloud or NAS through `rclone`.
-- Share a link: Litterbox (1 h to 72 h, up to 1 GB) or Catbox (permanent, up to 200 MB). No account.
-- Tray icon, capture health pill in the footer, global hotkey with auto-reconnect, and distinct save/error audio chimes and notifications. No in-game overlay.
-- Three themes.
+- **Hardware-accelerated instant replay** — Uses your GPU (NVIDIA, AMD, Intel) for smooth recording on Windows and Linux with no in-game overlay and no anti-cheat conflicts.
+- **Per-app audio tracks** — Saves your mic and each open app (game, voice chat, music) on separate tracks so you can adjust or mute individual apps later.
+- **Built-in clip editor** — Trim clips cleanly, mix audio tracks, star favorites, and copy clips straight to your clipboard (`Ctrl+V` into Discord).
+- **One-click Discord & GIF export** — Shrink clips to fit Discord upload limits (10 MB, 20 MB, 50 MB, 500 MB, or custom) or export trimmed GIFs right to your clipboard.
+- **Instant sharing** — Share a link via Litterbox or Catbox (no account required), or upload to your own cloud or NAS with `rclone`.
+- **Simple setup & clean UI** — First-launch setup wizard, system tray icon, save chimes, and 3 themes (including OLED).
 
 ## Screenshots
 
-| | |
-| --- | --- |
-| ![Clip editor](docs/media/editor.png) | ![Settings](docs/media/settings.png) |
-| ![First-launch wizard](docs/media/wizard.png) | ![Upload](docs/media/upload.png) |
+<p align="center">
+  <img src="docs/media/editor-oled.png" alt="Revry clip editor (OLED theme)" width="800">
+</p>
 
 ## Install
 
-Download packages for `v0.1.0` from [GitHub Releases](https://github.com/spizganed/revry/releases/latest) (verify with `SHA256SUMS`):
+Download the latest release from [GitHub Releases](https://github.com/spizganed/revry/releases/latest). You don't need to hunt for extra packages—dependencies are either bundled or pulled automatically by your installer or package manager.
 
-- **Windows 11** (`Revry-<ver>-windows-x64-setup.exe`): per-user Inno Setup installer bundling `revry.exe`, `revry-daemon.exe`, `revry-ui.exe`, and FFmpeg 8 DLLs.
-- **AppImage** (`Revry-0.1.0-x86_64.AppImage`): `chmod +x Revry-0.1.0-x86_64.AppImage` and run it (or double-click). The app starts the daemon when it opens. By default the AppImage also starts the daemon at login (an XDG autostart entry). Turn this off with **Start with system** in Settings, Recording. `revry daemon` runs the daemon in the foreground.
-- **Ubuntu 26.04 / Debian** (`.deb`): `sudo apt install ./revry_0.1.0_amd64.deb`
-- **Fedora 43+** (`.rpm`): enable [RPM Fusion](https://rpmfusion.org/Configuration) (`rpmfusion-free` and `rpmfusion-nonfree`) for `ffmpeg-libs`, then `sudo dnf install ./revry-0.1.0-1.x86_64.rpm`. (Fedora 43–44 ship FFmpeg 8 / `libavcodec.so.62`; Fedora 45+ ships FFmpeg 9 / `libavcodec.so.63`, which requires building from source or using the Flatpak/AppImage.)
-- **Arch / CachyOS (AUR)**: install `revry` (the release, built from source) or `revry-git` (the main branch) from `packaging/linux/aur/` or your AUR helper. Arch has FFmpeg 9, so the prebuilt tarball does not run there; the AppImage does.
-- **Tarball** (`revry-0.1.0-x86_64-linux.tar.gz`, needs FFmpeg 8): extract `revry`, `revry-daemon`, and `revry-ui` into one folder on your `PATH` (for example `~/.local/bin` or `/usr/local/bin`). If you install `revry-daemon.service` to `~/.config/systemd/user/`, update `ExecStart=/usr/bin/revry-daemon` to match where you placed `revry-daemon`.
+| OS / Distro | File to download | How to install |
+| --- | --- | --- |
+| **Windows 11** | `Revry-<ver>-windows-x64-setup.exe` | Run the installer |
+| **Arch / CachyOS / EndeavourOS** | `Revry-<ver>-x86_64.AppImage` *(or `revry.PKGBUILD`)* | `chmod +x Revry-*.AppImage && ./Revry-*.AppImage` *(or `makepkg -si -p revry.PKGBUILD`)* |
+| **Debian / Ubuntu** | `revry_<ver>_amd64.deb` | `sudo apt install ./revry_<ver>_amd64.deb` |
+| **Fedora** | `revry-<ver>-1.x86_64.rpm` | `sudo dnf install ./revry-<ver>-1.x86_64.rpm` |
+| **Universal Linux (AppImage)** | `Revry-<ver>-x86_64.AppImage` | `chmod +x Revry-*.AppImage && ./Revry-*.AppImage` |
+| **Flatpak** | `packaging/linux/flatpak/dev.revry.Revry.yml` | `flatpak-builder --user --install --force-clean build packaging/linux/flatpak/dev.revry.Revry.yml` |
 
-A Flatpak manifest is in `packaging/linux/flatpak/` (requires generating `cargo-sources.json` from `Cargo.lock`). Inside the Flatpak sandbox, `rclone` is not bundled (Litterbox/Catbox HTTP sharing still works) and `save_dir` is limited to `~/Videos/Revry` unless granted via `flatpak override --filesystem=... dev.revry.Revry`.
+- **Arch / CachyOS / EndeavourOS:** There is **no AUR package** (AUR submissions are locked). Run the AppImage above, or download `revry.PKGBUILD` from the release and run `makepkg -si -p revry.PKGBUILD` to build and install with dependencies handled automatically.
+- **Flatpak:** Not on Flathub yet—use the one-line `flatpak-builder` command in [docs/INSTALL.md](docs/INSTALL.md#flatpak) to install locally, or use the AppImage for instant zero-setup use.
+- **More details:** See [docs/INSTALL.md](docs/INSTALL.md) for Fedora RPM Fusion setup, Linux tarballs, per-desktop shortcuts, and manual config, or [docs/BUILD.md](docs/BUILD.md) to build from source.
 
-Revry needs FFmpeg 8 (`libavcodec` 62). The packages that Revry needs at run time:
+## CLI
 
-- Ubuntu 26.04: `libavcodec62`, `libavformat62`, `libavfilter11`, `libavutil60`, `libswscale9`, `libswresample6`, `libpipewire-0.3-0t64`, `libasound2t64`, `libxkbcommon0`, `libxkbcommon-x11-0`, `libxcb1`, `libva2`, `libdrm2`, `libfontconfig1`, `libfreetype6`, `libwayland-client0`, `xdg-desktop-portal`. Add `rclone` for upload.
-- Fedora 43+: `ffmpeg-libs` (RPM Fusion free), `pipewire-libs`, `alsa-lib`, `libva`, `libdrm`, `libxkbcommon`, `libxkbcommon-x11`, `libxcb`, `libwayland-client`, `fontconfig`, `freetype`, `xdg-desktop-portal`. Add `rclone` for upload.
-- Arch and CachyOS: `ffmpeg` (8 or newer), `pipewire`, `libva`, `libxkbcommon`, `libxkbcommon-x11`, `xdg-desktop-portal`. Add `rclone` for upload.
-
-## Build from source
-
-`rust-toolchain.toml` pins Rust 1.100.0. `rustup` installs it on the first build. Linux and Windows 11 share the single `main` branch.
-
-Ubuntu 26.04 build packages:
+Press `Alt+F10` to save a clip to your `Videos/Revry` folder (`Alt+F9` on GNOME). You can also control Revry from PowerShell or your terminal:
 
 ```sh
-sudo apt-get install build-essential pkg-config clang libclang-dev \
-  ffmpeg libavcodec-dev libavformat-dev libavutil-dev libswscale-dev \
-  libswresample-dev libavfilter-dev libavdevice-dev \
-  libpipewire-0.3-dev libspa-0.2-dev libdbus-1-dev libdrm-dev \
-  libasound2-dev libx11-dev libxcb1-dev libxcb-shm0-dev libxcb-randr0-dev \
-  libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev \
-  libwayland-dev libx11-xcb-dev libxcb-xkb-dev libva-dev
-```
-
-Build and run:
-
-```sh
-cargo build --release
-./target/release/revry-daemon &
-./target/release/revry ui
-```
-
-The release build writes `revry`, `revry-daemon` and `revry-ui` to `target/release/`. Keep the three files in one folder.
-
-## Usage
-
-Press `Alt+F10` (`Alt+F9` on GNOME) to save a clip. The default folder is `~/Videos/Revry`.
-
-```sh
-revry clip                       # save the buffer as a clip
-revry status                     # show the daemon status
-revry pause                      # stop buffering
-revry resume                     # start buffering again
+revry clip                          # save the buffer as a clip
+revry status                        # show daemon status
+revry pause                         # stop buffering
+revry resume                        # start buffering again
 revry shrink clip.mkv --target 25   # shrink a clip to 25 MB or less
 revry doctor                        # print a paste-ready system report
 revry ui                            # open the desktop app
 ```
 
-## Save key per desktop
+Need help with platform setup, desktop shortcuts, or `config.toml`? See [docs/INSTALL.md](docs/INSTALL.md#save-key-per-desktop).
 
-- KDE Plasma: the `GlobalShortcuts` portal binds `Alt+F10`. Click **Change shortcut** in Revry Settings (or change it in Plasma System Settings).
-- GNOME: the portal binds the key. It needs `gnome-control-center`. Without it, bind `revry clip` in Settings > Keyboard. GNOME uses `Alt+F10` for "Toggle maximization", so the default save key on GNOME is `Alt+F9`. If your save key is a GNOME shortcut, the app footer and `revry doctor` show a warning. Pick another key in Revry, or remove that shortcut in Settings > Keyboard > Keyboard Shortcuts.
-- Hyprland: add `bind = ALT, F10, global, dev.revry.Revry:save-clip` to `hyprland.conf`.
-- sway: add `bindsym Alt+F10 exec revry clip` to the sway config. sway has no `GlobalShortcuts` portal.
-- X11: Revry grabs the key itself.
-- Windows 11: Revry binds the key globally via Win32 `RegisterHotKey`.
-- Other desktops: bind `revry clip` in the desktop shortcut settings. Or set `evdev = true` under `[hotkey]` and join the `input` group. Revry then reads the key from `/dev/input/event*`.
+## Contributing & Help
 
-When no key is bound, `revry-ui` shows "Save key not bound" and the bind line for your desktop. `revry doctor` shows the `GlobalShortcuts` state.
-
-## Configuration
-
-Revry reads `$XDG_CONFIG_HOME/revry/config.toml` (usually `~/.config/revry/config.toml`). A missing file or key gives the default. The settings page of the app edits the same file.
-
-```toml
-save_dir = "~/Videos/Revry"
-container = "mkv"          # or "mp4"
-audio_split = true
-# audio_exclude = ["spotify"]  # optional: apps never captured into clips
-save_cue = true
-notify = false
-# profile = "turing"       # optional: override auto-detected GPU profile generation
-# buffer_seconds = 120     # optional: defaults to the GPU profile's recommended length
-
-[capture]
-mode = "desktop"           # or "allowlist" with apps = ["game"], or "manual"
-monitor = "active"
-
-[hotkey]
-save_clip = "Alt+F10"
-# evdev = false            # optional: opt-in /dev/input/event* fallback
-
-[encode]
-# Omitted keys inherit from the resolved GPU profile.
-codec = "hevc"             # h264, hevc or av1
-rate_control = "vbr"       # cqp, vbr or cbr
-bitrate_kbps = 40000
-# quality = 24             # CQP value or VBR target quality (lower is better)
-# preset = "p4"            # NVENC preset p1..p7 (ignored by VA-API)
-# b_frames = 2
-# keyframe_interval_sec = 2
-# fps = 60
-```
-
-The GPU profiles in `profiles/gpus/` set the defaults for `buffer_seconds` and `[encode]`. Any key you omit inherits from the resolved profile; keys you set override it.
-
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md). The design is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Common questions are in [FAQ.md](FAQ.md).
+- Common questions: [FAQ.md](FAQ.md)
+- Contributing guide: [CONTRIBUTING.md](CONTRIBUTING.md)
+- Architecture & internals: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
 ## License
 
-Revry uses the [MIT license](LICENSE).
+Revry is licensed under the [MIT License](LICENSE).

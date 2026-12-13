@@ -57,6 +57,7 @@ pub enum Tone {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FooterAction {
     StartDaemon,
+    Pause,
     Resume,
 }
 
@@ -64,7 +65,8 @@ impl FooterAction {
     pub fn label(self) -> &'static str {
         match self {
             Self::StartDaemon => "Start",
-            Self::Resume => "Resume",
+            Self::Pause => "Pause",
+            Self::Resume => "Record",
         }
     }
 }
@@ -104,23 +106,16 @@ impl DaemonState {
                 Some("The replay buffer is off."),
                 Some(FooterAction::Resume),
             ),
-            Self::Running(s) if s.buffering => {
-                let text = if s.drops > 0 {
-                    format!("REC · {}s · {} dropped", s.buffer_seconds, s.drops)
+            Self::Running(s) if s.buffering => FooterView {
+                tone: if s.hotkey_hint.is_some() {
+                    Tone::Warn
                 } else {
-                    format!("REC · {}s", s.buffer_seconds)
-                };
-                FooterView {
-                    tone: if s.hotkey_hint.is_some() {
-                        Tone::Warn
-                    } else {
-                        Tone::Live
-                    },
-                    text,
-                    hint: None,
-                    action: None,
-                }
-            }
+                    Tone::Live
+                },
+                text: format!("REC · {}s", s.buffer_seconds),
+                hint: None,
+                action: Some(FooterAction::Pause),
+            },
             Self::Running(_) => view(
                 Tone::Quiet,
                 "Waiting for capture",
@@ -146,6 +141,16 @@ pub fn request(socket: &Path, req: &Request) -> io::Result<Response> {
     stream.set_read_timeout(Some(IPC_TIMEOUT))?;
     stream.set_write_timeout(Some(IPC_TIMEOUT))?;
     ipc::write_frame(&mut stream, req)?;
+    ipc::read_frame(&mut stream)
+}
+
+/// Ask the daemon to flush the replay buffer to a clip file. Uses the longer
+/// clip-save timeout because writing the buffer to disk can take several seconds.
+pub fn save_clip(socket: &Path) -> io::Result<Response> {
+    let mut stream = IpcStream::connect(socket)?;
+    stream.set_read_timeout(ipc::reply_timeout(&Request::Clip))?;
+    stream.set_write_timeout(Some(IPC_TIMEOUT))?;
+    ipc::write_frame(&mut stream, &Request::Clip)?;
     ipc::read_frame(&mut stream)
 }
 
@@ -244,6 +249,57 @@ pub fn daemon_program() -> PathBuf {
         .unwrap_or_else(|| bin.into())
 }
 
+/// The CLI binary (`revry`): next to this binary if it is there, else from `PATH`.
+pub fn cli_program() -> PathBuf {
+    let bin = if cfg!(target_os = "windows") {
+        "revry.exe"
+    } else {
+        "revry"
+    };
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join(bin)))
+        .filter(|path| path.exists())
+        .unwrap_or_else(|| bin.into())
+}
+
+/// Run `revry doctor` and return its combined diagnostic output.
+pub fn run_doctor() -> Result<String, String> {
+    let program = cli_program();
+    let mut cmd = Command::new(&program);
+    cmd.arg("doctor").stdin(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let output = cmd.output().map_err(|e| {
+        format!(
+            "Cannot run {} doctor: {e}.",
+            program.display()
+        )
+    })?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let mut text = stdout.trim_end().to_string();
+    let err = stderr.trim();
+    if !err.is_empty() {
+        if !text.is_empty() {
+            text.push_str("\n\n");
+        }
+        text.push_str(err);
+    }
+    if text.is_empty() {
+        text = format!(
+            "{} doctor exited with status {} and produced no output.",
+            program.display(),
+            output.status
+        );
+    }
+    Ok(text)
+}
+
 /// The command that starts a daemon. In an AppImage it is `$APPIMAGE daemon`:
 /// the daemon gets its own mount, so it outlives the UI instance. Else it is
 /// `program` itself.
@@ -320,7 +376,19 @@ mod tests {
     fn footer_states() {
         let rec = status(true, false, false).footer();
         assert_eq!((rec.tone, rec.text.as_str()), (Tone::Live, "REC · 60s"));
-        assert_eq!(rec.action, None);
+        assert_eq!(rec.action, Some(FooterAction::Pause));
+        // Dropped frames are not shown in the status text.
+        let with_drops = DaemonState::Running(StatusInfo {
+            buffering: true,
+            paused: false,
+            halted: false,
+            buffer_seconds: 60,
+            retained_seconds: 0,
+            drops: 12,
+            hotkey_hint: None,
+        })
+        .footer();
+        assert_eq!(with_drops.text, "REC · 60s");
         let paused = status(false, true, false).footer();
         assert_eq!(paused.action, Some(FooterAction::Resume));
         let halted = status(false, false, true).footer();

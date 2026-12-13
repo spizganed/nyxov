@@ -5,20 +5,41 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use revry_encode::{ExportOptions, TrackEdit};
+use revry_encode::{ExportOptions, TrackEdit, TrimSegment};
 
 /// Gain range of the volume slider: 0 to 200 %.
 pub const MAX_GAIN: f32 = 2.0;
 /// Bitrate that the estimate uses for an audio track whose file does not
 /// say (the daemon writes Opus at 128 kbit/s).
 pub const FALLBACK_AUDIO_BPS: u64 = 128_000;
+/// Smallest kept part produced by splitting a segment at the playhead.
+pub const MIN_SPLIT_PART: Duration = Duration::from_millis(50);
 
-/// The In and Out points. `In <= Out <= duration` always.
+/// One kept segment `[start, end)` on the clip timeline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SegmentRange {
+    pub start: Duration,
+    pub end: Duration,
+}
+
+impl SegmentRange {
+    pub const fn new(start: Duration, end: Duration) -> Self {
+        Self { start, end }
+    }
+
+    pub fn length(self) -> Duration {
+        self.end.saturating_sub(self.start)
+    }
+}
+
+/// The kept segment(s) on the clip timeline. Always contains at least one
+/// segment; segments are sorted, non-overlapping and clamped to `0..=duration`.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Trim {
     duration: Duration,
-    start: Duration,
-    end: Duration,
+    segments: Vec<SegmentRange>,
+    /// Index of the active segment edited by the In/Out handles.
+    active: usize,
 }
 
 /// A trim handle.
@@ -33,8 +54,8 @@ impl Trim {
     pub fn new(duration: Duration) -> Self {
         Self {
             duration,
-            start: Duration::ZERO,
-            end: duration,
+            segments: vec![SegmentRange::new(Duration::ZERO, duration)],
+            active: 0,
         }
     }
 
@@ -42,49 +63,155 @@ impl Trim {
         self.duration
     }
 
+    pub fn segments(&self) -> &[SegmentRange] {
+        &self.segments
+    }
+
+    pub fn active_index(&self) -> usize {
+        self.active
+    }
+
+    pub fn select_segment(&mut self, ix: usize) {
+        if ix < self.segments.len() {
+            self.active = ix;
+        }
+    }
+
+    /// Index of the segment containing `t`, if any.
+    pub fn segment_at(&self, t: Duration) -> Option<usize> {
+        self.segments
+            .iter()
+            .position(|s| t >= s.start && t <= s.end)
+    }
+
     pub fn start(&self) -> Duration {
-        self.start
+        self.segments[self.active].start
     }
 
     pub fn end(&self) -> Duration {
-        self.end
+        self.segments[self.active].end
     }
 
-    /// Output length.
+    /// End of the last kept segment.
+    pub fn end_max(&self) -> Duration {
+        self.segments.last().map_or(self.duration, |s| s.end)
+    }
+
+    /// Total output length across all kept segments.
     pub fn length(&self) -> Duration {
-        self.end - self.start
+        self.segments
+            .iter()
+            .fold(Duration::ZERO, |acc, s| acc + s.length())
     }
 
-    /// True if the range is the whole clip.
+    /// True if any kept segment has zero length.
+    pub fn has_empty_segment(&self) -> bool {
+        self.segments.iter().any(|s| s.length().is_zero())
+    }
+
+    /// True if the trim is a single segment covering the whole clip.
     pub fn is_full(&self) -> bool {
-        self.start.is_zero() && self.end == self.duration
+        self.segments.len() == 1
+            && self.segments[0].start.is_zero()
+            && self.segments[0].end == self.duration
     }
 
-    /// Set In. It stops at Out.
+    fn active_bounds(&self) -> (Duration, Duration) {
+        let lo = if self.active > 0 {
+            self.segments[self.active - 1].end
+        } else {
+            Duration::ZERO
+        };
+        let hi = if self.active + 1 < self.segments.len() {
+            self.segments[self.active + 1].start
+        } else {
+            self.duration
+        };
+        (lo, hi)
+    }
+
+    /// Set In of the active segment. It stops at the previous segment's Out
+    /// and this segment's Out.
     pub fn set_start(&mut self, t: Duration) {
-        self.start = t.min(self.end);
+        let (lo, _) = self.active_bounds();
+        let seg = &mut self.segments[self.active];
+        seg.start = t.clamp(lo, seg.end);
     }
 
-    /// Set Out. It stops at In and at the clip end.
+    /// Set Out of the active segment. It stops at this segment's In and at
+    /// the next segment's In (or the clip end).
     pub fn set_end(&mut self, t: Duration) {
-        self.end = t.min(self.duration).max(self.start);
+        let (_, hi) = self.active_bounds();
+        let seg = &mut self.segments[self.active];
+        seg.end = t.clamp(seg.start, hi);
     }
 
-    /// The I key: In at `t`. An In at or after Out moves Out to the clip
-    /// end first, so the range is never empty.
+    /// The I key: In at `t`. An In at or after Out moves Out to the upper
+    /// bound first, so the segment is never empty.
     pub fn mark_in(&mut self, t: Duration) {
-        if t >= self.end {
-            self.end = self.duration;
+        let (lo, hi) = self.active_bounds();
+        let t = t.clamp(lo, hi);
+        if t >= self.segments[self.active].end {
+            self.segments[self.active].end = hi;
         }
         self.set_start(t);
     }
 
-    /// The O key: Out at `t`. An Out at or before In moves In to 0 first.
+    /// The O key: Out at `t`. An Out at or before In moves In to the lower
+    /// bound first.
     pub fn mark_out(&mut self, t: Duration) {
-        if t <= self.start {
-            self.start = Duration::ZERO;
+        let (lo, hi) = self.active_bounds();
+        let t = t.clamp(lo, hi);
+        if t <= self.segments[self.active].start {
+            self.segments[self.active].start = lo;
         }
         self.set_end(t);
+    }
+
+    /// True if `t` lies strictly inside a kept segment with enough room on
+    /// both sides to split it into two segments.
+    pub fn can_split_at(&self, t: Duration) -> bool {
+        self.segments.iter().any(|s| {
+            t >= s.start.saturating_add(MIN_SPLIT_PART)
+                && t.saturating_add(MIN_SPLIT_PART) <= s.end
+        })
+    }
+
+    /// Split the kept segment containing `t` into `[start, t)` and `[t, end)`.
+    /// Selects the new right segment as active. Returns `false` if `t` cannot
+    /// split any segment.
+    pub fn split_at(&mut self, t: Duration) -> bool {
+        let Some(ix) = self.segments.iter().position(|s| {
+            t >= s.start.saturating_add(MIN_SPLIT_PART)
+                && t.saturating_add(MIN_SPLIT_PART) <= s.end
+        }) else {
+            return false;
+        };
+        let orig = self.segments[ix];
+        self.segments[ix].end = t;
+        self.segments.insert(ix + 1, SegmentRange::new(t, orig.end));
+        self.active = ix + 1;
+        true
+    }
+
+    /// Remove segment `ix` when 2+ segments exist.
+    pub fn remove_segment(&mut self, ix: usize) -> bool {
+        if self.segments.len() <= 1 || ix >= self.segments.len() {
+            return false;
+        }
+        self.segments.remove(ix);
+        if self.active >= self.segments.len() {
+            self.active = self.segments.len() - 1;
+        }
+        true
+    }
+
+    /// Reset to a single segment covering the entire clip.
+    pub fn reset(&mut self) {
+        self.segments.clear();
+        self.segments
+            .push(SegmentRange::new(Duration::ZERO, self.duration));
+        self.active = 0;
     }
 
     pub fn set(&mut self, handle: Handle, t: Duration) {
@@ -96,28 +223,40 @@ impl Trim {
 
     pub fn get(&self, handle: Handle) -> Duration {
         match handle {
-            Handle::In => self.start,
-            Handle::Out => self.end,
+            Handle::In => self.start(),
+            Handle::Out => self.end(),
         }
     }
 
-    /// Range as a fraction of the clip, for drawing.
+    /// Active segment as a fraction of the clip, for drawing handles.
     pub fn fractions(&self) -> (f32, f32) {
+        self.segment_fractions(self.active)
+    }
+
+    /// Segment `ix` as a fraction of the clip, for drawing.
+    pub fn segment_fractions(&self, ix: usize) -> (f32, f32) {
+        let seg = self.segments[ix];
         (
-            fraction(self.start, self.duration),
-            fraction(self.end, self.duration),
+            fraction(seg.start, self.duration),
+            fraction(seg.end, self.duration),
         )
     }
 
-    /// Where playback goes from `now`: inside the range it stays; at or
-    /// after Out, or before In, it goes to In. A range of zero length
-    /// stays at In.
+    /// Where playback goes from `now`: inside any kept segment it stays; in a
+    /// gap it jumps to the next segment's start; at or after the last Out it
+    /// wraps to the first segment's start.
     pub fn wrap(&self, now: Duration) -> Duration {
-        if now < self.start || now >= self.end {
-            self.start
-        } else {
-            now
+        if self
+            .segments
+            .iter()
+            .any(|s| now >= s.start && now < s.end)
+        {
+            return now;
         }
+        if let Some(next) = self.segments.iter().find(|s| s.start > now) {
+            return next.start;
+        }
+        self.segments[0].start
     }
 }
 
@@ -313,12 +452,27 @@ pub fn output_path(input: &Path, format: Format, exists: impl Fn(&Path) -> bool)
     unreachable!("u32 names run out")
 }
 
-/// What Save writes: the range (if not the whole clip) and the audio
-/// tracks that change. `tracks` pairs each stream index with its mix.
+/// What Save writes: the range or multi-part segments (if not the whole clip)
+/// and the audio tracks that change. `tracks` pairs each stream index with its mix.
 pub fn export_options(trim: &Trim, tracks: &[(usize, TrackMix)]) -> ExportOptions {
     let ns = |d: Duration| i64::try_from(d.as_nanos()).unwrap_or(i64::MAX);
+    let (range_ns, segments) = if trim.segments().len() >= 2 {
+        (
+            None,
+            trim.segments()
+                .iter()
+                .map(|s| TrimSegment::from_ns(ns(s.start), ns(s.end)))
+                .collect(),
+        )
+    } else {
+        (
+            (!trim.is_full()).then(|| (ns(trim.start()), ns(trim.end()))),
+            Vec::new(),
+        )
+    };
     ExportOptions {
-        range_ns: (!trim.is_full()).then(|| (ns(trim.start()), ns(trim.end()))),
+        range_ns,
+        segments,
         audio: tracks
             .iter()
             .filter(|(_, mix)| mix.is_changed())
@@ -632,5 +786,42 @@ mod tests {
         assert!(parse_shrink_mb("0").is_err());
         assert!(parse_shrink_mb("abc").unwrap_err().contains("1 to 4000 MB"));
         assert!(parse_shrink_mb("4001").is_err());
+    }
+
+    #[test]
+    fn multi_segment_split_remove_and_export() {
+        let mut t = Trim::new(s(30.0));
+        assert!(!t.can_split_at(Duration::ZERO));
+        assert!(t.can_split_at(s(10.0)));
+        assert!(t.split_at(s(10.0)));
+        assert_eq!(t.segments().len(), 2);
+        assert_eq!(t.active_index(), 1);
+        assert!(!t.is_full());
+        // Trim start of second segment to create a 5 s gap [10, 15).
+        t.set_start(s(15.0));
+        assert_eq!(t.length(), s(25.0));
+        // Playback skips the gap and wraps at the end.
+        assert_eq!(t.wrap(s(5.0)), s(5.0));
+        assert_eq!(t.wrap(s(12.0)), s(15.0));
+        assert_eq!(t.wrap(s(30.0)), Duration::ZERO);
+        // Export populates `segments` when 2+ segments exist.
+        let opts = export_options(&t, &[]);
+        assert_eq!(opts.range_ns, None);
+        assert_eq!(
+            opts.segments,
+            vec![
+                TrimSegment::from_secs(0.0, 10.0),
+                TrimSegment::from_secs(15.0, 30.0),
+            ]
+        );
+        // Removing a segment returns to single-segment range_ns mode.
+        assert!(t.remove_segment(0));
+        assert_eq!(t.segments().len(), 1);
+        assert!(!t.remove_segment(0));
+        let single = export_options(&t, &[]);
+        assert!(single.segments.is_empty());
+        assert_eq!(single.range_ns, Some((15_000_000_000, 30_000_000_000)));
+        t.reset();
+        assert!(t.is_full());
     }
 }

@@ -366,6 +366,20 @@ pub fn error_line(
         .child(div().flex_1().min_w_0().child(text_.into()))
 }
 
+/// Filled red star colour for favorited clips.
+pub const FAVORITE_RED: u32 = 0xe5484d;
+
+/// Star icon for a clip's favorite state: filled red when favorited, muted
+/// high-contrast outline when not.
+pub fn favorite_icon(favorited: bool, look: &Look) -> Icon {
+    if favorited {
+        Icon::new(IconName::StarFill).text_color(gpui_kit::rgb(FAVORITE_RED))
+    } else {
+        Icon::new(IconName::Star)
+            .text_color(Look::mix(look.c(|p| p.text_muted), look.c(|p| p.text), 0.55))
+    }
+}
+
 /// What the user can do with a clip from a menu or a button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClipAction {
@@ -376,14 +390,15 @@ pub enum ClipAction {
     Delete,
 }
 
-/// The right-click menu of a clip. `run` gets the chosen action.
+/// The right-click / three-dots menu of a clip. `run` gets the chosen action.
 pub fn clip_menu(
     menu: PopupMenu,
+    favorited: bool,
     run: impl Fn(ClipAction, &mut Window, &mut App) + Clone + 'static,
 ) -> PopupMenu {
     // `PopupMenuItem::new` fixes the text at a small size, so each row is an
     // element: the label takes the body size and the row grows with it.
-    let item = |label: &'static str, icon: Icon, action: ClipAction, danger: bool| {
+    let item = |label: &'static str, icon: Icon, action: ClipAction, danger: bool, red_icon: bool| {
         let run = run.clone();
         PopupMenuItem::element(move |_, cx| {
             let look = *Look::global(cx);
@@ -392,27 +407,42 @@ pub fn clip_menu(
             } else {
                 look.c(|p| p.text)
             };
+            let icon_color = if red_icon {
+                gpui_kit::rgb(FAVORITE_RED).into()
+            } else {
+                color
+            };
             h_flex()
                 .gap(space::SM)
                 .py(space::XS)
                 .text_size(text::BODY)
                 .text_color(color)
-                .child(icon.clone().small().text_color(color))
+                .child(icon.clone().small().text_color(icon_color))
                 .child(label)
         })
         .accessibility_label(label)
         .on_click(move |_, window, cx| run(action, window, cx))
     };
     menu.item(item(
-        "Star / Unstar",
-        IconName::Star.into(),
+        if favorited {
+            "Remove favorite"
+        } else {
+            "Favorite"
+        },
+        if favorited {
+            IconName::StarFill.into()
+        } else {
+            IconName::Star.into()
+        },
         ClipAction::ToggleStar,
         false,
+        favorited,
     ))
     .item(item(
         "Copy clip",
         IconName::Copy.into(),
         ClipAction::CopyFile,
+        false,
         false,
     ))
     .item(item(
@@ -420,11 +450,13 @@ pub fn clip_menu(
         Icon::empty().path(PENCIL),
         ClipAction::Rename,
         false,
+        false,
     ))
     .item(item(
         "Show in file manager",
         IconName::FolderOpen.into(),
         ClipAction::ShowInFileManager,
+        false,
         false,
     ))
     .separator()
@@ -433,5 +465,6 @@ pub fn clip_menu(
         Icon::empty().path(TRASH),
         ClipAction::Delete,
         true,
+        false,
     ))
 }

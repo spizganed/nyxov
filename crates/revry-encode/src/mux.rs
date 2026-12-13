@@ -339,6 +339,13 @@ impl DtsFill {
         self.prev = Some(dts);
         self.next = Some(dts + dur);
     }
+
+    /// Reset input-timeline tracking before seeking to a new segment while
+    /// keeping `out_last_dts` so output DTS remains monotonic.
+    pub(crate) fn reset_input(&mut self) {
+        self.prev = None;
+        self.next = None;
+    }
 }
 
 /// Rebases one packet to the output start and writes it.

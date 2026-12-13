@@ -118,6 +118,53 @@ pub fn show_in_file_manager(path: &Path) -> Result<(), String> {
         .map_err(|e| format!("Cannot open the folder: {e}."))
 }
 
+/// Platform folder for Revry state, socket and logs:
+/// `%LOCALAPPDATA%\revry` on Windows, `$XDG_STATE_HOME/revry` (else
+/// `$HOME/.local/state/revry`) on Unix.
+pub fn state_dir() -> std::path::PathBuf {
+    #[cfg(target_os = "windows")]
+    let base = std::env::var_os("LOCALAPPDATA")
+        .filter(|d| !d.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    #[cfg(not(target_os = "windows"))]
+    let base = std::env::var_os("XDG_STATE_HOME")
+        .filter(|d| !d.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .map(|h| std::path::PathBuf::from(h).join(".local").join("state"))
+        })
+        .unwrap_or_else(std::env::temp_dir);
+    base.join("revry")
+}
+
+/// Open `dir` in the system file manager, creating it first if missing.
+pub fn open_folder(dir: &Path) -> Result<(), String> {
+    let _ = std::fs::create_dir_all(dir);
+    #[cfg(target_os = "linux")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(dir);
+        c
+    };
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("explorer.exe");
+        c.arg(dir);
+        c
+    };
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    let mut cmd = {
+        let mut c = std::process::Command::new("open");
+        c.arg(dir);
+        c
+    };
+    cmd.spawn()
+        .map(drop)
+        .map_err(|e| format!("Cannot open the folder: {e}."))
+}
+
 #[cfg(target_os = "linux")]
 fn show_items(path: &Path) -> zbus::Result<()> {
     let connection = zbus::blocking::Connection::session()?;

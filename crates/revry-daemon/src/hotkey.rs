@@ -566,6 +566,33 @@ mod portal {
         .map_err(|e| format!("configure shortcuts failed: {e}"))
     }
 
+    /// Delays before retrying initial `GlobalShortcuts` registration on startup
+    /// (5 total attempts over 15s: 1s, 2s, 4s, 8s) so `xdg-desktop-portal` /
+    /// `kglobalacceld` can finish initializing at login before falling back.
+    pub(super) const STARTUP_RETRY_DELAYS: [Duration; 4] = [
+        Duration::from_secs(1),
+        Duration::from_secs(2),
+        Duration::from_secs(4),
+        Duration::from_secs(8),
+    ];
+
+    /// Next delay before retrying `GlobalShortcuts`, or `None` to give up and
+    /// run the fallback backend.
+    pub(super) fn next_retry_delay(
+        ever_connected: bool,
+        startup_failures: usize,
+        reconnect_backoff: &mut Duration,
+    ) -> Option<Duration> {
+        if !ever_connected {
+            return STARTUP_RETRY_DELAYS
+                .get(startup_failures.saturating_sub(1))
+                .copied();
+        }
+        let delay = *reconnect_backoff;
+        *reconnect_backoff = (*reconnect_backoff * 2).min(Duration::from_secs(10));
+        Some(delay)
+    }
+
     pub fn spawn(
         hotkey: Hotkey,
         trigger: Trigger,
@@ -588,6 +615,7 @@ mod portal {
                     }
                 };
                 let mut ever_connected = false;
+                let mut startup_failures: usize = 0;
                 let mut backoff = Duration::from_secs(2);
                 loop {
                     let mut connected = false;
@@ -597,8 +625,14 @@ mod portal {
                     if connected {
                         ever_connected = true;
                         backoff = Duration::from_secs(2);
+                    } else if !ever_connected {
+                        startup_failures += 1;
                     }
+                    let delay = next_retry_delay(ever_connected, startup_failures, &mut backoff);
                     match result {
+                        Err(e) if delay.is_some() => {
+                            log::warn!("hotkey portal: GlobalShortcuts failed: {e}");
+                        }
                         Err(e) => {
                             log::warn!(
                                 "hotkey portal: GlobalShortcuts failed: {e}; {FALLBACK_HINT}"
@@ -606,13 +640,21 @@ mod portal {
                         }
                         Ok(()) => log::warn!("hotkey portal: the shortcut stream ended"),
                     }
-                    if !ever_connected {
+                    let Some(delay) = delay else {
                         fallback();
                         return;
+                    };
+                    if ever_connected {
+                        log::info!("hotkey portal: reconnecting in {} s", delay.as_secs());
+                    } else {
+                        log::info!(
+                            "hotkey portal: retrying startup registration ({}/{}) in {} s",
+                            startup_failures + 1,
+                            STARTUP_RETRY_DELAYS.len() + 1,
+                            delay.as_secs()
+                        );
                     }
-                    log::info!("hotkey portal: reconnecting in {} s", backoff.as_secs());
-                    std::thread::sleep(backoff);
-                    backoff = (backoff * 2).min(Duration::from_secs(10));
+                    std::thread::sleep(delay);
                 }
             });
         if let Err(e) = r {
@@ -969,6 +1011,52 @@ mod tests {
         assert_eq!(
             portal::portal_bound_trigger("Alt+F10").as_deref(),
             Some("Alt+F10")
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn portal_startup_retries_then_falls_back() {
+        use std::time::Duration;
+
+        let mut backoff = Duration::from_secs(2);
+        let mut delays = Vec::new();
+        for attempt in 1..=5 {
+            if let Some(d) = portal::next_retry_delay(false, attempt, &mut backoff) {
+                delays.push(d);
+            } else {
+                assert_eq!(attempt, 5);
+            }
+        }
+        assert_eq!(
+            delays,
+            vec![
+                Duration::from_secs(1),
+                Duration::from_secs(2),
+                Duration::from_secs(4),
+                Duration::from_secs(8),
+            ]
+        );
+        // Once connected, reconnect backoff still grows and caps at 10s.
+        assert_eq!(
+            portal::next_retry_delay(true, 0, &mut backoff),
+            Some(Duration::from_secs(2))
+        );
+        assert_eq!(
+            portal::next_retry_delay(true, 0, &mut backoff),
+            Some(Duration::from_secs(4))
+        );
+        assert_eq!(
+            portal::next_retry_delay(true, 0, &mut backoff),
+            Some(Duration::from_secs(8))
+        );
+        assert_eq!(
+            portal::next_retry_delay(true, 0, &mut backoff),
+            Some(Duration::from_secs(10))
+        );
+        assert_eq!(
+            portal::next_retry_delay(true, 0, &mut backoff),
+            Some(Duration::from_secs(10))
         );
     }
 

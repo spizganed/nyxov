@@ -29,11 +29,7 @@ pub fn status_line(s: &StatusInfo) -> String {
     } else {
         "Waiting"
     };
-    let mut out = format!("{state}: {} s in buffer", s.buffer_seconds);
-    if s.drops > 0 {
-        out.push_str(&format!(", {} dropped", s.drops));
-    }
-    out
+    format!("{state}: {} s in buffer", s.buffer_seconds)
 }
 
 fn decode_icon(png_bytes: &[u8]) -> Option<Icon> {
@@ -117,16 +113,16 @@ fn open_folder(dir: &Path) {
 }
 
 fn run(daemon: &Arc<Daemon>) {
+    let ui = MenuItem::new("↗  Open Revry", true, None);
     let status = MenuItem::new("Starting", false, None);
-    let save = MenuItem::new("Save clip", true, None);
-    let pause = MenuItem::new("Pause", true, None);
-    let ui = MenuItem::new("Open Revry", true, None);
-    let folder = MenuItem::new("Open clips folder", true, None);
-    let quit = MenuItem::new("Quit", true, None);
+    let save = MenuItem::new("●  Save clip", true, None);
+    let pause = MenuItem::new("‖  Pause", true, None);
+    let folder = MenuItem::new("›  Open clips folder", true, None);
+    let quit = MenuItem::new("✕  Quit", true, None);
     let menu = Menu::new();
     let sep = PredefinedMenuItem::separator();
     let sep2 = PredefinedMenuItem::separator();
-    if let Err(e) = menu.append_items(&[&status, &sep, &save, &pause, &sep2, &ui, &folder, &quit]) {
+    if let Err(e) = menu.append_items(&[&ui, &status, &sep, &save, &pause, &sep2, &folder, &quit]) {
         log::warn!("tray: menu: {e}");
         return;
     }
@@ -174,6 +170,7 @@ fn run(daemon: &Arc<Daemon>) {
             } else if id == folder.id() {
                 open_folder(daemon.save_dir());
             } else if id == quit.id() {
+                close_ui();
                 daemon.request_stop();
             }
         }
@@ -183,9 +180,9 @@ fn run(daemon: &Arc<Daemon>) {
             if last.as_ref() != Some(&s) {
                 status.set_text(status_line(&s));
                 pause.set_text(if s.paused || s.halted {
-                    "Resume"
+                    "▶  Resume"
                 } else {
-                    "Pause"
+                    "‖  Pause"
                 });
                 if last.as_ref().is_none_or(|l| l.buffering != s.buffering) {
                     let icon = if s.buffering { &rec } else { &idle };
@@ -196,6 +193,155 @@ fn run(daemon: &Arc<Daemon>) {
                 last = Some(s);
             }
         }
+    }
+}
+
+/// Ask any running `revry-ui` instance owned by the current user to close.
+fn close_ui() {
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: `getuid` has no preconditions and cannot fail.
+        let uid = unsafe { libc::getuid() };
+        for pid in find_ui_pids(Path::new("/proc"), uid, std::process::id()) {
+            // SAFETY: `pid` is a positive PID owned by the current user.
+            let rc = unsafe { libc::kill(pid, libc::SIGTERM) };
+            if rc == 0 {
+                log::info!("tray: sent SIGTERM to revry-ui (pid {pid})");
+            }
+        }
+    }
+    #[cfg(target_os = "windows")]
+    close_ui_windows();
+}
+
+/// Find PIDs of `revry-ui` processes owned by `my_uid` (excluding `my_pid`).
+#[cfg(target_os = "linux")]
+fn find_ui_pids(proc_root: &Path, my_uid: u32, my_pid: u32) -> Vec<i32> {
+    use std::os::unix::fs::MetadataExt;
+
+    let Ok(entries) = std::fs::read_dir(proc_root) else {
+        return Vec::new();
+    };
+    let mut pids = Vec::new();
+    for e in entries.flatten() {
+        let Some(pid) = e.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else {
+            continue;
+        };
+        if pid == my_pid {
+            continue;
+        }
+        let dir = e.path();
+        let Ok(meta) = std::fs::metadata(&dir) else {
+            continue;
+        };
+        if meta.uid() != my_uid {
+            continue;
+        }
+        let is_comm =
+            std::fs::read_to_string(dir.join("comm")).is_ok_and(|c| c.trim_end() == "revry-ui");
+        let is_cmd = !is_comm
+            && std::fs::read(dir.join("cmdline")).is_ok_and(|cmd| {
+                cmd.split(|&b| b == 0)
+                    .next()
+                    .filter(|a| !a.is_empty())
+                    .is_some_and(|a| {
+                        let s = String::from_utf8_lossy(a);
+                        s.rsplit('/').next() == Some("revry-ui")
+                    })
+            });
+        // Avoid reading `/proc/<pid>/exe`: it invokes kernel `ptrace_may_access`
+        // on every non-matching process (including protected games).
+        if (is_comm || is_cmd)
+            && let Ok(pid) = i32::try_from(pid)
+        {
+            pids.push(pid);
+        }
+    }
+    pids
+}
+
+#[cfg(target_os = "windows")]
+fn close_ui_windows() {
+    use std::collections::HashSet;
+    use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, WPARAM};
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowThreadProcessId, PostThreadMessageW, WM_QUIT,
+    };
+    use windows::core::BOOL;
+
+    struct Snap(HANDLE);
+    impl Drop for Snap {
+        fn drop(&mut self) {
+            // SAFETY: valid snapshot handle from CreateToolhelp32Snapshot.
+            unsafe {
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
+
+    // SAFETY: TH32CS_SNAPPROCESS with pid 0 snapshots all processes.
+    let Ok(handle) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
+        return;
+    };
+    let snap = Snap(handle);
+    let mut entry = PROCESSENTRY32W {
+        dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    let mut pids = HashSet::new();
+    // SAFETY: entry.dwSize is initialized and snap.0 is a valid snapshot handle.
+    if unsafe { Process32FirstW(snap.0, &mut entry) }.is_ok() {
+        loop {
+            let len = entry
+                .szExeFile
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(entry.szExeFile.len());
+            let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
+            if name.eq_ignore_ascii_case("revry-ui.exe") {
+                pids.insert(entry.th32ProcessID);
+            }
+            // SAFETY: snap.0 is valid and entry holds the previous result.
+            if unsafe { Process32NextW(snap.0, &mut entry) }.is_err() {
+                break;
+            }
+        }
+    }
+    if pids.is_empty() {
+        return;
+    }
+
+    struct Search {
+        pids: HashSet<u32>,
+        tids: HashSet<u32>,
+    }
+
+    unsafe extern "system" fn on_window(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        // SAFETY: lparam points to `Search` for the duration of EnumWindows.
+        let search = unsafe { &mut *(lparam.0 as *mut Search) };
+        let mut pid = 0u32;
+        // SAFETY: hwnd is a valid window handle from EnumWindows.
+        let tid = unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        if tid != 0 && search.pids.contains(&pid) {
+            search.tids.insert(tid);
+        }
+        BOOL(1)
+    }
+
+    let mut search = Search {
+        pids,
+        tids: HashSet::new(),
+    };
+    // SAFETY: `search` outlives the synchronous EnumWindows call.
+    let _ = unsafe { EnumWindows(Some(on_window), LPARAM(&mut search as *mut _ as isize)) };
+    for tid in search.tids {
+        // SAFETY: PostThreadMessageW with WM_QUIT exits the UI message loop cleanly
+        // without triggering the window close-action dialog.
+        let _ = unsafe { PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0)) };
     }
 }
 
@@ -246,7 +392,7 @@ mod tests {
         };
         assert_eq!(status_line(&s), "Buffering: 42 s in buffer");
         s.drops = 3;
-        assert_eq!(status_line(&s), "Buffering: 42 s in buffer, 3 dropped");
+        assert_eq!(status_line(&s), "Buffering: 42 s in buffer");
         s.paused = true;
         s.buffering = false;
         s.drops = 0;
@@ -254,6 +400,37 @@ mod tests {
         s.paused = false;
         s.halted = true;
         assert!(status_line(&s).starts_with("Stopped"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn find_ui_pids_matches_only_revry_ui() {
+        use std::os::unix::fs::MetadataExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let uid = std::fs::metadata(tmp.path()).unwrap().uid();
+
+        let ui_comm = tmp.path().join("101");
+        std::fs::create_dir(&ui_comm).unwrap();
+        std::fs::write(ui_comm.join("comm"), "revry-ui\n").unwrap();
+
+        let ui_cmd = tmp.path().join("102");
+        std::fs::create_dir(&ui_cmd).unwrap();
+        std::fs::write(ui_cmd.join("comm"), "main\n").unwrap();
+        std::fs::write(ui_cmd.join("cmdline"), b"/usr/bin/revry-ui\0--open\0").unwrap();
+
+        let other = tmp.path().join("103");
+        std::fs::create_dir(&other).unwrap();
+        std::fs::write(other.join("comm"), "revry-daemon\n").unwrap();
+
+        let mut pids = find_ui_pids(tmp.path(), uid, 102);
+        pids.sort();
+        assert_eq!(pids, vec![101]);
+
+        let mut all = find_ui_pids(tmp.path(), uid, 999);
+        all.sort();
+        assert_eq!(all, vec![101, 102]);
+
+        assert!(find_ui_pids(tmp.path(), uid.wrapping_add(1), 999).is_empty());
     }
 
     #[test]

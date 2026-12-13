@@ -9,15 +9,15 @@ use std::time::{Instant, SystemTime};
 use gpui_kit::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
-use gpui_kit::component::menu::ContextMenuExt;
+use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu};
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{IconName, Sizable, h_flex, v_flex};
+use gpui_kit::component::{Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, AppContext, BoxShadow, Context, Entity, FocusHandle,
-    FontWeight, InteractiveElement, IntoElement, ObjectFit, ParentElement, Render, ScrollHandle,
-    SharedString, StatefulInteractiveElement, Styled, StyledImage, Task, Window, div, img, point,
-    px,
+    Anchor, Animation, AnimationExt, AnyElement, AppContext, BoxShadow, Context, Entity,
+    FocusHandle, FontWeight, InteractiveElement, IntoElement, MouseButton, ObjectFit,
+    ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
+    StyledImage, Task, Window, div, img, point, px,
 };
 use jiff::civil::Date;
 use revry_core::Config;
@@ -26,8 +26,8 @@ use revry_core::ipc::{DaemonInfo, Request, Response};
 use super::setup::{Mode, Setup, SetupEvent, SetupOptions};
 use super::stage::{Stage, StageClip, StageEvent};
 use super::widgets::{
-    ClipAction, Eased, Segment, clip_menu, dot, enter, error_line, key_hint, message, note,
-    segmented,
+    ClipAction, Eased, Segment, clip_menu, dot, enter, error_line, favorite_icon, key_hint,
+    message, note, segmented,
 };
 use super::*;
 use crate::autostart;
@@ -37,7 +37,7 @@ use crate::library::{
     self, Arrow, Clip, GridLine, Group, ScanError, SortKey, card_detail, card_width, detail_line,
     format_duration, grid_columns, grid_lines, grid_step, local_day,
 };
-use crate::prefs::Prefs;
+use crate::prefs::{CloseAction, Prefs};
 use crate::setup::{Category, Step};
 use crate::thumbs::{self, ClipMeta};
 use crate::tokens::{
@@ -143,9 +143,19 @@ pub struct RevryApp {
     toast_id: u64,
     stage: Entity<Stage>,
     daemon: DaemonState,
+    saving_clip: bool,
     start_at: Option<Instant>,
     /// The first daemon poll came in.
     polled: bool,
+    /// True once the daemon was observed running in this session, so a clean
+    /// shutdown (e.g. Quit from the tray) is never auto-respawned.
+    daemon_was_running: bool,
+    /// Show the one-time window close confirmation dialog.
+    close_dialog: bool,
+    /// Bypass the close dialog on intentional close/quit.
+    force_close: bool,
+    /// Shutdown IPC to daemon is in flight before exiting.
+    quitting: bool,
     dir_stamp: Option<SystemTime>,
     scan_seq: u64,
     scan_task: Option<Task<()>>,
@@ -178,13 +188,18 @@ impl RevryApp {
                 opts.cloud.clone(),
             );
             stage.init_volume(opts.prefs.volume, opts.prefs.muted, cx);
+            stage.set_purge_original_after_trim(opts.prefs.purge_original_after_trim);
             stage
         });
         let stage_events = cx.subscribe_in(
             &stage,
             window,
             |this, _, ev: &StageEvent, window, cx| match ev {
-                StageEvent::Created { path, source } => this.on_created(path, source, cx),
+                StageEvent::Created {
+                    path,
+                    source,
+                    purge_original,
+                } => this.on_created(path, source, *purge_original, cx),
                 StageEvent::OpenCloud => this.open_settings(Category::Cloud, window, cx),
                 StageEvent::Volume { volume, muted } => {
                     this.prefs.volume = *volume;
@@ -197,6 +212,8 @@ impl RevryApp {
                     }
                 }
                 StageEvent::Back => this.back_to_library(window, cx),
+                StageEvent::PrevClip => this.step_clip(false, cx),
+                StageEvent::NextClip => this.step_clip(true, cx),
                 StageEvent::ToggleDefaultMute(title) => {
                     let on = this.prefs.toggle_default_mute(title);
                     this.save_prefs();
@@ -251,6 +268,12 @@ impl RevryApp {
         let (thumbs, thumb_rx) = async_channel::unbounded::<Clip>();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        let close_entity = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |_window, cx| {
+            close_entity
+                .update(cx, |this, cx| this.on_close_requested(cx))
+                .unwrap_or(true)
+        });
         // A focused control can leave the tree: a popover closes when its
         // job starts, a page closes. Keys then reach no view, so the
         // shortcuts stop. Give the focus back to the current screen.
@@ -347,8 +370,13 @@ impl RevryApp {
             } else {
                 DaemonState::NotRunning
             },
+            saving_clip: false,
             start_at: None,
             polled: false,
+            daemon_was_running: false,
+            close_dialog: false,
+            force_close: false,
+            quitting: false,
             dir_stamp: None,
             scan_seq: 0,
             scan_task: None,
@@ -467,6 +495,9 @@ impl RevryApp {
             updates: self.prefs.updates,
             update: self.update.clone(),
             start_with_system: self.prefs.start_with_system,
+            close_action: self.prefs.close_action,
+            purge_original_after_trim: self.prefs.purge_original_after_trim,
+            mic_device: self.prefs.mic_device.clone(),
         }
     }
 
@@ -557,6 +588,20 @@ impl RevryApp {
                 self.prefs.start_with_system = on;
                 self.save_prefs();
                 autostart::apply(on);
+            }
+            SetupEvent::CloseAction(action) => {
+                self.prefs.close_action = action;
+                self.save_prefs();
+            }
+            SetupEvent::PurgeOriginalAfterTrim(on) => {
+                self.prefs.purge_original_after_trim = on;
+                self.save_prefs();
+                self.stage
+                    .update(cx, |s, _| s.set_purge_original_after_trim(on));
+            }
+            SetupEvent::MicDevice(device) => {
+                self.prefs.mic_device = device;
+                self.save_prefs();
             }
             SetupEvent::ConfigureShortcuts => {
                 let socket = self.opts.socket.clone();
@@ -718,7 +763,10 @@ impl RevryApp {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| match started {
-                Ok(()) => cx.quit(),
+                Ok(()) => {
+                    this.force_close = true;
+                    cx.quit();
+                }
                 Err(e) => this.set_update(UpdateState::Failed(e), cx),
             });
         }));
@@ -778,10 +826,15 @@ impl RevryApp {
 
     /// Set the daemon state (the poller and tests call it).
     pub fn on_daemon(&mut self, state: DaemonState, cx: &mut Context<Self>) {
-        // The first poll starts a daemon that is not running. The wizard
-        // starts it when it ends, and the Start button covers later failures.
+        if matches!(state, DaemonState::Running(_)) {
+            self.daemon_was_running = true;
+        }
+        // The first poll starts a daemon that is not running. If the daemon
+        // was already running and cleanly exited (e.g. Quit from the tray),
+        // never auto-respawn it.
         let first_poll = !std::mem::replace(&mut self.polled, true);
         if first_poll
+            && !self.daemon_was_running
             && state == DaemonState::NotRunning
             && self.opts.background
             && !self.opts.first_launch
@@ -823,8 +876,43 @@ impl RevryApp {
     }
 
     /// Save or Shrink made a new clip: show it, and select it if the stage
-    /// still shows the clip it came from.
-    fn on_created(&mut self, path: &Path, source: &Path, cx: &mut Context<Self>) {
+    /// still shows the clip it came from. When `purge_original` is set (trim
+    /// save with delete-original enabled), remove the source clip.
+    fn on_created(
+        &mut self,
+        path: &Path,
+        source: &Path,
+        purge_original: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if purge_original && path != source {
+            self.prefs.rename_star(source, path);
+            self.save_prefs();
+            let clip = self
+                .clips
+                .iter()
+                .find(|c| c.path == source)
+                .cloned()
+                .unwrap_or_else(|| Clip {
+                    path: source.to_path_buf(),
+                    title: String::new(),
+                    bytes: 0,
+                    modified: SystemTime::now(),
+                });
+            self.clips.retain(|c| c.path != source);
+            self.meta.remove(source);
+            self.requested.remove(source);
+            self.refresh_shown();
+            let thumbs_dir = self.opts.thumbs_dir.clone();
+            let src_path = source.to_path_buf();
+            cx.background_executor()
+                .spawn(async move {
+                    if files::trash_clip(&clip, &thumbs_dir).is_err() {
+                        let _ = std::fs::remove_file(&src_path);
+                    }
+                })
+                .detach();
+        }
         self.rescan(cx);
         let showing = self.stage.read(cx).clip().map(|c| c.path.clone());
         if showing.as_deref() == Some(source) {
@@ -889,6 +977,7 @@ impl RevryApp {
             }
         }
         self.refresh_shown();
+        self.sync_stage_nav(cx);
         // Drop facts of files that changed or left.
         let known: HashSet<&PathBuf> = self.clips.iter().map(|c| &c.path).collect();
         self.meta.retain(|p, _| known.contains(p));
@@ -988,11 +1077,60 @@ impl RevryApp {
                 modified: SystemTime::now(),
             });
         self.selected = Some(clip.path.clone());
+        let starred = self.prefs.is_starred(&clip.path);
+        let muted_tracks = self.prefs.muted_tracks.clone();
         let stage_clip = self.stage_clip(&clip);
-        self.stage
-            .update(cx, |stage, cx| stage.open(stage_clip, cx));
+        self.stage.update(cx, |stage, cx| {
+            stage.set_starred(starred, cx);
+            stage.set_default_muted(muted_tracks, cx);
+            stage.open(stage_clip, cx);
+        });
         self.page = Page::Clip;
+        self.sync_stage_nav(cx);
         cx.notify();
+    }
+
+    /// Update the stage's Previous / Next clip availability for the current clip.
+    fn sync_stage_nav(&self, cx: &mut Context<Self>) {
+        let current = self.stage.read(cx).clip().map(|c| c.path.clone());
+        let (has_prev, has_next) = current
+            .and_then(|path| {
+                self.shown_cache
+                    .iter()
+                    .position(|&ix| self.clips[ix].path == path)
+            })
+            .map_or((false, false), |pos| {
+                (pos > 0, pos + 1 < self.shown_cache.len())
+            });
+        self.stage
+            .update(cx, |stage, cx| stage.set_nav(has_prev, has_next, cx));
+    }
+
+    /// Step to the previous (`next == false`) or next (`next == true`) clip in
+    /// the current library order while on the Clip page.
+    pub fn step_clip(&mut self, next: bool, cx: &mut Context<Self>) {
+        if self.screen != Screen::Main || self.page != Page::Clip {
+            return;
+        }
+        let Some(current) = self.stage.read(cx).clip().map(|c| c.path.clone()) else {
+            return;
+        };
+        let Some(pos) = self
+            .shown_cache
+            .iter()
+            .position(|&ix| self.clips[ix].path == current)
+        else {
+            return;
+        };
+        let target_pos = if next {
+            pos.checked_add(1).filter(|&p| p < self.shown_cache.len())
+        } else {
+            pos.checked_sub(1)
+        };
+        if let Some(p) = target_pos {
+            let path = self.clips[self.shown_cache[p]].path.clone();
+            self.open_path(&path, cx);
+        }
     }
 
     /// Select the card of `path` and scroll it into view.
@@ -1172,9 +1310,9 @@ impl RevryApp {
                 self.show_toast(
                     false,
                     if starred {
-                        "Starred clip"
+                        "Added to favorites"
                     } else {
-                        "Removed star"
+                        "Removed from favorites"
                     },
                     None,
                     cx,
@@ -1558,6 +1696,25 @@ impl RevryApp {
                     ));
                 }
             },
+            FooterAction::Pause => {
+                let socket = self.opts.socket.clone();
+                cx.spawn(async move |this, cx| {
+                    let result = cx
+                        .background_executor()
+                        .spawn(async move {
+                            daemon::request(&socket, &Request::Pause)
+                                .map(|_| daemon::poll(&socket))
+                        })
+                        .await;
+                    let _ = this.update(cx, |this, cx| match result {
+                        Ok(state) => this.on_daemon(state, cx),
+                        Err(e) => {
+                            this.on_daemon(DaemonState::Failed(format!("Pause failed: {e}")), cx)
+                        }
+                    });
+                })
+                .detach();
+            }
             FooterAction::Resume => {
                 let socket = self.opts.socket.clone();
                 cx.spawn(async move |this, cx| {
@@ -1578,6 +1735,46 @@ impl RevryApp {
                 .detach();
             }
         }
+        cx.notify();
+    }
+
+    fn save_buffer_clip(&mut self, cx: &mut Context<Self>) {
+        if self.saving_clip {
+            return;
+        }
+        self.saving_clip = true;
+        let socket = self.opts.socket.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { daemon::save_clip(&socket) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.saving_clip = false;
+                match result {
+                    Ok(Response::Clip(path)) => {
+                        let name = path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| "clip".to_string());
+                        this.rescan(cx);
+                        this.show_toast(false, format!("Saved {name}"), None, cx);
+                    }
+                    Ok(Response::Error(msg)) => {
+                        this.show_toast(true, format!("Save failed: {msg}"), None, cx);
+                    }
+                    Ok(_) => {
+                        this.rescan(cx);
+                        this.show_toast(false, "Clip saved", None, cx);
+                    }
+                    Err(e) => {
+                        this.show_toast(true, format!("Save failed: {e}"), None, cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
         cx.notify();
     }
 
@@ -1630,18 +1827,13 @@ impl RevryApp {
                 let star_btn = Button::new("filter-starred")
                     .small()
                     .outline()
-                    .icon(gpui_kit::component::Icon::new(IconName::Star).text_color(
-                        if self.starred_only {
-                            gpui_kit::rgb(0xf5b700).into()
-                        } else {
-                            look.c(|p| p.text_muted)
-                        },
-                    ))
-                    .label("Starred")
-                    .tooltip("Show starred clips only")
+                    .icon(favorite_icon(self.starred_only, look))
+                    .label("Favorites")
+                    .tooltip("Show favorite clips only")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.starred_only = !this.starred_only;
                         this.refresh_shown();
+                        this.sync_stage_nav(cx);
                         cx.notify();
                     }));
                 el.child(
@@ -1819,6 +2011,7 @@ impl RevryApp {
     ) -> AnyElement {
         let look = *look;
         let id = clip.id();
+        let favorited = self.prefs.is_starred(&clip.path);
         let selected = self.selected.as_ref() == Some(&clip.path);
         let hovered = self.hover == Some(Hover::Card(id));
         let renaming = self
@@ -1842,7 +2035,12 @@ impl RevryApp {
                 )
                 .child(Input::new(&self.rename_input).id("rename-input").small())
         });
-        let (open_path, menu_path) = (clip.path.clone(), clip.path.clone());
+        let (open_path, menu_path, fav_path, dot_menu_path) = (
+            clip.path.clone(),
+            clip.path.clone(),
+            clip.path.clone(),
+            clip.path.clone(),
+        );
         let on_click = cx.listener(move |this, _: &gpui_kit::ClickEvent, window, cx| {
             if this.rename.as_ref().is_some_and(|r| r.path == open_path) {
                 // A click in the title field is not a card click.
@@ -1885,18 +2083,84 @@ impl RevryApp {
                         None => card_detail_line(&clip, &look).into_any_element(),
                     })
                     .into_any_element(),
-                None => v_flex()
-                    .gap(space::XXS)
+                None => h_flex()
+                    .items_start()
+                    .gap(space::XS)
                     .child(
-                        div()
+                        v_flex()
+                            .flex_1()
                             .min_w_0()
-                            .truncate()
-                            .text_size(text::BODY)
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(look.c(|p| p.text))
-                            .child(clip.title.clone()),
+                            .gap(space::XXS)
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(text::BODY)
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(look.c(|p| p.text))
+                                    .child(clip.title.clone()),
+                            )
+                            .child(card_detail_line(&clip, &look)),
                     )
-                    .child(card_detail_line(&clip, &look))
+                    .child(
+                        h_flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .gap(px(6.0))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .child(
+                                Button::new(("card-favorite", id))
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(favorite_icon(favorited, &look))
+                                    .tooltip(if favorited {
+                                        "Remove favorite"
+                                    } else {
+                                        "Favorite"
+                                    })
+                                    .on_click({
+                                        let app = app.clone();
+                                        let path = fav_path.clone();
+                                        move |_, window, cx| {
+                                            let path = path.clone();
+                                            app.update(cx, |this, cx| {
+                                                this.clip_action(
+                                                    ClipAction::ToggleStar,
+                                                    path,
+                                                    window,
+                                                    cx,
+                                                )
+                                            })
+                                        }
+                                    }),
+                            )
+                            .child(
+                                Button::new(("card-menu", id))
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(Icon::new(IconName::EllipsisVertical).text_color(
+                                        Look::mix(
+                                            look.c(|p| p.text_muted),
+                                            look.c(|p| p.text),
+                                            0.55,
+                                        ),
+                                    ))
+                                    .tooltip("More actions")
+                                    .dropdown_menu_with_anchor(Anchor::BottomRight, {
+                                        let app = app.clone();
+                                        let path = dot_menu_path.clone();
+                                        move |menu, _, _| {
+                                            let (app, path) = (app.clone(), path.clone());
+                                            clip_menu(menu, favorited, move |action, window, cx| {
+                                                let path = path.clone();
+                                                app.update(cx, |this, cx| {
+                                                    this.clip_action(action, path, window, cx)
+                                                })
+                                            })
+                                        }
+                                    }),
+                            ),
+                    )
                     .into_any_element(),
             };
             let card = div()
@@ -1921,7 +2185,7 @@ impl RevryApp {
                 .test_support()
                 .context_menu(move |menu, _, _| {
                     let (app, path) = (app.clone(), menu_path.clone());
-                    clip_menu(menu, move |action, window, cx| {
+                    clip_menu(menu, favorited, move |action, window, cx| {
                         let path = path.clone();
                         app.update(cx, |this, cx| this.clip_action(action, path, window, cx))
                     })
@@ -2009,11 +2273,36 @@ impl RevryApp {
             Tone::Error => look.c(|p| p.danger_text).opacity(0.4),
             _ => look.c(|p| p.border),
         };
+        let can_save_clip = matches!(
+            &self.daemon,
+            DaemonState::Running(s) if s.buffering && !s.paused && !s.halted
+        );
+        let save_clip = can_save_clip.then(|| {
+            let tip = if self.opts.hotkey.is_empty() {
+                "Save the replay buffer as a clip".to_string()
+            } else {
+                format!("Save the replay buffer as a clip ({})", self.opts.hotkey)
+            };
+            Button::new("save-clip")
+                .small()
+                .outline()
+                .label("Save clip")
+                .tooltip(tip)
+                .disabled(self.saving_clip)
+                .on_click(cx.listener(|this, _, _, cx| this.save_buffer_clip(cx)))
+        });
         let action = view.action.map(|action| {
+            let (icon, tip) = match action {
+                FooterAction::StartDaemon => (IconName::Play, "Start the replay buffer daemon"),
+                FooterAction::Pause => (IconName::Pause, "Pause the replay buffer"),
+                FooterAction::Resume => (IconName::Play, "Resume recording the replay buffer"),
+            };
             Button::new("daemon-action")
                 .small()
                 .outline()
+                .icon(icon)
                 .label(action.label())
+                .tooltip(tip)
                 .on_click(cx.listener(move |this, _, _, cx| this.run_footer_action(action, cx)))
         });
         h_flex()
@@ -2067,6 +2356,7 @@ impl RevryApp {
                         )
                     }),
             )
+            .children(save_clip)
             .children(action)
     }
 
@@ -2218,7 +2508,7 @@ impl RevryApp {
         .into_any_element()
     }
 
-    /// The navigation rail: the brand, Library and Settings.
+    /// The navigation rail: Library and Settings.
     fn render_rail(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
         let main = self.screen == Screen::Main;
         v_flex()
@@ -2230,15 +2520,9 @@ impl RevryApp {
             .border_r_1()
             .border_color(look.c(|p| p.border))
             .child(
-                h_flex()
-                    .flex_shrink_0()
-                    .h(size::BAR)
-                    .justify_center()
-                    .child(brand_mark()),
-            )
-            .child(
                 v_flex()
                     .flex_1()
+                    .pt(space::SM)
                     .px(space::XS)
                     .gap(space::XS)
                     .child(self.rail_item(
@@ -2358,9 +2642,153 @@ impl RevryApp {
         }
     }
 
-    /// Escape: leave full screen, else close the rename field, else the popover or job of the
+    /// Handle a window close (`X`) request. Returns `true` to allow the window
+    /// to close immediately, or `false` to intercept (showing the one-time
+    /// dialog or shutting down the daemon first).
+    pub fn on_close_requested(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.force_close {
+            return true;
+        }
+        match self.prefs.close_action {
+            None => {
+                self.close_dialog = true;
+                cx.notify();
+                false
+            }
+            Some(CloseAction::Tray) => true,
+            Some(CloseAction::Quit) => {
+                self.quit_completely(cx);
+                false
+            }
+        }
+    }
+
+    pub fn close_dialog_open(&self) -> bool {
+        self.close_dialog
+    }
+
+    fn choose_close_action(&mut self, action: CloseAction, cx: &mut Context<Self>) {
+        self.prefs.close_action = Some(action);
+        self.save_prefs();
+        self.close_dialog = false;
+        match action {
+            CloseAction::Tray => {
+                self.force_close = true;
+                cx.quit();
+            }
+            CloseAction::Quit => self.quit_completely(cx),
+        }
+    }
+
+    fn quit_completely(&mut self, cx: &mut Context<Self>) {
+        if self.quitting {
+            return;
+        }
+        self.quitting = true;
+        self.close_dialog = false;
+        let socket = self.opts.socket.clone();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .spawn(async move {
+                    let _ = daemon::request(&socket, &Request::Shutdown);
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.force_close = true;
+                cx.quit();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn render_close_dialog(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.close_dialog {
+            return None;
+        }
+        Some(
+            div()
+                .id("close-dialog-overlay")
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(gpui_kit::black().opacity(0.6))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(
+                    v_flex()
+                        .id("close-dialog")
+                        .w(size::MESSAGE_W)
+                        .p(space::XL)
+                        .gap(space::MD)
+                        .bg(look.c(|p| p.panel))
+                        .border_1()
+                        .border_color(look.c(|p| p.border))
+                        .rounded(size::RADIUS_LG)
+                        .child(
+                            div()
+                                .text_size(text::TITLE)
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(look.c(|p| p.text))
+                                .child("Close Revry?"),
+                        )
+                        .child(
+                            div()
+                                .text_size(text::BODY)
+                                .text_color(look.c(|p| p.text_muted))
+                                .child(
+                                    "Choose what happens when you click the close button. \
+                                     You can change this anytime in Settings.",
+                                ),
+                        )
+                        .child(
+                            v_flex()
+                                .gap(space::SM)
+                                .pt(space::XS)
+                                .child(
+                                    Button::new("close-choice-tray")
+                                        .primary()
+                                        .w_full()
+                                        .label("Minimize to tray (keep recording)")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.choose_close_action(CloseAction::Tray, cx)
+                                        })),
+                                )
+                                .child(
+                                    Button::new("close-choice-quit")
+                                        .outline()
+                                        .w_full()
+                                        .label("Quit Revry completely")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.choose_close_action(CloseAction::Quit, cx)
+                                        })),
+                                )
+                                .child(
+                                    Button::new("close-choice-cancel")
+                                        .ghost()
+                                        .w_full()
+                                        .label("Cancel")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.close_dialog = false;
+                                            cx.notify();
+                                        })),
+                                ),
+                        )
+                        .test_support(),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// Escape: close the close dialog, leave full screen, else close the rename field, else the popover or job of the
     /// stage, else leave the clip. On the Library page it does nothing.
     fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.close_dialog {
+            self.close_dialog = false;
+            cx.notify();
+            return;
+        }
         match (self.screen, self.page) {
             (Screen::Main, Page::Clip) if self.stage.read(cx).is_fullscreen() => self
                 .stage
@@ -2578,10 +3006,16 @@ impl Render for RevryApp {
             .on_action(cx.listener(|this, _: &StartDaemon, _, cx| {
                 this.run_footer_action(FooterAction::StartDaemon, cx)
             }))
+            .on_action(cx.listener(|this, _: &PauseDaemon, _, cx| {
+                this.run_footer_action(FooterAction::Pause, cx)
+            }))
             .on_action(cx.listener(|this, _: &ResumeDaemon, _, cx| {
                 this.run_footer_action(FooterAction::Resume, cx)
             }))
+            .on_action(cx.listener(|this, _: &PrevClip, _, cx| this.step_clip(false, cx)))
+            .on_action(cx.listener(|this, _: &NextClip, _, cx| this.step_clip(true, cx)))
             .child(body)
+            .children(self.render_close_dialog(&look, cx))
     }
 }
 

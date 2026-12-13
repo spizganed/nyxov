@@ -35,7 +35,7 @@ pub use deck::DeckTab;
 use jobs::{Job, Snack};
 pub use upload::UploadRemotes;
 
-use super::widgets::{ClipAction, clip_menu, message};
+use super::widgets::{ClipAction, clip_menu, favorite_icon, message};
 use crate::assets::{MAXIMIZE, MINIMIZE, PENCIL, TRASH};
 use crate::assets::{VOLUME_ON, VOLUME_X};
 use crate::cloud::CloudPaths;
@@ -84,6 +84,8 @@ pub enum StageEvent {
     Created {
         path: PathBuf,
         source: PathBuf,
+        /// True when a trim/edit save wants the original clip purged.
+        purge_original: bool,
     },
     /// "Connect a provider" in the Upload popover: open Settings, Cloud.
     OpenCloud,
@@ -97,6 +99,10 @@ pub enum StageEvent {
     Clip(ClipAction),
     /// The back button: leave the clip for the library.
     Back,
+    /// Step to the previous clip in the current library order.
+    PrevClip,
+    /// Step to the next clip in the current library order.
+    NextClip,
     /// Toggle "Always mute" default for an audio track title.
     ToggleDefaultMute(String),
 }
@@ -154,7 +160,7 @@ impl Editor {
 
     /// Estimated size of the saved file.
     fn estimate(&self) -> Option<u64> {
-        let trim = self.trim?;
+        let trim = self.trim.as_ref()?;
         let dropped = match &self.facts {
             Load::Ready(f) => edit::dropped_bps(
                 &f.audio
@@ -177,6 +183,9 @@ impl Editor {
 pub struct Stage {
     clip: Option<StageClip>,
     starred: bool,
+    has_prev: bool,
+    has_next: bool,
+    purge_original_after_trim: bool,
     default_muted: Vec<String>,
     phase: Phase,
     decoder: Option<Decoder>,
@@ -251,6 +260,9 @@ impl Stage {
         Self {
             clip: None,
             starred: false,
+            has_prev: false,
+            has_next: false,
+            purge_original_after_trim: true,
             default_muted: Vec::new(),
             phase: Phase::Empty,
             decoder: None,
@@ -301,6 +313,18 @@ impl Stage {
             last_motion: Instant::now(),
             hide_task: None,
         }
+    }
+
+    pub fn set_nav(&mut self, has_prev: bool, has_next: bool, cx: &mut Context<Self>) {
+        if self.has_prev != has_prev || self.has_next != has_next {
+            self.has_prev = has_prev;
+            self.has_next = has_next;
+            cx.notify();
+        }
+    }
+
+    pub fn set_purge_original_after_trim(&mut self, purge: bool) {
+        self.purge_original_after_trim = purge;
     }
 
     pub fn is_fullscreen(&self) -> bool {
@@ -422,7 +446,7 @@ impl Stage {
     }
 
     pub fn trim(&self) -> Option<Trim> {
-        self.editor.as_ref().and_then(|e| e.trim)
+        self.editor.as_ref().and_then(|e| e.trim.clone())
     }
 
     pub fn tab(&self) -> DeckTab {
@@ -560,10 +584,11 @@ impl Stage {
         };
         match msg {
             Loaded::Facts(Ok(mut facts)) => {
-                // A track titled "All" is the sum of the others, and Save
-                // writes a fresh one: the editor lists only the others.
+                // A track titled "All" is the sum of the others when separate
+                // per-app tracks exist. If only `["All", "Mic"]` (or `["All"]`)
+                // exist, keep `"All"` visible and playable.
                 let titles: Vec<&str> = facts.audio.iter().map(|t| t.title.as_str()).collect();
-                let mut derived = revry_encode::derived_all(&titles).into_iter();
+                let mut derived = playback::derived_all_tracks(&titles).into_iter();
                 facts.audio.retain(|_| !derived.next().unwrap_or(false));
                 let mut subs = Vec::new();
                 let mut sliders = Vec::new();
@@ -708,8 +733,9 @@ impl Stage {
             self.playing = false;
             self.clock = None;
         } else {
+            let range = self.loop_range();
             if let Some(to) = play_from(
-                self.loop_range(),
+                range.as_ref(),
                 self.position,
                 self.duration(),
                 self.ended,
@@ -833,6 +859,46 @@ impl Stage {
         }
     }
 
+    /// Split the kept segment at the current playhead into two segments.
+    pub fn split_at_playhead(&mut self, cx: &mut Context<Self>) {
+        let now = self.media_now();
+        if let Some(trim) = self.editor.as_mut().and_then(|e| e.trim.as_mut())
+            && trim.split_at(now)
+        {
+            cx.notify();
+        }
+    }
+
+    /// Select kept segment `ix` as active for the In/Out handles.
+    pub fn select_trim_segment(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let start = if let Some(trim) = self.editor.as_mut().and_then(|e| e.trim.as_mut()) {
+            trim.select_segment(ix);
+            Some(trim.start())
+        } else {
+            None
+        };
+        if let Some(start) = start {
+            self.seek(start, cx);
+        }
+    }
+
+    /// Remove kept segment `ix` when 2+ segments exist.
+    pub fn remove_trim_segment(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if let Some(trim) = self.editor.as_mut().and_then(|e| e.trim.as_mut())
+            && trim.remove_segment(ix)
+        {
+            cx.notify();
+        }
+    }
+
+    /// Reset trim back to the full clip.
+    pub fn reset_trim(&mut self, cx: &mut Context<Self>) {
+        if let Some(trim) = self.editor.as_mut().and_then(|e| e.trim.as_mut()) {
+            trim.reset();
+            cx.notify();
+        }
+    }
+
     pub fn set_tab(&mut self, tab: DeckTab, cx: &mut Context<Self>) {
         if self.tab != tab {
             self.tab = tab;
@@ -880,13 +946,13 @@ impl Stage {
 
     fn save_facts(&self) -> SaveFacts {
         let ed = self.editor.as_ref();
-        let trim = ed.and_then(|e| e.trim);
+        let trim = ed.and_then(|e| e.trim.as_ref());
         SaveFacts {
             ready: self.phase == Phase::Ready && trim.is_some(),
             failed: matches!(self.phase, Phase::Failed(_)),
             busy: self.job.is_some(),
             trimmed: trim.is_some_and(|t| !t.is_full()),
-            empty_range: trim.is_some_and(|t| t.length().is_zero()),
+            empty_range: trim.is_some_and(|t| t.length().is_zero() || t.has_empty_segment()),
             tracks_changed: ed.is_some_and(Editor::tracks_changed),
             format_changed: ed.is_some_and(|e| e.format != e.source_format),
         }
@@ -996,11 +1062,18 @@ impl Stage {
             let now = self.media_now();
             self.position = now;
             if let Some(range) = self.loop_range() {
-                // Play stops at Out. The next play starts at In.
-                if !self.seeking && range_finished(Some(range), now) {
-                    self.position = range.end();
-                    self.playing = false;
-                    self.clock = None;
+                // Play stops at the last Out; in multi-segment mode it skips gaps.
+                if !self.seeking {
+                    if range_finished(Some(&range), now) {
+                        self.position = range.end_max();
+                        self.playing = false;
+                        self.clock = None;
+                    } else {
+                        let next = range.wrap(now);
+                        if next != now {
+                            self.seek_to(next);
+                        }
+                    }
                 }
             } else if self.ended && self.next.is_none() && now >= self.duration() {
                 self.playing = false;
@@ -1413,7 +1486,7 @@ impl Stage {
 /// a playhead outside the range goes to In. Without one, a clip that ended
 /// goes to 0.
 fn play_from(
-    range: Option<Trim>,
+    range: Option<&Trim>,
     now: Duration,
     duration: Duration,
     ended: bool,
@@ -1424,9 +1497,9 @@ fn play_from(
     }
 }
 
-/// True when playback must stop: the playhead reached Out.
-fn range_finished(range: Option<Trim>, now: Duration) -> bool {
-    range.is_some_and(|r| now >= r.end())
+/// True when playback must stop: the playhead reached the last Out.
+fn range_finished(range: Option<&Trim>, now: Duration) -> bool {
+    range.is_some_and(|r| now >= r.end_max())
 }
 
 /// Fade `el` in with the Reveal role. A new `id` replays the fade. With
@@ -1520,10 +1593,53 @@ impl Render for Stage {
                 .child(
                     Button::new("back-to-library")
                         .ghost()
-                        .icon(IconName::ArrowLeft)
-                        .label("Library")
+                        .h(size::TARGET)
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .gap(space::XS)
+                                .child(
+                                    Icon::new(IconName::ArrowLeft)
+                                        .w(size::ICON)
+                                        .h(size::ICON),
+                                )
+                                .child("Library"),
+                        )
                         .tooltip("Back to the library (Esc)")
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(StageEvent::Back))),
+                )
+                .child(
+                    h_flex()
+                        .flex_shrink_0()
+                        .gap(space::XXS)
+                        .child(
+                            Button::new("prev-clip")
+                                .ghost()
+                                .w(size::TARGET)
+                                .h(size::TARGET)
+                                .child(
+                                    Icon::new(IconName::ChevronLeft)
+                                        .w(size::ICON)
+                                        .h(size::ICON),
+                                )
+                                .disabled(!self.has_prev)
+                                .tooltip("Previous clip ([ or Alt+Left)")
+                                .on_click(cx.listener(|_, _, _, cx| cx.emit(StageEvent::PrevClip))),
+                        )
+                        .child(
+                            Button::new("next-clip")
+                                .ghost()
+                                .w(size::TARGET)
+                                .h(size::TARGET)
+                                .child(
+                                    Icon::new(IconName::ChevronRight)
+                                        .w(size::ICON)
+                                        .h(size::ICON),
+                                )
+                                .disabled(!self.has_next)
+                                .tooltip("Next clip (] or Alt+Right)")
+                                .on_click(cx.listener(|_, _, _, cx| cx.emit(StageEvent::NextClip))),
+                        ),
                 )
                 .child(
                     h_flex()
@@ -1541,22 +1657,21 @@ impl Render for Stage {
                         .child(
                             h_flex()
                                 .flex_shrink_0()
-                                .gap(space::XXS)
+                                .gap(space::XS)
                                 .child(
                                     Button::new("star-clip")
                                         .ghost()
-                                        .xsmall()
-                                        .icon(Icon::new(IconName::Star).text_color(
-                                            if self.starred {
-                                                gpui_kit::rgb(0xf5b700).into()
-                                            } else {
-                                                look.c(|p| p.text_muted)
-                                            },
-                                        ))
+                                        .w(size::TARGET)
+                                        .h(size::TARGET)
+                                        .child(
+                                            favorite_icon(self.starred, &look)
+                                                .w(size::ICON)
+                                                .h(size::ICON),
+                                        )
                                         .tooltip(if self.starred {
-                                            "Remove star"
+                                            "Remove favorite"
                                         } else {
-                                            "Star clip"
+                                            "Favorite clip"
                                         })
                                         .on_click(cx.listener(|_, _, _, cx| {
                                             cx.emit(StageEvent::Clip(ClipAction::ToggleStar))
@@ -1565,8 +1680,13 @@ impl Render for Stage {
                                 .child(
                                     Button::new("copy-clip")
                                         .ghost()
-                                        .xsmall()
-                                        .icon(IconName::Copy)
+                                        .w(size::TARGET)
+                                        .h(size::TARGET)
+                                        .child(
+                                            Icon::new(IconName::Copy)
+                                                .w(size::ICON)
+                                                .h(size::ICON),
+                                        )
                                         .tooltip("Copy clip to clipboard")
                                         .on_click(cx.listener(|_, _, _, cx| {
                                             cx.emit(StageEvent::Clip(ClipAction::CopyFile))
@@ -1575,8 +1695,14 @@ impl Render for Stage {
                                 .child(
                                     Button::new("rename-clip")
                                         .ghost()
-                                        .xsmall()
-                                        .icon(gpui_kit::component::Icon::empty().path(PENCIL))
+                                        .w(size::TARGET)
+                                        .h(size::TARGET)
+                                        .child(
+                                            Icon::empty()
+                                                .path(PENCIL)
+                                                .w(size::ICON)
+                                                .h(size::ICON),
+                                        )
                                         .tooltip("Rename (F2)")
                                         .on_click(cx.listener(|_, _, _, cx| {
                                             cx.emit(StageEvent::Clip(ClipAction::Rename))
@@ -1585,8 +1711,13 @@ impl Render for Stage {
                                 .child(
                                     Button::new("open-in-files")
                                         .ghost()
-                                        .xsmall()
-                                        .icon(IconName::FolderOpen)
+                                        .w(size::TARGET)
+                                        .h(size::TARGET)
+                                        .child(
+                                            Icon::new(IconName::FolderOpen)
+                                                .w(size::ICON)
+                                                .h(size::ICON),
+                                        )
                                         .tooltip("Show in file manager")
                                         .on_click(cx.listener(|_, _, _, cx| {
                                             cx.emit(StageEvent::Clip(ClipAction::ShowInFileManager))
@@ -1595,10 +1726,13 @@ impl Render for Stage {
                                 .child(
                                     Button::new("delete-clip")
                                         .ghost()
-                                        .xsmall()
-                                        .icon(
-                                            gpui_kit::component::Icon::empty()
+                                        .w(size::TARGET)
+                                        .h(size::TARGET)
+                                        .child(
+                                            Icon::empty()
                                                 .path(TRASH)
+                                                .w(size::ICON)
+                                                .h(size::ICON)
                                                 .text_color(look.c(|p| p.danger_text)),
                                         )
                                         .tooltip("Delete (Del)")
@@ -1629,10 +1763,11 @@ impl Render for Stage {
             })
             .when_some(title.filter(|_| !fullscreen), |el, title| {
                 let stage = cx.entity();
+                let favorited = self.starred;
                 el.child(title.child(self.render_actions(&look, cx)).context_menu(
                     move |menu, _, _| {
                         let stage = stage.clone();
-                        clip_menu(menu, move |action, _, cx| {
+                        clip_menu(menu, favorited, move |action, _, cx| {
                             stage.update(cx, |_, cx| cx.emit(StageEvent::Clip(action)))
                         })
                     },
@@ -1668,13 +1803,13 @@ mod tests {
     #[test]
     fn play_starts_at_in_when_outside_the_range() {
         let s = Duration::from_secs;
-        let r = Some(range(10, 20));
-        assert_eq!(play_from(r, s(3), s(60), false), Some(s(10)));
-        assert_eq!(play_from(r, s(40), s(60), false), Some(s(10)));
+        let r = range(10, 20);
+        assert_eq!(play_from(Some(&r), s(3), s(60), false), Some(s(10)));
+        assert_eq!(play_from(Some(&r), s(40), s(60), false), Some(s(10)));
         // At Out (where a stopped play rests), Play restarts at In.
-        assert_eq!(play_from(r, s(20), s(60), false), Some(s(10)));
-        assert_eq!(play_from(r, s(15), s(60), false), None);
-        assert_eq!(play_from(r, s(10), s(60), false), None);
+        assert_eq!(play_from(Some(&r), s(20), s(60), false), Some(s(10)));
+        assert_eq!(play_from(Some(&r), s(15), s(60), false), None);
+        assert_eq!(play_from(Some(&r), s(10), s(60), false), None);
     }
 
     #[test]
@@ -1688,10 +1823,10 @@ mod tests {
     #[test]
     fn play_stops_at_out() {
         let s = Duration::from_secs;
-        let r = Some(range(10, 20));
-        assert!(!range_finished(r, s(19)));
-        assert!(range_finished(r, s(20)));
-        assert!(range_finished(r, s(25)));
+        let r = range(10, 20);
+        assert!(!range_finished(Some(&r), s(19)));
+        assert!(range_finished(Some(&r), s(20)));
+        assert!(range_finished(Some(&r), s(25)));
         assert!(!range_finished(None, s(25)));
     }
 

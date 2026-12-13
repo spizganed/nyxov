@@ -5,11 +5,10 @@
 use std::time::Duration;
 
 use gpui_kit::TestSupportExt;
-use gpui_kit::component::Icon;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::slider::Slider;
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{Disableable, Selectable, Sizable, h_flex, v_flex};
+use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Context, CursorStyle, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
@@ -49,7 +48,17 @@ impl Stage {
             .child(self.render_tab_row(look, cx))
             .child(
                 div()
-                    .h(size::DECK_BODY)
+                    .when(self.tab == DeckTab::Trim, |el| {
+                        let multi = self.trim().is_some_and(|t| t.segments().len() >= 2);
+                        if multi {
+                            el.min_h(size::DECK_BODY)
+                        } else {
+                            el.h(size::DECK_BODY)
+                        }
+                    })
+                    .when(self.tab == DeckTab::Audio, |el| {
+                        el.min_h(size::DECK_BODY).max_h(gpui_kit::rems(16.0))
+                    })
                     .border_t_1()
                     .border_color(look.c(|p| p.border))
                     .child(reveal(
@@ -121,13 +130,40 @@ impl Stage {
             .id("trim-readout")
             .gap(space::MD)
             .text_size(text::DETAIL)
-            .child(pair("mark-in", "In", time(trim.map(|t| t.start()))))
-            .child(pair("mark-out", "Out", time(trim.map(|t| t.end()))))
+            .child(pair("mark-in", "In", time(trim.as_ref().map(|t| t.start()))))
+            .child(pair("mark-out", "Out", time(trim.as_ref().map(|t| t.end()))))
             .child(pair(
                 "mark-length",
                 "Length",
-                trim.map_or_else(|| "--".to_string(), |t| format_duration(t.length())),
+                time(trim.as_ref().map(|t| t.length())),
             ));
+        let can_split = !busy && trim.as_ref().is_some_and(|t| t.can_split_at(self.position));
+        let can_reset = !busy && trim.as_ref().is_some_and(|t| !t.is_full());
+        let trim_actions = h_flex()
+            .gap(space::XS)
+            .child(
+                Button::new("split-trim")
+                    .xsmall()
+                    .outline()
+                    .label("Split at playhead")
+                    .tooltip(if can_split {
+                        "Split the kept segment at the current playhead"
+                    } else {
+                        "Move the playhead inside a kept segment to split it"
+                    })
+                    .disabled(!can_split)
+                    .on_click(cx.listener(|this, _, _, cx| this.split_at_playhead(cx))),
+            )
+            .when(can_reset, |el| {
+                el.child(
+                    Button::new("reset-trim")
+                        .xsmall()
+                        .ghost()
+                        .label("Reset")
+                        .tooltip("Reset trim to the full clip")
+                        .on_click(cx.listener(|this, _, _, cx| this.reset_trim(cx))),
+                )
+            });
         let segment = |f: Format| {
             choice(
                 Button::new(("format", f as usize)).xsmall(),
@@ -168,7 +204,11 @@ impl Stage {
             )
             .child(segment(Format::Mkv))
             .child(segment(Format::Mp4));
-        h_flex().gap(space::LG).child(readout).child(switch)
+        h_flex()
+            .gap(space::LG)
+            .child(readout)
+            .child(trim_actions)
+            .child(switch)
     }
 
     /// The fraction of the strip under `x`, not clamped.
@@ -192,6 +232,7 @@ impl Stage {
             let (a, b) = t.fractions();
             Some((handle, if handle == Handle::In { a } else { b } - at))
         });
+        let duration = self.duration();
         let Some(ed) = self.editor.as_mut() else {
             return;
         };
@@ -204,6 +245,12 @@ impl Stage {
             }
             None => {
                 ed.drag = None;
+                let clicked = duration.mul_f32(at.clamp(0.0, 1.0));
+                if let Some(trim) = ed.trim.as_mut()
+                    && let Some(ix) = trim.segment_at(clicked)
+                {
+                    trim.select_segment(ix);
+                }
                 self.strip_move(x, cx);
             }
         }
@@ -249,7 +296,26 @@ impl Stage {
         };
         let ready = self.is_ready() && ed.trim.is_some();
         let loaded = ed.strip.iter().all(Option::is_some);
-        let (a, b) = ed.trim.map_or((0.0, 1.0), |t| t.fractions());
+        let (a, b) = ed.trim.as_ref().map_or((0.0, 1.0), |t| t.fractions());
+        let seg_fracs: Vec<(f32, f32, bool)> = ed.trim.as_ref().map_or_else(Vec::new, |t| {
+            (0..t.segments().len())
+                .map(|ix| {
+                    let (sa, sb) = t.segment_fractions(ix);
+                    (sa, sb, ix == t.active_index())
+                })
+                .collect()
+        });
+        let mut gaps: Vec<(f32, f32)> = Vec::new();
+        let mut cursor = 0.0_f32;
+        for &(sa, sb, _) in &seg_fracs {
+            if sa > cursor {
+                gaps.push((cursor, sa));
+            }
+            cursor = cursor.max(sb);
+        }
+        if cursor < 1.0 {
+            gaps.push((cursor, 1.0));
+        }
         let playhead = edit::fraction(self.position, self.duration());
         let bounds = self.strip_bounds.clone();
         let dragging = ed.drag.is_some();
@@ -346,42 +412,35 @@ impl Stage {
                 cx,
             ))
             .when(ready, |el| {
-                el.child(
+                el.children(gaps.into_iter().map(|(ga, gb)| {
                     div()
                         .absolute()
                         .top_0()
                         .bottom_0()
-                        .left_0()
-                        .w(relative(a))
-                        .bg(dim),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .left(relative(b))
-                        .right_0()
-                        .bg(dim),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left(relative(a))
-                        .w(relative(b - a))
-                        .h(size::RANGE_EDGE)
-                        .bg(signal),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .bottom_0()
-                        .left(relative(a))
-                        .w(relative(b - a))
-                        .h(size::RANGE_EDGE)
-                        .bg(signal),
-                )
+                        .left(relative(ga))
+                        .w(relative((gb - ga).max(0.0)))
+                        .bg(dim)
+                }))
+                .children(seg_fracs.iter().flat_map(|&(sa, sb, active)| {
+                    let edge_color = if active { signal } else { signal.opacity(0.55) };
+                    let width = (sb - sa).max(0.0);
+                    [
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left(relative(sa))
+                            .w(relative(width))
+                            .h(size::RANGE_EDGE)
+                            .bg(edge_color),
+                        div()
+                            .absolute()
+                            .bottom_0()
+                            .left(relative(sa))
+                            .w(relative(width))
+                            .h(size::RANGE_EDGE)
+                            .bg(edge_color),
+                    ]
+                }))
                 .child(
                     div()
                         .id("strip-playhead")
@@ -414,6 +473,69 @@ impl Stage {
             })
             .child(track)
             .test_support();
+        let busy = self.job.is_some();
+        let segment_chips = ed
+            .trim
+            .as_ref()
+            .filter(|t| t.segments().len() >= 2)
+            .map(|trim| {
+                let active_ix = trim.active_index();
+                h_flex()
+                    .id("trim-segments")
+                    .flex_wrap()
+                    .gap(space::XS)
+                    .pt(space::XS)
+                    .px(size::HANDLE_W)
+                    .children(trim.segments().iter().enumerate().map(|(ix, seg)| {
+                        let active = ix == active_ix;
+                        h_flex()
+                            .id(("trim-segment", ix))
+                            .gap(space::XXS)
+                            .pl(space::XS)
+                            .pr(space::XXS)
+                            .h(size::SEGMENT_H)
+                            .border_1()
+                            .border_color(if active {
+                                signal
+                            } else {
+                                look.c(|p| p.border)
+                            })
+                            .rounded(size::RADIUS)
+                            .bg(if active {
+                                look.c(|p| p.selected)
+                            } else {
+                                look.c(|p| p.canvas)
+                            })
+                            .child(
+                                Button::new(("select-segment", ix))
+                                    .ghost()
+                                    .xsmall()
+                                    .label(format!(
+                                        "Part {} · {}–{}",
+                                        ix + 1,
+                                        format_duration(seg.start),
+                                        format_duration(seg.end)
+                                    ))
+                                    .tooltip("Select this kept segment to edit its In and Out points")
+                                    .disabled(busy)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.select_trim_segment(ix, cx)
+                                    })),
+                            )
+                            .child(
+                                Button::new(("remove-segment", ix))
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(IconName::Close)
+                                    .tooltip("Remove this segment from the exported clip")
+                                    .disabled(busy)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.remove_trim_segment(ix, cx)
+                                    })),
+                            )
+                            .test_support()
+                    }))
+            });
         v_flex()
             .id("trim-body")
             .size_full()
@@ -423,6 +545,7 @@ impl Stage {
             .gap(space::XS)
             .child(self.render_ruler(look))
             .child(strip)
+            .children(segment_chips)
             .into_any_element()
     }
 
@@ -529,9 +652,14 @@ impl Stage {
             };
             h_flex()
                 .id(("lane", ix))
+                .flex_shrink_0()
+                .w_full()
                 .h(size::LANE)
                 .px(space::LG)
                 .gap(space::MD)
+                .when(ix > 0, |el| {
+                    el.border_t_1().border_color(look.c(|p| p.border))
+                })
                 .child(
                     // The icon fades in when it changes (Reveal).
                     Button::new(("mute", ix))
@@ -582,10 +710,18 @@ impl Stage {
                     let always = self.is_default_muted(&track.title);
                     let title = track.title.clone();
                     Button::new(("auto-mute", ix))
-                        .ghost()
+                        .outline()
                         .xsmall()
                         .selected(always)
                         .toggled(always)
+                        .when(always, |b| b.bg(look.c(|p| p.selected)))
+                        .when(!busy, |b| {
+                            b.text_color(if always {
+                                look.c(|p| p.text)
+                            } else {
+                                look.c(|p| p.text_muted)
+                            })
+                        })
                         .label(if always { "Auto-muted" } else { "Always mute" })
                         .tooltip(if always {
                             format!("Stop auto-muting {} on new clips", track.title)

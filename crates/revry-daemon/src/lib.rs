@@ -571,14 +571,18 @@ impl Daemon {
 
     pub fn status(&self) -> StatusInfo {
         let g = lock(&self.inner);
+        let cap = self.spec.as_ref().map_or(u32::MAX, |s| s.buffer_seconds);
         StatusInfo {
             buffering: g.pipeline.is_some(),
             paused: g.paused,
             halted: g.halted,
-            buffer_seconds: g.pipeline.as_ref().map_or(0, |p| p.handle().seconds()),
+            buffer_seconds: g
+                .pipeline
+                .as_ref()
+                .map_or(0, |p| p.handle().seconds().min(cap)),
             retained_seconds: g
                 .fresh_retained(Instant::now(), self.max_age())
-                .map_or(0, BufferHandle::seconds),
+                .map_or(0, |h| h.seconds().min(cap)),
             drops: g.old_drops + g.pipeline.as_ref().map_or(0, Pipeline::drops),
             hotkey_hint: lock(&self.hotkey).hint.clone(),
         }
@@ -1387,5 +1391,15 @@ mod tests {
                 .fresh_retained(t0 + Duration::from_secs(5), max_age)
                 .is_some()
         );
+    }
+
+    #[test]
+    fn status_clamps_buffer_seconds_to_target() {
+        let d = synthetic_daemon(Config::default());
+        let h = handle_secs(8);
+        assert_eq!(h.seconds(), 8);
+        lock(&d.inner).retain(&h, Instant::now(), Duration::from_secs(30));
+        // synthetic_daemon configures buffer_seconds = 5, so 8s is clamped to 5s.
+        assert_eq!(d.status().retained_seconds, 5);
     }
 }

@@ -4,6 +4,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use revry_core::config::{self, Config};
+#[cfg(any(not(target_os = "windows"), test))]
 use revry_core::gnome;
 use revry_core::gpu::{self, PciGpu};
 use revry_core::ipc::{self, DaemonInfo, Request, Response, StatusInfo};
@@ -19,13 +20,20 @@ struct GpuEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct FfmpegInfo {
-    version: String,
-    nvenc: Vec<&'static str>,
-    vaapi: Vec<&'static str>,
-    software: Vec<&'static str>,
+pub struct FfmpegEncoders {
+    pub nvenc: String,
+    #[cfg_attr(target_os = "windows", allow(dead_code))]
+    pub vaapi: String,
+    pub software: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FfmpegInfo {
+    version: String,
+    encoders: Option<FfmpegEncoders>,
+}
+
+#[cfg(any(not(target_os = "windows"), test))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PortalInfo {
     screencast: bool,
@@ -44,12 +52,10 @@ pub struct DoctorReport {
     pub profile: String,
     pub encoder_backend: String,
     pub ffmpeg_version: String,
-    pub ffmpeg_nvenc: String,
-    pub ffmpeg_vaapi: String,
-    pub ffmpeg_software: String,
-    pub pipewire_version: String,
-    pub portal_screencast: String,
-    pub portal_global_shortcuts: String,
+    pub ffmpeg_encoders: Option<FfmpegEncoders>,
+    pub pipewire_version: Option<String>,
+    pub portal_screencast: Option<String>,
+    pub portal_global_shortcuts: Option<String>,
     pub daemon_status: String,
 }
 
@@ -75,17 +81,26 @@ impl DoctorReport {
         let _ = writeln!(out, "Profile: {}", self.profile);
         let _ = writeln!(out, "Encoder backend: {}", self.encoder_backend);
         let _ = writeln!(out, "FFmpeg: {}", self.ffmpeg_version);
-        let _ = writeln!(
-            out,
-            "FFmpeg encoders: nvenc=[{}], vaapi=[{}], software=[{}]",
-            self.ffmpeg_nvenc, self.ffmpeg_vaapi, self.ffmpeg_software
-        );
-        let _ = writeln!(out, "PipeWire: {}", self.pipewire_version);
-        let _ = writeln!(
-            out,
-            "Portals: ScreenCast={}, GlobalShortcuts={}",
-            self.portal_screencast, self.portal_global_shortcuts
-        );
+        if let Some(ref enc) = self.ffmpeg_encoders {
+            #[cfg(target_os = "windows")]
+            let _ = writeln!(
+                out,
+                "FFmpeg encoders: nvenc=[{}], software=[{}]",
+                enc.nvenc, enc.software
+            );
+            #[cfg(not(target_os = "windows"))]
+            let _ = writeln!(
+                out,
+                "FFmpeg encoders: nvenc=[{}], vaapi=[{}], software=[{}]",
+                enc.nvenc, enc.vaapi, enc.software
+            );
+        }
+        if let Some(ref pw) = self.pipewire_version {
+            let _ = writeln!(out, "PipeWire: {pw}");
+        }
+        if let (Some(sc), Some(gs)) = (&self.portal_screencast, &self.portal_global_shortcuts) {
+            let _ = writeln!(out, "Portals: ScreenCast={sc}, GlobalShortcuts={gs}");
+        }
         let _ = writeln!(out, "Daemon: {}", self.daemon_status);
         let _ = writeln!(out, "```");
         out
@@ -102,7 +117,9 @@ fn collect() -> DoctorReport {
     #[cfg(target_os = "windows")]
     let (distro, kernel, desktop, session) = (
         "Windows".to_string(),
-        run_cmd("cmd", &["/C", "ver"]).unwrap_or_else(|| "windows".into()),
+        run_cmd("cmd", &["/C", "ver"])
+            .and_then(|out| parse_windows_ver(&out))
+            .unwrap_or_else(|| "windows".into()),
         "Windows".to_string(),
         "win32".to_string(),
     );
@@ -116,7 +133,7 @@ fn collect() -> DoctorReport {
             .map(|s| s.trim().to_string())
             .ok()
             .filter(|s| !s.is_empty())
-            .or_else(|| run_cmd("uname", &["-r"]))
+            .or_else(|| run_cmd("uname", &["-r"]).map(|s| s.trim().to_string()))
             .unwrap_or_else(|| "unknown".into()),
         env_nonempty("XDG_CURRENT_DESKTOP").unwrap_or_else(|| "unknown".into()),
         env_nonempty("XDG_SESSION_TYPE").unwrap_or_else(|| "unknown".into()),
@@ -152,16 +169,27 @@ fn collect() -> DoctorReport {
     let (profile, encoder_backend) = summarize_profile(&gpu_entries, daemon_info_res.as_ref());
 
     let ffmpeg = probe_ffmpeg();
-    let pipewire_version = run_cmd("pipewire", &["--version"])
-        .and_then(|out| parse_pipewire_version(&out))
-        .unwrap_or_else(|| "not found".into());
-    let portals = probe_portals();
-    let (portal_screencast, portal_global_shortcuts) = match portals.note {
-        Some(ref note) => (note.clone(), note.clone()),
-        None => (
-            yes_no(portals.screencast).into(),
-            global_shortcuts_line(portals.global_shortcuts, &desktop),
-        ),
+
+    #[cfg(target_os = "windows")]
+    let (pipewire_version, portal_screencast, portal_global_shortcuts) = (None, None, None);
+    #[cfg(not(target_os = "windows"))]
+    let (pipewire_version, portal_screencast, portal_global_shortcuts) = {
+        let pipewire_version = run_cmd("pipewire", &["--version"])
+            .and_then(|out| parse_pipewire_version(&out))
+            .unwrap_or_else(|| "not found".into());
+        let portals = probe_portals();
+        let (portal_screencast, portal_global_shortcuts) = match portals.note {
+            Some(ref note) => (note.clone(), note.clone()),
+            None => (
+                yes_no(portals.screencast).into(),
+                global_shortcuts_line(portals.global_shortcuts, &desktop),
+            ),
+        };
+        (
+            Some(pipewire_version),
+            Some(portal_screencast),
+            Some(portal_global_shortcuts),
+        )
     };
 
     let daemon_status = match daemon_status_res {
@@ -182,9 +210,7 @@ fn collect() -> DoctorReport {
         profile,
         encoder_backend,
         ffmpeg_version: ffmpeg.version,
-        ffmpeg_nvenc: join_or_none(&ffmpeg.nvenc),
-        ffmpeg_vaapi: join_or_none(&ffmpeg.vaapi),
-        ffmpeg_software: join_or_none(&ffmpeg.software),
+        ffmpeg_encoders: ffmpeg.encoders,
         pipewire_version,
         portal_screencast,
         portal_global_shortcuts,
@@ -192,6 +218,7 @@ fn collect() -> DoctorReport {
     }
 }
 
+#[cfg(any(not(target_os = "windows"), test))]
 fn global_shortcuts_line(exported: bool, desktop: &str) -> String {
     let backend = exported
         .then(|| backend_supports_global_shortcuts(desktop))
@@ -339,20 +366,95 @@ fn read_hex(path: &Path) -> Option<u16> {
     u16::from_str_radix(trimmed.strip_prefix("0x").unwrap_or(trimmed), 16).ok()
 }
 
-fn probe_ffmpeg() -> FfmpegInfo {
-    let version = run_cmd("ffmpeg", &["-hide_banner", "-version"])
-        .and_then(|out| parse_ffmpeg_version(&out))
-        .unwrap_or_else(|| "not found".into());
-    let encoders_out = run_cmd("ffmpeg", &["-hide_banner", "-encoders"]).unwrap_or_default();
+fn probe_ffmpeg_cli(program: &Path) -> Option<FfmpegInfo> {
+    let version =
+        run_cmd_path(program, &["-hide_banner", "-version"]).and_then(|out| parse_ffmpeg_version(&out))?;
+    let encoders_out = run_cmd_path(program, &["-hide_banner", "-encoders"]).unwrap_or_default();
     let (nvenc, vaapi, software) = parse_ffmpeg_encoders(&encoders_out);
-    FfmpegInfo {
+    Some(FfmpegInfo {
         version,
-        nvenc,
-        vaapi,
-        software,
+        encoders: Some(FfmpegEncoders {
+            nvenc: join_or_none(&nvenc),
+            vaapi: join_or_none(&vaapi),
+            software: join_or_none(&software),
+        }),
+    })
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn find_bundled_ffmpeg_dlls(dir: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut found: Vec<String> = entries
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let lower = name.to_ascii_lowercase();
+            let is_avcodec = lower == "avcodec.dll"
+                || (lower.starts_with("avcodec-") && lower.ends_with(".dll"));
+            (is_avcodec && e.path().is_file()).then_some(name)
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+fn probe_ffmpeg() -> FfmpegInfo {
+    #[cfg(target_os = "windows")]
+    {
+        let exe_dir = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(Path::to_path_buf));
+        let bundled = exe_dir
+            .as_deref()
+            .map(find_bundled_ffmpeg_dlls)
+            .unwrap_or_default();
+
+        let mut candidates: Vec<PathBuf> = Vec::new();
+        if let Some(ref dir) = exe_dir {
+            let sibling = dir.join("ffmpeg.exe");
+            if sibling.is_file() {
+                candidates.push(sibling);
+            }
+        }
+        candidates.push(PathBuf::from("ffmpeg"));
+        let default_ffmpeg = PathBuf::from(r"C:\ffmpeg\bin\ffmpeg.exe");
+        if default_ffmpeg.is_file() {
+            candidates.push(default_ffmpeg);
+        }
+
+        for candidate in &candidates {
+            if let Some(mut info) = probe_ffmpeg_cli(candidate) {
+                if !bundled.is_empty() {
+                    info.version = format!("{} (bundled: {})", info.version, bundled.join(", "));
+                }
+                return info;
+            }
+        }
+
+        if !bundled.is_empty() {
+            return FfmpegInfo {
+                version: format!("bundled ({})", bundled.join(", ")),
+                encoders: None,
+            };
+        }
+
+        FfmpegInfo {
+            version: "not found".into(),
+            encoders: None,
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        probe_ffmpeg_cli(Path::new("ffmpeg")).unwrap_or_else(|| FfmpegInfo {
+            version: "not found".into(),
+            encoders: None,
+        })
     }
 }
 
+#[cfg(any(not(target_os = "windows"), test))]
 fn probe_portals() -> PortalInfo {
     if let Some(out) = run_cmd(
         "busctl",
@@ -385,11 +487,14 @@ fn probe_portals() -> PortalInfo {
     }
 }
 
+#[cfg(any(not(target_os = "windows"), test))]
 const IMPL_GLOBAL_SHORTCUTS: &str = "org.freedesktop.impl.portal.GlobalShortcuts";
+#[cfg(any(not(target_os = "windows"), test))]
 const GNOME_SHORTCUTS_PROVIDER: &str = "org.gnome.Settings.GlobalShortcutsProvider";
 
 /// Whether a backend in the preferred list of this session implements
 /// `GlobalShortcuts`. `None`: no portals config, so no answer.
+#[cfg(any(not(target_os = "windows"), test))]
 fn backend_supports_global_shortcuts(desktop: &str) -> Option<bool> {
     let env = |k: &str| env_nonempty(k);
     backend_supports_interface_in(
@@ -400,12 +505,14 @@ fn backend_supports_global_shortcuts(desktop: &str) -> Option<bool> {
     )
 }
 
+#[cfg(any(not(target_os = "windows"), test))]
 fn home_dir(env: &dyn Fn(&str) -> Option<String>, rel: &str, var: &str) -> Option<PathBuf> {
     env(var)
         .map(PathBuf::from)
         .or_else(|| env("HOME").map(|h| PathBuf::from(h).join(rel)))
 }
 
+#[cfg(any(not(target_os = "windows"), test))]
 fn split_dirs(value: Option<String>, default: &str) -> Vec<PathBuf> {
     value
         .unwrap_or_else(|| default.into())
@@ -416,6 +523,7 @@ fn split_dirs(value: Option<String>, default: &str) -> Vec<PathBuf> {
 }
 
 /// The dirs where xdg-desktop-portal looks for `portals.conf`, in order.
+#[cfg(any(not(target_os = "windows"), test))]
 fn portal_conf_dirs(env: &dyn Fn(&str) -> Option<String>) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     dirs.extend(home_dir(env, ".config", "XDG_CONFIG_HOME"));
@@ -432,6 +540,7 @@ fn portal_conf_dirs(env: &dyn Fn(&str) -> Option<String>) -> Vec<PathBuf> {
 }
 
 /// The dirs with the backend `.portal` files.
+#[cfg(any(not(target_os = "windows"), test))]
 fn portal_backend_dirs(env: &dyn Fn(&str) -> Option<String>) -> Vec<PathBuf> {
     split_dirs(env("XDG_DATA_DIRS"), "/usr/local/share:/usr/share")
         .into_iter()
@@ -439,6 +548,7 @@ fn portal_backend_dirs(env: &dyn Fn(&str) -> Option<String>) -> Vec<PathBuf> {
         .collect()
 }
 
+#[cfg(any(not(target_os = "windows"), test))]
 fn backend_supports_interface_in(
     desktop: &str,
     interface: &str,
@@ -478,6 +588,7 @@ fn backend_supports_interface_in(
     }))
 }
 
+#[cfg(any(not(target_os = "windows"), test))]
 fn parse_preferred_backends(conf: &str, interface: &str) -> Option<Vec<String>> {
     let mut in_preferred = false;
     let mut exact = None;
@@ -514,6 +625,7 @@ fn parse_preferred_backends(conf: &str, interface: &str) -> Option<Vec<String>> 
     )
 }
 
+#[cfg(any(not(target_os = "windows"), test))]
 fn portal_file_has_interface(text: &str, interface: &str) -> bool {
     text.lines()
         .find_map(|l| l.trim().strip_prefix("Interfaces="))
@@ -522,6 +634,7 @@ fn portal_file_has_interface(text: &str, interface: &str) -> bool {
 
 /// Whether the GNOME shortcuts provider (from gnome-control-center) is on
 /// the session bus, owned or activatable. `None`: no tool to ask.
+#[cfg(any(not(target_os = "windows"), test))]
 fn gnome_provider_present() -> Option<bool> {
     let busctl = run_cmd("busctl", &["--user", "--no-pager", "list"]);
     if let Some(out) = busctl {
@@ -551,6 +664,7 @@ fn gnome_provider_present() -> Option<bool> {
 }
 
 /// True when `name` is one word of the `busctl list` or `gdbus` output.
+#[cfg(any(not(target_os = "windows"), test))]
 fn bus_names_contain(text: &str, name: &str) -> bool {
     text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-'))
         .any(|w| w == name)
@@ -560,6 +674,7 @@ fn bus_names_contain(text: &str, name: &str) -> bool {
 /// - `exported`: the portal exports the interface.
 /// - `backend`: a backend of the session implements it (`None`: unknown).
 /// - `gnome_provider`: the GNOME provider is on the bus (`None`: unknown).
+#[cfg(any(not(target_os = "windows"), test))]
 fn format_global_shortcuts(
     exported: bool,
     backend: Option<bool>,
@@ -616,11 +731,16 @@ fn unquote(s: &str) -> String {
     }
 }
 
+#[cfg(any(target_os = "windows", test))]
+fn parse_windows_ver(text: &str) -> Option<String> {
+    text.lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .map(str::to_string)
+}
+
 fn parse_ffmpeg_version(text: &str) -> Option<String> {
-    let line = text.lines().next()?.trim();
-    if line.is_empty() {
-        return None;
-    }
+    let line = text.lines().map(str::trim).find(|l| !l.is_empty())?;
     let rest = line.strip_prefix("ffmpeg version ").unwrap_or(line);
     Some(rest.split_whitespace().next().unwrap_or(rest).to_string())
 }
@@ -659,6 +779,7 @@ fn parse_ffmpeg_encoders(text: &str) -> (Vec<&'static str>, Vec<&'static str>, V
     (nvenc, vaapi, software)
 }
 
+#[cfg(any(not(target_os = "windows"), test))]
 fn parse_pipewire_version(text: &str) -> Option<String> {
     for line in text.lines() {
         let trimmed = line.trim();
@@ -674,6 +795,7 @@ fn parse_pipewire_version(text: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+#[cfg(any(not(target_os = "windows"), test))]
 fn parse_portal_interfaces(text: &str) -> PortalInfo {
     PortalInfo {
         screencast: text.contains("org.freedesktop.portal.ScreenCast"),
@@ -682,11 +804,19 @@ fn parse_portal_interfaces(text: &str) -> PortalInfo {
     }
 }
 
+#[cfg(any(not(target_os = "windows"), test))]
 fn env_nonempty(key: &str) -> Option<String> {
-    std::env::var(key).ok().filter(|v| !v.trim().is_empty())
+    std::env::var(key)
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
 }
 
 fn run_cmd(program: &str, args: &[&str]) -> Option<String> {
+    run_cmd_path(Path::new(program), args)
+}
+
+fn run_cmd_path(program: &Path, args: &[&str]) -> Option<String> {
     let out = Command::new(program).args(args).output().ok()?;
     if !out.status.success() {
         return None;
@@ -703,6 +833,7 @@ fn join_or_none(items: &[&str]) -> String {
     }
 }
 
+#[cfg(any(not(target_os = "windows"), test))]
 fn yes_no(b: bool) -> &'static str {
     if b { "available" } else { "unavailable" }
 }
@@ -911,17 +1042,72 @@ mod tests {
             profile: "nvidia/turing (hevc, vbr)".into(),
             encoder_backend: "nvenc".into(),
             ffmpeg_version: "8.0.1".into(),
-            ffmpeg_nvenc: "h264, hevc".into(),
-            ffmpeg_vaapi: "none".into(),
-            ffmpeg_software: "libx264, libx265".into(),
-            pipewire_version: "1.4.1".into(),
-            portal_screencast: "available".into(),
-            portal_global_shortcuts: "available".into(),
+            ffmpeg_encoders: Some(FfmpegEncoders {
+                nvenc: "h264, hevc".into(),
+                vaapi: "none".into(),
+                software: "libx264, libx265".into(),
+            }),
+            pipewire_version: Some("1.4.1".into()),
+            portal_screencast: Some("available".into()),
+            portal_global_shortcuts: Some("available".into()),
             daemon_status: "not running".into(),
         };
         let text = report.format_paste_ready();
         assert!(text.contains("Revry: 0.1.0"));
+        #[cfg(target_os = "windows")]
+        assert!(text.contains("FFmpeg encoders: nvenc=[h264, hevc], software=[libx264, libx265]"));
+        #[cfg(not(target_os = "windows"))]
+        assert!(text.contains("FFmpeg encoders: nvenc=[h264, hevc], vaapi=[none], software=[libx264, libx265]"));
+        assert!(text.contains("PipeWire: 1.4.1"));
         assert!(text.contains("Portals: ScreenCast=available, GlobalShortcuts=available"));
         assert!(!text.contains("/home/"));
+    }
+
+    #[test]
+    fn parses_windows_ver_and_strips_blank_lines() {
+        let out = "\r\nMicrosoft Windows [Version 10.0.22631.4460]\r\n";
+        assert_eq!(
+            parse_windows_ver(out).as_deref(),
+            Some("Microsoft Windows [Version 10.0.22631.4460]")
+        );
+        assert_eq!(parse_windows_ver("\r\n   \r\n"), None);
+    }
+
+    #[test]
+    fn finds_bundled_ffmpeg_dlls_next_to_exe() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("avcodec-62.dll"), b"").unwrap();
+        std::fs::write(dir.path().join("avformat-62.dll"), b"").unwrap();
+        std::fs::write(dir.path().join("SDL3.dll"), b"").unwrap();
+        assert_eq!(find_bundled_ffmpeg_dlls(dir.path()), vec!["avcodec-62.dll"]);
+
+        let empty = tempfile::tempdir().unwrap();
+        assert!(find_bundled_ffmpeg_dlls(empty.path()).is_empty());
+    }
+
+    #[test]
+    fn windows_report_omits_linux_sections_and_unqueried_encoders() {
+        let report = DoctorReport {
+            revry_version: "0.1.0".into(),
+            distro: "Windows".into(),
+            kernel: "Microsoft Windows [Version 10.0.22631.4460]".into(),
+            desktop: "Windows".into(),
+            session: "win32".into(),
+            gpus: vec!["gpu0: 10de:2684 (dxgi)".into()],
+            profile: "nvidia/ada (hevc, vbr)".into(),
+            encoder_backend: "nvenc".into(),
+            ffmpeg_version: "bundled (avcodec-62.dll)".into(),
+            ffmpeg_encoders: None,
+            pipewire_version: None,
+            portal_screencast: None,
+            portal_global_shortcuts: None,
+            daemon_status: "not running".into(),
+        };
+        let text = report.format_paste_ready();
+        assert!(text.contains("Kernel: Microsoft Windows [Version 10.0.22631.4460]\n"));
+        assert!(text.contains("FFmpeg: bundled (avcodec-62.dll)\n"));
+        assert!(!text.contains("FFmpeg encoders:"));
+        assert!(!text.contains("PipeWire:"));
+        assert!(!text.contains("Portals:"));
     }
 }

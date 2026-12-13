@@ -58,8 +58,14 @@ gpui_kit::actions!(
         TypePresetB,
         /// Start `revry-daemon`.
         StartDaemon,
+        /// Pause the replay buffer.
+        PauseDaemon,
         /// Resume the replay buffer.
         ResumeDaemon,
+        /// Open the previous clip while in the clip editor/preview.
+        PrevClip,
+        /// Open the next clip while in the clip editor/preview.
+        NextClip,
         /// Set the In point at the playhead.
         SetIn,
         /// Set the Out point at the playhead.
@@ -194,6 +200,10 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("alt-3", MuteTrack3, ctx),
         KeyBinding::new("alt-4", MuteTrack4, ctx),
         KeyBinding::new("ctrl-f", FocusSearch, ctx),
+        KeyBinding::new("[", PrevClip, plain),
+        KeyBinding::new("]", NextClip, plain),
+        KeyBinding::new("alt-left", PrevClip, ctx),
+        KeyBinding::new("alt-right", NextClip, ctx),
         KeyBinding::new("ctrl-q", Quit, None),
     ]);
 }

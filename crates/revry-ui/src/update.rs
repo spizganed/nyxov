@@ -2,9 +2,9 @@
 //!
 //! The check reads the latest GitHub release. It sends no data about the
 //! user: the request has only the app name and version in the User-Agent.
-//! A self-managed install (AppImage or tarball) can download the release,
-//! verify it against `SHA256SUMS` of the same release and replace itself.
-//! Every other install only gets a note on how to update.
+//! A self-managed install (AppImage, tarball or Windows installer) can
+//! download the release, verify it against `SHA256SUMS` of the same release
+//! and update itself. Every other install only gets a note on how to update.
 
 use std::fs::{self, File};
 use std::io::{Read, Write};
@@ -32,6 +32,8 @@ pub const BINARIES: [&str; 3] = ["revry-daemon", "revry-ui", "revry"];
 /// A file of the tarball that no package or build tree has next to the
 /// binaries.
 const TARBALL_MARK: &str = "revry-daemon.service";
+/// Inno Setup writes this uninstaller next to the installed binaries on Windows.
+pub const WINDOWS_UNINSTALLER: &str = "unins000.exe";
 /// No release file is bigger than this.
 const MAX_DOWNLOAD: u64 = 1 << 30;
 
@@ -70,6 +72,8 @@ pub enum InstallKind {
     Package,
     /// The release tarball, unpacked in a folder that the user owns.
     Tarball(PathBuf),
+    /// Installed via the Windows Inno Setup installer (`unins000.exe` next to the exe).
+    WindowsInstaller(PathBuf),
     /// Anything else: a build tree, `cargo install`.
     Other,
 }
@@ -86,6 +90,8 @@ pub struct Probe {
     pub dir_writable: bool,
     /// The unit file of the tarball is next to the executable.
     pub tarball_mark: bool,
+    /// Inno Setup's `unins000.exe` is next to the executable (Windows).
+    pub windows_uninstaller: bool,
 }
 
 impl Probe {
@@ -101,6 +107,10 @@ impl Probe {
         #[cfg(not(unix))]
         let dir_writable = !exe_dir.as_os_str().is_empty()
             && fs::metadata(&exe_dir).is_ok_and(|m| !m.permissions().readonly());
+        #[cfg(windows)]
+        let windows_uninstaller = exe_dir.join(WINDOWS_UNINSTALLER).is_file();
+        #[cfg(not(windows))]
+        let windows_uninstaller = false;
         Self {
             appimage: std::env::var_os("APPIMAGE")
                 .filter(|v| !v.is_empty())
@@ -108,6 +118,7 @@ impl Probe {
             flatpak: std::env::var_os("FLATPAK_ID").is_some()
                 || Path::new("/.flatpak-info").exists(),
             tarball_mark: exe_dir.join(TARBALL_MARK).is_file(),
+            windows_uninstaller,
             exe_dir,
             dir_writable,
         }
@@ -122,6 +133,9 @@ impl InstallKind {
         if p.flatpak {
             return Self::Flatpak;
         }
+        if p.windows_uninstaller {
+            return Self::WindowsInstaller(p.exe_dir.clone());
+        }
         match (p.dir_writable, p.tarball_mark) {
             (true, true) => Self::Tarball(p.exe_dir.clone()),
             (true, false) => Self::Other,
@@ -135,16 +149,20 @@ impl InstallKind {
 
     /// True when the app can replace itself.
     pub fn can_self_update(&self) -> bool {
-        matches!(self, Self::AppImage(_) | Self::Tarball(_))
+        matches!(
+            self,
+            Self::AppImage(_) | Self::Tarball(_) | Self::WindowsInstaller(_)
+        )
     }
 
     /// What to tell the user when the app cannot replace itself.
     pub fn how_to_update(&self) -> Option<&'static str> {
         match self {
-            Self::AppImage(_) | Self::Tarball(_) => None,
+            Self::AppImage(_) | Self::Tarball(_) | Self::WindowsInstaller(_) => None,
             Self::Flatpak => Some("Update with Flathub or your software center."),
-            Self::Package => Some("Update with your package manager."),
-            Self::Other => Some("Update the way you installed Revry."),
+            Self::Package | Self::Other => Some(
+                "Managed by your package manager — update with your system updater or use AppImage for automatic updates.",
+            ),
         }
     }
 
@@ -153,6 +171,7 @@ impl InstallKind {
         match self {
             Self::AppImage(path) => Some(path.clone()),
             Self::Tarball(dir) => Some(dir.join("revry-ui")),
+            Self::WindowsInstaller(dir) => Some(dir.join("revry-ui.exe")),
             _ => None,
         }
     }
@@ -162,6 +181,7 @@ impl InstallKind {
         match self {
             Self::AppImage(_) => Some(format!("Revry-{version}-x86_64.AppImage")),
             Self::Tarball(_) => Some(format!("revry-{version}-x86_64-linux.tar.gz")),
+            Self::WindowsInstaller(_) => Some(format!("Revry-{version}-windows-x64-setup.exe")),
             _ => None,
         }
     }
@@ -473,12 +493,17 @@ pub fn install(kind: &InstallKind, release: &Release) -> Result<(), String> {
     let dir = match kind {
         InstallKind::AppImage(path) => path.parent().map(Path::to_path_buf),
         InstallKind::Tarball(dir) => Some(dir.clone()),
+        InstallKind::WindowsInstaller(_) => Some(std::env::temp_dir()),
         _ => None,
     }
     .ok_or("This install cannot update itself.")?;
     let stage = create_stage_dir(&dir)?;
     let result = stage_and_swap(kind, file, &expected, &dir, &stage);
-    let _ = fs::remove_dir_all(&stage);
+    // Keep the staging dir when launching the Windows installer detached so we
+    // do not race its startup; clean up on error or for in-place swaps.
+    if result.is_err() || !matches!(kind, InstallKind::WindowsInstaller(_)) {
+        let _ = fs::remove_dir_all(&stage);
+    }
     result
 }
 
@@ -561,9 +586,31 @@ fn stage_and_swap(
             // a partial rename never leaves mixed versions on disk.
             swap_binaries_with(&out, dir, stage, |src, dst| fs::rename(src, dst))?;
         }
+        InstallKind::WindowsInstaller(_) => {
+            launch_windows_installer(&part)?;
+            return Ok(());
+        }
         _ => return Err("This install cannot update itself.".into()),
     }
     sync_dir(dir);
+    Ok(())
+}
+
+fn launch_windows_installer(installer: &Path) -> Result<(), String> {
+    let mut cmd = Command::new(installer);
+    cmd.args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/RELAUNCH=1"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+    }
+    cmd.spawn()
+        .map_err(|e| format!("Cannot launch {}: {e}", installer.display()))?;
     Ok(())
 }
 
@@ -657,6 +704,23 @@ mod tests {
         let kind = InstallKind::detect(&tarball);
         assert_eq!(kind, InstallKind::Tarball("/opt/revry".into()));
         assert!(kind.can_self_update() && kind.how_to_update().is_none());
+        // Windows Inno Setup install: unins000.exe next to the exe, even if dir is read-only.
+        let win = Probe {
+            exe_dir: r"C:\Program Files\Revry".into(),
+            dir_writable: false,
+            windows_uninstaller: true,
+            ..probe()
+        };
+        let kind = InstallKind::detect(&win);
+        assert_eq!(
+            kind,
+            InstallKind::WindowsInstaller(r"C:\Program Files\Revry".into())
+        );
+        assert!(kind.can_self_update() && kind.how_to_update().is_none());
+        assert_eq!(
+            kind.restart_program(),
+            Some(PathBuf::from(r"C:\Program Files\Revry").join("revry-ui.exe"))
+        );
         // A build tree is writable but not a tarball.
         let build = Probe {
             dir_writable: true,
@@ -676,6 +740,12 @@ mod tests {
                 .how_to_update()
                 .unwrap()
                 .contains("Flathub")
+        );
+        assert!(
+            InstallKind::Other
+                .how_to_update()
+                .unwrap()
+                .contains("package manager")
         );
     }
 
@@ -766,6 +836,7 @@ mod tests {
             &[
                 "Revry-0.2.0-x86_64.AppImage",
                 "revry-0.2.0-x86_64-linux.tar.gz",
+                "Revry-0.2.0-windows-x64-setup.exe",
                 "revry_0.2.0_amd64.deb",
                 SUMS,
             ],
@@ -780,10 +851,17 @@ mod tests {
             plan(&tarball, &r).unwrap().0.name,
             "revry-0.2.0-x86_64-linux.tar.gz"
         );
+        let win = InstallKind::WindowsInstaller("/x".into());
+        let (win_file, win_sums) = plan(&win, &r).unwrap();
+        assert_eq!(win_file.name, "Revry-0.2.0-windows-x64-setup.exe");
+        assert_eq!(win_sums.name, SUMS);
         let no_sums = release("0.2.0", &["Revry-0.2.0-x86_64.AppImage"]);
         assert!(plan(&appimage, &no_sums).unwrap_err().contains(SUMS));
+        let no_win_sums = release("0.2.0", &["Revry-0.2.0-windows-x64-setup.exe"]);
+        assert!(plan(&win, &no_win_sums).unwrap_err().contains(SUMS));
         let no_file = release("0.2.0", &[SUMS]);
         assert!(plan(&appimage, &no_file).is_err());
+        assert!(plan(&win, &no_file).is_err());
         assert!(plan(&InstallKind::Package, &r).is_err());
     }
 

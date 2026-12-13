@@ -4,17 +4,21 @@
 //! mode turns the target into a video bitrate with `plan_bitrate`, then
 //! encodes with the backend of the GPU profile:
 //!
-//! - NVENC: one pass with `rc=vbr`. `multipass=qres` is the fast pass.
-//!   `multipass=fullres` and preset p7 are the slower high-efficiency pass.
-//! - VA-API: `rc_mode=VBR`, one pass. VA-API has no 2-pass mode.
-//! - Software (tests only): libx264 or libx265 with real 2-pass and a
-//!   stats file in a temporary directory.
+//! - High-efficiency mode (`high_efficiency: true`): real 2-pass software
+//!   encoding (`libx264`, `slow` preset) with a stats file in a temporary
+//!   directory, falling back to GPU if software is unavailable.
+//! - Fast mode (`high_efficiency: false`): GPU encoder of the profile —
+//!   NVENC one-pass VBR (`multipass=qres`) or VA-API one-pass VBR.
+//! - Smart downscaling: in size-target mode, high-resolution inputs are
+//!   downscaled (Lanczos, aspect-preserving, even dimensions) when the target
+//!   video bitrate would starve native resolution.
 //!
 //! The output is H.264 (it plays in Discord, browsers and phones) and one
 //! Opus audio track "All" that adds all input tracks (`mix.rs`). The encoder
 //! candidates come from `candidates`, limited to H.264. Each option set of a
-//! candidate gets the job rate control on top (`with_rate`). `Auto` has no
-//! software candidate: the spec allows software only on user request.
+//! candidate gets the job rate control on top (`with_rate`). Fast `Auto`
+//! never falls back to software; high-efficiency `Auto` prefers software
+//! 2-pass for maximum quality per bit.
 //!
 //! VA-API uses a hardware frames context (`gpu::vaapi_upload_frames`) and
 //! uploads decoded CPU frames in NV12 format.
@@ -196,6 +200,37 @@ pub fn plan_bitrate(
         target_bytes,
         min_bytes,
     })
+}
+
+/// Bitrate thresholds (kbit/s) below which size-targeted Shrink downscales
+/// high-resolution sources so tight targets stay crisp instead of turning into
+/// blocky native-resolution output.
+const DOWNSCALE_1080P_KBPS: u32 = 5_000;
+const DOWNSCALE_720P_KBPS: u32 = 2_200;
+const DOWNSCALE_480P_KBPS: u32 = 750;
+
+/// Aspect-preserving output resolution (even dimensions) for a size-targeted
+/// video bitrate. Never upscales. Pure.
+pub fn plan_resolution(width: u32, height: u32, video_kbps: u32) -> (u32, u32) {
+    let max_short = if video_kbps < DOWNSCALE_480P_KBPS {
+        480
+    } else if video_kbps < DOWNSCALE_720P_KBPS {
+        720
+    } else if video_kbps < DOWNSCALE_1080P_KBPS {
+        1080
+    } else {
+        u32::MAX
+    };
+    let short = width.min(height);
+    if short == 0 || short <= max_short {
+        return (width & !1, height & !1);
+    }
+    let scale = f64::from(max_short) / f64::from(short);
+    let round_even = |v: f64| (((v / 2.0).round() as u32) * 2).max(2);
+    (
+        round_even(f64::from(width) * scale),
+        round_even(f64::from(height) * scale),
+    )
 }
 
 /// Highest video bitrate in kbit/s (500 Mbit/s). The encoder options
@@ -424,7 +459,8 @@ pub struct ShrinkOptions {
     /// Picks the encoder backend and codec order.
     pub profile: GpuProfile,
     pub backend: BackendPreference,
-    /// The slower pass: NVENC `fullres` and p7, software preset slow.
+    /// Slower, higher-quality mode: prefers real 2-pass software (`slow`
+    /// preset) in `Auto`, falling back to NVENC `fullres`/p7 if unavailable.
     pub high_efficiency: bool,
 }
 
@@ -641,6 +677,10 @@ pub(crate) struct VideoPipe<'a> {
     held: Option<frame::Video>,
     /// Index of the video stream in the output file.
     out_index: usize,
+    /// Offset added to output timestamps for multi-segment concatenation.
+    out_offset_ns: i64,
+    /// Last PTS sent to `enc` (in `ENC_TB`), ensuring strictly increasing input PTS.
+    last_in_pts: Option<i64>,
     /// Last written output DTS in `o.tb` units for monotonic clamping.
     last_dts: Option<i64>,
 }
@@ -683,8 +723,45 @@ impl<'a> VideoPipe<'a> {
             window_ns,
             held: None,
             out_index,
+            out_offset_ns: 0,
+            last_in_pts: None,
             last_dts: None,
         })
+    }
+
+    /// Start a new input segment `[from_ns, to_ns)` placed at `out_offset_ns`
+    /// on the output timeline. Reopens the decoder cleanly while keeping the
+    /// encoder, scaler, and output stream continuous.
+    pub(crate) fn begin_segment(
+        &mut self,
+        vst: &format::stream::Stream<'_>,
+        from_ns: i64,
+        to_ns: i64,
+        out_offset_ns: i64,
+    ) -> Result<(), EncodeError> {
+        let mut dec = codec::context::Context::from_parameters(vst.parameters())?.decoder();
+        dec.set_packet_time_base(vst.time_base());
+        self.dec = dec.video()?;
+        self.in_tb = vst.time_base();
+        self.origin_pts = from_ns.rescale(NS, vst.time_base());
+        self.window_ns = Some((0, to_ns - from_ns));
+        self.out_offset_ns = out_offset_ns;
+        self.held = None;
+        self.last_ns = 0;
+        Ok(())
+    }
+
+    /// Flush the decoder at the end of a segment without closing the encoder.
+    pub(crate) fn end_segment(&mut self, out: &mut Option<Out>) -> Result<(), EncodeError> {
+        self.dec.send_eof()?;
+        self.drain_dec(out)?;
+        self.flush_held(out)
+    }
+
+    /// Flush the encoder after all segments have been ended with `end_segment`.
+    pub(crate) fn finish_encoder(&mut self, out: &mut Option<Out>) -> Result<(), EncodeError> {
+        self.enc.send_eof()?;
+        self.drain_enc(out)
     }
 
     pub(crate) fn send(
@@ -756,14 +833,15 @@ impl<'a> VideoPipe<'a> {
                 return Ok(());
             }
         }
-        let pts = (ts - self.origin_pts).rescale(self.in_tb, ENC_TB);
+        let pts = (ts - self.origin_pts).rescale(self.in_tb, ENC_TB)
+            + self.out_offset_ns.rescale(NS, ENC_TB);
         self.emit(f, pts, out)
     }
 
     /// Encode the held frame at the start of the window.
     fn flush_held(&mut self, out: &mut Option<Out>) -> Result<(), EncodeError> {
         if let (Some(mut f), Some((from, _))) = (self.held.take(), self.window_ns) {
-            self.emit(&mut f, from.rescale(NS, ENC_TB), out)?;
+            self.emit(&mut f, (from + self.out_offset_ns).rescale(NS, ENC_TB), out)?;
         }
         Ok(())
     }
@@ -774,6 +852,11 @@ impl<'a> VideoPipe<'a> {
         pts: i64,
         out: &mut Option<Out>,
     ) -> Result<(), EncodeError> {
+        let pts = match self.last_in_pts {
+            Some(prev) if pts <= prev => prev + 1,
+            _ => pts,
+        };
+        self.last_in_pts = Some(pts);
         let cropped = self.cut_padding(f)?;
         let same = !cropped
             && f.format() == self.fmt
@@ -793,6 +876,11 @@ impl<'a> VideoPipe<'a> {
         } else {
             let key = (f.format(), f.width(), f.height());
             if self.scaler.as_ref().is_none_or(|(k, _)| *k != key) {
+                let flags = if key.1 != self.width || key.2 != self.height {
+                    scaling::Flags::LANCZOS
+                } else {
+                    scaling::Flags::BILINEAR
+                };
                 let ctx = scaling::Context::get(
                     key.0,
                     key.1,
@@ -800,7 +888,7 @@ impl<'a> VideoPipe<'a> {
                     self.fmt,
                     self.width,
                     self.height,
-                    scaling::Flags::BILINEAR,
+                    flags,
                 )?;
                 self.scaler = Some((key, ctx));
             }
@@ -1096,6 +1184,35 @@ pub(crate) fn usable(
     Ok(out)
 }
 
+/// Candidates for a Shrink job.
+///
+/// When `high_efficiency` is set and `preference` is `Auto`, real 2-pass
+/// software encoding (`libx264`, `slow` preset) is preferred ahead of GPU
+/// encoders because it produces dramatically sharper results at tight Discord
+/// bitrates (10 MB / 25 MB).
+fn usable_for(
+    profile: &GpuProfile,
+    preference: BackendPreference,
+    high_efficiency: bool,
+) -> Result<Vec<Candidate>, EncodeError> {
+    if !high_efficiency || preference != BackendPreference::Auto {
+        return usable(profile, preference);
+    }
+    let mut out = Vec::new();
+    let mut skipped = Vec::new();
+    for pref in [BackendPreference::Software, BackendPreference::Auto] {
+        match usable(profile, pref) {
+            Ok(cands) => out.extend(cands),
+            Err(EncodeError::NoEncoder(reasons)) => skipped.extend(reasons),
+            Err(e) => return Err(e),
+        }
+    }
+    if out.is_empty() {
+        return Err(EncodeError::NoEncoder(skipped));
+    }
+    Ok(out)
+}
+
 /// Frames between keyframes of an encode: 2 s.
 pub(crate) fn default_gop(fps: Rational) -> u32 {
     (fps.numerator() as u32 * 2 / fps.denominator().max(1) as u32).max(1)
@@ -1170,7 +1287,7 @@ pub fn shrink(
 ) -> Result<ShrinkReport, ShrinkError> {
     // Fail before any file is made when no encoder can run.
     init()?;
-    usable(&opts.profile, opts.backend)?;
+    usable_for(&opts.profile, opts.backend, opts.high_efficiency)?;
     // Write to a temporary file next to `output`. An existing `output` stays
     // until the job succeeds, and the rename replaces it in one step.
     let tmp = temp_output(output)?;
@@ -1223,7 +1340,7 @@ fn shrink_inner(
     init()?;
     let probe = scan(input)?;
     let has_audio = !probe.audio.is_empty();
-    let (mut rate, audio_kbps, plan, size) = match opts.target {
+    let (mut rate, audio_kbps, plan, size, budget_video_kbps) = match opts.target {
         ShrinkTarget::SizeMb(mb) => {
             if !mb.is_finite() || mb <= 0.0 {
                 return Err(ShrinkError::BadTarget(format!("{mb} MB")));
@@ -1232,8 +1349,9 @@ fn shrink_inner(
             let mut plan = plan_bitrate(target, probe.duration_s, has_audio)?;
             // Opus runs in VBR mode, so measure the real size of the mix.
             let measured = measure_mix(input, &probe, plan.audio_kbps, cancel)?;
+            let budget_kbps = video_kbps_after_audio(target, probe.duration_s, measured)?;
             plan.video_kbps = cap_video_kbps(
-                video_kbps_after_audio(target, probe.duration_s, measured)?,
+                budget_kbps,
                 std::fs::metadata(input).map_or(u64::MAX, |m| m.len()),
                 probe.duration_s,
             );
@@ -1244,16 +1362,17 @@ fn shrink_inner(
                 plan.audio_kbps,
                 Some(plan),
                 Some((target, measured)),
+                Some(budget_kbps),
             )
         }
         ShrinkTarget::Crf(c) => {
             if c > 51 {
                 return Err(ShrinkError::BadTarget(format!("CRF {c}")));
             }
-            (Rate::Crf(c), MIX_AUDIO_KBPS, None, None)
+            (Rate::Crf(c), MIX_AUDIO_KBPS, None, None, None)
         }
     };
-    let cands = usable(&opts.profile, opts.backend)?;
+    let cands = usable_for(&opts.profile, opts.backend, opts.high_efficiency)?;
     let (cw, ch) = {
         let ictx = format::input(input)?;
         let st = ictx
@@ -1267,7 +1386,11 @@ fn shrink_inner(
             .crop
             .apply_to(d.width(), d.height())
             .ok_or_else(|| ShrinkError::BadInput("crop leaves no picture".into()))?;
-        (w & !1, h & !1)
+        let (w, h) = (w & !1, h & !1);
+        match budget_video_kbps {
+            Some(kbps) => plan_resolution(w, h, kbps),
+            None => (w, h),
+        }
     };
     let gop = default_gop(probe.fps);
     let tmp = TempDir::new()?;
@@ -1314,9 +1437,11 @@ fn shrink_inner(
             };
             for (retry, &(base, span)) in TRY_SPANS.iter().enumerate() {
                 let span = if size.is_some() { span } else { 1.0 };
-                // Use a fresh stats path per retry: on Windows, libx264's C
-                // `rename("*.temp", "pass.log")` fails if the target exists.
-                let stats_path = tmp.0.join(format!("pass-{retry}.log"));
+                // Use a fresh stats path per pass: on Windows, libx264's C
+                // `rename("*.temp", "pass.log")` fails if the target exists or
+                // is transiently held by another handle.
+                let stats_seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+                let stats_path = tmp.0.join(format!("pass-{retry}-{stats_seq}.log"));
                 let stats_str = stats_path.to_string_lossy().into_owned();
                 let stats_opt = two_pass.then_some(stats_str.as_str());
                 let o1 = opts_for(rate, first_pass, stats_opt);
@@ -1659,6 +1784,57 @@ mod tests {
         };
         if let Err(e) = open_video(&cand, &opts, 64, 64, Rational(30, 1), Pixel::YUV420P, None) {
             panic!("libx264 failed with colon in stats path: {e}");
+        }
+    }
+
+    #[test]
+    fn plan_resolution_downscales_starved_bitrates() {
+        // Generous bitrate keeps native resolution.
+        assert_eq!(plan_resolution(2560, 1440, 6_000), (2560, 1440));
+        assert_eq!(plan_resolution(1920, 1080, 3_500), (1920, 1080));
+        // Below 5 Mbps: >1080p downscales to 1080p, preserving aspect ratio.
+        assert_eq!(plan_resolution(3840, 2160, 4_000), (1920, 1080));
+        assert_eq!(plan_resolution(2560, 1440, 4_000), (1920, 1080));
+        assert_eq!(plan_resolution(3440, 1440, 4_000), (2580, 1080));
+        // Below 2.2 Mbps: >720p downscales to 720p (including portrait).
+        assert_eq!(plan_resolution(1920, 1080, 2_000), (1280, 720));
+        assert_eq!(plan_resolution(2560, 1440, 1_500), (1280, 720));
+        assert_eq!(plan_resolution(1080, 1920, 1_800), (720, 1280));
+        assert_eq!(plan_resolution(1280, 720, 1_500), (1280, 720));
+        // Below 750 kbps: >480p downscales to 480p (even width/height).
+        assert_eq!(plan_resolution(1280, 720, 600), (854, 480));
+        // Never upscales small inputs.
+        assert_eq!(plan_resolution(640, 360, 400), (640, 360));
+    }
+
+    #[test]
+    fn high_efficiency_prefers_software_in_auto() {
+        let Some(_) = ff::encoder::find_by_name("libx264") else {
+            return;
+        };
+        let profile = GpuProfile::from_toml(
+            r#"
+            [architecture]
+            vendor = "nvidia"
+            generation = "turing"
+            [recommended]
+            codec = "hevc"
+            rate_control = "cqp"
+            cqp_value = 22
+            b_frames = 2
+            keyframe_interval_sec = 2
+            max_resolution = "1080p"
+            fps = 60
+            buffer_seconds = 30
+            buffer_storage = "ram"
+            "#,
+        )
+        .unwrap();
+        let he = usable_for(&profile, BackendPreference::Auto, true).unwrap();
+        assert_eq!(he[0].backend, Backend::Software);
+        assert_eq!(he[0].encoder, "libx264");
+        if let Ok(fast) = usable_for(&profile, BackendPreference::Auto, false) {
+            assert!(fast.iter().all(|c| c.backend != Backend::Software));
         }
     }
 }

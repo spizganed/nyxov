@@ -9,8 +9,8 @@ use common::*;
 use ffmpeg_next as ff;
 use revry_encode::BackendPreference;
 use revry_encode::{
-    AUDIO_CHANNELS, AUDIO_FRAME, AUDIO_RATE, AudioEncoder, ExportError, ExportOptions, TrackEdit,
-    export, save_mkv,
+    AUDIO_CHANNELS, AUDIO_FRAME, AUDIO_RATE, AudioEncoder, EncodeError, ExportError, ExportOptions,
+    TrackEdit, TrimSegment, export, save_mkv,
 };
 
 const SECONDS: u32 = 6;
@@ -551,4 +551,188 @@ fn all_track_of_the_input_is_replaced_by_a_fresh_mix() {
     // Game and Mic only: three 0.3 sines would peak above 0.7.
     let p = peak(&out, 1);
     assert!((0.45..=0.7).contains(&p), "peak {p}");
+}
+
+#[test]
+fn multi_segment_cut_concatenates_video_and_audio() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src.mkv");
+    make_source(&src);
+    let profile = dev_profile(10);
+    // Keep [0.5..2.0] (1.5 s) + [4.0..5.5] (1.5 s) = 3.0 s total.
+    let opts = ExportOptions {
+        segments: vec![
+            TrimSegment::from_secs(0.5, 2.0),
+            TrimSegment::from_secs(4.0, 5.5),
+        ],
+        profile: Some(profile),
+        backend: BackendPreference::Software,
+        ..Default::default()
+    };
+    for name in ["multi.mkv", "multi.mp4"] {
+        let out = dir.path().join(name);
+        let seen = run(&src, &out, &opts).expect("multi-segment export");
+        let (dur, _) = probe(&out);
+        assert!((2.8..=3.2).contains(&dur), "{name} duration {dur}");
+        let s = streams(&out);
+        assert_eq!(s.len(), 2, "{name} {s:?}");
+        assert_eq!(s[0].0, "H264");
+        assert_eq!(s[1], ("OPUS".into(), Some("All".into())));
+        let (first, defaults) = first_video_pts_and_defaults(&out);
+        assert!(first.abs() < 0.05, "{name} first video pts {first}");
+        assert_eq!(defaults, [true, true]);
+        // Both 0.3 sines are mixed across the full 3.0 s output.
+        let p = peak(&out, 1);
+        assert!((0.45..=0.7).contains(&p), "{name} peak {p}");
+        assert!(seen.windows(2).all(|w| w[0] <= w[1]), "not monotonic");
+        assert_eq!(seen.last(), Some(&1.0));
+        assert!(seen.len() <= 101);
+    }
+    no_part_files(dir.path());
+}
+
+#[test]
+fn multi_segment_three_parts_with_audio_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src.mkv");
+    make_source(&src);
+    let out = dir.path().join("three.mkv");
+    // 3 non-keyframe-aligned segments: 0.75 s + 1.0 s + 0.75 s = 2.5 s.
+    let opts = ExportOptions {
+        segments: vec![
+            TrimSegment::from_secs(0.25, 1.0),
+            TrimSegment::from_secs(2.3, 3.3),
+            TrimSegment::from_secs(4.75, 5.5),
+        ],
+        audio: vec![
+            TrackEdit {
+                stream: 1,
+                gain: 0.0,
+            },
+            TrackEdit {
+                stream: 2,
+                gain: 0.5,
+            },
+        ],
+        profile: Some(dev_profile(10)),
+        backend: BackendPreference::Software,
+        ..Default::default()
+    };
+    run(&src, &out, &opts).expect("3-segment export");
+    let (dur, _) = probe(&out);
+    assert!((2.3..=2.7).contains(&dur), "duration {dur}");
+    let p = peak(&out, 1);
+    assert!((0.12..=0.2).contains(&p), "peak {p}");
+    no_part_files(dir.path());
+}
+
+#[test]
+fn single_segment_in_segments_uses_fast_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src.mkv");
+    make_source(&src);
+    let out = dir.path().join("single.mkv");
+    let opts = ExportOptions {
+        segments: vec![TrimSegment::from_secs(2.0, 5.0)],
+        ..Default::default()
+    };
+    run(&src, &out, &opts).expect("single-segment export");
+    let (dur, _) = probe(&out);
+    assert!((2.9..=3.2).contains(&dur), "duration {dur}");
+    no_part_files(dir.path());
+}
+
+#[test]
+fn multi_segment_audio_only_drops_cut_middle() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("audio.mkv");
+    // Track 0 plays 0..6 s (0.3 sine). Track 1 plays ONLY 2..4 s (0.3 sine).
+    // Keeping [0..2) + [4..6) removes 2..4 s completely -> 4.0 s output with
+    // only Track 0 (~0.3 peak) everywhere.
+    make_audio_source(&src, &[&[(0, 6)], &[(2, 4)]]);
+    let out = dir.path().join("audio_cut.mkv");
+    let opts = ExportOptions {
+        segments: vec![
+            TrimSegment::from_secs(0.0, 2.0),
+            TrimSegment::from_secs(4.0, 6.0),
+        ],
+        ..Default::default()
+    };
+    run(&src, &out, &opts).expect("audio-only multi-segment");
+    assert_eq!(streams(&out), vec![("OPUS".into(), Some("All".into()))]);
+    let (dur, _) = probe(&out);
+    assert!((3.8..=4.2).contains(&dur), "duration {dur}");
+    let all = decoded(&out, 0);
+    for (a, b) in [(0.3, 1.7), (2.3, 3.7)] {
+        let p = peak_between(&all, a, b);
+        assert!((0.25..=0.36).contains(&p), "{a}..{b} s peak {p}");
+    }
+    no_part_files(dir.path());
+}
+
+#[test]
+fn multi_segment_rejects_invalid_and_overlapping_segments() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src.mkv");
+    make_source(&src);
+    let cases = [
+        vec![
+            TrimSegment::from_secs(0.0, 3.0),
+            TrimSegment::from_secs(2.5, 5.0),
+        ],
+        vec![
+            TrimSegment::from_secs(3.0, 4.0),
+            TrimSegment::from_secs(1.0, 2.0),
+        ],
+        vec![
+            TrimSegment::from_secs(2.0, 2.0),
+            TrimSegment::from_secs(3.0, 4.0),
+        ],
+    ];
+    for (idx, segs) in cases.into_iter().enumerate() {
+        let out = dir.path().join(format!("bad_{idx}.mkv"));
+        let opts = ExportOptions {
+            segments: segs,
+            ..Default::default()
+        };
+        let err = run(&src, &out, &opts).unwrap_err();
+        assert!(
+            matches!(err, ExportError::Encode(EncodeError::BadRange(_, _))),
+            "case {idx}: {err:?}"
+        );
+        assert!(!out.exists());
+    }
+    no_part_files(dir.path());
+}
+
+#[test]
+fn multi_segment_cancel_removes_part() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src.mkv");
+    make_source(&src);
+    let out = dir.path().join("cancelled.mkv");
+    let cancel = AtomicBool::new(false);
+    let opts = ExportOptions {
+        segments: vec![
+            TrimSegment::from_secs(0.0, 2.0),
+            TrimSegment::from_secs(3.0, 5.0),
+        ],
+        profile: Some(dev_profile(10)),
+        backend: BackendPreference::Software,
+        ..Default::default()
+    };
+    let r = export(
+        &src,
+        &out,
+        &opts,
+        &mut |p| {
+            if p >= 0.2 {
+                cancel.store(true, Ordering::Relaxed);
+            }
+        },
+        &cancel,
+    );
+    assert!(matches!(r, Err(ExportError::Cancelled)), "{r:?}");
+    assert!(!out.exists());
+    no_part_files(dir.path());
 }

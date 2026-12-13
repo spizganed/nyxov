@@ -11,6 +11,16 @@ use crate::library::SortKey;
 use crate::tokens::{ThemeName, TypePreset};
 use crate::update::UpdateMode;
 
+/// What happens when the user clicks the window close button (`X`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CloseAction {
+    /// Close the UI window while keeping the daemon recording in the tray.
+    Tray,
+    /// Stop the daemon and quit Revry completely.
+    Quit,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
@@ -29,6 +39,14 @@ pub struct Prefs {
     pub muted: bool,
     /// Start the daemon at login (XDG autostart entry).
     pub start_with_system: bool,
+    /// What happens when clicking the window close button. `None` asks once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub close_action: Option<CloseAction>,
+    /// Delete/trash the original clip after saving a trimmed clip.
+    pub purge_original_after_trim: bool,
+    /// Preferred input microphone device name (PipeWire `node.name`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mic_device: Option<String>,
     /// Starred clip file names (e.g. `Revry_2026-12-11_17-48-26.mkv`).
     pub starred: Vec<String>,
     /// Audio track titles that start muted by default in the editor (case-insensitive).
@@ -46,6 +64,9 @@ impl Default for Prefs {
             volume: 100,
             muted: false,
             start_with_system: true,
+            close_action: None,
+            purge_original_after_trim: true,
+            mic_device: None,
             starred: Vec::new(),
             muted_tracks: Vec::new(),
         }
@@ -160,6 +181,9 @@ mod tests {
             volume: 35,
             muted: true,
             start_with_system: false,
+            close_action: Some(CloseAction::Tray),
+            purge_original_after_trim: false,
+            mic_device: Some("alsa_input.usb-mic".into()),
             starred: vec!["clip.mkv".into()],
             muted_tracks: vec!["Spotify".into()],
         };

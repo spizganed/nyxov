@@ -124,6 +124,11 @@ impl Line {
     /// A gap after the end stays silent until read. Samples before the end,
     /// or before frame 0, are dropped.
     fn place(&mut self, at: i64, s: &[f32]) {
+        self.place_bounded(at, s, None);
+    }
+
+    /// Like `place`, but clips any samples at or after `max_end` when set.
+    fn place_bounded(&mut self, at: i64, s: &[f32], max_end: Option<i64>) {
         let mut at = at;
         if let Some(end) = self.end
             && at.abs_diff(end) <= JITTER as u64
@@ -131,7 +136,13 @@ impl Line {
             at = end;
         }
         let floor = self.end.unwrap_or(0);
-        let frames = (s.len() / AUDIO_CHANNELS) as i64;
+        let mut frames = (s.len() / AUDIO_CHANNELS) as i64;
+        if let Some(limit) = max_end {
+            if at >= limit {
+                return;
+            }
+            frames = frames.min(limit.saturating_sub(at));
+        }
         let cut = floor.saturating_sub(at).clamp(0, frames);
         if cut == frames {
             return;
@@ -149,6 +160,11 @@ impl Line {
     /// Put samples right after the end (or at frame 0).
     fn append(&mut self, s: &[f32]) {
         self.place(self.end.unwrap_or(0), s);
+    }
+
+    /// Put samples right after the end (or at frame 0), clipped to `max_end`.
+    fn append_bounded(&mut self, s: &[f32], max_end: Option<i64>) {
+        self.place_bounded(self.end.unwrap_or(0), s, max_end);
     }
 
     /// Add the frames `[n, n + AUDIO_FRAME)` at the gain to `out`, then
@@ -259,6 +275,7 @@ impl Timeline {
 
 struct Track {
     stream: usize,
+    params: codec::Parameters,
     dec: decoder::Audio,
     rs: Option<resampling::Context>,
     in_tb: Rational,
@@ -299,12 +316,13 @@ impl Mixer {
         in_tb: Rational,
         gain: f32,
     ) -> Result<(), EncodeError> {
-        let mut dec = codec::context::Context::from_parameters(params)?.decoder();
+        let mut dec = codec::context::Context::from_parameters(params.clone())?.decoder();
         // Without the packet time base, the decoder does not move the
         // frame times past the skipped samples (Opus pre-skip).
         dec.set_packet_time_base(in_tb);
         self.tracks.push(Track {
             stream,
+            params,
             dec: dec.audio()?,
             rs: None,
             in_tb,
@@ -326,18 +344,87 @@ impl Mixer {
         };
         let t = &mut self.tracks[i];
         if let Some(p) = pkt.pts().or(pkt.dts()) {
-            self.timeline.seen(t.at(p, start_ns));
+            self.timeline.seen(t.at(p, start_ns, 0));
         }
         t.dec.send_packet(pkt)?;
-        t.drain(&mut self.timeline.lines[i], start_ns)?;
+        t.drain(&mut self.timeline.lines[i], start_ns, 0, None)?;
         self.mix()
+    }
+
+    /// Feed one packet belonging to a multi-segment window `[from_ns, ..)`
+    /// mapped onto output frames `[out_offset_ns, out_end_ns)`.
+    pub(crate) fn send_segment(
+        &mut self,
+        stream: usize,
+        pkt: &ff::Packet,
+        from_ns: i64,
+        out_offset_ns: i64,
+        out_end_ns: i64,
+    ) -> Result<Vec<EncodedPacket>, EncodeError> {
+        let Some(i) = self.tracks.iter().position(|t| t.stream == stream) else {
+            return Ok(Vec::new());
+        };
+        let out_start_frame = out_offset_ns.rescale(NS, FRAME_TB);
+        let out_end_frame = out_end_ns.rescale(NS, FRAME_TB);
+        let t = &mut self.tracks[i];
+        if let Some(p) = pkt.pts().or(pkt.dts()) {
+            self.timeline
+                .seen(t.at(p, from_ns, out_start_frame).min(out_end_frame));
+        }
+        t.dec.send_packet(pkt)?;
+        t.drain(
+            &mut self.timeline.lines[i],
+            from_ns,
+            out_start_frame,
+            Some(out_end_frame),
+        )?;
+        self.mix()
+    }
+
+    /// Flush all track decoders at the end of a segment, advance the timeline
+    /// to `out_end_ns`, and reset decoders cleanly for the next segment.
+    pub(crate) fn end_segment(
+        &mut self,
+        from_ns: i64,
+        out_offset_ns: i64,
+        out_end_ns: i64,
+    ) -> Result<Vec<EncodedPacket>, EncodeError> {
+        let out_start_frame = out_offset_ns.rescale(NS, FRAME_TB);
+        let out_end_frame = out_end_ns.rescale(NS, FRAME_TB);
+        for (t, line) in self.tracks.iter_mut().zip(&mut self.timeline.lines) {
+            t.dec.send_eof()?;
+            t.drain(line, from_ns, out_start_frame, Some(out_end_frame))?;
+            while let Some(rs) = t.rs.as_mut() {
+                let mut conv = out_frame(4096);
+                rs.flush(&mut conv)?;
+                if conv.samples() == 0 {
+                    break;
+                }
+                line.append_bounded(samples(&conv), Some(out_end_frame));
+            }
+            line.end = Some(line.end.map_or(out_end_frame, |e| e.max(out_end_frame)));
+            t.reset()?;
+        }
+        self.timeline.horizon = self.timeline.horizon.max(out_end_frame);
+        self.mix()
+    }
+
+    /// Finish mixing and flush the Opus encoder after all segments have ended
+    /// via `end_segment`.
+    pub(crate) fn finish_segments(&mut self) -> Result<Vec<EncodedPacket>, EncodeError> {
+        for line in &mut self.timeline.lines {
+            line.done = true;
+        }
+        let mut out = self.mix()?;
+        out.extend(self.enc.finish()?);
+        Ok(out)
     }
 
     /// Flush the tracks and the encoder at the end of the input.
     pub(crate) fn finish(&mut self, start_ns: i64) -> Result<Vec<EncodedPacket>, EncodeError> {
         for (t, line) in self.tracks.iter_mut().zip(&mut self.timeline.lines) {
             t.dec.send_eof()?;
-            t.drain(line, start_ns)?;
+            t.drain(line, start_ns, 0, None)?;
             while let Some(rs) = t.rs.as_mut() {
                 let mut conv = out_frame(4096);
                 rs.flush(&mut conv)?;
@@ -364,16 +451,30 @@ impl Mixer {
 }
 
 impl Track {
-    /// The output frame of input time `ts`.
-    fn at(&self, ts: i64, start_ns: i64) -> i64 {
-        ts.rescale(self.in_tb, FRAME_TB) - start_ns.rescale(NS, FRAME_TB)
+    /// The output frame of input time `ts`, offset by `out_start_frame`.
+    fn at(&self, ts: i64, start_ns: i64, out_start_frame: i64) -> i64 {
+        ts.rescale(self.in_tb, FRAME_TB) - start_ns.rescale(NS, FRAME_TB) + out_start_frame
     }
 
-    fn drain(&mut self, line: &mut Line, start_ns: i64) -> Result<(), EncodeError> {
+    fn reset(&mut self) -> Result<(), EncodeError> {
+        let mut dec = codec::context::Context::from_parameters(self.params.clone())?.decoder();
+        dec.set_packet_time_base(self.in_tb);
+        self.dec = dec.audio()?;
+        self.rs = None;
+        Ok(())
+    }
+
+    fn drain(
+        &mut self,
+        line: &mut Line,
+        start_ns: i64,
+        out_start_frame: i64,
+        max_end: Option<i64>,
+    ) -> Result<(), EncodeError> {
         let mut f = frame::Audio::empty();
         loop {
             match self.dec.receive_frame(&mut f) {
-                Ok(()) => self.push(&mut f, line, start_ns)?,
+                Ok(()) => self.push(&mut f, line, start_ns, out_start_frame, max_end)?,
                 Err(e) if again(&e) => return Ok(()),
                 Err(e) => return Err(e.into()),
             }
@@ -385,8 +486,13 @@ impl Track {
         f: &mut frame::Audio,
         line: &mut Line,
         start_ns: i64,
+        out_start_frame: i64,
+        max_end: Option<i64>,
     ) -> Result<(), EncodeError> {
-        let at = f.timestamp().or(f.pts()).map(|ts| self.at(ts, start_ns));
+        let at = f
+            .timestamp()
+            .or(f.pts())
+            .map(|ts| self.at(ts, start_ns, out_start_frame));
         if f.channel_layout().bits() == 0 {
             f.set_channel_layout(ChannelLayout::default(i32::from(f.channels())));
         }
@@ -405,8 +511,8 @@ impl Track {
         let mut conv = out_frame(resample_out_cap(f.samples(), f.rate(), delay));
         rs.run(f, &mut conv)?;
         match at {
-            Some(at) => line.place(at, samples(&conv)),
-            None => line.append(samples(&conv)),
+            Some(at) => line.place_bounded(at, samples(&conv), max_end),
+            None => line.append_bounded(samples(&conv), max_end),
         }
         Ok(())
     }
