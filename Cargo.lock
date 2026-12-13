@@ -6654,6 +6654,7 @@ dependencies = [
  "serde_json",
  "toml 0.8.23",
  "windows 0.61.3",
+ "windows-core 0.61.2",
 ]
 
 [[package]]
