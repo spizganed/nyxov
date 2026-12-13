@@ -4,7 +4,7 @@
 
 <h1 align="center">Revry</h1>
 
-<p align="center">Instant-replay clip recorder for Linux.</p>
+<p align="center">Instant-replay clip recorder for Linux and Windows 11.</p>
 
 <p align="center">
   <a href="https://github.com/spizganed/revry/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/spizganed/revry"></a>
@@ -20,8 +20,9 @@ Revry keeps the last minutes of your screen in a ring buffer in RAM. You press a
 
 ## Features
 
-- Hardware encoding with NVENC (NVIDIA) and VA-API (AMD, Intel) through the system FFmpeg libraries.
-- Capture on Wayland (xdg-desktop-portal and PipeWire, with zero-copy DMA-BUF import) and on X11.
+- Hardware encoding with NVENC (NVIDIA) and VA-API (AMD, Intel on Linux) through FFmpeg 8.
+- Capture on Linux (Wayland `xdg-desktop-portal` + PipeWire with zero-copy DMA-BUF import, and X11) and Windows 11 (DXGI Desktop Duplication, WASAPI loopback + mic, Win32 `RegisterHotKey`).
+- Anti-cheat-safe process scanning (Toolhelp on Windows with zero DLL injection, hooking, or `OpenProcess`).
 - Dynamic per-app audio tracks: a mixed "All" track first (any player plays it), `Mic`, and one track per active application named after the app (idle apps are automatically pruned from new clips). Remember per-app **Always mute** defaults in the editor, or exclude apps via `audio_exclude`.
 - MKV clips by default. Fragmented MP4 is an option.
 - Frame-exact trim: stream copy when the start is on a keyframe, else a re-encode in the source codec. Save mixes the audio tracks, at the levels you set, into one "All" track.
@@ -44,6 +45,7 @@ Revry keeps the last minutes of your screen in a ring buffer in RAM. You press a
 
 Download packages for `v0.1.0` from [GitHub Releases](https://github.com/spizganed/revry/releases/latest) (verify with `SHA256SUMS`):
 
+- **Windows 11** (`Revry-<ver>-windows-x64-setup.exe`): per-user Inno Setup installer bundling `revry.exe`, `revry-daemon.exe`, `revry-ui.exe`, and FFmpeg 8 DLLs.
 - **AppImage** (`Revry-0.1.0-x86_64.AppImage`): `chmod +x Revry-0.1.0-x86_64.AppImage` and run it (or double-click). The app starts the daemon when it opens. By default the AppImage also starts the daemon at login (an XDG autostart entry). Turn this off with **Start with system** in Settings, Recording. `revry daemon` runs the daemon in the foreground.
 - **Ubuntu 26.04 / Debian** (`.deb`): `sudo apt install ./revry_0.1.0_amd64.deb`
 - **Fedora 43+** (`.rpm`): enable [RPM Fusion](https://rpmfusion.org/Configuration) (`rpmfusion-free` and `rpmfusion-nonfree`) for `ffmpeg-libs`, then `sudo dnf install ./revry-0.1.0-1.x86_64.rpm`. (Fedora 43–44 ship FFmpeg 8 / `libavcodec.so.62`; Fedora 45+ ships FFmpeg 9 / `libavcodec.so.63`, which requires building from source or using the Flatpak/AppImage.)
@@ -60,7 +62,7 @@ Revry needs FFmpeg 8 (`libavcodec` 62). The packages that Revry needs at run tim
 
 ## Build from source
 
-`rust-toolchain.toml` pins Rust 1.100.0. `rustup` installs it on the first build.
+`rust-toolchain.toml` pins Rust 1.100.0. `rustup` installs it on the first build. Linux and Windows 11 share the single `main` branch.
 
 Ubuntu 26.04 build packages:
 
@@ -105,6 +107,7 @@ revry ui                            # open the desktop app
 - Hyprland: add `bind = ALT, F10, global, dev.revry.Revry:save-clip` to `hyprland.conf`.
 - sway: add `bindsym Alt+F10 exec revry clip` to the sway config. sway has no `GlobalShortcuts` portal.
 - X11: Revry grabs the key itself.
+- Windows 11: Revry binds the key globally via Win32 `RegisterHotKey`.
 - Other desktops: bind `revry clip` in the desktop shortcut settings. Or set `evdev = true` under `[hotkey]` and join the `input` group. Revry then reads the key from `/dev/input/event*`.
 
 When no key is bound, `revry-ui` shows "Save key not bound" and the bind line for your desktop. `revry doctor` shows the `GlobalShortcuts` state.

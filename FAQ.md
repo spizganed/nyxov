@@ -37,4 +37,4 @@ Revry is local-first. It sends no data to Revry servers. Optional uploads go onl
 
 ## Is Windows supported?
 
-Linux ships first (`v0.1.0`). A native Windows 11 port (using WGC/DXGI capture, WASAPI Process Loopback for per-app audio, and standard Win32 hotkeys—no DLL injection) is planned next.
+Yes. Windows 11 is supported natively on `main` (single branch for Linux and Windows) using DXGI Desktop Duplication, WASAPI loopback + mic, Win32 `RegisterHotKey`, and anti-cheat-safe Toolhelp process scanning (zero DLL injection, hooking, or `OpenProcess`). A per-user Inno Setup installer (`Revry-<ver>-windows-x64-setup.exe`) bundles the binaries and FFmpeg 8 DLLs.
