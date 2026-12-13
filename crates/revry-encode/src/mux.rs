@@ -221,12 +221,12 @@ pub fn save(
 }
 
 /// Clamp output timestamps so every packet written to the muxer has
-/// `0 <= prev_dts < dts <= pts`. Prevents `av_interleaved_write_frame`
-/// from failing with `EINVAL` when fine-grained input timestamps collide
-/// after rescaling to a coarser container time base (e.g. MKV `1/1000`)
-/// or when a stream hiccups backwards.
+/// `prev_dts < dts <= pts`. Prevents `av_interleaved_write_frame` from
+/// failing with `EINVAL` when fine-grained input timestamps collide after
+/// rescaling to a coarser container time base (e.g. MKV `1/1000`) or when
+/// a stream hiccups backwards, while preserving valid negative B-frame DTS.
 fn sanitize_packet_ts(pts: i64, dts: i64, last_dts: &mut Option<i64>) -> (i64, i64) {
-    let mut dts = dts.max(0);
+    let mut dts = dts;
     if let Some(prev) = *last_dts
         && dts <= prev
     {
@@ -764,14 +764,14 @@ mod tests {
     }
 
     #[test]
-    fn sanitize_packet_ts_clamps_negative_non_monotonic_and_inverted() {
+    fn sanitize_packet_ts_clamps_non_monotonic_and_inverted() {
         let mut last = None;
-        // Negative rebase clamps to 0.
-        assert_eq!(sanitize_packet_ts(-5, -10, &mut last), (0, 0));
+        // Valid negative B-frame DTS is preserved.
+        assert_eq!(sanitize_packet_ts(0, -2, &mut last), (0, -2));
         // Duplicate DTS after coarse timebase rescale bumps by 1.
-        assert_eq!(sanitize_packet_ts(0, 0, &mut last), (1, 1));
-        // Backwards DTS + pts < dts clamps cleanly.
-        assert_eq!(sanitize_packet_ts(0, -3, &mut last), (2, 2));
+        assert_eq!(sanitize_packet_ts(0, -2, &mut last), (0, -1));
+        // Backwards DTS clamps above previous DTS.
+        assert_eq!(sanitize_packet_ts(0, -5, &mut last), (0, 0));
         // Normal B-frame with pts > dts is preserved.
         assert_eq!(sanitize_packet_ts(50, 17, &mut last), (50, 17));
         // Inverted pts < dts clamps pts up to dts.
