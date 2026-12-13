@@ -276,7 +276,13 @@ impl VideoInput {
 
     /// Seek to the keyframe at or before `to` and drop decoder state.
     fn seek(&mut self, to: Duration) -> Result<(), MediaError> {
-        let ts = i64::try_from(to.as_micros()).unwrap_or(i64::MAX);
+        let start_us = if self.time_base.denominator() > 0 {
+            ff::Rescale::rescale(&self.start, self.time_base, ff::Rational(1, 1_000_000)).max(0)
+        } else {
+            0
+        };
+        let off = i64::try_from(to.as_micros()).unwrap_or(i64::MAX);
+        let ts = start_us.saturating_add(off);
         self.ictx.seek(ts, ..ts)?;
         self.decoder.flush();
         Ok(())

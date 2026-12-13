@@ -222,18 +222,46 @@ async fn select_and_start(
         )
         .await?
         .response()?;
-    let streams = proxy
-        .start(session, None, Default::default())
-        .await?
-        .response()?;
-    let stream = streams.streams().first().ok_or(CaptureError::NoStream)?;
+    let streams = match proxy.start(session, None, Default::default()).await {
+        Ok(req) => match req.response() {
+            Ok(s) => s,
+            Err(e) => {
+                if restore.is_some()
+                    && let Some(path) = token_path
+                {
+                    let _ = token::clear_restore_token(path);
+                }
+                return Err(e.into());
+            }
+        },
+        Err(e) => {
+            if restore.is_some()
+                && let Some(path) = token_path
+            {
+                let _ = token::clear_restore_token(path);
+            }
+            return Err(e.into());
+        }
+    };
+    let Some(stream) = streams.streams().first() else {
+        if restore.is_some()
+            && let Some(path) = token_path
+        {
+            let _ = token::clear_restore_token(path);
+        }
+        return Err(CaptureError::NoStream);
+    };
     // Each start returns a new token. Store it at once, with no await
     // before: a cancel can stop this function only at an await. Never log
-    // the token.
-    if let (Some(path), Some(new_token)) = (token_path, streams.restore_token())
-        && let Err(e) = token::save_restore_token(path, app_id, new_token)
-    {
-        log::warn!("cannot store the portal restore token: {e}");
+    // the token. If the portal stopped returning a token, clear any stale one.
+    if let Some(path) = token_path {
+        if let Some(new_token) = streams.restore_token() {
+            if let Err(e) = token::save_restore_token(path, app_id, new_token) {
+                log::warn!("cannot store the portal restore token: {e}");
+            }
+        } else if restore.is_some() {
+            let _ = token::clear_restore_token(path);
+        }
     }
     let node_id = stream.pipe_wire_node_id();
     log::info!(

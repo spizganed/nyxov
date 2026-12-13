@@ -623,6 +623,8 @@ pub(crate) struct VideoPipe<'a> {
     held: Option<frame::Video>,
     /// Index of the video stream in the output file.
     out_index: usize,
+    /// Last written output DTS in `o.tb` units for monotonic clamping.
+    last_dts: Option<i64>,
 }
 
 impl<'a> VideoPipe<'a> {
@@ -662,6 +664,7 @@ impl<'a> VideoPipe<'a> {
             window_ns,
             held: None,
             out_index,
+            last_dts: None,
         })
     }
 
@@ -802,6 +805,16 @@ impl<'a> VideoPipe<'a> {
                     if let Some(o) = out {
                         pkt.set_stream(self.out_index);
                         pkt.rescale_ts(ENC_TB, o.tb[self.out_index]);
+                        let mut dts = pkt.dts().unwrap_or(0).max(0);
+                        if let Some(prev) = self.last_dts
+                            && dts <= prev
+                        {
+                            dts = prev + 1;
+                        }
+                        let pts = pkt.pts().unwrap_or(dts).max(dts);
+                        self.last_dts = Some(dts);
+                        pkt.set_pts(Some(pts));
+                        pkt.set_dts(Some(dts));
                         pkt.write_interleaved(&mut o.octx)?;
                     }
                 }

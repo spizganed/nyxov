@@ -10,6 +10,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt;
 use std::rc::{Rc, Weak};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -155,6 +156,7 @@ fn wait_ready(
 struct Capture {
     target: CaptureTarget,
     stream: pw::stream::StreamRc,
+    dead: Arc<AtomicBool>,
     _listener: pw::stream::StreamListener<StreamData>,
 }
 
@@ -162,6 +164,7 @@ struct StreamData {
     node_id: u32,
     track: Track,
     chunks: SyncSender<AudioChunk>,
+    dead: Arc<AtomicBool>,
     dropped: u64,
 }
 
@@ -182,8 +185,10 @@ impl State {
     /// Open and close streams to match the plan.
     fn reconcile(&mut self) {
         let plan = self.graph.plan(&self.rules, self.focus.as_deref());
-        self.captures
-            .retain(|id, c| plan.iter().any(|t| t.id == *id && *t == c.target));
+        self.captures.retain(|id, c| {
+            !c.dead.load(Ordering::Relaxed)
+                && plan.iter().any(|t| t.id == *id && *t == c.target)
+        });
         for t in plan {
             if self.captures.contains_key(&t.id) {
                 continue;
@@ -431,10 +436,12 @@ fn open_capture(
     chunks: SyncSender<AudioChunk>,
 ) -> Result<Capture, AudioError> {
     let stream = pw::stream::StreamRc::new(core.clone(), "revry-audio", stream_props(t))?;
+    let dead = Arc::new(AtomicBool::new(false));
     let data = StreamData {
         node_id: t.id,
         track: t.track.clone(),
         chunks,
+        dead: Arc::clone(&dead),
         dropped: 0,
     };
     let listener = stream
@@ -442,6 +449,7 @@ fn open_capture(
         .state_changed(|_, d, _old, new| {
             if let pw::stream::StreamState::Error(msg) = new {
                 log::warn!("audio: stream for node {} failed: {msg}", d.node_id);
+                d.dead.store(true, Ordering::Relaxed);
             }
         })
         .process(on_process)
@@ -457,6 +465,7 @@ fn open_capture(
     Ok(Capture {
         target: t.clone(),
         stream,
+        dead,
         _listener: listener,
     })
 }

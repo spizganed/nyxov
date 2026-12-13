@@ -496,6 +496,14 @@ impl Selector {
 ///
 /// The output container comes from the output extension (`Container::from_path`).
 pub fn remux(input: &Path, output: &Path, opts: &RemuxOptions) -> Result<(), EncodeError> {
+    let res = remux_inner(input, output, opts);
+    if res.is_err() {
+        let _ = std::fs::remove_file(output);
+    }
+    res
+}
+
+fn remux_inner(input: &Path, output: &Path, opts: &RemuxOptions) -> Result<(), EncodeError> {
     init()?;
     let mut ictx = format::input(input)?;
     let container = Container::from_path(output);
@@ -538,6 +546,7 @@ pub fn remux(input: &Path, output: &Path, opts: &RemuxOptions) -> Result<(), Enc
     let mut select = Selector::new(opts.range_ns, reference, &kept);
     // Packets read before the start is known, with their input index.
     let mut held: Vec<(usize, ff::Packet)> = Vec::new();
+    let mut written = 0usize;
 
     for (ist, pkt) in ictx.packets() {
         let i = ist.index();
@@ -570,9 +579,14 @@ pub fn remux(input: &Path, output: &Path, opts: &RemuxOptions) -> Result<(), Enc
                     map[hi],
                     &out_tb,
                 )?;
+                written += 1;
             }
         }
         write_remuxed(&mut octx, pkt, &mut dts_fill[i], start, tb, map[i], &out_tb)?;
+        written += 1;
+    }
+    if written == 0 {
+        return Err(EncodeError::Empty);
     }
     octx.write_trailer()?;
     Ok(())
