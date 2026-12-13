@@ -86,6 +86,58 @@ pub fn probe_drm(drm_root: &Path) -> Vec<PciGpu> {
     out
 }
 
+/// Probe the system's hardware GPUs.
+///
+/// Linux reads `/sys/class/drm`; Windows enumerates DXGI 1.1 hardware adapters.
+pub fn probe_system() -> Vec<PciGpu> {
+    #[cfg(target_os = "linux")]
+    {
+        probe_drm(Path::new("/sys/class/drm"))
+    }
+    #[cfg(target_os = "windows")]
+    {
+        probe_dxgi()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    {
+        Vec::new()
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn probe_dxgi() -> Vec<PciGpu> {
+    use windows::Win32::Graphics::Dxgi::{
+        CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_ERROR_NOT_FOUND, IDXGIFactory1,
+    };
+
+    let Ok(factory) = (unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for idx in 0.. {
+        let adapter = match unsafe { factory.EnumAdapters1(idx) } {
+            Ok(a) => a,
+            Err(e) if e.code() == DXGI_ERROR_NOT_FOUND => break,
+            Err(_) => break,
+        };
+        let Ok(desc) = (unsafe { adapter.GetDesc1() }) else {
+            continue;
+        };
+        if (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) != 0 {
+            continue;
+        }
+        let gpu = PciGpu {
+            vendor_id: desc.VendorId as u16,
+            device_id: desc.DeviceId as u16,
+            vram_bytes: Some(desc.DedicatedVideoMemory as u64),
+        };
+        if !out.contains(&gpu) {
+            out.push(gpu);
+        }
+    }
+    out
+}
+
 /// What the GPU encoders can do, from the live probe in `revry-encode`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EncoderCaps {

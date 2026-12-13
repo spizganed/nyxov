@@ -23,9 +23,13 @@ use ff::format::sample::Type as SampleType;
 use ff::software::resampling;
 use ff::{ChannelLayout, Rational, codec, decoder, frame, media};
 use ffmpeg_next as ff;
+#[cfg(target_os = "linux")]
 use pipewire as pw;
+#[cfg(target_os = "linux")]
 use pw::properties::properties;
+#[cfg(target_os = "linux")]
 use pw::spa;
+#[cfg(target_os = "linux")]
 use pw::spa::pod::Pod;
 
 /// Output sample rate.
@@ -114,6 +118,7 @@ struct Shared {
 /// The audio of one open clip. Drop stops the threads.
 pub struct Player {
     shared: Arc<Shared>,
+    #[cfg(target_os = "linux")]
     quit: Option<pw::channel::Sender<()>>,
 }
 
@@ -141,19 +146,39 @@ impl Player {
         let _ = std::thread::Builder::new()
             .name("revry-ui-mix".into())
             .spawn(move || mix_loop(&path, &streams, &s));
-        let (quit_tx, quit_rx) = pw::channel::channel::<()>();
-        let s = shared.clone();
-        let spawned = std::thread::Builder::new()
-            .name("revry-ui-pw".into())
-            .spawn(move || {
-                if let Err(e) = pw_loop(&s, quit_rx) {
-                    log::warn!("preview audio: {e}");
-                }
-                s.streaming.store(false, Ordering::Relaxed);
-            });
-        Self {
-            shared,
-            quit: spawned.is_ok().then_some(quit_tx),
+        #[cfg(target_os = "linux")]
+        {
+            let (quit_tx, quit_rx) = pw::channel::channel::<()>();
+            let s = shared.clone();
+            let spawned = std::thread::Builder::new()
+                .name("revry-ui-pw".into())
+                .spawn(move || {
+                    if let Err(e) = pw_loop(&s, quit_rx) {
+                        log::warn!("preview audio: {e}");
+                    }
+                    s.streaming.store(false, Ordering::Relaxed);
+                });
+            Self {
+                shared,
+                quit: spawned.is_ok().then_some(quit_tx),
+            }
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let s = shared.clone();
+            let _ = std::thread::Builder::new()
+                .name("revry-ui-rodio".into())
+                .spawn(move || {
+                    if let Err(e) = rodio_loop(&s) {
+                        log::warn!("preview audio: {e}");
+                    }
+                    s.streaming.store(false, Ordering::Relaxed);
+                });
+            Self { shared }
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+        {
+            Self { shared }
         }
     }
 
@@ -201,6 +226,7 @@ impl Drop for Player {
         self.shared.playing.store(false, Ordering::Relaxed);
         self.shared.stop.store(true, Ordering::Relaxed);
         self.shared.room.notify_all();
+        #[cfg(target_os = "linux")]
         if let Some(quit) = &self.quit {
             let _ = quit.send(());
         }
@@ -432,6 +458,7 @@ fn mix_loop(path: &Path, streams: &[usize], sh: &Shared) {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn format_pod() -> Vec<u8> {
     let mut info = spa::param::audio::AudioInfoRaw::new();
     info.set_format(spa::param::audio::AudioFormat::F32LE);
@@ -455,6 +482,7 @@ fn format_pod() -> Vec<u8> {
     .into_inner()
 }
 
+#[cfg(target_os = "linux")]
 fn pw_loop(sh: &Arc<Shared>, quit_rx: pw::channel::Receiver<()>) -> Result<(), pw::Error> {
     pw::init();
     let mainloop = pw::main_loop::MainLoopRc::new(None)?;
@@ -502,6 +530,7 @@ fn pw_loop(sh: &Arc<Shared>, quit_rx: pw::channel::Receiver<()>) -> Result<(), p
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
 fn on_process(stream: &pw::stream::Stream, sh: &mut Arc<Shared>) {
     // Without RT_PROCESS this runs on the main loop thread, the same thread
     // as the other callbacks, so the listener data has one user at a time.
@@ -550,6 +579,74 @@ fn on_process(stream: &pw::stream::Stream, sh: &mut Arc<Shared>) {
     *chunk.offset_mut() = 0;
     *chunk.stride_mut() = stride as i32;
     *chunk.size_mut() = (frames * stride) as u32;
+}
+
+#[cfg(target_os = "windows")]
+struct RingSource {
+    shared: Arc<Shared>,
+    channel: usize,
+}
+
+#[cfg(target_os = "windows")]
+impl Iterator for RingSource {
+    type Item = f32;
+
+    fn next(&mut self) -> Option<f32> {
+        if self.shared.stop.load(Ordering::Relaxed) {
+            return None;
+        }
+        if !self.shared.playing.load(Ordering::Relaxed) {
+            return Some(0.0);
+        }
+        let gain = f32::from_bits(self.shared.volume.load(Ordering::Relaxed));
+        let mut ring = self.shared.ring.lock().ok()?;
+        let sample = ring.buf.pop_front().map_or(0.0, |s| {
+            self.channel += 1;
+            if self.channel >= CHANNELS {
+                self.channel = 0;
+                ring.played += 1;
+                self.shared.room.notify_one();
+            }
+            s * gain
+        });
+        Some(sample)
+    }
+}
+
+#[cfg(target_os = "windows")]
+impl rodio::Source for RingSource {
+    fn current_span_len(&self) -> Option<usize> {
+        None
+    }
+
+    fn channels(&self) -> std::num::NonZero<u16> {
+        std::num::NonZero::new(CHANNELS as u16).expect("non-zero channels")
+    }
+
+    fn sample_rate(&self) -> std::num::NonZero<u32> {
+        std::num::NonZero::new(RATE).expect("non-zero rate")
+    }
+
+    fn total_duration(&self) -> Option<Duration> {
+        None
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn rodio_loop(sh: &Arc<Shared>) -> Result<(), String> {
+    let sink = rodio::DeviceSinkBuilder::open_default_sink().map_err(|e| e.to_string())?;
+    let player = rodio::Player::connect_new(sink.mixer());
+    player.append(RingSource {
+        shared: sh.clone(),
+        channel: 0,
+    });
+    sh.streaming.store(true, Ordering::Relaxed);
+    while !sh.stop.load(Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    drop(player);
+    drop(sink);
+    Ok(())
 }
 
 #[cfg(test)]

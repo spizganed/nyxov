@@ -322,7 +322,7 @@ impl From<&DaemonInfo> for GpuReport {
 /// The same steps as the daemon: PCI ids, the live encoder probe (it opens
 /// and closes a small encoder), the profile pick and the B-frame limit.
 pub fn probe_gpu() -> GpuReport {
-    let gpus = revry_core::gpu::probe_drm(Path::new("/sys/class/drm"));
+    let gpus = revry_core::gpu::probe_system();
     let picked = revry_core::gpu::pick_gpu(&gpus).copied();
     let vendor = picked.and_then(|g| g.vendor());
     let caps = vendor.and_then(revry_encode::probe);

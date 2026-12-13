@@ -1,5 +1,6 @@
 //! Frame types that capture backends produce.
 
+#[cfg(target_os = "linux")]
 use std::os::fd::OwnedFd;
 use std::sync::Arc;
 
@@ -77,6 +78,7 @@ pub enum FrameData {
     },
     /// GPU memory. One entry for each plane. The fds are duplicates that
     /// this frame owns.
+    #[cfg(target_os = "linux")]
     DmaBuf {
         /// One fd for each plane. Planes can share the same buffer.
         fds: Vec<OwnedFd>,
@@ -128,15 +130,35 @@ pub struct CapturedFrame {
     pub data: FrameData,
 }
 
-/// Reads `CLOCK_MONOTONIC` in nanoseconds.
+/// Reads the monotonic clock in nanoseconds (`CLOCK_MONOTONIC` on Unix,
+/// `QueryPerformanceCounter` on Windows).
 pub fn monotonic_ns() -> u64 {
-    let mut ts = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
-    };
-    // SAFETY: `ts` is a valid out pointer. CLOCK_MONOTONIC always exists on Linux.
-    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
-    (ts.tv_sec as u64) * 1_000_000_000 + ts.tv_nsec as u64
+    #[cfg(unix)]
+    {
+        let mut ts = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        // SAFETY: `ts` is a valid out pointer. CLOCK_MONOTONIC always exists on Linux.
+        unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
+        (ts.tv_sec as u64) * 1_000_000_000 + ts.tv_nsec as u64
+    }
+    #[cfg(windows)]
+    {
+        use std::sync::OnceLock;
+        use windows::Win32::System::Performance::{
+            QueryPerformanceCounter, QueryPerformanceFrequency,
+        };
+        static FREQ: OnceLock<u64> = OnceLock::new();
+        let freq = *FREQ.get_or_init(|| {
+            let mut f = 0i64;
+            let _ = unsafe { QueryPerformanceFrequency(&mut f) };
+            f.max(1) as u64
+        });
+        let mut c = 0i64;
+        let _ = unsafe { QueryPerformanceCounter(&mut c) };
+        ((c.max(0) as u128) * 1_000_000_000 / (freq as u128)) as u64
+    }
 }
 
 #[cfg(test)]

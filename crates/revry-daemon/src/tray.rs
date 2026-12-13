@@ -68,11 +68,16 @@ pub fn spawn(daemon: &Arc<Daemon>) {
 }
 
 fn spawn_ui() {
+    #[cfg(windows)]
+    const UI_BIN: &str = "revry-ui.exe";
+    #[cfg(not(windows))]
+    const UI_BIN: &str = "revry-ui";
+
     let sibling = std::env::current_exe()
         .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join("revry-ui")))
+        .and_then(|exe| exe.parent().map(|dir| dir.join(UI_BIN)))
         .filter(|p| p.exists());
-    let program = sibling.unwrap_or_else(|| "revry-ui".into());
+    let program = sibling.unwrap_or_else(|| UI_BIN.into());
     spawn_reaped(Command::new(&program), &program.display().to_string());
 }
 
@@ -97,9 +102,18 @@ fn open_folder(dir: &Path) {
         log::warn!("tray: cannot create {}: {e}", dir.display());
         return;
     }
-    let mut cmd = Command::new("xdg-open");
-    cmd.arg(dir);
-    spawn_reaped(cmd, "xdg-open");
+    #[cfg(windows)]
+    {
+        let mut cmd = Command::new("explorer.exe");
+        cmd.arg(dir);
+        spawn_reaped(cmd, "explorer.exe");
+    }
+    #[cfg(not(windows))]
+    {
+        let mut cmd = Command::new("xdg-open");
+        cmd.arg(dir);
+        spawn_reaped(cmd, "xdg-open");
+    }
 }
 
 fn run(daemon: &Arc<Daemon>) {
@@ -137,7 +151,9 @@ fn run(daemon: &Arc<Daemon>) {
     let mut last: Option<StatusInfo> = None;
     let mut next_update = Instant::now();
     while !daemon.stop_flag().load(Ordering::Relaxed) {
-        if let Ok(ev) = events.recv_timeout(Duration::from_millis(250)) {
+        #[cfg(target_os = "windows")]
+        pump_win32_messages();
+        if let Ok(ev) = events.recv_timeout(Duration::from_millis(50)) {
             let id = ev.id();
             if id == save.id() {
                 let d = Arc::clone(daemon);
@@ -179,6 +195,20 @@ fn run(daemon: &Arc<Daemon>) {
                 let _ = tray.set_tooltip(Some(tip));
                 last = Some(s);
             }
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn pump_win32_messages() {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage,
+    };
+    let mut msg = MSG::default();
+    while unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
+        unsafe {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
         }
     }
 }

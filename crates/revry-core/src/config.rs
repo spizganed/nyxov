@@ -310,6 +310,25 @@ impl Config {
             .tempfile_in(dir)
             .map_err(write_err)?;
         io::Write::write_all(&mut tmp, doc.to_string().as_bytes()).map_err(write_err)?;
+        #[cfg(windows)]
+        {
+            let mut attempt = 0;
+            loop {
+                match tmp.persist(path) {
+                    Ok(_) => break,
+                    Err(e)
+                        if attempt < 9
+                            && e.error.kind() == io::ErrorKind::PermissionDenied =>
+                    {
+                        attempt += 1;
+                        tmp = e.file;
+                        std::thread::sleep(std::time::Duration::from_millis(8));
+                    }
+                    Err(e) => return Err(write_err(e.error)),
+                }
+            }
+        }
+        #[cfg(not(windows))]
         tmp.persist(path).map_err(|e| write_err(e.error))?;
         Ok(())
     }
@@ -399,9 +418,19 @@ fn merge(old: &mut Table, new: &Table, name: &str) {
 }
 
 fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .filter(|h| !h.is_empty())
-        .map(PathBuf::from)
+    #[cfg(windows)]
+    {
+        std::env::var_os("USERPROFILE")
+            .or_else(|| std::env::var_os("HOME"))
+            .filter(|h| !h.is_empty())
+            .map(PathBuf::from)
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::var_os("HOME")
+            .filter(|h| !h.is_empty())
+            .map(PathBuf::from)
+    }
 }
 
 fn expand_home(path: &Path, home: Option<&Path>) -> PathBuf {
@@ -412,8 +441,15 @@ fn expand_home(path: &Path, home: Option<&Path>) -> PathBuf {
 }
 
 /// Config path: `$XDG_CONFIG_HOME/revry/config.toml`, else
-/// `$HOME/.config/revry/config.toml`.
+/// `$HOME/.config/revry/config.toml` (on Windows: `%APPDATA%\revry\config.toml`).
 pub fn config_path() -> PathBuf {
+    #[cfg(windows)]
+    let base = std::env::var_os("APPDATA")
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| home_dir().map(|h| h.join("AppData").join("Roaming")))
+        .unwrap_or_else(|| PathBuf::from("."));
+    #[cfg(not(windows))]
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .filter(|d| !d.is_empty())
         .map(PathBuf::from)

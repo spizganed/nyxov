@@ -17,12 +17,18 @@
 //! read the DMA-BUF. The caller can then give the buffer back to the
 //! producer.
 
+#[cfg(target_os = "linux")]
 mod cuda;
+#[cfg(target_os = "linux")]
 mod egl;
+#[cfg(target_os = "linux")]
 mod vaapi;
 
+#[cfg(any(target_os = "linux", test))]
 use std::ffi::CString;
+#[cfg(target_os = "linux")]
 use std::os::fd::BorrowedFd;
+#[cfg(target_os = "linux")]
 use std::path::{Path, PathBuf};
 
 use ffmpeg_next::ffi;
@@ -32,6 +38,7 @@ use revry_core::Vendor;
 use crate::backend::Backend;
 
 /// One plane of a DMA-BUF.
+#[cfg(target_os = "linux")]
 #[derive(Debug, Clone, Copy)]
 pub struct DmaBufPlane<'a> {
     pub fd: BorrowedFd<'a>,
@@ -42,6 +49,7 @@ pub struct DmaBufPlane<'a> {
 }
 
 /// A DMA-BUF frame to import.
+#[cfg(target_os = "linux")]
 #[derive(Debug, Clone)]
 pub struct DmaBuf<'a> {
     pub width: u32,
@@ -198,6 +206,7 @@ impl Drop for BufRef {
 unsafe impl Send for BufRef {}
 
 /// Creates an FFmpeg hardware device context.
+#[cfg(any(target_os = "linux", test))]
 pub(crate) fn hw_device(
     kind: ffi::AVHWDeviceType,
     device: Option<&str>,
@@ -224,6 +233,7 @@ pub(crate) fn hw_device(
 
 /// Creates a hardware frames context of `format` frames with `sw_format`
 /// data on `device`. `pool` 0 gives a dynamic pool.
+#[cfg(any(target_os = "linux", test))]
 pub(crate) fn hw_frames(
     device: &BufRef,
     format: ffi::AVPixelFormat,
@@ -278,6 +288,7 @@ pub(crate) fn frames_of(f: &frame::Video) -> Option<BufRef> {
 
 /// A VA-API frames context (NV12) on the render node of `vendor`, for the
 /// upload of CPU frames.
+#[cfg(target_os = "linux")]
 pub(crate) fn vaapi_upload_frames(
     vendor: Vendor,
     width: u32,
@@ -299,6 +310,15 @@ pub(crate) fn vaapi_upload_frames(
     )
 }
 
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn vaapi_upload_frames(
+    _vendor: Vendor,
+    _width: u32,
+    _height: u32,
+) -> Result<BufRef, ImportError> {
+    err("VA-API is only available on Linux")
+}
+
 /// Copies the CPU frame `sw` into a new hardware frame from `frames`.
 pub(crate) fn upload(frames: &BufRef, sw: &frame::Video) -> Result<frame::Video, ImportError> {
     let mut hw = hw_frame(frames)?;
@@ -310,6 +330,7 @@ pub(crate) fn upload(frames: &BufRef, sw: &frame::Video) -> Result<frame::Video,
 }
 
 /// FFmpeg software format of a packed RGB DRM fourcc.
+#[cfg(any(target_os = "linux", test))]
 pub(crate) fn sw_format(fourcc: u32) -> Option<ffi::AVPixelFormat> {
     use ffi::AVPixelFormat as P;
     // DRM names give the order of a little-endian word; FFmpeg names give
@@ -324,12 +345,15 @@ pub(crate) fn sw_format(fourcc: u32) -> Option<ffi::AVPixelFormat> {
 }
 
 /// PCI vendor IDs.
-#[cfg(test)]
+#[cfg(all(target_os = "linux", test))]
 const PCI_NVIDIA: u16 = 0x10de;
+#[cfg(target_os = "linux")]
 const PCI_AMD: u16 = 0x1002;
+#[cfg(target_os = "linux")]
 const PCI_INTEL: u16 = 0x8086;
 
 /// A DRM render node of the system.
+#[cfg(target_os = "linux")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RenderNode {
     /// `/dev/dri/renderD*`.
@@ -343,6 +367,7 @@ pub(crate) struct RenderNode {
 
 /// Render nodes and their PCI vendor, from `sys` (`/sys/class/drm`),
 /// sorted by path.
+#[cfg(target_os = "linux")]
 pub(crate) fn render_nodes(sys: &Path) -> Vec<RenderNode> {
     let mut out: Vec<RenderNode> = std::fs::read_dir(sys)
         .into_iter()
@@ -369,6 +394,7 @@ pub(crate) fn render_nodes(sys: &Path) -> Vec<RenderNode> {
 
 /// The sysfs PCI device of a DRM device number (a card or a render node),
 /// for example from the main device of the DMA-BUF feedback.
+#[cfg(target_os = "linux")]
 fn device_of(dev: u64) -> Option<PathBuf> {
     let (major, minor) = (libc::major(dev), libc::minor(dev));
     std::fs::canonicalize(format!("/sys/dev/char/{major}:{minor}/device")).ok()
@@ -376,6 +402,7 @@ fn device_of(dev: u64) -> Option<PathBuf> {
 
 /// The render node on the GPU `device` when it is one of `vendors`, else
 /// the first render node of a vendor in `vendors`.
+#[cfg(target_os = "linux")]
 pub(crate) fn pick_render_node(
     nodes: &[RenderNode],
     vendors: &[u16],
@@ -391,6 +418,7 @@ pub(crate) fn pick_render_node(
 
 /// The VA-API render node of a vendor. `dev` is the number of the DRM
 /// device of the DMA-BUFs, when known.
+#[cfg(target_os = "linux")]
 fn vaapi_render_node(vendors: &[u16], dev: Option<u64>) -> Option<PathBuf> {
     pick_render_node(
         &render_nodes(Path::new("/sys/class/drm")),
@@ -400,6 +428,7 @@ fn vaapi_render_node(vendors: &[u16], dev: Option<u64>) -> Option<PathBuf> {
 }
 
 /// The PCI vendor IDs of the VA-API GPUs of a vendor.
+#[cfg(target_os = "linux")]
 fn vaapi_vendor_ids(vendor: Vendor) -> &'static [u16] {
     match vendor {
         Vendor::Amd => &[PCI_AMD],
@@ -408,18 +437,21 @@ fn vaapi_vendor_ids(vendor: Vendor) -> &'static [u16] {
     }
 }
 
+#[cfg(target_os = "linux")]
 enum ImporterInner {
     Cuda(Box<cuda::CudaImporter>),
     Vaapi(Box<vaapi::VaapiImporter>),
 }
 
 /// Imports DMA-BUF frames into hardware frames for one encoder backend.
+#[cfg(target_os = "linux")]
 pub struct Importer {
     inner: ImporterInner,
     /// Optional `(max_w, max_h)` cap applied on the GPU during import.
     max_resolution: Option<(u32, u32)>,
 }
 
+#[cfg(target_os = "linux")]
 impl Importer {
     /// Opens the importer for a GPU vendor: CUDA for NVIDIA, VA-API for AMD
     /// and Intel. Fails when the libraries or the device are missing.
@@ -507,9 +539,35 @@ impl Importer {
     }
 }
 
+#[cfg(target_os = "linux")]
 impl std::fmt::Debug for Importer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "Importer({:?})", self.backend())
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+#[derive(Debug)]
+pub struct Importer;
+
+#[cfg(not(target_os = "linux"))]
+impl Importer {
+    pub fn open(_vendor: Vendor) -> Result<Self, ImportError> {
+        err("DMA-BUF importer is only available on Linux")
+    }
+
+    pub fn open_on(_vendor: Vendor, _device: Option<u64>) -> Result<Self, ImportError> {
+        err("DMA-BUF importer is only available on Linux")
+    }
+
+    pub fn set_max_resolution(&mut self, _max: Option<(u32, u32)>) {}
+
+    pub fn backend(&self) -> Backend {
+        Backend::Nvenc
+    }
+
+    pub fn modifiers(&self, _fourcc: u32) -> Vec<u64> {
+        Vec::new()
     }
 }
 
@@ -517,6 +575,7 @@ impl std::fmt::Debug for Importer {
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "linux")]
     fn node(name: &str, vendor: u16, device: &str) -> RenderNode {
         RenderNode {
             path: PathBuf::from("/dev/dri").join(name),
@@ -525,6 +584,7 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn render_node_pick() {
         let nodes = vec![
@@ -566,6 +626,7 @@ mod tests {
         assert_eq!(pick_render_node(&nodes[..1], &both, None), None);
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn render_nodes_read_sysfs() {
         let dir = tempfile::tempdir().unwrap();

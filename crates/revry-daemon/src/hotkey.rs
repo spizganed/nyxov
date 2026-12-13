@@ -23,11 +23,19 @@ pub type SharedInfo = Arc<Mutex<HotkeyInfo>>;
 /// Mark `hotkey` as bound. On GNOME, warn if a GNOME key binding uses
 /// the same key: GNOME then takes the key before the backend sees it.
 fn set_info(info: &SharedInfo, backend: HotkeyBackend, trigger: Option<String>, hotkey: &Hotkey) {
-    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
-    let hint = revry_core::gnome::is_gnome(&desktop)
-        .then(|| revry_core::gnome::installed_conflict(&hotkey.label()))
-        .flatten()
-        .map(|by| clash_hint(&hotkey.label(), &by));
+    #[cfg(target_os = "linux")]
+    let hint = {
+        let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+        revry_core::gnome::is_gnome(&desktop)
+            .then(|| revry_core::gnome::installed_conflict(&hotkey.label()))
+            .flatten()
+            .map(|by| clash_hint(&hotkey.label(), &by))
+    };
+    #[cfg(not(target_os = "linux"))]
+    let hint: Option<String> = {
+        let _ = hotkey;
+        None
+    };
     if let Some(h) = &hint {
         log::warn!("hotkey: {h}");
     }
@@ -40,6 +48,7 @@ fn set_info(info: &SharedInfo, backend: HotkeyBackend, trigger: Option<String>, 
 
 /// The warning for a save key that the GNOME binding `by` (`schema key`)
 /// also uses.
+#[cfg(any(target_os = "linux", test))]
 fn clash_hint(key: &str, by: &str) -> String {
     let name = by.rsplit(' ').next().unwrap_or(by);
     format!(
@@ -305,6 +314,8 @@ impl Hotkey {
 pub struct ConfigureHandle {
     #[cfg(target_os = "linux")]
     portal: Arc<Mutex<Option<Arc<portal::PortalSession>>>>,
+    #[cfg(target_os = "windows")]
+    win: Arc<Mutex<Option<win::WinHotkey>>>,
 }
 
 impl ConfigureHandle {
@@ -356,10 +367,161 @@ pub fn start(
             fallback();
         }
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "windows")]
+    {
+        let _ = evdev;
+        win::spawn(hotkey, trigger, info, configure.win);
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
         let _ = (hotkey, evdev, trigger, info, configure);
         log::info!("hotkey: no backend on this platform; {FALLBACK_HINT}");
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod win {
+    use std::sync::{Arc, Mutex, mpsc};
+
+    use revry_core::ipc::{HotkeyBackend, HotkeyInfo};
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey,
+        UnregisterHotKey, VK_END, VK_F1, VK_HOME, VK_INSERT, VK_PAUSE, VK_SNAPSHOT, VK_SPACE,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetMessageW, MSG, PostThreadMessageW, WM_HOTKEY, WM_QUIT,
+    };
+
+    use super::{Hotkey, Mods, SharedInfo, Trigger, set_info};
+
+    const HOTKEY_ID: i32 = 1;
+
+    pub(super) struct WinHotkey {
+        thread_id: u32,
+        handle: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl Drop for WinHotkey {
+        fn drop(&mut self) {
+            // SAFETY: thread_id is from GetCurrentThreadId on our live message-loop thread.
+            unsafe {
+                let _ = PostThreadMessageW(self.thread_id, WM_QUIT, WPARAM(0), LPARAM(0));
+            }
+            if let Some(h) = self.handle.take() {
+                let _ = h.join();
+            }
+        }
+    }
+
+    fn win32_mods(m: Mods) -> HOT_KEY_MODIFIERS {
+        let mut out = MOD_NOREPEAT;
+        if m.alt {
+            out |= MOD_ALT;
+        }
+        if m.ctrl {
+            out |= MOD_CONTROL;
+        }
+        if m.shift {
+            out |= MOD_SHIFT;
+        }
+        if m.logo {
+            out |= MOD_WIN;
+        }
+        out
+    }
+
+    fn win32_vk(key: &str) -> Option<u32> {
+        if let Some(n) = key.strip_prefix('F').and_then(|n| n.parse::<u32>().ok())
+            && (1..=24).contains(&n)
+        {
+            return Some(u32::from(VK_F1.0) + n - 1);
+        }
+        if key.len() == 1 {
+            let b = key.as_bytes()[0];
+            if b.is_ascii_alphanumeric() {
+                return Some(u32::from(b.to_ascii_uppercase()));
+            }
+        }
+        match key {
+            "Space" => Some(u32::from(VK_SPACE.0)),
+            "Print" => Some(u32::from(VK_SNAPSHOT.0)),
+            "Pause" => Some(u32::from(VK_PAUSE.0)),
+            "Insert" => Some(u32::from(VK_INSERT.0)),
+            "Home" => Some(u32::from(VK_HOME.0)),
+            "End" => Some(u32::from(VK_END.0)),
+            _ => None,
+        }
+    }
+
+    pub(super) fn spawn(
+        hotkey: Hotkey,
+        trigger: Trigger,
+        info: SharedInfo,
+        slot: Arc<Mutex<Option<WinHotkey>>>,
+    ) {
+        let Some(vk) = win32_vk(&hotkey.key) else {
+            log::warn!("hotkey: unsupported Windows key {}", hotkey.key);
+            *info.lock().unwrap_or_else(|e| e.into_inner()) = HotkeyInfo {
+                backend: HotkeyBackend::None,
+                trigger: None,
+                hint: Some(format!("Save key not bound: unsupported key {}", hotkey.key)),
+            };
+            return;
+        };
+        let mods = win32_mods(hotkey.mods);
+        let (tx, rx) = mpsc::sync_channel::<Result<u32, String>>(1);
+
+        let Ok(handle) = std::thread::Builder::new()
+            .name("revry-hotkey-win".into())
+            .spawn(move || {
+                // SAFETY: registering a hotkey on this dedicated thread's message queue.
+                if let Err(e) = unsafe { RegisterHotKey(None, HOTKEY_ID, mods, vk) } {
+                    let msg = format!("RegisterHotKey({}) failed: {e}", hotkey.label());
+                    log::warn!("hotkey: {msg}");
+                    *info.lock().unwrap_or_else(|e| e.into_inner()) = HotkeyInfo {
+                        backend: HotkeyBackend::None,
+                        trigger: None,
+                        hint: Some(format!(
+                            "Save key not bound ({msg}). Pick another key in Revry setup."
+                        )),
+                    };
+                    let _ = tx.send(Err(msg));
+                    return;
+                }
+                set_info(&info, HotkeyBackend::Windows, Some(hotkey.label()), &hotkey);
+                // SAFETY: GetCurrentThreadId has no preconditions.
+                let tid = unsafe { GetCurrentThreadId() };
+                let _ = tx.send(Ok(tid));
+
+                let mut msg = MSG::default();
+                loop {
+                    // SAFETY: msg is a valid stack MSG; NULL hwnd receives thread messages.
+                    let ret = unsafe { GetMessageW(&mut msg, None, 0, 0) };
+                    if ret.0 <= 0 {
+                        break;
+                    }
+                    if msg.message == WM_HOTKEY && msg.wParam.0 == HOTKEY_ID as usize {
+                        trigger();
+                    }
+                }
+                // SAFETY: unregistering the hotkey registered on this thread.
+                unsafe {
+                    let _ = UnregisterHotKey(None, HOTKEY_ID);
+                }
+            })
+        else {
+            log::warn!("hotkey: failed to spawn Windows hotkey thread");
+            return;
+        };
+
+        if let Ok(Ok(thread_id)) = rx.recv() {
+            *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(WinHotkey {
+                thread_id,
+                handle: Some(handle),
+            });
+        }
     }
 }
 

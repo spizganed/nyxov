@@ -8,6 +8,7 @@
 
 use std::fs::{self, File};
 use std::io::{Read, Write};
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -93,9 +94,13 @@ impl Probe {
             .ok()
             .and_then(|e| e.parent().map(Path::to_path_buf))
             .unwrap_or_default();
+        #[cfg(unix)]
         let dir_writable = std::ffi::CString::new(exe_dir.as_os_str().as_encoded_bytes())
             // SAFETY: `access` reads the NUL-terminated path only.
             .is_ok_and(|c| unsafe { libc::access(c.as_ptr(), libc::W_OK) } == 0);
+        #[cfg(not(unix))]
+        let dir_writable = !exe_dir.as_os_str().is_empty()
+            && fs::metadata(&exe_dir).is_ok_and(|m| !m.permissions().readonly());
         Self {
             appimage: std::env::var_os("APPIMAGE")
                 .filter(|v| !v.is_empty())
@@ -433,9 +438,15 @@ fn download(url: &str, dest: &Path) -> Result<String, String> {
         .collect())
 }
 
+#[cfg(unix)]
 fn make_executable(path: &Path) -> Result<(), String> {
     fs::set_permissions(path, fs::Permissions::from_mode(0o755))
         .map_err(|e| format!("Cannot set the mode of {}: {e}", path.display()))
+}
+
+#[cfg(not(unix))]
+fn make_executable(_path: &Path) -> Result<(), String> {
+    Ok(())
 }
 
 fn sync_dir(dir: &Path) {
@@ -919,6 +930,7 @@ mod tests {
         fs::read(file).unwrap()
     }
 
+    #[cfg(unix)]
     #[test]
     fn tarball_install_replaces_the_three_binaries_together() {
         let dir = tempfile::tempdir().unwrap();
@@ -930,6 +942,7 @@ mod tests {
         for name in BINARIES {
             let path = dir.path().join(name);
             assert_eq!(fs::read_to_string(&path).unwrap(), format!("{name} new"));
+            #[cfg(unix)]
             assert_eq!(
                 fs::metadata(&path).unwrap().permissions().mode() & 0o111,
                 0o111
@@ -964,6 +977,7 @@ mod tests {
         let r = fake_release(tarball("x", &BINARIES), b"new image".to_vec(), good_sums);
         install(&InstallKind::AppImage(target.clone()), &r).unwrap();
         assert_eq!(fs::read(&target).unwrap(), b"new image");
+        #[cfg(unix)]
         assert_eq!(
             fs::metadata(&target).unwrap().permissions().mode() & 0o111,
             0o111

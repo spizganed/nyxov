@@ -1466,6 +1466,7 @@ pub fn tick_steps(duration: Duration) -> (f32, f32) {
 }
 
 /// CPU time of this process (all threads), in seconds.
+#[cfg(unix)]
 fn cpu_seconds() -> f64 {
     // SAFETY: `getrusage` writes into the zeroed struct that we own.
     let usage = unsafe {
@@ -1475,6 +1476,11 @@ fn cpu_seconds() -> f64 {
     };
     let tv = |t: libc::timeval| t.tv_sec as f64 + t.tv_usec as f64 / 1e6;
     tv(usage.ru_utime) + tv(usage.ru_stime)
+}
+
+#[cfg(not(unix))]
+fn cpu_seconds() -> f64 {
+    0.0
 }
 
 impl Render for Stage {

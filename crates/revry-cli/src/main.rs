@@ -1,10 +1,9 @@
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
-use revry_core::ipc::{self, Request, Response};
+use revry_core::ipc::{self, IpcStream, Request, Response};
 
 mod doctor;
 
@@ -98,7 +97,7 @@ fn send(req: &Request) -> Result<Response, String> {
 /// Send `req` to the daemon on `path` and wait at most `timeout` for the
 /// answer (`None`: no limit).
 fn send_to(path: &Path, req: &Request, timeout: Option<Duration>) -> Result<Response, String> {
-    let mut stream = UnixStream::connect(path).map_err(|e| {
+    let mut stream = IpcStream::connect(path).map_err(|e| {
         format!(
             "daemon is not running (cannot connect to {}: {e}). Start `revry-daemon`.",
             path.display()
@@ -127,22 +126,46 @@ fn send_to(path: &Path, req: &Request, timeout: Option<Duration>) -> Result<Resp
 /// else from `PATH`. Inside an AppImage the daemon then runs from the mount
 /// of this process.
 fn exec_daemon() -> Result<(), String> {
-    use std::os::unix::process::CommandExt;
+    #[cfg(windows)]
+    const DAEMON_BIN: &str = "revry-daemon.exe";
+    #[cfg(not(windows))]
+    const DAEMON_BIN: &str = "revry-daemon";
+
     let program = std::env::current_exe()
         .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join("revry-daemon")))
+        .and_then(|exe| exe.parent().map(|dir| dir.join(DAEMON_BIN)))
         .filter(|path| path.exists())
-        .unwrap_or_else(|| "revry-daemon".into());
-    let err = Command::new(&program).exec();
-    Err(format!("cannot start {}: {err}", program.display()))
+        .unwrap_or_else(|| DAEMON_BIN.into());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        let err = Command::new(&program).exec();
+        Err(format!("cannot start {}: {err}", program.display()))
+    }
+    #[cfg(not(unix))]
+    {
+        let status = Command::new(&program)
+            .status()
+            .map_err(|err| format!("cannot start {}: {err}", program.display()))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!("{} exited with {status}", program.display()))
+        }
+    }
 }
 
 fn spawn_ui() -> Result<(), String> {
+    #[cfg(windows)]
+    const UI_BIN: &str = "revry-ui.exe";
+    #[cfg(not(windows))]
+    const UI_BIN: &str = "revry-ui";
+
     let sibling = std::env::current_exe()
         .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join("revry-ui")))
+        .and_then(|exe| exe.parent().map(|dir| dir.join(UI_BIN)))
         .filter(|path| path.exists());
-    let program = sibling.unwrap_or_else(|| "revry-ui".into());
+    let program = sibling.unwrap_or_else(|| UI_BIN.into());
     Command::new(&program)
         .spawn()
         .map(drop)
@@ -152,17 +175,17 @@ fn spawn_ui() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::net::UnixListener;
+    use revry_core::ipc::IpcListener;
     use std::time::Instant;
 
     #[test]
     fn a_daemon_that_does_not_answer_times_out() {
         let path = std::env::temp_dir().join(format!("revry-cli-test-{}.sock", std::process::id()));
         let _ = std::fs::remove_file(&path);
-        let listener = UnixListener::bind(&path).unwrap();
+        let listener = IpcListener::bind(&path).unwrap();
         // The daemon takes the request and never answers.
         let server = std::thread::spawn(move || {
-            let (mut s, _) = listener.accept().unwrap();
+            let mut s = listener.accept().unwrap();
             let _: Request = ipc::read_frame(&mut s).unwrap();
             std::thread::sleep(Duration::from_secs(2));
         });

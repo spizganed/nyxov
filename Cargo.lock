@@ -6653,6 +6653,7 @@ dependencies = [
  "serde",
  "serde_json",
  "toml 0.8.23",
+ "windows 0.61.3",
 ]
 
 [[package]]
@@ -6669,6 +6670,7 @@ dependencies = [
  "revry-encode",
  "tempfile",
  "tokio",
+ "windows 0.61.3",
  "x11rb 0.14.0",
 ]
 
@@ -6703,6 +6705,8 @@ dependencies = [
  "tempfile",
  "toml 0.8.23",
  "toml_edit 0.22.27",
+ "uds_windows",
+ "windows 0.61.3",
 ]
 
 [[package]]
@@ -6728,6 +6732,7 @@ dependencies = [
  "signal-hook",
  "tempfile",
  "tray-icon",
+ "windows 0.61.3",
  "x11rb 0.14.0",
 ]
 
@@ -6762,6 +6767,7 @@ dependencies = [
  "revry-core",
  "revry-encode",
  "ring",
+ "rodio",
  "rustls",
  "serde",
  "serde_json",
@@ -6769,6 +6775,7 @@ dependencies = [
  "toml 0.8.23",
  "trash",
  "ureq",
+ "windows 0.61.3",
  "zbus 5.19.0",
 ]
 

@@ -1,0 +1,330 @@
+//! Windows DXGI Desktop Duplication capture backend.
+//!
+//! Captures one monitor via `IDXGIOutputDuplication` into a reusable D3D11
+//! staging texture, copies BGRA pixels into a shared `Arc<Vec<u8>>` buffer,
+//! and sends `CapturedFrame`s over the bounded channel. Automatically recovers
+//! from `DXGI_ERROR_ACCESS_LOST` (mode switches, UAC prompts, fullscreen
+//! transitions).
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use crossbeam_channel::{Sender, TrySendError};
+use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
+use windows::Win32::Graphics::Direct3D11::{
+    D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAP_READ,
+    D3D11_MAPPED_SUBRESOURCE, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
+    D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
+};
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::Win32::Graphics::Dxgi::{
+    DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO, IDXGIAdapter,
+    IDXGIDevice, IDXGIOutput1, IDXGIOutputDuplication,
+};
+use windows::core::Interface;
+
+use crate::diagnostics::{BackendKind, CapturePath, Diagnostics};
+use crate::frame::{CapturedFrame, FrameData, drm, monotonic_ns};
+use crate::pacer::FramePacer;
+use crate::{CaptureError, ErrorSlot, report_error, take_error};
+
+/// DXGI Desktop Duplication capture for one monitor.
+pub struct DxgiCapture {
+    fps: u32,
+    monitor_index: u32,
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+    error: ErrorSlot,
+    diag: Arc<Mutex<Diagnostics>>,
+}
+
+impl DxgiCapture {
+    pub fn new(fps: u32, monitor_index: Option<u32>) -> Self {
+        let mut diag = Diagnostics::default();
+        diag.backend = BackendKind::Dxgi;
+        diag.path = Some(CapturePath::Shm);
+        diag.drm_fourcc = Some(drm::ARGB8888);
+        Self {
+            fps: fps.max(1),
+            monitor_index: monitor_index.unwrap_or(0),
+            stop: Arc::new(AtomicBool::new(false)),
+            thread: None,
+            error: ErrorSlot::default(),
+            diag: Arc::new(Mutex::new(diag)),
+        }
+    }
+
+    pub fn start(&mut self, sender: Sender<CapturedFrame>) -> Result<(), CaptureError> {
+        if self.is_running() {
+            return Err(CaptureError::AlreadyRunning);
+        }
+        // Validate that we can create a D3D11 device + desktop duplication up front.
+        let (device, context, dupl) = open_duplication(self.monitor_index)?;
+        self.stop.store(false, Ordering::SeqCst);
+        let stop = Arc::clone(&self.stop);
+        let error = Arc::clone(&self.error);
+        let diag = Arc::clone(&self.diag);
+        let fps = self.fps;
+        let monitor_index = self.monitor_index;
+
+        let handle = thread::Builder::new()
+            .name("revry-dxgi".into())
+            .spawn(move || {
+                run_loop(
+                    device,
+                    context,
+                    dupl,
+                    monitor_index,
+                    fps,
+                    sender,
+                    stop,
+                    error,
+                    diag,
+                );
+            })
+            .map_err(CaptureError::Io)?;
+        self.thread = Some(handle);
+        Ok(())
+    }
+
+    pub fn stop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(h) = self.thread.take() {
+            let _ = h.join();
+        }
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.thread.as_ref().is_some_and(|h| !h.is_finished())
+    }
+
+    pub fn take_error(&self) -> Option<CaptureError> {
+        take_error(&self.error)
+    }
+
+    pub fn diagnostics(&self) -> Diagnostics {
+        self.diag
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+    }
+}
+
+impl Drop for DxgiCapture {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn open_duplication(
+    monitor_index: u32,
+) -> Result<(ID3D11Device, ID3D11DeviceContext, IDXGIOutputDuplication), CaptureError> {
+    let mut device: Option<ID3D11Device> = None;
+    let mut context: Option<ID3D11DeviceContext> = None;
+    // SAFETY: standard D3D11 hardware device creation with BGRA support.
+    unsafe {
+        D3D11CreateDevice(
+            None,
+            D3D_DRIVER_TYPE_HARDWARE,
+            windows::Win32::Foundation::HMODULE::default(),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            None,
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            Some(&mut context),
+        )
+    }
+    .map_err(|e| CaptureError::Windows(format!("D3D11CreateDevice: {e}")))?;
+
+    let device = device.ok_or_else(|| CaptureError::Windows("null D3D11 device".into()))?;
+    let context = context.ok_or_else(|| CaptureError::Windows("null D3D11 context".into()))?;
+
+    let dxgi_device: IDXGIDevice = device
+        .cast()
+        .map_err(|e| CaptureError::Windows(format!("IDXGIDevice cast: {e}")))?;
+    let adapter: IDXGIAdapter = unsafe { dxgi_device.GetAdapter() }
+        .map_err(|e| CaptureError::Windows(format!("GetAdapter: {e}")))?;
+    let output = unsafe { adapter.EnumOutputs(monitor_index) }
+        .or_else(|_| unsafe { adapter.EnumOutputs(0) })
+        .map_err(|e| CaptureError::Windows(format!("EnumOutputs({monitor_index}): {e}")))?;
+    let output1: IDXGIOutput1 = output
+        .cast()
+        .map_err(|e| CaptureError::Windows(format!("IDXGIOutput1 cast: {e}")))?;
+    let dupl = unsafe { output1.DuplicateOutput(&device) }
+        .map_err(|e| CaptureError::Windows(format!("DuplicateOutput: {e}")))?;
+
+    Ok((device, context, dupl))
+}
+
+fn make_staging(
+    device: &ID3D11Device,
+    width: u32,
+    height: u32,
+) -> Result<ID3D11Texture2D, CaptureError> {
+    let mut desc = D3D11_TEXTURE2D_DESC::default();
+    desc.Width = width;
+    desc.Height = height;
+    desc.MipLevels = 1;
+    desc.ArraySize = 1;
+    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    desc.SampleDesc.Count = 1;
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
+
+    let mut tex: Option<ID3D11Texture2D> = None;
+    unsafe { device.CreateTexture2D(&desc, None, Some(&mut tex)) }
+        .map_err(|e| CaptureError::Windows(format!("CreateTexture2D staging: {e}")))?;
+    tex.ok_or_else(|| CaptureError::Windows("null staging texture".into()))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_loop(
+    mut device: ID3D11Device,
+    mut context: ID3D11DeviceContext,
+    mut dupl: IDXGIOutputDuplication,
+    monitor_index: u32,
+    fps: u32,
+    sender: Sender<CapturedFrame>,
+    stop: Arc<AtomicBool>,
+    error: ErrorSlot,
+    diag: Arc<Mutex<Diagnostics>>,
+) {
+    let mut pacer = FramePacer::new(fps);
+    let mut staging: Option<(u32, u32, ID3D11Texture2D)> = None;
+    let timeout_ms = (1000 / fps.max(1)).clamp(5, 50);
+
+    while !stop.load(Ordering::Relaxed) {
+        let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
+        let mut resource = None;
+        let res = unsafe { dupl.AcquireNextFrame(timeout_ms, &mut info, &mut resource) };
+
+        match res {
+            Ok(()) => {
+                let pts_ns = monotonic_ns();
+                let acquired = resource.and_then(|r| r.cast::<ID3D11Texture2D>().ok());
+                let frame_result = acquired.map(|tex| {
+                    let mut desc = D3D11_TEXTURE2D_DESC::default();
+                    unsafe { tex.GetDesc(&mut desc) };
+                    let (w, h) = (desc.Width, desc.Height);
+                    let need_new = staging
+                        .as_ref()
+                        .is_none_or(|(sw, sh, _)| *sw != w || *sh != h);
+                    if need_new {
+                        staging = Some((w, h, make_staging(&device, w, h)?));
+                    }
+                    let st = &staging.as_ref().unwrap().2;
+                    unsafe { context.CopyResource(st, &tex) };
+                    Ok::<(u32, u32), CaptureError>((w, h))
+                });
+                let _ = unsafe { dupl.ReleaseFrame() };
+
+                if pacer.accept(pts_ns).is_none() {
+                    continue;
+                }
+
+                let (w, h) = match frame_result {
+                    Some(Ok(dims)) => dims,
+                    Some(Err(e)) => {
+                        report_error(&error, e);
+                        return;
+                    }
+                    None => continue,
+                };
+
+                let st = &staging.as_ref().unwrap().2;
+                let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+                if let Err(e) =
+                    unsafe { context.Map(st, 0, D3D11_MAP_READ, 0, Some(&mut mapped)) }
+                {
+                    report_error(&error, CaptureError::Windows(format!("Map staging: {e}")));
+                    return;
+                }
+
+                let row_bytes = (w as usize) * 4;
+                let pitch = mapped.RowPitch as usize;
+                let mut buf = vec![0u8; row_bytes * (h as usize)];
+                // SAFETY: `mapped.pData` is valid for `h` rows of `pitch` bytes while mapped.
+                unsafe {
+                    let src = mapped.pData as *const u8;
+                    for y in 0..(h as usize) {
+                        std::ptr::copy_nonoverlapping(
+                            src.add(y * pitch),
+                            buf.as_mut_ptr().add(y * row_bytes),
+                            row_bytes,
+                        );
+                    }
+                    context.Unmap(st, 0);
+                }
+
+                let frame = CapturedFrame {
+                    width: w,
+                    height: h,
+                    format: drm::ARGB8888,
+                    spa_format: None,
+                    pts_ns,
+                    data: FrameData::Shm {
+                        bytes: Arc::new(buf),
+                        stride: row_bytes as u32,
+                    },
+                };
+
+                match sender.try_send(frame) {
+                    Ok(()) => {
+                        if let Ok(mut d) = diag.lock() {
+                            d.frames += 1;
+                            d.width = w;
+                            d.height = h;
+                        }
+                    }
+                    Err(TrySendError::Full(_)) => {
+                        if let Ok(mut d) = diag.lock() {
+                            d.dropped += 1;
+                        }
+                    }
+                    Err(TrySendError::Disconnected(_)) => return,
+                }
+            }
+            Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => continue,
+            Err(e) if e.code() == DXGI_ERROR_ACCESS_LOST => {
+                log::warn!("DXGI output duplication lost; reopening");
+                staging = None;
+                drop(dupl);
+                let mut reopened = None;
+                for _ in 0..50 {
+                    if stop.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    thread::sleep(Duration::from_millis(100));
+                    if let Ok(triple) = open_duplication(monitor_index) {
+                        reopened = Some(triple);
+                        break;
+                    }
+                }
+                match reopened {
+                    Some((d, c, dup)) => {
+                        device = d;
+                        context = c;
+                        dupl = dup;
+                    }
+                    None => {
+                        report_error(
+                            &error,
+                            CaptureError::Windows("DXGI duplication lost and failed to reopen".into()),
+                        );
+                        return;
+                    }
+                }
+            }
+            Err(e) => {
+                report_error(
+                    &error,
+                    CaptureError::Windows(format!("AcquireNextFrame: {e}")),
+                );
+                return;
+            }
+        }
+    }
+}

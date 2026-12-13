@@ -1,6 +1,7 @@
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
+#[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -12,8 +13,20 @@ use crate::error::CloudError;
 use crate::nas::NasKind;
 use crate::oauth::OAuthProvider;
 
-/// Path of the Revry-owned rclone config: `$XDG_CONFIG_HOME/revry/rclone.conf`.
+/// Path of the Revry-owned rclone config: `$XDG_CONFIG_HOME/revry/rclone.conf`
+/// (on Windows: `%APPDATA%\revry\rclone.conf`).
 pub fn config_path() -> PathBuf {
+    #[cfg(windows)]
+    let base = std::env::var_os("APPDATA")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("USERPROFILE")
+                .filter(|v| !v.is_empty())
+                .map(|h| PathBuf::from(h).join("AppData").join("Roaming"))
+        })
+        .unwrap_or_else(|| PathBuf::from("."));
+    #[cfg(not(windows))]
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
@@ -25,6 +38,11 @@ pub fn config_path() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."));
     base.join("revry").join("rclone.conf")
 }
+
+#[cfg(windows)]
+const RCLONE_BIN: &str = "rclone.exe";
+#[cfg(not(windows))]
+const RCLONE_BIN: &str = "rclone";
 
 /// Find `rclone`: first in `PATH`, then next to the running binary.
 pub fn locate_rclone() -> Result<PathBuf, CloudError> {
@@ -38,19 +56,26 @@ pub(crate) fn locate_in(path_var: Option<OsString>, exe_dir: Option<&Path>) -> O
     let mut candidates: Vec<PathBuf> = path_var
         .map(|p| {
             std::env::split_paths(&p)
-                .map(|d| d.join("rclone"))
+                .map(|d| d.join(RCLONE_BIN))
                 .collect()
         })
         .unwrap_or_default();
     if let Some(dir) = exe_dir {
-        candidates.push(dir.join("rclone"));
-        candidates.push(dir.join("../libexec/revry/rclone"));
+        candidates.push(dir.join(RCLONE_BIN));
+        candidates.push(dir.join("../libexec/revry").join(RCLONE_BIN));
     }
     candidates.into_iter().find(|c| is_executable(c))
 }
 
 fn is_executable(p: &Path) -> bool {
-    fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    #[cfg(unix)]
+    {
+        fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        fs::metadata(p).is_ok_and(|m| m.is_file())
+    }
 }
 
 /// Captured result of one rclone call.
@@ -269,23 +294,33 @@ pub(crate) fn wait_deadline(
     }
 }
 
+fn restrict_dir(dir: &Path) {
+    #[cfg(unix)]
+    let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+    #[cfg(not(unix))]
+    let _ = dir;
+}
+
 fn ensure_config(path: &Path) -> Result<(), CloudError> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
-        let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+        restrict_dir(dir);
     }
-    OpenOptions::new()
-        .create(true)
-        .append(true)
-        .mode(0o600)
-        .open(path)?;
+    let mut opts = OpenOptions::new();
+    opts.create(true).append(true);
+    #[cfg(unix)]
+    opts.mode(0o600);
+    opts.open(path)?;
     restrict_config(path);
     Ok(())
 }
 
 /// Keep the config file private: it holds tokens.
 pub(crate) fn restrict_config(path: &Path) {
+    #[cfg(unix)]
     let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+    #[cfg(not(unix))]
+    let _ = path;
 }
 
 /// Reject remote names that rclone could parse as flags or connection strings.
@@ -338,12 +373,11 @@ fn create_unique_private(dir: &Path, prefix: &str) -> Result<(PathBuf, fs::File)
     loop {
         let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
         let path = dir.join(format!(".{prefix}.{pid}.{seq}.tmp"));
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&path)
-        {
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        opts.mode(0o600);
+        match opts.open(&path) {
             Ok(f) => return Ok((path, f)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(CloudError::Io(e)),
@@ -358,7 +392,7 @@ fn write_private_atomic(path: &Path, contents: &str) -> Result<(), CloudError> {
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(dir)?;
-    let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+    restrict_dir(dir);
     let (tmp_path, mut f) = create_unique_private(dir, "rclone.conf")?;
     if let Err(e) = f.write_all(contents.as_bytes()).and_then(|()| f.sync_all()) {
         drop(f);
@@ -467,7 +501,7 @@ impl TempConfig {
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
         fs::create_dir_all(dir)?;
-        let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+        restrict_dir(dir);
         let (path, f) = create_unique_private(dir, "rclone.staging")?;
         drop(f);
         Ok(Self { path })
@@ -489,8 +523,9 @@ mod tests {
         let a = tempfile::tempdir().unwrap();
         let b = tempfile::tempdir().unwrap();
         let mk = |d: &Path| {
-            let p = d.join("rclone");
+            let p = d.join(RCLONE_BIN);
             fs::write(&p, "#!/bin/sh\n").unwrap();
+            #[cfg(unix)]
             fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
             p
         };

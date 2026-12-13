@@ -5,10 +5,12 @@
 //! in a scratch buffer. DMA-BUF frames do not go through
 //! [`to_video_frame`]: [`to_dmabuf`] describes them for the GPU importer.
 
+#[cfg(target_os = "linux")]
 use std::os::fd::AsFd;
 
 use revry_capture::frame::drm;
 use revry_capture::{CapturedFrame, FrameData};
+#[cfg(target_os = "linux")]
 use revry_encode::gpu::{DmaBuf, DmaBufPlane};
 use revry_encode::{PixelFormat, Plane, VideoFrame};
 
@@ -36,6 +38,7 @@ fn bgr_offsets(fourcc: u32) -> Option<[usize; 3]> {
 
 /// Describes a DMA-BUF frame for the GPU importer. `None` for an SHM frame
 /// or a DMA-BUF frame whose plane lists do not agree.
+#[cfg(target_os = "linux")]
 pub fn to_dmabuf(f: &CapturedFrame) -> Option<DmaBuf<'_>> {
     let FrameData::DmaBuf {
         fds,
@@ -76,6 +79,7 @@ pub fn to_video_frame<'a>(
     f: &'a CapturedFrame,
     scratch: &'a mut Vec<u8>,
 ) -> Result<VideoFrame<'a>, ConvertError> {
+    #[allow(unreachable_patterns)]
     let FrameData::Shm { bytes, stride } = &f.data else {
         return Err(ConvertError::DmaBuf);
     };
@@ -197,13 +201,17 @@ mod tests {
             to_video_frame(&f, &mut s),
             Err(ConvertError::UnsupportedFormat(0x1234))
         ));
-        let f = dmabuf_frame(Vec::new());
-        assert_eq!(
-            to_video_frame(&f, &mut s).unwrap_err(),
-            ConvertError::DmaBuf
-        );
+        #[cfg(target_os = "linux")]
+        {
+            let f = dmabuf_frame(Vec::new());
+            assert_eq!(
+                to_video_frame(&f, &mut s).unwrap_err(),
+                ConvertError::DmaBuf
+            );
+        }
     }
 
+    #[cfg(target_os = "linux")]
     fn dmabuf_frame(fds: Vec<std::os::fd::OwnedFd>) -> CapturedFrame {
         let n = fds.len();
         CapturedFrame {
@@ -222,6 +230,7 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn dmabuf_frame_becomes_an_import_description() {
         let fd = std::fs::File::open("/dev/null").unwrap().into();

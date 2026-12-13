@@ -34,8 +34,15 @@ impl Clip {
 
 /// FNV-1a hash of a path. Stable across runs (unlike `DefaultHasher`).
 pub fn path_hash(path: &Path) -> u64 {
-    use std::os::unix::ffi::OsStrExt;
-    fnv(path.as_os_str().as_bytes(), 0xcbf2_9ce4_8422_2325)
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        fnv(path.as_os_str().as_bytes(), 0xcbf2_9ce4_8422_2325)
+    }
+    #[cfg(not(unix))]
+    {
+        fnv(path.as_os_str().as_encoded_bytes(), 0xcbf2_9ce4_8422_2325)
+    }
 }
 
 /// FNV-1a over `bytes`, from `seed`.

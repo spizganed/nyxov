@@ -1,16 +1,15 @@
-use std::os::unix::net::UnixStream;
+use revry_core::ipc::{IpcStream, Request, Response, read_frame, write_frame};
+use revry_core::{CaptureMode, Config};
+use revry_daemon::pipeline::SyntheticVideo;
+use revry_daemon::{Daemon, Options, bind, run};
+
 use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use revry_core::ipc::{Request, Response, read_frame, write_frame};
-use revry_core::{CaptureMode, Config};
-use revry_daemon::pipeline::SyntheticVideo;
-use revry_daemon::{Daemon, Options, bind, run};
-
-fn call(stream: &mut UnixStream, req: &Request) -> Response {
+fn call(stream: &mut IpcStream, req: &Request) -> Response {
     write_frame(stream, req).unwrap();
     read_frame(stream).unwrap()
 }
@@ -69,7 +68,7 @@ fn synthetic_clip_round_trip() {
     };
 
     std::thread::sleep(Duration::from_secs(5));
-    let mut c = UnixStream::connect(&sock).unwrap();
+    let mut c = IpcStream::connect(&sock).unwrap();
     let Response::Status(s) = call(&mut c, &Request::Status) else {
         panic!("no status");
     };
@@ -165,6 +164,7 @@ fn allowlist_waits_for_app() {
     daemon.shutdown();
 }
 
+#[cfg(unix)]
 #[test]
 fn stale_socket_is_replaced() {
     let tmp = tempfile::tempdir().unwrap();

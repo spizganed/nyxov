@@ -99,19 +99,40 @@ pub fn run() -> Result<(), String> {
 }
 
 fn collect() -> DoctorReport {
-    let distro = std::fs::read_to_string("/etc/os-release")
-        .ok()
-        .and_then(|s| parse_os_release(&s))
-        .unwrap_or_else(|| "unknown".into());
-    let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease")
-        .map(|s| s.trim().to_string())
-        .ok()
-        .filter(|s| !s.is_empty())
-        .or_else(|| run_cmd("uname", &["-r"]))
-        .unwrap_or_else(|| "unknown".into());
-    let desktop = env_nonempty("XDG_CURRENT_DESKTOP").unwrap_or_else(|| "unknown".into());
-    let session = env_nonempty("XDG_SESSION_TYPE").unwrap_or_else(|| "unknown".into());
+    #[cfg(target_os = "windows")]
+    let (distro, kernel, desktop, session) = (
+        "Windows".to_string(),
+        run_cmd("cmd", &["/C", "ver"]).unwrap_or_else(|| "windows".into()),
+        "Windows".to_string(),
+        "win32".to_string(),
+    );
+    #[cfg(not(target_os = "windows"))]
+    let (distro, kernel, desktop, session) = (
+        std::fs::read_to_string("/etc/os-release")
+            .ok()
+            .and_then(|s| parse_os_release(&s))
+            .unwrap_or_else(|| "unknown".into()),
+        std::fs::read_to_string("/proc/sys/kernel/osrelease")
+            .map(|s| s.trim().to_string())
+            .ok()
+            .filter(|s| !s.is_empty())
+            .or_else(|| run_cmd("uname", &["-r"]))
+            .unwrap_or_else(|| "unknown".into()),
+        env_nonempty("XDG_CURRENT_DESKTOP").unwrap_or_else(|| "unknown".into()),
+        env_nonempty("XDG_SESSION_TYPE").unwrap_or_else(|| "unknown".into()),
+    );
 
+    #[cfg(target_os = "windows")]
+    let gpu_entries: Vec<GpuEntry> = revry_core::gpu::probe_system()
+        .into_iter()
+        .enumerate()
+        .map(|(i, gpu)| GpuEntry {
+            card: format!("gpu{i}"),
+            gpu,
+            driver: Some("dxgi".into()),
+        })
+        .collect();
+    #[cfg(not(target_os = "windows"))]
     let gpu_entries = probe_drm_with_drivers(Path::new("/sys/class/drm"));
     let gpus = gpu_entries
         .iter()
@@ -268,6 +289,7 @@ fn query_info() -> Option<DaemonInfo> {
     }
 }
 
+#[cfg(any(not(target_os = "windows"), test))]
 fn probe_drm_with_drivers(drm_root: &Path) -> Vec<GpuEntry> {
     let Ok(entries) = std::fs::read_dir(drm_root) else {
         return Vec::new();
@@ -310,6 +332,7 @@ fn probe_drm_with_drivers(drm_root: &Path) -> Vec<GpuEntry> {
     out
 }
 
+#[cfg(any(not(target_os = "windows"), test))]
 fn read_hex(path: &Path) -> Option<u16> {
     let text = std::fs::read_to_string(path).ok()?;
     let trimmed = text.trim();
@@ -559,6 +582,7 @@ fn format_global_shortcuts(
     }
 }
 
+#[cfg(any(not(target_os = "windows"), test))]
 fn parse_os_release(text: &str) -> Option<String> {
     let mut pretty = None;
     let mut name = None;
@@ -580,6 +604,7 @@ fn parse_os_release(text: &str) -> Option<String> {
     })
 }
 
+#[cfg(any(not(target_os = "windows"), test))]
 fn unquote(s: &str) -> String {
     let s = s.trim();
     if s.len() >= 2
@@ -685,6 +710,7 @@ fn yes_no(b: bool) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::os::unix::fs::symlink;
 
     #[test]
@@ -854,6 +880,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn probes_drm_with_driver_symlink() {
         let dir = tempfile::tempdir().unwrap();

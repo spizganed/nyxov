@@ -318,6 +318,20 @@ pub enum Pass {
     Second,
 }
 
+/// Escapes `\` and `:` so FFmpeg's `x264-params` / `x265-params` parser
+/// (`av_dict_parse_string` with `:` as pair separator) preserves Windows paths
+/// like `C:\...`.
+fn escape_param_value(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if matches!(c, '\\' | ':' | '\'') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// FFmpeg options of the video encoder. Pure.
 ///
 /// `stats` is the 2-pass stats file. Only software encoders use it.
@@ -349,8 +363,12 @@ pub fn video_options(
                 params.push("log-level=error".to_string());
             }
             match (pass, stats) {
-                (Pass::First, Some(s)) => params.push(format!("pass=1:stats={s}")),
-                (Pass::Second, Some(s)) => params.push(format!("pass=2:stats={s}")),
+                (Pass::First, Some(s)) => {
+                    params.push(format!("pass=1:stats={}", escape_param_value(s)));
+                }
+                (Pass::Second, Some(s)) => {
+                    params.push(format!("pass=2:stats={}", escape_param_value(s)));
+                }
                 _ => {}
             }
             if !params.is_empty() {
@@ -1253,8 +1271,6 @@ fn shrink_inner(
     };
     let gop = default_gop(probe.fps);
     let tmp = TempDir::new()?;
-    let stats = tmp.0.join("pass.log");
-    let stats = stats.to_string_lossy().into_owned();
     let mut attempts = Vec::new();
     for c in &cands {
         let upload = if c.backend == Backend::Vaapi {
@@ -1276,7 +1292,7 @@ fn shrink_inner(
         let first_pass = if two_pass { Pass::First } else { Pass::Single };
         // The first option set that opens wins, as in `Encoder::open`.
         'sets: for set in &c.option_sets {
-            let opts_for = |rate, pass| {
+            let opts_for = |rate, pass, stats: Option<&str>| {
                 with_rate(
                     set,
                     video_options(
@@ -1286,7 +1302,7 @@ fn shrink_inner(
                         pass,
                         opts.high_efficiency,
                         gop,
-                        two_pass.then_some(stats.as_str()),
+                        stats,
                     ),
                 )
             };
@@ -1298,7 +1314,12 @@ fn shrink_inner(
             };
             for (retry, &(base, span)) in TRY_SPANS.iter().enumerate() {
                 let span = if size.is_some() { span } else { 1.0 };
-                let o1 = opts_for(rate, first_pass);
+                // Use a fresh stats path per retry: on Windows, libx264's C
+                // `rename("*.temp", "pass.log")` fails if the target exists.
+                let stats_path = tmp.0.join(format!("pass-{retry}.log"));
+                let stats_str = stats_path.to_string_lossy().into_owned();
+                let stats_opt = two_pass.then_some(stats_str.as_str());
+                let o1 = opts_for(rate, first_pass, stats_opt);
                 let venc = match open_video(c, &o1, cw, ch, probe.fps, fmt, upload.as_ref()) {
                     Ok(v) => v,
                     Err(e) if retry == 0 => {
@@ -1328,7 +1349,7 @@ fn shrink_inner(
                         &mut prog,
                     )?;
                     prog.base = base + span / 2.0;
-                    let o2 = opts_for(rate, Pass::Second);
+                    let o2 = opts_for(rate, Pass::Second, stats_opt);
                     let venc2 = open_video(c, &o2, cw, ch, probe.fps, fmt, upload.as_ref())
                         .map_err(|e| {
                             EncodeError::NoEncoder(vec![format!("{} pass 2: {e}", c.encoder)])
@@ -1569,6 +1590,19 @@ mod tests {
             Some("/t/p.log"),
         );
         assert_eq!(get(&s, "x264-params"), Some("pass=2:stats=/t/p.log"));
+        let w = video_options(
+            Backend::Software,
+            Codec::H264,
+            r,
+            Pass::First,
+            false,
+            60,
+            Some(r"C:\Users\test\pass.log"),
+        );
+        assert_eq!(
+            get(&w, "x264-params"),
+            Some(r"pass=1:stats=C\:\\Users\\test\\pass.log")
+        );
         let s = video_options(
             Backend::Software,
             Codec::H264,
@@ -1597,5 +1631,42 @@ mod tests {
         assert_ne!(d1.0, d2.0);
         assert!(d1.0.is_dir());
         assert!(d2.0.is_dir());
+    }
+
+    #[test]
+    fn x264_accepts_colon_in_escaped_stats_path() {
+        let Some(_) = ff::encoder::find_by_name("libx264") else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let stats = dir.path().join("C:pass.log");
+        let stats_str = stats.to_string_lossy().into_owned();
+        let opts = video_options(
+            Backend::Software,
+            Codec::H264,
+            Rate::Vbr { kbps: 500 },
+            Pass::First,
+            false,
+            60,
+            Some(&stats_str),
+        );
+        let cand = Candidate {
+            backend: Backend::Software,
+            codec: Codec::H264,
+            vendor: revry_core::Vendor::Intel,
+            encoder: "libx264",
+            option_sets: vec![Vec::new()],
+        };
+        if let Err(e) = open_video(
+            &cand,
+            &opts,
+            64,
+            64,
+            Rational(30, 1),
+            Pixel::YUV420P,
+            None,
+        ) {
+            panic!("libx264 failed with colon in stats path: {e}");
+        }
     }
 }

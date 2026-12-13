@@ -22,16 +22,21 @@ pub struct ClipMeta {
     pub thumb: Result<PathBuf, String>,
 }
 
-/// Cache folder: `$XDG_CACHE_HOME/revry/thumbs`, else
-/// `$HOME/.cache/revry/thumbs`.
+/// Cache folder: `%LOCALAPPDATA%\revry\thumbs` on Windows,
+/// `$XDG_CACHE_HOME/revry/thumbs` (else `$HOME/.cache/revry/thumbs`) on Unix.
 pub fn cache_dir() -> PathBuf {
-    std::env::var_os("XDG_CACHE_HOME")
+    #[cfg(target_os = "windows")]
+    let base = std::env::var_os("LOCALAPPDATA")
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    #[cfg(not(target_os = "windows"))]
+    let base = std::env::var_os("XDG_CACHE_HOME")
         .filter(|d| !d.is_empty())
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
-        .unwrap_or_else(std::env::temp_dir)
-        .join("revry")
-        .join("thumbs")
+        .unwrap_or_else(std::env::temp_dir);
+    base.join("revry").join("thumbs")
 }
 
 /// Cache file of a clip. A changed file (size or time) or a new thumbnail

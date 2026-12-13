@@ -4,7 +4,7 @@
 use std::ffi::OsStr;
 use std::io;
 use std::net::Shutdown;
-use std::os::unix::net::UnixStream;
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use revry_core::ipc::{self, Request, Response, StatusInfo};
+use revry_core::ipc::{self, IpcStream, Request, Response, StatusInfo};
 
 /// IPC read and write timeout. The daemon answers `Status` at once.
 const IPC_TIMEOUT: Duration = Duration::from_secs(2);
@@ -142,7 +142,7 @@ impl DaemonState {
 
 /// Send one request and read the answer.
 pub fn request(socket: &Path, req: &Request) -> io::Result<Response> {
-    let mut stream = UnixStream::connect(socket)?;
+    let mut stream = IpcStream::connect(socket)?;
     stream.set_read_timeout(Some(IPC_TIMEOUT))?;
     stream.set_write_timeout(Some(IPC_TIMEOUT))?;
     ipc::write_frame(&mut stream, req)?;
@@ -151,10 +151,18 @@ pub fn request(socket: &Path, req: &Request) -> io::Result<Response> {
 
 /// Cancels a running `shrink` call. The daemon stops the job when the
 /// client closes the socket.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct ShrinkCancel {
     cancelled: Arc<AtomicBool>,
-    stream: Arc<Mutex<Option<UnixStream>>>,
+    stream: Arc<Mutex<Option<IpcStream>>>,
+}
+
+impl std::fmt::Debug for ShrinkCancel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ShrinkCancel")
+            .field("cancelled", &self.cancelled.load(Ordering::Relaxed))
+            .finish_non_exhaustive()
+    }
 }
 
 impl ShrinkCancel {
@@ -180,7 +188,7 @@ pub fn shrink(
     cancel: &ShrinkCancel,
     progress: &std::sync::atomic::AtomicU32,
 ) -> io::Result<Response> {
-    let mut stream = UnixStream::connect(socket)?;
+    let mut stream = IpcStream::connect(socket)?;
     stream.set_write_timeout(Some(IPC_TIMEOUT))?;
     if let Ok(mut slot) = cancel.stream.lock() {
         *slot = Some(stream.try_clone()?);
@@ -224,11 +232,16 @@ pub fn poll(socket: &Path) -> DaemonState {
 
 /// The daemon binary: next to this binary if it is there, else from `PATH`.
 pub fn daemon_program() -> PathBuf {
+    let bin = if cfg!(target_os = "windows") {
+        "revry-daemon.exe"
+    } else {
+        "revry-daemon"
+    };
     std::env::current_exe()
         .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join("revry-daemon")))
+        .and_then(|exe| exe.parent().map(|dir| dir.join(bin)))
         .filter(|path| path.exists())
-        .unwrap_or_else(|| "revry-daemon".into())
+        .unwrap_or_else(|| bin.into())
 }
 
 /// The command that starts a daemon. In an AppImage it is `$APPIMAGE daemon`:
@@ -248,16 +261,16 @@ pub fn start(program: &Path) -> io::Result<()> {
     let appimage = std::env::var_os("APPIMAGE").filter(|v| !v.is_empty());
     let (program, args) = start_command(program, appimage.as_deref());
     let program = program.as_path();
-    let mut child = Command::new(program)
-        .args(args)
+    let mut cmd = Command::new(program);
+    cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .spawn()
-        .map_err(|e| {
-            io::Error::new(e.kind(), format!("cannot start {}: {e}", program.display()))
-        })?;
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    cmd.process_group(0);
+    let mut child = cmd.spawn().map_err(|e| {
+        io::Error::new(e.kind(), format!("cannot start {}: {e}", program.display()))
+    })?;
     let _ = std::thread::Builder::new()
         .name("revry-ui-reap".into())
         .spawn(move || {
@@ -348,9 +361,9 @@ mod tests {
     fn shrink_sends_the_job_and_cancel_closes_the_socket() {
         let dir = tempfile::tempdir().unwrap();
         let sock = dir.path().join("d.sock");
-        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let listener = revry_core::ipc::IpcListener::bind(&sock).unwrap();
         let server = std::thread::spawn(move || {
-            let (mut s, _) = listener.accept().unwrap();
+            let mut s = listener.accept().unwrap();
             let req: Request = ipc::read_frame(&mut s).unwrap();
             assert_eq!(
                 req,
@@ -363,7 +376,7 @@ mod tests {
             ipc::write_frame(&mut s, &Response::Shrunk("/c/a_25mb.mp4".into())).unwrap();
             // The second client waits; its cancel ends the read.
             // The cancel can come before or after the request.
-            let (mut s, _) = listener.accept().unwrap();
+            let mut s = listener.accept().unwrap();
             let mut rest = Vec::new();
             let _ = std::io::Read::read_to_end(&mut s, &mut rest);
         });
@@ -392,9 +405,9 @@ mod tests {
     fn poll_reads_a_status() {
         let dir = tempfile::tempdir().unwrap();
         let sock = dir.path().join("d.sock");
-        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let listener = revry_core::ipc::IpcListener::bind(&sock).unwrap();
         let server = std::thread::spawn(move || {
-            let (mut s, _) = listener.accept().unwrap();
+            let mut s = listener.accept().unwrap();
             let req: Request = ipc::read_frame(&mut s).unwrap();
             assert_eq!(req, Request::Status);
             let info = StatusInfo {
@@ -413,6 +426,7 @@ mod tests {
         assert_eq!(state.footer().text, "REC · 42s");
     }
 
+    #[cfg(unix)]
     #[test]
     fn start_succeeds_for_short_lived_process() {
         start(Path::new("true")).unwrap();

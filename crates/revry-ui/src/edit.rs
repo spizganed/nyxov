@@ -361,12 +361,17 @@ pub fn parse_shrink_mb(text: &str) -> Result<u32, String> {
 /// The text for a failed save: what failed and what to do.
 pub fn save_error_text(errno: Option<i32>, detail: &str, dir: &Path) -> String {
     let dir = dir.display();
+    #[cfg(unix)]
+    if matches!(errno, Some(libc::EDQUOT)) {
+        return format!("The disk is full. Free some space in {dir}, then save again.");
+    }
+    #[cfg(unix)]
+    if matches!(errno, Some(libc::EROFS)) {
+        return format!("The folder {dir} is read-only. Move the clip to a writable folder.");
+    }
     match errno {
-        Some(libc::ENOSPC) | Some(libc::EDQUOT) => {
+        Some(libc::ENOSPC) => {
             format!("The disk is full. Free some space in {dir}, then save again.")
-        }
-        Some(libc::EROFS) => {
-            format!("The folder {dir} is read-only. Move the clip to a writable folder.")
         }
         Some(libc::EACCES) | Some(libc::EPERM) => format!(
             "No permission to write in {dir}. Check the folder permissions, then save again."
@@ -578,6 +583,7 @@ mod tests {
     fn save_errors_say_what_to_do() {
         let dir = Path::new("/clips");
         assert!(save_error_text(Some(libc::ENOSPC), "x", dir).contains("disk is full"));
+        #[cfg(unix)]
         assert!(save_error_text(Some(libc::EROFS), "x", dir).contains("read-only"));
         assert!(save_error_text(Some(libc::EACCES), "x", dir).contains("permission"));
         assert!(save_error_text(None, "ffmpeg: bad data", dir).contains("unchanged"));

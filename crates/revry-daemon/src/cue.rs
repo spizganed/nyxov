@@ -71,29 +71,43 @@ pub fn play_error_chime() {
 
 /// Show a desktop notification for a saved clip. Errors are logged.
 pub fn notify_saved(path: &Path) {
-    let r = notify_rust::Notification::new()
-        .appname("Revry")
-        .summary("Clip saved")
-        .body(&path.display().to_string())
-        .icon("media-record")
-        .timeout(notify_rust::Timeout::Milliseconds(4000))
-        .show();
-    if let Err(e) = r {
-        log::warn!("save notification: {e}");
+    #[cfg(target_os = "linux")]
+    {
+        let r = notify_rust::Notification::new()
+            .appname("Revry")
+            .summary("Clip saved")
+            .body(&path.display().to_string())
+            .icon("media-record")
+            .timeout(notify_rust::Timeout::Milliseconds(4000))
+            .show();
+        if let Err(e) = r {
+            log::warn!("save notification: {e}");
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        log::info!("clip saved: {}", path.display());
     }
 }
 
 /// Show a desktop notification when a clip save fails. Errors are logged.
 pub fn notify_failed(reason: &str) {
-    let r = notify_rust::Notification::new()
-        .appname("Revry")
-        .summary("Clip failed")
-        .body(reason)
-        .icon("dialog-error")
-        .timeout(notify_rust::Timeout::Milliseconds(5000))
-        .show();
-    if let Err(e) = r {
-        log::warn!("error notification: {e}");
+    #[cfg(target_os = "linux")]
+    {
+        let r = notify_rust::Notification::new()
+            .appname("Revry")
+            .summary("Clip failed")
+            .body(reason)
+            .icon("dialog-error")
+            .timeout(notify_rust::Timeout::Milliseconds(5000))
+            .show();
+        if let Err(e) = r {
+            log::warn!("error notification: {e}");
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        log::warn!("clip failed: {reason}");
     }
 }
 

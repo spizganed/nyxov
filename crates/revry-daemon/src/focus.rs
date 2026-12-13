@@ -73,19 +73,29 @@ pub fn running_allowlist_app<'a>(
 /// Polls the focused app and emits changes for `AudioCapture::set_focus`.
 pub struct FocusTracker {
     allowlist_apps: Vec<String>,
+    #[cfg(target_os = "linux")]
     use_x11: bool,
+    #[cfg(target_os = "linux")]
     x11: Option<X11Focus>,
     last: Option<String>,
 }
 
 impl FocusTracker {
     pub fn new(allowlist_apps: Vec<String>) -> Self {
-        let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
-        let display = std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty());
+        #[cfg(target_os = "linux")]
+        {
+            let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+            let display = std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty());
+            return Self {
+                allowlist_apps,
+                use_x11: !wayland && display,
+                x11: None,
+                last: None,
+            };
+        }
+        #[cfg(not(target_os = "linux"))]
         Self {
             allowlist_apps,
-            use_x11: !wayland && display,
-            x11: None,
             last: None,
         }
     }
@@ -107,6 +117,7 @@ impl FocusTracker {
     }
 
     fn detect(&mut self) -> Option<String> {
+        #[cfg(target_os = "linux")]
         if self.use_x11 {
             if self.x11.is_none() {
                 self.x11 = X11Focus::connect();
@@ -124,14 +135,81 @@ impl FocusTracker {
                 }
             }
         }
+        #[cfg(target_os = "windows")]
+        if let Some(app) = win_active_app() {
+            return Some(app);
+        }
         if self.allowlist_apps.is_empty() {
             return None;
         }
-        let names = allowlist::process_names(Path::new("/proc"));
+        let names = allowlist::system_process_names();
         running_allowlist_app(&self.allowlist_apps, names.iter().map(String::as_str))
     }
 }
 
+#[cfg(target_os = "windows")]
+fn win_active_app() -> Option<String> {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+
+    struct Snap(HANDLE);
+    impl Drop for Snap {
+        fn drop(&mut self) {
+            // SAFETY: valid snapshot handle from CreateToolhelp32Snapshot.
+            unsafe {
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
+
+    // SAFETY: GetForegroundWindow has no preconditions.
+    let hwnd = unsafe { GetForegroundWindow() };
+    if hwnd.0.is_null() {
+        return None;
+    }
+    let mut pid: u32 = 0;
+    // SAFETY: hwnd is non-null and pid points to a stack u32.
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    }
+    if pid == 0 {
+        return None;
+    }
+
+    // SAFETY: TH32CS_SNAPPROCESS with pid 0 snapshots all processes without OpenProcess.
+    let handle = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }.ok()?;
+    let snap = Snap(handle);
+    let mut entry = PROCESSENTRY32W {
+        dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: entry.dwSize is initialized and snap.0 is valid.
+    if unsafe { Process32FirstW(snap.0, &mut entry) }.is_ok() {
+        loop {
+            if entry.th32ProcessID == pid {
+                let len = entry
+                    .szExeFile
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(entry.szExeFile.len());
+                let exe = String::from_utf16_lossy(&entry.szExeFile[..len]);
+                let norm = normalize_app_name(&exe);
+                return (!norm.is_empty()).then_some(norm);
+            }
+            // SAFETY: snap.0 and entry are valid.
+            if unsafe { Process32NextW(snap.0, &mut entry) }.is_err() {
+                break;
+            }
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "linux")]
 struct X11Focus {
     conn: x11rb::rust_connection::RustConnection,
     root: u32,
@@ -139,6 +217,7 @@ struct X11Focus {
     net_wm_pid: u32,
 }
 
+#[cfg(target_os = "linux")]
 impl X11Focus {
     fn connect() -> Option<Self> {
         use x11rb::connection::Connection;

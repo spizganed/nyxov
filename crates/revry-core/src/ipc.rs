@@ -4,6 +4,8 @@
 //! `postcard` payload.
 
 use std::io::{self, Read, Write};
+use std::net::Shutdown;
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -70,6 +72,7 @@ pub enum HotkeyBackend {
     Portal,
     X11,
     Evdev,
+    Windows,
 }
 
 /// The save-clip hotkey state.
@@ -163,53 +166,228 @@ fn invalid_data<E: ToString>(err: E) -> io::Error {
 }
 
 /// Default socket path: `$XDG_RUNTIME_DIR/revry/daemon.sock`, else
-/// `/tmp/revry-$UID/daemon.sock`.
+/// `/tmp/revry-$UID/daemon.sock` (on Windows: `%LOCALAPPDATA%\revry\daemon.sock`).
 pub fn socket_path() -> PathBuf {
-    match std::env::var_os("XDG_RUNTIME_DIR").filter(|dir| !dir.is_empty()) {
-        Some(dir) => PathBuf::from(dir).join("revry").join("daemon.sock"),
-        None => {
-            // SAFETY: `getuid` has no preconditions and cannot fail.
-            let uid = unsafe { libc::getuid() };
-            PathBuf::from(format!("/tmp/revry-{uid}")).join("daemon.sock")
+    #[cfg(windows)]
+    {
+        let base = std::env::var_os("LOCALAPPDATA")
+            .filter(|dir| !dir.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        base.join("revry").join("daemon.sock")
+    }
+    #[cfg(not(windows))]
+    {
+        match std::env::var_os("XDG_RUNTIME_DIR").filter(|dir| !dir.is_empty()) {
+            Some(dir) => PathBuf::from(dir).join("revry").join("daemon.sock"),
+            None => {
+                // SAFETY: `getuid` has no preconditions and cannot fail.
+                let uid = unsafe { libc::getuid() };
+                PathBuf::from(format!("/tmp/revry-{uid}")).join("daemon.sock")
+            }
         }
     }
 }
 
-/// Create the parent directory of `socket` with mode 0700. Rejects
-/// symlinks, non-directories, and directories owned by another user.
+/// Cross-platform local IPC listener (`AF_UNIX` on Unix and Windows 10+).
+pub struct IpcListener {
+    #[cfg(unix)]
+    inner: std::os::unix::net::UnixListener,
+    #[cfg(windows)]
+    inner: uds_windows::UnixListener,
+}
+
+impl IpcListener {
+    pub fn bind<P: AsRef<Path>>(path: P) -> io::Result<Self> {
+        #[cfg(unix)]
+        let inner = std::os::unix::net::UnixListener::bind(path)?;
+        #[cfg(windows)]
+        let inner = uds_windows::UnixListener::bind(path)?;
+        Ok(Self { inner })
+    }
+
+    pub fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()> {
+        self.inner.set_nonblocking(nonblocking)
+    }
+
+    pub fn accept(&self) -> io::Result<IpcStream> {
+        let (stream, _) = self.inner.accept()?;
+        // Winsock `accept()` inherits non-blocking mode from the listener;
+        // reset accepted streams to blocking to match POSIX semantics.
+        #[cfg(windows)]
+        stream.set_nonblocking(false)?;
+        Ok(IpcStream { inner: stream })
+    }
+}
+
+/// Cross-platform local IPC stream (`AF_UNIX` on Unix and Windows 10+).
+pub struct IpcStream {
+    #[cfg(unix)]
+    inner: std::os::unix::net::UnixStream,
+    #[cfg(windows)]
+    inner: uds_windows::UnixStream,
+}
+
+impl IpcStream {
+    pub fn connect<P: AsRef<Path>>(path: P) -> io::Result<Self> {
+        #[cfg(unix)]
+        let inner = std::os::unix::net::UnixStream::connect(path)?;
+        #[cfg(windows)]
+        let inner = uds_windows::UnixStream::connect(path)?;
+        Ok(Self { inner })
+    }
+
+    pub fn set_read_timeout(&self, dur: Option<Duration>) -> io::Result<()> {
+        self.inner.set_read_timeout(dur)
+    }
+
+    pub fn set_write_timeout(&self, dur: Option<Duration>) -> io::Result<()> {
+        self.inner.set_write_timeout(dur)
+    }
+
+    pub fn shutdown(&self, how: Shutdown) -> io::Result<()> {
+        self.inner.shutdown(how)
+    }
+
+    pub fn try_clone(&self) -> io::Result<Self> {
+        Ok(Self {
+            inner: self.inner.try_clone()?,
+        })
+    }
+
+    /// Non-blocking check for whether the peer has closed the connection.
+    pub fn peer_closed(&self) -> bool {
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsRawFd;
+            let mut buf = [0u8; 1];
+            // SAFETY: valid fd, 1-byte buffer, non-blocking peek.
+            let n = unsafe {
+                libc::recv(
+                    self.inner.as_raw_fd(),
+                    buf.as_mut_ptr().cast(),
+                    1,
+                    libc::MSG_PEEK | libc::MSG_DONTWAIT,
+                )
+            };
+            if n == 0 {
+                return true;
+            }
+            if n < 0 {
+                let err = io::Error::last_os_error();
+                return !matches!(err.raw_os_error(), Some(libc::EAGAIN | libc::EINTR));
+            }
+            false
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsRawSocket;
+            use windows::Win32::Networking::WinSock::{
+                FD_SET, MSG_PEEK, SOCKET, TIMEVAL, WSAEWOULDBLOCK, WSAGetLastError, recv, select,
+            };
+
+            let raw = self.inner.as_raw_socket() as usize;
+            let mut readfds = FD_SET {
+                fd_count: 1,
+                fd_array: [SOCKET(0); 64],
+            };
+            readfds.fd_array[0] = SOCKET(raw);
+            let timeout = TIMEVAL {
+                tv_sec: 0,
+                tv_usec: 0,
+            };
+            // SAFETY: valid socket in readfds with zero timeout.
+            let ready = unsafe { select(0, Some(&mut readfds), None, None, Some(&timeout)) };
+            if ready <= 0 {
+                return false;
+            }
+            let mut buf = [0u8; 1];
+            // SAFETY: valid socket, 1-byte buffer, peek only.
+            let n = unsafe { recv(SOCKET(raw), &mut buf, MSG_PEEK) };
+            if n == 0 {
+                return true;
+            }
+            if n < 0 {
+                let err = unsafe { WSAGetLastError() };
+                return err != WSAEWOULDBLOCK;
+            }
+            false
+        }
+    }
+}
+
+impl Read for IpcStream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.inner.read(buf)
+    }
+}
+
+impl Write for IpcStream {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.inner.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+/// Create the parent directory of `socket` with mode 0700 (Unix) or user-private
+/// directory (Windows). Rejects symlinks, non-directories, and (on Unix)
+/// directories owned by another user.
 pub fn prepare_socket_dir(socket: &Path) -> io::Result<()> {
     let Some(dir) = socket.parent().filter(|d| !d.as_os_str().is_empty()) else {
         return Ok(());
     };
-    match std::fs::symlink_metadata(dir) {
-        Ok(meta) => {
-            if !meta.file_type().is_dir() {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    format!("{} is not a directory", dir.display()),
-                ));
+    #[cfg(unix)]
+    {
+        match std::fs::symlink_metadata(dir) {
+            Ok(meta) => {
+                if !meta.file_type().is_dir() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        format!("{} is not a directory", dir.display()),
+                    ));
+                }
             }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                std::fs::DirBuilder::new()
+                    .recursive(true)
+                    .mode(0o700)
+                    .create(dir)?;
+            }
+            Err(e) => return Err(e),
         }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            std::fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(dir)?;
-        }
-        Err(e) => return Err(e),
+        // Open without following symlinks so owner check and chmod hit one inode.
+        let fd = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+            .open(dir)?;
+        let meta = fd.metadata()?;
+        // SAFETY: `getuid` has no preconditions and cannot fail.
+        let uid = unsafe { libc::getuid() };
+        check_dir_owner(meta.uid(), uid, dir)?;
+        fd.set_permissions(std::fs::Permissions::from_mode(0o700))
     }
-    // Open without following symlinks so owner check and chmod hit one inode.
-    let fd = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
-        .open(dir)?;
-    let meta = fd.metadata()?;
-    // SAFETY: `getuid` has no preconditions and cannot fail.
-    let uid = unsafe { libc::getuid() };
-    check_dir_owner(meta.uid(), uid, dir)?;
-    fd.set_permissions(std::fs::Permissions::from_mode(0o700))
+    #[cfg(not(unix))]
+    {
+        match std::fs::symlink_metadata(dir) {
+            Ok(meta) => {
+                if !meta.file_type().is_dir() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        format!("{} is not a directory", dir.display()),
+                    ));
+                }
+                Ok(())
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => std::fs::create_dir_all(dir),
+            Err(e) => Err(e),
+        }
+    }
 }
 
+#[cfg(unix)]
 fn check_dir_owner(owner_uid: u32, expected_uid: u32, dir: &Path) -> io::Result<()> {
     if owner_uid != expected_uid {
         return Err(io::Error::new(
@@ -319,6 +497,7 @@ mod tests {
         assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
     }
 
+    #[cfg(unix)]
     #[test]
     fn socket_dir_is_private() {
         let tmp = tempfile::tempdir().unwrap();
@@ -331,6 +510,7 @@ mod tests {
         assert_eq!(mode & 0o777, 0o700);
     }
 
+    #[cfg(unix)]
     #[test]
     fn prepare_socket_dir_rejects_symlink() {
         let tmp = tempfile::tempdir().unwrap();
@@ -342,6 +522,7 @@ mod tests {
         assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
     }
 
+    #[cfg(unix)]
     #[test]
     fn prepare_socket_dir_rejects_foreign_owner() {
         let err = check_dir_owner(9999, 1000, Path::new("/tmp/revry-1000")).unwrap_err();

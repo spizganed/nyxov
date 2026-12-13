@@ -744,10 +744,13 @@ mod tests {
         assert!(publish_no_overwrite(&part, &existing).is_err());
         assert_eq!(std::fs::read(&existing).unwrap(), b"old");
 
-        let dangling = dir.path().join("dangling.mkv");
-        std::os::unix::fs::symlink(dir.path().join("missing"), &dangling).unwrap();
-        assert!(publish_no_overwrite(&part, &dangling).is_err());
-        assert!(dangling.symlink_metadata().is_ok());
+        #[cfg(unix)]
+        {
+            let dangling = dir.path().join("dangling.mkv");
+            std::os::unix::fs::symlink(dir.path().join("missing"), &dangling).unwrap();
+            assert!(publish_no_overwrite(&part, &dangling).is_err());
+            assert!(dangling.symlink_metadata().is_ok());
+        }
 
         let fresh = dir.path().join("fresh.mkv");
         publish_no_overwrite(&part, &fresh).unwrap();

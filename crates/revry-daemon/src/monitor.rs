@@ -1,6 +1,14 @@
 //! Monitor choice from `capture.monitor`.
 
-use revry_capture::x11::MonitorSelect;
+#[cfg(target_os = "linux")]
+pub use revry_capture::x11::MonitorSelect;
+
+#[cfg(not(target_os = "linux"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MonitorSelect {
+    Active,
+    Index(usize),
+}
 
 /// Zero-based index of a monitor number from 1. `active` (and any text
 /// that is not a number from 1) gives `None`.

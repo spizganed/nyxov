@@ -734,6 +734,7 @@ async fn settings_change_saves_config_and_recommended_resets(cx: &mut TestAppCon
     });
 }
 
+#[cfg(unix)]
 #[gpui_kit::test]
 async fn upload_popover_lists_remotes_and_uploads(cx: &mut TestAppContext) {
     use revry_ui::ui::UploadRemotes;
@@ -1463,6 +1464,7 @@ async fn window_options_uses_desktop_app_id(cx: &mut TestAppContext) {
     });
 }
 
+#[cfg(unix)]
 #[gpui_kit::test]
 async fn sftp_form_shows_key_file_field_only_for_sftp(cx: &mut TestAppContext) {
     use revry_ui::setup::Category;

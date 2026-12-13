@@ -4,13 +4,18 @@
 //! The UI calls it at each start and when the switch changes, so a moved
 //! or renamed AppImage gets a fresh entry.
 
+#[cfg(not(target_os = "windows"))]
 use std::ffi::OsStr;
+#[cfg(not(target_os = "windows"))]
 use std::io;
+#[cfg(not(target_os = "windows"))]
 use std::path::{Path, PathBuf};
 
+#[cfg(not(target_os = "windows"))]
 /// File name of the entry, below `<config home>/autostart`.
 const FILE_NAME: &str = "dev.revry.Revry.Daemon.desktop";
 
+#[cfg(not(target_os = "windows"))]
 /// Quote one argument of an `Exec` key (Desktop Entry spec).
 fn quote(arg: &str) -> String {
     let mut out = String::from("\"");
@@ -30,6 +35,7 @@ fn quote(arg: &str) -> String {
     out
 }
 
+#[cfg(not(target_os = "windows"))]
 /// The `Exec` value: `"$APPIMAGE" daemon` for an AppImage, else the `revry`
 /// CLI next to `revry-ui` (`cli`), else `revry` from `PATH`.
 pub fn exec_line(appimage: Option<&OsStr>, cli: Option<&Path>) -> String {
@@ -41,6 +47,7 @@ pub fn exec_line(appimage: Option<&OsStr>, cli: Option<&Path>) -> String {
     format!("{program} daemon")
 }
 
+#[cfg(not(target_os = "windows"))]
 fn entry(exec: &str) -> String {
     format!(
         "[Desktop Entry]\n\
@@ -54,6 +61,7 @@ fn entry(exec: &str) -> String {
     )
 }
 
+#[cfg(not(target_os = "windows"))]
 /// Make the entry below `config_home` match `enabled`. A file that is
 /// already right stays untouched.
 pub fn reconcile(config_home: &Path, enabled: bool, exec: &str) -> io::Result<()> {
@@ -74,6 +82,7 @@ pub fn reconcile(config_home: &Path, enabled: bool, exec: &str) -> io::Result<()
     std::fs::rename(&tmp, &path)
 }
 
+#[cfg(not(target_os = "windows"))]
 /// `reconcile` with the real environment. Logs a failure.
 pub fn apply(enabled: bool) {
     // Flatpak needs the Background portal for this. Not done yet.
@@ -95,7 +104,138 @@ pub fn apply(enabled: bool) {
     }
 }
 
-#[cfg(test)]
+#[cfg(target_os = "windows")]
+const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+#[cfg(target_os = "windows")]
+const VALUE_NAME: &str = "Revry";
+
+#[cfg(target_os = "windows")]
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+#[cfg(target_os = "windows")]
+fn daemon_command() -> String {
+    let cli = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join("revry.exe")))
+        .filter(|p| p.exists());
+    match cli {
+        Some(p) => format!("\"{}\" daemon", p.display()),
+        None => "revry daemon".to_string(),
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub fn enable() -> std::io::Result<()> {
+    use windows::Win32::System::Registry::{
+        HKEY, HKEY_CURRENT_USER, KEY_WRITE, REG_SZ, RegCloseKey, RegOpenKeyExW, RegSetValueExW,
+    };
+    use windows::core::PCWSTR;
+
+    let subkey = wide(RUN_KEY);
+    let name = wide(VALUE_NAME);
+    let cmd = wide(&daemon_command());
+    let mut key = HKEY::default();
+    // SAFETY: `subkey` is NUL-terminated and `key` is a valid out-pointer.
+    unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR(subkey.as_ptr()),
+            Some(0),
+            KEY_WRITE,
+            &mut key,
+        )
+    }
+    .ok()
+    .map_err(|e| std::io::Error::other(e.to_string()))?;
+    // SAFETY: `cmd` is NUL-terminated UTF-16; slice length is in bytes.
+    let bytes = unsafe { std::slice::from_raw_parts(cmd.as_ptr().cast::<u8>(), cmd.len() * 2) };
+    let res = unsafe { RegSetValueExW(key, PCWSTR(name.as_ptr()), Some(0), REG_SZ, Some(bytes)) };
+    // SAFETY: `key` was opened by `RegOpenKeyExW`.
+    unsafe {
+        let _ = RegCloseKey(key);
+    }
+    res.ok().map_err(|e| std::io::Error::other(e.to_string()))
+}
+
+#[cfg(target_os = "windows")]
+pub fn disable() -> std::io::Result<()> {
+    use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
+    use windows::Win32::System::Registry::{
+        HKEY, HKEY_CURRENT_USER, KEY_WRITE, RegCloseKey, RegDeleteValueW, RegOpenKeyExW,
+    };
+    use windows::core::PCWSTR;
+
+    let subkey = wide(RUN_KEY);
+    let name = wide(VALUE_NAME);
+    let mut key = HKEY::default();
+    // SAFETY: `subkey` is NUL-terminated and `key` is a valid out-pointer.
+    unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR(subkey.as_ptr()),
+            Some(0),
+            KEY_WRITE,
+            &mut key,
+        )
+    }
+    .ok()
+    .map_err(|e| std::io::Error::other(e.to_string()))?;
+    // SAFETY: `name` is NUL-terminated UTF-16 and `key` is open.
+    let res = unsafe { RegDeleteValueW(key, PCWSTR(name.as_ptr())) };
+    // SAFETY: `key` was opened by `RegOpenKeyExW`.
+    unsafe {
+        let _ = RegCloseKey(key);
+    }
+    if res == ERROR_FILE_NOT_FOUND {
+        return Ok(());
+    }
+    res.ok().map_err(|e| std::io::Error::other(e.to_string()))
+}
+
+#[cfg(target_os = "windows")]
+pub fn is_enabled() -> bool {
+    use windows::Win32::System::Registry::{
+        HKEY, HKEY_CURRENT_USER, KEY_READ, RegCloseKey, RegOpenKeyExW, RegQueryValueExW,
+    };
+    use windows::core::PCWSTR;
+
+    let subkey = wide(RUN_KEY);
+    let name = wide(VALUE_NAME);
+    let mut key = HKEY::default();
+    // SAFETY: `subkey` is NUL-terminated and `key` is a valid out-pointer.
+    if unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR(subkey.as_ptr()),
+            Some(0),
+            KEY_READ,
+            &mut key,
+        )
+    }
+    .is_err()
+    {
+        return false;
+    }
+    // SAFETY: `name` is NUL-terminated UTF-16 and `key` is open.
+    let res = unsafe { RegQueryValueExW(key, PCWSTR(name.as_ptr()), None, None, None, None) };
+    // SAFETY: `key` was opened by `RegOpenKeyExW`.
+    unsafe {
+        let _ = RegCloseKey(key);
+    }
+    res.is_ok()
+}
+
+#[cfg(target_os = "windows")]
+pub fn apply(enabled: bool) {
+    let res = if enabled { enable() } else { disable() };
+    if let Err(e) = res {
+        log::warn!("autostart entry: {e}");
+    }
+}
+
+#[cfg(all(test, not(target_os = "windows")))]
 mod tests {
     use super::*;
 

@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -67,6 +69,7 @@ fn main() -> ExitCode {
         }
     };
     let stop = Arc::new(AtomicBool::new(false));
+    #[cfg(unix)]
     for sig in [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM] {
         if let Err(e) = signal_hook::flag::register(sig, Arc::clone(&stop)) {
             log::error!("signal handler: {e}");
@@ -91,17 +94,31 @@ fn main() -> ExitCode {
     let _ = std::fs::remove_file(&path);
     log::info!("stopped");
     if daemon.restart_requested() {
-        // Same PID, so a service manager keeps supervising the daemon.
-        // Prefer the on-disk binary so a self-update runs the new version.
-        use std::os::unix::process::CommandExt;
-        let mut args = std::env::args_os();
-        let mut cmd = std::process::Command::new(revry_daemon::self_exe());
-        if let Some(arg0) = args.next() {
-            cmd.arg0(arg0);
+        #[cfg(unix)]
+        {
+            // Same PID, so a service manager keeps supervising the daemon.
+            // Prefer the on-disk binary so a self-update runs the new version.
+            use std::os::unix::process::CommandExt;
+            let mut args = std::env::args_os();
+            let mut cmd = std::process::Command::new(revry_daemon::self_exe());
+            if let Some(arg0) = args.next() {
+                cmd.arg0(arg0);
+            }
+            let e = cmd.args(args).exec();
+            log::error!("restart: cannot start again: {e}");
+            return ExitCode::FAILURE;
         }
-        let e = cmd.args(args).exec();
-        log::error!("restart: cannot start again: {e}");
-        return ExitCode::FAILURE;
+        #[cfg(not(unix))]
+        {
+            let args: Vec<_> = std::env::args_os().skip(1).collect();
+            if let Err(e) = std::process::Command::new(revry_daemon::self_exe())
+                .args(args)
+                .spawn()
+            {
+                log::error!("restart: cannot start again: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
     }
     ExitCode::SUCCESS
 }
@@ -110,17 +127,20 @@ fn main() -> ExitCode {
 /// `/proc/self/exe` (restart, Shrink job) names the process `exe`, which
 /// `pgrep revry-daemon` and the service status do not find.
 fn set_process_name() {
-    let Some(arg0) = std::env::args_os().next() else {
-        return;
-    };
-    let path = std::path::PathBuf::from(arg0);
-    let Some(name) = path.file_name() else {
-        return;
-    };
-    let Ok(name) = std::ffi::CString::new(name.as_encoded_bytes()) else {
-        return;
-    };
-    // SAFETY: PR_SET_NAME reads a NUL-terminated string; the kernel cuts
-    // it to 15 bytes.
-    unsafe { libc::prctl(libc::PR_SET_NAME, name.as_ptr()) };
+    #[cfg(target_os = "linux")]
+    {
+        let Some(arg0) = std::env::args_os().next() else {
+            return;
+        };
+        let path = std::path::PathBuf::from(arg0);
+        let Some(name) = path.file_name() else {
+            return;
+        };
+        let Ok(name) = std::ffi::CString::new(name.as_encoded_bytes()) else {
+            return;
+        };
+        // SAFETY: PR_SET_NAME reads a NUL-terminated string; the kernel cuts
+        // it to 15 bytes.
+        unsafe { libc::prctl(libc::PR_SET_NAME, name.as_ptr()) };
+    }
 }

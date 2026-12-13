@@ -11,6 +11,8 @@ description = "Revry capture: Wayland portal + PipeWire (DMA-BUF and SHM) and X1
 [dependencies]
 crossbeam-channel = "0.5"
 log = "0.4"
+
+[target.'cfg(unix)'.dependencies]
 libc.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -19,6 +21,16 @@ pipewire = { version = "0.10", features = ["v0_3_65"] }
 x11rb = { version = "0.14", features = ["shm", "randr", "damage"] }
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync"] }
 futures-util = { version = "0.3", default-features = false }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_System_Performance",
+] }
 
 [dev-dependencies]
 tempfile.workspace = true

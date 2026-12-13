@@ -4,6 +4,7 @@
 //! works before the daemon runs (first launch). The track comes from the
 //! same classifier as the daemon (`revry_audio::classify`).
 
+#[cfg(target_os = "linux")]
 use std::process::{Command, Stdio};
 
 use revry_audio::{NodeInfo, NodeKind, RoutingRules, Track, classify};
@@ -97,6 +98,7 @@ pub fn parse(json: &str, split: bool) -> Result<Vec<AudioApp>, String> {
 }
 
 /// Run `pw-dump` and read the apps. An error says what to do.
+#[cfg(target_os = "linux")]
 pub fn detect(split: bool) -> Result<Vec<AudioApp>, String> {
     let out = Command::new("pw-dump")
         .stdin(Stdio::null())
@@ -107,6 +109,11 @@ pub fn detect(split: bool) -> Result<Vec<AudioApp>, String> {
         return Err("pw-dump cannot reach PipeWire. Check that PipeWire runs".into());
     }
     parse(&String::from_utf8_lossy(&out.stdout), split)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn detect(_split: bool) -> Result<Vec<AudioApp>, String> {
+    Ok(Vec::new())
 }
 
 #[cfg(test)]

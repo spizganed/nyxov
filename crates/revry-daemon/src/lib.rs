@@ -13,10 +13,11 @@ pub mod pipeline;
 pub mod shrink_job;
 pub mod tray;
 
+#[cfg(unix)]
 use std::ffi::OsString;
 use std::io;
+#[cfg(unix)]
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -24,7 +25,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use revry_audio::RoutingRules;
-use revry_core::ipc::{self, DaemonInfo, HotkeyInfo, Request, Response, StatusInfo};
+use revry_core::ipc::{
+    self, DaemonInfo, HotkeyInfo, IpcListener, IpcStream, Request, Response, StatusInfo,
+};
 use revry_core::{CaptureMode, Config, ContainerKind, EncodeOverrides, GpuProfile, ProfileSet};
 use revry_encode::{BackendPreference, Container, DEFAULT_AUDIO_BITRATE, Snapshot, StreamParams};
 
@@ -44,6 +47,7 @@ const CLIENT_IDLE: Duration = Duration::from_secs(30);
 /// read.
 const CLIENT_WRITE: Duration = Duration::from_secs(10);
 /// Fallback path for the running binary when no file exists on disk.
+#[cfg(unix)]
 pub const SELF_EXE: &str = "/proc/self/exe";
 
 /// Return the on-disk binary path for `exe` (stripping Linux's `" (deleted)"`
@@ -52,6 +56,7 @@ pub const SELF_EXE: &str = "/proc/self/exe";
 /// Inside an AppImage, `current_exe` points to the mounted `revry-daemon`
 /// binary; the `.AppImage` entry point runs the `revry` CLI (see
 /// `packaging/linux/Packager.toml`), so `APPIMAGE` is not exec'd directly.
+#[cfg(unix)]
 pub fn resolve_exe(exe: Option<&Path>) -> PathBuf {
     if let Some(path) = exe {
         let bytes = path.as_os_str().as_bytes();
@@ -68,7 +73,14 @@ pub fn resolve_exe(exe: Option<&Path>) -> PathBuf {
 
 /// The daemon binary on disk, or [`SELF_EXE`] when missing.
 pub fn self_exe() -> PathBuf {
-    resolve_exe(std::env::current_exe().ok().as_deref())
+    #[cfg(unix)]
+    {
+        resolve_exe(std::env::current_exe().ok().as_deref())
+    }
+    #[cfg(not(unix))]
+    {
+        std::env::current_exe().unwrap_or_else(|_| PathBuf::from("revry-daemon.exe"))
+    }
 }
 /// Shutdown waits this long for Shrink jobs to clean up.
 const JOB_WAIT: Duration = Duration::from_secs(30);
@@ -156,7 +168,7 @@ pub fn pipeline_spec(opts: &Options) -> (Result<PipelineSpec, String>, DaemonInf
         }
         None => {
             let set = ProfileSet::builtin();
-            let gpus = revry_core::gpu::probe_drm(Path::new("/sys/class/drm"));
+            let gpus = revry_core::gpu::probe_system();
             let gpu = revry_core::gpu::pick_gpu(&gpus);
             // The probe opens real encoders: run it once here, before the
             // recording encoder opens. Both profiles below use this result.
@@ -213,7 +225,7 @@ pub fn pipeline_spec(opts: &Options) -> (Result<PipelineSpec, String>, DaemonInf
             source,
             monitor: match &opts.config.capture {
                 CaptureMode::Desktop { monitor } => monitor::parse_select(monitor),
-                _ => revry_capture::x11::MonitorSelect::Active,
+                _ => monitor::MonitorSelect::Active,
             },
             allowlist_apps,
         }
@@ -810,7 +822,7 @@ pub fn spawn_controller(daemon: &Arc<Daemon>) -> io::Result<std::thread::JoinHan
                     && last_poll.is_none_or(|t| t.elapsed() >= ALLOWLIST_POLL)
                 {
                     last_poll = Some(Instant::now());
-                    let names = allowlist::process_names(Path::new("/proc"));
+                    let names = allowlist::system_process_names();
                     d.set_wanted(allowlist::any_running(
                         apps,
                         names.iter().map(String::as_str),
@@ -869,10 +881,10 @@ fn run_start<T: Send + 'static>(
 
 /// Bind the socket at `path`. Remove a stale socket file first.
 /// Fail if a daemon answers on the path.
-pub fn bind(path: &Path) -> io::Result<UnixListener> {
+pub fn bind(path: &Path) -> io::Result<IpcListener> {
     ipc::prepare_socket_dir(path)?;
     if path.exists() {
-        match UnixStream::connect(path) {
+        match IpcStream::connect(path) {
             Ok(_) => {
                 return Err(io::Error::new(
                     io::ErrorKind::AddrInUse,
@@ -885,18 +897,18 @@ pub fn bind(path: &Path) -> io::Result<UnixListener> {
             Err(e) => return Err(e),
         }
     }
-    UnixListener::bind(path)
+    IpcListener::bind(path)
 }
 
 /// Accept clients until the stop flag is set. One thread serves each client.
-pub fn serve(listener: &UnixListener, daemon: &Arc<Daemon>) {
+pub fn serve(listener: &IpcListener, daemon: &Arc<Daemon>) {
     if let Err(e) = listener.set_nonblocking(true) {
         log::error!("set_nonblocking: {e}");
         return;
     }
     while !daemon.stop.load(Ordering::Relaxed) {
         match listener.accept() {
-            Ok((stream, _)) => {
+            Ok(stream) => {
                 let d = Arc::clone(daemon);
                 std::thread::spawn(move || {
                     if let Err(e) = handle_client(stream, &d) {
@@ -917,38 +929,18 @@ pub fn serve(listener: &UnixListener, daemon: &Arc<Daemon>) {
 
 /// True when the peer closed the socket. A client waits for the answer and
 /// sends nothing, so a readable socket with 0 bytes means it left.
-fn client_gone(stream: &UnixStream) -> bool {
-    use std::os::fd::AsRawFd;
-    let mut byte = 0u8;
-    // SAFETY: `byte` is valid for 1 byte and the fd lives as long as
-    // `stream`. MSG_PEEK keeps the data, MSG_DONTWAIT never blocks.
-    let n = unsafe {
-        libc::recv(
-            stream.as_raw_fd(),
-            std::ptr::from_mut(&mut byte).cast(),
-            1,
-            libc::MSG_PEEK | libc::MSG_DONTWAIT,
-        )
-    };
-    if n == 0 {
-        return true;
-    }
-    if n < 0 {
-        let err = io::Error::last_os_error();
-        return !matches!(err.raw_os_error(), Some(libc::EAGAIN | libc::EINTR));
-    }
-    false
+fn client_gone(stream: &IpcStream) -> bool {
+    stream.peer_closed()
 }
 
-fn handle_client(stream: UnixStream, daemon: &Daemon) -> io::Result<()> {
+fn handle_client(stream: IpcStream, daemon: &Daemon) -> io::Result<()> {
     serve_client(stream, daemon, CLIENT_IDLE)
 }
 
 /// Answer the requests of one client. A client that sends no request for
 /// `idle`, or does not read an answer for [`CLIENT_WRITE`], is dropped, so
 /// a stuck client never holds a thread.
-fn serve_client(mut stream: UnixStream, daemon: &Daemon, idle: Duration) -> io::Result<()> {
-    stream.set_nonblocking(false)?;
+fn serve_client(mut stream: IpcStream, daemon: &Daemon, idle: Duration) -> io::Result<()> {
     stream.set_read_timeout(Some(idle))?;
     stream.set_write_timeout(Some(CLIENT_WRITE))?;
     loop {
@@ -1014,7 +1006,7 @@ fn serve_client(mut stream: UnixStream, daemon: &Daemon, idle: Duration) -> io::
 /// Run the daemon on `listener` until the stop flag is set: the
 /// controller, the desktop parts (tray, hotkeys) when asked, the IPC
 /// server. Stops the pipeline before it returns.
-pub fn run(listener: &UnixListener, daemon: &Arc<Daemon>, desktop: bool) {
+pub fn run(listener: &IpcListener, daemon: &Arc<Daemon>, desktop: bool) {
     let controller = match spawn_controller(daemon) {
         Ok(t) => Some(t),
         Err(e) => {
@@ -1299,8 +1291,12 @@ mod tests {
 
     #[test]
     fn an_idle_client_is_dropped() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sock = tmp.path().join("idle.sock");
+        let listener = bind(&sock).unwrap();
         let d = synthetic_daemon(Config::default());
-        let (server, mut client) = UnixStream::pair().unwrap();
+        let mut client = IpcStream::connect(&sock).unwrap();
+        let server = listener.accept().unwrap();
         let started = Instant::now();
         let t = std::thread::spawn(move || serve_client(server, &d, Duration::from_millis(200)));
         t.join().unwrap().unwrap();
@@ -1320,6 +1316,7 @@ mod tests {
         assert_eq!(b.file_name().unwrap(), "a_10mb_2.mp4");
     }
 
+    #[cfg(unix)]
     #[test]
     fn resolve_exe_prefers_on_disk_binary() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1354,7 +1351,7 @@ mod tests {
                 let d = Arc::clone(&d);
                 std::thread::spawn(move || serve(&listener, &d))
             };
-            let mut client = UnixStream::connect(&sock).unwrap();
+            let mut client = IpcStream::connect(&sock).unwrap();
             ipc::write_frame(&mut client, &req).unwrap();
             let resp: Response = ipc::read_frame(&mut client).unwrap();
             assert_eq!(resp, Response::Ok);

@@ -13,6 +13,15 @@ serde.workspace = true
 toml.workspace = true
 toml_edit.workspace = true
 postcard.workspace = true
-libc.workspace = true
 jiff.workspace = true
 tempfile.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+uds_windows = "1.1"
+windows = { version = "0.61", features = [
+    "Win32_Graphics_Dxgi",
+    "Win32_Networking_WinSock",
+] }

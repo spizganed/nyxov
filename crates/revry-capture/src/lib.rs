@@ -31,6 +31,8 @@ pub mod token;
 pub mod wayland;
 #[cfg(target_os = "linux")]
 pub mod x11;
+#[cfg(target_os = "windows")]
+pub mod win_dxgi;
 
 pub use diagnostics::{BackendKind, Diagnostics};
 pub use formats::DmaBufFormats;
@@ -71,6 +73,8 @@ pub enum CaptureError {
     PipeWire(String),
     /// The X server failed.
     X11(String),
+    /// Windows DXGI/WGC capture failed.
+    Windows(String),
     /// The user stopped the screen share (the portal session closed or
     /// the stream lost its producer).
     ShareEnded,
@@ -89,6 +93,7 @@ impl fmt::Display for CaptureError {
             Self::NoStream => write!(f, "ScreenCast portal: portal returned no stream"),
             Self::PipeWire(e) => write!(f, "PipeWire: {e}"),
             Self::X11(e) => write!(f, "X11: {e}"),
+            Self::Windows(e) => write!(f, "Windows capture: {e}"),
             Self::ShareEnded => write!(f, "the screen share was stopped"),
             Self::Aborted => write!(f, "the capture start was cancelled"),
             Self::AlreadyRunning => write!(f, "capture is already running"),
@@ -157,6 +162,21 @@ impl Cancel {
     }
 }
 
+#[cfg(not(target_os = "linux"))]
+#[derive(Clone, Default)]
+pub struct Cancel(Arc<std::sync::atomic::AtomicBool>);
+
+#[cfg(not(target_os = "linux"))]
+impl Cancel {
+    pub fn cancel(&self) {
+        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
 /// Capture settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CaptureConfig {
@@ -190,7 +210,9 @@ impl CaptureSource {
         Ok(match backend::choose_backend(wayland, portal, x11)? {
             BackendKind::Wayland => Self::Wayland(wayland::WaylandCapture::new(config.fps)),
             BackendKind::X11 => Self::X11(x11::X11Capture::new(config.fps, None)),
-            BackendKind::None => unreachable!("choose_backend never returns None"),
+            BackendKind::Dxgi | BackendKind::None => {
+                unreachable!("choose_backend never returns Dxgi/None")
+            }
         })
     }
 
@@ -274,10 +296,72 @@ impl Drop for CaptureSource {
     }
 }
 
+#[cfg(target_os = "windows")]
+pub enum CaptureSource {
+    Dxgi(win_dxgi::DxgiCapture),
+}
+
+#[cfg(target_os = "windows")]
+impl CaptureSource {
+    pub fn detect(config: CaptureConfig) -> Result<Self, CaptureError> {
+        Ok(Self::Dxgi(win_dxgi::DxgiCapture::new(config.fps, None)))
+    }
+
+    pub fn kind(&self) -> BackendKind {
+        BackendKind::Dxgi
+    }
+
+    pub fn start(
+        &mut self,
+        sender: crossbeam_channel::Sender<CapturedFrame>,
+        _cancel: &Cancel,
+    ) -> Result<(), CaptureError> {
+        match self {
+            Self::Dxgi(c) => c.start(sender),
+        }
+    }
+
+    pub fn stop(&mut self) {
+        match self {
+            Self::Dxgi(c) => c.stop(),
+        }
+    }
+
+    pub fn is_running(&self) -> bool {
+        match self {
+            Self::Dxgi(c) => c.is_running(),
+        }
+    }
+
+    pub fn take_error(&self) -> Option<CaptureError> {
+        match self {
+            Self::Dxgi(c) => c.take_error(),
+        }
+    }
+
+    pub fn diagnostics(&self) -> Diagnostics {
+        match self {
+            Self::Dxgi(c) => c.diagnostics(),
+        }
+    }
+
+    pub fn set_dmabuf_formats(&mut self, _formats: DmaBufFormats) {}
+
+    pub fn report_dmabuf_failure(&self, _modifier: Option<u64>) {}
+}
+
+#[cfg(target_os = "windows")]
+impl Drop for CaptureSource {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn cancel_ends_a_waiting_future_and_a_ready_future_wins() {
         let rt = tokio::runtime::Builder::new_current_thread()

@@ -251,6 +251,7 @@ mod tests {
         (dir, paths)
     }
 
+    #[cfg(unix)]
     #[test]
     fn connect_walks_the_state_machine_and_lists_the_remote() {
         let (dir, paths) = fake();
@@ -293,6 +294,7 @@ mod tests {
         assert!(error_text(&err).contains("client ID"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn nas_test_failure_removes_the_remote() {
         let (_dir, paths) = fake();
@@ -314,6 +316,7 @@ mod tests {
         assert_eq!(list(&paths).unwrap().len(), 1);
     }
 
+    #[cfg(unix)]
     #[test]
     fn sftp_key_file_makes_password_optional_and_writes_key_file() {
         let (_dir, paths) = fake();
@@ -345,6 +348,7 @@ mod tests {
         assert!(!conf.contains("pass ="));
     }
 
+    #[cfg(unix)]
     #[test]
     fn upload_reports_progress_failure_and_cancel() {
         let (dir, paths) = fake();

@@ -21,8 +21,12 @@
 //! unstable JSON), the GPU load (NVIDIA has no `drm-engine` fdinfo and a
 //! total since start flags every browser).
 
-use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+#[cfg(target_os = "linux")]
+use std::collections::HashMap;
+use std::collections::HashSet;
+#[cfg(target_os = "linux")]
+use std::path::Path;
+use std::path::PathBuf;
 
 use crate::pwapps::AudioApp;
 
@@ -50,6 +54,7 @@ pub struct ScanRoots {
 }
 
 impl ScanRoots {
+    #[cfg(target_os = "linux")]
     pub fn system() -> Self {
         let home = std::env::var_os("HOME")
             .map(PathBuf::from)
@@ -76,8 +81,20 @@ impl ScanRoots {
             data_dirs,
         }
     }
+
+    #[cfg(not(target_os = "linux"))]
+    pub fn system() -> Self {
+        Self {
+            proc: PathBuf::new(),
+            home: std::env::var_os("USERPROFILE")
+                .map(PathBuf::from)
+                .unwrap_or_default(),
+            data_dirs: Vec::new(),
+        }
+    }
 }
 
+#[cfg(target_os = "linux")]
 #[derive(Debug, Clone)]
 struct Proc {
     pid: u32,
@@ -90,6 +107,7 @@ struct Proc {
     ticks: u64,
 }
 
+#[cfg(target_os = "linux")]
 impl Proc {
     /// The name that the daemon matches: base of `argv[0]`, else `comm`.
     /// Electron and Chromium put the whole command line into `argv[0]`, so
@@ -121,6 +139,7 @@ fn strip_exe(name: &str) -> String {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn read_procs(root: &Path) -> HashMap<u32, Proc> {
     let mut out = HashMap::new();
     let Ok(entries) = std::fs::read_dir(root) else {
@@ -172,6 +191,7 @@ fn read_procs(root: &Path) -> HashMap<u32, Proc> {
 
 /// `(ppid, utime + stime)` of a `/proc/<pid>/stat` line. The name field
 /// can hold spaces and brackets, so the parse starts after the last `)`.
+#[cfg(target_os = "linux")]
 fn parse_stat(stat: &str) -> Option<(u32, u64)> {
     let rest = stat.get(stat.rfind(')')? + 1..)?;
     let f: Vec<&str> = rest.split_whitespace().collect();
@@ -180,11 +200,13 @@ fn parse_stat(stat: &str) -> Option<(u32, u64)> {
     Some((ppid, ticks))
 }
 
+#[cfg(target_os = "linux")]
 fn is_valid_app_id(id: &str) -> bool {
     !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) && id != "0"
 }
 
 /// The Steam app ID from `/proc/<pid>/environ` (`SteamAppId` or `SteamGameId`).
+#[cfg(target_os = "linux")]
 fn environ_app_id(raw: &[u8]) -> Option<String> {
     let mut game_id = None;
     for entry in raw.split(|&b| b == 0) {
@@ -206,6 +228,7 @@ fn environ_app_id(raw: &[u8]) -> Option<String> {
 }
 
 /// The id of `SteamLaunch AppId=<id>` in a reaper command line.
+#[cfg(target_os = "linux")]
 fn reaper_app_id(p: &Proc) -> Option<String> {
     if p.name() != "reaper" {
         return None;
@@ -258,6 +281,7 @@ fn is_helper(name: &str) -> bool {
         || n.contains("crash")
 }
 
+#[cfg(target_os = "linux")]
 /// Existing Steam installation roots under `home`.
 fn steam_roots(home: &Path) -> Vec<PathBuf> {
     [
@@ -272,6 +296,7 @@ fn steam_roots(home: &Path) -> Vec<PathBuf> {
 
 /// Steam library folders: the Steam roots and the `path` lines of
 /// `libraryfolders.vdf`.
+#[cfg(target_os = "linux")]
 fn steam_libraries(roots: &[PathBuf]) -> Vec<PathBuf> {
     let mut libs: Vec<PathBuf> = Vec::new();
     for root in roots {
@@ -299,6 +324,7 @@ fn steam_libraries(roots: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 /// `"key"  "value"` on one line (the Valve text format).
+#[cfg(target_os = "linux")]
 fn vdf_pair(line: &str) -> Option<(String, String)> {
     let mut parts = line.split('"');
     parts.next()?;
@@ -310,11 +336,13 @@ fn vdf_pair(line: &str) -> Option<(String, String)> {
 
 /// Parsed `appmanifest_<id>.acf` data across all Steam libraries.
 #[derive(Debug, Default)]
+#[cfg(target_os = "linux")]
 struct SteamLibrary {
     titles: HashMap<String, String>,
     by_installdir: HashMap<String, String>,
 }
 
+#[cfg(target_os = "linux")]
 impl SteamLibrary {
     fn load(libs: &[PathBuf]) -> Self {
         let mut out = Self::default();
@@ -394,6 +422,7 @@ impl SteamLibrary {
 }
 
 /// Extract `<dir>` from `.../steamapps/common/<dir>/...` (POSIX or Wine paths).
+#[cfg(target_os = "linux")]
 fn steamapps_common_dir(path: &str) -> Option<String> {
     let normalized = path.replace('\\', "/");
     let lower = normalized.to_lowercase();
@@ -407,6 +436,7 @@ fn steamapps_common_dir(path: &str) -> Option<String> {
 /// Find a Steam game's icon in `appcache/librarycache`. Checks both the
 /// nested `<appid>/` layout (hash icon, `icon.*`, header) and the flat
 /// `<appid>_icon.jpg` layout.
+#[cfg(target_os = "linux")]
 fn steam_icon(roots: &[PathBuf], id: &str) -> Option<PathBuf> {
     for root in roots {
         let cache = root.join("appcache/librarycache");
@@ -460,6 +490,7 @@ fn steam_icon(roots: &[PathBuf], id: &str) -> Option<PathBuf> {
 }
 
 #[derive(Debug, Clone)]
+#[cfg(target_os = "linux")]
 struct Desktop {
     title: String,
     icon: Option<String>,
@@ -467,6 +498,7 @@ struct Desktop {
 
 /// The `.desktop` files, by the lower case names that a process can have.
 /// The first file wins, so the user's own folder beats the system.
+#[cfg(target_os = "linux")]
 fn desktop_index(data_dirs: &[PathBuf]) -> HashMap<String, Desktop> {
     let mut map: HashMap<String, Desktop> = HashMap::new();
     for dir in data_dirs {
@@ -494,6 +526,7 @@ fn desktop_index(data_dirs: &[PathBuf]) -> HashMap<String, Desktop> {
     map
 }
 
+#[cfg(target_os = "linux")]
 fn parse_desktop(text: &str, path: &Path) -> Option<(Desktop, Vec<String>)> {
     let (mut name, mut exec, mut icon, mut wm) = (None, None, None, None);
     let (mut app, mut hidden) = (false, false);
@@ -537,6 +570,7 @@ fn parse_desktop(text: &str, path: &Path) -> Option<(Desktop, Vec<String>)> {
 
 /// The program of an `Exec` line, lower case. Skips `env A=b`; a Flatpak
 /// line gives `--command=` or the last part of the app id.
+#[cfg(target_os = "linux")]
 fn exec_binary(exec: &str) -> Option<String> {
     let mut tokens = exec
         .split_whitespace()
@@ -557,6 +591,7 @@ fn exec_binary(exec: &str) -> Option<String> {
 
 /// Find an icon file: an absolute path, else the hicolor theme (48 and
 /// 64 px first, then any size, then scalable), else pixmaps.
+#[cfg(target_os = "linux")]
 fn find_icon(data_dirs: &[PathBuf], icon: &str) -> Option<PathBuf> {
     if icon.starts_with('/') {
         return Path::new(icon).is_file().then(|| icon.into());
@@ -595,6 +630,7 @@ fn find_icon(data_dirs: &[PathBuf], icon: &str) -> Option<PathBuf> {
 
 /// Scan for running apps. `audio` is the PipeWire list (empty when
 /// PipeWire is not there).
+#[cfg(target_os = "linux")]
 pub fn scan(roots: &ScanRoots, audio: &[AudioApp]) -> Vec<RunningApp> {
     let procs = read_procs(&roots.proc);
     let mut out: Vec<RunningApp> = Vec::new();
@@ -742,7 +778,106 @@ pub fn scan(roots: &ScanRoots, audio: &[AudioApp]) -> Vec<RunningApp> {
     out
 }
 
-#[cfg(test)]
+#[cfg(target_os = "windows")]
+fn is_windows_system(name: &str) -> bool {
+    const SYSTEM: &[&str] = &[
+        "[system process]",
+        "system",
+        "registry",
+        "memory compression",
+        "idle",
+        "smss",
+        "csrss",
+        "wininit",
+        "services",
+        "lsass",
+        "svchost",
+        "winlogon",
+        "dwm",
+        "fontdrvhost",
+        "conhost",
+        "sihost",
+        "taskhostw",
+        "ctfmon",
+        "runtimebroker",
+        "searchindexer",
+        "audiodg",
+        "spoolsv",
+        "msdtc",
+    ];
+    let n = norm(name);
+    SYSTEM.contains(&n.as_str())
+}
+
+/// Enumerate running processes on Windows using `CreateToolhelp32Snapshot`
+/// (`TH32CS_SNAPPROCESS`) and `szExeFile` only, without opening process handles.
+#[cfg(target_os = "windows")]
+pub fn scan(_roots: &ScanRoots, _audio: &[AudioApp]) -> Vec<RunningApp> {
+    use windows::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+
+    // SAFETY: `TH32CS_SNAPPROCESS` with pid 0 snapshots the process list
+    // without opening any process handle.
+    let snap = match unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) } {
+        Ok(h) if h != INVALID_HANDLE_VALUE => h,
+        _ => return out,
+    };
+
+    let mut entry = PROCESSENTRY32W {
+        dwSize: size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+
+    // SAFETY: `snap` is a valid toolhelp snapshot and `entry.dwSize` is set.
+    if unsafe { Process32FirstW(snap, &mut entry) }.is_ok() {
+        loop {
+            let len = entry
+                .szExeFile
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(entry.szExeFile.len());
+            let exe = String::from_utf16_lossy(&entry.szExeFile[..len]);
+            let name = strip_exe(&exe);
+            if !name.is_empty()
+                && !is_helper(&name)
+                && !is_windows_system(&name)
+                && seen.insert(norm(&name))
+            {
+                out.push(RunningApp {
+                    title: name.clone(),
+                    name,
+                    icon: None,
+                    game: false,
+                    sound: false,
+                });
+            }
+            // SAFETY: `snap` is valid and `entry.dwSize` remains set.
+            if unsafe { Process32NextW(snap, &mut entry) }.is_err() {
+                break;
+            }
+        }
+    }
+
+    // SAFETY: `snap` was returned by `CreateToolhelp32Snapshot`.
+    unsafe {
+        let _ = CloseHandle(snap);
+    }
+    out.sort_by_key(|a| a.title.to_lowercase());
+    out
+}
+
+#[cfg(all(not(target_os = "linux"), not(target_os = "windows")))]
+pub fn scan(_roots: &ScanRoots, _audio: &[AudioApp]) -> Vec<RunningApp> {
+    Vec::new()
+}
+
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
     use crate::pwapps::Route;

@@ -9,27 +9,50 @@
 
 #[cfg(target_os = "linux")]
 pub mod capture;
+#[cfg(target_os = "windows")]
+pub mod win_wasapi;
 pub mod graph;
 pub mod mixer;
 pub mod rules;
 
 #[cfg(target_os = "linux")]
 pub use capture::{AudioCapture, AudioChunk, AudioError};
+#[cfg(target_os = "windows")]
+pub use win_wasapi::{AudioCapture, AudioChunk, AudioError};
 pub use graph::{CaptureTarget, Graph, NodeInfo, NodeKind, parse_default_source};
 pub use mixer::{BLOCK_FRAMES, BLOCK_NS, CHANNELS, MixedBlock, Mixer, SAMPLE_RATE};
 pub use rules::{AudioConfig, RoutingRules, Track, classify};
 
-/// Reads `CLOCK_MONOTONIC` in nanoseconds.
+/// Reads the monotonic clock in nanoseconds (`CLOCK_MONOTONIC` on Unix,
+/// `QueryPerformanceCounter` on Windows).
 ///
-/// Video frames use the same clock (`revry_capture::monotonic_ns`, and the
-/// PipeWire buffer header, which PipeWire fills from `CLOCK_MONOTONIC`).
+/// Video frames use the same clock (`revry_capture::monotonic_ns`).
 /// Audio and video pts thus compare without a conversion.
 pub fn monotonic_ns() -> i64 {
-    let mut ts = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
-    };
-    // SAFETY: `ts` is a valid out pointer. CLOCK_MONOTONIC always exists on Linux.
-    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
-    ts.tv_sec * 1_000_000_000 + ts.tv_nsec
+    #[cfg(unix)]
+    {
+        let mut ts = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        // SAFETY: `ts` is a valid out pointer. CLOCK_MONOTONIC always exists on Linux.
+        unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
+        ts.tv_sec * 1_000_000_000 + ts.tv_nsec
+    }
+    #[cfg(windows)]
+    {
+        use std::sync::OnceLock;
+        use windows::Win32::System::Performance::{
+            QueryPerformanceCounter, QueryPerformanceFrequency,
+        };
+        static FREQ: OnceLock<u64> = OnceLock::new();
+        let freq = *FREQ.get_or_init(|| {
+            let mut f = 0i64;
+            let _ = unsafe { QueryPerformanceFrequency(&mut f) };
+            f.max(1) as u64
+        });
+        let mut c = 0i64;
+        let _ = unsafe { QueryPerformanceCounter(&mut c) };
+        ((c.max(0) as u128) * 1_000_000_000 / (freq as u128)) as i64
+    }
 }

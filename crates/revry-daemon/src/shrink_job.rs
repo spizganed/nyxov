@@ -9,7 +9,9 @@
 //! The child writes one [`JobMsg`] as JSON per line to stdout. The last
 //! message is `done` or `error`.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Write};
+#[cfg(windows)]
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -56,11 +58,12 @@ fn send(msg: &JobMsg) {
     }
 }
 
-/// The child side. SIGTERM and SIGINT cancel the job, so the shrink code
-/// removes its temporary file.
+/// The child side. On Unix, SIGTERM and SIGINT cancel the job; on Windows,
+/// closing stdin cancels the job, so the shrink code removes its temporary file.
 pub fn run_child() -> ExitCode {
+    let mut reader = BufReader::new(std::io::stdin());
     let mut text = String::new();
-    if let Err(e) = std::io::stdin().read_to_string(&mut text) {
+    if let Err(e) = reader.read_line(&mut text) {
         send(&JobMsg::Error(format!("job spec: {e}")));
         return ExitCode::FAILURE;
     }
@@ -72,9 +75,25 @@ pub fn run_child() -> ExitCode {
         }
     };
     let cancel = Arc::new(AtomicBool::new(false));
+    #[cfg(unix)]
     for sig in [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM] {
         if let Err(e) = signal_hook::flag::register(sig, Arc::clone(&cancel)) {
             send(&JobMsg::Error(format!("signal handler: {e}")));
+            return ExitCode::FAILURE;
+        }
+    }
+    #[cfg(windows)]
+    {
+        let c = Arc::clone(&cancel);
+        if let Err(e) = std::thread::Builder::new()
+            .name("revry-shrink-cancel".into())
+            .spawn(move || {
+                let mut buf = [0u8; 64];
+                while matches!(reader.read(&mut buf), Ok(n) if n > 0) {}
+                c.store(true, Ordering::Relaxed);
+            })
+        {
+            send(&JobMsg::Error(format!("cancel watcher: {e}")));
             return ExitCode::FAILURE;
         }
     }
@@ -132,6 +151,7 @@ pub fn run_in_child(
 ) -> Result<(u64, String), String> {
     let mut cmd = Command::new(exe);
     // Keep the name of the daemon: an exe of `/proc/self/exe` gives none.
+    #[cfg(unix)]
     if let Some(arg0) = std::env::args_os().next() {
         std::os::unix::process::CommandExt::arg0(&mut cmd, arg0);
     }
@@ -143,17 +163,24 @@ pub fn run_in_child(
         .map_err(|e| format!("cannot start {}: {e}", exe.display()))?;
     let pid = child.id();
     let spec_json = serde_json::to_vec(spec).map_err(|e| format!("job spec: {e}"))?;
-    let wrote = child
-        .stdin
-        .take()
-        .map_or(Err(std::io::ErrorKind::BrokenPipe.into()), |mut s| {
+    let mut child_stdin = child.stdin.take();
+    let wrote = child_stdin
+        .as_mut()
+        .map_or(Err(std::io::ErrorKind::BrokenPipe.into()), |s| {
             s.write_all(&spec_json)
+                .and_then(|()| s.write_all(b"\n"))
+                .and_then(|()| s.flush())
         });
     if let Err(e) = wrote {
+        drop(child_stdin);
         let _ = child.kill();
         let _ = child.wait();
         return Err(format!("cannot send the job: {e}"));
     }
+    // On Unix, close stdin immediately; cancellation uses SIGTERM.
+    // On Windows, keep stdin open and drop it to signal cancellation.
+    #[cfg(unix)]
+    drop(child_stdin.take());
     let stdout = child.stdout.take().ok_or("no child stdout")?;
     let (tx, rx) = mpsc::channel();
     std::thread::Builder::new()
@@ -184,13 +211,18 @@ pub fn run_in_child(
         match asked {
             None => {
                 if stop.load(Ordering::Relaxed) || gone() {
+                    #[cfg(unix)]
                     // SAFETY: plain signal to our own child.
-                    unsafe { libc::kill(pid.cast_signed(), libc::SIGTERM) };
+                    unsafe {
+                        libc::kill(pid.cast_signed(), libc::SIGTERM);
+                    }
+                    #[cfg(windows)]
+                    drop(child_stdin.take());
                     asked = Some(Instant::now());
                 }
             }
             Some(t) if !killed && t.elapsed() > KILL_GRACE => {
-                log::warn!("shrink: child {pid} ignored SIGTERM, kill");
+                log::warn!("shrink: child {pid} ignored cancel, kill");
                 let _ = child.kill();
                 killed = true;
             }

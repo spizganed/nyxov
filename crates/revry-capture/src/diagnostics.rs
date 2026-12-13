@@ -179,6 +179,8 @@ pub enum BackendKind {
     Wayland,
     /// X11 MIT-SHM.
     X11,
+    /// Windows DXGI Desktop Duplication.
+    Dxgi,
 }
 
 /// Runtime capture diagnostics.

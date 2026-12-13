@@ -362,6 +362,7 @@ fn progress_is_monotonic_and_ends_at_one() {
     assert_eq!(seen.last(), Some(&1.0));
 }
 
+#[cfg(unix)]
 #[test]
 fn unwritable_folder_gives_eacces() {
     use std::os::unix::fs::PermissionsExt;

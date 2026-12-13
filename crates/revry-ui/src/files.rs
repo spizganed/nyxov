@@ -2,7 +2,9 @@
 //! the file manager. All of them block, so the caller runs them on the
 //! background executor.
 
+#[cfg(target_os = "linux")]
 use std::ffi::CString;
+#[cfg(target_os = "linux")]
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
@@ -22,6 +24,7 @@ pub fn trash_clip(clip: &Clip, thumbs_dir: &Path) -> Result<(), String> {
 
 /// Rename `from` to `to` in one step. It fails when `to` exists, so a file
 /// that appeared after the name check is never replaced.
+#[cfg(target_os = "linux")]
 pub fn rename_noreplace(from: &Path, to: &Path) -> Result<(), String> {
     let c = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(|e| e.to_string());
     let (src, dst) = (c(from)?, c(to)?);
@@ -47,6 +50,15 @@ pub fn rename_noreplace(from: &Path, to: &Path) -> Result<(), String> {
     }
 }
 
+/// Rename `from` to `to`, failing if `to` already exists.
+#[cfg(not(target_os = "linux"))]
+pub fn rename_noreplace(from: &Path, to: &Path) -> Result<(), String> {
+    if to.exists() {
+        return Err(crate::library::NAME_TAKEN.into());
+    }
+    std::fs::rename(from, to).map_err(|e| format!("Cannot rename the file: {e}."))
+}
+
 /// Put the newest Trash entry of `original` back where it was.
 pub fn restore_clip(original: &Path) -> Result<(), String> {
     let mut items: Vec<_> = trash::os_limited::list()
@@ -63,6 +75,7 @@ pub fn restore_clip(original: &Path) -> Result<(), String> {
 
 /// Show the file in the file manager with the file selected. A file
 /// manager without the D-Bus interface opens the folder.
+#[cfg(target_os = "linux")]
 pub fn show_in_file_manager(path: &Path) -> Result<(), String> {
     if show_items(path).is_ok() {
         return Ok(());
@@ -75,6 +88,37 @@ pub fn show_in_file_manager(path: &Path) -> Result<(), String> {
         .map_err(|e| format!("Cannot open the folder: {e}."))
 }
 
+/// Reveal the file in Windows Explorer, or open its parent folder.
+#[cfg(target_os = "windows")]
+pub fn show_in_file_manager(path: &Path) -> Result<(), String> {
+    let mut select = std::ffi::OsString::from("/select,");
+    select.push(path.as_os_str());
+    if std::process::Command::new("explorer.exe")
+        .arg(select)
+        .spawn()
+        .is_ok()
+    {
+        return Ok(());
+    }
+    let dir = path.parent().unwrap_or(path);
+    std::process::Command::new("explorer.exe")
+        .arg(dir)
+        .spawn()
+        .map(drop)
+        .map_err(|e| format!("Cannot open the folder: {e}."))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+pub fn show_in_file_manager(path: &Path) -> Result<(), String> {
+    let dir = path.parent().unwrap_or(path);
+    std::process::Command::new("open")
+        .arg(dir)
+        .spawn()
+        .map(drop)
+        .map_err(|e| format!("Cannot open the folder: {e}."))
+}
+
+#[cfg(target_os = "linux")]
 fn show_items(path: &Path) -> zbus::Result<()> {
     let connection = zbus::blocking::Connection::session()?;
     connection.call_method(
@@ -89,9 +133,14 @@ fn show_items(path: &Path) -> zbus::Result<()> {
 
 /// `file://` URI of an absolute path, with percent-encoding.
 pub fn file_uri(path: &Path) -> String {
-    use std::os::unix::ffi::OsStrExt;
+    #[cfg(target_os = "linux")]
+    let bytes = path.as_os_str().as_bytes();
+    #[cfg(not(target_os = "linux"))]
+    let owned = path.to_string_lossy();
+    #[cfg(not(target_os = "linux"))]
+    let bytes = owned.as_bytes();
     let mut uri = String::from("file://");
-    for &b in path.as_os_str().as_bytes() {
+    for &b in bytes {
         if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) {
             uri.push(b as char);
         } else {
@@ -103,6 +152,7 @@ pub fn file_uri(path: &Path) -> String {
 
 /// Put a clip file onto the desktop clipboard as `text/uri-list` so apps
 /// like Discord accept it directly on Ctrl+V.
+#[cfg(target_os = "linux")]
 pub fn copy_file_to_clipboard(path: &Path) -> Result<(), String> {
     use std::io::Write;
     use std::process::{Command, Stdio};
@@ -141,6 +191,11 @@ pub fn copy_file_to_clipboard(path: &Path) -> Result<(), String> {
         }
     }
     Err("Install wl-clipboard (Wayland) or xclip (X11) to copy clip files.".to_string())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn copy_file_to_clipboard(_path: &Path) -> Result<(), String> {
+    Err("File clipboard copy is only supported on Linux.".to_string())
 }
 
 /// Export a clip (or its trimmed range) as a high-quality loopable GIF next to

@@ -31,9 +31,12 @@ use crossbeam_channel::{Receiver as FrameRx, RecvTimeoutError, Sender as FrameTx
 use revry_audio::{AudioCapture, AudioChunk, Mixer, RoutingRules, Track};
 pub use revry_capture::Cancel;
 use revry_capture::frame::{drm, monotonic_ns};
-use revry_capture::x11::{MonitorSelect, X11Capture};
+#[cfg(target_os = "linux")]
+use revry_capture::x11::X11Capture;
+#[cfg(target_os = "linux")]
+use revry_capture::DmaBufFormats;
 use revry_capture::{
-    CaptureConfig, CaptureError, CaptureSource, CapturedFrame, DmaBufFormats, FrameData, FramePacer,
+    CaptureConfig, CaptureError, CaptureSource, CapturedFrame, FrameData, FramePacer,
 };
 use revry_core::GpuProfile;
 use revry_encode::{
@@ -42,7 +45,10 @@ use revry_encode::{
 };
 
 use crate::backoff::Backoff;
-use crate::convert::{to_dmabuf, to_video_frame};
+#[cfg(target_os = "linux")]
+use crate::convert::to_dmabuf;
+use crate::convert::to_video_frame;
+use crate::monitor::MonitorSelect;
 
 /// Frames that wait for the encoder. More frames are dropped.
 const VIDEO_QUEUE: usize = 3;
@@ -193,7 +199,7 @@ const TRIM_PERIOD: Duration = Duration::from_secs(10);
 /// after each buffer drop and every `TRIM_PERIOD` keeps RSS at the live
 /// data.
 fn trim_heap() {
-    #[cfg(target_env = "gnu")]
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
     // SAFETY: malloc_trim only releases free heap pages.
     unsafe {
         libc::malloc_trim(0);
@@ -356,10 +362,18 @@ impl Pipeline {
             Source::Capture => {
                 let fps = spec.profile.recommended.fps;
                 let mut cap = CaptureSource::detect(CaptureConfig { fps })?;
+                #[cfg(target_os = "linux")]
                 if matches!(cap, CaptureSource::X11(_)) {
                     cap = CaptureSource::X11(X11Capture::with_monitor(fps, spec.monitor));
                 } else if matches!(spec.monitor, MonitorSelect::Index(_)) {
                     log::warn!("capture.monitor: the portal dialog picks the monitor on Wayland");
+                }
+                #[cfg(target_os = "windows")]
+                if let MonitorSelect::Index(idx) = spec.monitor {
+                    cap = CaptureSource::Dxgi(revry_capture::win_dxgi::DxgiCapture::new(
+                        fps,
+                        u32::try_from(idx).ok(),
+                    ));
                 }
                 importer = open_importer(spec, &mut cap);
                 cap.start(frame_tx, cancel)?;
@@ -481,27 +495,37 @@ impl Drop for Pipeline {
 /// DMA-BUF formats that it can import. Without an importer the capture
 /// offers SHM only.
 fn open_importer(spec: &PipelineSpec, cap: &mut CaptureSource) -> Option<Importer> {
-    // Only the Wayland stream takes DMA-BUF.
-    if spec.preference == BackendPreference::Software || !matches!(cap, CaptureSource::Wayland(_)) {
-        return None;
-    }
-    let vendor = spec.profile.architecture.vendor;
-    let mut importer = match Importer::open(vendor) {
-        Ok(i) => i,
-        Err(e) => {
-            log::info!("DMA-BUF import is off ({vendor:?}: {e}); capture uses SHM");
+    #[cfg(target_os = "linux")]
+    {
+        // Only the Wayland stream takes DMA-BUF.
+        if spec.preference == BackendPreference::Software
+            || !matches!(cap, CaptureSource::Wayland(_))
+        {
             return None;
         }
-    };
-    importer.set_max_resolution(spec.profile.recommended.max_resolution_bounds());
-    let formats = DmaBufFormats::query(|fourcc| importer.modifiers(fourcc));
-    if formats.is_empty() {
-        log::info!("DMA-BUF import is off: no importable modifier; capture uses SHM");
-        return None;
+        let vendor = spec.profile.architecture.vendor;
+        let mut importer = match Importer::open(vendor) {
+            Ok(i) => i,
+            Err(e) => {
+                log::info!("DMA-BUF import is off ({vendor:?}: {e}); capture uses SHM");
+                return None;
+            }
+        };
+        importer.set_max_resolution(spec.profile.recommended.max_resolution_bounds());
+        let formats = DmaBufFormats::query(|fourcc| importer.modifiers(fourcc));
+        if formats.is_empty() {
+            log::info!("DMA-BUF import is off: no importable modifier; capture uses SHM");
+            return None;
+        }
+        log::info!("DMA-BUF import: {importer:?}");
+        cap.set_dmabuf_formats(formats);
+        Some(importer)
     }
-    log::info!("DMA-BUF import: {importer:?}");
-    cap.set_dmabuf_formats(formats);
-    Some(importer)
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (spec, cap);
+        None
+    }
 }
 
 /// One frame for the encoder.
@@ -541,6 +565,7 @@ enum ImportAction {
 
 /// `rejected`: the buffer itself is the cause. `streak`: failures in a row,
 /// this one included.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn import_action(rejected: bool, streak: u32) -> ImportAction {
     if rejected {
         ImportAction::DropModifier
@@ -555,6 +580,7 @@ fn import_action(rejected: bool, streak: u32) -> ImportAction {
 /// `import_action` says so, tells the capture to stop offering the
 /// modifier (or all modifiers), so the stream settles on a format that
 /// works.
+#[cfg(target_os = "linux")]
 fn import_dmabuf(
     frame: &CapturedFrame,
     pts_ns: i64,
@@ -722,6 +748,7 @@ impl VideoSink<'_> {
 /// The frame that went to the encoder last. A slot with no new frame
 /// encodes it again.
 enum Held {
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     Gpu(GpuFrame),
     /// An SHM frame.
     Cpu(CapturedFrame),
@@ -737,6 +764,7 @@ enum Held {
 /// packet count, the clip duration and the frame rate in the file agree.
 struct VideoLoop<'a> {
     sink: VideoSink<'a>,
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     importer: Option<Importer>,
     flags: &'a Flags,
     capture: Option<&'a Mutex<CaptureSource>>,
@@ -748,6 +776,7 @@ struct VideoLoop<'a> {
     /// frame clock to `Instant`.
     clock: Option<(u64, Instant)>,
     scratch: Vec<u8>,
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     import_streak: u32,
     err_log: RateLog,
 }
@@ -781,6 +810,7 @@ impl VideoLoop<'_> {
         }
         let (pts, arrived) = (frame.pts_ns, Instant::now());
         let slot_pts = i64::try_from(self.pacer.slot_ns(slot)).unwrap_or(i64::MAX);
+        #[cfg(target_os = "linux")]
         let held = if matches!(frame.data, FrameData::DmaBuf { .. }) {
             let gpu = import_dmabuf(
                 &frame,
@@ -800,6 +830,8 @@ impl VideoLoop<'_> {
         } else {
             Held::Cpu(frame)
         };
+        #[cfg(not(target_os = "linux"))]
+        let held = Held::Cpu(frame);
         // Slots between the last frame and this one repeat the last frame.
         if let Some(out) = self.out_slot {
             let from = (out + 1).max(slot.saturating_sub(self.max_catch_up()));
@@ -854,6 +886,7 @@ impl VideoLoop<'_> {
                     v.pts_ns = pts;
                     let owner = match &f.data {
                         FrameData::Shm { bytes, .. } => Some(Arc::clone(bytes)),
+                        #[cfg(target_os = "linux")]
                         FrameData::DmaBuf { .. } => None,
                     };
                     Input::Cpu(v, owner)

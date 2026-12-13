@@ -7,7 +7,7 @@ use std::path::Path;
 /// name of a path.
 pub fn name_matches(pattern: &str, name: &str) -> bool {
     fn norm(s: &str) -> String {
-        let base = s.trim().rsplit('/').next().unwrap_or("").to_lowercase();
+        let base = s.trim().rsplit(['/', '\\']).next().unwrap_or("").to_lowercase();
         base.strip_suffix(".exe")
             .map(str::to_string)
             .unwrap_or(base)
@@ -57,6 +57,71 @@ pub fn process_names(proc_root: &Path) -> Vec<String> {
     out
 }
 
+/// Running process names on the current platform.
+pub fn system_process_names() -> Vec<String> {
+    #[cfg(target_os = "linux")]
+    {
+        process_names(Path::new("/proc"))
+    }
+    #[cfg(target_os = "windows")]
+    {
+        win_process_names()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    {
+        Vec::new()
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn win_process_names() -> Vec<String> {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+
+    struct Snap(HANDLE);
+    impl Drop for Snap {
+        fn drop(&mut self) {
+            // SAFETY: valid snapshot handle from CreateToolhelp32Snapshot.
+            unsafe {
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
+
+    // SAFETY: TH32CS_SNAPPROCESS with pid 0 snapshots all processes.
+    let Ok(handle) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
+        return Vec::new();
+    };
+    let snap = Snap(handle);
+    let mut entry = PROCESSENTRY32W {
+        dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    let mut out = Vec::new();
+    // SAFETY: entry.dwSize is initialized and snap.0 is a valid snapshot handle.
+    if unsafe { Process32FirstW(snap.0, &mut entry) }.is_ok() {
+        loop {
+            let len = entry
+                .szExeFile
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(entry.szExeFile.len());
+            let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
+            if !name.is_empty() {
+                out.push(name);
+            }
+            // SAFETY: snap.0 and entry are valid.
+            if unsafe { Process32NextW(snap.0, &mut entry) }.is_err() {
+                break;
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -99,6 +164,7 @@ mod tests {
         assert!(any_running(&apps, names.iter().map(String::as_str)));
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn real_proc_has_this_process() {
         let names = process_names(Path::new("/proc"));
