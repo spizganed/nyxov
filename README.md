@@ -22,15 +22,15 @@ Revry keeps the last minutes of your screen in a ring buffer in RAM. You press a
 
 - Hardware encoding with NVENC (NVIDIA) and VA-API (AMD, Intel) through the system FFmpeg libraries.
 - Capture on Wayland (xdg-desktop-portal and PipeWire, with zero-copy DMA-BUF import) and on X11.
-- Per-app audio tracks: a mixed "All" track first (any player plays it), then Game, Comms, Mic and Background.
+- Dynamic per-app audio tracks: a mixed "All" track first (any player plays it), `Mic`, and one track per active application named after the app (idle apps are automatically pruned from new clips). Remember per-app **Always mute** defaults in the editor, or exclude apps via `audio_exclude`.
 - MKV clips by default. Fragmented MP4 is an option.
 - Frame-exact trim: stream copy when the start is on a keyframe, else a re-encode in the source codec. Save mixes the audio tracks, at the levels you set, into one "All" track.
-- Shrink to a target size: presets for the Discord limits (20 MB free, 50 MB Nitro Basic, 500 MB Nitro) and a custom size. The result is H.264 with one mixed audio track, so it plays in Discord, browsers and phones.
-- Clip library: a grid of clips by day, right-click to rename, show in the file manager or delete (to the Trash, with Undo). Player with sound, volume and full screen.
-- First-launch wizard and a settings page.
+- Shrink to a target size with live progress bar and ETA: one-click **Export for Discord (10 MB + Copy)**, presets for Discord limits (20 MB free, 50 MB Nitro Basic, 500 MB Nitro), custom sizes, and **GIF export** (15 fps, two-pass palette, respects In/Out trim, copies straight to clipboard).
+- Clip library: a grid of clips by day, **Starred** favorites filter, right-click menu and editor header buttons to Star, **Copy clip** (paste straight into Discord with `Ctrl+V`), Rename, Show in file manager, or Delete (to the Trash, with Undo). Player with sound, volume, scrollable audio mixer (`Alt+1`–`Alt+9`), and full screen.
+- First-launch wizard and a settings page. On Wayland desktops with `GlobalShortcuts` v2 (like KDE Plasma), click **Change shortcut** in Settings to open the native shortcut picker directly.
 - Upload to your own cloud or NAS through `rclone`.
 - Share a link: Litterbox (1 h to 72 h, up to 1 GB) or Catbox (permanent, up to 200 MB). No account.
-- Tray icon, global hotkey and a save sound. No in-game overlay.
+- Tray icon, capture health pill in the footer, global hotkey with auto-reconnect, and distinct save/error audio chimes and notifications. No in-game overlay.
 - Three themes.
 
 ## Screenshots
@@ -100,7 +100,7 @@ revry ui                            # open the desktop app
 
 ## Save key per desktop
 
-- KDE Plasma: the `GlobalShortcuts` portal binds `Alt+F10`. Change it in the system shortcut settings.
+- KDE Plasma: the `GlobalShortcuts` portal binds `Alt+F10`. Click **Change shortcut** in Revry Settings (or change it in Plasma System Settings).
 - GNOME: the portal binds the key. It needs `gnome-control-center`. Without it, bind `revry clip` in Settings > Keyboard. GNOME uses `Alt+F10` for "Toggle maximization", so the default save key on GNOME is `Alt+F9`. If your save key is a GNOME shortcut, the app footer and `revry doctor` show a warning. Pick another key in Revry, or remove that shortcut in Settings > Keyboard > Keyboard Shortcuts.
 - Hyprland: add `bind = ALT, F10, global, dev.revry.Revry:save-clip` to `hyprland.conf`.
 - sway: add `bindsym Alt+F10 exec revry clip` to the sway config. sway has no `GlobalShortcuts` portal.
@@ -117,6 +117,7 @@ Revry reads `$XDG_CONFIG_HOME/revry/config.toml` (usually `~/.config/revry/confi
 save_dir = "~/Videos/Revry"
 container = "mkv"          # or "mp4"
 audio_split = true
+# audio_exclude = ["spotify"]  # optional: apps never captured into clips
 save_cue = true
 notify = false
 # profile = "turing"       # optional: override auto-detected GPU profile generation

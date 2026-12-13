@@ -10,7 +10,7 @@ Revry is developed on CachyOS with KDE Plasma. It uses standard `xdg-desktop-por
 
 ## How do I set the save key on my desktop?
 
-- KDE Plasma: the `GlobalShortcuts` portal binds `Alt+F10`. Change it in the system shortcut settings.
+- KDE Plasma: the `GlobalShortcuts` portal binds `Alt+F10`. Click **Change shortcut** in Revry Settings (or change it in Plasma System Settings).
 - GNOME: the portal binds the key. It needs `gnome-control-center`. Without it, bind `revry clip` in Settings > Keyboard. GNOME uses `Alt+F10` for "Toggle maximization", so the default save key on GNOME is `Alt+F9`. If your save key is a GNOME shortcut, the app footer and `revry doctor` show a warning. Pick another key in Revry, or remove that shortcut in Settings > Keyboard > Keyboard Shortcuts.
 - Hyprland: add `bind = ALT, F10, global, dev.revry.Revry:save-clip` to `hyprland.conf`.
 - sway: add `bindsym Alt+F10 exec revry clip` to the sway config. sway has no `GlobalShortcuts` portal.
@@ -34,3 +34,7 @@ MKV survives a crash during a buffer flush. It also holds many Opus audio tracks
 ## Privacy and cloud
 
 Revry is local-first. It sends no data to Revry servers. Optional uploads go only to your own Google Drive, Dropbox, OneDrive or home NAS, through `rclone`. Revry keeps its own `rclone` config file and never reads your global one.
+
+## Is Windows supported?
+
+Linux ships first (`v0.1.0`). A native Windows 11 port (using WGC/DXGI capture, WASAPI Process Loopback for per-app audio, and standard Win32 hotkeys—no DLL injection) is planned next.
