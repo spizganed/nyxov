@@ -633,8 +633,8 @@ fn software_fallback_profile() -> GpuProfile {
         generation = "software"
         [recommended]
         codec = "h264"
-        rate_control = "vbr"
-        bitrate_kbps = 20000
+        rate_control = "cqp"
+        cqp_value = 28
         b_frames = 0
         keyframe_interval_sec = 2
         max_resolution = "1080p"
