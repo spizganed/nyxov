@@ -85,7 +85,7 @@ fn run(cmd: Cmd) -> Result<(), String> {
             Ok(())
         }
         Response::Error(e) => Err(format!("daemon error: {e}")),
-        Response::Info(_) => Err("unexpected answer from the daemon".into()),
+        Response::Info(_) | Response::Progress(_) => Err("unexpected answer from the daemon".into()),
     }
 }
 
@@ -107,13 +107,18 @@ fn send_to(path: &Path, req: &Request, timeout: Option<Duration>) -> Result<Resp
         .and_then(|()| stream.set_read_timeout(timeout))
         .map_err(|e| format!("socket: {e}"))?;
     ipc::write_frame(&mut stream, req).map_err(|e| format!("send failed: {e}"))?;
-    ipc::read_frame(&mut stream).map_err(|e| match e.kind() {
-        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => format!(
-            "the daemon did not answer in {} s",
-            timeout.unwrap_or_default().as_secs()
-        ),
-        _ => format!("read failed: {e}"),
-    })
+    loop {
+        let resp: Response = ipc::read_frame(&mut stream).map_err(|e| match e.kind() {
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => format!(
+                "the daemon did not answer in {} s",
+                timeout.unwrap_or_default().as_secs()
+            ),
+            _ => format!("read failed: {e}"),
+        })?;
+        if !matches!(resp, Response::Progress(_)) {
+            return Ok(resp);
+        }
+    }
 }
 
 /// Replace this process with `revry-daemon`: the one next to this binary,

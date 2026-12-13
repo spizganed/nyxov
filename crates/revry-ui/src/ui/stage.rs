@@ -36,7 +36,7 @@ use jobs::{Job, Snack};
 pub use upload::UploadRemotes;
 
 use super::widgets::{ClipAction, clip_menu, message};
-use crate::assets::{MAXIMIZE, MINIMIZE, PENCIL};
+use crate::assets::{MAXIMIZE, MINIMIZE, PENCIL, TRASH};
 use crate::cloud::CloudPaths;
 use crate::edit::{self, Format, Handle, MAX_GAIN, SaveBlock, SaveFacts, TrackMix, Trim};
 use crate::library::{Clip, format_timecode};
@@ -171,6 +171,7 @@ impl Editor {
 
 pub struct Stage {
     clip: Option<StageClip>,
+    starred: bool,
     phase: Phase,
     decoder: Option<Decoder>,
     /// The audio of the clip. `None` until the tracks are known, and for a
@@ -243,6 +244,7 @@ impl Stage {
     pub fn new(cache_dir: PathBuf, socket: PathBuf, cloud: CloudPaths) -> Self {
         Self {
             clip: None,
+            starred: false,
             phase: Phase::Empty,
             decoder: None,
             audio: None,
@@ -361,6 +363,13 @@ impl Stage {
 
     fn controls_shown(&self) -> bool {
         !self.fullscreen || self.last_motion.elapsed() < CONTROLS_HIDE
+    }
+
+    pub fn set_starred(&mut self, starred: bool, cx: &mut Context<Self>) {
+        if self.starred != starred {
+            self.starred = starred;
+            cx.notify();
+        }
     }
 
     pub fn clip(&self) -> Option<&StageClip> {
@@ -1490,14 +1499,73 @@ impl Render for Stage {
                                 .child(clip.title.clone()),
                         )
                         .child(
-                            Button::new("rename-clip")
-                                .ghost()
-                                .xsmall()
-                                .icon(gpui_kit::component::Icon::empty().path(PENCIL))
-                                .tooltip("Rename (F2)")
-                                .on_click(cx.listener(|_, _, _, cx| {
-                                    cx.emit(StageEvent::Clip(ClipAction::Rename))
-                                })),
+                            h_flex()
+                                .flex_shrink_0()
+                                .gap(space::XXS)
+                                .child(
+                                    Button::new("star-clip")
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(
+                                            Icon::new(IconName::Star).text_color(if self.starred {
+                                                gpui_kit::rgb(0xf5b700).into()
+                                            } else {
+                                                look.c(|p| p.text_muted)
+                                            }),
+                                        )
+                                        .tooltip(if self.starred {
+                                            "Remove star"
+                                        } else {
+                                            "Star clip"
+                                        })
+                                        .on_click(cx.listener(|_, _, _, cx| {
+                                            cx.emit(StageEvent::Clip(ClipAction::ToggleStar))
+                                        })),
+                                )
+                                .child(
+                                    Button::new("copy-clip")
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(IconName::Copy)
+                                        .tooltip("Copy clip to clipboard")
+                                        .on_click(cx.listener(|_, _, _, cx| {
+                                            cx.emit(StageEvent::Clip(ClipAction::CopyFile))
+                                        })),
+                                )
+                                .child(
+                                    Button::new("rename-clip")
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(gpui_kit::component::Icon::empty().path(PENCIL))
+                                        .tooltip("Rename (F2)")
+                                        .on_click(cx.listener(|_, _, _, cx| {
+                                            cx.emit(StageEvent::Clip(ClipAction::Rename))
+                                        })),
+                                )
+                                .child(
+                                    Button::new("open-in-files")
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(IconName::FolderOpen)
+                                        .tooltip("Show in file manager")
+                                        .on_click(cx.listener(|_, _, _, cx| {
+                                            cx.emit(StageEvent::Clip(ClipAction::ShowInFileManager))
+                                        })),
+                                )
+                                .child(
+                                    Button::new("delete-clip")
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(
+                                            gpui_kit::component::Icon::empty()
+                                                .path(TRASH)
+                                                .text_color(look.c(|p| p.danger_text)),
+                                        )
+                                        .tooltip("Delete (Del)")
+                                        .on_click(cx.listener(|_, _, _, cx| {
+                                            cx.emit(StageEvent::Clip(ClipAction::Delete))
+                                        })),
+                                ),
                         )
                         .child(
                             div()

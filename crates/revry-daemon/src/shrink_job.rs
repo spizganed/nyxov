@@ -128,6 +128,7 @@ pub fn run_in_child(
     spec: &JobSpec,
     stop: &AtomicBool,
     gone: &dyn Fn() -> bool,
+    on_progress: &mut dyn FnMut(f32),
 ) -> Result<(u64, String), String> {
     let mut cmd = Command::new(exe);
     // Keep the name of the daemon: an exe of `/proc/self/exe` gives none.
@@ -171,7 +172,10 @@ pub fn run_in_child(
     let mut killed = false;
     loop {
         match rx.recv_timeout(POLL) {
-            Ok(JobMsg::Progress(p)) => log::debug!("shrink: {:.0} %", p * 100.0),
+            Ok(JobMsg::Progress(p)) => {
+                log::debug!("shrink: {:.0} %", p * 100.0);
+                on_progress(p);
+            }
             Ok(msg) => result = Some(msg),
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             // The child closed stdout: it ended.

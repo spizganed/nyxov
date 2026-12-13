@@ -134,6 +134,7 @@ pub struct RevryApp {
     /// has the text.
     search: Entity<InputState>,
     query: String,
+    starred_only: bool,
     /// The title field of the clip that is being renamed.
     rename_input: Entity<InputState>,
     rename: Option<Rename>,
@@ -300,7 +301,7 @@ impl RevryApp {
             }));
         }
         let mut app = Self {
-            prefs: opts.prefs,
+            prefs: opts.prefs.clone(),
             focus,
             library: Library::Loading,
             clips: Vec::new(),
@@ -317,6 +318,7 @@ impl RevryApp {
             selected: None,
             search,
             query: String::new(),
+            starred_only: false,
             rename_input,
             rename: None,
             toast: None,
@@ -389,9 +391,13 @@ impl RevryApp {
     }
 
     fn refresh_shown(&mut self) {
-        self.shown_cache = library::arrange(&self.clips, self.prefs.sort, &self.query, |c| {
+        let mut shown = library::arrange(&self.clips, self.prefs.sort, &self.query, |c| {
             self.meta.get(&c.path).and_then(|m| m.duration)
         });
+        if self.starred_only {
+            shown.retain(|&ix| self.prefs.is_starred(&self.clips[ix].path));
+        }
+        self.shown_cache = shown;
     }
 
     pub fn selected(&self) -> Option<&Path> {
@@ -925,8 +931,10 @@ impl RevryApp {
         let Some(clip) = self.clips.iter().find(|c| c.path == shown) else {
             return;
         };
+        let starred = self.prefs.is_starred(&clip.path);
         let clip = self.stage_clip(clip);
         self.stage.update(cx, |stage, cx| {
+            stage.set_starred(starred, cx);
             if stage.clip() != Some(&clip) {
                 stage.open(clip, cx);
             }
@@ -1100,6 +1108,7 @@ impl RevryApp {
 
     fn set_sort(&mut self, sort: SortKey, cx: &mut Context<Self>) {
         self.prefs.sort = sort;
+        self.save_prefs();
         self.refresh_shown();
         self.save_prefs();
         cx.notify();
@@ -1134,6 +1143,38 @@ impl RevryApp {
         cx: &mut Context<Self>,
     ) {
         match action {
+            ClipAction::ToggleStar => {
+                let starred = self.prefs.toggle_star(&path);
+                self.save_prefs();
+                if self.stage.read(cx).clip().map(|c| &c.path) == Some(&path) {
+                    self.stage.update(cx, |s, cx| s.set_starred(starred, cx));
+                }
+                self.refresh_shown();
+                self.show_toast(
+                    false,
+                    if starred {
+                        "Starred clip"
+                    } else {
+                        "Removed star"
+                    },
+                    None,
+                    cx,
+                );
+                cx.notify();
+            }
+            ClipAction::CopyFile => {
+                let task = cx
+                    .background_executor()
+                    .spawn(async move { files::copy_file_to_clipboard(&path) });
+                cx.spawn(async move |this, cx| {
+                    let result = task.await;
+                    let _ = this.update(cx, |this, cx| match result {
+                        Ok(()) => this.show_toast(false, "Copied clip to clipboard", None, cx),
+                        Err(e) => this.show_toast(true, e, None, cx),
+                    });
+                })
+                .detach();
+            }
             ClipAction::Rename => self.start_rename(path, window, cx),
             ClipAction::ShowInFileManager => {
                 let task = cx
@@ -1437,6 +1478,8 @@ impl RevryApp {
                 .map(|s| library::title_for(&s.to_string_lossy()))
                 .unwrap_or_default();
         }
+        self.prefs.rename_star(old, &new);
+        self.save_prefs();
         self.refresh_shown();
         let was_open = self.selected.as_deref() == Some(old);
         if was_open {
@@ -1565,6 +1608,25 @@ impl RevryApp {
             })
             .child(div().flex_1())
             .when(!self.clips.is_empty(), |el| {
+                let star_btn = Button::new("filter-starred")
+                    .small()
+                    .outline()
+                    .icon(
+                        gpui_kit::component::Icon::new(IconName::Star).text_color(
+                            if self.starred_only {
+                                gpui_kit::rgb(0xf5b700).into()
+                            } else {
+                                look.c(|p| p.text_muted)
+                            },
+                        ),
+                    )
+                    .label("Starred")
+                    .tooltip("Show starred clips only")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.starred_only = !this.starred_only;
+                        this.refresh_shown();
+                        cx.notify();
+                    }));
                 el.child(
                     div()
                         .w(size::SEARCH_W)
@@ -1575,6 +1637,7 @@ impl RevryApp {
                         )
                         .child(Input::new(&self.search).id("search-input").small()),
                 )
+                .child(star_btn)
                 .child(sort)
             })
     }
@@ -2130,7 +2193,6 @@ impl RevryApp {
                 })
                 .text_color(color)
                 .child(gpui_kit::component::Icon::new(icon).text_color(color))
-                .child(div().text_size(text::DETAIL).child(label))
                 .on_click(on_click)
                 .on_hover(on_hover)
                 .tooltip(move |window, cx| {

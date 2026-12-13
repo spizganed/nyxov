@@ -42,8 +42,12 @@ pub(super) enum JobKind {
     },
     Shrink {
         target_mb: u32,
+        /// 0.0 to 1.0, as `f32` bits: the shrink reader writes it, render reads it.
+        progress: Arc<AtomicU32>,
+        copy_on_done: bool,
         cancel: ShrinkCancel,
     },
+    Gif,
     Upload {
         /// The provider name, for the status text.
         label: String,
@@ -60,6 +64,7 @@ impl Job {
                 cancel.store(true, Ordering::Relaxed)
             }
             JobKind::Shrink { cancel, .. } => cancel.cancel(),
+            JobKind::Gif => {}
         }
     }
 }
@@ -208,8 +213,62 @@ impl Stage {
         cx.notify();
     }
 
+    /// Export the clip (or its trimmed range) as a loopable GIF and copy it.
+    pub fn start_gif(&mut self, cx: &mut Context<Self>) {
+        if self.job.is_some() {
+            return;
+        }
+        let Some(clip) = &self.clip else {
+            return;
+        };
+        let source = clip.path.clone();
+        let range = self
+            .trim()
+            .filter(|t| !t.is_full())
+            .map(|t| (t.start(), t.end()));
+        let input = source.clone();
+        let task = cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { crate::files::export_gif(&input, range) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(job) = this.job.take() else {
+                    return;
+                };
+                let (error, text) = match result {
+                    Ok(path) => {
+                        let msg = format!("Exported GIF & copied: {}", file_name(&path));
+                        cx.emit(StageEvent::Created {
+                            path,
+                            source: job.source,
+                        });
+                        (false, msg)
+                    }
+                    Err(e) => (true, e),
+                };
+                this.show_snack(error, text, cx);
+            });
+        });
+        self.job_seq += 1;
+        self.job = Some(Job {
+            source,
+            since: Instant::now(),
+            kind: JobKind::Gif,
+            _task: task,
+        });
+        self.shrink_open = false;
+        self.shrink_error = None;
+        Self::tick_while_busy(cx);
+        cx.notify();
+    }
+
     /// Send a Shrink job for the open clip to the daemon.
     pub fn start_shrink(&mut self, target_mb: u32, cx: &mut Context<Self>) {
+        self.start_shrink_inner(target_mb, false, cx);
+    }
+
+    fn start_shrink_inner(&mut self, target_mb: u32, copy_on_done: bool, cx: &mut Context<Self>) {
         if self.shrink_block().is_some() {
             return;
         }
@@ -218,14 +277,22 @@ impl Stage {
         };
         let source = clip.path.clone();
         let cancel = ShrinkCancel::default();
+        let progress = Arc::new(AtomicU32::new(0.0_f32.to_bits()));
         // The call blocks for the whole job on the background executor.
         // Cancel closes its socket, so it returns at once.
         let task = {
-            let (socket, input, cancel) = (self.socket.clone(), source.clone(), cancel.clone());
+            let (socket, input, cancel, progress) = (
+                self.socket.clone(),
+                source.clone(),
+                cancel.clone(),
+                Arc::clone(&progress),
+            );
             cx.spawn(async move |this, cx| {
                 let result = cx
                     .background_executor()
-                    .spawn(async move { daemon::shrink(&socket, &input, target_mb, &cancel) })
+                    .spawn(async move {
+                        daemon::shrink(&socket, &input, target_mb, &cancel, &progress)
+                    })
                     .await;
                 let _ = this.update(cx, |this, cx| this.on_shrink(result, cx));
             })
@@ -234,7 +301,12 @@ impl Stage {
         self.job = Some(Job {
             source,
             since: Instant::now(),
-            kind: JobKind::Shrink { target_mb, cancel },
+            kind: JobKind::Shrink {
+                target_mb,
+                progress,
+                copy_on_done,
+                cancel,
+            },
             _task: task,
         });
         self.shrink_open = false;
@@ -247,12 +319,28 @@ impl Stage {
         let Some(job) = self.job.take() else {
             return;
         };
-        let JobKind::Shrink { target_mb, cancel } = &job.kind else {
+        let JobKind::Shrink {
+            target_mb,
+            copy_on_done,
+            cancel,
+            ..
+        } = &job.kind
+        else {
             return;
         };
         let (error, text) = match result {
             Ok(Response::Shrunk(path)) => {
-                let text = format!("Shrunk to {target_mb} MB: {}", file_name(&path));
+                let text = if *copy_on_done {
+                    let p = path.clone();
+                    cx.background_executor()
+                        .spawn(async move {
+                            let _ = crate::files::copy_file_to_clipboard(&p);
+                        })
+                        .detach();
+                    format!("Shrunk to {target_mb} MB & copied: {}", file_name(&path))
+                } else {
+                    format!("Shrunk to {target_mb} MB: {}", file_name(&path))
+                };
                 cx.emit(StageEvent::Created {
                     path,
                     source: job.source.clone(),
@@ -375,7 +463,59 @@ impl Stage {
                                 .test_support(),
                         )
                 }
-                JobKind::Shrink { target_mb, .. } => h_flex()
+                JobKind::Shrink {
+                    target_mb,
+                    progress,
+                    ..
+                } => {
+                    let frac = f32::from_bits(progress.load(Ordering::Relaxed)).clamp(0.0, 1.0);
+                    let elapsed = job.since.elapsed().as_secs_f32();
+                    let label = if frac >= 0.03 {
+                        let rem = ((elapsed / frac) - elapsed).max(0.0).round() as u64;
+                        let eta = if rem >= 60 {
+                            format!("~{}m {}s left", rem / 60, rem % 60)
+                        } else {
+                            format!("~{rem}s left")
+                        };
+                        format!("Shrinking to {target_mb} MB · {:.0}% ({eta})", frac * 100.0)
+                    } else if frac > 0.0 {
+                        format!("Shrinking to {target_mb} MB · {:.0}%", frac * 100.0)
+                    } else {
+                        format!("Shrinking to {target_mb} MB")
+                    };
+                    let bar_w = 80.0_f32;
+                    let fill_w = (bar_w * frac).clamp(0.0, bar_w);
+                    h_flex()
+                        .items_center()
+                        .gap(space::SM)
+                        .child(Spinner::new().xsmall().color(look.c(|p| p.text_muted)))
+                        .child(
+                            div()
+                                .w(gpui_kit::px(bar_w))
+                                .h(gpui_kit::px(6.0))
+                                .rounded_full()
+                                .overflow_hidden()
+                                .bg(look.c(|p| p.border))
+                                .child(
+                                    div()
+                                        .w(gpui_kit::px(fill_w))
+                                        .h_full()
+                                        .rounded_full()
+                                        .bg(look.c(|p| p.signal)),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("job-status")
+                                .font_family(look.mono_font())
+                                .text_size(text::DETAIL)
+                                .text_color(look.c(|p| p.text))
+                                .child(label)
+                                .test_support(),
+                        )
+                }
+                JobKind::Gif => h_flex()
+                    .items_center()
                     .gap(space::SM)
                     .child(Spinner::new().xsmall().color(look.c(|p| p.text_muted)))
                     .child(
@@ -383,7 +523,7 @@ impl Stage {
                             .id("job-status")
                             .text_size(text::DETAIL)
                             .text_color(look.c(|p| p.text))
-                            .child(format!("Shrinking to {target_mb} MB"))
+                            .child("Exporting GIF...")
                             .test_support(),
                     ),
             };
@@ -498,6 +638,8 @@ impl Stage {
                             stage.update(cx, |this, cx| this.start_shrink(mb, cx));
                         })
                 });
+                let discord_stage = stage.clone();
+                let gif_stage = stage.clone();
                 let custom_stage = stage.clone();
                 v_flex()
                     .id("shrink-content")
@@ -507,7 +649,30 @@ impl Stage {
                         div()
                             .text_size(text::BODY)
                             .text_color(look.c(|p| p.text))
-                            .child("Shrink to a size"),
+                            .child("Shrink or export"),
+                    )
+                    .child(
+                        Button::new("shrink-discord-copy")
+                            .small()
+                            .primary()
+                            .icon(IconName::Copy)
+                            .label("Export for Discord (10 MB + Copy)")
+                            .tooltip("Shrink to 10 MB and copy the file to your clipboard for Discord")
+                            .on_click(move |_, _, cx| {
+                                discord_stage.update(cx, |this, cx| {
+                                    this.start_shrink_inner(10, true, cx)
+                                });
+                            }),
+                    )
+                    .child(
+                        Button::new("export-gif")
+                            .small()
+                            .outline()
+                            .label("Export GIF (15 fps + Copy)")
+                            .tooltip("Export the clip (or trimmed range) as a loopable GIF and copy it")
+                            .on_click(move |_, _, cx| {
+                                gif_stage.update(cx, |this, cx| this.start_gif(cx));
+                            }),
                     )
                     .child(
                         div()

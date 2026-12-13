@@ -369,6 +369,8 @@ pub fn error_line(
 /// What the user can do with a clip from a menu or a button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClipAction {
+    ToggleStar,
+    CopyFile,
     Rename,
     ShowInFileManager,
     Delete,
@@ -402,6 +404,18 @@ pub fn clip_menu(
         .on_click(move |_, window, cx| run(action, window, cx))
     };
     menu.item(item(
+        "Star / Unstar",
+        IconName::Star.into(),
+        ClipAction::ToggleStar,
+        false,
+    ))
+    .item(item(
+        "Copy clip",
+        IconName::Copy.into(),
+        ClipAction::CopyFile,
+        false,
+    ))
+    .item(item(
         "Rename",
         Icon::empty().path(PENCIL),
         ClipAction::Rename,

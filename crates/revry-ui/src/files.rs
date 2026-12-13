@@ -102,6 +102,98 @@ pub fn file_uri(path: &Path) -> String {
     uri
 }
 
+/// Put a clip file onto the desktop clipboard as `text/uri-list` so apps
+/// like Discord accept it directly on Ctrl+V.
+pub fn copy_file_to_clipboard(path: &Path) -> Result<(), String> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let payload = format!("{}\r\n", file_uri(path));
+    let on_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+    let tools: &[(&str, &[&str])] = if on_wayland {
+        &[
+            ("wl-copy", &["-t", "text/uri-list"]),
+            ("xclip", &["-selection", "clipboard", "-t", "text/uri-list"]),
+        ]
+    } else {
+        &[
+            ("xclip", &["-selection", "clipboard", "-t", "text/uri-list"]),
+            ("wl-copy", &["-t", "text/uri-list"]),
+        ]
+    };
+    for (prog, args) in tools {
+        let Ok(mut child) = Command::new(prog)
+            .args(*args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        else {
+            continue;
+        };
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(payload.as_bytes());
+        }
+        // `wl-copy` forks to serve the clipboard and exits 0 quickly; `xclip`
+        // may stay alive to serve X11 selections, so don't block forever.
+        if *prog == "wl-copy" {
+            match child.wait() {
+                Ok(s) if s.success() => return Ok(()),
+                _ => continue,
+            }
+        }
+        return Ok(());
+    }
+    Err("Install wl-clipboard (Wayland) or xclip (X11) to copy clip files.".to_string())
+}
+
+/// Export a clip (or its trimmed range) as a high-quality loopable GIF next to
+/// `input` (15 fps, max width 640 px, two-pass palette) and copy it to the clipboard.
+pub fn export_gif(
+    input: &Path,
+    range: Option<(std::time::Duration, std::time::Duration)>,
+) -> Result<std::path::PathBuf, String> {
+    use std::process::Command;
+
+    let parent = input.parent().unwrap_or_else(|| Path::new("."));
+    let stem = input
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("clip");
+    let mut out = parent.join(format!("{stem}.gif"));
+    for n in 2..=999 {
+        if !out.exists() {
+            break;
+        }
+        out = parent.join(format!("{stem}_{n}.gif"));
+    }
+    let mut cmd = Command::new("ffmpeg");
+    cmd.arg("-y");
+    if let Some((start, end)) = range {
+        let dur = end.saturating_sub(start);
+        if dur.as_secs_f64() > 0.05 {
+            cmd.args(["-ss", &format!("{:.3}", start.as_secs_f64())]);
+            cmd.args(["-t", &format!("{:.3}", dur.as_secs_f64())]);
+        }
+    }
+    cmd.arg("-i").arg(input).args([
+        "-vf",
+        "fps=15,scale='min(640,iw)':-1:flags=lanczos,split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=3",
+        "-loop",
+        "0",
+    ])
+    .arg(&out);
+    let status = cmd
+        .status()
+        .map_err(|e| format!("Cannot run ffmpeg for GIF export: {e}."))?;
+    if !status.success() {
+        let _ = std::fs::remove_file(&out);
+        return Err("ffmpeg failed while exporting the GIF.".to_string());
+    }
+    let _ = copy_file_to_clipboard(&out);
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

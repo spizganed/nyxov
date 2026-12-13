@@ -624,6 +624,17 @@ impl Daemon {
         target_mb: u32,
         gone: &dyn Fn() -> bool,
     ) -> Result<PathBuf, String> {
+        self.shrink_with_progress(input, target_mb, gone, &mut |_| {})
+    }
+
+    /// Like [`Self::shrink`], forwarding `0.0..=1.0` progress updates to `on_progress`.
+    pub fn shrink_with_progress(
+        &self,
+        input: &Path,
+        target_mb: u32,
+        gone: &dyn Fn() -> bool,
+        on_progress: &mut dyn FnMut(f32),
+    ) -> Result<PathBuf, String> {
         if target_mb == 0 {
             return Err("the target size must be at least 1 MB".into());
         }
@@ -642,7 +653,7 @@ impl Daemon {
             profile: spec.profile.clone(),
             software: matches!(spec.preference, BackendPreference::Software),
         };
-        match shrink_job::run_in_child(&exe, &job, &self.stop, gone) {
+        match shrink_job::run_in_child(&exe, &job, &self.stop, gone, on_progress) {
             Ok((bytes, encoder)) => {
                 log::info!("shrink: {} ({bytes} bytes, {encoder})", output.display());
             }
@@ -963,6 +974,24 @@ fn serve_client(mut stream: UnixStream, daemon: &Daemon, idle: Duration) -> io::
             let _ = io::Write::flush(&mut stream);
             daemon.request_stop();
             return res;
+        }
+        if let Request::Shrink { input, target_mb } = &req {
+            let gone_stream = stream.try_clone()?;
+            let mut on_progress = |p: f32| {
+                let permille = (p.clamp(0.0, 1.0) * 1000.0).round() as u16;
+                let _ = ipc::write_frame(&mut stream, &Response::Progress(permille));
+            };
+            let resp = match daemon.shrink_with_progress(
+                input,
+                *target_mb,
+                &|| client_gone(&gone_stream),
+                &mut on_progress,
+            ) {
+                Ok(p) => Response::Shrunk(p),
+                Err(e) => Response::Error(e),
+            };
+            ipc::write_frame(&mut stream, &resp)?;
+            continue;
         }
         let resp = daemon.handle_request_from(&req, &|| client_gone(&stream));
         ipc::write_frame(&mut stream, &resp)?;

@@ -114,6 +114,8 @@ pub enum Response {
     Clip(PathBuf),
     /// The shrunk file, next to the input.
     Shrunk(PathBuf),
+    /// Intermediate progress for a long-running job (0..=1000 permille).
+    Progress(u16),
     Error(String),
 }
 

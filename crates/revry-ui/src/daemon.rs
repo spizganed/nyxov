@@ -171,12 +171,14 @@ impl ShrinkCancel {
 }
 
 /// Send a Shrink job and wait for its end. It blocks for the whole job, so
-/// there is no read timeout. `cancel` closes the socket.
+/// there is no read timeout. `cancel` closes the socket. Intermediate
+/// `Response::Progress` frames update `progress` (`f32` bits in `0.0..=1.0`).
 pub fn shrink(
     socket: &Path,
     input: &Path,
     target_mb: u32,
     cancel: &ShrinkCancel,
+    progress: &std::sync::atomic::AtomicU32,
 ) -> io::Result<Response> {
     let mut stream = UnixStream::connect(socket)?;
     stream.set_write_timeout(Some(IPC_TIMEOUT))?;
@@ -191,7 +193,15 @@ pub fn shrink(
         target_mb,
     };
     ipc::write_frame(&mut stream, &req)?;
-    ipc::read_frame(&mut stream)
+    loop {
+        match ipc::read_frame(&mut stream)? {
+            Response::Progress(permille) => {
+                let frac = (f32::from(permille) / 1000.0).clamp(0.0, 1.0);
+                progress.store(frac.to_bits(), Ordering::Relaxed);
+            }
+            resp => return Ok(resp),
+        }
+    }
 }
 
 /// Poll once. A missing socket or a refused connection means not running.
@@ -346,6 +356,7 @@ mod tests {
                     target_mb: 25
                 }
             );
+            ipc::write_frame(&mut s, &Response::Progress(500)).unwrap();
             ipc::write_frame(&mut s, &Response::Shrunk("/c/a_25mb.mp4".into())).unwrap();
             // The second client waits; its cancel ends the read.
             // The cancel can come before or after the request.
@@ -354,12 +365,17 @@ mod tests {
             let _ = std::io::Read::read_to_end(&mut s, &mut rest);
         });
         let cancel = ShrinkCancel::default();
-        let res = shrink(&sock, Path::new("/c/a.mkv"), 25, &cancel).unwrap();
+        let progress = std::sync::atomic::AtomicU32::new(0);
+        let res = shrink(&sock, Path::new("/c/a.mkv"), 25, &cancel, &progress).unwrap();
         assert_eq!(res, Response::Shrunk("/c/a_25mb.mp4".into()));
+        assert!((f32::from_bits(progress.load(Ordering::Relaxed)) - 0.5).abs() < 0.01);
         let cancel = ShrinkCancel::default();
         let c2 = cancel.clone();
         let sock2 = sock.clone();
-        let client = std::thread::spawn(move || shrink(&sock2, Path::new("/c/a.mkv"), 10, &c2));
+        let client = std::thread::spawn(move || {
+            let p = std::sync::atomic::AtomicU32::new(0);
+            shrink(&sock2, Path::new("/c/a.mkv"), 10, &c2, &p)
+        });
         // Cancel only after the client holds the socket.
         while cancel.stream.lock().unwrap().is_none() {
             std::thread::yield_now();

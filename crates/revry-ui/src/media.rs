@@ -439,7 +439,8 @@ const QUEUE: usize = 6;
 /// waits when the queue is full. Drop stops the thread.
 pub struct Decoder {
     commands: Sender<Command>,
-    events: Receiver<DecoderEvent>,
+    events: Option<Receiver<DecoderEvent>>,
+    done: std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -449,17 +450,23 @@ impl Decoder {
     pub fn open(path: PathBuf, max: (u32, u32), generation: u64) -> Self {
         let (commands, command_rx) = unbounded();
         let (event_tx, events) = bounded(QUEUE);
+        let done = std::sync::Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+        let done_bg = std::sync::Arc::clone(&done);
         let thread = std::thread::Builder::new()
             .name("revry-ui-decode".into())
             .spawn(move || {
                 if let Err(e) = decode_loop(&path, max, generation, &command_rx, &event_tx) {
                     let _ = event_tx.send(DecoderEvent::Failed(e.0));
                 }
+                let (lock, cvar) = &*done_bg;
+                *lock.lock().unwrap_or_else(|e| e.into_inner()) = true;
+                cvar.notify_all();
             })
             .ok();
         Self {
             commands,
-            events,
+            events: Some(events),
+            done,
             thread,
         }
     }
@@ -476,17 +483,27 @@ impl Decoder {
     }
 
     pub fn try_next(&self) -> Option<DecoderEvent> {
-        self.events.try_recv().ok()
+        self.events.as_ref()?.try_recv().ok()
     }
 }
 
 impl Drop for Decoder {
     fn drop(&mut self) {
         let _ = self.commands.send(Command::Stop);
-        // Drain queued events so a blocked send returns; detach the handle
-        // so dropping a decoder never blocks the UI thread.
-        while self.events.try_recv().is_ok() {}
-        self.thread.take();
+        // Disconnect the event receiver first so any blocked send in the
+        // decode thread returns immediately, then wait briefly so FFmpeg/GPU
+        // teardown completes before process exit without stalling on a stuck thread.
+        drop(self.events.take());
+        if let Some(handle) = self.thread.take() {
+            let (lock, cvar) = &*self.done;
+            let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            let (guard, _) = cvar
+                .wait_timeout_while(guard, Duration::from_millis(80), |finished| !*finished)
+                .unwrap_or_else(|e| e.into_inner());
+            if *guard {
+                let _ = handle.join();
+            }
+        }
     }
 }
 
@@ -821,7 +838,11 @@ mod tests {
         let thread = std::thread::spawn(|| std::thread::sleep(Duration::from_secs(5)));
         let decoder = Decoder {
             commands,
-            events,
+            events: Some(events),
+            done: std::sync::Arc::new((
+                std::sync::Mutex::new(false),
+                std::sync::Condvar::new(),
+            )),
             thread: Some(thread),
         };
         let t0 = std::time::Instant::now();

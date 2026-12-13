@@ -11,7 +11,7 @@ use crate::library::SortKey;
 use crate::tokens::{ThemeName, TypePreset};
 use crate::update::UpdateMode;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
     pub theme: ThemeName,
@@ -29,6 +29,8 @@ pub struct Prefs {
     pub muted: bool,
     /// Start the daemon at login (XDG autostart entry).
     pub start_with_system: bool,
+    /// Starred clip file names (e.g. `Revry_2026-12-11_17-48-26.mkv`).
+    pub starred: Vec<String>,
 }
 
 impl Default for Prefs {
@@ -42,6 +44,7 @@ impl Default for Prefs {
             volume: 100,
             muted: false,
             start_with_system: true,
+            starred: Vec::new(),
         }
     }
 }
@@ -73,6 +76,38 @@ impl Prefs {
         std::fs::write(&tmp, text)?;
         std::fs::rename(&tmp, path)
     }
+
+    fn star_key(path: &Path) -> Option<String> {
+        path.file_name().map(|n| n.to_string_lossy().into_owned())
+    }
+
+    pub fn is_starred(&self, path: &Path) -> bool {
+        Self::star_key(path).is_some_and(|k| self.starred.iter().any(|s| s == &k))
+    }
+
+    /// Toggle starred state for `path`. Returns the new starred state.
+    pub fn toggle_star(&mut self, path: &Path) -> bool {
+        let Some(key) = Self::star_key(path) else {
+            return false;
+        };
+        if let Some(pos) = self.starred.iter().position(|s| s == &key) {
+            self.starred.remove(pos);
+            false
+        } else {
+            self.starred.push(key);
+            true
+        }
+    }
+
+    /// Keep starred state attached to a clip after it is renamed.
+    pub fn rename_star(&mut self, from: &Path, to: &Path) {
+        let (Some(old), Some(new)) = (Self::star_key(from), Self::star_key(to)) else {
+            return;
+        };
+        if let Some(slot) = self.starred.iter_mut().find(|s| **s == old) {
+            *slot = new;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -93,6 +128,7 @@ mod tests {
             volume: 35,
             muted: true,
             start_with_system: false,
+            starred: vec!["clip.mkv".into()],
         };
         prefs.save(&path).unwrap();
         assert_eq!(Prefs::load(&path), prefs);
