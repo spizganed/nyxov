@@ -65,6 +65,8 @@ pub enum SetupEvent {
     Updates(UpdateMode),
     /// The user turned "Start with system" on or off. `ui.toml` keeps it.
     StartWithSystem(bool),
+    /// Ask the daemon to open the Wayland GlobalShortcuts picker.
+    ConfigureShortcuts,
     /// Check for a new release now.
     CheckUpdate,
     /// Download and install the release that was found.
@@ -1369,6 +1371,13 @@ impl Setup {
         );
         let control: AnyElement = if self.opts.session == Session::Wayland {
             let bound = self.info.as_ref().map(|i| &i.hotkey);
+            let can_configure = matches!(
+                bound,
+                Some(HotkeyInfo {
+                    backend: HotkeyBackend::Portal,
+                    ..
+                })
+            );
             let status: SharedString = match bound {
                 Some(HotkeyInfo {
                     backend: HotkeyBackend::Portal,
@@ -1383,15 +1392,33 @@ impl Setup {
                 Some(_) => "No backend bound the key. Bind `revry clip` in your compositor.".into(),
                 None => "The daemon asks your desktop for this key when it starts.".into(),
             };
+            let caps_row = h_flex().gap(space::SM).items_center().child(caps).when(
+                can_configure,
+                |el| {
+                    el.child(
+                        Button::new("hotkey-configure")
+                            .small()
+                            .outline()
+                            .label("Change shortcut")
+                            .on_click(cx.listener(|_, _, _, cx| {
+                                cx.emit(SetupEvent::ConfigureShortcuts);
+                            })),
+                    )
+                },
+            );
             v_flex()
                 .id("hotkey-wayland")
                 .gap(space::SM)
-                .child(caps)
+                .child(caps_row)
                 .child(note(status, look))
                 .child(note(
-                    "On Wayland your desktop owns global keys, so Revry cannot record one. \
-                     Change it in the shortcut settings of your desktop (Revry, Save a Revry \
-                     clip), or bind `revry clip` in Sway, Hyprland or COSMIC.",
+                    if can_configure {
+                        "Click Change shortcut to pick a new key in your desktop's shortcut dialog."
+                    } else {
+                        "On Wayland your desktop owns global keys, so Revry cannot record one. \
+                         Change it in the shortcut settings of your desktop (Revry, Save a Revry \
+                         clip), or bind `revry clip` in Sway, Hyprland or COSMIC."
+                    },
                     look,
                 ))
                 .test_support()

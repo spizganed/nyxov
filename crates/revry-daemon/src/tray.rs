@@ -144,6 +144,7 @@ fn run(daemon: &Arc<Daemon>) {
                 std::thread::spawn(move || {
                     if let Err(e) = d.clip() {
                         log::warn!("tray clip: {e}");
+                        d.cue_error(&e);
                     }
                 });
             } else if id == pause.id() {
@@ -174,9 +175,27 @@ fn run(daemon: &Arc<Daemon>) {
                     let icon = if s.buffering { &rec } else { &idle };
                     let _ = tray.set_icon(icon.clone());
                 }
+                let tip = health_tooltip(&s);
+                let _ = tray.set_tooltip(Some(tip));
                 last = Some(s);
             }
         }
+    }
+}
+
+fn health_tooltip(s: &StatusInfo) -> String {
+    if s.halted {
+        "Revry · Stopped (click Resume)".to_string()
+    } else if s.paused {
+        "Revry · Paused".to_string()
+    } else if s.buffering {
+        if s.hotkey_hint.is_some() {
+            format!("Revry · Recording ({}s) — hotkey warning", s.buffer_seconds)
+        } else {
+            format!("Revry · Recording ({}s)", s.buffer_seconds)
+        }
+    } else {
+        "Revry · Waiting for capture".to_string()
     }
 }
 

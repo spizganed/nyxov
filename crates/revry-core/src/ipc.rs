@@ -33,6 +33,8 @@ pub enum Request {
         input: PathBuf,
         target_mb: u32,
     },
+    /// Open the desktop GlobalShortcuts portal configuration UI (Wayland).
+    ConfigureShortcuts,
 }
 
 /// The daemon state that `Request::Status` reports.

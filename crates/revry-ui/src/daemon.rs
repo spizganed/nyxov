@@ -46,6 +46,8 @@ pub struct FooterView {
 pub enum Tone {
     /// Live recording: vermilion.
     Live,
+    /// Recording with a warning (e.g. hotkey unbound/clash).
+    Warn,
     Quiet,
     Error,
     /// A wait with a spinner.
@@ -102,12 +104,23 @@ impl DaemonState {
                 Some("The replay buffer is off."),
                 Some(FooterAction::Resume),
             ),
-            Self::Running(s) if s.buffering => FooterView {
-                tone: Tone::Live,
-                text: "REC".to_string(),
-                hint: None,
-                action: None,
-            },
+            Self::Running(s) if s.buffering => {
+                let text = if s.drops > 0 {
+                    format!("REC · {}s · {} dropped", s.buffer_seconds, s.drops)
+                } else {
+                    format!("REC · {}s", s.buffer_seconds)
+                };
+                FooterView {
+                    tone: if s.hotkey_hint.is_some() {
+                        Tone::Warn
+                    } else {
+                        Tone::Live
+                    },
+                    text,
+                    hint: None,
+                    action: None,
+                }
+            }
             Self::Running(_) => view(
                 Tone::Quiet,
                 "Waiting for capture",
@@ -280,7 +293,7 @@ mod tests {
     #[test]
     fn footer_states() {
         let rec = status(true, false, false).footer();
-        assert_eq!((rec.tone, rec.text.as_str()), (Tone::Live, "REC"));
+        assert_eq!((rec.tone, rec.text.as_str()), (Tone::Live, "REC · 60s"));
         assert_eq!(rec.action, None);
         let paused = status(false, true, false).footer();
         assert_eq!(paused.action, Some(FooterAction::Resume));
@@ -297,7 +310,7 @@ mod tests {
     fn footer_shows_the_save_key_hint() {
         let hint = Some("Save key not bound. Bind revry clip in your desktop's shortcut settings");
         let rec = status_with(true, false, false, hint).footer();
-        assert_eq!(rec.text, "REC");
+        assert_eq!((rec.tone, rec.text.as_str()), (Tone::Warn, "REC · 60s"));
         assert_eq!(
             rec.hint.as_deref(),
             Some("Save key not bound. Bind revry clip in your desktop's shortcut settings")
@@ -378,7 +391,7 @@ mod tests {
         });
         let state = poll(&sock);
         server.join().unwrap();
-        assert_eq!(state.footer().text, "REC");
+        assert_eq!(state.footer().text, "REC · 42s");
     }
 
     #[test]

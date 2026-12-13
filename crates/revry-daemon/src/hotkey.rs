@@ -300,9 +300,36 @@ impl Hotkey {
     }
 }
 
+/// Handle to open the desktop GlobalShortcuts configuration UI on demand.
+#[derive(Clone, Default)]
+pub struct ConfigureHandle {
+    #[cfg(target_os = "linux")]
+    portal: Arc<Mutex<Option<Arc<portal::PortalSession>>>>,
+}
+
+impl ConfigureHandle {
+    /// Ask the desktop portal to show its native shortcut picker for Revry.
+    pub fn configure(&self) -> Result<(), String> {
+        #[cfg(target_os = "linux")]
+        {
+            portal::configure(&self.portal)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            Err("global shortcuts portal is not supported on this platform".to_string())
+        }
+    }
+}
+
 /// Start the hotkey backends for this session. Returns at once; each
 /// backend runs on its own thread.
-pub fn start(spec: &str, evdev: bool, trigger: Trigger, info: SharedInfo) {
+pub fn start(
+    spec: &str,
+    evdev: bool,
+    trigger: Trigger,
+    info: SharedInfo,
+    configure: ConfigureHandle,
+) {
     let hotkey = match Hotkey::parse(spec) {
         Ok(h) => h,
         Err(e) => {
@@ -320,7 +347,7 @@ pub fn start(spec: &str, evdev: bool, trigger: Trigger, info: SharedInfo) {
             Box::new(|| {})
         };
         if env("WAYLAND_DISPLAY") {
-            portal::spawn(hotkey, trigger, info, fallback);
+            portal::spawn(hotkey, trigger, info, configure.portal, fallback);
         } else if env("DISPLAY") {
             x11::spawn(hotkey, trigger, info, fallback);
         } else {
@@ -331,21 +358,56 @@ pub fn start(spec: &str, evdev: bool, trigger: Trigger, info: SharedInfo) {
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (hotkey, evdev, trigger, info);
+        let _ = (hotkey, evdev, trigger, info, configure);
         log::info!("hotkey: no backend on this platform; {FALLBACK_HINT}");
     }
 }
 
 #[cfg(target_os = "linux")]
 mod portal {
-    use ashpd::desktop::CreateSessionOptions;
-    use ashpd::desktop::global_shortcuts::{BindShortcutsOptions, GlobalShortcuts, NewShortcut};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use ashpd::desktop::global_shortcuts::{
+        BindShortcutsOptions, ConfigureShortcutsOptions, GlobalShortcuts, NewShortcut, Shortcut,
+    };
+    use ashpd::desktop::{CreateSessionOptions, Session};
     use futures_util::StreamExt;
+    use futures_util::future::{Either, select};
 
     use super::{FALLBACK_HINT, Fallback, Hotkey, SharedInfo, Trigger, set_info, set_unbound};
     use revry_core::ipc::HotkeyBackend;
 
-    pub fn spawn(hotkey: Hotkey, trigger: Trigger, info: SharedInfo, fallback: Fallback) {
+    pub(super) struct PortalSession {
+        portal: GlobalShortcuts,
+        session: Session<GlobalShortcuts>,
+    }
+
+    pub(super) type SessionSlot = Arc<Mutex<Option<Arc<PortalSession>>>>;
+
+    pub(super) fn configure(slot: &SessionSlot) -> Result<(), String> {
+        let ps = slot
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .ok_or_else(|| "global shortcuts portal is not active".to_string())?;
+        let rt = revry_capture::wayland::portal_runtime()
+            .map_err(|e| format!("portal runtime: {e}"))?;
+        rt.block_on(ps.portal.configure_shortcuts(
+            &ps.session,
+            None,
+            ConfigureShortcutsOptions::default(),
+        ))
+        .map_err(|e| format!("configure shortcuts failed: {e}"))
+    }
+
+    pub fn spawn(
+        hotkey: Hotkey,
+        trigger: Trigger,
+        info: SharedInfo,
+        slot: SessionSlot,
+        fallback: Fallback,
+    ) {
         let r = std::thread::Builder::new()
             .name("revry-hotkey-portal".into())
             .spawn(move || {
@@ -360,15 +422,34 @@ mod portal {
                         return;
                     }
                 };
-                let result = rt.block_on(run(&hotkey, &trigger, &info));
-                set_unbound(&info, HotkeyBackend::None, &hotkey);
-                match result {
-                    Err(e) => {
-                        log::warn!("hotkey portal: GlobalShortcuts failed: {e}; {FALLBACK_HINT}");
+                let mut ever_connected = false;
+                let mut backoff = Duration::from_secs(2);
+                loop {
+                    let mut connected = false;
+                    let result =
+                        rt.block_on(run(&hotkey, &trigger, &info, &slot, &mut connected));
+                    *slot.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                    set_unbound(&info, HotkeyBackend::None, &hotkey);
+                    if connected {
+                        ever_connected = true;
+                        backoff = Duration::from_secs(2);
                     }
-                    Ok(()) => log::warn!("hotkey portal: the shortcut stream ended"),
+                    match result {
+                        Err(e) => {
+                            log::warn!(
+                                "hotkey portal: GlobalShortcuts failed: {e}; {FALLBACK_HINT}"
+                            );
+                        }
+                        Ok(()) => log::warn!("hotkey portal: the shortcut stream ended"),
+                    }
+                    if !ever_connected {
+                        fallback();
+                        return;
+                    }
+                    log::info!("hotkey portal: reconnecting in {} s", backoff.as_secs());
+                    std::thread::sleep(backoff);
+                    backoff = (backoff * 2).min(Duration::from_secs(10));
                 }
-                fallback();
             });
         if let Err(e) = r {
             log::warn!("hotkey portal: thread: {e}");
@@ -380,19 +461,8 @@ mod portal {
         (!trimmed.is_empty()).then(|| trimmed.to_string())
     }
 
-    async fn run(hotkey: &Hotkey, trigger: &Trigger, info: &SharedInfo) -> ashpd::Result<()> {
-        let portal = GlobalShortcuts::new().await?;
-        let session = portal
-            .create_session(CreateSessionOptions::default())
-            .await?;
-        let wanted = hotkey.portal_trigger();
-        let shortcut =
-            NewShortcut::new("save-clip", "Save a Revry clip").preferred_trigger(wanted.as_str());
-        let bound = portal
-            .bind_shortcuts(&session, &[shortcut], None, BindShortcutsOptions::default())
-            .await?
-            .response()?;
-        for s in bound.shortcuts() {
+    fn apply_shortcuts(shortcuts: &[Shortcut], hotkey: &Hotkey, info: &SharedInfo) {
+        for s in shortcuts {
             if s.id() == "save-clip" {
                 if let Some(t) = portal_bound_trigger(s.trigger_description()) {
                     log::info!("hotkey portal: {} bound to {t}", s.id());
@@ -409,10 +479,44 @@ mod portal {
                 );
             }
         }
-        let mut activated = portal.receive_activated().await?;
-        while let Some(a) = activated.next().await {
-            if a.shortcut_id() == "save-clip" {
-                trigger();
+    }
+
+    async fn run(
+        hotkey: &Hotkey,
+        trigger: &Trigger,
+        info: &SharedInfo,
+        slot: &SessionSlot,
+        connected: &mut bool,
+    ) -> ashpd::Result<()> {
+        let portal = GlobalShortcuts::new().await?;
+        let session = portal
+            .create_session(CreateSessionOptions::default())
+            .await?;
+        let wanted = hotkey.portal_trigger();
+        let shortcut =
+            NewShortcut::new("save-clip", "Save a Revry clip").preferred_trigger(wanted.as_str());
+        let bound = portal
+            .bind_shortcuts(&session, &[shortcut], None, BindShortcutsOptions::default())
+            .await?
+            .response()?;
+        *connected = true;
+        apply_shortcuts(bound.shortcuts(), hotkey, info);
+        let ps = Arc::new(PortalSession { portal, session });
+        *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(&ps));
+        let mut activated = std::pin::pin!(ps.portal.receive_activated().await?);
+        let mut changed = std::pin::pin!(ps.portal.receive_shortcuts_changed().await?);
+        loop {
+            match select(activated.next(), changed.next()).await {
+                Either::Left((Some(a), _)) => {
+                    if a.shortcut_id() == "save-clip" {
+                        trigger();
+                    }
+                }
+                Either::Left((None, _)) => break,
+                Either::Right((Some(c), _)) => {
+                    apply_shortcuts(c.shortcuts(), hotkey, info);
+                }
+                Either::Right((None, _)) => break,
             }
         }
         Ok(())

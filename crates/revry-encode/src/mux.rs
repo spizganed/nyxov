@@ -180,12 +180,15 @@ pub fn save(
     // The muxer sets the stream time bases in the header step.
     let out_tb: Vec<Rational> = octx.streams().map(|s| s.time_base()).collect();
     let in_tb: Vec<Rational> = streams.iter().map(|s| s.time_base).collect();
-    let offsets = stream_offsets(first.pts, in_tb[first.stream_index], &in_tb);
+    let start_ts = first.dts.min(first.pts);
+    let offsets = stream_offsets(start_ts, in_tb[first.stream_index], &in_tb);
     let first_index = first.stream_index;
-    let first_pts = first
-        .pts
-        .rescale(in_tb[first_index], Rational(1, 1_000_000_000));
+    let first_pts = start_ts.rescale(in_tb[first_index], Rational(1, 1_000_000_000));
+    let mut last_dts: Vec<Option<i64>> = vec![None; streams.len()];
     for p in &snapshot.packets {
+        if p.data.is_empty() {
+            continue;
+        }
         let tb = in_tb[p.stream_index];
         if p.stream_index != first_index
             && p.pts.rescale(tb, Rational(1, 1_000_000_000)) < first_pts
@@ -194,18 +197,42 @@ pub fn save(
         }
         let offset = offsets[p.stream_index];
         let mut pkt = ff::Packet::copy(&p.data);
-        pkt.set_pts(Some(p.pts - offset));
-        pkt.set_dts(Some(p.dts - offset));
-        pkt.set_duration(p.duration);
+        pkt.set_pts(Some(p.pts.saturating_sub(offset)));
+        pkt.set_dts(Some(p.dts.saturating_sub(offset)));
+        pkt.set_duration(p.duration.max(0));
         if p.keyframe {
             pkt.set_flags(ff::packet::Flags::KEY);
         }
         pkt.set_stream(p.stream_index);
         pkt.rescale_ts(streams[p.stream_index].time_base, out_tb[p.stream_index]);
+        let (pts, dts) = sanitize_packet_ts(
+            pkt.pts().unwrap_or(0),
+            pkt.dts().unwrap_or(0),
+            &mut last_dts[p.stream_index],
+        );
+        pkt.set_pts(Some(pts));
+        pkt.set_dts(Some(dts));
         pkt.write_interleaved(&mut octx)?;
     }
     octx.write_trailer()?;
     Ok(())
+}
+
+/// Clamp output timestamps so every packet written to the muxer has
+/// `0 <= prev_dts < dts <= pts`. Prevents `av_interleaved_write_frame`
+/// from failing with `EINVAL` when fine-grained input timestamps collide
+/// after rescaling to a coarser container time base (e.g. MKV `1/1000`)
+/// or when a stream hiccups backwards.
+fn sanitize_packet_ts(pts: i64, dts: i64, last_dts: &mut Option<i64>) -> (i64, i64) {
+    let mut dts = dts.max(0);
+    if let Some(prev) = *last_dts
+        && dts <= prev
+    {
+        dts = prev + 1;
+    }
+    let pts = pts.max(dts);
+    *last_dts = Some(dts);
+    (pts, dts)
 }
 
 /// The start offset in the time base of each stream.
@@ -706,5 +733,20 @@ mod tests {
         p.set_pts(Some(66));
         fill.apply(&mut p);
         assert_eq!(p.dts(), Some(66));
+    }
+
+    #[test]
+    fn sanitize_packet_ts_clamps_negative_non_monotonic_and_inverted() {
+        let mut last = None;
+        // Negative rebase clamps to 0.
+        assert_eq!(sanitize_packet_ts(-5, -10, &mut last), (0, 0));
+        // Duplicate DTS after coarse timebase rescale bumps by 1.
+        assert_eq!(sanitize_packet_ts(0, 0, &mut last), (1, 1));
+        // Backwards DTS + pts < dts clamps cleanly.
+        assert_eq!(sanitize_packet_ts(0, -3, &mut last), (2, 2));
+        // Normal B-frame with pts > dts is preserved.
+        assert_eq!(sanitize_packet_ts(50, 17, &mut last), (50, 17));
+        // Inverted pts < dts clamps pts up to dts.
+        assert_eq!(sanitize_packet_ts(10, 33, &mut last), (33, 33));
     }
 }

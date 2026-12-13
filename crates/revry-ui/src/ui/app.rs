@@ -534,6 +534,28 @@ impl RevryApp {
                 self.save_prefs();
                 autostart::apply(on);
             }
+            SetupEvent::ConfigureShortcuts => {
+                let socket = self.opts.socket.clone();
+                cx.spawn(async move |this, cx| {
+                    let reply = cx
+                        .background_executor()
+                        .spawn(async move { daemon::request(&socket, &Request::ConfigureShortcuts) })
+                        .await;
+                    let _ = this.update(cx, |this, cx| {
+                        match reply {
+                            Ok(Response::Ok) => this.fetch_info(cx),
+                            Ok(Response::Error(e)) => {
+                                log::warn!("configure shortcuts: {e}");
+                            }
+                            Err(e) => {
+                                log::warn!("configure shortcuts ipc: {e}");
+                            }
+                            _ => {}
+                        }
+                    });
+                })
+                .detach();
+            }
             SetupEvent::CheckUpdate => self.check_update(true, cx),
             SetupEvent::InstallUpdate => self.install_update(None, cx),
             SetupEvent::Restart => self.restart(cx),
@@ -1889,8 +1911,10 @@ impl RevryApp {
 
     fn render_footer(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
         let view = self.daemon.footer();
+        let warn_color: gpui_kit::Hsla = gpui_kit::rgb(0xe5a00d).into();
         let mark = match view.tone {
             Tone::Live => dot(look.c(|p| p.signal)).into_any_element(),
+            Tone::Warn => dot(warn_color).into_any_element(),
             Tone::Busy => Spinner::new()
                 .xsmall()
                 .color(look.c(|p| p.text_muted))
@@ -1900,8 +1924,15 @@ impl RevryApp {
         };
         let text_color = match view.tone {
             Tone::Live => look.c(|p| p.signal_text),
+            Tone::Warn => warn_color,
             Tone::Error => look.c(|p| p.danger_text),
             _ => look.c(|p| p.text),
+        };
+        let pill_border = match view.tone {
+            Tone::Live => look.c(|p| p.signal).opacity(0.35),
+            Tone::Warn => warn_color.opacity(0.45),
+            Tone::Error => look.c(|p| p.danger_text).opacity(0.4),
+            _ => look.c(|p| p.border),
         };
         let action = view.action.map(|action| {
             Button::new("daemon-action")
@@ -1924,20 +1955,32 @@ impl RevryApp {
                 v_flex()
                     .flex_1()
                     .min_w_0()
+                    .items_start()
+                    .gap(px(2.0))
                     .child(
-                        h_flex().gap(space::SM).child(mark).child(
-                            div()
-                                .id("status-text")
-                                .min_w_0()
-                                .truncate()
-                                .text_size(text::BODY)
-                                .text_color(text_color)
-                                .when(view.tone == Tone::Live, |el| {
-                                    el.font_family(look.mono_font())
-                                })
-                                .child(view.text)
-                                .test_support(),
-                        ),
+                        h_flex()
+                            .items_center()
+                            .gap(space::SM)
+                            .px(space::SM)
+                            .py(px(2.0))
+                            .rounded_full()
+                            .bg(look.c(|p| p.canvas))
+                            .border_1()
+                            .border_color(pill_border)
+                            .child(mark)
+                            .child(
+                                div()
+                                    .id("status-text")
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(text::BODY)
+                                    .text_color(text_color)
+                                    .when(matches!(view.tone, Tone::Live | Tone::Warn), |el| {
+                                        el.font_family(look.mono_font())
+                                    })
+                                    .child(view.text)
+                                    .test_support(),
+                            ),
                     )
                     .when_some(view.hint, |el, hint| {
                         el.child(

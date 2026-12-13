@@ -326,6 +326,8 @@ pub struct Daemon {
     info: DaemonInfo,
     /// Written by the hotkey backends when they bind.
     hotkey: Arc<Mutex<HotkeyInfo>>,
+    /// Handle to open the desktop shortcut picker (Wayland portal).
+    hotkey_configure: hotkey::ConfigureHandle,
     /// `Restart` was requested: `main` starts the process again.
     restart: AtomicBool,
     inner: Mutex<Inner>,
@@ -373,6 +375,7 @@ impl Daemon {
             spec,
             info,
             hotkey: Arc::new(Mutex::new(HotkeyInfo::default())),
+            hotkey_configure: hotkey::ConfigureHandle::default(),
             restart: AtomicBool::new(false),
             inner: Mutex::new(inner),
             control: Mutex::new(()),
@@ -694,6 +697,19 @@ impl Daemon {
             });
     }
 
+    pub(crate) fn cue_error(&self, reason: &str) {
+        let chime = self.config.save_cue;
+        let reason = reason.to_string();
+        let _ = std::thread::Builder::new()
+            .name("revry-cue-err".into())
+            .spawn(move || {
+                cue::notify_failed(&reason);
+                if chime {
+                    cue::play_error_chime();
+                }
+            });
+    }
+
     /// Stop the pipeline for exit. Wait for the Shrink jobs to clean up.
     pub fn shutdown(&self) {
         self.request_stop();
@@ -735,6 +751,10 @@ impl Daemon {
             }
             Request::Shrink { input, target_mb } => match self.shrink(input, *target_mb, gone) {
                 Ok(p) => Response::Shrunk(p),
+                Err(e) => Response::Error(e),
+            },
+            Request::ConfigureShortcuts => match self.hotkey_configure.configure() {
+                Ok(()) => Response::Ok,
                 Err(e) => Response::Error(e),
             },
         }
@@ -970,6 +990,7 @@ pub fn run(listener: &UnixListener, daemon: &Arc<Daemon>, desktop: bool) {
                 .spawn(move || {
                     if let Err(e) = d.clip() {
                         log::warn!("hotkey clip: {e}");
+                        d.cue_error(&e);
                     }
                 });
         });
@@ -978,6 +999,7 @@ pub fn run(listener: &UnixListener, daemon: &Arc<Daemon>, desktop: bool) {
             daemon.config.hotkey.evdev,
             trigger,
             Arc::clone(&daemon.hotkey),
+            daemon.hotkey_configure.clone(),
         );
         tray::spawn(daemon);
     }
