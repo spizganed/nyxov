@@ -789,8 +789,8 @@ impl Setup {
             field_row(
                 "Input devices",
                 Some(
-                    "Read the key from /dev/input when the desktop cannot bind it. You must be \
-                     in the input group."
+                    "Read the key from /dev/input when your desktop has no shortcut portal \
+                     (requires input group). Leave off for anti-cheat games."
                         .into(),
                 ),
                 Switch::new("evdev")
