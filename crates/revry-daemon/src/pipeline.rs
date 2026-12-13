@@ -30,11 +30,11 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::{Receiver as FrameRx, RecvTimeoutError, Sender as FrameTx, TrySendError};
 use revry_audio::{AudioCapture, AudioChunk, Mixer, RoutingRules, Track};
 pub use revry_capture::Cancel;
+#[cfg(target_os = "linux")]
+use revry_capture::DmaBufFormats;
 use revry_capture::frame::{drm, monotonic_ns};
 #[cfg(target_os = "linux")]
 use revry_capture::x11::X11Capture;
-#[cfg(target_os = "linux")]
-use revry_capture::DmaBufFormats;
 use revry_capture::{
     CaptureConfig, CaptureError, CaptureSource, CapturedFrame, FrameData, FramePacer,
 };

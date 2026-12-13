@@ -466,7 +466,10 @@ mod win {
             *info.lock().unwrap_or_else(|e| e.into_inner()) = HotkeyInfo {
                 backend: HotkeyBackend::None,
                 trigger: None,
-                hint: Some(format!("Save key not bound: unsupported key {}", hotkey.key)),
+                hint: Some(format!(
+                    "Save key not bound: unsupported key {}",
+                    hotkey.key
+                )),
             };
             return;
         };

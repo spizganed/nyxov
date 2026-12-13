@@ -4,7 +4,10 @@ fn main() {
         let mut res = winresource::WindowsResource::new();
         res.set_icon("../../assets/icons/revry.ico");
         res.set("ProductName", "Revry");
-        res.set("FileDescription", "Revry — Hardware-accelerated replay buffer");
+        res.set(
+            "FileDescription",
+            "Revry — Hardware-accelerated replay buffer",
+        );
         let app_ver = format!("{}.0", env!("CARGO_PKG_VERSION"));
         let comctl_ver = concat!("6.0", ".0.0");
         // Embed Common Controls v6 (required by gpui-fast's TaskDialogIndirect)

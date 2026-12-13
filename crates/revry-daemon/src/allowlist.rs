@@ -7,7 +7,12 @@ use std::path::Path;
 /// name of a path.
 pub fn name_matches(pattern: &str, name: &str) -> bool {
     fn norm(s: &str) -> String {
-        let base = s.trim().rsplit(['/', '\\']).next().unwrap_or("").to_lowercase();
+        let base = s
+            .trim()
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or("")
+            .to_lowercase();
         base.strip_suffix(".exe")
             .map(str::to_string)
             .unwrap_or(base)

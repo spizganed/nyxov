@@ -101,10 +101,7 @@ impl AudioCapture {
     }
 
     pub fn nodes(&self) -> Vec<NodeInfo> {
-        self.nodes
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone()
+        self.nodes.lock().unwrap_or_else(|p| p.into_inner()).clone()
     }
 
     pub fn stop(mut self) {
@@ -132,7 +129,11 @@ struct WasapiStream {
 }
 
 impl WasapiStream {
-    fn open(enumerator: &IMMDeviceEnumerator, loopback: bool, node_id: u32) -> Result<Self, AudioError> {
+    fn open(
+        enumerator: &IMMDeviceEnumerator,
+        loopback: bool,
+        node_id: u32,
+    ) -> Result<Self, AudioError> {
         let flow = if loopback { eRender } else { eCapture };
         let device = unsafe { enumerator.GetDefaultAudioEndpoint(flow, eConsole) }
             .map_err(|e| AudioError::Wasapi(format!("GetDefaultAudioEndpoint: {e}")))?;
@@ -152,7 +153,8 @@ impl WasapiStream {
             cbSize: 0,
         };
 
-        let mut flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+        let mut flags =
+            AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
         if loopback {
             flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;
         }

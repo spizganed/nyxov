@@ -9,9 +9,9 @@
 //! The child writes one [`JobMsg`] as JSON per line to stdout. The last
 //! message is `done` or `error`.
 
-use std::io::{BufRead, BufReader, Write};
 #[cfg(windows)]
 use std::io::Read;
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};

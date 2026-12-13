@@ -29,10 +29,10 @@ mod syncobj;
 pub mod token;
 #[cfg(target_os = "linux")]
 pub mod wayland;
-#[cfg(target_os = "linux")]
-pub mod x11;
 #[cfg(target_os = "windows")]
 pub mod win_dxgi;
+#[cfg(target_os = "linux")]
+pub mod x11;
 
 pub use diagnostics::{BackendKind, Diagnostics};
 pub use formats::DmaBufFormats;

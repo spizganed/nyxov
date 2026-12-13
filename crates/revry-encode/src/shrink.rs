@@ -1657,15 +1657,7 @@ mod tests {
             encoder: "libx264",
             option_sets: vec![Vec::new()],
         };
-        if let Err(e) = open_video(
-            &cand,
-            &opts,
-            64,
-            64,
-            Rational(30, 1),
-            Pixel::YUV420P,
-            None,
-        ) {
+        if let Err(e) = open_video(&cand, &opts, 64, 64, Rational(30, 1), Pixel::YUV420P, None) {
             panic!("libx264 failed with colon in stats path: {e}");
         }
     }

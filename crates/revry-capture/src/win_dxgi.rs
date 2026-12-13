@@ -105,10 +105,7 @@ impl DxgiCapture {
     }
 
     pub fn diagnostics(&self) -> Diagnostics {
-        self.diag
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone()
+        self.diag.lock().unwrap_or_else(|p| p.into_inner()).clone()
     }
 }
 
@@ -242,8 +239,7 @@ fn run_loop(
 
                 let st = &staging.as_ref().unwrap().2;
                 let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-                if let Err(e) =
-                    unsafe { context.Map(st, 0, D3D11_MAP_READ, 0, Some(&mut mapped)) }
+                if let Err(e) = unsafe { context.Map(st, 0, D3D11_MAP_READ, 0, Some(&mut mapped)) }
                 {
                     report_error(&error, CaptureError::Windows(format!("Map staging: {e}")));
                     return;
@@ -297,7 +293,9 @@ fn run_loop(
                 if !got_first {
                     idle_timeouts += 1;
                     if idle_timeouts == 100 {
-                        log::info!("dxgi: waiting for first frame (desktop idle or display asleep)");
+                        log::info!(
+                            "dxgi: waiting for first frame (desktop idle or display asleep)"
+                        );
                     }
                 }
                 continue;
@@ -326,7 +324,9 @@ fn run_loop(
                     None => {
                         report_error(
                             &error,
-                            CaptureError::Windows("DXGI duplication lost and failed to reopen".into()),
+                            CaptureError::Windows(
+                                "DXGI duplication lost and failed to reopen".into(),
+                            ),
                         );
                         return;
                     }

@@ -9,19 +9,19 @@
 
 #[cfg(target_os = "linux")]
 pub mod capture;
-#[cfg(target_os = "windows")]
-pub mod win_wasapi;
 pub mod graph;
 pub mod mixer;
 pub mod rules;
+#[cfg(target_os = "windows")]
+pub mod win_wasapi;
 
 #[cfg(target_os = "linux")]
 pub use capture::{AudioCapture, AudioChunk, AudioError};
-#[cfg(target_os = "windows")]
-pub use win_wasapi::{AudioCapture, AudioChunk, AudioError};
 pub use graph::{CaptureTarget, Graph, NodeInfo, NodeKind, parse_default_source};
 pub use mixer::{BLOCK_FRAMES, BLOCK_NS, CHANNELS, MixedBlock, Mixer, SAMPLE_RATE};
 pub use rules::{AudioConfig, RoutingRules, Track, classify};
+#[cfg(target_os = "windows")]
+pub use win_wasapi::{AudioCapture, AudioChunk, AudioError};
 
 /// Reads the monotonic clock in nanoseconds (`CLOCK_MONOTONIC` on Unix,
 /// `QueryPerformanceCounter` on Windows).

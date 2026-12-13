@@ -316,10 +316,7 @@ impl Config {
             loop {
                 match tmp.persist(path) {
                     Ok(_) => break,
-                    Err(e)
-                        if attempt < 9
-                            && e.error.kind() == io::ErrorKind::PermissionDenied =>
-                    {
+                    Err(e) if attempt < 9 && e.error.kind() == io::ErrorKind::PermissionDenied => {
                         attempt += 1;
                         tmp = e.file;
                         std::thread::sleep(std::time::Duration::from_millis(8));
