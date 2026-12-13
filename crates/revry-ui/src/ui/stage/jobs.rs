@@ -594,7 +594,7 @@ impl Stage {
                 Button::new("save")
                     .small()
                     .primary()
-                    .label("Save")
+                    .label(crate::i18n::t("Save"))
                     .tooltip(save_tip)
                     .disabled(save_disabled)
                     .when(save_disabled, |b| {
@@ -613,7 +613,7 @@ impl Stage {
         let button = Button::new("shrink")
             .small()
             .outline()
-            .label("Shrink")
+            .label(crate::i18n::t("Shrink"))
             .dropdown_caret(true);
         if let Some(reason) = self.shrink_block() {
             return button
@@ -748,7 +748,7 @@ impl Stage {
                                 Button::new("shrink-custom")
                                     .small()
                                     .outline()
-                                    .label("Shrink")
+                                    .label(crate::i18n::t("Shrink"))
                                     .tooltip("Shrink to the custom size (Enter)")
                                     .on_click(move |_, _, cx| {
                                         custom_stage.update(cx, |this, cx| this.shrink_custom(cx));

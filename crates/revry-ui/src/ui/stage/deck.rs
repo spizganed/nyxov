@@ -90,8 +90,18 @@ impl Stage {
             .id("deck-tabs")
             .relative()
             .h_full()
-            .child(tab("tab-trim", "Video & Trim", "Ctrl+1", DeckTab::Trim))
-            .child(tab("tab-audio", "Audio", "Ctrl+2", DeckTab::Audio))
+            .child(tab(
+                "tab-trim",
+                crate::i18n::t("Video & Trim"),
+                "Ctrl+1",
+                DeckTab::Trim,
+            ))
+            .child(tab(
+                "tab-audio",
+                crate::i18n::t("Audio"),
+                "Ctrl+2",
+                DeckTab::Audio,
+            ))
             .child(SlideMark {
                 id: "tab-line".into(),
                 at: self.tab as usize,
@@ -130,11 +140,19 @@ impl Stage {
             .id("trim-readout")
             .gap(space::MD)
             .text_size(text::DETAIL)
-            .child(pair("mark-in", "In", time(trim.as_ref().map(|t| t.start()))))
-            .child(pair("mark-out", "Out", time(trim.as_ref().map(|t| t.end()))))
+            .child(pair(
+                "mark-in",
+                "In",
+                time(trim.as_ref().map(|t| t.start())),
+            ))
+            .child(pair(
+                "mark-out",
+                "Out",
+                time(trim.as_ref().map(|t| t.end())),
+            ))
             .child(pair(
                 "mark-length",
-                "Length",
+                crate::i18n::t("Length"),
                 time(trim.as_ref().map(|t| t.length())),
             ));
         let can_split = !busy && trim.as_ref().is_some_and(|t| t.can_split_at(self.position));
@@ -145,7 +163,7 @@ impl Stage {
                 Button::new("split-trim")
                     .xsmall()
                     .outline()
-                    .label("Split at playhead")
+                    .label(crate::i18n::t("Split at playhead"))
                     .tooltip(if can_split {
                         "Split the kept segment at the current playhead"
                     } else {
@@ -159,7 +177,7 @@ impl Stage {
                     Button::new("reset-trim")
                         .xsmall()
                         .ghost()
-                        .label("Reset")
+                        .label(crate::i18n::t("Reset"))
                         .tooltip("Reset trim to the full clip")
                         .on_click(cx.listener(|this, _, _, cx| this.reset_trim(cx))),
                 )
@@ -495,11 +513,7 @@ impl Stage {
                             .pr(space::XXS)
                             .h(size::SEGMENT_H)
                             .border_1()
-                            .border_color(if active {
-                                signal
-                            } else {
-                                look.c(|p| p.border)
-                            })
+                            .border_color(if active { signal } else { look.c(|p| p.border) })
                             .rounded(size::RADIUS)
                             .bg(if active {
                                 look.c(|p| p.selected)
@@ -516,7 +530,9 @@ impl Stage {
                                         format_duration(seg.start),
                                         format_duration(seg.end)
                                     ))
-                                    .tooltip("Select this kept segment to edit its In and Out points")
+                                    .tooltip(
+                                        "Select this kept segment to edit its In and Out points",
+                                    )
                                     .disabled(busy)
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.select_trim_segment(ix, cx)
@@ -623,7 +639,7 @@ impl Stage {
         if facts.audio.is_empty() {
             return center()
                 .id("audio-empty")
-                .child("This clip has no audio tracks.")
+                .child(crate::i18n::t("This clip has no audio tracks."))
                 .test_support()
                 .into_any_element();
         }
@@ -641,7 +657,7 @@ impl Stage {
                 (format!("Mute {}{key}", track.title), VOLUME_ON)
             };
             let readout = if mix.output_gain() == 0.0 {
-                "Muted".to_string()
+                crate::i18n::t("Muted").to_string()
             } else {
                 format!("{:.0} %", mix.gain * 100.0)
             };
@@ -722,7 +738,11 @@ impl Stage {
                                 look.c(|p| p.text_muted)
                             })
                         })
-                        .label(if always { "Auto-muted" } else { "Always mute" })
+                        .label(if always {
+                            crate::i18n::t("Auto-muted")
+                        } else {
+                            crate::i18n::t("Always mute")
+                        })
                         .tooltip(if always {
                             format!("Stop auto-muting {} on new clips", track.title)
                         } else {

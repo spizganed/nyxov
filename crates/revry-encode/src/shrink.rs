@@ -445,6 +445,49 @@ pub fn video_options(
                 o.push((key, c.to_string()));
             }
         },
+        Backend::Amf => {
+            o.push((
+                "quality",
+                if high_efficiency {
+                    "quality"
+                } else {
+                    "balanced"
+                }
+                .into(),
+            ));
+            match rate {
+                Rate::Vbr { kbps } => {
+                    o.push(("rc", "vbr_peak".into()));
+                    o.push(("b", format!("{kbps}k")));
+                    o.push(("maxrate", format!("{}k", kbps + kbps / 4)));
+                    o.push(("bufsize", format!("{}k", kbps * 2)));
+                }
+                Rate::Crf(c) => {
+                    o.push(("rc", "cqp".into()));
+                    o.push(("qp_i", c.to_string()));
+                    o.push(("qp_p", c.to_string()));
+                    if codec == Codec::H264 {
+                        o.push(("qp_b", c.to_string()));
+                    }
+                }
+            }
+        }
+        Backend::Qsv => {
+            o.push((
+                "preset",
+                if high_efficiency { "slow" } else { "medium" }.into(),
+            ));
+            match rate {
+                Rate::Vbr { kbps } => {
+                    o.push(("b", format!("{kbps}k")));
+                    o.push(("maxrate", format!("{}k", kbps + kbps / 4)));
+                    o.push(("bufsize", format!("{}k", kbps * 2)));
+                }
+                Rate::Crf(c) => {
+                    o.push(("global_quality", c.to_string()));
+                }
+            }
+        }
     }
     o.push(("g", gop.to_string()));
     o
@@ -970,10 +1013,13 @@ impl Drop for TempDir {
 
 /// Keys that set rate control or quality. `with_rate` removes them from a
 /// candidate option set, so the set cannot fight the job rate control.
-const RATE_KEYS: [&str; 12] = [
+const RATE_KEYS: [&str; 16] = [
     "rc",
     "rc_mode",
     "qp",
+    "qp_i",
+    "qp_p",
+    "qp_b",
     "cq",
     "crf",
     "b",
@@ -982,6 +1028,7 @@ const RATE_KEYS: [&str; 12] = [
     "global_quality",
     "multipass",
     "preset",
+    "quality",
     "tune",
 ];
 
@@ -1202,7 +1249,16 @@ fn usable_for(
     let mut skipped = Vec::new();
     for pref in [BackendPreference::Software, BackendPreference::Auto] {
         match usable(profile, pref) {
-            Ok(cands) => out.extend(cands),
+            Ok(cands) => {
+                for c in cands {
+                    if !out
+                        .iter()
+                        .any(|existing: &Candidate| existing.encoder == c.encoder)
+                    {
+                        out.push(c);
+                    }
+                }
+            }
             Err(EncodeError::NoEncoder(reasons)) => skipped.extend(reasons),
             Err(e) => return Err(e),
         }
@@ -1250,7 +1306,7 @@ pub(crate) fn open_single_pass(
         };
         let fmt = match c.backend {
             Backend::Software => Pixel::YUV420P,
-            Backend::Nvenc | Backend::Vaapi => Pixel::NV12,
+            Backend::Nvenc | Backend::Vaapi | Backend::Amf | Backend::Qsv => Pixel::NV12,
         };
         for set in &c.option_sets {
             let gop = default_gop(fps);
@@ -1410,7 +1466,7 @@ fn shrink_inner(
         let two_pass = c.backend == Backend::Software && matches!(rate, Rate::Vbr { .. });
         let fmt = match c.backend {
             Backend::Software => Pixel::YUV420P,
-            Backend::Nvenc | Backend::Vaapi => Pixel::NV12,
+            Backend::Nvenc | Backend::Vaapi | Backend::Amf | Backend::Qsv => Pixel::NV12,
         };
         let first_pass = if two_pass { Pass::First } else { Pass::Single };
         // The first option set that opens wins, as in `Encoder::open`.
@@ -1834,7 +1890,62 @@ mod tests {
         assert_eq!(he[0].backend, Backend::Software);
         assert_eq!(he[0].encoder, "libx264");
         if let Ok(fast) = usable_for(&profile, BackendPreference::Auto, false) {
+            #[cfg(not(target_os = "windows"))]
             assert!(fast.iter().all(|c| c.backend != Backend::Software));
+            #[cfg(target_os = "windows")]
+            if ff::encoder::find_by_name("h264_nvenc").is_some() {
+                assert_eq!(fast[0].backend, Backend::Nvenc);
+            }
         }
+    }
+
+    #[test]
+    fn amf_and_qsv_shrink_options() {
+        let r = Rate::Vbr { kbps: 1200 };
+        let amf_vbr = video_options(Backend::Amf, Codec::H264, r, Pass::Single, false, 60, None);
+        assert_eq!(get(&amf_vbr, "quality"), Some("balanced"));
+        assert_eq!(get(&amf_vbr, "rc"), Some("vbr_peak"));
+        assert_eq!(get(&amf_vbr, "b"), Some("1200k"));
+        assert_eq!(get(&amf_vbr, "maxrate"), Some("1500k"));
+        assert_eq!(get(&amf_vbr, "bufsize"), Some("2400k"));
+
+        let amf_crf = video_options(
+            Backend::Amf,
+            Codec::H264,
+            Rate::Crf(25),
+            Pass::Single,
+            true,
+            60,
+            None,
+        );
+        assert_eq!(get(&amf_crf, "quality"), Some("quality"));
+        assert_eq!(get(&amf_crf, "rc"), Some("cqp"));
+        assert_eq!(get(&amf_crf, "qp_i"), Some("25"));
+        assert_eq!(get(&amf_crf, "qp_p"), Some("25"));
+        assert_eq!(get(&amf_crf, "qp_b"), Some("25"));
+
+        // `with_rate` strips live AMF CQP keys when switching to VBR.
+        let merged = with_rate(&amf_crf, amf_vbr);
+        assert_eq!(get(&merged, "rc"), Some("vbr_peak"));
+        assert_eq!(get(&merged, "qp_i"), None);
+        assert_eq!(get(&merged, "qp_b"), None);
+
+        let qsv_vbr = video_options(Backend::Qsv, Codec::H264, r, Pass::Single, false, 60, None);
+        assert_eq!(get(&qsv_vbr, "preset"), Some("medium"));
+        assert_eq!(get(&qsv_vbr, "b"), Some("1200k"));
+        assert_eq!(get(&qsv_vbr, "maxrate"), Some("1500k"));
+        assert_eq!(get(&qsv_vbr, "bufsize"), Some("2400k"));
+
+        let qsv_crf = video_options(
+            Backend::Qsv,
+            Codec::H264,
+            Rate::Crf(24),
+            Pass::Single,
+            true,
+            60,
+            None,
+        );
+        assert_eq!(get(&qsv_crf, "preset"), Some("slow"));
+        assert_eq!(get(&qsv_crf, "global_quality"), Some("24"));
     }
 }

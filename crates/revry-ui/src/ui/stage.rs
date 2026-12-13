@@ -91,10 +91,7 @@ pub enum StageEvent {
     OpenCloud,
     /// The user changed the player volume (percent) or mute. The app saves
     /// it.
-    Volume {
-        volume: u8,
-        muted: bool,
-    },
+    Volume { volume: u8, muted: bool },
     /// A rename, show or delete of the open clip.
     Clip(ClipAction),
     /// The back button: leave the clip for the library.
@@ -734,12 +731,8 @@ impl Stage {
             self.clock = None;
         } else {
             let range = self.loop_range();
-            if let Some(to) = play_from(
-                range.as_ref(),
-                self.position,
-                self.duration(),
-                self.ended,
-            ) {
+            if let Some(to) = play_from(range.as_ref(), self.position, self.duration(), self.ended)
+            {
                 self.seek_to(to);
             }
             self.playing = true;
@@ -1598,12 +1591,8 @@ impl Render for Stage {
                             h_flex()
                                 .items_center()
                                 .gap(space::XS)
-                                .child(
-                                    Icon::new(IconName::ArrowLeft)
-                                        .w(size::ICON)
-                                        .h(size::ICON),
-                                )
-                                .child("Library"),
+                                .child(Icon::new(IconName::ArrowLeft).w(size::ICON).h(size::ICON))
+                                .child(crate::i18n::t("Library")),
                         )
                         .tooltip("Back to the library (Esc)")
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(StageEvent::Back))),
@@ -1617,11 +1606,7 @@ impl Render for Stage {
                                 .ghost()
                                 .w(size::TARGET)
                                 .h(size::TARGET)
-                                .child(
-                                    Icon::new(IconName::ChevronLeft)
-                                        .w(size::ICON)
-                                        .h(size::ICON),
-                                )
+                                .child(Icon::new(IconName::ChevronLeft).w(size::ICON).h(size::ICON))
                                 .disabled(!self.has_prev)
                                 .tooltip("Previous clip ([ or Alt+Left)")
                                 .on_click(cx.listener(|_, _, _, cx| cx.emit(StageEvent::PrevClip))),
@@ -1683,9 +1668,7 @@ impl Render for Stage {
                                         .w(size::TARGET)
                                         .h(size::TARGET)
                                         .child(
-                                            Icon::new(IconName::Copy)
-                                                .w(size::ICON)
-                                                .h(size::ICON),
+                                            Icon::new(IconName::Copy).w(size::ICON).h(size::ICON),
                                         )
                                         .tooltip("Copy clip to clipboard")
                                         .on_click(cx.listener(|_, _, _, cx| {
@@ -1698,10 +1681,7 @@ impl Render for Stage {
                                         .w(size::TARGET)
                                         .h(size::TARGET)
                                         .child(
-                                            Icon::empty()
-                                                .path(PENCIL)
-                                                .w(size::ICON)
-                                                .h(size::ICON),
+                                            Icon::empty().path(PENCIL).w(size::ICON).h(size::ICON),
                                         )
                                         .tooltip("Rename (F2)")
                                         .on_click(cx.listener(|_, _, _, cx| {

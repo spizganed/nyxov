@@ -32,6 +32,7 @@ pub use cloud::CloudPanel;
 
 use super::widgets::{Segment, error_line, field_row, keycap, note, segmented};
 use crate::cloud::CloudPaths;
+use crate::i18n::{Language, t};
 use crate::prefs::CloseAction;
 use crate::pwapps::{self, AudioApp, AudioSource};
 use crate::running::{self, RunningApp, ScanRoots};
@@ -60,6 +61,8 @@ pub enum SetupEvent {
     Close,
     /// Change the look (Appearance). `ui.toml` keeps it.
     Look(Option<ThemeName>, Option<TypePreset>),
+    /// Change the display language (Appearance). `ui.toml` keeps it.
+    Language(Language),
     /// Open the wizard again (from Settings).
     RunWizard,
     /// The user chose what the app does about updates. `ui.toml` keeps it.
@@ -105,6 +108,8 @@ pub struct SetupOptions {
     pub purge_original_after_trim: bool,
     /// Preferred microphone device name.
     pub mic_device: Option<String>,
+    /// Display language preference.
+    pub language: Language,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -262,6 +267,8 @@ pub struct Setup {
     saved: Config,
     draft: Config,
     look: (ThemeName, TypePreset),
+    language: Language,
+    language_picker_open: bool,
     updates: UpdateMode,
     update: UpdateState,
     start_with_system: bool,
@@ -392,6 +399,8 @@ impl Setup {
             saved: config.clone(),
             draft: config,
             look,
+            language: opts.language,
+            language_picker_open: false,
             updates: opts.updates,
             update: opts.update.clone(),
             start_with_system: opts.start_with_system,
@@ -607,6 +616,18 @@ impl Setup {
         cx.notify();
     }
 
+    pub fn set_language(&mut self, language: Language, cx: &mut Context<Self>) {
+        self.language = language;
+        cx.notify();
+    }
+
+    pub(super) fn set_language_picker_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.language_picker_open != open {
+            self.language_picker_open = open;
+            cx.notify();
+        }
+    }
+
     pub fn set_updates(&mut self, mode: UpdateMode, cx: &mut Context<Self>) {
         self.updates = mode;
         cx.notify();
@@ -662,9 +683,7 @@ impl Setup {
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         self.diagnostics_copied = true;
         cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_secs(2))
-                .await;
+            cx.background_executor().timer(Duration::from_secs(2)).await;
             let _ = this.update(cx, |this, cx| {
                 if this.diagnostics_copied {
                     this.diagnostics_copied = false;
@@ -787,8 +806,9 @@ impl Setup {
             self.inputs.app = Some(input);
         }
         if self.inputs.exclude_app.is_none() {
-            let input =
-                cx.new(|cx| InputState::new(window, cx).placeholder("App or process name, e.g. spotify"));
+            let input = cx.new(|cx| {
+                InputState::new(window, cx).placeholder("App or process name, e.g. spotify")
+            });
             self._subs.push(
                 cx.subscribe(&input, |this, _, ev: &InputEvent, cx| match ev {
                     InputEvent::PressEnter { .. } => this.add_exclude_app(cx),
@@ -1707,7 +1727,7 @@ impl Setup {
                     Button::new("change-key")
                         .small()
                         .outline()
-                        .label("Change")
+                        .label(t("Change"))
                         .tooltip("Record a new save key")
                         .on_click(
                             cx.listener(|this, _, window, cx| this.start_key_recording(window, cx)),
@@ -1716,7 +1736,7 @@ impl Setup {
                 .into_any_element()
         };
         let key_row = field_row(
-            "Save key",
+            t("Save key"),
             Some("Press it in a game to save the last moments.".into()),
             control,
             look,
@@ -1730,7 +1750,7 @@ impl Setup {
                     .child(
                         Switch::new("save-cue")
                             .checked(cue)
-                            .label(if cue { "On" } else { "Off" })
+                            .label(if cue { t("On") } else { t("Off") })
                             .tooltip("Play a short chime when a clip is saved")
                             .on_click(cx.listener(|this, checked: &bool, _, cx| {
                                 let on = *checked;
@@ -1742,7 +1762,7 @@ impl Setup {
                             .small()
                             .ghost()
                             .icon(gpui_kit::component::Icon::empty().path(crate::assets::VOLUME_ON))
-                            .label("Play")
+                            .label(t("Play"))
                             .tooltip("Play the save sound now")
                             .on_click(cx.listener(|this, _, _, cx| this.play_cue(cx))),
                     ),
@@ -1751,7 +1771,7 @@ impl Setup {
                 el.child(error_line("cue-error", e, look))
             });
         let sound_row = field_row(
-            "Save sound",
+            t("Save sound"),
             Some("No overlay in games: the sound tells you the clip is saved.".into()),
             sound,
             look,
@@ -1845,7 +1865,7 @@ impl Setup {
                     }),
             )
             .test_support();
-        vec![field_row("Updates", None, choices.w_full(), look).into_any_element()]
+        vec![field_row(t("Updates"), None, choices.w_full(), look).into_any_element()]
     }
 
     pub(super) fn container_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {

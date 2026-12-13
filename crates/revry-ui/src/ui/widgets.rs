@@ -15,6 +15,7 @@ use gpui_kit::{
 };
 
 use crate::assets::{PENCIL, TRASH};
+use crate::i18n::t;
 use crate::tokens::{Look, Motion, size, space, text};
 
 /// Fade `el` in and let it rise from `Motion::Enter.shift` to its place
@@ -375,8 +376,11 @@ pub fn favorite_icon(favorited: bool, look: &Look) -> Icon {
     if favorited {
         Icon::new(IconName::StarFill).text_color(gpui_kit::rgb(FAVORITE_RED))
     } else {
-        Icon::new(IconName::Star)
-            .text_color(Look::mix(look.c(|p| p.text_muted), look.c(|p| p.text), 0.55))
+        Icon::new(IconName::Star).text_color(Look::mix(
+            look.c(|p| p.text_muted),
+            look.c(|p| p.text),
+            0.55,
+        ))
     }
 }
 
@@ -398,36 +402,37 @@ pub fn clip_menu(
 ) -> PopupMenu {
     // `PopupMenuItem::new` fixes the text at a small size, so each row is an
     // element: the label takes the body size and the row grows with it.
-    let item = |label: &'static str, icon: Icon, action: ClipAction, danger: bool, red_icon: bool| {
-        let run = run.clone();
-        PopupMenuItem::element(move |_, cx| {
-            let look = *Look::global(cx);
-            let color = if danger {
-                look.c(|p| p.danger_text)
-            } else {
-                look.c(|p| p.text)
-            };
-            let icon_color = if red_icon {
-                gpui_kit::rgb(FAVORITE_RED).into()
-            } else {
-                color
-            };
-            h_flex()
-                .gap(space::SM)
-                .py(space::XS)
-                .text_size(text::BODY)
-                .text_color(color)
-                .child(icon.clone().small().text_color(icon_color))
-                .child(label)
-        })
-        .accessibility_label(label)
-        .on_click(move |_, window, cx| run(action, window, cx))
-    };
+    let item =
+        |label: &'static str, icon: Icon, action: ClipAction, danger: bool, red_icon: bool| {
+            let run = run.clone();
+            PopupMenuItem::element(move |_, cx| {
+                let look = *Look::global(cx);
+                let color = if danger {
+                    look.c(|p| p.danger_text)
+                } else {
+                    look.c(|p| p.text)
+                };
+                let icon_color = if red_icon {
+                    gpui_kit::rgb(FAVORITE_RED).into()
+                } else {
+                    color
+                };
+                h_flex()
+                    .gap(space::SM)
+                    .py(space::XS)
+                    .text_size(text::BODY)
+                    .text_color(color)
+                    .child(icon.clone().small().text_color(icon_color))
+                    .child(label)
+            })
+            .accessibility_label(label)
+            .on_click(move |_, window, cx| run(action, window, cx))
+        };
     menu.item(item(
         if favorited {
-            "Remove favorite"
+            t("Remove favorite")
         } else {
-            "Favorite"
+            t("Favorite")
         },
         if favorited {
             IconName::StarFill.into()
@@ -439,21 +444,21 @@ pub fn clip_menu(
         favorited,
     ))
     .item(item(
-        "Copy clip",
+        t("Copy clip"),
         IconName::Copy.into(),
         ClipAction::CopyFile,
         false,
         false,
     ))
     .item(item(
-        "Rename",
+        t("Rename"),
         Icon::empty().path(PENCIL),
         ClipAction::Rename,
         false,
         false,
     ))
     .item(item(
-        "Show in file manager",
+        t("Show in file manager"),
         IconName::FolderOpen.into(),
         ClipAction::ShowInFileManager,
         false,
@@ -461,7 +466,7 @@ pub fn clip_menu(
     ))
     .separator()
     .item(item(
-        "Delete",
+        t("Delete"),
         Icon::empty().path(TRASH),
         ClipAction::Delete,
         true,

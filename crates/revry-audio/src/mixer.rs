@@ -415,9 +415,24 @@ mod tests {
         m.push(2, Track::Mic, ORIGIN, &constant(0.5, BLOCK_FRAMES));
         let b = m.pop_ready(ORIGIN + BLOCK_NS);
         assert_eq!(b.len(), 3);
-        assert!(of(&b, Track::All)[0].samples.iter().all(|s| (*s - 0.75).abs() < 1e-6));
-        assert!(of(&b, Track::Mic)[0].samples.iter().all(|s| (*s - 0.5).abs() < 1e-6));
-        assert!(of(&b, Track::Desktop)[0].samples.iter().all(|s| (*s - 0.25).abs() < 1e-6));
+        assert!(
+            of(&b, Track::All)[0]
+                .samples
+                .iter()
+                .all(|s| (*s - 0.75).abs() < 1e-6)
+        );
+        assert!(
+            of(&b, Track::Mic)[0]
+                .samples
+                .iter()
+                .all(|s| (*s - 0.5).abs() < 1e-6)
+        );
+        assert!(
+            of(&b, Track::Desktop)[0]
+                .samples
+                .iter()
+                .all(|s| (*s - 0.25).abs() < 1e-6)
+        );
     }
 
     #[test]
@@ -428,7 +443,12 @@ mod tests {
         assert_eq!(b0.len(), 2);
 
         let browser = Track::App("Firefox".into());
-        m.push(2, Track::Mic, ORIGIN + BLOCK_NS, &constant(0.25, BLOCK_FRAMES));
+        m.push(
+            2,
+            Track::Mic,
+            ORIGIN + BLOCK_NS,
+            &constant(0.25, BLOCK_FRAMES),
+        );
         m.push(
             0x8000_0400,
             browser.clone(),
@@ -437,7 +457,17 @@ mod tests {
         );
         let b1 = m.pop_ready(ORIGIN + 2 * BLOCK_NS);
         assert_eq!(b1.len(), 3);
-        assert!(of(&b1, Track::All)[0].samples.iter().all(|s| (*s - 0.75).abs() < 1e-6));
-        assert!(of(&b1, browser)[0].samples.iter().all(|s| (*s - 0.5).abs() < 1e-6));
+        assert!(
+            of(&b1, Track::All)[0]
+                .samples
+                .iter()
+                .all(|s| (*s - 0.75).abs() < 1e-6)
+        );
+        assert!(
+            of(&b1, browser)[0]
+                .samples
+                .iter()
+                .all(|s| (*s - 0.5).abs() < 1e-6)
+        );
     }
 }

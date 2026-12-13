@@ -63,11 +63,11 @@ pub enum FooterAction {
 
 impl FooterAction {
     pub fn label(self) -> &'static str {
-        match self {
+        crate::i18n::t(match self {
             Self::StartDaemon => "Start",
             Self::Pause => "Pause",
             Self::Resume => "Record",
-        }
+        })
     }
 }
 
@@ -80,29 +80,39 @@ impl DaemonState {
             action,
         };
         let mut footer = match self {
-            Self::Unknown => view(Tone::Busy, "Connecting to the daemon", None, None),
+            Self::Unknown => view(
+                Tone::Busy,
+                crate::i18n::t("Connecting to the daemon"),
+                None,
+                None,
+            ),
             Self::NotRunning => view(
                 Tone::Error,
-                "Daemon not running",
+                crate::i18n::t("Daemon not running"),
                 Some("No replay buffer. Start it to record."),
                 Some(FooterAction::StartDaemon),
             ),
-            Self::Starting => view(Tone::Busy, "Starting the daemon", None, None),
+            Self::Starting => view(
+                Tone::Busy,
+                crate::i18n::t("Starting the daemon"),
+                None,
+                None,
+            ),
             Self::Failed(msg) => FooterView {
                 tone: Tone::Error,
-                text: "Daemon error".into(),
+                text: crate::i18n::t("Daemon error").into(),
                 hint: Some(msg.clone()),
                 action: Some(FooterAction::StartDaemon),
             },
             Self::Running(s) if s.halted => view(
                 Tone::Quiet,
-                "Capture stopped",
+                crate::i18n::t("Capture stopped"),
                 Some("The screen share was cancelled. Resume to pick a screen."),
                 Some(FooterAction::Resume),
             ),
             Self::Running(s) if s.paused => view(
                 Tone::Quiet,
-                "Paused",
+                crate::i18n::t("Paused"),
                 Some("The replay buffer is off."),
                 Some(FooterAction::Resume),
             ),
@@ -118,7 +128,7 @@ impl DaemonState {
             },
             Self::Running(_) => view(
                 Tone::Quiet,
-                "Waiting for capture",
+                crate::i18n::t("Waiting for capture"),
                 Some("The buffer starts when capture starts."),
                 None,
             ),
@@ -274,12 +284,9 @@ pub fn run_doctor() -> Result<String, String> {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    let output = cmd.output().map_err(|e| {
-        format!(
-            "Cannot run {} doctor: {e}.",
-            program.display()
-        )
-    })?;
+    let output = cmd
+        .output()
+        .map_err(|e| format!("Cannot run {} doctor: {e}.", program.display()))?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     let mut text = stdout.trim_end().to_string();

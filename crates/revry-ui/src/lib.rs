@@ -12,6 +12,7 @@ pub mod daemon;
 pub mod edit;
 pub mod files;
 pub mod fonts;
+pub mod i18n;
 pub mod library;
 pub mod media;
 pub mod playback;

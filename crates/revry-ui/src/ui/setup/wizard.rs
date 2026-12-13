@@ -13,6 +13,7 @@ use gpui_kit::{
 use revry_core::Config;
 
 use super::{Mode, Setup};
+use crate::i18n::t;
 use crate::setup::{self, Category, Step};
 use crate::tokens::{Look, size, space, text};
 use crate::ui::stage::reveal;
@@ -65,13 +66,13 @@ impl Setup {
                     .text_size(text::TITLE)
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(look.c(|p| p.text))
-                    .child("Set up Revry"),
+                    .child(t("Set up Revry")),
             )
             .child(
                 Button::new("wizard-skip")
                     .small()
                     .ghost()
-                    .label("Skip setup")
+                    .label(t("Skip setup"))
                     .tooltip("Use the default settings. Change them later in Settings.")
                     .on_click(cx.listener(|this, _, _, cx| this.wizard_skip(cx))),
             );
@@ -123,7 +124,7 @@ impl Setup {
                 let in_use = setup::is_recommended(Category::Recording, &self.draft);
                 let button = recommended_button(
                     "use-recommended",
-                    "Use recommended",
+                    t("Use recommended"),
                     "Record with the tuned defaults for this GPU",
                     false,
                     look,
@@ -162,7 +163,7 @@ impl Setup {
                 vec![self.cloud.clone().into_any_element()],
             ),
             Step::Updates => {
-                let mut rows = vec![self.start_with_system_row("Launch on startup", look, cx)];
+                let mut rows = vec![self.start_with_system_row(t("Launch on startup"), look, cx)];
                 rows.extend(self.update_mode_rows(look, cx));
                 (
                     "Choose whether Revry starts when you log in, and how it checks for updates.",
@@ -201,7 +202,11 @@ impl Setup {
             .rounded(size::RADIUS_LG)
             .child(reveal(body, ("wizard-page", self.page_seq), cx));
         let block = setup::step_block(step, &self.draft);
-        let next_label = if step.is_last() { "Finish" } else { "Next" };
+        let next_label = if step.is_last() {
+            t("Finish")
+        } else {
+            t("Next")
+        };
         let next_tip = match (block, step.is_last()) {
             (Some(reason), _) => format!("{next_label}. {reason}"),
             (None, true) => "Save the settings and start the replay buffer".into(),
@@ -214,7 +219,7 @@ impl Setup {
                 Button::new("wizard-back")
                     .small()
                     .outline()
-                    .label("Back")
+                    .label(t("Back"))
                     .tooltip(match step.prev() {
                         Some(prev) => format!("Back: {}", prev.title()),
                         None => "Back. This is the first step.".into(),

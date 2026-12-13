@@ -172,8 +172,7 @@ impl Trim {
     /// both sides to split it into two segments.
     pub fn can_split_at(&self, t: Duration) -> bool {
         self.segments.iter().any(|s| {
-            t >= s.start.saturating_add(MIN_SPLIT_PART)
-                && t.saturating_add(MIN_SPLIT_PART) <= s.end
+            t >= s.start.saturating_add(MIN_SPLIT_PART) && t.saturating_add(MIN_SPLIT_PART) <= s.end
         })
     }
 
@@ -182,8 +181,7 @@ impl Trim {
     /// split any segment.
     pub fn split_at(&mut self, t: Duration) -> bool {
         let Some(ix) = self.segments.iter().position(|s| {
-            t >= s.start.saturating_add(MIN_SPLIT_PART)
-                && t.saturating_add(MIN_SPLIT_PART) <= s.end
+            t >= s.start.saturating_add(MIN_SPLIT_PART) && t.saturating_add(MIN_SPLIT_PART) <= s.end
         }) else {
             return false;
         };
@@ -246,11 +244,7 @@ impl Trim {
     /// gap it jumps to the next segment's start; at or after the last Out it
     /// wraps to the first segment's start.
     pub fn wrap(&self, now: Duration) -> Duration {
-        if self
-            .segments
-            .iter()
-            .any(|s| now >= s.start && now < s.end)
-        {
+        if self.segments.iter().any(|s| now >= s.start && now < s.end) {
             return now;
         }
         if let Some(next) = self.segments.iter().find(|s| s.start > now) {

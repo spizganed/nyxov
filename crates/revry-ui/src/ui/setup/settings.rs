@@ -18,6 +18,7 @@ use revry_audio::RoutingRules;
 use revry_core::profile::Vendor;
 
 use super::{Diagnostics, Mode, Num, Setup, SetupEvent, Sources, running_row};
+use crate::i18n::{Language, t};
 use crate::prefs::CloseAction;
 use crate::setup::{self, BUFFER_CHOICES, Category, FPS_CHOICES, Quality};
 use crate::tokens::{Look, ThemeName, TypePreset, size, space, text};
@@ -101,7 +102,10 @@ impl Setup {
                 )
             })
             .collect();
-        buffer_segments.push(Segment::new("Custom", "Type a length from 5 s to 30 min"));
+        buffer_segments.push(Segment::new(
+            t("Custom"),
+            "Type a length from 5 s to 30 min",
+        ));
         let buffer_control = segmented(
             "buffer",
             buffer_segments,
@@ -127,7 +131,7 @@ impl Setup {
             .iter()
             .map(|f| Segment::new(format!("{f}"), format!("Record at {f} frames per second")))
             .collect();
-        fps_segments.push(Segment::new("Custom", "Type a rate from 1 to 240 fps"));
+        fps_segments.push(Segment::new(t("Custom"), "Type a rate from 1 to 240 fps"));
         let fps_control = segmented(
             "fps",
             fps_segments,
@@ -153,9 +157,9 @@ impl Setup {
         let quality_control = segmented(
             "quality",
             vec![
-                Segment::new("High", "Better picture, bigger files"),
-                Segment::new("Balanced", "The GPU profile value"),
-                Segment::new("Small", "Smaller files, softer picture"),
+                Segment::new(t("High"), "Better picture, bigger files"),
+                Segment::new(t("Balanced"), "The GPU profile value"),
+                Segment::new(t("Small"), "Smaller files, softer picture"),
             ],
             quality.map(|q| q as usize),
             size::SEGMENT_WIDE_W,
@@ -187,9 +191,9 @@ impl Setup {
         let close_control = segmented(
             "close-action",
             vec![
-                Segment::new("Ask", "Ask what to do when closing the window"),
-                Segment::new("Tray", "Minimize to tray and keep recording"),
-                Segment::new("Quit", "Stop the daemon and quit Revry completely"),
+                Segment::new(t("Ask"), "Ask what to do when closing the window"),
+                Segment::new(t("Tray"), "Minimize to tray and keep recording"),
+                Segment::new(t("Quit"), "Stop the daemon and quit Revry completely"),
             ],
             close_selected,
             size::SEGMENT_WIDE_W,
@@ -209,7 +213,7 @@ impl Setup {
         );
         vec![
             field_row(
-                "Replay length",
+                t("Replay length"),
                 Some(buffer_hint),
                 v_flex()
                     .gap(space::SM)
@@ -221,7 +225,7 @@ impl Setup {
             )
             .into_any_element(),
             field_row(
-                "Frame rate",
+                t("Frame rate"),
                 Some("Match your game or monitor.".into()),
                 v_flex()
                     .gap(space::SM)
@@ -232,11 +236,13 @@ impl Setup {
                 look,
             )
             .into_any_element(),
-            field_row("Quality", Some(quality_hint), quality_control, look).into_any_element(),
-            self.start_with_system_row("Start with system", look, cx),
+            field_row(t("Quality"), Some(quality_hint), quality_control, look).into_any_element(),
+            self.start_with_system_row(t("Start with system"), look, cx),
             field_row(
-                "When closing window",
-                Some("Choose whether clicking X keeps recording in the tray or quits Revry.".into()),
+                t("When closing window"),
+                Some(
+                    "Choose whether clicking X keeps recording in the tray or quits Revry.".into(),
+                ),
                 close_control,
                 look,
             )
@@ -491,7 +497,7 @@ impl Setup {
             Some("Record from login, with no window open.".into()),
             Switch::new("start-with-system")
                 .checked(on)
-                .label(if on { "On" } else { "Off" })
+                .label(if on { t("On") } else { t("Off") })
                 .tooltip("Start the replay buffer when you log in")
                 .on_click(cx.listener(|this, on: &bool, _, cx| {
                     this.start_with_system = *on;
@@ -511,7 +517,9 @@ impl Setup {
                 .child(Spinner::new().xsmall().color(look.c(|p| p.text_muted)))
                 .child(note("Looking for microphones", look))
                 .into_any_element(),
-            Sources::Failed(e) => error_line("mics-error", format!("{e}."), look).into_any_element(),
+            Sources::Failed(e) => {
+                error_line("mics-error", format!("{e}."), look).into_any_element()
+            }
             Sources::Ready(sources) if sources.is_empty() => note(
                 "No input microphones found. Revry records your system default microphone.",
                 look,
@@ -569,7 +577,7 @@ impl Setup {
                 .into_any_element(),
         };
         field_row(
-            "Microphone",
+            t("Microphone"),
             Some("Choose the input device recorded to the Mic track.".into()),
             control,
             look,
@@ -635,7 +643,8 @@ impl Setup {
                                     .disabled(is_added)
                                     .tooltip(format!("Never record audio from {name}"))
                                     .on_click(move |_, _, cx| {
-                                        setup.update(cx, |this, cx| this.pick_exclude_app(&name, cx))
+                                        setup
+                                            .update(cx, |this, cx| this.pick_exclude_app(&name, cx))
                                     }),
                             )
                         }))
@@ -652,35 +661,40 @@ impl Setup {
                     )
                     .child(body)
             });
-        let chips = self.draft.audio_exclude.iter().enumerate().map(|(ix, app)| {
-            h_flex()
-                .id(("exclude-chip", ix))
-                .gap(space::XS)
-                .pl(space::SM)
-                .h(size::SEGMENT_H)
-                .border_1()
-                .border_color(look.c(|p| p.border))
-                .rounded(size::RADIUS)
-                .bg(look.c(|p| p.canvas))
-                .child(
-                    div()
-                        .font_family(look.mono_font())
-                        .text_size(text::DETAIL)
-                        .text_color(look.c(|p| p.text))
-                        .child(app.clone()),
-                )
-                .child(
-                    Button::new(("remove-exclude-app", ix))
-                        .ghost()
-                        .xsmall()
-                        .icon(IconName::Close)
-                        .tooltip(format!("Remove {app}"))
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| this.remove_exclude_app(ix, cx)),
-                        ),
-                )
-                .test_support()
-        });
+        let chips = self
+            .draft
+            .audio_exclude
+            .iter()
+            .enumerate()
+            .map(|(ix, app)| {
+                h_flex()
+                    .id(("exclude-chip", ix))
+                    .gap(space::XS)
+                    .pl(space::SM)
+                    .h(size::SEGMENT_H)
+                    .border_1()
+                    .border_color(look.c(|p| p.border))
+                    .rounded(size::RADIUS)
+                    .bg(look.c(|p| p.canvas))
+                    .child(
+                        div()
+                            .font_family(look.mono_font())
+                            .text_size(text::DETAIL)
+                            .text_color(look.c(|p| p.text))
+                            .child(app.clone()),
+                    )
+                    .child(
+                        Button::new(("remove-exclude-app", ix))
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::Close)
+                            .tooltip(format!("Remove {app}"))
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.remove_exclude_app(ix, cx)),
+                            ),
+                    )
+                    .test_support()
+            });
         let editor = v_flex()
             .items_start()
             .gap(space::SM)
@@ -725,7 +739,7 @@ impl Setup {
                 }
             });
         field_row(
-            "Excluded apps",
+            t("Excluded apps"),
             Some("Apps whose audio is never recorded.".into()),
             editor,
             look,
@@ -793,6 +807,102 @@ impl Setup {
         ]
     }
 
+    fn language_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+        let setup = cx.entity();
+        let entity = setup.clone();
+        let look_copy = *look;
+        let current_label: SharedString = match self.language {
+            Language::Auto => format!(
+                "{} ({})",
+                t("System default"),
+                Language::Auto.resolve().native_name()
+            )
+            .into(),
+            lang => lang.native_name().into(),
+        };
+        let picker = gpui_kit::component::popover::Popover::new("language-popover")
+            .anchor(gpui_kit::Anchor::TopLeft)
+            .trigger(
+                Button::new("language-picker")
+                    .small()
+                    .outline()
+                    .label(current_label)
+                    .dropdown_caret(true)
+                    .tooltip(t("Display language. Changes take effect immediately."))
+                    .selected(self.language_picker_open),
+            )
+            .open(self.language_picker_open)
+            .on_open_change(move |open, _, cx| {
+                entity.update(cx, |this, cx| this.set_language_picker_open(*open, cx));
+            })
+            .content(move |_, _, cx| {
+                let selected_lang = setup.read(cx).language;
+                v_flex()
+                    .id("language-list")
+                    .w(size::POPOVER_W)
+                    .max_h(size::PICKER_H)
+                    .overflow_y_scroll()
+                    .border_1()
+                    .border_color(look_copy.c(|p| p.border))
+                    .rounded(size::RADIUS)
+                    .children(Language::ALL.iter().enumerate().map(|(ix, &lang)| {
+                        let selected = lang == selected_lang;
+                        let setup = setup.clone();
+                        let label: SharedString = if lang == Language::Auto {
+                            t("System default").into()
+                        } else {
+                            lang.native_name().into()
+                        };
+                        Button::new(("language-option", ix))
+                            .small()
+                            .ghost()
+                            .w_full()
+                            .selected(selected)
+                            .when(selected, |b| b.bg(look_copy.c(|p| p.selected)))
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .gap(space::SM)
+                                    .child(div().size(size::ICON).flex_shrink_0().when(
+                                        selected,
+                                        |el| {
+                                            el.child(
+                                                gpui_kit::component::Icon::new(IconName::Check)
+                                                    .small()
+                                                    .text_color(look_copy.c(|p| p.text)),
+                                            )
+                                        },
+                                    ))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_size(text::BODY)
+                                            .text_color(look_copy.c(|p| p.text))
+                                            .child(label),
+                                    ),
+                            )
+                            .on_click(move |_, _, cx| {
+                                setup.update(cx, |this, cx| {
+                                    this.language = lang;
+                                    this.language_picker_open = false;
+                                    cx.emit(SetupEvent::Language(lang));
+                                    cx.notify();
+                                });
+                            })
+                    }))
+                    .test_support()
+            });
+        field_row(
+            t("Language"),
+            Some(t("Display language. Changes take effect immediately.").into()),
+            picker,
+            look,
+        )
+        .into_any_element()
+    }
+
     fn appearance_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let (theme, preset) = self.look;
         let entity = cx.entity();
@@ -828,15 +938,16 @@ impl Setup {
             },
         );
         vec![
+            self.language_row(look, cx),
             field_row(
-                "Theme",
+                t("Theme"),
                 Some("OLED Pitch is pure black for OLED screens.".into()),
                 themes,
                 look,
             )
             .into_any_element(),
             field_row(
-                "Type",
+                t("Type"),
                 Some("The mono face shows every number.".into()),
                 presets,
                 look,
@@ -877,10 +988,7 @@ impl Setup {
                             .child(format!("Version {}", update::VERSION))
                             .test_support(),
                     )
-                    .child(note(
-                        "Instant replay clips with hardware encoding.",
-                        look,
-                    ))
+                    .child(note("Instant replay clips with hardware encoding.", look))
                     .child(note("MIT license", look)),
             );
         let links = h_flex()
@@ -925,14 +1033,14 @@ impl Setup {
             Diagnostics::Ready(_) | Diagnostics::Failed(_)
         );
         let run_label = match self.diagnostics {
-            Diagnostics::Idle => "Run diagnostics",
-            Diagnostics::Running => "Running...",
-            Diagnostics::Ready(_) | Diagnostics::Failed(_) => "Re-run",
+            Diagnostics::Idle => t("Run diagnostics"),
+            Diagnostics::Running => t("Running..."),
+            Diagnostics::Ready(_) | Diagnostics::Failed(_) => t("Re-run"),
         };
         let copy_label = if self.diagnostics_copied {
-            "Copied"
+            t("Copied")
         } else {
-            "Copy for bug report"
+            t("Copy for bug report")
         };
         let buttons = h_flex()
             .flex_wrap()
@@ -1004,7 +1112,7 @@ impl Setup {
             }
         };
         field_row(
-            "Diagnostics",
+            t("Diagnostics"),
             Some("Run revry doctor and copy the output for bug reports.".into()),
             v_flex()
                 .w_full()
@@ -1020,7 +1128,7 @@ impl Setup {
     fn logs_folder_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let dir = crate::files::state_dir().display().to_string();
         field_row(
-            "Logs & state",
+            t("Logs & state"),
             Some("Local Revry state, socket and log files.".into()),
             v_flex()
                 .w_full()
@@ -1039,7 +1147,7 @@ impl Setup {
                         .small()
                         .outline()
                         .icon(IconName::FolderOpen)
-                        .label("Open logs folder")
+                        .label(t("Open logs folder"))
                         .tooltip("Open the Revry logs and state folder in the file manager")
                         .on_click(cx.listener(|this, _, _, cx| this.open_logs_folder(cx))),
                 )
@@ -1083,17 +1191,17 @@ impl Setup {
         let column = v_flex().w_full().gap(space::SM).items_start();
         match &self.update {
             UpdateState::Idle => column
-                .child(line("Not checked yet.".into()))
-                .child(check("Check for updates", false, cx)),
+                .child(line(t("Not checked yet.").into()))
+                .child(check(t("Check for updates"), false, cx)),
             UpdateState::Checking => column
-                .child(busy("Checking for updates...".into()))
-                .child(check("Check for updates", true, cx)),
+                .child(busy(t("Checking for updates...").into()))
+                .child(check(t("Check for updates"), true, cx)),
             UpdateState::UpToDate => column
                 .child(line(format!(
                     "Up to date — Revry {} is the latest version.",
                     update::VERSION
                 )))
-                .child(check("Check for updates", false, cx)),
+                .child(check(t("Check for updates"), false, cx)),
             UpdateState::Available(release) => {
                 let can = self.opts.install.can_self_update();
                 let page = release.page.clone();
@@ -1118,7 +1226,7 @@ impl Setup {
                                     Button::new("install-update")
                                         .small()
                                         .primary()
-                                        .label("Install")
+                                        .label(t("Install"))
                                         .tooltip("Download, verify and install this version")
                                         .on_click(cx.listener(|_, _, _, cx| {
                                             cx.emit(SetupEvent::InstallUpdate)
@@ -1130,19 +1238,19 @@ impl Setup {
                                     Button::new("release-page")
                                         .small()
                                         .outline()
-                                        .label("Release page")
+                                        .label(t("Release page"))
                                         .tooltip(page.clone())
                                         .on_click(
                                             cx.listener(move |_, _, _, cx| cx.open_url(&page)),
                                         ),
                                 )
                             })
-                            .child(check("Check for updates", false, cx)),
+                            .child(check(t("Check for updates"), false, cx)),
                     )
             }
             UpdateState::Installing(release) => column
                 .child(busy(format!("Installing Revry {}...", release.version)))
-                .child(check("Check for updates", true, cx)),
+                .child(check(t("Check for updates"), true, cx)),
             UpdateState::Ready(version) => column
                 .child(line(format!(
                     "Revry {version} is ready. Restart to use it."
@@ -1151,13 +1259,13 @@ impl Setup {
                     Button::new("restart-update")
                         .small()
                         .primary()
-                        .label("Restart")
+                        .label(t("Restart"))
                         .tooltip("Close Revry and open the new version")
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(SetupEvent::Restart))),
                 ),
             UpdateState::Failed(e) => column
                 .child(error_line("update-status", e.clone(), look))
-                .child(check("Check for updates", false, cx)),
+                .child(check(t("Check for updates"), false, cx)),
         }
         .into_any_element()
     }
@@ -1182,7 +1290,7 @@ impl Setup {
                     .small()
                     .ghost()
                     .icon(IconName::ArrowLeft)
-                    .label("Clips")
+                    .label(t("Clips"))
                     .tooltip(if self.is_dirty() {
                         "Back to the clips (Esc). Your unsaved changes stay here."
                     } else {
@@ -1195,7 +1303,7 @@ impl Setup {
                     .text_size(text::TITLE)
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(look.c(|p| p.text))
-                    .child("Settings"),
+                    .child(t("Settings")),
             );
         let nav = v_flex()
             .id("settings-nav")
@@ -1235,7 +1343,7 @@ impl Setup {
                     .small()
                     .ghost()
                     .w_full()
-                    .child(div().flex_1().child("Run setup again"))
+                    .child(div().flex_1().child(t("Run setup again")))
                     .tooltip("Open the first-launch setup with your current settings")
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(SetupEvent::RunWizard))),
             );
@@ -1246,7 +1354,7 @@ impl Setup {
                 Some(
                     recommended_button(
                         "recommended",
-                        "Recommended",
+                        t("Recommended"),
                         "Studio Charcoal with Ubuntu and Cascadia Mono",
                         already,
                         look,
@@ -1266,7 +1374,7 @@ impl Setup {
                     "Load the recommended values of this category"
                 };
                 Some(
-                    recommended_button("recommended", "Recommended", tip, already, look, cx)
+                    recommended_button("recommended", t("Recommended"), tip, already, look, cx)
                         .on_click(cx.listener(move |this, _, _, cx| this.reset_recommended(c, cx)))
                         .into_any_element(),
                 )
@@ -1287,11 +1395,11 @@ impl Setup {
             Category::Saving => {
                 let purge = self.purge_original_after_trim;
                 let purge_row = field_row(
-                    "Delete original after trim",
+                    t("Delete original after trim"),
                     Some("Move the original clip to Trash after saving a trimmed copy.".into()),
                     Switch::new("purge-original-after-trim")
                         .checked(purge)
-                        .label(if purge { "On" } else { "Off" })
+                        .label(if purge { t("On") } else { t("Off") })
                         .tooltip("Delete the original clip after saving a trimmed copy")
                         .on_click(cx.listener(|this, on: &bool, _, cx| {
                             this.purge_original_after_trim = *on;
@@ -1330,7 +1438,7 @@ impl Setup {
                         } else {
                             IconName::ChevronRight
                         })
-                        .label("Advanced")
+                        .label(t("Advanced"))
                         .tooltip(if open {
                             "Hide the advanced controls"
                         } else {
@@ -1427,7 +1535,7 @@ impl Setup {
                 Button::new("settings-discard")
                     .small()
                     .outline()
-                    .label("Discard")
+                    .label(t("Discard"))
                     .tooltip(if dirty {
                         "Drop the unsaved changes"
                     } else {
@@ -1440,7 +1548,7 @@ impl Setup {
                 Button::new("settings-save")
                     .small()
                     .primary()
-                    .label("Save")
+                    .label(t("Save"))
                     .tooltip(if dirty {
                         "Write config.toml (Ctrl+S)"
                     } else {
@@ -1477,10 +1585,7 @@ mod tests {
             strip_markdown_fences("```text\nRevry: 0.1.0\nDaemon: running\n```\n"),
             "Revry: 0.1.0\nDaemon: running"
         );
-        assert_eq!(
-            strip_markdown_fences("```\nplain line\n```"),
-            "plain line"
-        );
+        assert_eq!(strip_markdown_fences("```\nplain line\n```"), "plain line");
         assert_eq!(
             strip_markdown_fences("Revry: 0.1.0\nDaemon: stopped"),
             "Revry: 0.1.0\nDaemon: stopped"

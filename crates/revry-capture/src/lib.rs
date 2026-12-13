@@ -8,6 +8,13 @@
 //!   negotiates again without it. See [`diagnostics::select_path`].
 //! - X11: MIT-SHM `ShmGetImage` of the root window.
 //!
+//! Windows backend:
+//! - DXGI Desktop Duplication (`win_dxgi::DxgiCapture`): enumerates outputs
+//!   across all DXGI adapters (hybrid GPU and multi-monitor safe, falling back
+//!   to the primary output if the requested index is out of range) and
+//!   automatically recovers from `DXGI_ERROR_ACCESS_LOST` and
+//!   `DXGI_ERROR_NOT_CURRENTLY_AVAILABLE`.
+//!
 //! Frames go to the consumer over a `crossbeam_channel` sender. Use a
 //! bounded channel: when it is full, the backend drops the frame and does
 //! not block.

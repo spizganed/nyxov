@@ -33,6 +33,7 @@ use super::*;
 use crate::autostart;
 use crate::daemon::{self, DaemonState, FooterAction, Tone};
 use crate::files;
+use crate::i18n::{self, Language, t};
 use crate::library::{
     self, Arrow, Clip, GridLine, Group, ScanError, SortKey, card_detail, card_width, detail_line,
     format_duration, grid_columns, grid_lines, grid_step, local_day,
@@ -181,6 +182,7 @@ pub struct RevryApp {
 
 impl RevryApp {
     pub fn new(opts: AppOptions, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        i18n::set_language(opts.prefs.language);
         let stage = cx.new(|cx| {
             let mut stage = Stage::new(
                 opts.thumbs_dir.clone(),
@@ -233,7 +235,8 @@ impl RevryApp {
                 }
             },
         );
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search clips (Ctrl+F)"));
+        let search =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t("Search clips (Ctrl+F)")));
         let search_events = cx.subscribe_in(
             &search,
             window,
@@ -498,6 +501,7 @@ impl RevryApp {
             close_action: self.prefs.close_action,
             purge_original_after_trim: self.prefs.purge_original_after_trim,
             mic_device: self.prefs.mic_device.clone(),
+            language: self.prefs.language,
         }
     }
 
@@ -579,6 +583,7 @@ impl RevryApp {
             }
             SetupEvent::Close => self.close_setup(window, cx),
             SetupEvent::Look(theme, preset) => self.set_look(theme, preset, window, cx),
+            SetupEvent::Language(lang) => self.set_language(lang, window, cx),
             SetupEvent::RunWizard => self.open_wizard(window, cx),
             SetupEvent::Updates(mode) => {
                 self.prefs.updates = mode;
@@ -1671,6 +1676,20 @@ impl RevryApp {
         }
     }
 
+    fn set_language(&mut self, language: Language, window: &mut Window, cx: &mut Context<Self>) {
+        self.prefs.language = language;
+        i18n::set_language(language);
+        self.save_prefs();
+        self.search.update(cx, |s, cx| {
+            s.set_placeholder(t("Search clips (Ctrl+F)"), window, cx);
+        });
+        cx.notify();
+        self.stage.update(cx, |_, cx| cx.notify());
+        if let Some(setup) = &self.setup {
+            setup.update(cx, |s, cx| s.set_language(language, cx));
+        }
+    }
+
     fn save_prefs(&self) {
         if let Some(path) = &self.opts.prefs_path
             && let Err(e) = self.prefs.save(path)
@@ -1702,8 +1721,7 @@ impl RevryApp {
                     let result = cx
                         .background_executor()
                         .spawn(async move {
-                            daemon::request(&socket, &Request::Pause)
-                                .map(|_| daemon::poll(&socket))
+                            daemon::request(&socket, &Request::Pause).map(|_| daemon::poll(&socket))
                         })
                         .await;
                     let _ = this.update(cx, |this, cx| match result {
@@ -1809,7 +1827,7 @@ impl RevryApp {
                     .text_size(text::TITLE)
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(look.c(|p| p.text))
-                    .child("Library"),
+                    .child(t("Library")),
             )
             .when(self.library == Library::Ready, |el| {
                 el.child(
@@ -1828,7 +1846,7 @@ impl RevryApp {
                     .small()
                     .outline()
                     .icon(favorite_icon(self.starred_only, look))
-                    .label("Favorites")
+                    .label(t("Favorites"))
                     .tooltip("Show favorite clips only")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.starred_only = !this.starred_only;
@@ -2286,7 +2304,7 @@ impl RevryApp {
             Button::new("save-clip")
                 .small()
                 .outline()
-                .label("Save clip")
+                .label(t("Save clip"))
                 .tooltip(tip)
                 .disabled(self.saving_clip)
                 .on_click(cx.listener(|this, _, _, cx| this.save_buffer_clip(cx)))
@@ -2528,7 +2546,7 @@ impl RevryApp {
                     .child(self.rail_item(
                         RailItem::Library,
                         "rail-library",
-                        "Library",
+                        t("Library"),
                         IconName::GalleryVerticalEnd,
                         main,
                         look,
@@ -2537,7 +2555,7 @@ impl RevryApp {
                     .child(self.rail_item(
                         RailItem::Settings,
                         "rail-settings",
-                        "Settings",
+                        t("Settings"),
                         IconName::Settings,
                         self.screen == Screen::Settings,
                         look,
@@ -2731,16 +2749,14 @@ impl RevryApp {
                                 .text_size(text::TITLE)
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(look.c(|p| p.text))
-                                .child("Close Revry?"),
+                                .child(t("Close Revry?")),
                         )
                         .child(
                             div()
                                 .text_size(text::BODY)
                                 .text_color(look.c(|p| p.text_muted))
-                                .child(
-                                    "Choose what happens when you click the close button. \
-                                     You can change this anytime in Settings.",
-                                ),
+                                .child(t("Choose what happens when you click the close button. \
+                                     You can change this anytime in Settings.")),
                         )
                         .child(
                             v_flex()
@@ -2750,7 +2766,7 @@ impl RevryApp {
                                     Button::new("close-choice-tray")
                                         .primary()
                                         .w_full()
-                                        .label("Minimize to tray (keep recording)")
+                                        .label(t("Minimize to tray (keep recording)"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.choose_close_action(CloseAction::Tray, cx)
                                         })),
@@ -2759,7 +2775,7 @@ impl RevryApp {
                                     Button::new("close-choice-quit")
                                         .outline()
                                         .w_full()
-                                        .label("Quit Revry completely")
+                                        .label(t("Quit Revry completely"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.choose_close_action(CloseAction::Quit, cx)
                                         })),
@@ -2768,7 +2784,7 @@ impl RevryApp {
                                     Button::new("close-choice-cancel")
                                         .ghost()
                                         .w_full()
-                                        .label("Cancel")
+                                        .label(t("Cancel"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.close_dialog = false;
                                             cx.notify();

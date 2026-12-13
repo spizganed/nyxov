@@ -124,7 +124,7 @@ impl Category {
     ];
 
     pub fn label(self) -> &'static str {
-        match self {
+        crate::i18n::t(match self {
             Self::Recording => "Recording",
             Self::Capture => "Capture",
             Self::Audio => "Audio",
@@ -132,7 +132,7 @@ impl Category {
             Self::Cloud => "Cloud and NAS",
             Self::Appearance => "Appearance",
             Self::About => "About",
-        }
+        })
     }
 
     /// True when the category writes `config.toml` (and so has the
@@ -193,11 +193,11 @@ impl Quality {
     pub const ALL: [Self; 3] = [Self::High, Self::Balanced, Self::Small];
 
     pub fn label(self) -> &'static str {
-        match self {
+        crate::i18n::t(match self {
             Self::High => "High",
             Self::Balanced => "Balanced",
             Self::Small => "Small",
-        }
+        })
     }
 
     /// The config value for this step. Balanced is the profile value, so

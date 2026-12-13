@@ -254,11 +254,15 @@ fn activate_process_loopback_client(pid: u32) -> Result<IAudioClient, AudioError
     unsafe { op.GetActivateResult(&mut hr, &mut unk) }
         .map_err(|e| AudioError::Wasapi(format!("GetActivateResult(pid={pid}): {e}")))?;
     hr.ok().map_err(|e| {
-        AudioError::Wasapi(format!("process loopback activation failed(pid={pid}): {e}"))
+        AudioError::Wasapi(format!(
+            "process loopback activation failed(pid={pid}): {e}"
+        ))
     })?;
 
     let unk = unk.ok_or_else(|| {
-        AudioError::Wasapi(format!("GetActivateResult(pid={pid}) returned null interface"))
+        AudioError::Wasapi(format!(
+            "GetActivateResult(pid={pid}) returned null interface"
+        ))
     })?;
     unk.cast::<IAudioClient>()
         .map_err(|e| AudioError::Wasapi(format!("cast IAudioClient(pid={pid}): {e}")))
@@ -408,7 +412,8 @@ impl WasapiStream {
                 }
             } else {
                 // SAFETY: WASAPI guarantees `num_frames * CHANNELS` valid f32 samples until ReleaseBuffer.
-                let slice = unsafe { std::slice::from_raw_parts(data_ptr as *const f32, sample_count) };
+                let slice =
+                    unsafe { std::slice::from_raw_parts(data_ptr as *const f32, sample_count) };
                 if skip_silence && !slice.iter().any(|&s| s.abs() > SILENCE_EPS) {
                     None
                 } else {
@@ -509,8 +514,7 @@ fn enumerate_sessions(enumerator: &IMMDeviceEnumerator) -> Vec<(u32, Option<Stri
     else {
         return out;
     };
-    let Ok(sessions): Result<IAudioSessionEnumerator, _> =
-        (unsafe { mgr.GetSessionEnumerator() })
+    let Ok(sessions): Result<IAudioSessionEnumerator, _> = (unsafe { mgr.GetSessionEnumerator() })
     else {
         return out;
     };

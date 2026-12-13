@@ -262,7 +262,7 @@ impl Stage {
         let button = Button::new("upload")
             .small()
             .outline()
-            .label("Upload")
+            .label(crate::i18n::t("Upload"))
             .dropdown_caret(true);
         if let Some(reason) = self.upload_block() {
             return button
@@ -334,7 +334,7 @@ impl Stage {
                                     Button::new(("upload-to", ix))
                                         .xsmall()
                                         .outline()
-                                        .label("Upload")
+                                        .label(crate::i18n::t("Upload"))
                                         .tooltip(format!(
                                             "Upload the clip to the {} folder of {}",
                                             cloud::UPLOAD_FOLDER,

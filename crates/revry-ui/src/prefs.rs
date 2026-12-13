@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::i18n::Language;
 use crate::library::SortKey;
 use crate::tokens::{ThemeName, TypePreset};
 use crate::update::UpdateMode;
@@ -27,6 +28,9 @@ pub struct Prefs {
     pub theme: ThemeName,
     #[serde(rename = "type")]
     pub preset: TypePreset,
+    /// Display language (`"auto"` follows the OS locale).
+    #[serde(default, skip_serializing_if = "Language::is_auto")]
+    pub language: Language,
     /// Order of the clip list.
     pub sort: SortKey,
     /// What the app does about new releases.
@@ -58,6 +62,7 @@ impl Default for Prefs {
         Self {
             theme: ThemeName::default(),
             preset: TypePreset::default(),
+            language: Language::default(),
             sort: SortKey::default(),
             updates: UpdateMode::default(),
             last_update_check: 0,
@@ -175,6 +180,7 @@ mod tests {
         let prefs = Prefs {
             theme: ThemeName::DaylightPaper,
             preset: TypePreset::B,
+            language: Language::Pl,
             sort: SortKey::Size,
             updates: UpdateMode::Auto,
             last_update_check: 1_700_000_000,
@@ -191,6 +197,7 @@ mod tests {
         assert_eq!(Prefs::load(&path), prefs);
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("theme = \"daylight-paper\""), "{text}");
+        assert!(text.contains("language = \"pl\""), "{text}");
         assert!(text.contains("sort = \"size\""), "{text}");
         assert!(text.contains("updates = \"auto\""), "{text}");
         assert!(

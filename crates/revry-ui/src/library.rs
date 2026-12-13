@@ -128,12 +128,12 @@ impl SortKey {
     pub const ALL: [Self; 4] = [Self::Date, Self::Name, Self::Size, Self::Length];
 
     pub fn label(self) -> &'static str {
-        match self {
+        crate::i18n::t(match self {
             Self::Date => "Date",
             Self::Name => "Name",
             Self::Size => "Size",
             Self::Length => "Length",
-        }
+        })
     }
 
     pub fn tooltip(self) -> &'static str {
@@ -294,9 +294,9 @@ pub fn local_day(t: SystemTime) -> Date {
 /// 2026".
 pub fn day_label(day: Date, today: Date) -> String {
     if day == today {
-        "Today".into()
+        crate::i18n::t("Today").into()
     } else if today.yesterday().is_ok_and(|y| y == day) {
-        "Yesterday".into()
+        crate::i18n::t("Yesterday").into()
     } else {
         day.strftime("%A %-d %B %Y").to_string()
     }

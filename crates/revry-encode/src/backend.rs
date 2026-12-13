@@ -33,14 +33,19 @@ impl Codec {
 pub enum Backend {
     Nvenc,
     Vaapi,
-    /// libx264 / libx265. For tests and development only.
+    /// AMD Advanced Media Framework (Windows).
+    Amf,
+    /// Intel Quick Sync Video (Windows).
+    Qsv,
+    /// libx264 / libx265. Fallback on Windows, or tests and development.
     Software,
 }
 
 /// Which backend family the caller wants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BackendPreference {
-    /// The hardware backend for the profile vendor. Never software.
+    /// The hardware backend for the profile vendor. On Windows, falls back to
+    /// software (`libx265` / `libx264`) if the hardware encoder fails to open.
     #[default]
     Auto,
     /// Software encoders only. Only when the user config asks for it.
@@ -93,10 +98,42 @@ pub fn encoder_name(backend: Backend, codec: Codec) -> Option<&'static str> {
         (Backend::Vaapi, Codec::H264) => Some("h264_vaapi"),
         (Backend::Vaapi, Codec::Hevc) => Some("hevc_vaapi"),
         (Backend::Vaapi, Codec::Av1) => Some("av1_vaapi"),
+        (Backend::Amf, Codec::H264) => Some("h264_amf"),
+        (Backend::Amf, Codec::Hevc) => Some("hevc_amf"),
+        (Backend::Amf, Codec::Av1) => Some("av1_amf"),
+        (Backend::Qsv, Codec::H264) => Some("h264_qsv"),
+        (Backend::Qsv, Codec::Hevc) => Some("hevc_qsv"),
+        (Backend::Qsv, Codec::Av1) => Some("av1_qsv"),
         (Backend::Software, Codec::H264) => Some("libx264"),
         (Backend::Software, Codec::Hevc) => Some("libx265"),
         (Backend::Software, Codec::Av1) => None,
     }
+}
+
+/// Hardware backend for a GPU vendor on the given platform.
+pub(crate) fn hw_backend_for_platform(vendor: Vendor, windows: bool) -> Backend {
+    match vendor {
+        Vendor::Nvidia => Backend::Nvenc,
+        Vendor::Amd => {
+            if windows {
+                Backend::Amf
+            } else {
+                Backend::Vaapi
+            }
+        }
+        Vendor::Intel => {
+            if windows {
+                Backend::Qsv
+            } else {
+                Backend::Vaapi
+            }
+        }
+    }
+}
+
+/// Hardware backend for a GPU vendor on the current operating system.
+pub fn hw_backend(vendor: Vendor) -> Backend {
+    hw_backend_for_platform(vendor, cfg!(target_os = "windows"))
 }
 
 /// Codec order: the profile codec first, then HEVC, then H.264.
@@ -223,6 +260,92 @@ pub fn vaapi_option_sets(
     Ok(vec![full, minimal])
 }
 
+/// AMD AMF rate control and quality options. Every set includes these.
+fn amf_core(rec: &Recommended, codec: Codec) -> Result<EncoderOptions, EncodeError> {
+    let rc = rate_control(rec)?;
+    let mut o: EncoderOptions = vec![("quality", "balanced".into())];
+    match rc {
+        RateControl::Cqp => {
+            o.push(("rc", "cqp".into()));
+            let qp = rec.cqp_value.unwrap_or(DEFAULT_QP).to_string();
+            o.push(("qp_i", qp.clone()));
+            o.push(("qp_p", qp.clone()));
+            // Only `h264_amf` exposes `qp_b`; `hevc_amf` and `av1_amf` do not.
+            if codec == Codec::H264 {
+                o.push(("qp_b", qp));
+            }
+        }
+        RateControl::Vbr => {
+            o.push(("rc", "vbr_peak".into()));
+            if let Some(b) = bitrate(rec) {
+                o.push(("b", b));
+            }
+        }
+        RateControl::Cbr => {
+            o.push(("rc", "cbr".into()));
+            if let Some(b) = bitrate(rec) {
+                o.push(("b", b));
+            }
+        }
+    }
+    o.push(("g", gop_frames(rec).to_string()));
+    Ok(o)
+}
+
+/// AMD AMF option sets: the full set first, then a minimal set without `bf`
+/// for drivers/codecs (e.g. `hevc_amf` or RDNA2) that reject B-frames.
+pub fn amf_option_sets(
+    rec: &Recommended,
+    codec: Codec,
+    b_frames: u32,
+) -> Result<Vec<EncoderOptions>, EncodeError> {
+    let minimal = amf_core(rec, codec)?;
+    let mut full = minimal.clone();
+    full.push(("bf", b_frames.to_string()));
+    Ok(vec![full, minimal])
+}
+
+/// Intel QSV rate control and quality options. Every set includes these.
+fn qsv_core(rec: &Recommended) -> Result<EncoderOptions, EncodeError> {
+    let rc = rate_control(rec)?;
+    let mut o: EncoderOptions = vec![("preset", "medium".into())];
+    match rc {
+        RateControl::Cqp => {
+            // QSV uses `global_quality` (ICQ) for constant-quality encoding
+            // across h264_qsv, hevc_qsv, and av1_qsv.
+            let qp = rec.cqp_value.unwrap_or(DEFAULT_QP).to_string();
+            o.push(("global_quality", qp));
+        }
+        RateControl::Vbr => {
+            if let Some(b) = bitrate(rec) {
+                o.push(("b", b));
+            } else if let Some(q) = rec.target_quality {
+                o.push(("global_quality", q.to_string()));
+            }
+        }
+        RateControl::Cbr => {
+            if let Some(b) = bitrate(rec) {
+                o.push(("b", b.clone()));
+                o.push(("maxrate", b.clone()));
+                o.push(("bufsize", b));
+            }
+        }
+    }
+    o.push(("g", gop_frames(rec).to_string()));
+    Ok(o)
+}
+
+/// Intel QSV option sets: the full set first, then a minimal set without `bf`.
+pub fn qsv_option_sets(
+    rec: &Recommended,
+    b_frames: u32,
+) -> Result<Vec<EncoderOptions>, EncodeError> {
+    let minimal = qsv_core(rec)?;
+    let mut full = minimal.clone();
+    full.push(("bf", b_frames.to_string()));
+    Ok(vec![full, minimal])
+}
+
 /// Software options (libx264 / libx265). Fast preset for development.
 pub fn software_options(rec: &Recommended, b_frames: u32) -> Result<EncoderOptions, EncodeError> {
     let rc = rate_control(rec)?;
@@ -240,6 +363,53 @@ pub fn software_options(rec: &Recommended, b_frames: u32) -> Result<EncoderOptio
     Ok(o)
 }
 
+/// Ordered encoder candidates for a profile on the given platform.
+pub(crate) fn candidates_for_platform(
+    profile: &GpuProfile,
+    max_bframes: u32,
+    preference: BackendPreference,
+    windows: bool,
+) -> Result<Vec<Candidate>, EncodeError> {
+    let rec = &profile.recommended;
+    let preferred = Codec::parse(&rec.codec)
+        .ok_or_else(|| EncodeError::Profile(format!("unknown codec {}", rec.codec)))?;
+    let bf = effective_b_frames(profile, max_bframes);
+    let backends: Vec<Backend> = match preference {
+        BackendPreference::Software => vec![Backend::Software],
+        BackendPreference::Auto => {
+            let hw = hw_backend_for_platform(profile.architecture.vendor, windows);
+            if windows {
+                vec![hw, Backend::Software]
+            } else {
+                vec![hw]
+            }
+        }
+    };
+    let mut out = Vec::new();
+    for backend in backends {
+        for codec in codec_order(preferred) {
+            let Some(encoder) = encoder_name(backend, codec) else {
+                continue;
+            };
+            let option_sets = match backend {
+                Backend::Nvenc => vec![nvenc_options(rec, bf)?],
+                Backend::Vaapi => vaapi_option_sets(rec, codec, bf)?,
+                Backend::Amf => amf_option_sets(rec, codec, bf)?,
+                Backend::Qsv => qsv_option_sets(rec, bf)?,
+                Backend::Software => vec![software_options(rec, bf)?],
+            };
+            out.push(Candidate {
+                encoder,
+                backend,
+                codec,
+                vendor: profile.architecture.vendor,
+                option_sets,
+            });
+        }
+    }
+    Ok(out)
+}
+
 /// Ordered encoder candidates for a profile.
 ///
 /// `max_bframes` is the live encoder limit (`NV_ENC_CAPS_NUM_MAX_BFRAMES`
@@ -249,36 +419,12 @@ pub fn candidates(
     max_bframes: u32,
     preference: BackendPreference,
 ) -> Result<Vec<Candidate>, EncodeError> {
-    let rec = &profile.recommended;
-    let preferred = Codec::parse(&rec.codec)
-        .ok_or_else(|| EncodeError::Profile(format!("unknown codec {}", rec.codec)))?;
-    let bf = effective_b_frames(profile, max_bframes);
-    let backend = match preference {
-        BackendPreference::Software => Backend::Software,
-        BackendPreference::Auto => match profile.architecture.vendor {
-            Vendor::Nvidia => Backend::Nvenc,
-            Vendor::Amd | Vendor::Intel => Backend::Vaapi,
-        },
-    };
-    let mut out = Vec::new();
-    for codec in codec_order(preferred) {
-        let Some(encoder) = encoder_name(backend, codec) else {
-            continue;
-        };
-        let option_sets = match backend {
-            Backend::Nvenc => vec![nvenc_options(rec, bf)?],
-            Backend::Vaapi => vaapi_option_sets(rec, codec, bf)?,
-            Backend::Software => vec![software_options(rec, bf)?],
-        };
-        out.push(Candidate {
-            encoder,
-            backend,
-            codec,
-            vendor: profile.architecture.vendor,
-            option_sets,
-        });
-    }
-    Ok(out)
+    candidates_for_platform(
+        profile,
+        max_bframes,
+        preference,
+        cfg!(target_os = "windows"),
+    )
 }
 
 #[cfg(test)]
@@ -367,7 +513,7 @@ mod tests {
 
     #[test]
     fn nvidia_candidates_clamp_b_frames() {
-        let c = candidates(&turing(), 0, BackendPreference::Auto).unwrap();
+        let c = candidates_for_platform(&turing(), 0, BackendPreference::Auto, false).unwrap();
         let names: Vec<_> = c.iter().map(|c| c.encoder).collect();
         assert_eq!(names, ["hevc_nvenc", "h264_nvenc"]);
         assert_eq!(get(&c[0].option_sets[0], "bf"), Some("0"));
@@ -375,7 +521,8 @@ mod tests {
 
     #[test]
     fn av1_profile_falls_back_to_hevc_then_h264() {
-        let c = candidates(&rdna4(), u32::MAX, BackendPreference::Auto).unwrap();
+        let c =
+            candidates_for_platform(&rdna4(), u32::MAX, BackendPreference::Auto, false).unwrap();
         let names: Vec<_> = c.iter().map(|c| c.encoder).collect();
         assert_eq!(names, ["av1_vaapi", "hevc_vaapi", "h264_vaapi"]);
     }
@@ -394,11 +541,98 @@ mod tests {
     }
 
     #[test]
-    fn auto_never_picks_software() {
+    fn auto_never_picks_software_on_linux() {
         for p in [turing(), rdna4()] {
-            let c = candidates(&p, u32::MAX, BackendPreference::Auto).unwrap();
+            let c = candidates_for_platform(&p, u32::MAX, BackendPreference::Auto, false).unwrap();
             assert!(c.iter().all(|c| c.backend != Backend::Software));
         }
+    }
+
+    #[test]
+    fn windows_candidates_pick_nvenc_amf_qsv_with_software_fallback() {
+        let nv = candidates_for_platform(&turing(), 2, BackendPreference::Auto, true).unwrap();
+        let nv_names: Vec<_> = nv.iter().map(|c| c.encoder).collect();
+        assert_eq!(nv_names, ["hevc_nvenc", "h264_nvenc", "libx265", "libx264"]);
+        assert_eq!(nv[0].backend, Backend::Nvenc);
+        assert_eq!(nv[2].backend, Backend::Software);
+
+        let amd =
+            candidates_for_platform(&rdna4(), u32::MAX, BackendPreference::Auto, true).unwrap();
+        let amd_names: Vec<_> = amd.iter().map(|c| c.encoder).collect();
+        assert_eq!(
+            amd_names,
+            ["av1_amf", "hevc_amf", "h264_amf", "libx265", "libx264"]
+        );
+        assert_eq!(amd[0].backend, Backend::Amf);
+        assert_eq!(amd[3].backend, Backend::Software);
+
+        let mut intel_p = rdna4();
+        intel_p.architecture.vendor = Vendor::Intel;
+        let intel =
+            candidates_for_platform(&intel_p, u32::MAX, BackendPreference::Auto, true).unwrap();
+        let intel_names: Vec<_> = intel.iter().map(|c| c.encoder).collect();
+        assert_eq!(
+            intel_names,
+            ["av1_qsv", "hevc_qsv", "h264_qsv", "libx265", "libx264"]
+        );
+        assert_eq!(intel[0].backend, Backend::Qsv);
+        assert_eq!(intel[3].backend, Backend::Software);
+    }
+
+    #[test]
+    fn amf_cqp_vbr_and_cbr_mapping() {
+        let sets = amf_option_sets(&rdna4().recommended, Codec::H264, 1).unwrap();
+        assert_eq!(sets.len(), 2);
+        assert_eq!(get(&sets[0], "quality"), Some("balanced"));
+        assert_eq!(get(&sets[0], "rc"), Some("cqp"));
+        assert_eq!(get(&sets[0], "qp_i"), Some("24"));
+        assert_eq!(get(&sets[0], "qp_p"), Some("24"));
+        assert_eq!(get(&sets[0], "qp_b"), Some("24"));
+        assert_eq!(get(&sets[0], "bf"), Some("1"));
+        assert_eq!(get(&sets[0], "g"), Some("120"));
+        assert_eq!(get(&sets[1], "bf"), None);
+
+        // HEVC / AV1 AMF do not set `qp_b`.
+        let av1 = amf_option_sets(&rdna4().recommended, Codec::Av1, 0).unwrap();
+        assert_eq!(get(&av1[0], "qp_i"), Some("24"));
+        assert_eq!(get(&av1[0], "qp_p"), Some("24"));
+        assert_eq!(get(&av1[0], "qp_b"), None);
+
+        let mut vbr = rdna4();
+        vbr.recommended.rate_control = "vbr".into();
+        vbr.recommended.average_bitrate = Some(12_000);
+        let vbr_sets = amf_option_sets(&vbr.recommended, Codec::Hevc, 0).unwrap();
+        assert_eq!(get(&vbr_sets[0], "rc"), Some("vbr_peak"));
+        assert_eq!(get(&vbr_sets[0], "b"), Some("12000k"));
+
+        vbr.recommended.rate_control = "cbr".into();
+        let cbr_sets = amf_option_sets(&vbr.recommended, Codec::Hevc, 0).unwrap();
+        assert_eq!(get(&cbr_sets[0], "rc"), Some("cbr"));
+        assert_eq!(get(&cbr_sets[0], "b"), Some("12000k"));
+    }
+
+    #[test]
+    fn qsv_cqp_vbr_and_cbr_mapping() {
+        let sets = qsv_option_sets(&rdna4().recommended, 1).unwrap();
+        assert_eq!(sets.len(), 2);
+        assert_eq!(get(&sets[0], "preset"), Some("medium"));
+        assert_eq!(get(&sets[0], "global_quality"), Some("24"));
+        assert_eq!(get(&sets[0], "bf"), Some("1"));
+        assert_eq!(get(&sets[0], "g"), Some("120"));
+        assert_eq!(get(&sets[1], "bf"), None);
+
+        let mut vbr = rdna4();
+        vbr.recommended.rate_control = "vbr".into();
+        vbr.recommended.average_bitrate = Some(10_000);
+        let vbr_sets = qsv_option_sets(&vbr.recommended, 2).unwrap();
+        assert_eq!(get(&vbr_sets[0], "b"), Some("10000k"));
+        assert_eq!(get(&vbr_sets[0], "global_quality"), None);
+
+        vbr.recommended.rate_control = "cbr".into();
+        let cbr_sets = qsv_option_sets(&vbr.recommended, 2).unwrap();
+        assert_eq!(get(&cbr_sets[0], "b"), Some("10000k"));
+        assert_eq!(get(&cbr_sets[0], "maxrate"), Some("10000k"));
+        assert_eq!(get(&cbr_sets[0], "bufsize"), Some("10000k"));
     }
 
     #[test]

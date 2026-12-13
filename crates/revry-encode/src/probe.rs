@@ -14,7 +14,7 @@ use std::sync::OnceLock;
 use revry_core::Vendor;
 use revry_core::gpu::EncoderCaps;
 
-use crate::backend::{Backend, Candidate, Codec, EncoderOptions, encoder_name};
+use crate::backend::{Backend, Candidate, Codec, EncoderOptions, encoder_name, hw_backend};
 use crate::encoder::Encoder;
 
 /// Size of the probe encoder. Above the minimum of every encoder.
@@ -32,10 +32,7 @@ static CACHE: OnceLock<Option<EncoderCaps>> = OnceLock::new();
 /// call decides the result: a process has one encoding GPU.
 pub fn probe(vendor: Vendor) -> Option<EncoderCaps> {
     *CACHE.get_or_init(|| {
-        let backend = match vendor {
-            Vendor::Nvidia => Backend::Nvenc,
-            Vendor::Amd | Vendor::Intel => Backend::Vaapi,
-        };
+        let backend = hw_backend(vendor);
         let caps = caps_from(vendor, |codec, bframes| {
             opens(vendor, backend, codec, bframes)
         });

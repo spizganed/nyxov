@@ -367,8 +367,8 @@ fn read_hex(path: &Path) -> Option<u16> {
 }
 
 fn probe_ffmpeg_cli(program: &Path) -> Option<FfmpegInfo> {
-    let version =
-        run_cmd_path(program, &["-hide_banner", "-version"]).and_then(|out| parse_ffmpeg_version(&out))?;
+    let version = run_cmd_path(program, &["-hide_banner", "-version"])
+        .and_then(|out| parse_ffmpeg_version(&out))?;
     let encoders_out = run_cmd_path(program, &["-hide_banner", "-encoders"]).unwrap_or_default();
     let (nvenc, vaapi, software) = parse_ffmpeg_encoders(&encoders_out);
     Some(FfmpegInfo {
@@ -1057,7 +1057,9 @@ mod tests {
         #[cfg(target_os = "windows")]
         assert!(text.contains("FFmpeg encoders: nvenc=[h264, hevc], software=[libx264, libx265]"));
         #[cfg(not(target_os = "windows"))]
-        assert!(text.contains("FFmpeg encoders: nvenc=[h264, hevc], vaapi=[none], software=[libx264, libx265]"));
+        assert!(text.contains(
+            "FFmpeg encoders: nvenc=[h264, hevc], vaapi=[none], software=[libx264, libx265]"
+        ));
         assert!(text.contains("PipeWire: 1.4.1"));
         assert!(text.contains("Portals: ScreenCast=available, GlobalShortcuts=available"));
         assert!(!text.contains("/home/"));
