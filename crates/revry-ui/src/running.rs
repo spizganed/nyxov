@@ -1026,12 +1026,12 @@ mod tests {
             AudioApp {
                 name: "Music".into(),
                 binary: Some("music".into()),
-                route: Route::Track(Track::Background),
+                route: Route::Track(Track::App("Music".into())),
             },
             AudioApp {
                 name: "mpv Media Player".into(),
                 binary: Some("mpv".into()),
-                route: Route::Track(Track::Background),
+                route: Route::Track(Track::App("mpv Media Player".into())),
             },
         ];
         let apps = scan(&f.roots(), &audio);

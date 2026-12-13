@@ -1218,7 +1218,11 @@ impl Setup {
                 .border_color(look.c(|p| p.border))
                 .rounded(size::RADIUS)
                 .children(apps.iter().enumerate().map(|(ix, app)| {
-                    let route = if split { app.route.label() } else { "Game" };
+                    let route: String = if split {
+                        app.route.label().to_string()
+                    } else {
+                        "Desktop".to_string()
+                    };
                     h_flex()
                         .id(("audio-app", ix))
                         .h(size::LANE)

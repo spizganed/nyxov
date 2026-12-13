@@ -215,13 +215,35 @@ impl BufferHandle {
     }
 
     /// A copy of the buffer and its stream list, or `None` before the
-    /// video encoder opened.
+    /// video encoder opened. Dynamic audio tracks with zero packets in the
+    /// clip window are pruned and stream indices remapped cleanly.
     pub fn snapshot(&self) -> Option<(Snapshot, Vec<StreamParams>)> {
         let streams: Option<Vec<StreamParams>> = lock(&self.streams).iter().cloned().collect();
-        let snap = self.buffer.snapshot();
-        streams
-            .filter(|_| !snap.packets.is_empty())
-            .map(|s| (snap, s))
+        let mut snap = self.buffer.snapshot();
+        let streams = streams.filter(|_| !snap.packets.is_empty())?;
+        let mut present = vec![false; streams.len()];
+        if let Some(video) = present.first_mut() {
+            *video = true;
+        }
+        for p in &snap.packets {
+            if let Some(slot) = present.get_mut(p.stream_index) {
+                *slot = true;
+            }
+        }
+        let mut remap = vec![0usize; streams.len()];
+        let mut kept = Vec::with_capacity(streams.len());
+        for (old, (sp, &keep)) in streams.into_iter().zip(&present).enumerate() {
+            if keep {
+                remap[old] = kept.len();
+                kept.push(sp);
+            }
+        }
+        for p in &mut snap.packets {
+            if let Some(&new_idx) = remap.get(p.stream_index) {
+                p.stream_index = new_idx;
+            }
+        }
+        Some((snap, kept))
     }
 
     /// Seconds of content in the buffer.
@@ -293,7 +315,7 @@ impl Pipeline {
             let enc = AudioEncoder::open(spec.audio_bitrate, i + 1, t.title())
                 .map_err(|e| format!("audio encoder: {e}"))?;
             streams.push(Some(enc.stream_params().clone()));
-            audio_encoders.push((*t, enc));
+            audio_encoders.push((t.clone(), enc));
         }
         if !spec
             .profile
@@ -371,9 +393,22 @@ impl Pipeline {
                 cap.as_deref(),
             )
         })?;
-        let (h, f) = (handle, Arc::clone(&flags));
+        let (h, f, bitrate, dynamic_audio) = (
+            handle,
+            Arc::clone(&flags),
+            spec.audio_bitrate,
+            spec.routing.split,
+        );
         p.spawn("revry-audio-enc", move || {
-            audio_loop(&chunk_rx, &tracks, audio_encoders, &h, &f)
+            audio_loop(
+                &chunk_rx,
+                &tracks,
+                audio_encoders,
+                bitrate,
+                dynamic_audio,
+                &h,
+                &f,
+            )
         })?;
         Ok(p)
     }
@@ -1024,10 +1059,13 @@ fn audio_loop(
     rx: &Receiver<AudioChunk>,
     tracks: &[Track],
     encoders: Vec<(Track, AudioEncoder)>,
+    bitrate: u32,
+    dynamic: bool,
     handle: &BufferHandle,
     flags: &Flags,
 ) {
-    let mut mixer = Mixer::new(tracks, revry_audio::monotonic_ns(), MIX_LATENCY_NS);
+    let mut mixer = Mixer::new(tracks, revry_audio::monotonic_ns(), MIX_LATENCY_NS)
+        .with_dynamic(dynamic);
     let mut outs: Vec<AudioTrack> = encoders
         .into_iter()
         .map(|(track, enc)| AudioTrack {
@@ -1049,10 +1087,40 @@ fn audio_loop(
             mixer.push(c.node_id, c.track, c.pts_ns, &c.samples);
         }
         for block in mixer.pop_ready(revry_audio::monotonic_ns()) {
-            let Some(out) = outs.iter_mut().find(|t| t.track == block.track) else {
-                continue;
+            let ix = match outs.iter().position(|t| t.track == block.track) {
+                Some(ix) => ix,
+                None if dynamic => {
+                    let mut streams = lock(&handle.streams);
+                    let stream_index = streams.len();
+                    match AudioEncoder::open(bitrate, stream_index, block.track.title()) {
+                        Ok(enc) => {
+                            log::info!(
+                                "audio: added track '{}' (stream {stream_index})",
+                                block.track.title()
+                            );
+                            streams.push(Some(enc.stream_params().clone()));
+                            outs.push(AudioTrack {
+                                track: block.track.clone(),
+                                enc,
+                                silent_run: 0,
+                                silence: None,
+                            });
+                            outs.len() - 1
+                        }
+                        Err(e) => {
+                            err_log.log(|n| {
+                                log::warn!(
+                                    "audio: open track '{}': {e} (+{n} more)",
+                                    block.track.title()
+                                )
+                            });
+                            continue;
+                        }
+                    }
+                }
+                None => continue,
             };
-            match out.encode(block.pts_ns, &block.samples) {
+            match outs[ix].encode(block.pts_ns, &block.samples) {
                 Ok(packets) => packets.into_iter().for_each(|p| handle.buffer.push(p)),
                 Err(e) => err_log.log(|n| log::warn!("audio: encode: {e} (+{n} more)")),
             }
@@ -1134,7 +1202,7 @@ fn synthetic_audio(tracks: &[Track], tx: &SyncSender<AudioChunk>, flags: &Flags)
     while !flags.stop.load(Ordering::Relaxed) {
         let pts = start + (pos as i64 * 1_000_000_000) / i64::from(revry_audio::SAMPLE_RATE);
         // `All` has no source: the mixer adds every source to it.
-        for (i, &track) in tracks.iter().enumerate().filter(|(_, t)| **t != Track::All) {
+        for (i, track) in tracks.iter().enumerate().filter(|(_, t)| **t != Track::All) {
             let freq = 220.0 * (i as f32 + 2.0);
             let samples: Vec<f32> = (0..CHUNK)
                 .flat_map(|n| {
@@ -1145,7 +1213,7 @@ fn synthetic_audio(tracks: &[Track], tx: &SyncSender<AudioChunk>, flags: &Flags)
                 .collect();
             let chunk = AudioChunk {
                 node_id: i as u32 + 1,
-                track,
+                track: track.clone(),
                 pts_ns: pts,
                 samples,
             };

@@ -196,6 +196,23 @@ impl RevryApp {
                     }
                 }
                 StageEvent::Back => this.back_to_library(window, cx),
+                StageEvent::ToggleDefaultMute(title) => {
+                    let on = this.prefs.toggle_default_mute(&title);
+                    this.save_prefs();
+                    let tracks = this.prefs.muted_tracks.clone();
+                    this.stage
+                        .update(cx, |s, cx| s.set_default_muted(tracks, cx));
+                    this.show_toast(
+                        false,
+                        if on {
+                            format!("Always mute {title} on new clips")
+                        } else {
+                            format!("Removed auto-mute for {title}")
+                        },
+                        None,
+                        cx,
+                    );
+                }
             },
         );
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search clips (Ctrl+F)"));
@@ -932,9 +949,11 @@ impl RevryApp {
             return;
         };
         let starred = self.prefs.is_starred(&clip.path);
+        let muted_tracks = self.prefs.muted_tracks.clone();
         let clip = self.stage_clip(clip);
         self.stage.update(cx, |stage, cx| {
             stage.set_starred(starred, cx);
+            stage.set_default_muted(muted_tracks, cx);
             if stage.clip() != Some(&clip) {
                 stage.open(clip, cx);
             }

@@ -202,7 +202,7 @@ mod tests {
             vec![CaptureTarget {
                 id: 7,
                 serial: 107,
-                track: Track::Comms
+                track: Track::App("Discord".into())
             }]
         );
         g.set_default_source(Some("mic.b".into()));

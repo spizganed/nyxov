@@ -10,16 +10,16 @@ use revry_audio::{NodeInfo, NodeKind, RoutingRules, Track, classify};
 use serde_json::Value;
 
 /// Where an app goes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Route {
-    /// A fixed track from the rules.
+    /// A track from the rules.
     Track(Track),
-    /// Game while the app has the focus, else Background.
+    /// Focus-dependent routing (legacy).
     Focus,
 }
 
 impl Route {
-    pub fn label(self) -> &'static str {
+    pub fn label(&self) -> &str {
         match self {
             Self::Track(t) => t.title(),
             Self::Focus => "Game when in focus",
@@ -132,18 +132,24 @@ mod tests {
             node(44, "Audio/Source", "mic", "mic"),
         );
         let apps = parse(&json, true).unwrap();
-        let got: Vec<(&str, Route)> = apps.iter().map(|a| (a.name.as_str(), a.route)).collect();
+        let got: Vec<(&str, &Route)> = apps.iter().map(|a| (a.name.as_str(), &a.route)).collect();
         assert_eq!(
             got,
             [
-                ("Counter-Strike 2", Route::Focus),
-                ("Firefox", Route::Track(Track::Background)),
-                ("WEBRTC VoiceEngine", Route::Track(Track::Comms)),
+                (
+                    "Counter-Strike 2",
+                    &Route::Track(Track::App("Counter-Strike 2".into()))
+                ),
+                ("Firefox", &Route::Track(Track::App("Firefox".into()))),
+                (
+                    "WEBRTC VoiceEngine",
+                    &Route::Track(Track::App("Discord".into()))
+                ),
             ]
         );
-        // Without the split every app goes to Game.
+        // Without the split every app goes to Desktop.
         let apps = parse(&json, false).unwrap();
-        assert!(apps.iter().all(|a| a.route == Route::Track(Track::Game)));
+        assert!(apps.iter().all(|a| a.route == Route::Track(Track::Desktop)));
     }
 
     #[test]

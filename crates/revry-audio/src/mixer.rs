@@ -41,6 +41,11 @@ struct TrackMix {
     next_block: i64,
     /// Summed samples from the start of `next_block`.
     acc: VecDeque<f32>,
+    /// True for dynamically created `Track::App(_)` tracks that stop emitting
+    /// silent blocks once idle so closed apps age out of the replay buffer.
+    dynamic: bool,
+    /// Last block index that received samples (used for idle sleep on dynamic tracks).
+    last_active_block: i64,
 }
 
 impl TrackMix {
@@ -79,10 +84,15 @@ struct Source {
 /// `pop_ready` emits a block when `now` is `latency` past its end. Tracks
 /// without a source give silence, so all tracks stay continuous and in
 /// sync with video.
+/// Idle blocks (50 * 20 ms = 1 s) after which a dynamic per-app track stops
+/// emitting silence until it receives audio again.
+const DYNAMIC_IDLE_BLOCKS: i64 = 50;
+
 #[derive(Debug)]
 pub struct Mixer {
     origin_ns: i64,
     latency_frames: i64,
+    dynamic: bool,
     tracks: Vec<TrackMix>,
     sources: HashMap<u32, Source>,
 }
@@ -94,16 +104,25 @@ impl Mixer {
         Self {
             origin_ns,
             latency_frames: ns_to_frames(latency_ns.max(0)),
+            dynamic: false,
             tracks: tracks
                 .iter()
-                .map(|&track| TrackMix {
-                    track,
+                .map(|track| TrackMix {
+                    track: track.clone(),
                     next_block: 0,
                     acc: VecDeque::new(),
+                    dynamic: false,
+                    last_active_block: 0,
                 })
                 .collect(),
             sources: HashMap::new(),
         }
+    }
+
+    /// Allow new `Track::App(_)` tracks to be created automatically on demand.
+    pub fn with_dynamic(mut self, dynamic: bool) -> Self {
+        self.dynamic = dynamic;
+        self
     }
 
     fn frame_of(&self, pts_ns: i64) -> i64 {
@@ -115,24 +134,50 @@ impl Mixer {
     /// dropped (late join). If the mixer has a [`Track::All`] track, the
     /// samples go into it too.
     pub fn push(&mut self, id: u32, track: Track, pts_ns: i64, samples: &[f32]) {
-        let Some(t) = self.tracks.iter().position(|m| m.track == track) else {
-            return;
+        let t = match self.tracks.iter().position(|m| m.track == track) {
+            Some(ix) => ix,
+            None if self.dynamic && matches!(track, Track::App(_)) => {
+                let sync_block = self
+                    .tracks
+                    .first()
+                    .map_or(0, |m| m.next_block)
+                    .max(self.frame_of(pts_ns).div_euclid(BLOCK_FRAMES as i64).max(0));
+                self.tracks.push(TrackMix {
+                    track: track.clone(),
+                    next_block: sync_block,
+                    acc: VecDeque::new(),
+                    dynamic: true,
+                    last_active_block: sync_block,
+                });
+                self.tracks.len() - 1
+            }
+            None => return,
         };
         let frames = (samples.len() / CHANNELS) as i64;
         let at = self.frame_of(pts_ns);
-        let src = self.sources.entry(id).or_insert(Source {
-            track,
+        let src = self.sources.entry(id).or_insert_with(|| Source {
+            track: track.clone(),
             next_frame: at,
         });
         if src.track != track || (at - src.next_frame).abs() > RESYNC_FRAMES {
             *src = Source {
-                track,
+                track: track.clone(),
                 next_frame: at,
             };
         }
         let first = src.next_frame;
         src.next_frame += frames;
 
+        // If a dynamic track had been sleeping while idle, fast-forward its
+        // cursor to the current timeline before adding new samples.
+        if self.tracks[t].dynamic && self.tracks[t].acc.is_empty() {
+            let cur_block = first.div_euclid(BLOCK_FRAMES as i64).max(0);
+            if cur_block > self.tracks[t].next_block + DYNAMIC_IDLE_BLOCKS {
+                self.tracks[t].next_block = cur_block;
+            }
+        }
+        let end_block = (first + frames).div_euclid(BLOCK_FRAMES as i64).max(0);
+        self.tracks[t].last_active_block = self.tracks[t].last_active_block.max(end_block);
         self.tracks[t].add(first, samples);
         if track != Track::All
             && let Some(all) = self.tracks.iter_mut().find(|m| m.track == Track::All)
@@ -143,7 +188,13 @@ impl Mixer {
 
     /// The time when the next block is ready (see [`Mixer::pop_ready`]).
     pub fn next_ready_ns(&self) -> i64 {
-        let next = self.tracks.iter().map(|m| m.next_block).min().unwrap_or(0);
+        let next = self
+            .tracks
+            .iter()
+            .filter(|m| !m.dynamic || !m.acc.is_empty() || m.next_block <= m.last_active_block + DYNAMIC_IDLE_BLOCKS)
+            .map(|m| m.next_block)
+            .min()
+            .unwrap_or(0);
         let ready_frame = (next + 1) * BLOCK_FRAMES as i64 + self.latency_frames;
         self.origin_ns + frames_to_ns(ready_frame)
     }
@@ -160,6 +211,13 @@ impl Mixer {
         let mut out = Vec::new();
         for mix in &mut self.tracks {
             while (mix.next_block + 1) * BLOCK_FRAMES as i64 <= ready_end {
+                if mix.dynamic
+                    && mix.acc.is_empty()
+                    && mix.next_block > mix.last_active_block + DYNAMIC_IDLE_BLOCKS
+                {
+                    mix.next_block = ready_end.div_euclid(BLOCK_FRAMES as i64);
+                    break;
+                }
                 let n = BLOCK_FRAMES * CHANNELS;
                 let take = n.min(mix.acc.len());
                 let mut samples: Vec<f32> =
@@ -169,7 +227,7 @@ impl Mixer {
                         .collect();
                 samples.resize(n, 0.0);
                 out.push(MixedBlock {
-                    track: mix.track,
+                    track: mix.track.clone(),
                     pts_ns: self.origin_ns + mix.next_block * BLOCK_NS,
                     samples,
                 });
@@ -197,12 +255,20 @@ mod tests {
 
     const ORIGIN: i64 = 5_000_000_000;
 
+    fn game() -> Track {
+        Track::App("Game".into())
+    }
+
+    fn comms() -> Track {
+        Track::App("Comms".into())
+    }
+
     fn constant(v: f32, frames: usize) -> Vec<f32> {
         vec![v; frames * CHANNELS]
     }
 
     fn mixer() -> Mixer {
-        Mixer::new(&[Track::Game, Track::Comms], ORIGIN, 0)
+        Mixer::new(&[game(), comms()], ORIGIN, 0)
     }
 
     fn of(blocks: &[MixedBlock], t: Track) -> Vec<&MixedBlock> {
@@ -212,35 +278,35 @@ mod tests {
     #[test]
     fn sums_sources_of_one_track() {
         let mut m = mixer();
-        m.push(1, Track::Game, ORIGIN, &constant(0.25, BLOCK_FRAMES));
-        m.push(2, Track::Game, ORIGIN, &constant(0.5, BLOCK_FRAMES));
-        m.push(3, Track::Comms, ORIGIN, &constant(-0.5, BLOCK_FRAMES));
+        m.push(1, game(), ORIGIN, &constant(0.25, BLOCK_FRAMES));
+        m.push(2, game(), ORIGIN, &constant(0.5, BLOCK_FRAMES));
+        m.push(3, comms(), ORIGIN, &constant(-0.5, BLOCK_FRAMES));
         let b = m.pop_ready(ORIGIN + BLOCK_NS);
         assert_eq!(b.len(), 2);
-        let g = of(&b, Track::Game);
+        let g = of(&b, game());
         assert!(g[0].samples.iter().all(|s| (*s - 0.75).abs() < 1e-6));
         assert_eq!(g[0].pts_ns, ORIGIN);
         assert_eq!(g[0].samples.len(), BLOCK_FRAMES * CHANNELS);
-        assert!(of(&b, Track::Comms)[0].samples.iter().all(|s| *s == -0.5));
+        assert!(of(&b, comms())[0].samples.iter().all(|s| *s == -0.5));
     }
 
     #[test]
     fn all_track_sums_every_track() {
-        let mut m = Mixer::new(&[Track::All, Track::Game, Track::Comms], ORIGIN, 0);
-        m.push(1, Track::Game, ORIGIN, &constant(0.25, BLOCK_FRAMES));
-        m.push(2, Track::Comms, ORIGIN, &constant(0.5, BLOCK_FRAMES));
+        let mut m = Mixer::new(&[Track::All, game(), comms()], ORIGIN, 0);
+        m.push(1, game(), ORIGIN, &constant(0.25, BLOCK_FRAMES));
+        m.push(2, comms(), ORIGIN, &constant(0.5, BLOCK_FRAMES));
         // A track that the mixer does not have still adds to All.
         m.push(3, Track::Mic, ORIGIN, &constant(0.125, BLOCK_FRAMES));
         let b = m.pop_ready(ORIGIN + BLOCK_NS);
         assert_eq!(b.len(), 3);
         assert_eq!(b[0].track, Track::All);
         assert!(b[0].samples.iter().all(|s| *s == 0.75));
-        assert!(of(&b, Track::Game)[0].samples.iter().all(|s| *s == 0.25));
+        assert!(of(&b, game())[0].samples.iter().all(|s| *s == 0.25));
     }
 
     #[test]
     fn next_ready_is_the_first_time_a_block_pops() {
-        let mut m = Mixer::new(&[Track::Game], ORIGIN, 30_000_000);
+        let mut m = Mixer::new(&[game()], ORIGIN, 30_000_000);
         let t = m.next_ready_ns();
         assert_eq!(t, ORIGIN + BLOCK_NS + 30_000_000);
         assert!(m.pop_ready(t - 1).is_empty());
@@ -251,18 +317,18 @@ mod tests {
     #[test]
     fn late_and_partial_chunks_add_at_their_offset() {
         let mut m = mixer();
-        m.push(1, Track::Game, ORIGIN, &constant(0.5, BLOCK_FRAMES));
+        m.push(1, game(), ORIGIN, &constant(0.5, BLOCK_FRAMES));
         let _ = m.pop_ready(ORIGIN + BLOCK_NS);
         // Half of this chunk is late (block 0 is out); the rest goes to
         // the start of block 1.
         m.push(
             2,
-            Track::Game,
+            game(),
             ORIGIN + BLOCK_NS / 2,
             &constant(0.25, BLOCK_FRAMES),
         );
         let b = m.pop_ready(ORIGIN + 2 * BLOCK_NS);
-        let g = &of(&b, Track::Game)[0].samples;
+        let g = &of(&b, game())[0].samples;
         let half = BLOCK_FRAMES / 2 * CHANNELS;
         assert!(g[..half].iter().all(|s| *s == 0.25));
         assert!(g[half..].iter().all(|s| *s == 0.0));
@@ -271,24 +337,24 @@ mod tests {
     #[test]
     fn soft_limits_the_sum() {
         let mut m = mixer();
-        m.push(1, Track::Game, ORIGIN, &constant(0.8, BLOCK_FRAMES));
-        m.push(2, Track::Game, ORIGIN, &constant(0.8, BLOCK_FRAMES));
-        m.push(3, Track::Comms, ORIGIN, &constant(-0.9, BLOCK_FRAMES));
-        m.push(4, Track::Comms, ORIGIN, &constant(-0.9, BLOCK_FRAMES));
+        m.push(1, game(), ORIGIN, &constant(0.8, BLOCK_FRAMES));
+        m.push(2, game(), ORIGIN, &constant(0.8, BLOCK_FRAMES));
+        m.push(3, comms(), ORIGIN, &constant(-0.9, BLOCK_FRAMES));
+        m.push(4, comms(), ORIGIN, &constant(-0.9, BLOCK_FRAMES));
         let b = m.pop_ready(ORIGIN + BLOCK_NS);
-        let game = revry_core::limit::soft_limit(1.6);
-        let comms = revry_core::limit::soft_limit(-1.8);
-        assert!(game < 1.0 && comms > -1.0);
-        assert!(of(&b, Track::Game)[0].samples.iter().all(|s| *s == game));
-        assert!(of(&b, Track::Comms)[0].samples.iter().all(|s| *s == comms));
+        let game_lim = revry_core::limit::soft_limit(1.6);
+        let comms_lim = revry_core::limit::soft_limit(-1.8);
+        assert!(game_lim < 1.0 && comms_lim > -1.0);
+        assert!(of(&b, game())[0].samples.iter().all(|s| *s == game_lim));
+        assert!(of(&b, comms())[0].samples.iter().all(|s| *s == comms_lim));
     }
 
     #[test]
     fn missing_stream_gives_silence() {
         let mut m = mixer();
-        m.push(1, Track::Game, ORIGIN, &constant(0.1, 3 * BLOCK_FRAMES));
+        m.push(1, game(), ORIGIN, &constant(0.1, 3 * BLOCK_FRAMES));
         let b = m.pop_ready(ORIGIN + 3 * BLOCK_NS);
-        let c = of(&b, Track::Comms);
+        let c = of(&b, comms());
         assert_eq!(c.len(), 3);
         assert!(c.iter().all(|b| b.samples.iter().all(|s| *s == 0.0)));
         let pts: Vec<i64> = c.iter().map(|b| b.pts_ns).collect();
@@ -304,9 +370,9 @@ mod tests {
         assert_eq!(m.pop_ready(ORIGIN + 2 * BLOCK_NS).len(), 4);
         // Starts 10 ms before the next block: that half is already out.
         let start = ORIGIN + 2 * BLOCK_NS - BLOCK_NS / 2;
-        m.push(1, Track::Game, start, &constant(0.5, 2 * BLOCK_FRAMES));
+        m.push(1, game(), start, &constant(0.5, 2 * BLOCK_FRAMES));
         let b = m.pop_ready(ORIGIN + 4 * BLOCK_NS);
-        let g = of(&b, Track::Game);
+        let g = of(&b, game());
         assert_eq!(g.len(), 2);
         assert!(g[0].samples.iter().all(|s| *s == 0.5));
         // The second block holds the last half block of the source.
@@ -318,21 +384,21 @@ mod tests {
     #[test]
     fn jitter_keeps_source_continuous() {
         let mut m = mixer();
-        m.push(1, Track::Game, ORIGIN, &constant(0.5, BLOCK_FRAMES / 2));
+        m.push(1, game(), ORIGIN, &constant(0.5, BLOCK_FRAMES / 2));
         // 3 ms late: still placed right after the first chunk.
         m.push(
             1,
-            Track::Game,
+            game(),
             ORIGIN + 13_000_000,
             &constant(0.5, BLOCK_FRAMES / 2),
         );
         let b = m.pop_ready(ORIGIN + BLOCK_NS);
-        assert!(of(&b, Track::Game)[0].samples.iter().all(|s| *s == 0.5));
+        assert!(of(&b, game())[0].samples.iter().all(|s| *s == 0.5));
     }
 
     #[test]
     fn waits_for_latency() {
-        let mut m = Mixer::new(&[Track::Game], ORIGIN, 40_000_000);
+        let mut m = Mixer::new(&[game()], ORIGIN, 40_000_000);
         assert!(m.pop_ready(ORIGIN + BLOCK_NS).is_empty());
         assert_eq!(m.pop_ready(ORIGIN + 3 * BLOCK_NS).len(), 1);
     }

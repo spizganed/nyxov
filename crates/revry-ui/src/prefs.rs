@@ -31,6 +31,8 @@ pub struct Prefs {
     pub start_with_system: bool,
     /// Starred clip file names (e.g. `Revry_2026-12-11_17-48-26.mkv`).
     pub starred: Vec<String>,
+    /// Audio track titles that start muted by default in the editor (case-insensitive).
+    pub muted_tracks: Vec<String>,
 }
 
 impl Default for Prefs {
@@ -45,6 +47,7 @@ impl Default for Prefs {
             muted: false,
             start_with_system: true,
             starred: Vec::new(),
+            muted_tracks: Vec::new(),
         }
     }
 }
@@ -108,6 +111,35 @@ impl Prefs {
             *slot = new;
         }
     }
+
+    pub fn is_track_muted(&self, title: &str) -> bool {
+        let lower = title.trim().to_lowercase();
+        !lower.is_empty()
+            && self
+                .muted_tracks
+                .iter()
+                .any(|t| t.trim().to_lowercase() == lower)
+    }
+
+    /// Toggle whether `title` starts muted by default in the editor.
+    pub fn toggle_default_mute(&mut self, title: &str) -> bool {
+        let clean = title.trim();
+        let lower = clean.to_lowercase();
+        if lower.is_empty() {
+            return false;
+        }
+        if let Some(pos) = self
+            .muted_tracks
+            .iter()
+            .position(|t| t.trim().to_lowercase() == lower)
+        {
+            self.muted_tracks.remove(pos);
+            false
+        } else {
+            self.muted_tracks.push(clean.to_string());
+            true
+        }
+    }
 }
 
 #[cfg(test)]
@@ -129,6 +161,7 @@ mod tests {
             muted: true,
             start_with_system: false,
             starred: vec!["clip.mkv".into()],
+            muted_tracks: vec!["Spotify".into()],
         };
         prefs.save(&path).unwrap();
         assert_eq!(Prefs::load(&path), prefs);

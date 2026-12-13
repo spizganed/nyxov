@@ -449,32 +449,33 @@ impl Setup {
                 .text_color(look.c(|p| p.text_muted))
                 .child(names.join(", "))
         };
+        let excluded = if self.draft.audio_exclude.is_empty() {
+            note("None. Add app names to `audio_exclude` in config.toml to never record them.", look)
+                .into_any_element()
+        } else {
+            list(&self.draft.audio_exclude).into_any_element()
+        };
+        let _ = rules;
         vec![
             field_row(
-                "Game",
-                Some("Track 1".into()),
-                note("The app in focus, when no rule below matches it.", look),
-                look,
-            )
-            .into_any_element(),
-            field_row("Comms", Some("Track 2".into()), list(&rules.comms), look).into_any_element(),
-            field_row(
-                "Mic",
-                Some("Track 3".into()),
-                note("Your default microphone.", look),
+                "Per-app tracks",
+                Some("Automatic".into()),
+                note(
+                    "Each app that plays audio gets its own track named after the app, plus All (mixed) and Mic.",
+                    look,
+                ),
                 look,
             )
             .into_any_element(),
             field_row(
-                "Background",
-                Some("Track 4".into()),
-                list(&rules.background),
+                "Excluded apps",
+                Some("Never record".into()),
+                excluded,
                 look,
             )
             .into_any_element(),
             note(
-                "These are the built-in routing rules. Turn Split tracks off to put every app \
-                 into Game.",
+                "Turn Split tracks off to put every app into one Desktop track (plus Mic).",
                 look,
             )
             .into_any_element(),

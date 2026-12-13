@@ -163,8 +163,11 @@ pub struct Config {
     pub save_dir: PathBuf,
     pub capture: CaptureMode,
     pub container: ContainerKind,
-    /// Split app audio into the Game, Comms, Mic and Background tracks.
+    /// Split app audio into one track per active application (plus All and Mic).
     pub audio_split: bool,
+    /// App names/binaries excluded from audio capture ("Never record").
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub audio_exclude: Vec<String>,
     pub hotkey: HotkeyConfig,
     /// Play a short chime when a clip is saved.
     pub save_cue: bool,
@@ -186,6 +189,7 @@ impl Default for Config {
             capture: CaptureMode::default(),
             container: ContainerKind::default(),
             audio_split: true,
+            audio_exclude: Vec::new(),
             hotkey: HotkeyConfig::default(),
             save_cue: true,
             notify: false,
@@ -330,6 +334,7 @@ fn known_keys(table: &str) -> &'static [&'static str] {
             "capture",
             "container",
             "audio_split",
+            "audio_exclude",
             "hotkey",
             "save_cue",
             "notify",
@@ -586,6 +591,7 @@ mod tests {
             },
             container: ContainerKind::Mp4,
             audio_split: false,
+            audio_exclude: vec!["spotify".into()],
             hotkey: HotkeyConfig {
                 save_clip: "Ctrl+Shift+S".into(),
                 evdev: true,

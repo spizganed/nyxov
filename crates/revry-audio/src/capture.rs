@@ -433,7 +433,7 @@ fn open_capture(
     let stream = pw::stream::StreamRc::new(core.clone(), "revry-audio", stream_props(t))?;
     let data = StreamData {
         node_id: t.id,
-        track: t.track,
+        track: t.track.clone(),
         chunks,
         dropped: 0,
     };
@@ -488,7 +488,7 @@ fn on_process(stream: &pw::stream::Stream, d: &mut StreamData) {
     let pts_ns = monotonic_ns() - frames * 1_000_000_000 / i64::from(SAMPLE_RATE);
     let chunk = AudioChunk {
         node_id: d.node_id,
-        track: d.track,
+        track: d.track.clone(),
         pts_ns,
         samples,
     };

@@ -32,7 +32,7 @@ pub enum DeckTab {
 }
 
 /// Keys of the first audio tracks (Alt+1 to Alt+4).
-const MUTE_KEYS: usize = 4;
+const MUTE_KEYS: usize = 9;
 
 impl Stage {
     pub(super) fn render_deck(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
@@ -578,6 +578,35 @@ impl Stage {
                         .text_color(look.c(|p| p.text_muted))
                         .child(readout),
                 )
+                .child({
+                    let always = self.is_default_muted(&track.title);
+                    let title = track.title.clone();
+                    Button::new(("auto-mute", ix))
+                        .ghost()
+                        .xsmall()
+                        .selected(always)
+                        .toggled(always)
+                        .label(if always { "Auto-muted" } else { "Always mute" })
+                        .tooltip(if always {
+                            format!("Stop auto-muting {} on new clips", track.title)
+                        } else {
+                            format!("Always mute {} by default when opening clips", track.title)
+                        })
+                        .disabled(busy)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let will_mute = !this.is_default_muted(&title);
+                            if will_mute
+                                && this
+                                    .editor
+                                    .as_ref()
+                                    .and_then(|e| e.mix.get(ix))
+                                    .is_some_and(|m| !m.muted)
+                            {
+                                this.toggle_mute(ix, cx);
+                            }
+                            cx.emit(super::StageEvent::ToggleDefaultMute(title.clone()));
+                        }))
+                })
         });
         reveal(
             v_flex()

@@ -202,12 +202,7 @@ pub fn pipeline_spec(opts: &Options) -> (Result<PipelineSpec, String>, DaemonInf
         };
         let routing = RoutingRules {
             split: opts.config.audio_split,
-            game: allowlist_apps
-                .iter()
-                .map(|a| focus::normalize_app_name(a))
-                .filter(|a| !a.is_empty())
-                .collect(),
-            ..RoutingRules::default()
+            exclude: opts.config.audio_exclude.clone(),
         };
         PipelineSpec {
             profile,

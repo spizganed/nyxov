@@ -94,6 +94,8 @@ pub enum StageEvent {
     Clip(ClipAction),
     /// The back button: leave the clip for the library.
     Back,
+    /// Toggle "Always mute" default for an audio track title.
+    ToggleDefaultMute(String),
 }
 
 struct Bench {
@@ -172,6 +174,7 @@ impl Editor {
 pub struct Stage {
     clip: Option<StageClip>,
     starred: bool,
+    default_muted: Vec<String>,
     phase: Phase,
     decoder: Option<Decoder>,
     /// The audio of the clip. `None` until the tracks are known, and for a
@@ -245,6 +248,7 @@ impl Stage {
         Self {
             clip: None,
             starred: false,
+            default_muted: Vec::new(),
             phase: Phase::Empty,
             decoder: None,
             audio: None,
@@ -370,6 +374,20 @@ impl Stage {
             self.starred = starred;
             cx.notify();
         }
+    }
+
+    pub fn set_default_muted(&mut self, tracks: Vec<String>, cx: &mut Context<Self>) {
+        self.default_muted = tracks;
+        cx.notify();
+    }
+
+    pub(super) fn is_default_muted(&self, title: &str) -> bool {
+        let lower = title.trim().to_lowercase();
+        !lower.is_empty()
+            && self
+                .default_muted
+                .iter()
+                .any(|t| t.trim().to_lowercase() == lower)
     }
 
     pub fn clip(&self) -> Option<&StageClip> {
@@ -558,8 +576,16 @@ impl Stage {
                     }));
                     sliders.push(slider);
                 }
+                let mix: Vec<TrackMix> = facts
+                    .audio
+                    .iter()
+                    .map(|t| TrackMix {
+                        muted: self.is_default_muted(&t.title),
+                        ..TrackMix::default()
+                    })
+                    .collect();
                 let ed = self.editor.as_mut().expect("checked above");
-                ed.mix = vec![TrackMix::default(); facts.audio.len()];
+                ed.mix = mix;
                 ed.sliders = sliders;
                 ed._subs = subs;
                 ed.facts = Load::Ready(facts);

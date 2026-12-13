@@ -5,36 +5,29 @@ use serde::{Deserialize, Serialize};
 use crate::graph::{NodeInfo, NodeKind};
 
 /// One logical audio track of a clip.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Track {
     /// The sum of all other tracks. It is the first track of a split clip,
     /// so a player that plays track 1 plays everything. No stream routes
     /// to it: the mixer adds every stream to it.
     All,
-    /// The focused game or app.
-    Game,
-    /// Voice chat (Discord, TeamSpeak, Mumble).
-    Comms,
     /// The microphone.
     Mic,
-    /// Browsers, music players, notifications.
-    Background,
+    /// All desktop audio in a single track (used when `split == false`).
+    Desktop,
+    /// One track per application (e.g. "Deadlock", "Discord", "Spotify").
+    App(String),
 }
 
 impl Track {
-    /// The tracks that streams route to, in file order. It has no
-    /// [`Track::All`].
-    pub const ROUTED: [Track; 4] = [Track::Game, Track::Comms, Track::Mic, Track::Background];
-
     /// The track title in the container.
-    pub fn title(self) -> &'static str {
+    pub fn title(&self) -> &str {
         match self {
             Track::All => "All",
-            Track::Game => "Game",
-            Track::Comms => "Comms",
             Track::Mic => "Mic",
-            Track::Background => "Background",
+            Track::Desktop => "Desktop",
+            Track::App(name) => name.as_str(),
         }
     }
 }
@@ -46,66 +39,31 @@ impl Track {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RoutingRules {
-    /// `false` puts all app streams into the `Game` track. The microphone
-    /// stays in its own track.
+    /// `true` gives each active app its own track (plus `All` and `Mic`).
+    /// `false` puts all app streams into one `Desktop` track (plus `Mic`).
     pub split: bool,
-    /// Apps that always go to `Game`. This list wins over all other lists.
-    pub game: Vec<String>,
-    pub comms: Vec<String>,
-    pub background: Vec<String>,
+    /// Apps that Revry never captures (e.g. copyrighted music or private calls).
+    pub exclude: Vec<String>,
 }
 
 impl Default for RoutingRules {
     fn default() -> Self {
-        let v = |s: &[&str]| s.iter().map(|x| x.to_string()).collect();
         Self {
             split: true,
-            game: Vec::new(),
-            comms: v(&[
-                "discord",
-                "vesktop",
-                "webcord",
-                "armcord",
-                "teamspeak",
-                "ts3client",
-                "teamspeak3",
-                "mumble",
-            ]),
-            background: v(&[
-                "firefox",
-                "librewolf",
-                "chromium",
-                "chrome",
-                "google-chrome",
-                "brave",
-                "vivaldi",
-                "opera",
-                "zen",
-                "epiphany",
-                "spotify",
-                "rhythmbox",
-                "vlc",
-                "mpv",
-                "elisa",
-                "strawberry",
-                "gnome-shell",
-                "plasmashell",
-                "notify-send",
-                "canberra-gtk-play",
-                "speech-dispatcher",
-            ]),
+            exclude: Vec::new(),
         }
     }
 }
 
 impl RoutingRules {
-    /// The tracks this rule set writes, in file order. A split set starts
-    /// with the `All` mix.
+    /// The fixed base tracks opened at pipeline start, in file order.
+    /// When `split` is true, per-app [`Track::App`] tracks are added
+    /// dynamically as apps play audio.
     pub fn tracks(&self) -> Vec<Track> {
         if self.split {
-            [Track::All].into_iter().chain(Track::ROUTED).collect()
+            vec![Track::All, Track::Mic]
         } else {
-            vec![Track::Game, Track::Mic]
+            vec![Track::Desktop, Track::Mic]
         }
     }
 }
@@ -149,39 +107,93 @@ fn any_match(list: &[String], node: &NodeInfo) -> bool {
         .any(|p| names.iter().flatten().any(|n| matches(p, n)))
 }
 
+fn is_generic_app_name(name: &str) -> bool {
+    let lower = name.trim().to_lowercase();
+    matches!(
+        lower.as_str(),
+        "" | "webrtc voiceengine"
+            | "chromium"
+            | "chromium input"
+            | "wine64-preloader"
+            | "wine-preloader"
+            | "fmod"
+            | "sdl application"
+            | "alsa plug-in"
+            | "openal soft"
+            | "pulseaudio"
+    ) || lower.starts_with("alsa plug-in [")
+}
+
+fn clean_label(raw: &str) -> String {
+    let base = raw.trim().rsplit(['/', '\\']).next().unwrap_or(raw).trim();
+    let base = base
+        .strip_suffix(".exe")
+        .or_else(|| base.strip_suffix(".EXE"))
+        .unwrap_or(base)
+        .trim();
+    if base.is_empty() {
+        return String::new();
+    }
+    // Capitalize plain lowercase words like "spotify" -> "Spotify", while
+    // leaving mixed-case or alphanumeric names like "cs2" or "Discord" intact.
+    if base.chars().all(|c| c.is_ascii_lowercase()) {
+        let mut chars = base.chars();
+        if let Some(first) = chars.next() {
+            return format!("{}{}", first.to_ascii_uppercase(), chars.as_str());
+        }
+    }
+    base.to_string()
+}
+
+/// Human-readable track name for a PipeWire `AppOutput` node.
+/// Collapses generic engine names (like `WEBRTC VoiceEngine` under `Discord`)
+/// onto the real application name so multi-stream apps share one track.
+pub fn display_app_name(node: &NodeInfo) -> String {
+    if let Some(app) = node.app_name.as_deref()
+        && !is_generic_app_name(app)
+    {
+        let label = clean_label(app);
+        if !label.is_empty() {
+            return label;
+        }
+    }
+    if let Some(bin) = node.binary.as_deref() {
+        let label = clean_label(bin);
+        if !label.is_empty() {
+            return label;
+        }
+    }
+    if let Some(app) = node.app_name.as_deref() {
+        let label = clean_label(app);
+        if !label.is_empty() {
+            return label;
+        }
+    }
+    let label = clean_label(&node.node_name);
+    if !label.is_empty() {
+        label
+    } else {
+        "Other".to_string()
+    }
+}
+
 /// The track of one node, or `None` when Revry does not capture it.
 ///
 /// - A source goes to `Mic` only when it is the default source.
-/// - With `split` off, every app stream goes to `Game`.
-/// - Else the order is: `game` list, `comms` list, `background` list,
-///   the focused app, then `Background` for all other streams.
-///
-/// The `background` list wins over focus: a focused browser stays in
-/// `Background`. Add it to `game` to record it as the game.
-pub fn classify(node: &NodeInfo, rules: &RoutingRules, focused_app: Option<&str>) -> Option<Track> {
+/// - Excluded apps (`rules.exclude`) return `None`.
+/// - With `split` off, every app stream goes to `Desktop`.
+/// - With `split` on, each app gets its own `Track::App(name)` track.
+pub fn classify(node: &NodeInfo, rules: &RoutingRules, _focused_app: Option<&str>) -> Option<Track> {
     match node.kind {
         NodeKind::Source { is_default } => is_default.then_some(Track::Mic),
         NodeKind::AppOutput => {
-            if !rules.split || any_match(&rules.game, node) {
-                return Some(Track::Game);
+            if any_match(&rules.exclude, node) {
+                return None;
             }
-            if any_match(&rules.comms, node) {
-                return Some(Track::Comms);
+            if !rules.split {
+                return Some(Track::Desktop);
             }
-            if any_match(&rules.background, node) {
-                return Some(Track::Background);
-            }
-            let focused = focused_app.is_some_and(|f| {
-                [node.binary.as_deref(), node.app_name.as_deref()]
-                    .iter()
-                    .flatten()
-                    .any(|n| matches(f, n))
-            });
-            Some(if focused {
-                Track::Game
-            } else {
-                Track::Background
-            })
+            Some(Track::App(display_app_name(node)))
         }
     }
 }
@@ -213,62 +225,45 @@ mod tests {
     }
 
     #[test]
-    fn default_rules() {
+    fn per_app_classification_and_names() {
         let r = RoutingRules::default();
+        // Generic WebRTC engine name collapses onto the Discord binary name.
         assert_eq!(
             classify(&app("Discord", "WEBRTC VoiceEngine"), &r, None),
-            Some(Track::Comms)
-        );
-        assert_eq!(
-            classify(&app("ts3client_linux_amd64", "TeamSpeak3"), &r, None),
-            Some(Track::Comms)
+            Some(Track::App("Discord".into()))
         );
         assert_eq!(
             classify(&app("firefox-bin", "Firefox"), &r, None),
-            Some(Track::Background)
+            Some(Track::App("Firefox".into()))
         );
         assert_eq!(
             classify(&app("/opt/spotify/spotify", "spotify"), &r, None),
-            Some(Track::Background)
+            Some(Track::App("Spotify".into()))
         );
+        // Wine/Proton .exe suffix is stripped.
         assert_eq!(
-            classify(&app("cs2", "cs2"), &r, Some("cs2")),
-            Some(Track::Game)
+            classify(&app("project8.exe", "FMOD"), &r, None),
+            Some(Track::App("project8".into()))
         );
-        // Not focused, not listed: background.
         assert_eq!(
             classify(&app("cs2", "cs2"), &r, None),
-            Some(Track::Background)
-        );
-        // A prefix that runs into a letter does not match.
-        assert_eq!(
-            classify(&app("chromeless", "x"), &r, Some("chromeless")),
-            Some(Track::Game)
+            Some(Track::App("cs2".into()))
         );
     }
 
     #[test]
-    fn focus_does_not_beat_lists() {
-        let r = RoutingRules::default();
-        assert_eq!(
-            classify(&app("discord", "Discord"), &r, Some("discord")),
-            Some(Track::Comms)
-        );
-        assert_eq!(
-            classify(&app("firefox", "Firefox"), &r, Some("firefox")),
-            Some(Track::Background)
-        );
-    }
-
-    #[test]
-    fn game_list_wins() {
+    fn exclude_list_drops_matching_apps() {
         let r = RoutingRules {
-            game: vec!["firefox".into()],
+            exclude: vec!["spotify".into()],
             ..RoutingRules::default()
         };
         assert_eq!(
-            classify(&app("firefox", "Firefox"), &r, None),
-            Some(Track::Game)
+            classify(&app("/opt/spotify/spotify", "spotify"), &r, None),
+            None
+        );
+        assert_eq!(
+            classify(&app("Discord", "Discord"), &r, None),
+            Some(Track::App("Discord".into()))
         );
     }
 
@@ -287,17 +282,17 @@ mod tests {
         };
         assert_eq!(
             classify(&app("discord", "Discord"), &r, None),
-            Some(Track::Game)
+            Some(Track::Desktop)
         );
         assert_eq!(classify(&source(true), &r, None), Some(Track::Mic));
-        assert_eq!(r.tracks(), vec![Track::Game, Track::Mic]);
+        assert_eq!(r.tracks(), vec![Track::Desktop, Track::Mic]);
     }
 
     #[test]
-    fn split_starts_with_the_all_mix() {
+    fn split_starts_with_all_and_mic() {
         assert_eq!(
             RoutingRules::default().tracks(),
-            [Track::All, Track::Game, Track::Comms, Track::Mic, Track::Background]
+            vec![Track::All, Track::Mic]
         );
     }
 
@@ -306,7 +301,6 @@ mod tests {
         let c: AudioConfig = toml::from_str("[routing]\nsplit = false\n").unwrap();
         assert_eq!(c.bitrate_kbps, 128);
         assert!(!c.routing.split);
-        assert!(c.routing.comms.contains(&"mumble".to_string()));
         let c: AudioConfig = toml::from_str("bitrate_kbps = 96\n").unwrap();
         assert_eq!(c.bitrate_kbps, 96);
         assert!(c.routing.split);
