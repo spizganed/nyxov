@@ -87,10 +87,11 @@ fn synthetic_clip_round_trip() {
         "{name}"
     );
     let codecs = ffprobe(&path, "stream=codec_name");
-    // The "All" mix is the first audio track, then the four tracks.
-    assert_eq!(codecs, ["h264", "opus", "opus", "opus", "opus", "opus"]);
+    // The "All" mix is the first audio track, followed by Mic (per-app tracks
+    // are added dynamically when apps play audio).
+    assert_eq!(codecs, ["h264", "opus", "opus"]);
     let titles = ffprobe(&path, "stream_tags=title");
-    assert_eq!(titles, ["All", "Game", "Comms", "Mic", "Background"]);
+    assert_eq!(titles, ["All", "Mic"]);
     let dur: f64 = ffprobe(&path, "format=duration")[0].parse().unwrap();
     assert!((3.0..=5.0).contains(&dur), "duration {dur}");
 
