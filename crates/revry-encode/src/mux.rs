@@ -181,10 +181,11 @@ pub fn save(
     // The muxer sets the stream time bases in the header step.
     let out_tb: Vec<Rational> = octx.streams().map(|s| s.time_base()).collect();
     let in_tb: Vec<Rational> = streams.iter().map(|s| s.time_base).collect();
-    let start_ts = first.dts.min(first.pts);
-    let offsets = stream_offsets(start_ts, in_tb[first.stream_index], &in_tb);
+    let offsets = stream_offsets(first.pts, in_tb[first.stream_index], &in_tb);
     let first_index = first.stream_index;
-    let first_pts = start_ts.rescale(in_tb[first_index], Rational(1, 1_000_000_000));
+    let first_pts = first
+        .pts
+        .rescale(in_tb[first_index], Rational(1, 1_000_000_000));
     let mut last_dts: Vec<Option<i64>> = vec![None; streams.len()];
     for p in &snapshot.packets {
         if p.data.is_empty() {
