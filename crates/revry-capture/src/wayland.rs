@@ -554,9 +554,15 @@ fn run_stream(
                 }
                 pw::stream::StreamState::Streaming => st.streamed = true,
                 // The producer node went away: the compositor ended the
-                // share. `Paused` is not an end: a format change also
-                // passes through it.
-                pw::stream::StreamState::Unconnected if st.streamed => {
+                // share (even if it disconnected before ever reaching Streaming).
+                // `Paused` is not an end: a format change also passes through it.
+                pw::stream::StreamState::Unconnected
+                    if st.streamed
+                        || matches!(
+                            old,
+                            pw::stream::StreamState::Connecting | pw::stream::StreamState::Paused
+                        ) =>
+                {
                     fail(st, CaptureError::ShareEnded);
                 }
                 _ => {}

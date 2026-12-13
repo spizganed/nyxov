@@ -194,6 +194,7 @@ impl Mixer {
             .filter(|m| !m.dynamic || !m.acc.is_empty() || m.next_block <= m.last_active_block + DYNAMIC_IDLE_BLOCKS)
             .map(|m| m.next_block)
             .min()
+            .or_else(|| self.tracks.iter().map(|m| m.next_block).min())
             .unwrap_or(0);
         let ready_frame = (next + 1) * BLOCK_FRAMES as i64 + self.latency_frames;
         self.origin_ns + frames_to_ns(ready_frame)

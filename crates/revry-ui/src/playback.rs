@@ -284,7 +284,12 @@ impl TrackInput {
                     self.done = true;
                     break;
                 }
-                Err(ff::Error::Other { errno }) if errno == ff::util::error::EAGAIN => {}
+                Err(ff::Error::Other { errno }) if errno == ff::util::error::EAGAIN => {
+                    if self.eof_sent {
+                        self.done = true;
+                        break;
+                    }
+                }
                 Err(_) => {
                     self.done = true;
                     break;
@@ -314,14 +319,16 @@ impl TrackInput {
             f.set_channel_layout(ChannelLayout::default(i32::from(f.channels())));
         }
         if let Some(target) = self.target.take() {
-            let ts = f.timestamp().or(f.pts()).unwrap_or(self.start);
-            let secs = ts.saturating_sub(self.start) as f64 * f64::from(self.time_base);
-            let early = target.as_secs_f64() - secs;
-            self.skip = if early > 0.0 {
-                (early * f64::from(RATE)) as usize
-            } else {
-                0
-            };
+            if self.time_base.denominator() > 0 {
+                let ts = f.timestamp().or(f.pts()).unwrap_or(self.start);
+                let secs = ts.saturating_sub(self.start) as f64 * f64::from(self.time_base);
+                let early = target.as_secs_f64() - secs;
+                self.skip = if early.is_finite() && early > 0.0 {
+                    (early * f64::from(RATE)) as usize
+                } else {
+                    0
+                };
+            }
         }
         if self.rs.is_none() {
             self.rs = Some(resampling::Context::get(

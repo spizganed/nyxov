@@ -649,11 +649,13 @@ fn open_video_encoder(
         .video()?;
     let (w, h) = Crop::from_parameters(&st.parameters())
         .apply_to(dec.width(), dec.height())
+        .map(|(w, h)| (w & !1, h & !1))
+        .filter(|&(w, h)| w >= 2 && h >= 2)
         .ok_or_else(|| EncodeError::Profile("crop leaves no picture".into()))?;
     let rate = Rate::Vbr {
         kbps: source_video_kbps(ictx, st, audio),
     };
-    Ok(open_single_pass(&cands, rate, (w & !1, h & !1), stream_fps(st))?)
+    Ok(open_single_pass(&cands, rate, (w, h), stream_fps(st))?)
 }
 
 /// Write an Opus packet (times in microseconds) to output stream `index`.
@@ -664,9 +666,11 @@ fn write_encoded(
     p: &EncodedPacket,
 ) -> Result<(), ExportError> {
     let mut pkt = ff::Packet::copy(&p.data);
-    pkt.set_pts(Some(p.pts));
-    pkt.set_dts(Some(p.dts));
-    pkt.set_duration(p.duration);
+    let dts = p.dts.max(0);
+    let pts = p.pts.max(dts);
+    pkt.set_pts(Some(pts));
+    pkt.set_dts(Some(dts));
+    pkt.set_duration(p.duration.max(0));
     pkt.set_flags(ff::packet::Flags::KEY);
     pkt.rescale_ts(Rational(1, TIME_BASE_DEN), tb);
     pkt.set_stream(index);

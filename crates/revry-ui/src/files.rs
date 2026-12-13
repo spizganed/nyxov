@@ -134,29 +134,31 @@ pub fn copy_file_to_clipboard(path: &Path) -> Result<(), String> {
         if let Some(mut stdin) = child.stdin.take() {
             let _ = stdin.write_all(payload.as_bytes());
         }
-        // `wl-copy` forks to serve the clipboard and exits 0 quickly; `xclip`
-        // may stay alive to serve X11 selections, so don't block forever.
-        if *prog == "wl-copy" {
-            match child.wait() {
-                Ok(s) if s.success() => return Ok(()),
-                _ => continue,
-            }
+        // Both `wl-copy` and `xclip` fork to serve the clipboard once stdin
+        // closes, so waiting reaps the parent cleanly and reports errors.
+        match child.wait() {
+            Ok(s) if s.success() => return Ok(()),
+            _ => continue,
         }
-        return Ok(());
     }
     Err("Install wl-clipboard (Wayland) or xclip (X11) to copy clip files.".to_string())
 }
 
 /// Export a clip (or its trimmed range) as a high-quality loopable GIF next to
-/// `input` (15 fps, max width 640 px, two-pass palette) and copy it to the clipboard.
+/// `input` (15 fps, max width 640 px, two-pass palette) and try to copy it to
+/// the clipboard. Returns `(output_path, copied)`.
 pub fn export_gif(
     input: &Path,
     range: Option<(std::time::Duration, std::time::Duration)>,
-) -> Result<std::path::PathBuf, String> {
-    use std::process::Command;
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<(std::path::PathBuf, bool), String> {
+    use std::process::{Command, Stdio};
+    use std::sync::atomic::Ordering;
+    use std::time::Duration;
 
-    let parent = input.parent().unwrap_or_else(|| Path::new("."));
-    let stem = input
+    let abs_in = std::path::absolute(input).unwrap_or_else(|_| input.to_path_buf());
+    let parent = abs_in.parent().unwrap_or_else(|| Path::new("."));
+    let stem = abs_in
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("clip");
@@ -168,7 +170,7 @@ pub fn export_gif(
         out = parent.join(format!("{stem}_{n}.gif"));
     }
     let mut cmd = Command::new("ffmpeg");
-    cmd.arg("-y");
+    cmd.arg("-y").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     if let Some((start, end)) = range {
         let dur = end.saturating_sub(start);
         if dur.as_secs_f64() > 0.05 {
@@ -176,22 +178,40 @@ pub fn export_gif(
             cmd.args(["-t", &format!("{:.3}", dur.as_secs_f64())]);
         }
     }
-    cmd.arg("-i").arg(input).args([
+    cmd.arg("-i").arg(&abs_in).args([
         "-vf",
         "fps=15,scale='min(640,iw)':-1:flags=lanczos,split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=3",
         "-loop",
         "0",
     ])
     .arg(&out);
-    let status = cmd
-        .status()
+    let mut child = cmd
+        .spawn()
         .map_err(|e| format!("Cannot run ffmpeg for GIF export: {e}."))?;
+    let status = loop {
+        if cancel.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = std::fs::remove_file(&out);
+            return Err("GIF export cancelled.".to_string());
+        }
+        match child.try_wait() {
+            Ok(Some(s)) => break s,
+            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = std::fs::remove_file(&out);
+                return Err(format!("GIF export failed: {e}."));
+            }
+        }
+    };
     if !status.success() {
         let _ = std::fs::remove_file(&out);
         return Err("ffmpeg failed while exporting the GIF.".to_string());
     }
-    let _ = copy_file_to_clipboard(&out);
-    Ok(out)
+    let copied = copy_file_to_clipboard(&out).is_ok();
+    Ok((out, copied))
 }
 
 #[cfg(test)]

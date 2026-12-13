@@ -907,7 +907,10 @@ pub fn serve(listener: &UnixListener, daemon: &Arc<Daemon>) {
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                 std::thread::sleep(Duration::from_millis(50));
             }
-            Err(e) => log::warn!("accept: {e}"),
+            Err(e) => {
+                log::warn!("accept: {e}");
+                std::thread::sleep(Duration::from_millis(100));
+            }
         }
     }
 }
@@ -927,7 +930,14 @@ fn client_gone(stream: &UnixStream) -> bool {
             libc::MSG_PEEK | libc::MSG_DONTWAIT,
         )
     };
-    n == 0
+    if n == 0 {
+        return true;
+    }
+    if n < 0 {
+        let err = io::Error::last_os_error();
+        return !matches!(err.raw_os_error(), Some(libc::EAGAIN | libc::EINTR));
+    }
+    false
 }
 
 fn handle_client(stream: UnixStream, daemon: &Daemon) -> io::Result<()> {
@@ -972,20 +982,28 @@ fn serve_client(mut stream: UnixStream, daemon: &Daemon, idle: Duration) -> io::
         }
         if let Request::Shrink { input, target_mb } = &req {
             let gone_stream = stream.try_clone()?;
+            let write_broken = std::cell::Cell::new(false);
             let mut on_progress = |p: f32| {
+                if write_broken.get() {
+                    return;
+                }
                 let permille = (p.clamp(0.0, 1.0) * 1000.0).round() as u16;
-                let _ = ipc::write_frame(&mut stream, &Response::Progress(permille));
+                if ipc::write_frame(&mut stream, &Response::Progress(permille)).is_err() {
+                    write_broken.set(true);
+                }
             };
             let resp = match daemon.shrink_with_progress(
                 input,
                 *target_mb,
-                &|| client_gone(&gone_stream),
+                &|| write_broken.get() || client_gone(&gone_stream),
                 &mut on_progress,
             ) {
                 Ok(p) => Response::Shrunk(p),
                 Err(e) => Response::Error(e),
             };
-            ipc::write_frame(&mut stream, &resp)?;
+            if !write_broken.get() {
+                ipc::write_frame(&mut stream, &resp)?;
+            }
             continue;
         }
         let resp = daemon.handle_request_from(&req, &|| client_gone(&stream));

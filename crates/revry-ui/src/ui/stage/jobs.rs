@@ -47,7 +47,9 @@ pub(super) enum JobKind {
         copy_on_done: bool,
         cancel: ShrinkCancel,
     },
-    Gif,
+    Gif {
+        cancel: Arc<AtomicBool>,
+    },
     Upload {
         /// The provider name, for the status text.
         label: String,
@@ -60,12 +62,17 @@ pub(super) enum JobKind {
 impl Job {
     pub(super) fn cancel(&self) {
         match &self.kind {
-            JobKind::Save { cancel, .. } | JobKind::Upload { cancel, .. } => {
-                cancel.store(true, Ordering::Relaxed)
-            }
+            JobKind::Save { cancel, .. }
+            | JobKind::Upload { cancel, .. }
+            | JobKind::Gif { cancel } => cancel.store(true, Ordering::Relaxed),
             JobKind::Shrink { cancel, .. } => cancel.cancel(),
-            JobKind::Gif => {}
         }
+    }
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        self.cancel();
     }
 }
 
@@ -198,7 +205,7 @@ impl Stage {
                 self.show_snack(false, format!("Saved as {name}"), cx);
                 cx.emit(StageEvent::Created {
                     path: output.to_path_buf(),
-                    source: job.source,
+                    source: job.source.clone(),
                 });
             }
             SaveMsg::Cancelled => {
@@ -227,23 +234,33 @@ impl Stage {
             .filter(|t| !t.is_full())
             .map(|t| (t.start(), t.end()));
         let input = source.clone();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel_bg = Arc::clone(&cancel);
         let task = cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { crate::files::export_gif(&input, range) })
+                .spawn(async move { crate::files::export_gif(&input, range, &cancel_bg) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 let Some(job) = this.job.take() else {
                     return;
                 };
+                let cancelled = matches!(&job.kind, JobKind::Gif { cancel } if cancel.load(Ordering::Relaxed));
                 let (error, text) = match result {
-                    Ok(path) => {
-                        let msg = format!("Exported GIF & copied: {}", file_name(&path));
+                    Ok((path, copied)) => {
+                        let msg = if copied {
+                            format!("Exported GIF & copied: {}", file_name(&path))
+                        } else {
+                            format!("Exported GIF: {}", file_name(&path))
+                        };
                         cx.emit(StageEvent::Created {
                             path,
-                            source: job.source,
+                            source: job.source.clone(),
                         });
                         (false, msg)
+                    }
+                    Err(_) if cancelled => {
+                        (false, "GIF export cancelled. No file was kept.".to_string())
                     }
                     Err(e) => (true, e),
                 };
@@ -254,7 +271,7 @@ impl Stage {
         self.job = Some(Job {
             source,
             since: Instant::now(),
-            kind: JobKind::Gif,
+            kind: JobKind::Gif { cancel },
             _task: task,
         });
         self.shrink_open = false;
@@ -514,7 +531,7 @@ impl Stage {
                                 .test_support(),
                         )
                 }
-                JobKind::Gif => h_flex()
+                JobKind::Gif { .. } => h_flex()
                     .items_center()
                     .gap(space::SM)
                     .child(Spinner::new().xsmall().color(look.c(|p| p.text_muted)))

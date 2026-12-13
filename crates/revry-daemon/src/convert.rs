@@ -82,6 +82,9 @@ pub fn to_video_frame<'a>(
     let (w, h, stride) = (f.width as usize, f.height as usize, *stride as usize);
     let pts_ns = i64::try_from(f.pts_ns).unwrap_or(i64::MAX);
     if f.format == drm::NV12 {
+        if w == 0 || h == 0 {
+            return Err(ConvertError::Short);
+        }
         let y_len = stride * h;
         let uv_rows = h.div_ceil(2);
         if stride < w || bytes.len() < y_len + stride * (uv_rows - 1) + w.div_ceil(2) * 2 {

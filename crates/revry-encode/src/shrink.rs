@@ -582,9 +582,11 @@ impl Out {
     /// Write a packet of the mix to output stream `index`.
     fn write_audio(&mut self, index: usize, p: &EncodedPacket) -> Result<(), ShrinkError> {
         let mut pkt = ff::Packet::copy(&p.data);
-        pkt.set_pts(Some(p.pts));
-        pkt.set_dts(Some(p.dts));
-        pkt.set_duration(p.duration);
+        let dts = p.dts.max(0);
+        let pts = p.pts.max(dts);
+        pkt.set_pts(Some(pts));
+        pkt.set_dts(Some(dts));
+        pkt.set_duration(p.duration.max(0));
         if p.keyframe {
             pkt.set_flags(ff::packet::Flags::KEY);
         }

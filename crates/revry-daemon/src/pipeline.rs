@@ -218,9 +218,18 @@ impl BufferHandle {
     /// video encoder opened. Dynamic audio tracks with zero packets in the
     /// clip window are pruned and stream indices remapped cleanly.
     pub fn snapshot(&self) -> Option<(Snapshot, Vec<StreamParams>)> {
-        let streams: Option<Vec<StreamParams>> = lock(&self.streams).iter().cloned().collect();
+        // Snapshot packets FIRST, then lock `streams`: `audio_loop` always
+        // pushes a new dynamic `StreamParams` before pushing packets with
+        // that `stream_index`, so every packet in `snap` is guaranteed to
+        // have a matching entry in `streams`.
         let mut snap = self.buffer.snapshot();
-        let streams = streams.filter(|_| !snap.packets.is_empty())?;
+        if snap.packets.is_empty() {
+            return None;
+        }
+        let streams: Vec<StreamParams> = lock(&self.streams).iter().cloned().collect::<Option<_>>()?;
+        if streams.is_empty() {
+            return Some((snap, streams));
+        }
         let mut present = vec![false; streams.len()];
         if let Some(video) = present.first_mut() {
             *video = true;
@@ -238,10 +247,9 @@ impl BufferHandle {
                 kept.push(sp);
             }
         }
+        snap.packets.retain(|p| p.stream_index < remap.len());
         for p in &mut snap.packets {
-            if let Some(&new_idx) = remap.get(p.stream_index) {
-                p.stream_index = new_idx;
-            }
+            p.stream_index = remap[p.stream_index];
         }
         Some((snap, kept))
     }

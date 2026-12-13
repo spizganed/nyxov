@@ -281,6 +281,8 @@ pub(crate) struct DtsFill {
     frame: i64,
     prev: Option<i64>,
     next: Option<i64>,
+    /// Last written output DTS in `out_tb` units for monotonic clamping.
+    out_last_dts: Option<i64>,
 }
 
 impl DtsFill {
@@ -298,6 +300,7 @@ impl DtsFill {
             frame,
             prev: None,
             next: None,
+            out_last_dts: None,
         }
     }
 
@@ -356,6 +359,13 @@ pub(crate) fn write_remuxed(
         pkt.set_dts(Some(d - off));
     }
     pkt.rescale_ts(tb, out_tb[o]);
+    let (pts, dts) = sanitize_packet_ts(
+        pkt.pts().unwrap_or(0),
+        pkt.dts().unwrap_or(0),
+        &mut dts_fill.out_last_dts,
+    );
+    pkt.set_pts(Some(pts));
+    pkt.set_dts(Some(dts));
     pkt.set_stream(o);
     pkt.set_position(-1);
     pkt.write_interleaved(octx)?;
@@ -697,6 +707,7 @@ mod tests {
             frame: 0,
             prev: None,
             next: None,
+            out_last_dts: None,
         };
         let mut p0 = ff::Packet::empty();
         p0.set_pts(Some(0));
@@ -720,6 +731,7 @@ mod tests {
             frame: 17,
             prev: None,
             next: None,
+            out_last_dts: None,
         };
         for ts in [0, 16, 33, 50] {
             let mut p = ff::Packet::empty();
