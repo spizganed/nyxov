@@ -86,12 +86,12 @@ impl FocusTracker {
         {
             let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
             let display = std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty());
-            return Self {
+            Self {
                 allowlist_apps,
                 use_x11: !wayland && display,
                 x11: None,
                 last: None,
-            };
+            }
         }
         #[cfg(not(target_os = "linux"))]
         Self {
