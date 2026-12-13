@@ -191,7 +191,11 @@ impl Mixer {
         let next = self
             .tracks
             .iter()
-            .filter(|m| !m.dynamic || !m.acc.is_empty() || m.next_block <= m.last_active_block + DYNAMIC_IDLE_BLOCKS)
+            .filter(|m| {
+                !m.dynamic
+                    || !m.acc.is_empty()
+                    || m.next_block <= m.last_active_block + DYNAMIC_IDLE_BLOCKS
+            })
             .map(|m| m.next_block)
             .min()
             .or_else(|| self.tracks.iter().map(|m| m.next_block).min())
@@ -221,11 +225,11 @@ impl Mixer {
                 }
                 let n = BLOCK_FRAMES * CHANNELS;
                 let take = n.min(mix.acc.len());
-                let mut samples: Vec<f32> =
-                    mix.acc
-                        .drain(..take)
-                        .map(revry_core::limit::soft_limit)
-                        .collect();
+                let mut samples: Vec<f32> = mix
+                    .acc
+                    .drain(..take)
+                    .map(revry_core::limit::soft_limit)
+                    .collect();
                 samples.resize(n, 0.0);
                 out.push(MixedBlock {
                     track: mix.track.clone(),

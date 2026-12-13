@@ -89,10 +89,7 @@ pub fn apply(enabled: bool) {
         .ok()
         .and_then(|exe| exe.parent().map(|dir| dir.join("revry")))
         .filter(|path| path.exists());
-    let exec = exec_line(
-        std::env::var_os("APPIMAGE").as_deref(),
-        cli.as_deref(),
-    );
+    let exec = exec_line(std::env::var_os("APPIMAGE").as_deref(), cli.as_deref());
     if let Err(e) = reconcile(home, enabled, &exec) {
         log::warn!("autostart entry: {e}");
     }
@@ -134,7 +131,11 @@ mod tests {
         assert!(text.contains("Exec=\"/a\" daemon\n"), "{text}");
         assert!(text.contains("NoDisplay=true") && text.contains("Icon=revry"));
         reconcile(dir.path(), true, "\"/b\" daemon").unwrap();
-        assert!(std::fs::read_to_string(&file).unwrap().contains("Exec=\"/b\" daemon"));
+        assert!(
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .contains("Exec=\"/b\" daemon")
+        );
         reconcile(dir.path(), false, "").unwrap();
         assert!(!file.exists());
         // Removing a missing file is fine.

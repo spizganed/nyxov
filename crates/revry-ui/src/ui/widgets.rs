@@ -4,11 +4,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::base::spring;
-use gpui_kit::{Animation, AnimationExt, AnyElement};
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_flex};
 use gpui_kit::prelude::*;
+use gpui_kit::{Animation, AnimationExt, AnyElement};
 use gpui_kit::{
     App, Div, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, Rems, RenderOnce,
     SharedString, Stateful, Styled, Window, div, relative, transparent_black,
@@ -421,17 +421,17 @@ pub fn clip_menu(
         ClipAction::Rename,
         false,
     ))
-        .item(item(
-            "Show in file manager",
-            IconName::FolderOpen.into(),
-            ClipAction::ShowInFileManager,
-            false,
-        ))
-        .separator()
-        .item(item(
-            "Delete",
-            Icon::empty().path(TRASH),
-            ClipAction::Delete,
-            true,
-        ))
+    .item(item(
+        "Show in file manager",
+        IconName::FolderOpen.into(),
+        ClipAction::ShowInFileManager,
+        false,
+    ))
+    .separator()
+    .item(item(
+        "Delete",
+        Icon::empty().path(TRASH),
+        ClipAction::Delete,
+        true,
+    ))
 }

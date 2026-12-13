@@ -53,10 +53,7 @@ pub fn derived_all<S: AsRef<str>>(titles: &[S]) -> Vec<bool> {
 
 /// The audio streams of `ictx` (stream indices in `audio`) that are
 /// derived (see [`derived_all`]).
-pub(crate) fn derived_streams(
-    ictx: &ff::format::context::Input,
-    audio: &[usize],
-) -> Vec<usize> {
+pub(crate) fn derived_streams(ictx: &ff::format::context::Input, audio: &[usize]) -> Vec<usize> {
     let titles: Vec<String> = audio
         .iter()
         .map(|&i| {

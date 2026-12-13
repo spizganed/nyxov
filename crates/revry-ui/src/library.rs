@@ -269,7 +269,11 @@ pub fn format_date(t: SystemTime) -> String {
 
 /// The line under a card title: size and date.
 pub fn card_detail(clip: &Clip) -> String {
-    format!("{}  {}", format_size(clip.bytes), format_date(clip.modified))
+    format!(
+        "{}  {}",
+        format_size(clip.bytes),
+        format_date(clip.modified)
+    )
 }
 
 /// The local calendar day of `t`.
@@ -537,7 +541,10 @@ mod tests {
         let today = day(2026, 12, 10);
         assert_eq!(day_label(today, today), "Today");
         assert_eq!(day_label(day(2026, 12, 9), today), "Yesterday");
-        assert_eq!(day_label(day(2026, 12, 8), today), "Tuesday 8 December 2026");
+        assert_eq!(
+            day_label(day(2026, 12, 8), today),
+            "Tuesday 8 December 2026"
+        );
         // Yesterday across a month and a year.
         assert_eq!(day_label(day(2025, 12, 31), day(2026, 1, 1)), "Yesterday");
     }

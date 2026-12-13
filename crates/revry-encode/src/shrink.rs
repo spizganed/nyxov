@@ -632,6 +632,7 @@ impl<'a> VideoPipe<'a> {
     /// `origin_ns` of the input clock. `fmt` is the pixel format that the
     /// encoder takes (or the software format of the VA-API frames).
     /// `out_index` is the output stream of the video.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn open(
         vst: &format::stream::Stream<'_>,
         enc: encoder::Video,
@@ -668,7 +669,11 @@ impl<'a> VideoPipe<'a> {
         })
     }
 
-    pub(crate) fn send(&mut self, pkt: &ff::Packet, out: &mut Option<Out>) -> Result<(), EncodeError> {
+    pub(crate) fn send(
+        &mut self,
+        pkt: &ff::Packet,
+        out: &mut Option<Out>,
+    ) -> Result<(), EncodeError> {
         self.dec.send_packet(pkt)?;
         self.drain_dec(out)
     }
@@ -962,7 +967,16 @@ fn run_pass(
         let vst = ictx
             .stream(probe.video)
             .ok_or_else(|| ShrinkError::BadInput("video stream vanished".into()))?;
-        let vpipe = VideoPipe::open(&vst, venc, upload, vfmt, probe.crop, probe.origin_ns, None, 0)?;
+        let vpipe = VideoPipe::open(
+            &vst,
+            venc,
+            upload,
+            vfmt,
+            probe.crop,
+            probe.origin_ns,
+            None,
+            0,
+        )?;
         let mut mixer = None;
         let out = match output {
             None => None,

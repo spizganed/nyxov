@@ -18,9 +18,9 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-use ff::software::resampling;
 use ff::format::Sample;
 use ff::format::sample::Type as SampleType;
+use ff::software::resampling;
 use ff::{ChannelLayout, Rational, codec, decoder, frame, media};
 use ffmpeg_next as ff;
 use pipewire as pw;
@@ -262,11 +262,7 @@ impl TrackInput {
         };
         let off = i64::try_from(to.as_micros()).unwrap_or(i64::MAX);
         let ts = start_us.saturating_add(off);
-        if self.ictx.seek(ts, ..ts).is_err() {
-            self.done = true;
-        } else {
-            self.done = false;
-        }
+        self.done = self.ictx.seek(ts, ..ts).is_err();
         self.decoder.flush();
         self.rs = None;
         self.buf.clear();
@@ -324,17 +320,17 @@ impl TrackInput {
         if f.channel_layout().bits() == 0 {
             f.set_channel_layout(ChannelLayout::default(i32::from(f.channels())));
         }
-        if let Some(target) = self.target.take() {
-            if self.time_base.denominator() > 0 {
-                let ts = f.timestamp().or(f.pts()).unwrap_or(self.start);
-                let secs = ts.saturating_sub(self.start) as f64 * f64::from(self.time_base);
-                let early = target.as_secs_f64() - secs;
-                self.skip = if early.is_finite() && early > 0.0 {
-                    (early * f64::from(RATE)) as usize
-                } else {
-                    0
-                };
-            }
+        if let Some(target) = self.target.take()
+            && self.time_base.denominator() > 0
+        {
+            let ts = f.timestamp().or(f.pts()).unwrap_or(self.start);
+            let secs = ts.saturating_sub(self.start) as f64 * f64::from(self.time_base);
+            let early = target.as_secs_f64() - secs;
+            self.skip = if early.is_finite() && early > 0.0 {
+                (early * f64::from(RATE)) as usize
+            } else {
+                0
+            };
         }
         if self.rs.is_none() {
             self.rs = Some(resampling::Context::get(
@@ -349,7 +345,8 @@ impl TrackInput {
         let rs = self.rs.as_mut().expect("resampler set above");
         let delay = rs.delay().map_or(0, |d| d.output).max(0) as usize;
         let cap = f.samples() * RATE as usize / f.rate().max(1) as usize + delay + 256;
-        let mut conv = frame::Audio::new(Sample::F32(SampleType::Packed), cap, ChannelLayout::STEREO);
+        let mut conv =
+            frame::Audio::new(Sample::F32(SampleType::Packed), cap, ChannelLayout::STEREO);
         conv.set_rate(RATE);
         rs.run(f, &mut conv)?;
         let n = conv.samples();
@@ -498,8 +495,7 @@ fn pw_loop(sh: &Arc<Shared>, quit_rx: pw::channel::Receiver<()>) -> Result<(), p
     stream.connect(
         spa::utils::Direction::Output,
         None,
-        pw::stream::StreamFlags::AUTOCONNECT
-            | pw::stream::StreamFlags::MAP_BUFFERS,
+        pw::stream::StreamFlags::AUTOCONNECT | pw::stream::StreamFlags::MAP_BUFFERS,
         &mut [pod],
     )?;
     mainloop.run();
@@ -513,7 +509,8 @@ fn on_process(stream: &pw::stream::Stream, sh: &mut Arc<Shared>) {
         let rate = t.rate();
         if rate.denom > 0 {
             let delay_s = t.delay() as f64 * f64::from(rate.num) / f64::from(rate.denom);
-            let queued_s = t.queued() as f64 / (CHANNELS * size_of::<f32>()) as f64 / f64::from(RATE);
+            let queued_s =
+                t.queued() as f64 / (CHANNELS * size_of::<f32>()) as f64 / f64::from(RATE);
             let ns = ((delay_s + queued_s).max(0.0) * 1e9) as i64;
             sh.out_delay_ns.store(ns, Ordering::Relaxed);
         }
@@ -529,7 +526,11 @@ fn on_process(stream: &pw::stream::Stream, sh: &mut Arc<Shared>) {
     let frames = {
         let Some(bytes) = data.data() else { return };
         let cap = bytes.len() / stride;
-        let frames = if requested > 0 { requested.min(cap) } else { cap };
+        let frames = if requested > 0 {
+            requested.min(cap)
+        } else {
+            cap
+        };
         let gain = f32::from_bits(sh.volume.load(Ordering::Relaxed));
         let mut taken = 0;
         let mut ring = sh.ring.try_lock().ok();

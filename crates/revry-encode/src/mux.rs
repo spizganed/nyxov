@@ -90,6 +90,7 @@ pub(crate) fn mark_default_streams(octx: &mut format::context::Output) {
                 ff::ffi::AVMediaType::AVMEDIA_TYPE_AUDIO => &mut audio,
                 _ => continue,
             };
+            #[allow(clippy::unnecessary_cast)]
             if *first {
                 (*st).disposition |= ff::ffi::AV_DISPOSITION_DEFAULT as i32;
             } else {

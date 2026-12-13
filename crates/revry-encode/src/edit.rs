@@ -23,8 +23,8 @@ use ffmpeg_next as ff;
 use revry_core::GpuProfile;
 
 use crate::audio::DEFAULT_AUDIO_BITRATE;
-use crate::frame::{EncodedPacket, TIME_BASE_DEN};
 use crate::backend::{BackendPreference, Codec, candidates};
+use crate::frame::{EncodedPacket, TIME_BASE_DEN};
 use crate::mix::{ALL_TITLE, Mixer, derived_streams};
 use crate::mux::{
     Container, DtsFill, Pick, Selector, add_copy_stream, copied_metadata, mark_default_streams,
@@ -601,7 +601,11 @@ fn is_on_keyframe(in_ns: i64, key_ns: i64) -> bool {
 
 /// The bitrate of the source video in kbit/s. The stream says it, else the
 /// container rate less the audio.
-fn source_video_kbps(ictx: &format::context::Input, st: &format::stream::Stream<'_>, audio: usize) -> u32 {
+fn source_video_kbps(
+    ictx: &format::context::Input,
+    st: &format::stream::Stream<'_>,
+    audio: usize,
+) -> u32 {
     // SAFETY: `codecpar` is valid while the input is open.
     let stream_bps = unsafe { (*st.parameters().as_ptr()).bit_rate };
     let kbps = if stream_bps > 0 {

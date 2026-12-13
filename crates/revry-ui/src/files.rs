@@ -58,8 +58,7 @@ pub fn restore_clip(original: &Path) -> Result<(), String> {
     let newest = items
         .pop()
         .ok_or_else(|| "The clip is no longer in the Trash.".to_string())?;
-    trash::os_limited::restore_all([newest])
-        .map_err(|e| format!("Cannot restore the clip: {e}."))
+    trash::os_limited::restore_all([newest]).map_err(|e| format!("Cannot restore the clip: {e}."))
 }
 
 /// Show the file in the file manager with the file selected. A file
@@ -170,7 +169,10 @@ pub fn export_gif(
         out = parent.join(format!("{stem}_{n}.gif"));
     }
     let mut cmd = Command::new("ffmpeg");
-    cmd.arg("-y").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    cmd.arg("-y")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
     if let Some((start, end)) = range {
         let dur = end.saturating_sub(start);
         if dur.as_secs_f64() > 0.05 {

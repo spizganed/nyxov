@@ -391,8 +391,8 @@ mod portal {
             .unwrap_or_else(|e| e.into_inner())
             .clone()
             .ok_or_else(|| "global shortcuts portal is not active".to_string())?;
-        let rt = revry_capture::wayland::portal_runtime()
-            .map_err(|e| format!("portal runtime: {e}"))?;
+        let rt =
+            revry_capture::wayland::portal_runtime().map_err(|e| format!("portal runtime: {e}"))?;
         rt.block_on(ps.portal.configure_shortcuts(
             &ps.session,
             None,
@@ -426,8 +426,7 @@ mod portal {
                 let mut backoff = Duration::from_secs(2);
                 loop {
                     let mut connected = false;
-                    let result =
-                        rt.block_on(run(&hotkey, &trigger, &info, &slot, &mut connected));
+                    let result = rt.block_on(run(&hotkey, &trigger, &info, &slot, &mut connected));
                     *slot.lock().unwrap_or_else(|e| e.into_inner()) = None;
                     set_unbound(&info, HotkeyBackend::None, &hotkey);
                     if connected {

@@ -245,7 +245,8 @@ impl Stage {
                 let Some(job) = this.job.take() else {
                     return;
                 };
-                let cancelled = matches!(&job.kind, JobKind::Gif { cancel } if cancel.load(Ordering::Relaxed));
+                let cancelled =
+                    matches!(&job.kind, JobKind::Gif { cancel } if cancel.load(Ordering::Relaxed));
                 let (error, text) = match result {
                     Ok((path, copied)) => {
                         let msg = if copied {
@@ -305,12 +306,12 @@ impl Stage {
                 Arc::clone(&progress),
             );
             cx.spawn(async move |this, cx| {
-                let result = cx
-                    .background_executor()
-                    .spawn(async move {
-                        daemon::shrink(&socket, &input, target_mb, &cancel, &progress)
-                    })
-                    .await;
+                let result =
+                    cx.background_executor()
+                        .spawn(async move {
+                            daemon::shrink(&socket, &input, target_mb, &cancel, &progress)
+                        })
+                        .await;
                 let _ = this.update(cx, |this, cx| this.on_shrink(result, cx));
             })
         };
@@ -674,11 +675,12 @@ impl Stage {
                             .primary()
                             .icon(IconName::Copy)
                             .label("Export for Discord (10 MB + Copy)")
-                            .tooltip("Shrink to 10 MB and copy the file to your clipboard for Discord")
+                            .tooltip(
+                                "Shrink to 10 MB and copy the file to your clipboard for Discord",
+                            )
                             .on_click(move |_, _, cx| {
-                                discord_stage.update(cx, |this, cx| {
-                                    this.start_shrink_inner(10, true, cx)
-                                });
+                                discord_stage
+                                    .update(cx, |this, cx| this.start_shrink_inner(10, true, cx));
                             }),
                     )
                     .child(
@@ -686,7 +688,9 @@ impl Stage {
                             .small()
                             .outline()
                             .label("Export GIF (15 fps + Copy)")
-                            .tooltip("Export the clip (or trimmed range) as a loopable GIF and copy it")
+                            .tooltip(
+                                "Export the clip (or trimmed range) as a loopable GIF and copy it",
+                            )
                             .on_click(move |_, _, cx| {
                                 gif_stage.update(cx, |this, cx| this.start_gif(cx));
                             }),

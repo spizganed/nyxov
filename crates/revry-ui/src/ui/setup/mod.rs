@@ -934,7 +934,9 @@ impl Setup {
         let hint = match mode_ix {
             0 => "Clip Discord jokes and browser moments too, no game needed.",
             1 => "The encoder runs only while one of these apps runs.",
-            _ => "Nothing records until you resume from the tray, the status bar or `revry resume`.",
+            _ => {
+                "Nothing records until you resume from the tray, the status bar or `revry resume`."
+            }
         };
         let mut rows = vec![field_row("Mode", Some(hint.into()), mode, look).into_any_element()];
         match &self.draft.capture {
@@ -1396,20 +1398,22 @@ impl Setup {
                 Some(_) => "No backend bound the key. Bind `revry clip` in your compositor.".into(),
                 None => "The daemon asks your desktop for this key when it starts.".into(),
             };
-            let caps_row = h_flex().gap(space::SM).items_center().child(caps).when(
-                can_configure,
-                |el| {
-                    el.child(
-                        Button::new("hotkey-configure")
-                            .small()
-                            .outline()
-                            .label("Change shortcut")
-                            .on_click(cx.listener(|_, _, _, cx| {
-                                cx.emit(SetupEvent::ConfigureShortcuts);
-                            })),
-                    )
-                },
-            );
+            let caps_row =
+                h_flex()
+                    .gap(space::SM)
+                    .items_center()
+                    .child(caps)
+                    .when(can_configure, |el| {
+                        el.child(
+                            Button::new("hotkey-configure")
+                                .small()
+                                .outline()
+                                .label("Change shortcut")
+                                .on_click(cx.listener(|_, _, _, cx| {
+                                    cx.emit(SetupEvent::ConfigureShortcuts);
+                                })),
+                        )
+                    });
             v_flex()
                 .id("hotkey-wayland")
                 .gap(space::SM)

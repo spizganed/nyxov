@@ -274,7 +274,10 @@ mod tests {
     fn an_appimage_starts_its_own_daemon() {
         let prog = Path::new("/mnt/usr/bin/revry-daemon");
         let (p, args) = start_command(prog, Some(OsStr::new("/home/me/Revry.AppImage")));
-        assert_eq!((p, args), ("/home/me/Revry.AppImage".into(), vec!["daemon"]));
+        assert_eq!(
+            (p, args),
+            ("/home/me/Revry.AppImage".into(), vec!["daemon"])
+        );
         let (p, args) = start_command(prog, None);
         assert_eq!((p.as_path(), args), (prog, vec![]));
     }

@@ -11,9 +11,7 @@ use std::time::Duration;
 
 use gpui_kit::base::Spring;
 use gpui_kit::component::theme::{Theme, ThemeMode};
-use gpui_kit::{
-    App, BoxShadow, Global, Hsla, Pixels, Rems, Rgba, Window, point, px, rems, rgb,
-};
+use gpui_kit::{App, BoxShadow, Global, Hsla, Pixels, Rems, Rgba, Window, point, px, rems, rgb};
 use serde::{Deserialize, Serialize};
 
 /// The three built-in themes.

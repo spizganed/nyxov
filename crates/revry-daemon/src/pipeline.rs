@@ -226,7 +226,8 @@ impl BufferHandle {
         if snap.packets.is_empty() {
             return None;
         }
-        let streams: Vec<StreamParams> = lock(&self.streams).iter().cloned().collect::<Option<_>>()?;
+        let streams: Vec<StreamParams> =
+            lock(&self.streams).iter().cloned().collect::<Option<_>>()?;
         if streams.is_empty() {
             return Some((snap, streams));
         }
@@ -1072,8 +1073,8 @@ fn audio_loop(
     handle: &BufferHandle,
     flags: &Flags,
 ) {
-    let mut mixer = Mixer::new(tracks, revry_audio::monotonic_ns(), MIX_LATENCY_NS)
-        .with_dynamic(dynamic);
+    let mut mixer =
+        Mixer::new(tracks, revry_audio::monotonic_ns(), MIX_LATENCY_NS).with_dynamic(dynamic);
     let mut outs: Vec<AudioTrack> = encoders
         .into_iter()
         .map(|(track, enc)| AudioTrack {

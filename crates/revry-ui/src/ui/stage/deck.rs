@@ -13,8 +13,8 @@ use gpui_kit::component::{Disableable, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Context, CursorStyle, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement, Pixels, StatefulInteractiveElement, Styled,
-    StyledImage, canvas, div, img, relative,
+    MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement, Pixels, StatefulInteractiveElement,
+    Styled, StyledImage, canvas, div, img, relative,
 };
 
 use super::{Load, Stage, reveal, tick_steps};
@@ -329,7 +329,7 @@ impl Stage {
                         let released = this.clone();
                         window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
                             if phase.bubble() {
-                            let _ = released.update(cx, |t, cx| t.strip_release(cx));
+                                let _ = released.update(cx, |t, cx| t.strip_release(cx));
                             }
                         });
                     },

@@ -19,16 +19,16 @@ use std::time::{Duration, Instant, SystemTime};
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::InputState;
+use gpui_kit::component::menu::ContextMenuExt;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::menu::ContextMenuExt;
 use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, App, AppContext, Bounds, ClickEvent, Context, ElementId, Entity,
-    EventEmitter, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
-    ObjectFit, ParentElement, Pixels, Render, RenderImage, SharedString, Styled, StyledImage,
-    Subscription, Task, Window, canvas, div, img, relative,
+    Animation, AnimationExt, AnyElement, App, AppContext, Bounds, ClickEvent, Context, ElementId,
+    Entity, EventEmitter, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
+    MouseMoveEvent, ObjectFit, ParentElement, Pixels, Render, RenderImage, SharedString, Styled,
+    StyledImage, Subscription, Task, Window, canvas, div, img, relative,
 };
 
 pub use deck::DeckTab;
@@ -37,10 +37,10 @@ pub use upload::UploadRemotes;
 
 use super::widgets::{ClipAction, clip_menu, message};
 use crate::assets::{MAXIMIZE, MINIMIZE, PENCIL, TRASH};
+use crate::assets::{VOLUME_ON, VOLUME_X};
 use crate::cloud::CloudPaths;
 use crate::edit::{self, Format, Handle, MAX_GAIN, SaveBlock, SaveFacts, TrackMix, Trim};
 use crate::library::{Clip, format_timecode};
-use crate::assets::{VOLUME_ON, VOLUME_X};
 use crate::media::{self, ClipFacts, Decoder, DecoderEvent, VideoFrame, VideoInfo};
 use crate::playback::{self, Player};
 use crate::tokens::{CONTROLS_HIDE, Look, Motion, PROGRESS_DELAY, player, size, space, text};
@@ -89,7 +89,10 @@ pub enum StageEvent {
     OpenCloud,
     /// The user changed the player volume (percent) or mute. The app saves
     /// it.
-    Volume { volume: u8, muted: bool },
+    Volume {
+        volume: u8,
+        muted: bool,
+    },
     /// A rename, show or delete of the open clip.
     Clip(ClipAction),
     /// The back button: leave the clip for the library.
@@ -351,7 +354,9 @@ impl Stage {
         self.hide_task = Some(cx.spawn(async move |this, cx| {
             loop {
                 let left = this
-                    .update(cx, |this, _| CONTROLS_HIDE.saturating_sub(this.last_motion.elapsed()))
+                    .update(cx, |this, _| {
+                        CONTROLS_HIDE.saturating_sub(this.last_motion.elapsed())
+                    })
                     .unwrap_or_default();
                 if left.is_zero() {
                     break;
@@ -662,7 +667,10 @@ impl Stage {
         }
         let streams = picked.iter().map(|&i| facts.audio[i].stream).collect();
         let player = Player::open(clip.path.clone(), streams, Vec::new(), self.position);
-        player.set_volume(playback::volume_gain(f32::from(self.volume) / 100.0, self.muted));
+        player.set_volume(playback::volume_gain(
+            f32::from(self.volume) / 100.0,
+            self.muted,
+        ));
         player.set_playing(self.playing);
         self.audio = Some(player);
         self.push_gains();
@@ -1532,13 +1540,13 @@ impl Render for Stage {
                                     Button::new("star-clip")
                                         .ghost()
                                         .xsmall()
-                                        .icon(
-                                            Icon::new(IconName::Star).text_color(if self.starred {
+                                        .icon(Icon::new(IconName::Star).text_color(
+                                            if self.starred {
                                                 gpui_kit::rgb(0xf5b700).into()
                                             } else {
                                                 look.c(|p| p.text_muted)
-                                            }),
-                                        )
+                                            },
+                                        ))
                                         .tooltip(if self.starred {
                                             "Remove star"
                                         } else {
@@ -1615,16 +1623,14 @@ impl Render for Stage {
             })
             .when_some(title.filter(|_| !fullscreen), |el, title| {
                 let stage = cx.entity();
-                el.child(
-                    title
-                        .child(self.render_actions(&look, cx))
-                        .context_menu(move |menu, _, _| {
-                            let stage = stage.clone();
-                            clip_menu(menu, move |action, _, cx| {
-                                stage.update(cx, |_, cx| cx.emit(StageEvent::Clip(action)))
-                            })
-                        }),
-                )
+                el.child(title.child(self.render_actions(&look, cx)).context_menu(
+                    move |menu, _, _| {
+                        let stage = stage.clone();
+                        clip_menu(menu, move |action, _, cx| {
+                            stage.update(cx, |_, cx| cx.emit(StageEvent::Clip(action)))
+                        })
+                    },
+                ))
             })
             .map(|el| match failed {
                 Some(msg) => el

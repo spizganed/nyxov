@@ -85,7 +85,9 @@ fn run(cmd: Cmd) -> Result<(), String> {
             Ok(())
         }
         Response::Error(e) => Err(format!("daemon error: {e}")),
-        Response::Info(_) | Response::Progress(_) => Err("unexpected answer from the daemon".into()),
+        Response::Info(_) | Response::Progress(_) => {
+            Err("unexpected answer from the daemon".into())
+        }
     }
 }
 

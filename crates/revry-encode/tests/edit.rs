@@ -7,11 +7,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use common::*;
 use ffmpeg_next as ff;
+use revry_encode::BackendPreference;
 use revry_encode::{
     AUDIO_CHANNELS, AUDIO_FRAME, AUDIO_RATE, AudioEncoder, ExportError, ExportOptions, TrackEdit,
     export, save_mkv,
 };
-use revry_encode::BackendPreference;
 
 const SECONDS: u32 = 6;
 const AMPLITUDE: f32 = 0.3;
@@ -470,12 +470,18 @@ fn first_video_pts_and_defaults(path: &Path) -> (f64, Vec<bool>) {
     let mut ictx = ff::format::input(path).unwrap();
     let defaults = ictx
         .streams()
-        .map(|s| s.disposition().contains(ff::format::stream::Disposition::DEFAULT))
+        .map(|s| {
+            s.disposition()
+                .contains(ff::format::stream::Disposition::DEFAULT)
+        })
         .collect();
     let tb = ictx.stream(0).unwrap().time_base();
     let (_, pkt) = ictx.packets().find(|(s, _)| s.index() == 0).unwrap();
     let pts = pkt.pts().or(pkt.dts()).unwrap();
-    (pts as f64 * f64::from(tb.numerator()) / f64::from(tb.denominator()), defaults)
+    (
+        pts as f64 * f64::from(tb.numerator()) / f64::from(tb.denominator()),
+        defaults,
+    )
 }
 
 #[test]

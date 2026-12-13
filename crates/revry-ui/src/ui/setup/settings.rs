@@ -450,8 +450,11 @@ impl Setup {
                 .child(names.join(", "))
         };
         let excluded = if self.draft.audio_exclude.is_empty() {
-            note("None. Add app names to `audio_exclude` in config.toml to never record them.", look)
-                .into_any_element()
+            note(
+                "None. Add app names to `audio_exclude` in config.toml to never record them.",
+                look,
+            )
+            .into_any_element()
         } else {
             list(&self.draft.audio_exclude).into_any_element()
         };

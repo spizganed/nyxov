@@ -845,10 +845,7 @@ mod tests {
         let decoder = Decoder {
             commands,
             events: Some(events),
-            done: std::sync::Arc::new((
-                std::sync::Mutex::new(false),
-                std::sync::Condvar::new(),
-            )),
+            done: std::sync::Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new())),
             thread: Some(thread),
         };
         let t0 = std::time::Instant::now();

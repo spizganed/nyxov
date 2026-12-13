@@ -183,7 +183,11 @@ pub fn display_app_name(node: &NodeInfo) -> String {
 /// - Excluded apps (`rules.exclude`) return `None`.
 /// - With `split` off, every app stream goes to `Desktop`.
 /// - With `split` on, each app gets its own `Track::App(name)` track.
-pub fn classify(node: &NodeInfo, rules: &RoutingRules, _focused_app: Option<&str>) -> Option<Track> {
+pub fn classify(
+    node: &NodeInfo,
+    rules: &RoutingRules,
+    _focused_app: Option<&str>,
+) -> Option<Track> {
     match node.kind {
         NodeKind::Source { is_default } => is_default.then_some(Track::Mic),
         NodeKind::AppOutput => {

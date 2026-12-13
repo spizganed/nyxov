@@ -583,10 +583,7 @@ async fn wizard_opens_on_first_launch_and_walks_the_steps(cx: &mut TestAppContex
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.find("wizard").visible());
-        assert!(
-            window.try_find("rail").is_none(),
-            "no library behind it"
-        );
+        assert!(window.try_find("rail").is_none(), "no library behind it");
         assert_eq!(window.find("wizard-back").disabled(), Some(true));
         // Specific apps without an app blocks Next and says why.
         window.click(("capture-mode", 1usize), cx);

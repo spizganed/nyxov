@@ -30,18 +30,19 @@ use super::widgets::{
     segmented,
 };
 use super::*;
-use crate::files;
 use crate::autostart;
 use crate::daemon::{self, DaemonState, FooterAction, Tone};
+use crate::files;
 use crate::library::{
-    self, Clip, GridLine, Group, ScanError, SortKey, Arrow, card_detail, card_width,
-    detail_line, format_duration, grid_columns, grid_lines, grid_step, local_day,
+    self, Arrow, Clip, GridLine, Group, ScanError, SortKey, card_detail, card_width, detail_line,
+    format_duration, grid_columns, grid_lines, grid_step, local_day,
 };
 use crate::prefs::Prefs;
 use crate::setup::{Category, Step};
 use crate::thumbs::{self, ClipMeta};
 use crate::tokens::{
-    DAEMON_START_TIMEOUT, Look, Motion, SNACK_HIDE, STATUS_POLL, ThemeName, TypePreset, size, space, text,
+    DAEMON_START_TIMEOUT, Look, Motion, SNACK_HIDE, STATUS_POLL, ThemeName, TypePreset, size,
+    space, text,
 };
 use crate::update::{self, Release, UpdateMode, UpdateState};
 
@@ -197,7 +198,7 @@ impl RevryApp {
                 }
                 StageEvent::Back => this.back_to_library(window, cx),
                 StageEvent::ToggleDefaultMute(title) => {
-                    let on = this.prefs.toggle_default_mute(&title);
+                    let on = this.prefs.toggle_default_mute(title);
                     this.save_prefs();
                     let tracks = this.prefs.muted_tracks.clone();
                     this.stage
@@ -562,19 +563,19 @@ impl RevryApp {
                 cx.spawn(async move |this, cx| {
                     let reply = cx
                         .background_executor()
-                        .spawn(async move { daemon::request(&socket, &Request::ConfigureShortcuts) })
+                        .spawn(
+                            async move { daemon::request(&socket, &Request::ConfigureShortcuts) },
+                        )
                         .await;
-                    let _ = this.update(cx, |this, cx| {
-                        match reply {
-                            Ok(Response::Ok) => this.fetch_info(cx),
-                            Ok(Response::Error(e)) => {
-                                log::warn!("configure shortcuts: {e}");
-                            }
-                            Err(e) => {
-                                log::warn!("configure shortcuts ipc: {e}");
-                            }
-                            _ => {}
+                    let _ = this.update(cx, |this, cx| match reply {
+                        Ok(Response::Ok) => this.fetch_info(cx),
+                        Ok(Response::Error(e)) => {
+                            log::warn!("configure shortcuts: {e}");
                         }
+                        Err(e) => {
+                            log::warn!("configure shortcuts ipc: {e}");
+                        }
+                        _ => {}
                     });
                 })
                 .detach();
@@ -1135,8 +1136,7 @@ impl RevryApp {
 
     /// Make the title of `path` a text field with the file stem.
     fn start_rename(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        if self.screen != Screen::Main || self.stage.read(cx).job_source() == Some(path.as_path())
-        {
+        if self.screen != Screen::Main || self.stage.read(cx).job_source() == Some(path.as_path()) {
             return;
         }
         let stem = path
@@ -1630,15 +1630,13 @@ impl RevryApp {
                 let star_btn = Button::new("filter-starred")
                     .small()
                     .outline()
-                    .icon(
-                        gpui_kit::component::Icon::new(IconName::Star).text_color(
-                            if self.starred_only {
-                                gpui_kit::rgb(0xf5b700).into()
-                            } else {
-                                look.c(|p| p.text_muted)
-                            },
-                        ),
-                    )
+                    .icon(gpui_kit::component::Icon::new(IconName::Star).text_color(
+                        if self.starred_only {
+                            gpui_kit::rgb(0xf5b700).into()
+                        } else {
+                            look.c(|p| p.text_muted)
+                        },
+                    ))
                     .label("Starred")
                     .tooltip("Show starred clips only")
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1755,8 +1753,7 @@ impl RevryApp {
         let rem = window.rem_size();
         let pad = space::XL.to_pixels(rem);
         let gap = f32::from(space::MD.to_pixels(rem));
-        let avail =
-            f32::from(window.viewport_size().width - size::RAIL.to_pixels(rem) - pad * 2.0);
+        let avail = f32::from(window.viewport_size().width - size::RAIL.to_pixels(rem) - pad * 2.0);
         let cols = grid_columns(avail, f32::from(size::CARD_MIN_W.to_pixels(rem)), gap);
         self.columns = cols;
         let width = card_width(avail, cols, gap).floor();
@@ -1840,9 +1837,9 @@ impl RevryApp {
             .filter(|d| !d.is_zero());
         let rename_field = renaming.as_ref().map(|_| {
             div()
-                .on_action(cx.listener(|this, _: &Escape, window, cx| {
-                    this.cancel_rename(window, cx)
-                }))
+                .on_action(
+                    cx.listener(|this, _: &Escape, window, cx| this.cancel_rename(window, cx)),
+                )
                 .child(Input::new(&self.rename_input).id("rename-input").small())
         });
         let (open_path, menu_path) = (clip.path.clone(), clip.path.clone());
@@ -1918,13 +1915,7 @@ impl RevryApp {
                 .shadow(shadow)
                 .cursor_pointer()
                 .child(card_thumb(thumb, thumb_h, duration, &look))
-                .child(
-                    div()
-                        .px(space::SM)
-                        .py(space::SM)
-                        .min_w_0()
-                        .child(title),
-                )
+                .child(div().px(space::SM).py(space::SM).min_w_0().child(title))
                 .on_click(on_click)
                 .on_hover(on_hover)
                 .test_support()
@@ -1984,7 +1975,9 @@ impl RevryApp {
                                 }))
                                 .child(Input::new(&self.rename_input).id("rename-input").small()),
                         )
-                        .children(error.map(|e| error_line("rename-error", e, look).test_support())),
+                        .children(
+                            error.map(|e| error_line("rename-error", e, look).test_support()),
+                        ),
                 )
             })
             .child(div().flex_1().min_h_0().child(self.stage.clone()))
@@ -2171,6 +2164,7 @@ impl RevryApp {
 
     /// One item of the rail: an icon over its label. The background and the
     /// text ease to the hover look with the Press spring.
+    #[allow(clippy::too_many_arguments)]
     fn rail_item(
         &self,
         item: RailItem,
@@ -2183,13 +2177,14 @@ impl RevryApp {
     ) -> AnyElement {
         let look = *look;
         let hovered = self.hover == Some(Hover::Rail(item));
-        let on_hover = cx.listener(move |this, on: &bool, _, cx| {
-            this.set_hover(Hover::Rail(item), *on, cx)
-        });
-        let on_click = cx.listener(move |this, _: &gpui_kit::ClickEvent, window, cx| match item {
-            RailItem::Library => this.show_library(window, cx),
-            RailItem::Settings => this.open_settings(Category::Recording, window, cx),
-        });
+        let on_hover =
+            cx.listener(move |this, on: &bool, _, cx| this.set_hover(Hover::Rail(item), *on, cx));
+        let on_click = cx.listener(
+            move |this, _: &gpui_kit::ClickEvent, window, cx| match item {
+                RailItem::Library => this.show_library(window, cx),
+                RailItem::Settings => this.open_settings(Category::Recording, window, cx),
+            },
+        );
         Eased::new((id, 1usize), hovered, move |t| {
             let color = if active {
                 look.c(|p| p.text)
@@ -2367,9 +2362,9 @@ impl RevryApp {
     /// stage, else leave the clip. On the Library page it does nothing.
     fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match (self.screen, self.page) {
-            (Screen::Main, Page::Clip) if self.stage.read(cx).is_fullscreen() => {
-                self.stage.update(cx, |s, cx| s.set_fullscreen(false, window, cx))
-            }
+            (Screen::Main, Page::Clip) if self.stage.read(cx).is_fullscreen() => self
+                .stage
+                .update(cx, |s, cx| s.set_fullscreen(false, window, cx)),
             (Screen::Main, _) if self.rename.is_some() => self.cancel_rename(window, cx),
             (Screen::Main, Page::Clip) => {
                 if !self.stage.update(cx, |s, cx| s.dismiss(cx)) {
@@ -2443,7 +2438,8 @@ impl Render for RevryApp {
         // Full screen belongs to the Clip page: any other page leaves it.
         let on_clip = self.screen == Screen::Main && self.page == Page::Clip;
         if !on_clip && self.stage.read(cx).is_fullscreen() {
-            self.stage.update(cx, |s, cx| s.set_fullscreen(false, window, cx));
+            self.stage
+                .update(cx, |s, cx| s.set_fullscreen(false, window, cx));
         }
         self.stage.update(cx, |s, _| s.sync_fullscreen(window));
         let fullscreen = on_clip && self.stage.read(cx).is_fullscreen();
@@ -2463,7 +2459,10 @@ impl Render for RevryApp {
                 );
                 self.render_shell(&look, page, cx)
             }
-            _ if fullscreen => div().size_full().child(self.stage.clone()).into_any_element(),
+            _ if fullscreen => div()
+                .size_full()
+                .child(self.stage.clone())
+                .into_any_element(),
             _ => {
                 let (key, page) = match self.page {
                     Page::Library => (3usize, self.render_library(&look, window, cx)),

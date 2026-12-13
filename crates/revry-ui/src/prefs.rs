@@ -169,9 +169,15 @@ mod tests {
         assert!(text.contains("theme = \"daylight-paper\""), "{text}");
         assert!(text.contains("sort = \"size\""), "{text}");
         assert!(text.contains("updates = \"auto\""), "{text}");
-        assert!(text.contains("volume = 35") && text.contains("muted = true"), "{text}");
+        assert!(
+            text.contains("volume = 35") && text.contains("muted = true"),
+            "{text}"
+        );
         std::fs::write(&path, "sort = \"size\"").unwrap();
-        assert_eq!((Prefs::load(&path).volume, Prefs::load(&path).muted), (100, false));
+        assert_eq!(
+            (Prefs::load(&path).volume, Prefs::load(&path).muted),
+            (100, false)
+        );
         std::fs::write(&path, "theme = 5").unwrap();
         assert_eq!(Prefs::load(&path), Prefs::default());
     }
