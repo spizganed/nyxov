@@ -625,6 +625,27 @@ fn detect_profile() -> Option<GpuProfile> {
     revry_core::gpu::resolve_profile(&set, &gpus, None, caps.as_ref()).cloned()
 }
 
+fn software_fallback_profile() -> GpuProfile {
+    GpuProfile::from_toml(
+        r#"
+        [architecture]
+        vendor = "nvidia"
+        generation = "software"
+        [recommended]
+        codec = "h264"
+        rate_control = "vbr"
+        bitrate_kbps = 20000
+        b_frames = 0
+        keyframe_interval_sec = 2
+        max_resolution = "1080p"
+        fps = 60
+        buffer_seconds = 30
+        buffer_storage = "ram"
+        "#,
+    )
+    .expect("software fallback profile parses")
+}
+
 /// Open the encoder for the video of an exact trim. It has the size of the
 /// picture without the container crop. The candidates of the source codec
 /// come first, so a HEVC clip stays HEVC. The other candidates keep the
@@ -635,12 +656,11 @@ fn open_video_encoder(
     audio: usize,
     opts: &ExportOptions,
 ) -> Result<OpenedVideo, ExportError> {
-    let profile = opts
-        .profile
-        .clone()
-        .or_else(detect_profile)
-        .ok_or_else(|| EncodeError::Profile("no GPU profile for the video encode".into()))?;
-    let mut cands = candidates(&profile, u32::MAX, opts.backend)?;
+    let (profile, backend) = match opts.profile.clone().or_else(detect_profile) {
+        Some(p) => (p, opts.backend),
+        None => (software_fallback_profile(), BackendPreference::Software),
+    };
+    let mut cands = candidates(&profile, u32::MAX, backend)?;
     let source = match st.parameters().id() {
         codec::Id::H264 => Some(Codec::H264),
         codec::Id::HEVC => Some(Codec::Hevc),
