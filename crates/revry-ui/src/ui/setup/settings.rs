@@ -1393,26 +1393,9 @@ impl Setup {
                 (rows, self.audio_advanced(look))
             }
             Category::Saving => {
-                let purge = self.purge_original_after_trim;
-                let purge_row = field_row(
-                    t("Delete original after trim"),
-                    Some("Move the original clip to Trash after saving a trimmed copy.".into()),
-                    Switch::new("purge-original-after-trim")
-                        .checked(purge)
-                        .label(if purge { t("On") } else { t("Off") })
-                        .tooltip("Delete the original clip after saving a trimmed copy")
-                        .on_click(cx.listener(|this, on: &bool, _, cx| {
-                            this.purge_original_after_trim = *on;
-                            cx.emit(SetupEvent::PurgeOriginalAfterTrim(*on));
-                            cx.notify();
-                        })),
-                    look,
-                )
-                .into_any_element();
                 let mut rows = vec![
                     self.folder_row(look, cx),
                     self.container_row(look, cx),
-                    purge_row,
                 ];
                 rows.extend(self.key_rows(look, cx));
                 (rows, self.saving_advanced(look, cx))

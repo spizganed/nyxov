@@ -195,7 +195,7 @@ impl<R: Read> Read for Counting<'_, R> {
 // ring has no post-quantum key exchange, which rustls flags as deprecated.
 // The classic exchange is enough for a public link host.
 #[allow(deprecated)]
-fn agent() -> Agent {
+fn agent(send_body: Duration) -> Agent {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let tls = TlsConfig::builder()
         .provider(TlsProvider::Rustls)
@@ -207,6 +207,7 @@ fn agent() -> Agent {
         .http_status_as_error(false)
         .max_redirects(0)
         .timeout_connect(Some(Duration::from_secs(15)))
+        .timeout_send_body(Some(send_body))
         // The host reads the whole file before it answers.
         .timeout_recv_response(Some(Duration::from_secs(300)))
         .build();
@@ -259,16 +260,24 @@ pub fn share(
         ShareHost::Litterbox(_) => &hosts.litterbox,
         ShareHost::Catbox => &hosts.catbox,
     };
-    let sent = agent()
+    // Stalled writes end the call; the budget grows with the file (assumes at least 100 KB/s).
+    let send_budget = Duration::from_secs(120 + total / 100_000);
+    let sent = agent(send_budget)
         .post(url)
         .header("Content-Type", format!("multipart/form-data; boundary={b}"))
         .header("Content-Length", total.to_string())
         .send(SendBody::from_reader(&mut body));
-    if cancel.load(Ordering::Relaxed) {
-        return Err(CloudError::Cancelled);
-    }
-    let mut resp =
-        sent.map_err(|e| CloudError::Share(format!("cannot reach {}: {e}", host.name())))?;
+    // A finished upload is public already: keep its link even after a late cancel.
+    let mut resp = match sent {
+        Ok(r) => r,
+        Err(_) if cancel.load(Ordering::Relaxed) => return Err(CloudError::Cancelled),
+        Err(e) => {
+            return Err(CloudError::Share(format!(
+                "cannot reach {}: {e}",
+                host.name()
+            )));
+        }
+    };
     let status = resp.status().as_u16();
     let text = resp
         .body_mut()

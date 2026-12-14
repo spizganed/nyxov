@@ -84,8 +84,6 @@ pub enum StageEvent {
     Created {
         path: PathBuf,
         source: PathBuf,
-        /// True when a trim/edit save wants the original clip purged.
-        purge_original: bool,
     },
     /// "Connect a provider" in the Upload popover: open Settings, Cloud.
     OpenCloud,
@@ -182,7 +180,6 @@ pub struct Stage {
     starred: bool,
     has_prev: bool,
     has_next: bool,
-    purge_original_after_trim: bool,
     default_muted: Vec<String>,
     phase: Phase,
     decoder: Option<Decoder>,
@@ -259,7 +256,6 @@ impl Stage {
             starred: false,
             has_prev: false,
             has_next: false,
-            purge_original_after_trim: true,
             default_muted: Vec::new(),
             phase: Phase::Empty,
             decoder: None,
@@ -318,10 +314,6 @@ impl Stage {
             self.has_next = has_next;
             cx.notify();
         }
-    }
-
-    pub fn set_purge_original_after_trim(&mut self, purge: bool) {
-        self.purge_original_after_trim = purge;
     }
 
     pub fn is_fullscreen(&self) -> bool {
@@ -978,14 +970,11 @@ impl Stage {
         }
     }
 
-    /// Escape: cancel the running job, else close the popover or the
-    /// message. False when there was nothing to dismiss, so the app can
-    /// leave the clip.
+    /// Escape: close the popover or the message. A running job only stops
+    /// on its Cancel button. False when there was nothing to dismiss, so
+    /// the app can leave the clip.
     pub fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
-        let done = if let Some(job) = &self.job {
-            job.cancel();
-            true
-        } else if self.shrink_open {
+        let done = if self.shrink_open {
             self.shrink_open = false;
             true
         } else if self.upload_open {

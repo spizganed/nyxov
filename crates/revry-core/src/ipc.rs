@@ -1,7 +1,8 @@
 //! IPC between `revry-daemon` and its clients.
 //!
-//! Transport: Unix domain socket. Frame: `u32` little-endian length, then a
-//! `postcard` payload.
+//! Transport: Unix domain socket. Frame: `u32` little-endian header, then a
+//! `postcard` payload. The header holds the payload length in the low 24
+//! bits and [`PROTOCOL_VERSION`] in the high 8 bits.
 
 use std::io::{self, Read, Write};
 use std::net::Shutdown;
@@ -12,8 +13,13 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-/// Largest accepted payload, in bytes.
+/// Largest accepted payload, in bytes. Fits in the 24 length bits.
 pub const MAX_FRAME_SIZE: u32 = 1024 * 1024;
+
+/// The frame format version. `postcard` is not self-describing, so bump
+/// this when `Request` or `Response` change. A peer with another version
+/// gets a clear error, not a garbled message.
+pub const PROTOCOL_VERSION: u8 = 1;
 
 /// A command from a client to the daemon.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -143,16 +149,26 @@ pub fn write_frame<W: Write, T: Serialize>(writer: &mut W, msg: &T) -> io::Resul
         .ok()
         .filter(|len| *len <= MAX_FRAME_SIZE)
         .ok_or_else(|| invalid_data("frame too large"))?;
-    writer.write_all(&len.to_le_bytes())?;
+    let header = len | (u32::from(PROTOCOL_VERSION) << 24);
+    writer.write_all(&header.to_le_bytes())?;
     writer.write_all(&payload)?;
     writer.flush()
 }
 
-/// Read one frame. A closed stream gives `UnexpectedEof`.
+/// Read one frame. A closed stream gives `UnexpectedEof`, a peer with
+/// another [`PROTOCOL_VERSION`] `InvalidData`.
 pub fn read_frame<R: Read, T: DeserializeOwned>(reader: &mut R) -> io::Result<T> {
-    let mut len_bytes = [0u8; 4];
-    reader.read_exact(&mut len_bytes)?;
-    let len = u32::from_le_bytes(len_bytes);
+    let mut header = [0u8; 4];
+    reader.read_exact(&mut header)?;
+    let header = u32::from_le_bytes(header);
+    let version = (header >> 24) as u8;
+    if version != PROTOCOL_VERSION {
+        return Err(invalid_data(format!(
+            "the Revry daemon and this app are different versions \
+             (protocol {version}, expected {PROTOCOL_VERSION}); restart the daemon"
+        )));
+    }
+    let len = header & 0x00ff_ffff;
     if len > MAX_FRAME_SIZE {
         return Err(invalid_data("frame too large"));
     }
@@ -234,7 +250,42 @@ impl IpcStream {
         let inner = std::os::unix::net::UnixStream::connect(path)?;
         #[cfg(windows)]
         let inner = uds_windows::UnixStream::connect(path)?;
-        Ok(Self { inner })
+        let stream = Self { inner };
+        #[cfg(target_os = "linux")]
+        stream.check_peer_uid()?;
+        Ok(stream)
+    }
+
+    /// Fail unless our own user runs the peer. The `/tmp` fallback socket
+    /// path is guessable, so another user could listen there first.
+    #[cfg(target_os = "linux")]
+    fn check_peer_uid(&self) -> io::Result<()> {
+        use std::os::fd::AsRawFd;
+        // SAFETY: `ucred` is plain data; all zero is a valid value.
+        let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
+        let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+        // SAFETY: valid fd; `cred` and `len` describe a writable buffer.
+        let rc = unsafe {
+            libc::getsockopt(
+                self.inner.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_PEERCRED,
+                (&raw mut cred).cast(),
+                &mut len,
+            )
+        };
+        if rc != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: `getuid` has no preconditions and cannot fail.
+        let uid = unsafe { libc::getuid() };
+        if cred.uid != uid {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("the socket belongs to uid {}, not {uid}", cred.uid),
+            ));
+        }
+        Ok(())
     }
 
     pub fn set_read_timeout(&self, dur: Option<Duration>) -> io::Result<()> {
@@ -473,10 +524,26 @@ mod tests {
 
     #[test]
     fn oversize_frame_rejected_on_read() {
-        let mut buf = (MAX_FRAME_SIZE + 1).to_le_bytes().to_vec();
+        let header = (MAX_FRAME_SIZE + 1) | (u32::from(PROTOCOL_VERSION) << 24);
+        let mut buf = header.to_le_bytes().to_vec();
         buf.extend_from_slice(&[0; 8]);
         let err = read_frame::<_, Request>(&mut Cursor::new(buf)).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(err.to_string().contains("too large"), "{err}");
+    }
+
+    #[test]
+    fn other_protocol_version_is_a_clear_error() {
+        let mut buf = Vec::new();
+        write_frame(&mut buf, &Request::Status).unwrap();
+        buf[3] = PROTOCOL_VERSION.wrapping_add(1);
+        let err = read_frame::<_, Request>(&mut Cursor::new(&buf)).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(err.to_string().contains("restart the daemon"), "{err}");
+        // A frame from before the version (high byte 0) too.
+        buf[3] = 0;
+        let err = read_frame::<_, Request>(&mut Cursor::new(&buf)).unwrap_err();
+        assert!(err.to_string().contains("different versions"), "{err}");
     }
 
     #[test]

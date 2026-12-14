@@ -202,12 +202,10 @@ impl Stage {
         let name = file_name(output);
         match msg {
             SaveMsg::Done => {
-                let purge_original = self.purge_original_after_trim && output != job.source;
                 self.show_snack(false, format!("Saved as {name}"), cx);
                 cx.emit(StageEvent::Created {
                     path: output.to_path_buf(),
                     source: job.source.clone(),
-                    purge_original,
                 });
             }
             SaveMsg::Cancelled => {
@@ -259,7 +257,6 @@ impl Stage {
                         cx.emit(StageEvent::Created {
                             path,
                             source: job.source.clone(),
-                            purge_original: false,
                         });
                         (false, msg)
                     }
@@ -365,7 +362,6 @@ impl Stage {
                 cx.emit(StageEvent::Created {
                     path,
                     source: job.source.clone(),
-                    purge_original: false,
                 });
                 (false, text)
             }

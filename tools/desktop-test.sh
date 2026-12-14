@@ -7,12 +7,13 @@
 # (run the daemon once by hand to grant it), firefox, ydotool with access
 # to /dev/uinput, ffprobe, nvidia-smi (optional), a release build:
 #   cargo build --release -p revry-daemon -p revry-cli
-# Output: /tmp/revry-desk/ (clips, metrics.txt, daemon.log, desktop.png).
+# Output: a new mktemp dir under /tmp, printed at start (clips, metrics.txt, daemon.log, desktop.png).
 set -u
 WAIT=${1:-75}
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 BIN=$REPO/target/release
-D=/tmp/revry-desk
+D=$(mktemp -d /tmp/revry-desk.XXXXXX)
+echo "output dir: $D"
 VIDEOS=(LXb3EKWsInQ aqz-KE-bpKQ 1La4QzGeaaQ njX2bu-_Vw4 eRsGyueVLvQ R6MlUcmOul8)
 PIDS=()
 
@@ -22,7 +23,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-rm -rf $D; mkdir -p $D/clips
+mkdir -p $D/clips
 cat > $D/config.toml <<EOF
 save_dir = "$D/clips"
 container = "mkv"

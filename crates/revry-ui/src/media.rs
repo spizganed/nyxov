@@ -9,7 +9,7 @@
 
 use std::ffi::{c_int, c_void};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Once};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -527,19 +527,30 @@ struct LoopState {
     max: (u32, u32),
 }
 
-fn apply(cmd: Command, input: &mut VideoInput, st: &mut LoopState) -> Result<Next, MediaError> {
+fn apply(
+    cmd: Command,
+    input: &mut VideoInput,
+    st: &mut LoopState,
+    events: &Sender<DecoderEvent>,
+) -> Next {
     match cmd {
-        Command::Stop => Ok(Next::Stop),
+        Command::Stop => Next::Stop,
         Command::Resize(max) => {
             st.max = max;
-            Ok(Next::Continue)
+            Next::Continue
         }
         Command::Seek { to, generation } => {
-            input.seek(to)?;
+            // A failed seek is reported; the loop stays so a later seek works.
+            if let Err(e) = input.seek(to) {
+                return match events.send(DecoderEvent::Failed(e.0)) {
+                    Ok(()) => Next::Continue,
+                    Err(_) => Next::Stop,
+                };
+            }
             st.generation = generation;
             st.skip_before = to;
             st.eof = false;
-            Ok(Next::Continue)
+            Next::Continue
         }
     }
 }
@@ -572,7 +583,7 @@ fn decode_loop(
 
     loop {
         while let Ok(cmd) = commands.try_recv() {
-            if let Next::Stop = apply(cmd, &mut input, &mut st)? {
+            if let Next::Stop = apply(cmd, &mut input, &mut st, events) {
                 return Ok(());
             }
         }
@@ -585,6 +596,13 @@ fn decode_loop(
                 input = VideoInput::open(path, 0, &[])?;
                 info.hw = None;
                 st.eof = false;
+                // Keep a seek that came before the fallback. If it fails, the
+                // frames before `skip_before` are still skipped.
+                if !st.skip_before.is_zero()
+                    && let Err(e) = input.seek(st.skip_before)
+                {
+                    log::warn!("seek after the CPU fallback: {}", e.0);
+                }
                 continue;
             }
             Err(e) => return Err(e),
@@ -605,7 +623,7 @@ fn decode_loop(
             let Ok(cmd) = commands.recv() else {
                 return Ok(());
             };
-            if let Next::Stop = apply(cmd, &mut input, &mut st)? {
+            if let Next::Stop = apply(cmd, &mut input, &mut st, events) {
                 return Ok(());
             }
             continue;
@@ -636,7 +654,7 @@ fn decode_loop(
             send(events, event) -> res => if res.is_err() { return Ok(()) },
             recv(commands) -> cmd => {
                 let Ok(cmd) = cmd else { return Ok(()) };
-                if let Next::Stop = apply(cmd, &mut input, &mut st)? {
+                if let Next::Stop = apply(cmd, &mut input, &mut st, events) {
                     return Ok(());
                 }
             }
@@ -786,11 +804,21 @@ fn save_png(rgb: &frame::Video, out: &Path) -> Result<(), MediaError> {
     if let Some(dir) = out.parent() {
         std::fs::create_dir_all(dir).map_err(|e| MediaError(e.to_string()))?;
     }
-    let tmp = out.with_extension("png.tmp");
-    image
+    // A unique temp name: two jobs on the same `out` never write one file,
+    // and the rename puts only a complete PNG in place.
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let mut tmp = out.as_os_str().to_owned();
+    tmp.push(format!(".{}.{n}.tmp", std::process::id()));
+    let tmp = PathBuf::from(tmp);
+    let res = image
         .save_with_format(&tmp, image::ImageFormat::Png)
-        .map_err(|e| MediaError(e.to_string()))?;
-    std::fs::rename(&tmp, out).map_err(|e| MediaError(e.to_string()))
+        .map_err(|e| MediaError(e.to_string()))
+        .and_then(|()| std::fs::rename(&tmp, out).map_err(|e| MediaError(e.to_string())));
+    if res.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    res
 }
 
 #[cfg(test)]

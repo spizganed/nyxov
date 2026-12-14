@@ -28,6 +28,9 @@ fn quote(arg: &str) -> String {
                 out.push(c);
             }
             '%' => out.push_str("%%"),
+            // A raw line break would end the key and start a new one.
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
             _ => out.push(c),
         }
     }
@@ -114,16 +117,11 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+/// `revry-daemon.exe` itself: a GUI-subsystem binary, so no console window
+/// opens at login (`revry.exe daemon` is a console program).
 #[cfg(target_os = "windows")]
 fn daemon_command() -> String {
-    let cli = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join("revry.exe")))
-        .filter(|p| p.exists());
-    match cli {
-        Some(p) => format!("\"{}\" daemon", p.display()),
-        None => "revry daemon".to_string(),
-    }
+    format!("\"{}\"", crate::daemon::daemon_program().display())
 }
 
 #[cfg(target_os = "windows")]
@@ -260,6 +258,7 @@ mod tests {
     #[test]
     fn quote_escapes_reserved_characters() {
         assert_eq!(quote(r#"a"b\c%d"#), r#""a\"b\\\\c%%d""#);
+        assert_eq!(quote("a\nExec=x\rb"), r#""a\nExec=x\rb""#);
     }
 
     #[test]

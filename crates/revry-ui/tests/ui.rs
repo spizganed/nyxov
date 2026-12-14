@@ -470,8 +470,8 @@ async fn trim_keys_set_in_and_out_and_save_writes_a_new_clip(cx: &mut TestAppCon
     wait_for(cx, handle, &app, "the saved clip", |app, _| {
         app.selected() == Some(edited.as_path())
     });
-    // Default purge-on-trim removes the original copy once the trimmed clip is saved.
-    assert!(!source.exists());
+    // The original always survives a save.
+    assert!(source.exists());
     let len = revry_ui::media::probe_duration(&edited).unwrap();
     assert!(len < secs(2.0), "saved length {len:?}");
     cx.update_window(handle, |_, window, cx| {

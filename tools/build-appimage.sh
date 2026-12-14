@@ -14,7 +14,7 @@ OUT=$REPO/target-appimage
 # The build image: Ubuntu 26.04 with the packages of release.yml.
 if ! podman image exists "$IMAGE"; then
   podman build -t "$IMAGE" - <<'EOF'
-FROM docker.io/library/ubuntu:26.04
+FROM docker.io/library/ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       ca-certificates curl git build-essential pkg-config clang libclang-dev \
       file rpm desktop-file-utils xz-utils \
@@ -38,7 +38,7 @@ podman run --rm \
     if ! command -v rustup > /dev/null; then
       curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
     fi
-    command -v cargo-packager > /dev/null || cargo install --locked cargo-packager
+    command -v cargo-packager > /dev/null || cargo install --locked --version 0.11.8 cargo-packager
     cargo build --release --locked -p revry-cli -p revry-daemon -p revry-ui
     # cargo-packager 0.11 writes its AppRun with mode 0764, and appimagetool
     # refuses it. A file that exists is kept, so seed it with mode 0755.
@@ -46,6 +46,7 @@ podman run --rm \
     mkdir -p "$d"
     [ -x "$d/AppRun-x86_64" ] || curl -fsSL -o "$d/AppRun-x86_64" \
       https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64
+    echo "f30140a43a0a59e46db21bdefdf749b9e9f2c6946e92afabbacf98b8ae73fb4f  $d/AppRun-x86_64" | sha256sum -c -
     chmod 0755 "$d/AppRun-x86_64"
     # Packager.toml reads the binaries from target/release and writes to
     # target/packager; point both at the container build.

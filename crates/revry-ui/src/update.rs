@@ -3,8 +3,9 @@
 //! The check reads the latest GitHub release. It sends no data about the
 //! user: the request has only the app name and version in the User-Agent.
 //! A self-managed install (AppImage, tarball or Windows installer) can
-//! download the release, verify it against `SHA256SUMS` of the same release
-//! and update itself. Every other install only gets a note on how to update.
+//! download the release, verify the Ed25519 signature of `SHA256SUMS` with
+//! the key built into the app, verify the file against `SHA256SUMS` and
+//! update itself. Every other install only gets a note on how to update.
 
 use std::fs::{self, File};
 use std::io::{Read, Write};
@@ -27,6 +28,12 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const CHECK_EVERY: u64 = 24 * 60 * 60;
 /// The checksum file of a release.
 pub const SUMS: &str = "SHA256SUMS";
+/// The raw 64-byte Ed25519 signature of the exact `SHA256SUMS` bytes.
+pub const SUMS_SIG: &str = "SHA256SUMS.sig";
+/// The raw 32-byte Ed25519 public key that signs `SHA256SUMS`.
+const UPDATE_KEY: &[u8; 32] = include_bytes!("update_key.bin");
+/// How long the update waits for the daemon to finish its saves and exit.
+const DAEMON_STOP_WAIT: Duration = Duration::from_secs(60);
 /// The binaries of the tarball. The install replaces them as a set.
 pub const BINARIES: [&str; 3] = ["revry-daemon", "revry-ui", "revry"];
 /// A file of the tarball that no package or build tree has next to the
@@ -355,15 +362,28 @@ pub fn unix_now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// The two files of `release` that an install needs.
-fn plan<'a>(kind: &InstallKind, release: &'a Release) -> Result<(&'a Asset, &'a Asset), String> {
+/// The three files of `release` that an install needs: the file, the sums
+/// and their signature.
+fn plan<'a>(
+    kind: &InstallKind,
+    release: &'a Release,
+) -> Result<(&'a Asset, &'a Asset, &'a Asset), String> {
     let name = kind
         .asset_name(&release.version)
         .ok_or("This install cannot update itself.")?;
     let find = |wanted: &str| release.assets.iter().find(|a| a.name == wanted);
     let file = find(&name).ok_or_else(|| format!("The release has no file {name}."))?;
     let sums = find(SUMS).ok_or_else(|| format!("The release has no {SUMS}. Not installing."))?;
-    Ok((file, sums))
+    let sig = find(SUMS_SIG)
+        .ok_or_else(|| format!("The release has no {SUMS_SIG}. Not installing."))?;
+    Ok((file, sums, sig))
+}
+
+/// Check that `sig` is the Ed25519 signature of `sums` by `key`.
+fn verify_sums(sums: &[u8], sig: &[u8], key: &[u8]) -> Result<(), String> {
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
+        .verify(sums, sig)
+        .map_err(|_| format!("The signature of {SUMS} is not valid. Not installing."))
 }
 
 /// The hash of `name` in the text of a `SHA256SUMS` file.
@@ -478,12 +498,27 @@ fn sync_dir(dir: &Path) {
 /// Download `release`, verify it and replace this install. The new files
 /// take effect at the next start. On any error the old install stays as it
 /// was.
+///
+/// For `WindowsInstaller`, `Ok` means the daemon stopped and the installer
+/// started. The installer closes this app and starts the new one.
 pub fn install(kind: &InstallKind, release: &Release) -> Result<(), String> {
-    let (file, sums) = plan(kind, release)?;
-    let mut text = String::new();
+    install_with_key(kind, release, UPDATE_KEY)
+}
+
+fn install_with_key(kind: &InstallKind, release: &Release, key: &[u8]) -> Result<(), String> {
+    let (file, sums, sig) = plan(kind, release)?;
+    let mut bytes = Vec::new();
     get(&sums.url, 1 << 20)?
-        .read_to_string(&mut text)
+        .read_to_end(&mut bytes)
         .map_err(|e| format!("Cannot read {SUMS}: {e}"))?;
+    let mut sig_bytes = Vec::new();
+    get(&sig.url, 1024)?
+        .read_to_end(&mut sig_bytes)
+        .map_err(|e| format!("Cannot read {SUMS_SIG}: {e}"))?;
+    // No hash in the sums counts before the signature is good.
+    verify_sums(&bytes, &sig_bytes, key)?;
+    let text =
+        String::from_utf8(bytes).map_err(|_| format!("{SUMS} is not text. Not installing."))?;
     let expected = parse_sums(&text, &file.name).ok_or_else(|| {
         format!(
             "{SUMS} has no valid entry for {}. Not installing.",
@@ -587,12 +622,33 @@ fn stage_and_swap(
             swap_binaries_with(&out, dir, stage, |src, dst| fs::rename(src, dst))?;
         }
         InstallKind::WindowsInstaller(_) => {
+            // The installer kills a running daemon. Stop it first, so it ends
+            // its saves.
+            stop_daemon()?;
             launch_windows_installer(&part)?;
             return Ok(());
         }
         _ => return Err("This install cannot update itself.".into()),
     }
     sync_dir(dir);
+    Ok(())
+}
+
+/// Ask a running daemon to stop and wait until its socket stops answering.
+fn stop_daemon() -> Result<(), String> {
+    use revry_core::ipc::Request;
+    let socket = revry_core::ipc::socket_path();
+    if crate::daemon::request(&socket, &Request::Shutdown).is_err() {
+        // Not running.
+        return Ok(());
+    }
+    let until = std::time::Instant::now() + DAEMON_STOP_WAIT;
+    while crate::daemon::request(&socket, &Request::Status).is_ok() {
+        if std::time::Instant::now() >= until {
+            return Err("The daemon did not stop. Not installing.".into());
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
     Ok(())
 }
 
@@ -764,6 +820,7 @@ mod tests {
         assert!(v("v1.0.0") > v("0.99.99"));
         assert!(v("0.10.0") > v("0.9.0"));
         assert!(v("1.0.0") > v("1.0.0-rc.1"));
+        assert!(v("0.1.0-rc.1") < v("0.1.0"));
         assert!(v("1.0.0-rc.2") > v("1.0.0-rc.1"));
         assert!(v("1.0.0-rc.10") > v("1.0.0-rc.9"));
         assert!(v("1.0.0-rc.1") > v("1.0.0-rc"));
@@ -799,6 +856,9 @@ mod tests {
         assert_eq!(stable.version, "0.2.0");
         assert!(pick(list(), &v("0.2.0")).is_none(), "same version");
         assert!(pick(list(), &v("0.3.0")).is_none());
+        // A release candidate build updates to its final release.
+        let fin = pick(vec![raw("v0.3.0", false, false)], &v("0.3.0-rc.1")).unwrap();
+        assert_eq!(fin.version, "0.3.0");
         let pre = pick(list(), &v("0.2.0-rc.1")).unwrap();
         assert_eq!(pre.version, "0.3.0-rc.1");
     }
@@ -844,6 +904,7 @@ mod tests {
                 "Revry-0.2.0-windows-x64-setup.exe",
                 "revry_0.2.0_amd64.deb",
                 SUMS,
+                SUMS_SIG,
             ],
         );
         let appimage = InstallKind::AppImage("/x".into());
@@ -857,14 +918,18 @@ mod tests {
             "revry-0.2.0-x86_64-linux.tar.gz"
         );
         let win = InstallKind::WindowsInstaller("/x".into());
-        let (win_file, win_sums) = plan(&win, &r).unwrap();
+        let (win_file, win_sums, win_sig) = plan(&win, &r).unwrap();
         assert_eq!(win_file.name, "Revry-0.2.0-windows-x64-setup.exe");
         assert_eq!(win_sums.name, SUMS);
+        assert_eq!(win_sig.name, SUMS_SIG);
+        let mut no_sig = r.clone();
+        no_sig.assets.retain(|a| a.name != SUMS_SIG);
+        assert!(plan(&appimage, &no_sig).unwrap_err().contains(SUMS_SIG));
         let no_sums = release("0.2.0", &["Revry-0.2.0-x86_64.AppImage"]);
         assert!(plan(&appimage, &no_sums).unwrap_err().contains(SUMS));
         let no_win_sums = release("0.2.0", &["Revry-0.2.0-windows-x64-setup.exe"]);
         assert!(plan(&win, &no_win_sums).unwrap_err().contains(SUMS));
-        let no_file = release("0.2.0", &[SUMS]);
+        let no_file = release("0.2.0", &[SUMS, SUMS_SIG]);
         assert!(plan(&appimage, &no_file).is_err());
         assert!(plan(&win, &no_file).is_err());
         assert!(plan(&InstallKind::Package, &r).is_err());
@@ -953,21 +1018,46 @@ mod tests {
         assert!(check(&format!("{base}/nope"), "0.1.0").is_err());
     }
 
+    /// The test signing key. Its public half replaces `UPDATE_KEY`.
+    fn test_key() -> ring::signature::Ed25519KeyPair {
+        ring::signature::Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap()
+    }
+
+    fn test_public() -> Vec<u8> {
+        use ring::signature::KeyPair;
+        test_key().public_key().as_ref().to_vec()
+    }
+
+    fn install(kind: &InstallKind, release: &Release) -> Result<(), String> {
+        install_with_key(kind, release, &test_public())
+    }
+
     /// A release served by a fake host, with the files of a tarball and an
-    /// AppImage and the sums that `sums_for` builds.
+    /// AppImage, the sums that `sums_for` builds and their signature.
     fn fake_release(
         tar: Vec<u8>,
         app: Vec<u8>,
         sums_for: impl Fn(&[u8], &[u8]) -> String,
     ) -> Release {
         let sums = sums_for(&tar, &app).into_bytes();
-        let base = serve(vec![("/tar", tar), ("/app", app), ("/sums", sums)]);
+        let sig = test_key().sign(&sums).as_ref().to_vec();
+        fake_release_signed(tar, app, sums, sig)
+    }
+
+    fn fake_release_signed(tar: Vec<u8>, app: Vec<u8>, sums: Vec<u8>, sig: Vec<u8>) -> Release {
+        let base = serve(vec![
+            ("/tar", tar),
+            ("/app", app),
+            ("/sums", sums),
+            ("/sig", sig),
+        ]);
         release(
             "0.2.0",
             &[
                 "Revry-0.2.0-x86_64.AppImage",
                 "revry-0.2.0-x86_64-linux.tar.gz",
                 SUMS,
+                SUMS_SIG,
             ],
         )
         .with_base(&base)
@@ -978,6 +1068,7 @@ mod tests {
             for a in &mut self.assets {
                 let path = match a.name.as_str() {
                     SUMS => "sums",
+                    SUMS_SIG => "sig",
                     n if n.ends_with(".AppImage") => "app",
                     _ => "tar",
                 };
@@ -1087,6 +1178,34 @@ mod tests {
         assert!(install(&kind, &r).is_err());
         assert_eq!(fs::read_to_string(&target).unwrap(), "old");
         assert!(!dir.path().join(".revry-update").exists());
+    }
+
+    #[test]
+    fn a_bad_or_missing_signature_refuses_the_install() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("Revry.AppImage");
+        fs::write(&target, "old").unwrap();
+        let kind = InstallKind::AppImage(target.clone());
+        let app = b"evil image".to_vec();
+        let sums = good_sums(&[], &app).into_bytes();
+        // Signed by another key.
+        let other = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[9; 32]).unwrap();
+        let sig = other.sign(&sums).as_ref().to_vec();
+        let r = fake_release_signed(vec![], app.clone(), sums.clone(), sig);
+        let err = install(&kind, &r).unwrap_err();
+        assert!(err.contains("signature"), "{err}");
+        // A good signature over other bytes.
+        let sig = test_key().sign(b"other").as_ref().to_vec();
+        let r = fake_release_signed(vec![], app.clone(), sums.clone(), sig);
+        assert!(install(&kind, &r).unwrap_err().contains("signature"));
+        // An empty signature file.
+        let r = fake_release_signed(vec![], app.clone(), sums.clone(), Vec::new());
+        assert!(install(&kind, &r).unwrap_err().contains("signature"));
+        // No signature file in the release.
+        let mut r = fake_release(vec![], app, good_sums);
+        r.assets.retain(|a| a.name != SUMS_SIG);
+        assert!(install(&kind, &r).unwrap_err().contains(SUMS_SIG));
+        assert_eq!(fs::read_to_string(&target).unwrap(), "old");
     }
 
     #[test]

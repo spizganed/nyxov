@@ -1,7 +1,7 @@
 //! UI preferences: `$XDG_CONFIG_HOME/revry/ui.toml`, next to `config.toml`.
 //!
 //! The daemon does not read this file. A missing file or key gives the
-//! default. A bad file gives the defaults and one log line.
+//! default. A bad file gives the defaults, one log line and a `ui.toml.bak` copy.
 
 use std::path::{Path, PathBuf};
 
@@ -46,8 +46,6 @@ pub struct Prefs {
     /// What happens when clicking the window close button. `None` asks once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub close_action: Option<CloseAction>,
-    /// Delete/trash the original clip after saving a trimmed clip.
-    pub purge_original_after_trim: bool,
     /// Preferred input microphone device name (PipeWire `node.name`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mic_device: Option<String>,
@@ -70,7 +68,6 @@ impl Default for Prefs {
             muted: false,
             start_with_system: true,
             close_action: None,
-            purge_original_after_trim: true,
             mic_device: None,
             starred: Vec::new(),
             muted_tracks: Vec::new(),
@@ -87,7 +84,14 @@ impl Prefs {
     pub fn load(path: &Path) -> Self {
         match std::fs::read_to_string(path) {
             Ok(text) => toml::from_str(&text).unwrap_or_else(|err| {
-                log::warn!("ignoring {}: {err}", path.display());
+                // Keep the bad file: the next save overwrites `ui.toml`.
+                let bak = path.with_extension("toml.bak");
+                let kept = std::fs::copy(path, &bak).is_ok();
+                log::warn!(
+                    "ignoring {}: {err}; copy kept at {} ({kept})",
+                    path.display(),
+                    bak.display()
+                );
                 Self::default()
             }),
             Err(_) => Self::default(),
@@ -188,7 +192,6 @@ mod tests {
             muted: true,
             start_with_system: false,
             close_action: Some(CloseAction::Tray),
-            purge_original_after_trim: false,
             mic_device: Some("alsa_input.usb-mic".into()),
             starred: vec!["clip.mkv".into()],
             muted_tracks: vec!["Spotify".into()],
@@ -209,7 +212,12 @@ mod tests {
             (Prefs::load(&path).volume, Prefs::load(&path).muted),
             (100, false)
         );
+        // A removed key from an old file still loads.
+        std::fs::write(&path, "purge_original_after_trim = true\nvolume = 7").unwrap();
+        assert_eq!(Prefs::load(&path).volume, 7);
         std::fs::write(&path, "theme = 5").unwrap();
         assert_eq!(Prefs::load(&path), Prefs::default());
+        let bak = std::fs::read_to_string(path.with_extension("toml.bak")).unwrap();
+        assert_eq!(bak, "theme = 5");
     }
 }

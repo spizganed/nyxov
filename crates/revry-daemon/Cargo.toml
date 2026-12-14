@@ -36,7 +36,7 @@ png = "0.18"
 signal-hook.workspace = true
 notify-rust = { version = "4.19", default-features = false, features = ["z"] }
 tray-icon = { version = "0.28", default-features = false, features = ["ksni"] }
-ashpd = { version = "0.14", features = ["global_shortcuts"] }
+ashpd = { version = "0.14", default-features = false, features = ["async-io", "global_shortcuts"] }
 x11rb = { version = "0.14", features = ["xkb", "randr"] }
 futures-util = { version = "0.3", default-features = false }
 

@@ -225,7 +225,7 @@ pub fn save(
 /// failing with `EINVAL` when fine-grained input timestamps collide after
 /// rescaling to a coarser container time base (e.g. MKV `1/1000`) or when
 /// a stream hiccups backwards, while preserving valid negative B-frame DTS.
-fn sanitize_packet_ts(pts: i64, dts: i64, last_dts: &mut Option<i64>) -> (i64, i64) {
+pub(crate) fn sanitize_packet_ts(pts: i64, dts: i64, last_dts: &mut Option<i64>) -> (i64, i64) {
     let mut dts = dts;
     if let Some(prev) = *last_dts
         && dts <= prev
@@ -390,7 +390,13 @@ pub(crate) enum Pick {
     Skip,
     /// All kept streams passed the range end.
     Stop,
+    /// No reference keyframe came within `MAX_HOLD_NS` of the first held
+    /// packet: the range has no start.
+    NoStart,
 }
+
+/// How long other streams wait for the reference keyframe of a range.
+const MAX_HOLD_NS: i64 = 30_000_000_000;
 
 /// Packet selection of `remux`. It has no I/O, so unit tests cover it.
 ///
@@ -402,7 +408,8 @@ pub(crate) enum Pick {
 ///   `out`.
 /// - Each other stream is selected by its own timestamps: a packet is
 ///   written if `start <= pts < out`. Packets read before the start is known
-///   are held and asked again.
+///   are held and asked again. A hold longer than `MAX_HOLD_NS` gives
+///   `NoStart`.
 /// - A stream is done at its first packet with a timestamp at or after
 ///   `out`. When all kept streams are done, the selection stops.
 pub(crate) struct Selector {
@@ -414,6 +421,8 @@ pub(crate) struct Selector {
     /// The reference stream is decoded and cut later, so it keeps its
     /// packets before the start (the decoder needs them).
     preroll: bool,
+    /// The time of the first held packet.
+    hold_from: Option<i64>,
 }
 
 impl Selector {
@@ -424,6 +433,7 @@ impl Selector {
             start_ns: if range_ns.is_some() { None } else { Some(0) },
             done: kept.iter().map(|k| !k).collect(),
             preroll: false,
+            hold_from: None,
         }
     }
 
@@ -480,6 +490,11 @@ impl Selector {
             }
         } else {
             let Some(start) = self.start_ns else {
+                if let Some(t) = pts_ns.or(dts_ns)
+                    && t - *self.hold_from.get_or_insert(t) > MAX_HOLD_NS
+                {
+                    return Pick::NoStart;
+                }
                 return Pick::Hold;
             };
             match pts_ns.or(dts_ns) {
@@ -569,6 +584,7 @@ fn remux_inner(input: &Path, output: &Path, opts: &RemuxOptions) -> Result<(), E
                 held.push((i, pkt));
                 continue;
             }
+            Pick::NoStart => return Err(EncodeError::Empty),
             Pick::Write => {}
         }
         let start = select.start_ns().unwrap_or(0);
@@ -669,6 +685,21 @@ mod tests {
         // Held packets asked again: before the start, skip; after, write.
         assert_eq!(s.pick(1, true, Some(900 * MS), None), Pick::Skip);
         assert_eq!(s.pick(1, true, Some(950 * MS), None), Pick::Write);
+    }
+
+    #[test]
+    fn trim_stops_holding_without_video_keyframe() {
+        let mut s = Selector::new(Some((1000 * MS, 3000 * MS)), 0, &[true, true]);
+        assert_eq!(s.pick(1, true, Some(900 * MS), None), Pick::Hold);
+        assert_eq!(s.pick(0, false, Some(950 * MS), None), Pick::Skip);
+        assert_eq!(
+            s.pick(1, true, Some(900 * MS + MAX_HOLD_NS), None),
+            Pick::Hold
+        );
+        assert_eq!(
+            s.pick(1, true, Some(901 * MS + MAX_HOLD_NS), None),
+            Pick::NoStart
+        );
     }
 
     #[test]

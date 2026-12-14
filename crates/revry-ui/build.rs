@@ -8,7 +8,13 @@ fn main() {
             "FileDescription",
             "Revry — Hardware-accelerated replay buffer",
         );
-        let app_ver = format!("{}.0", env!("CARGO_PKG_VERSION"));
+        // The manifest needs four numbers; a pre-release tag (`-rc.1`) is not one.
+        let app_ver = format!(
+            "{}.{}.{}.0",
+            env!("CARGO_PKG_VERSION_MAJOR"),
+            env!("CARGO_PKG_VERSION_MINOR"),
+            env!("CARGO_PKG_VERSION_PATCH")
+        );
         let comctl_ver = concat!("6.0", ".0.0");
         // Embed Common Controls v6 (required by gpui-fast's TaskDialogIndirect)
         // and PerMonitorV2 DPI awareness.

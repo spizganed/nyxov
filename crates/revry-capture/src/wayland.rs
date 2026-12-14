@@ -487,11 +487,6 @@ fn capture_thread(
 /// number, so a buffer that the stream removed is never queued.
 type LiveBuffers = Rc<RefCell<HashMap<usize, u64>>>;
 
-/// How long `on_process` waits for the producer to finish a frame (the
-/// acquire point of explicit sync). The producer signals it before it
-/// sends the buffer in all normal cases.
-const ACQUIRE_TIMEOUT_MS: u64 = 100;
-
 /// Per-stream state that the listener callbacks share.
 struct StreamState {
     info: VideoInfoRaw,
@@ -847,7 +842,14 @@ impl Dequeued<'_> {
                 .iter()
                 .all(|d| d.as_raw().type_ == spa::sys::SPA_DATA_SyncObj);
             let Some(timeline) = dup_fd(release.0).filter(|_| is_syncobj) else {
-                // Without its timelines the buffer cannot be used.
+                // Without its timelines the buffer cannot be used. Signal
+                // its release point anyway, so the producer can reuse it.
+                if let Ok(fd) = i32::try_from(release.0)
+                    && fd >= 0
+                    && let Err(e) = dev.signal(fd, release.1)
+                {
+                    log::debug!("explicit sync release failed: errno {e}");
+                }
                 return (&mut [], pts, None);
             };
             self.release = Some(ReleasePoint {
@@ -976,12 +978,13 @@ fn on_process(stream: &pw::stream::Stream, st: &mut StreamState) {
             }
         }
         CapturePath::DmaBuf => {
-            // The producer may still render into the buffer: wait for the
-            // acquire point before the GPU import reads it.
+            // The producer may still render into the buffer. Check the
+            // acquire point without blocking the PipeWire loop: a buffer
+            // that is not ready yet goes back (and is released) unread.
             if let (Some(dev), Some((fd, point))) = (&st.syncobj, acquire)
-                && let Err(e) = dev.wait(fd, point, ACQUIRE_TIMEOUT_MS)
+                && let Err(e) = dev.wait(fd, point, 0)
             {
-                log::debug!("DMA-BUF acquire point did not signal: errno {e}");
+                log::debug!("DMA-BUF acquire point not signaled yet: errno {e}");
                 count_drop(&st.diag);
                 return;
             }

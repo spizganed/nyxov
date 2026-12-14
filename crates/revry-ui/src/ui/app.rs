@@ -190,18 +190,13 @@ impl RevryApp {
                 opts.cloud.clone(),
             );
             stage.init_volume(opts.prefs.volume, opts.prefs.muted, cx);
-            stage.set_purge_original_after_trim(opts.prefs.purge_original_after_trim);
             stage
         });
         let stage_events = cx.subscribe_in(
             &stage,
             window,
             |this, _, ev: &StageEvent, window, cx| match ev {
-                StageEvent::Created {
-                    path,
-                    source,
-                    purge_original,
-                } => this.on_created(path, source, *purge_original, cx),
+                StageEvent::Created { path, source } => this.on_created(path, source, cx),
                 StageEvent::OpenCloud => this.open_settings(Category::Cloud, window, cx),
                 StageEvent::Volume { volume, muted } => {
                     this.prefs.volume = *volume;
@@ -243,7 +238,7 @@ impl RevryApp {
             |this, input, ev: &InputEvent, window, cx| match ev {
                 InputEvent::Change => {
                     this.query = input.read(cx).value().to_string();
-                    this.refresh_shown();
+                    this.refresh_shown(cx);
                     cx.notify();
                 }
                 InputEvent::PressEnter { .. } => this.open_first_match(window, cx),
@@ -301,7 +296,7 @@ impl RevryApp {
                         let has_duration = meta.duration.is_some();
                         this.meta.insert(meta.path.clone(), meta);
                         if has_duration {
-                            this.refresh_shown();
+                            this.refresh_shown(cx);
                         }
                         this.refresh_stage_title(cx);
                         cx.notify();
@@ -417,6 +412,8 @@ impl RevryApp {
             app.open_wizard(window, cx);
         }
         if let Some(path) = app.opts.open.clone() {
+            // A relative path must match the scanned path of the same clip.
+            let path = std::fs::canonicalize(&path).unwrap_or(path);
             if let Some(bench) = app.opts.bench {
                 app.stage.update(cx, |stage, _| stage.start_bench(bench));
             }
@@ -439,7 +436,7 @@ impl RevryApp {
         &self.shown_cache
     }
 
-    fn refresh_shown(&mut self) {
+    fn refresh_shown(&mut self, cx: &mut Context<Self>) {
         let mut shown = library::arrange(&self.clips, self.prefs.sort, &self.query, |c| {
             self.meta.get(&c.path).and_then(|m| m.duration)
         });
@@ -447,6 +444,15 @@ impl RevryApp {
             shown.retain(|&ix| self.prefs.is_starred(&self.clips[ix].path));
         }
         self.shown_cache = shown;
+        // A card the filter hides is no target for Delete or F2.
+        if self.page == Page::Library && !self.is_shown(self.selected.as_deref()) {
+            self.selected = None;
+        }
+        self.sync_stage_nav(cx);
+    }
+
+    fn is_shown(&self, path: Option<&Path>) -> bool {
+        path.is_some_and(|p| self.shown_cache.iter().any(|&ix| self.clips[ix].path.as_path() == p))
     }
 
     pub fn selected(&self) -> Option<&Path> {
@@ -499,7 +505,6 @@ impl RevryApp {
             update: self.update.clone(),
             start_with_system: self.prefs.start_with_system,
             close_action: self.prefs.close_action,
-            purge_original_after_trim: self.prefs.purge_original_after_trim,
             mic_device: self.prefs.mic_device.clone(),
             language: self.prefs.language,
         }
@@ -598,12 +603,6 @@ impl RevryApp {
                 self.prefs.close_action = action;
                 self.save_prefs();
             }
-            SetupEvent::PurgeOriginalAfterTrim(on) => {
-                self.prefs.purge_original_after_trim = on;
-                self.save_prefs();
-                self.stage
-                    .update(cx, |s, _| s.set_purge_original_after_trim(on));
-            }
             SetupEvent::MicDevice(device) => {
                 self.prefs.mic_device = device;
                 self.save_prefs();
@@ -678,7 +677,12 @@ impl RevryApp {
     ) {
         match found {
             Ok(Some(release)) => {
-                if self.prefs.updates == UpdateMode::Auto && self.opts.install.can_self_update() {
+                // The Windows installer takes over the screen: the user starts it.
+                let windows = matches!(self.opts.install, update::InstallKind::WindowsInstaller(_));
+                if self.prefs.updates == UpdateMode::Auto
+                    && self.opts.install.can_self_update()
+                    && !windows
+                {
                     self.install_update(Some(release), cx);
                 } else {
                     self.set_update(UpdateState::Available(release), cx);
@@ -881,43 +885,8 @@ impl RevryApp {
     }
 
     /// Save or Shrink made a new clip: show it, and select it if the stage
-    /// still shows the clip it came from. When `purge_original` is set (trim
-    /// save with delete-original enabled), remove the source clip.
-    fn on_created(
-        &mut self,
-        path: &Path,
-        source: &Path,
-        purge_original: bool,
-        cx: &mut Context<Self>,
-    ) {
-        if purge_original && path != source {
-            self.prefs.rename_star(source, path);
-            self.save_prefs();
-            let clip = self
-                .clips
-                .iter()
-                .find(|c| c.path == source)
-                .cloned()
-                .unwrap_or_else(|| Clip {
-                    path: source.to_path_buf(),
-                    title: String::new(),
-                    bytes: 0,
-                    modified: SystemTime::now(),
-                });
-            self.clips.retain(|c| c.path != source);
-            self.meta.remove(source);
-            self.requested.remove(source);
-            self.refresh_shown();
-            let thumbs_dir = self.opts.thumbs_dir.clone();
-            let src_path = source.to_path_buf();
-            cx.background_executor()
-                .spawn(async move {
-                    if files::trash_clip(&clip, &thumbs_dir).is_err() {
-                        let _ = std::fs::remove_file(&src_path);
-                    }
-                })
-                .detach();
-        }
+    /// still shows the clip it came from.
+    fn on_created(&mut self, path: &Path, source: &Path, cx: &mut Context<Self>) {
         self.rescan(cx);
         let showing = self.stage.read(cx).clip().map(|c| c.path.clone());
         if showing.as_deref() == Some(source) {
@@ -957,14 +926,14 @@ impl RevryApp {
     ) {
         self.dir_stamp = stamp;
         // A clip that is new after the first scan fades in.
-        let known: Option<HashSet<PathBuf>> = (self.library == Library::Ready)
+        let before: Option<HashSet<PathBuf>> = (self.library == Library::Ready)
             .then(|| self.clips.iter().map(|c| c.path.clone()).collect());
         match result {
             Ok(clips) => {
-                if let Some(known) = &known {
+                if let Some(before) = &before {
                     let fresh = clips
                         .iter()
-                        .filter(|c| !known.contains(&c.path))
+                        .filter(|c| !before.contains(&c.path))
                         .map(|c| c.path.clone())
                         .collect();
                     self.fade_in(fresh, cx);
@@ -981,8 +950,7 @@ impl RevryApp {
                 self.clips.clear();
             }
         }
-        self.refresh_shown();
-        self.sync_stage_nav(cx);
+        self.refresh_shown(cx);
         // Drop facts of files that changed or left.
         let known: HashSet<&PathBuf> = self.clips.iter().map(|c| &c.path).collect();
         self.meta.retain(|p, _| known.contains(p));
@@ -992,10 +960,16 @@ impl RevryApp {
                 let _ = self.thumbs.try_send(clip.clone());
             }
         }
-        if let Some(sel) = &self.selected
-            && !self.clips.iter().any(|c| &c.path == sel)
-        {
+        let left = |p: &PathBuf| {
+            before.as_ref().is_some_and(|b| b.contains(p))
+                && !self.clips.iter().any(|c| &c.path == p)
+        };
+        if self.selected.as_ref().is_some_and(left) {
             self.selected = None;
+        }
+        // A clip opened from outside the library never was in it: it stays.
+        let showing = self.stage.read(cx).clip().map(|c| c.path.clone());
+        if showing.as_ref().is_some_and(left) {
             self.page = Page::Library;
             self.stage.update(cx, |stage, cx| stage.close(cx));
         }
@@ -1061,8 +1035,12 @@ impl RevryApp {
         if self.page == Page::Clip {
             self.stage.read(cx).clip().map(|c| c.path.clone())
         } else {
-            self.selected.clone()
+            self.selected.clone().filter(|p| self.is_shown(Some(p.as_path())))
         }
+    }
+
+    fn stage_shows(&self, path: &Path, cx: &App) -> bool {
+        self.stage.read(cx).clip().is_some_and(|c| c.path == path)
     }
 
     /// Open the clip in the player: the Clip page.
@@ -1081,6 +1059,8 @@ impl RevryApp {
                 bytes: std::fs::metadata(path).map_or(0, |m| m.len()),
                 modified: SystemTime::now(),
             });
+        // Enter must not rename the clip that was shown before.
+        self.rename = None;
         self.selected = Some(clip.path.clone());
         let starred = self.prefs.is_starred(&clip.path);
         let muted_tracks = self.prefs.muted_tracks.clone();
@@ -1264,7 +1244,7 @@ impl RevryApp {
     fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search.update(cx, |s, cx| s.set_value("", window, cx));
         self.query.clear();
-        self.refresh_shown();
+        self.refresh_shown(cx);
         window.focus(&self.focus, cx);
         cx.notify();
     }
@@ -1272,7 +1252,7 @@ impl RevryApp {
     fn set_sort(&mut self, sort: SortKey, cx: &mut Context<Self>) {
         self.prefs.sort = sort;
         self.save_prefs();
-        self.refresh_shown();
+        self.refresh_shown(cx);
         self.save_prefs();
         cx.notify();
     }
@@ -1311,7 +1291,7 @@ impl RevryApp {
                 if self.stage.read(cx).clip().map(|c| &c.path) == Some(&path) {
                     self.stage.update(cx, |s, cx| s.set_starred(starred, cx));
                 }
-                self.refresh_shown();
+                self.refresh_shown(cx);
                 self.show_toast(
                     false,
                     if starred {
@@ -1389,7 +1369,7 @@ impl RevryApp {
     /// becomes the selection, and opens when the Clip page is open. A toast
     /// offers Undo.
     fn delete_clip(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        if self.screen != Screen::Main {
+        if self.screen != Screen::Main || self.leaving.as_ref() == Some(&path) {
             return;
         }
         if self.stage.read(cx).job_source() == Some(path.as_path()) {
@@ -1412,6 +1392,11 @@ impl RevryApp {
                 .or_else(|| at.checked_sub(1).and_then(|before| shown.get(before)))
                 .map(|&ix| self.clips[ix].path.clone())
         });
+        // Windows cannot move a file the player still holds open.
+        let reopen = cfg!(windows) && self.stage_shows(&path, cx);
+        if reopen {
+            self.stage.update(cx, |s, cx| s.close(cx));
+        }
         let thumbs_dir = self.opts.thumbs_dir.clone();
         let task = cx
             .background_executor()
@@ -1420,7 +1405,13 @@ impl RevryApp {
             let result = task.await;
             let _ = this.update(cx, |this, cx| match result {
                 Ok(()) => this.collapse_then_delete(path, neighbor, cx),
-                Err(e) => this.show_toast(true, e, None, cx),
+                Err(e) => {
+                    if reopen && this.page == Page::Clip && this.stage.read(cx).clip().is_none()
+                    {
+                        this.open_path(&path, cx);
+                    }
+                    this.show_toast(true, e, None, cx)
+                }
             });
         })
         .detach();
@@ -1439,6 +1430,14 @@ impl RevryApp {
             self.finish_delete(path, neighbor, cx);
             return;
         }
+        // Select the neighbor now: a rescan during the collapse drops the
+        // gone clip, and a second Delete must not hit it again.
+        if self.selected.as_ref() == Some(&path) {
+            self.selected = None;
+            if let Some(next) = &neighbor {
+                self.select_path(next, cx);
+            }
+        }
         self.leaving = Some(path.clone());
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -1456,8 +1455,10 @@ impl RevryApp {
         if self.rename.as_ref().is_some_and(|r| r.path == path) {
             self.rename = None;
         }
-        self.refresh_shown();
-        if self.selected.as_ref() == Some(&path) {
+        // `refresh_shown` drops a selection that left the list.
+        let was_selected = self.selected.as_ref() == Some(&path);
+        self.refresh_shown(cx);
+        if was_selected {
             self.selected = None;
             match neighbor {
                 Some(next) if self.page == Page::Clip => self.open_path(&next, cx),
@@ -1597,12 +1598,20 @@ impl RevryApp {
             return;
         }
         let name = self.rename_input.read(cx).value().to_string();
+        // Windows cannot rename a file the player still holds open.
+        let reopen = cfg!(windows)
+            .then(|| self.stage.read(cx).clip().filter(|c| c.path == path).cloned())
+            .flatten();
+        if reopen.is_some() {
+            self.stage.update(cx, |s, cx| s.close(cx));
+        }
         let result = library::rename_target(&path, &name).and_then(|target| {
             if target != path {
                 files::rename_noreplace(&path, &target)?;
             }
             Ok(target)
         });
+        let open_at = result.as_ref().unwrap_or(&path).clone();
         match result {
             Ok(target) => {
                 self.rename = None;
@@ -1621,6 +1630,14 @@ impl RevryApp {
                 }
                 cx.notify();
             }
+        }
+        if let Some(clip) = reopen {
+            let clip = StageClip {
+                path: open_at,
+                ..clip
+            };
+            self.stage.update(cx, |s, cx| s.open(clip, cx));
+            self.refresh_stage_title(cx);
         }
     }
 
@@ -1642,13 +1659,12 @@ impl RevryApp {
         }
         self.prefs.rename_star(old, &new);
         self.save_prefs();
-        self.refresh_shown();
-        let was_open = self.selected.as_deref() == Some(old);
-        if was_open {
+        if self.selected.as_deref() == Some(old) {
             self.selected = Some(new.clone());
         }
+        self.refresh_shown(cx);
         self.rescan(cx);
-        if was_open && self.page == Page::Clip {
+        if self.stage_shows(old, cx) {
             let clip = self.clips.iter().find(|c| c.path == new).cloned();
             if let Some(clip) = clip {
                 let stage_clip = self.stage_clip(&clip);
@@ -1850,8 +1866,7 @@ impl RevryApp {
                     .tooltip("Show favorite clips only")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.starred_only = !this.starred_only;
-                        this.refresh_shown();
-                        this.sync_stage_nav(cx);
+                        this.refresh_shown(cx);
                         cx.notify();
                     }));
                 el.child(
@@ -2797,7 +2812,7 @@ impl RevryApp {
         )
     }
 
-    /// Escape: close the close dialog, leave full screen, else close the rename field, else the popover or job of the
+    /// Escape: close the close dialog, leave full screen, else close the rename field, else the popover or message of the
     /// stage, else leave the clip. On the Library page it does nothing.
     fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.close_dialog {

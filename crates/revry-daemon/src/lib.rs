@@ -346,12 +346,12 @@ pub struct Daemon {
     wake: Mutex<bool>,
     woken: Condvar,
     job_exe: Option<PathBuf>,
-    /// Number of running Shrink jobs. Shutdown waits for 0.
+    /// Number of running Shrink jobs and clip saves. Shutdown waits for 0.
     jobs: Mutex<usize>,
     jobs_done: Condvar,
 }
 
-/// A running Shrink job. The drop ends it and wakes shutdown.
+/// A running Shrink job or clip save. The drop ends it and wakes shutdown.
 struct JobGuard<'a>(&'a Daemon);
 
 impl Drop for JobGuard<'_> {
@@ -589,8 +589,10 @@ impl Daemon {
     }
 
     /// Save the buffer to a new file in a worker thread and wait for it.
-    /// Then play the save cue (in the background).
+    /// Then play the save cue (in the background). Shutdown waits for the
+    /// save, so an exit never leaves a cut file.
     pub fn clip(&self) -> Result<PathBuf, String> {
+        let _job = self.begin_job().ok_or("the daemon is stopping")?;
         let (live, retained) = {
             let g = lock(&self.inner);
             (
@@ -677,8 +679,8 @@ impl Daemon {
         Ok(output)
     }
 
-    /// Count a new Shrink job. `None` when the daemon is stopping, so
-    /// shutdown never misses a job.
+    /// Count a new Shrink job or clip save. `None` when the daemon is
+    /// stopping, so shutdown never misses a job.
     fn begin_job(&self) -> Option<JobGuard<'_>> {
         let mut n = lock(&self.jobs);
         if self.stop.load(Ordering::Relaxed) {
@@ -688,8 +690,8 @@ impl Daemon {
         Some(JobGuard(self))
     }
 
-    /// Wait until no Shrink job runs, at most [`JOB_WAIT`]. The jobs
-    /// already see the stop flag and remove their files.
+    /// Wait until no Shrink job or clip save runs, at most [`JOB_WAIT`].
+    /// The Shrink jobs already see the stop flag and remove their files.
     fn wait_jobs(&self) {
         let n = lock(&self.jobs);
         let (n, timeout) = self
@@ -697,7 +699,7 @@ impl Daemon {
             .wait_timeout_while(n, JOB_WAIT, |n| *n > 0)
             .unwrap_or_else(|e| e.into_inner());
         if timeout.timed_out() {
-            log::warn!("shutdown: {} shrink job(s) did not end", *n);
+            log::warn!("shutdown: {} job(s) did not end", *n);
         }
     }
 
@@ -732,7 +734,8 @@ impl Daemon {
             });
     }
 
-    /// Stop the pipeline for exit. Wait for the Shrink jobs to clean up.
+    /// Stop the pipeline for exit. Wait for the clip saves to finish and
+    /// the Shrink jobs to clean up.
     pub fn shutdown(&self) {
         self.request_stop();
         self.reconcile();
@@ -881,6 +884,27 @@ fn run_start<T: Send + 'static>(
     }
     let _ = helper.join();
     result
+}
+
+/// Lock `<socket>.lock` next to the socket so only one daemon runs on
+/// it. Take it before [`bind`]: its stale check, remove and bind are not
+/// atomic. Keep the file open while the daemon runs; the lock ends when
+/// it closes. `AddrInUse` when another daemon holds it.
+pub fn lock_instance(socket: &Path) -> io::Result<std::fs::File> {
+    ipc::prepare_socket_dir(socket)?;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(socket.with_extension("lock"))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => Err(io::Error::new(
+            io::ErrorKind::AddrInUse,
+            format!("a daemon already runs on {}", socket.display()),
+        )),
+        Err(std::fs::TryLockError::Error(e)) => Err(e),
+    }
 }
 
 /// Bind the socket at `path`. Remove a stale socket file first.
@@ -1291,6 +1315,17 @@ mod tests {
         let s = d.status();
         assert!(!s.paused && !s.buffering, "{s:?}");
         assert!(*lock(&d.wake));
+    }
+
+    #[test]
+    fn a_second_instance_lock_fails_until_the_first_ends() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sock = tmp.path().join("run").join("daemon.sock");
+        let first = lock_instance(&sock).unwrap();
+        let err = lock_instance(&sock).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::AddrInUse);
+        drop(first);
+        lock_instance(&sock).unwrap();
     }
 
     #[test]

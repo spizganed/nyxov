@@ -8,7 +8,7 @@ use std::sync::atomic::AtomicBool;
 use clap::Parser;
 use revry_core::Config;
 use revry_daemon::pipeline::SyntheticVideo;
-use revry_daemon::{Daemon, Options, bind, logger, run};
+use revry_daemon::{Daemon, Options, bind, lock_instance, logger, run};
 
 #[derive(Parser)]
 #[command(name = "revry-daemon", version, about = "Revry replay buffer daemon")]
@@ -56,8 +56,10 @@ fn main() -> ExitCode {
         }
     };
     let path = args.socket.unwrap_or_else(revry_core::ipc::socket_path);
-    let listener = match bind(&path) {
-        Ok(l) => l,
+    // The lock lives until exit (or the restart below).
+    let bound = lock_instance(&path).and_then(|lock| bind(&path).map(|l| (lock, l)));
+    let (instance, listener) = match bound {
+        Ok(v) => v,
         // A second starter (systemd unit and autostart entry) is no error.
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
             log::info!("{e}; exiting");
@@ -93,6 +95,7 @@ fn main() -> ExitCode {
     run(&listener, &daemon, opts.desktop);
     let _ = std::fs::remove_file(&path);
     log::info!("stopped");
+    drop(instance);
     if daemon.restart_requested() {
         #[cfg(unix)]
         {

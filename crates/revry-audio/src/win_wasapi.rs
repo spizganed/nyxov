@@ -22,11 +22,12 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{CloseHandle, HANDLE, S_OK};
 use windows::Win32::Media::Audio::{
-    AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
+    AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
     AUDCLNT_STREAMFLAGS_LOOPBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
     AUDIOCLIENT_ACTIVATION_PARAMS, AUDIOCLIENT_ACTIVATION_PARAMS_0,
     AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK, AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS,
-    ActivateAudioInterfaceAsync, AudioSessionStateExpired, IActivateAudioInterfaceAsyncOperation,
+    ActivateAudioInterfaceAsync, AudioSessionStateExpired, DEVICE_STATE_ACTIVE, EDataFlow,
+    IActivateAudioInterfaceAsyncOperation,
     IActivateAudioInterfaceCompletionHandler, IActivateAudioInterfaceCompletionHandler_Impl,
     IAudioCaptureClient, IAudioClient, IAudioSessionControl, IAudioSessionControl2,
     IAudioSessionEnumerator, IAudioSessionManager2, IMMDeviceEnumerator, MMDeviceEnumerator,
@@ -44,7 +45,7 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows::Win32::System::Variant::VT_BLOB;
-use windows::core::{HRESULT, IUnknown, Interface, Ref, Result as WinResult, implement};
+use windows::core::{HRESULT, IUnknown, Interface, PWSTR, Ref, Result as WinResult, implement};
 
 use crate::graph::{NodeInfo, NodeKind};
 use crate::mixer::{CHANNELS, SAMPLE_RATE};
@@ -57,6 +58,10 @@ const MIC_NODE_ID: u32 = 2;
 /// Interval between `IAudioSessionEnumerator` rescans to pick up apps that
 /// start playing audio mid-clip.
 const SESSION_RESCAN_INTERVAL: Duration = Duration::from_millis(500);
+/// Interval between checks of the default render and capture devices.
+const DEVICE_CHECK_INTERVAL: Duration = Duration::from_secs(1);
+/// Delay before a pid whose process loopback failed is tried again.
+const ACTIVATION_RETRY: Duration = Duration::from_secs(10);
 /// Amplitude threshold below which a per-app packet is treated as silence.
 const SILENCE_EPS: f32 = 1e-6;
 
@@ -200,7 +205,9 @@ fn stereo_f32_format() -> WAVEFORMATEX {
 }
 
 fn activate_process_loopback_client(pid: u32) -> Result<IAudioClient, AudioError> {
-    let mut params = AUDIOCLIENT_ACTIVATION_PARAMS {
+    // On the heap: after a timeout the async activation may still read
+    // `params` and `prop`, so they are leaked then instead of freed.
+    let params = Box::new(AUDIOCLIENT_ACTIVATION_PARAMS {
         ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
         Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
             ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
@@ -208,11 +215,11 @@ fn activate_process_loopback_client(pid: u32) -> Result<IAudioClient, AudioError
                 ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE,
             },
         },
-    };
+    });
 
     // Wrap `PROPVARIANT` in `ManuallyDrop` so `Drop` does not call
-    // `PropVariantClear` -> `CoTaskMemFree` on our stack-allocated `params`.
-    let prop = ManuallyDrop::new(PROPVARIANT {
+    // `PropVariantClear` -> `CoTaskMemFree` on `params`, which we own.
+    let prop = Box::new(ManuallyDrop::new(PROPVARIANT {
         Anonymous: PROPVARIANT_0 {
             Anonymous: ManuallyDrop::new(PROPVARIANT_0_0 {
                 vt: VT_BLOB,
@@ -222,12 +229,14 @@ fn activate_process_loopback_client(pid: u32) -> Result<IAudioClient, AudioError
                 Anonymous: PROPVARIANT_0_0_0 {
                     blob: BLOB {
                         cbSize: std::mem::size_of::<AUDIOCLIENT_ACTIVATION_PARAMS>() as u32,
-                        pBlobData: (&mut params as *mut AUDIOCLIENT_ACTIVATION_PARAMS).cast::<u8>(),
+                        pBlobData: (&*params as *const AUDIOCLIENT_ACTIVATION_PARAMS)
+                            .cast_mut()
+                            .cast::<u8>(),
                     },
                 },
             }),
         },
-    });
+    }));
 
     let (tx, rx) = mpsc::sync_channel::<()>(1);
     let handler: IActivateAudioInterfaceCompletionHandler = ActivationHandler {
@@ -239,15 +248,19 @@ fn activate_process_loopback_client(pid: u32) -> Result<IAudioClient, AudioError
         ActivateAudioInterfaceAsync(
             VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
             &IAudioClient::IID,
-            Some(&*prop as *const PROPVARIANT),
+            Some(&**prop as *const PROPVARIANT),
             &handler,
         )
     }
     .map_err(|e| AudioError::Wasapi(format!("ActivateAudioInterfaceAsync(pid={pid}): {e}")))?;
 
-    rx.recv_timeout(Duration::from_secs(2)).map_err(|_| {
-        AudioError::Wasapi(format!("ActivateAudioInterfaceAsync(pid={pid}) timed out"))
-    })?;
+    if rx.recv_timeout(Duration::from_secs(2)).is_err() {
+        std::mem::forget(params);
+        std::mem::forget(prop);
+        return Err(AudioError::Wasapi(format!(
+            "ActivateAudioInterfaceAsync(pid={pid}) timed out"
+        )));
+    }
 
     let mut hr = HRESULT(0);
     let mut unk: Option<IUnknown> = None;
@@ -268,11 +281,13 @@ fn activate_process_loopback_client(pid: u32) -> Result<IAudioClient, AudioError
         .map_err(|e| AudioError::Wasapi(format!("cast IAudioClient(pid={pid}): {e}")))
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum DrainStatus {
     Idle,
     Active,
     Disconnected,
+    /// The stream is broken (e.g. `AUDCLNT_E_DEVICE_INVALIDATED`).
+    Failed(String),
 }
 
 struct WasapiStream {
@@ -380,19 +395,24 @@ impl WasapiStream {
         let mut got_any = false;
         loop {
             match unsafe { self.capture.GetNextPacketSize() } {
-                Ok(n) if n > 0 => {}
-                _ => break,
+                Ok(0) => break,
+                Ok(_) => {}
+                Err(e) => return DrainStatus::Failed(format!("GetNextPacketSize: {e}")),
             }
             let mut data_ptr = std::ptr::null_mut();
             let mut num_frames = 0u32;
             let mut flags = 0u32;
-            if unsafe {
-                self.capture
-                    .GetBuffer(&mut data_ptr, &mut num_frames, &mut flags, None, None)
-            }
-            .is_err()
-            {
-                break;
+            let mut qpc_100ns = 0u64;
+            if let Err(e) = unsafe {
+                self.capture.GetBuffer(
+                    &mut data_ptr,
+                    &mut num_frames,
+                    &mut flags,
+                    None,
+                    Some(&mut qpc_100ns as *mut u64),
+                )
+            } {
+                return DrainStatus::Failed(format!("GetBuffer: {e}"));
             }
 
             let sample_count = (num_frames as usize) * (CHANNELS as usize);
@@ -400,7 +420,7 @@ impl WasapiStream {
                 let _ = unsafe { self.capture.ReleaseBuffer(0) };
                 continue;
             }
-            let pts_ns = monotonic_ns();
+            let pts_ns = packet_pts_ns(qpc_100ns, flags, monotonic_ns());
             let is_silent =
                 (flags & (AUDCLNT_BUFFERFLAGS_SILENT.0 as u32)) != 0 || data_ptr.is_null();
 
@@ -443,6 +463,58 @@ impl WasapiStream {
             DrainStatus::Idle
         }
     }
+}
+
+/// Time of the first frame of a packet on the [`monotonic_ns`] clock.
+/// WASAPI gives it as the QPC value in 100 ns units, and `monotonic_ns` is
+/// QPC in ns. A missing, flagged or implausible (over 1 s from `now`)
+/// value falls back to `now`.
+fn packet_pts_ns(qpc_100ns: u64, flags: u32, now: i64) -> i64 {
+    let ts = i64::try_from(qpc_100ns).unwrap_or(0).saturating_mul(100);
+    let flagged = flags & (AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR.0 as u32) != 0;
+    if ts == 0 || flagged || (now - ts).abs() > 1_000_000_000 {
+        now
+    } else {
+        ts
+    }
+}
+
+/// Converts a COM-allocated string and frees it.
+fn take_co_string(s: PWSTR) -> Option<String> {
+    if s.is_null() {
+        return None;
+    }
+    let out = unsafe { s.to_string() }.ok();
+    unsafe { CoTaskMemFree(Some(s.as_ptr().cast())) };
+    out
+}
+
+/// The id of the default endpoint of `flow`, `None` if there is none.
+fn default_device_id(enumerator: &IMMDeviceEnumerator, flow: EDataFlow) -> Option<String> {
+    let device = unsafe { enumerator.GetDefaultAudioEndpoint(flow, eConsole) }.ok()?;
+    take_co_string(unsafe { device.GetId() }.ok()?)
+}
+
+/// Reopens `stream` on the default endpoint when the default device is no
+/// longer `last_id` (the user switched output or input device).
+fn follow_default(
+    enumerator: &IMMDeviceEnumerator,
+    loopback: bool,
+    node_id: u32,
+    last_id: &mut Option<String>,
+    stream: &mut Option<WasapiStream>,
+) {
+    let id = default_device_id(enumerator, if loopback { eRender } else { eCapture });
+    if id == *last_id {
+        return;
+    }
+    let what = if loopback { "output" } else { "input" };
+    log::info!("WASAPI default {what} device changed; reopening");
+    *last_id = id;
+    *stream = None;
+    *stream = WasapiStream::open_endpoint(enumerator, loopback, node_id)
+        .map_err(|e| log::warn!("WASAPI {what} reopen failed: {e}"))
+        .ok();
 }
 
 impl Drop for WasapiStream {
@@ -504,94 +576,107 @@ fn snapshot_processes() -> HashMap<u32, ProcessEntry> {
     map
 }
 
-/// Enumerate non-expired audio sessions on the default render endpoint.
+/// Enumerate non-expired audio sessions on all active render endpoints.
 fn enumerate_sessions(enumerator: &IMMDeviceEnumerator) -> Vec<(u32, Option<String>)> {
     let mut out = Vec::new();
-    let Ok(device) = (unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eConsole) }) else {
-        return out;
-    };
-    let Ok(mgr): Result<IAudioSessionManager2, _> = (unsafe { device.Activate(CLSCTX_ALL, None) })
+    let Ok(devices) = (unsafe { enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) })
     else {
         return out;
     };
-    let Ok(sessions): Result<IAudioSessionEnumerator, _> = (unsafe { mgr.GetSessionEnumerator() })
-    else {
-        return out;
-    };
-    let Ok(count) = (unsafe { sessions.GetCount() }) else {
-        return out;
-    };
+    let device_count = unsafe { devices.GetCount() }.unwrap_or(0);
     let self_pid = std::process::id();
     let mut seen_pids = HashSet::new();
 
-    for i in 0..count {
-        let Ok(ctrl): Result<IAudioSessionControl, _> = (unsafe { sessions.GetSession(i) }) else {
+    for d in 0..device_count {
+        let Ok(device) = (unsafe { devices.Item(d) }) else {
             continue;
         };
-        if let Ok(state) = unsafe { ctrl.GetState() }
-            && state == AudioSessionStateExpired
-        {
-            continue;
-        }
-        let Ok(ctrl2): Result<IAudioSessionControl2, _> = ctrl.cast() else {
+        let Ok(mgr): Result<IAudioSessionManager2, _> =
+            (unsafe { device.Activate(CLSCTX_ALL, None) })
+        else {
             continue;
         };
-        if unsafe { ctrl2.IsSystemSoundsSession() } == S_OK {
-            continue;
-        }
-        let Ok(pid) = (unsafe { ctrl2.GetProcessId() }) else {
+        let Ok(sessions): Result<IAudioSessionEnumerator, _> =
+            (unsafe { mgr.GetSessionEnumerator() })
+        else {
             continue;
         };
-        if pid == 0 || pid == self_pid || !seen_pids.insert(pid) {
+        let Ok(count) = (unsafe { sessions.GetCount() }) else {
             continue;
-        }
+        };
 
-        let display_name = unsafe { ctrl.GetDisplayName() }.ok().and_then(|pwstr| {
-            if pwstr.is_null() {
-                return None;
+        for i in 0..count {
+            let Ok(ctrl): Result<IAudioSessionControl, _> = (unsafe { sessions.GetSession(i) })
+            else {
+                continue;
+            };
+            if let Ok(state) = unsafe { ctrl.GetState() }
+                && state == AudioSessionStateExpired
+            {
+                continue;
             }
-            let s = unsafe { pwstr.to_string() }.ok();
-            unsafe { CoTaskMemFree(Some(pwstr.as_ptr().cast())) };
-            s.map(|v| v.trim().to_string())
-                .filter(|v| !v.is_empty() && !v.starts_with('@'))
-        });
-        out.push((pid, display_name));
+            let Ok(ctrl2): Result<IAudioSessionControl2, _> = ctrl.cast() else {
+                continue;
+            };
+            if unsafe { ctrl2.IsSystemSoundsSession() } == S_OK {
+                continue;
+            }
+            let Ok(pid) = (unsafe { ctrl2.GetProcessId() }) else {
+                continue;
+            };
+            if pid == 0 || pid == self_pid || !seen_pids.insert(pid) {
+                continue;
+            }
+
+            let display_name = unsafe { ctrl.GetDisplayName() }
+                .ok()
+                .and_then(take_co_string)
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty() && !v.starts_with('@'));
+            out.push((pid, display_name));
+        }
     }
     out
 }
 
-/// Drop child PIDs whose ancestor is already being captured under the SAME
-/// track, so `PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE` does not
-/// double-capture audio from multi-process apps.
-fn dedupe_same_track_trees(
+/// Picks the candidates to capture. Process loopback captures a whole
+/// process tree, so:
+/// - a candidate with an excluded descendant is dropped (the exclusion
+///   wins; its own children can still be captured),
+/// - a candidate with a captured ancestor is dropped on any track, as its
+///   audio is already in the ancestor's capture.
+fn dedupe_trees(
     candidates: Vec<(u32, Track, NodeInfo)>,
+    excluded: &[u32],
     procs: &HashMap<u32, ProcessEntry>,
 ) -> Vec<(u32, Track, NodeInfo)> {
-    let pid_track: HashMap<u32, Track> = candidates
+    let blocked: HashSet<u32> = excluded
         .iter()
-        .map(|(pid, track, _)| (*pid, track.clone()))
+        .flat_map(|&pid| ancestors(pid, procs))
         .collect();
-
-    candidates
+    let kept: Vec<_> = candidates
         .into_iter()
-        .filter(|(pid, track, _)| {
-            let mut cur = *pid;
-            for _ in 0..64 {
-                let Some(entry) = procs.get(&cur) else {
-                    break;
-                };
-                let parent = entry.parent_pid;
-                if parent == 0 || parent == cur {
-                    break;
-                }
-                if pid_track.get(&parent) == Some(track) {
-                    return false;
-                }
-                cur = parent;
-            }
-            true
-        })
+        .filter(|(pid, _, _)| !blocked.contains(pid))
+        .collect();
+    let kept_pids: HashSet<u32> = kept.iter().map(|(pid, _, _)| *pid).collect();
+    kept.into_iter()
+        .filter(|(pid, _, _)| !ancestors(*pid, procs).any(|a| kept_pids.contains(&a)))
         .collect()
+}
+
+/// The ancestors of `pid`, nearest first (at most 64, stops at a loop back to `pid`).
+fn ancestors(pid: u32, procs: &HashMap<u32, ProcessEntry>) -> impl Iterator<Item = u32> + '_ {
+    let mut cur = pid;
+    std::iter::from_fn(move || {
+        let parent = procs.get(&cur)?.parent_pid;
+        // Stale parent pids (pid reuse) can form a loop.
+        if parent == 0 || parent == cur || parent == pid {
+            return None;
+        }
+        cur = parent;
+        Some(parent)
+    })
+    .take(64)
 }
 
 fn pid_to_node_id(pid: u32) -> u32 {
@@ -618,12 +703,13 @@ fn sync_app_streams(
     has_mic: bool,
     nodes_out: &Arc<Mutex<Vec<NodeInfo>>>,
     app_streams: &mut HashMap<u32, AppStream>,
-    failed_pids: &mut HashSet<u32>,
+    failed_pids: &mut HashMap<u32, Instant>,
 ) {
     let sessions = enumerate_sessions(enumerator);
     let procs = snapshot_processes();
 
     let mut candidates = Vec::with_capacity(sessions.len());
+    let mut excluded = Vec::new();
     for (pid, display_name) in sessions {
         let exe = procs.get(&pid).map(|p| p.exe.clone());
         let node = NodeInfo {
@@ -634,12 +720,13 @@ fn sync_app_streams(
             app_name: display_name,
             binary: exe,
         };
-        if let Some(track) = classify(&node, rules, None) {
-            candidates.push((pid, track, node));
+        match classify(&node, rules, None) {
+            Some(track) => candidates.push((pid, track, node)),
+            None => excluded.push(pid),
         }
     }
 
-    let desired = dedupe_same_track_trees(candidates, &procs);
+    let desired = dedupe_trees(candidates, &excluded, &procs);
     let desired_map: HashMap<u32, Track> = desired
         .iter()
         .map(|(pid, track, _)| (*pid, track.clone()))
@@ -671,11 +758,13 @@ fn sync_app_streams(
         }
         None => false,
     });
-    failed_pids.retain(|pid| desired_map.contains_key(pid));
+    failed_pids.retain(|pid, _| desired_map.contains_key(pid));
 
     // Open process loopback streams for newly appearing apps.
     for (pid, track, _) in desired {
-        if app_streams.contains_key(&pid) || failed_pids.contains(&pid) {
+        if app_streams.contains_key(&pid)
+            || failed_pids.get(&pid).is_some_and(|t| Instant::now() < *t)
+        {
             continue;
         }
         match WasapiStream::open_process_loopback(pid, pid_to_node_id(pid)) {
@@ -684,6 +773,7 @@ fn sync_app_streams(
                     "WASAPI process loopback opened for '{}' (pid={pid})",
                     track.title()
                 );
+                failed_pids.remove(&pid);
                 app_streams.insert(pid, AppStream { stream, track });
             }
             Err(e) => {
@@ -691,7 +781,7 @@ fn sync_app_streams(
                     "WASAPI process loopback failed for '{}' (pid={pid}): {e}",
                     track.title()
                 );
-                failed_pids.insert(pid);
+                failed_pids.insert(pid, Instant::now() + ACTIVATION_RETRY);
             }
         }
     }
@@ -720,7 +810,8 @@ fn run_wasapi(
         unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
             .map_err(|e| AudioError::Wasapi(format!("CoCreateInstance MMDeviceEnumerator: {e}")))?;
 
-    let mic = match WasapiStream::open_endpoint(&enumerator, false, MIC_NODE_ID) {
+    let mut mic_id = default_device_id(&enumerator, eCapture);
+    let mut mic = match WasapiStream::open_endpoint(&enumerator, false, MIC_NODE_ID) {
         Ok(s) => Some(s),
         Err(e) => {
             log::info!("WASAPI microphone unavailable: {e}");
@@ -733,8 +824,9 @@ fn run_wasapi(
 
     let mut split_supported: Option<bool> = None;
     let mut desktop_loopback: Option<WasapiStream> = None;
+    let mut desktop_id: Option<String> = None;
     let mut app_streams: HashMap<u32, AppStream> = HashMap::new();
-    let mut failed_pids: HashSet<u32> = HashSet::new();
+    let mut failed_pids: HashMap<u32, Instant> = HashMap::new();
 
     let mut use_split = if current_rules.split {
         let ok = probe_process_loopback();
@@ -754,6 +846,7 @@ fn run_wasapi(
             &mut failed_pids,
         );
     } else {
+        desktop_id = default_device_id(&enumerator, eRender);
         desktop_loopback = match WasapiStream::open_endpoint(&enumerator, true, DESKTOP_NODE_ID) {
             Ok(s) => Some(s),
             Err(e) => {
@@ -767,6 +860,7 @@ fn run_wasapi(
     }
 
     let mut last_scan = Instant::now();
+    let mut last_device_check = Instant::now();
 
     while !stop.load(Ordering::Relaxed) {
         let dirty = rules_dirty.swap(false, Ordering::AcqRel);
@@ -788,6 +882,7 @@ fn run_wasapi(
                         guard.clear();
                     }
                     if desktop_loopback.is_none() {
+                        desktop_id = default_device_id(&enumerator, eRender);
                         match WasapiStream::open_endpoint(&enumerator, true, DESKTOP_NODE_ID) {
                             Ok(s) => desktop_loopback = Some(s),
                             Err(e) => log::warn!("WASAPI loopback unavailable: {e}"),
@@ -809,26 +904,57 @@ fn run_wasapi(
             last_scan = Instant::now();
         }
 
+        if last_device_check.elapsed() >= DEVICE_CHECK_INTERVAL {
+            last_device_check = Instant::now();
+            if !use_split {
+                follow_default(
+                    &enumerator,
+                    true,
+                    DESKTOP_NODE_ID,
+                    &mut desktop_id,
+                    &mut desktop_loopback,
+                );
+            }
+            follow_default(&enumerator, false, MIC_NODE_ID, &mut mic_id, &mut mic);
+        }
+
+        // A failed desktop or mic stream ends the thread, so `is_running`
+        // turns false and the caller starts the capture again.
         let mut active = false;
         if let Some(ref lb) = desktop_loopback {
             match lb.drain(&Track::Desktop, &chunks, false) {
                 DrainStatus::Active => active = true,
                 DrainStatus::Idle => {}
                 DrainStatus::Disconnected => break,
+                DrainStatus::Failed(e) => {
+                    return Err(AudioError::Wasapi(format!("desktop loopback: {e}")));
+                }
             }
         }
-        for app in app_streams.values() {
+        let mut failed_apps = Vec::new();
+        for (pid, app) in &app_streams {
             match app.stream.drain(&app.track, &chunks, true) {
                 DrainStatus::Active => active = true,
                 DrainStatus::Idle => {}
                 DrainStatus::Disconnected => return Ok(()),
+                DrainStatus::Failed(e) => {
+                    log::warn!("WASAPI process loopback failed (pid={pid}): {e}");
+                    failed_apps.push(*pid);
+                }
             }
+        }
+        for pid in failed_apps {
+            app_streams.remove(&pid);
+            failed_pids.insert(pid, Instant::now() + ACTIVATION_RETRY);
         }
         if let Some(ref m) = mic {
             match m.drain(&Track::Mic, &chunks, false) {
                 DrainStatus::Active => active = true,
                 DrainStatus::Idle => {}
                 DrainStatus::Disconnected => break,
+                DrainStatus::Failed(e) => {
+                    return Err(AudioError::Wasapi(format!("microphone: {e}")));
+                }
             }
         }
         if !active {
@@ -836,4 +962,87 @@ fn run_wasapi(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn procs(edges: &[(u32, u32)]) -> HashMap<u32, ProcessEntry> {
+        edges
+            .iter()
+            .map(|&(pid, parent_pid)| {
+                (
+                    pid,
+                    ProcessEntry {
+                        exe: format!("p{pid}.exe"),
+                        parent_pid,
+                    },
+                )
+            })
+            .collect()
+    }
+
+    fn cand(pid: u32, app: &str) -> (u32, Track, NodeInfo) {
+        let node = NodeInfo {
+            id: pid_to_node_id(pid),
+            serial: u64::from(pid),
+            node_name: app.into(),
+            kind: NodeKind::AppOutput,
+            app_name: None,
+            binary: None,
+        };
+        (pid, Track::App(app.into()), node)
+    }
+
+    fn pids(v: &[(u32, Track, NodeInfo)]) -> Vec<u32> {
+        let mut p: Vec<u32> = v.iter().map(|(pid, _, _)| *pid).collect();
+        p.sort();
+        p
+    }
+
+    #[test]
+    fn child_of_captured_parent_is_dropped_on_any_track() {
+        // Steam (10) launched a game (20) that launched a helper (30).
+        let procs = procs(&[(10, 1), (20, 10), (30, 20)]);
+        let out = dedupe_trees(
+            vec![cand(10, "Steam"), cand(20, "Game"), cand(30, "Game")],
+            &[],
+            &procs,
+        );
+        assert_eq!(pids(&out), vec![10]);
+    }
+
+    #[test]
+    fn excluded_child_blocks_its_ancestors() {
+        // Parent 10 has an excluded child 20 and a routed child 30.
+        let procs = procs(&[(10, 1), (20, 10), (30, 10)]);
+        let out = dedupe_trees(vec![cand(10, "Launcher"), cand(30, "Game")], &[20], &procs);
+        assert_eq!(pids(&out), vec![30]);
+    }
+
+    #[test]
+    fn unrelated_apps_are_kept() {
+        let procs = procs(&[(10, 1), (20, 1)]);
+        let out = dedupe_trees(vec![cand(10, "A"), cand(20, "B")], &[], &procs);
+        assert_eq!(pids(&out), vec![10, 20]);
+    }
+
+    #[test]
+    fn parent_loop_terminates() {
+        let procs = procs(&[(10, 20), (20, 10)]);
+        let out = dedupe_trees(vec![cand(10, "A")], &[], &procs);
+        assert_eq!(pids(&out), vec![10]);
+    }
+
+    #[test]
+    fn packet_pts_uses_qpc_position() {
+        let now = 5_000_000_000;
+        assert_eq!(packet_pts_ns(49_900_000, 0, now), 4_990_000_000);
+        // Missing, flagged or implausible timestamps fall back to now.
+        assert_eq!(packet_pts_ns(0, 0, now), now);
+        let err = AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR.0 as u32;
+        assert_eq!(packet_pts_ns(49_900_000, err, now), now);
+        assert_eq!(packet_pts_ns(10_000_000, 0, now), now);
+    }
 }

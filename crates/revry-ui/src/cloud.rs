@@ -31,7 +31,7 @@ impl CloudPaths {
     pub fn from_env() -> Self {
         Self {
             bin: None,
-            config: revry_cloud::config_path(),
+            config: revry_cloud::config_path().unwrap_or_default(),
             share: ShareHosts::default(),
         }
     }
@@ -228,7 +228,7 @@ pub fn error_text(e: &CloudError) -> String {
             let m = m.trim_end_matches('.');
             format!("{m}. Check the network, then try again or pick the other host.")
         }
-        CloudError::Cancelled => "Upload cancelled. Nothing was kept.".into(),
+        CloudError::Cancelled => "Upload cancelled. Part of the file may remain on the remote.".into(),
         other => format!("{other}. Try again."),
     }
 }

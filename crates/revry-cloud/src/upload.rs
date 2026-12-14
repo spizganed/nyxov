@@ -8,7 +8,46 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::error::CloudError;
-use crate::rclone::{Rclone, read_lossy_lines, validate_remote_name};
+use crate::rclone::{Rclone, UPLOADS, read_lossy_lines, validate_remote_name};
+
+/// Counts a running upload while it lives.
+struct UploadGuard;
+
+impl UploadGuard {
+    fn new() -> Self {
+        UPLOADS.fetch_add(1, Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Drop for UploadGuard {
+    fn drop(&mut self) {
+        UPLOADS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Ask rclone to stop (SIGTERM on Unix) so it can clean up, then kill it
+/// after 3 s. Partial data can still remain on the remote.
+fn stop(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    {
+        let asked = std::process::Command::new("kill")
+            .args(["-TERM", &child.id().to_string()])
+            .status()
+            .is_ok_and(|s| s.success());
+        if asked {
+            let start = std::time::Instant::now();
+            while start.elapsed() < Duration::from_secs(3) {
+                if matches!(child.try_wait(), Ok(Some(_))) {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
 
 /// One progress report of an upload.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -58,7 +97,7 @@ enum Line {
 impl Rclone {
     /// Upload `local_file` to `remote:folder/<file name>` with `rclone copyto`.
     /// `on_progress` runs for each stats line (about one a second).
-    /// When `cancel` becomes true, rclone is killed and the result is `Cancelled`.
+    /// When `cancel` becomes true, rclone is stopped (SIGTERM, then kill) and the result is `Cancelled`.
     /// The flag is checked about every 50 ms.
     pub fn upload(
         &self,
@@ -79,6 +118,7 @@ impl Rclone {
         } else {
             format!("{remote}:{folder}/{name}")
         };
+        let _guard = UploadGuard::new();
         let mut child = self
             .command()
             .args(["copyto", "--use-json-log", "--stats", "1s", "-v", "--"])
@@ -107,8 +147,7 @@ impl Rclone {
             if cancel.load(Ordering::Relaxed) {
                 // Do not join the reader: a child of rclone can keep the pipe open.
                 // The reader ends when the pipe closes.
-                let _ = child.kill();
-                let _ = child.wait();
+                stop(&mut child);
                 return Err(CloudError::Cancelled);
             }
             match rx.recv_timeout(Duration::from_millis(50)) {
@@ -121,8 +160,7 @@ impl Rclone {
         let _ = reader.join();
         let status = loop {
             if cancel.load(Ordering::Relaxed) {
-                let _ = child.kill();
-                let _ = child.wait();
+                stop(&mut child);
                 return Err(CloudError::Cancelled);
             }
             if let Some(status) = child.try_wait()? {

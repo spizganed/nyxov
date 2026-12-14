@@ -178,8 +178,15 @@ pub fn rename_target(path: &Path, name: &str) -> Result<PathBuf, String> {
     if name.is_empty() {
         return Err("Enter a name.".into());
     }
-    if name.contains(['/', '\0']) {
-        return Err("A name cannot contain a slash.".into());
+    // On Windows `\` and `C:` leave the folder and `name:x` writes an
+    // alternate data stream.
+    let bad: &[char] = if cfg!(windows) {
+        &['/', '\\', ':', '\0']
+    } else {
+        &['/', '\0']
+    };
+    if name.contains(bad) {
+        return Err("A name cannot contain a slash or a colon.".into());
     }
     if name.starts_with('.') {
         return Err("A name cannot start with a dot.".into());
@@ -534,6 +541,11 @@ mod tests {
         assert!(rename_target(&a, "").is_err());
         assert!(rename_target(&a, "  ").is_err());
         assert!(rename_target(&a, "x/y").is_err());
+        assert!(rename_target(&a, "..").is_err());
+        #[cfg(windows)]
+        for bad in [r"x\y", r"..\y", "C:y", "y:stream", r"\\srv\share\y"] {
+            assert!(rename_target(&a, bad).is_err(), "{bad}");
+        }
         assert!(rename_target(&a, ".hidden").is_err());
         assert!(rename_target(&a, "b").unwrap_err().contains("exists"));
         assert!(rename_target(&a, &"n".repeat(300)).is_err());

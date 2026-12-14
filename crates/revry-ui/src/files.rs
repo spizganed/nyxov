@@ -50,8 +50,27 @@ pub fn rename_noreplace(from: &Path, to: &Path) -> Result<(), String> {
     }
 }
 
+/// Rename `from` to `to` in one step. Without `MOVEFILE_REPLACE_EXISTING`
+/// the call fails when `to` exists.
+#[cfg(target_os = "windows")]
+pub fn rename_noreplace(from: &Path, to: &Path) -> Result<(), String> {
+    use windows::Win32::Storage::FileSystem::{MOVE_FILE_FLAGS, MoveFileExW};
+    use windows::core::HSTRING;
+    // SAFETY: both HSTRINGs are valid NUL-terminated wide strings that live
+    // across the call.
+    let r = unsafe { MoveFileExW(&HSTRING::from(from), &HSTRING::from(to), MOVE_FILE_FLAGS(0)) };
+    // The error is an HRESULT that wraps the Win32 code in its low 16 bits.
+    match r.map_err(|e| std::io::Error::from_raw_os_error(e.code().0 & 0xFFFF)) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            Err(crate::library::NAME_TAKEN.into())
+        }
+        Err(e) => Err(format!("Cannot rename the file: {e}.")),
+    }
+}
+
 /// Rename `from` to `to`, failing if `to` already exists.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
 pub fn rename_noreplace(from: &Path, to: &Path) -> Result<(), String> {
     if to.exists() {
         return Err(crate::library::NAME_TAKEN.into());
@@ -263,13 +282,22 @@ pub fn export_gif(
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("clip");
-    let mut out = parent.join(format!("{stem}.gif"));
-    for n in 2..=999 {
-        if !out.exists() {
-            break;
-        }
-        out = parent.join(format!("{stem}_{n}.gif"));
-    }
+    // Reserve the name with `create_new`, so ffmpeg's `-y` only replaces
+    // our own empty file and never a file that appeared after the check.
+    let out = (1..=999)
+        .map(|n| match n {
+            1 => parent.join(format!("{stem}.gif")),
+            n => parent.join(format!("{stem}_{n}.gif")),
+        })
+        .find_map(|p| {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&p)
+                .ok()
+                .map(|_| p)
+        })
+        .ok_or_else(|| "Cannot create the GIF file next to the clip.".to_string())?;
     let mut cmd = Command::new("ffmpeg");
     cmd.arg("-y")
         .stdin(Stdio::null())
@@ -289,9 +317,10 @@ pub fn export_gif(
         "0",
     ])
     .arg(&out);
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("Cannot run ffmpeg for GIF export: {e}."))?;
+    let mut child = cmd.spawn().map_err(|e| {
+        let _ = std::fs::remove_file(&out);
+        format!("Cannot run ffmpeg for GIF export: {e}.")
+    })?;
     let status = loop {
         if cancel.load(Ordering::Relaxed) {
             let _ = child.kill();

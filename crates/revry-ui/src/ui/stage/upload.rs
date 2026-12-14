@@ -165,7 +165,7 @@ impl Stage {
             ),
             Err(revry_cloud::CloudError::Cancelled) => self.show_snack(
                 false,
-                "Upload cancelled. The remote keeps no part of the clip.".into(),
+                "Upload cancelled. A partial copy may remain on the remote.".into(),
                 cx,
             ),
             Err(e) => self.show_snack(

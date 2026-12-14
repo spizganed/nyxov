@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use pipewire as pw;
 use pw::metadata::{Metadata, MetadataListener};
@@ -65,10 +66,15 @@ impl From<pw::Error> for AudioError {
     }
 }
 
+/// Delay before a failed stream is opened again.
+const STREAM_RETRY: Duration = Duration::from_secs(1);
+
 enum Cmd {
     Stop,
     Focus(Option<String>),
     Rules(RoutingRules),
+    /// Plan again (a stream failed).
+    Reconcile,
 }
 
 /// Running audio capture. Drop or `stop` ends it.
@@ -166,6 +172,7 @@ struct StreamData {
     chunks: SyncSender<AudioChunk>,
     dead: Arc<AtomicBool>,
     dropped: u64,
+    cmd: pw::channel::Sender<Cmd>,
 }
 
 struct State {
@@ -179,6 +186,7 @@ struct State {
     captures: HashMap<u32, Capture>,
     chunks: SyncSender<AudioChunk>,
     nodes_out: Arc<Mutex<Vec<NodeInfo>>>,
+    cmd: pw::channel::Sender<Cmd>,
 }
 
 impl State {
@@ -192,7 +200,7 @@ impl State {
             if self.captures.contains_key(&t.id) {
                 continue;
             }
-            match open_capture(&self.core, &t, self.chunks.clone()) {
+            match open_capture(&self.core, &t, self.chunks.clone(), self.cmd.clone()) {
                 Ok(c) => {
                     log::info!(
                         "audio: capture node {} (serial {}) -> {:?}",
@@ -243,6 +251,7 @@ fn run(
         })
         .register();
 
+    let (cmd_tx, cmd_rx) = pw::channel::channel::<Cmd>();
     let state = Rc::new(RefCell::new(State {
         core: core.clone(),
         graph: Graph::default(),
@@ -253,6 +262,7 @@ fn run(
         captures: HashMap::new(),
         chunks,
         nodes_out,
+        cmd: cmd_tx.clone(),
     }));
 
     let reg_weak = registry.downgrade();
@@ -312,7 +322,6 @@ fn run(
         })
         .register();
 
-    let (cmd_tx, cmd_rx) = pw::channel::channel::<Cmd>();
     let quit = mainloop.clone();
     let st_cmd = Rc::downgrade(&state);
     let _attached = cmd_rx.attach(mainloop.loop_(), move |cmd| {
@@ -331,6 +340,7 @@ fn run(
                 s.rules = r;
                 s.reconcile();
             }
+            Cmd::Reconcile => state.borrow_mut().reconcile(),
         }
     });
 
@@ -433,6 +443,7 @@ fn open_capture(
     core: &pw::core::CoreRc,
     t: &CaptureTarget,
     chunks: SyncSender<AudioChunk>,
+    cmd: pw::channel::Sender<Cmd>,
 ) -> Result<Capture, AudioError> {
     let stream = pw::stream::StreamRc::new(core.clone(), "revry-audio", stream_props(t))?;
     let dead = Arc::new(AtomicBool::new(false));
@@ -442,6 +453,7 @@ fn open_capture(
         chunks,
         dead: Arc::clone(&dead),
         dropped: 0,
+        cmd,
     };
     let listener = stream
         .add_local_listener_with_user_data(data)
@@ -449,6 +461,13 @@ fn open_capture(
             if let pw::stream::StreamState::Error(msg) = new {
                 log::warn!("audio: stream for node {} failed: {msg}", d.node_id);
                 d.dead.store(true, Ordering::Relaxed);
+                // Open it again after a delay, so a stream that fails at
+                // once does not spin the loop.
+                let cmd = d.cmd.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(STREAM_RETRY);
+                    let _ = cmd.send(Cmd::Reconcile);
+                });
             }
         })
         .process(on_process)

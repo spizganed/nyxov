@@ -275,7 +275,6 @@ impl Timeline {
 
 struct Track {
     stream: usize,
-    params: codec::Parameters,
     dec: decoder::Audio,
     rs: Option<resampling::Context>,
     in_tb: Rational,
@@ -316,13 +315,12 @@ impl Mixer {
         in_tb: Rational,
         gain: f32,
     ) -> Result<(), EncodeError> {
-        let mut dec = codec::context::Context::from_parameters(params.clone())?.decoder();
+        let mut dec = codec::context::Context::from_parameters(params)?.decoder();
         // Without the packet time base, the decoder does not move the
         // frame times past the skipped samples (Opus pre-skip).
         dec.set_packet_time_base(in_tb);
         self.tracks.push(Track {
             stream,
-            params,
             dec: dec.audio()?,
             rs: None,
             in_tb,
@@ -403,7 +401,7 @@ impl Mixer {
                 line.append_bounded(samples(&conv), Some(out_end_frame));
             }
             line.end = Some(line.end.map_or(out_end_frame, |e| e.max(out_end_frame)));
-            t.reset()?;
+            t.reset();
         }
         self.timeline.horizon = self.timeline.horizon.max(out_end_frame);
         self.mix()
@@ -456,12 +454,11 @@ impl Track {
         ts.rescale(self.in_tb, FRAME_TB) - start_ns.rescale(NS, FRAME_TB) + out_start_frame
     }
 
-    fn reset(&mut self) -> Result<(), EncodeError> {
-        let mut dec = codec::context::Context::from_parameters(self.params.clone())?.decoder();
-        dec.set_packet_time_base(self.in_tb);
-        self.dec = dec.audio()?;
+    /// Makes the drained decoder ready for the next segment. A flush keeps
+    /// the decoder, so it does not drop the Opus pre-skip again at each seam.
+    fn reset(&mut self) {
+        self.dec.flush();
         self.rs = None;
-        Ok(())
     }
 
     fn drain(
@@ -496,7 +493,12 @@ impl Track {
         if f.channel_layout().bits() == 0 {
             f.set_channel_layout(ChannelLayout::default(i32::from(f.channels())));
         }
-        if self.rs.is_none() {
+        // The input format can change mid-stream: a resampler for the old
+        // one would fail.
+        if self.rs.as_ref().is_none_or(|rs| {
+            let i = rs.input();
+            (i.format, i.channel_layout, i.rate) != (f.format(), f.channel_layout(), f.rate())
+        }) {
             self.rs = Some(resampling::Context::get(
                 f.format(),
                 f.channel_layout(),

@@ -305,7 +305,8 @@ fn publish_no_overwrite(part: &Path, output: &Path) -> Result<(), ExportError> {
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
             Err(ExportError::io(output.display().to_string(), e))
         }
-        Err(e) if e.kind() == io::ErrorKind::Unsupported => {
+        // vfat/exfat return EPERM, others ENOTSUP: fall back to a checked rename.
+        Err(_) => {
             if output.symlink_metadata().is_ok() {
                 return Err(ExportError::io(
                     output.display().to_string(),
@@ -315,10 +316,6 @@ fn publish_no_overwrite(part: &Path, output: &Path) -> Result<(), ExportError> {
             std::fs::rename(part, output)
                 .map_err(|e| ExportError::io(format!("rename to {}", output.display()), e))
         }
-        Err(e) => Err(ExportError::io(
-            format!("publish to {}", output.display()),
-            e,
-        )),
     }
 }
 
@@ -641,6 +638,7 @@ fn run(
                 held.push((i, pkt));
                 continue;
             }
+            Pick::NoStart => return Err(EncodeError::Empty.into()),
             Pick::Write => {}
         }
         let start = select.start_ns().unwrap_or(0);
@@ -851,8 +849,16 @@ fn run_multi(
             let tb = job.in_tb[i];
             let pts_ns = pkt.pts().map(|t| to_ns(t, tb));
             let dts_ns = pkt.dts().map(|t| to_ns(t, tb));
+            // A mixed audio packet that straddles the segment start goes in
+            // too: the mixer trims its head, so the seam has no gap.
+            let straddles = matches!(job.lanes[i], Lane::Mix)
+                && pts_ns.is_some_and(|t| {
+                    t < seg.start_ns && t + to_ns(pkt.duration(), tb) > seg.start_ns
+                });
             match select.pick(i, pkt.is_key(), pts_ns, dts_ns) {
-                Pick::Skip | Pick::Hold => continue,
+                Pick::Skip if straddles => {}
+                // An exact selection knows its start: it never holds.
+                Pick::Skip | Pick::Hold | Pick::NoStart => continue,
                 Pick::Stop => break,
                 Pick::Write => {}
             }
@@ -1007,7 +1013,8 @@ fn write_encoded(
     p: &EncodedPacket,
 ) -> Result<(), ExportError> {
     let mut pkt = ff::Packet::copy(&p.data);
-    let dts = p.dts.max(0);
+    // The first Opus packets have a negative time (pre-skip).
+    let dts = p.dts;
     let pts = p.pts.max(dts);
     pkt.set_pts(Some(pts));
     pkt.set_dts(Some(dts));

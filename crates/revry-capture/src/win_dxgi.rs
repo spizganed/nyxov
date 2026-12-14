@@ -269,6 +269,11 @@ fn run_loop(
 
         match res {
             Ok(()) => {
+                // Pointer-only update: the desktop image did not change.
+                if info.LastPresentTime == 0 {
+                    let _ = unsafe { dupl.ReleaseFrame() };
+                    continue;
+                }
                 let pts_ns = monotonic_ns();
                 let acquired = resource.and_then(|r| r.cast::<ID3D11Texture2D>().ok());
                 let frame_result = acquired.map(|tex| {

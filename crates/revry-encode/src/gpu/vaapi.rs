@@ -305,20 +305,14 @@ impl VaapiImporter {
             self.va.sync(&out)?;
             Ok(out)
         });
-        match &result {
-            // The driver rejects the buffer: the caller drops the modifier
-            // and the next frame needs a new graph.
-            Err(e) if e.rejected => self.state = None,
-            // A transient error keeps the graph, so its output frames
-            // context stays the one that the encoder uses. Frames that a
-            // failed run left in the graph could be old (and could
-            // hold fds that the caller closes): remove them.
-            Err(_) => {
-                if let Some(s) = &self.state {
-                    s.graph.discard();
-                }
-            }
-            Ok(_) => {}
+        // Keep the graph on any error, also when the driver rejects the
+        // buffer (the caller drops the modifier): the geometry and fourcc
+        // still match, and its output frames context stays the one that
+        // the encoder uses. Frames that a failed run left in the graph
+        // could be old (and could hold fds that the caller closes):
+        // remove them.
+        if result.is_err() {
+            s.graph.discard();
         }
         result
     }

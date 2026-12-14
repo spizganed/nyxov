@@ -285,8 +285,14 @@ impl Config {
     /// Write the config to `path` and keep what the user wrote there:
     /// comments, key order and keys that Revry does not know. A key that
     /// Revry knows and that this config does not set is removed. A file
-    /// that does not parse is not changed.
+    /// that does not parse is not changed. A symlink stays: the write
+    /// goes to its target.
     pub fn save(&self, path: &Path) -> Result<(), ConfigError> {
+        let target = path
+            .is_symlink()
+            .then(|| std::fs::canonicalize(path).ok())
+            .flatten();
+        let path = target.as_deref().unwrap_or(path);
         let write_err = |e| ConfigError::Write(path.into(), e);
         let old = match std::fs::read_to_string(path) {
             Ok(t) => t,
@@ -310,6 +316,8 @@ impl Config {
             .tempfile_in(dir)
             .map_err(write_err)?;
         io::Write::write_all(&mut tmp, doc.to_string().as_bytes()).map_err(write_err)?;
+        // A crash after the rename must not leave an empty config.
+        tmp.as_file().sync_all().map_err(write_err)?;
         #[cfg(windows)]
         {
             let mut attempt = 0;
@@ -772,6 +780,20 @@ mod tests {
             std::fs::read_to_string(&path).unwrap(),
             "save_dir = [oops\n"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_writes_through_a_symlink() {
+        let tmp = tempfile::tempdir().unwrap();
+        let real = tmp.path().join("dotfiles.toml");
+        std::fs::write(&real, "# mine\n").unwrap();
+        let link = tmp.path().join("config.toml");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        Config::default().save(&link).unwrap();
+        assert!(link.is_symlink());
+        let text = std::fs::read_to_string(&real).unwrap();
+        assert!(text.starts_with("# mine\n") && text.contains("save_dir"), "{text}");
     }
 
     #[test]

@@ -12,7 +12,6 @@
 //! Each backend fails soft: it logs one line and points to `revry clip`
 //! for a compositor bind.
 
-use std::fmt;
 use std::sync::{Arc, Mutex};
 
 use revry_core::ipc::{HotkeyBackend, HotkeyInfo};
@@ -140,174 +139,7 @@ type Fallback = Box<dyn FnOnce() + Send>;
 
 const FALLBACK_HINT: &str = "bind `revry clip` in your compositor config instead";
 
-/// Modifier keys.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Mods {
-    pub ctrl: bool,
-    pub alt: bool,
-    pub shift: bool,
-    pub logo: bool,
-}
-
-/// A parsed key combination, for example `Alt+F10`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Hotkey {
-    pub mods: Mods,
-    /// Key name: `F1`..`F24`, `A`..`Z`, `0`..`9`, `Space`, `Print`,
-    /// `Pause`, `Insert`, `Home`, `End`.
-    pub key: String,
-}
-
-/// Hotkey parse error.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ParseError(pub String);
-
-impl fmt::Display for ParseError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "bad hotkey: {}", self.0)
-    }
-}
-
-impl std::error::Error for ParseError {}
-
-const NAMED: [&str; 6] = ["Space", "Print", "Pause", "Insert", "Home", "End"];
-
-fn normalize_key(k: &str) -> Option<String> {
-    let up = k.to_ascii_uppercase();
-    if up.len() == 1 && up.chars().all(|c| c.is_ascii_alphanumeric()) {
-        return Some(up);
-    }
-    if let Some(n) = up.strip_prefix('F')
-        && let Ok(n) = n.parse::<u8>()
-        && (1..=24).contains(&n)
-    {
-        return Some(format!("F{n}"));
-    }
-    NAMED
-        .iter()
-        .find(|n| n.eq_ignore_ascii_case(k))
-        .map(|n| n.to_string())
-}
-
-impl Hotkey {
-    /// Parse `Mod+Mod+Key`. Case does not matter.
-    pub fn parse(s: &str) -> Result<Self, ParseError> {
-        let parts: Vec<&str> = s.split('+').map(str::trim).collect();
-        let (key, mods_in) = parts
-            .split_last()
-            .filter(|(k, _)| !k.is_empty())
-            .ok_or_else(|| ParseError(s.into()))?;
-        let mut mods = Mods::default();
-        for m in mods_in {
-            match m.to_ascii_lowercase().as_str() {
-                "ctrl" | "control" => mods.ctrl = true,
-                "alt" => mods.alt = true,
-                "shift" => mods.shift = true,
-                "super" | "logo" | "meta" | "win" => mods.logo = true,
-                _ => return Err(ParseError(format!("{s}: unknown modifier {m}"))),
-            }
-        }
-        let key = normalize_key(key).ok_or_else(|| ParseError(format!("{s}: unknown key")))?;
-        Ok(Self { mods, key })
-    }
-
-    /// The key as text, for example `Ctrl+Shift+S`.
-    pub fn label(&self) -> String {
-        let mut out = Vec::new();
-        for (on, name) in [
-            (self.mods.ctrl, "Ctrl"),
-            (self.mods.alt, "Alt"),
-            (self.mods.shift, "Shift"),
-            (self.mods.logo, "Super"),
-        ] {
-            if on {
-                out.push(name);
-            }
-        }
-        out.push(&self.key);
-        out.join("+")
-    }
-
-    /// The trigger in the XDG "shortcuts" format, for example `ALT+F10`.
-    pub fn portal_trigger(&self) -> String {
-        let mut out = Vec::new();
-        for (on, name) in [
-            (self.mods.ctrl, "CTRL"),
-            (self.mods.alt, "ALT"),
-            (self.mods.shift, "SHIFT"),
-            (self.mods.logo, "LOGO"),
-        ] {
-            if on {
-                out.push(name.to_string());
-            }
-        }
-        let key = if self.key.len() == 1 {
-            self.key.to_ascii_lowercase()
-        } else {
-            self.key.clone()
-        };
-        out.push(key);
-        out.join("+")
-    }
-
-    /// The X11 keysym of the key.
-    pub fn x11_keysym(&self) -> u32 {
-        let k = self.key.as_str();
-        if let Some(n) = k.strip_prefix('F').and_then(|n| n.parse::<u32>().ok()) {
-            return 0xffbe + n - 1;
-        }
-        match k {
-            "Space" => 0x20,
-            "Print" => 0xff61,
-            "Pause" => 0xff13,
-            "Insert" => 0xff63,
-            "Home" => 0xff50,
-            "End" => 0xff57,
-            // Letters use the lower case keysym; digits are ASCII.
-            _ => u32::from(k.as_bytes()[0].to_ascii_lowercase()),
-        }
-    }
-
-    /// The Linux input key code (`KEY_*`) of the key, if it has one.
-    pub fn evdev_code(&self) -> Option<u16> {
-        let k = self.key.as_str();
-        if let Some(n) = k.strip_prefix('F').and_then(|n| n.parse::<u16>().ok()) {
-            return match n {
-                1..=10 => Some(58 + n),
-                11 => Some(87),
-                12 => Some(88),
-                13..=24 => Some(183 + n - 13),
-                _ => None,
-            };
-        }
-        let rows: [(&str, u16); 3] = [("QWERTYUIOP", 16), ("ASDFGHJKL", 30), ("ZXCVBNM", 44)];
-        if k.len() == 1 {
-            let c = k.as_bytes()[0];
-            if c.is_ascii_digit() {
-                return Some(if c == b'0' {
-                    11
-                } else {
-                    u16::from(c - b'1') + 2
-                });
-            }
-            for (row, base) in rows {
-                if let Some(i) = row.bytes().position(|b| b == c) {
-                    return Some(base + i as u16);
-                }
-            }
-            return None;
-        }
-        match k {
-            "Space" => Some(57),
-            "Print" => Some(99),
-            "Pause" => Some(119),
-            "Insert" => Some(110),
-            "Home" => Some(102),
-            "End" => Some(107),
-            _ => None,
-        }
-    }
-}
+pub use revry_core::hotkey::{Hotkey, Mods};
 
 /// Handle to open the desktop GlobalShortcuts configuration UI on demand.
 #[derive(Clone, Default)]
@@ -345,6 +177,13 @@ pub fn start(
         Ok(h) => h,
         Err(e) => {
             log::warn!("hotkey: {e}; {FALLBACK_HINT}");
+            *info.lock().unwrap_or_else(|e| e.into_inner()) = HotkeyInfo {
+                backend: HotkeyBackend::None,
+                trigger: None,
+                hint: Some(format!(
+                    "Save key not bound ({e}). Pick another key in Revry setup."
+                )),
+            };
             return;
         }
     };
@@ -384,7 +223,7 @@ mod win {
     use std::sync::{Arc, Mutex, mpsc};
 
     use revry_core::ipc::{HotkeyBackend, HotkeyInfo};
-    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::Foundation::{ERROR_HOTKEY_ALREADY_REGISTERED, LPARAM, WPARAM};
     use windows::Win32::System::Threading::GetCurrentThreadId;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey,
@@ -397,6 +236,9 @@ mod win {
     use super::{Hotkey, Mods, SharedInfo, Trigger, set_info};
 
     const HOTKEY_ID: i32 = 1;
+    /// Retries while another process holds the key: 3 s in total.
+    const REGISTER_TRIES: u32 = 12;
+    const REGISTER_RETRY: std::time::Duration = std::time::Duration::from_millis(250);
 
     pub(super) struct WinHotkey {
         thread_id: u32,
@@ -479,8 +321,20 @@ mod win {
         let Ok(handle) = std::thread::Builder::new()
             .name("revry-hotkey-win".into())
             .spawn(move || {
-                // SAFETY: registering a hotkey on this dedicated thread's message queue.
-                if let Err(e) = unsafe { RegisterHotKey(None, HOTKEY_ID, mods, vk) } {
+                // On a restart the old daemon may hold the key a moment longer.
+                let busy = windows::core::HRESULT::from_win32(ERROR_HOTKEY_ALREADY_REGISTERED.0);
+                let mut tries = 0;
+                let registered = loop {
+                    // SAFETY: registering a hotkey on this dedicated thread's message queue.
+                    match unsafe { RegisterHotKey(None, HOTKEY_ID, mods, vk) } {
+                        Err(e) if e.code() == busy && tries < REGISTER_TRIES => {
+                            tries += 1;
+                            std::thread::sleep(REGISTER_RETRY);
+                        }
+                        r => break r,
+                    }
+                };
+                if let Err(e) = registered {
                     let msg = format!("RegisterHotKey({}) failed: {e}", hotkey.label());
                     log::warn!("hotkey: {msg}");
                     *info.lock().unwrap_or_else(|e| e.into_inner()) = HotkeyInfo {
@@ -850,73 +704,149 @@ mod x11 {
 
 #[cfg(target_os = "linux")]
 mod evdev {
+    use std::collections::HashSet;
     use std::io::Read;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, Mutex, MutexGuard};
+    use std::time::Duration;
 
-    use super::{FALLBACK_HINT, Hotkey, Mods, SharedInfo, Trigger, set_info};
+    use super::{FALLBACK_HINT, Hotkey, Mods, SharedInfo, Trigger, set_info, set_unbound};
     use revry_core::ipc::HotkeyBackend;
 
     const EV_KEY: u16 = 1;
     /// `struct input_event`: timeval, then type, code, value.
     const EVENT_SIZE: usize = std::mem::size_of::<libc::timeval>() + 8;
+    /// How often `/dev/input` is scanned for new devices (replug, resume).
+    const RESCAN: Duration = Duration::from_secs(2);
+    /// Modifier key codes in pairs: left and right Ctrl, Alt, Shift, Super.
+    /// Each has its own bit in [`Readers::mods`].
+    const MOD_KEYS: [u16; 8] = [29, 97, 56, 100, 42, 54, 125, 126];
+
+    /// State of all device readers.
+    #[derive(Default)]
+    struct Readers {
+        /// Devices with a running reader.
+        open: HashSet<PathBuf>,
+        /// One bit for each [`MOD_KEYS`] key held on any device, so a
+        /// modifier on one keyboard and the key on another still match.
+        mods: u8,
+    }
+
+    fn lock(r: &Mutex<Readers>) -> MutexGuard<'_, Readers> {
+        r.lock().unwrap_or_else(|e| e.into_inner())
+    }
 
     pub fn spawn(hotkey: Hotkey, trigger: Trigger, info: SharedInfo) {
         let Some(code) = hotkey.evdev_code() else {
             log::warn!("hotkey evdev: no key code for {}", hotkey.key);
             return;
         };
-        let devices: Vec<_> = std::fs::read_dir("/dev/input")
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| {
-                p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.starts_with("event"))
-            })
-            .collect();
-        let mut opened = 0;
-        for path in devices {
-            let Ok(file) = std::fs::File::open(&path) else {
-                continue;
-            };
-            opened += 1;
-            let (hotkey, trigger) = (hotkey.clone(), trigger.clone());
-            let _ = std::thread::Builder::new()
-                .name("revry-hotkey-evdev".into())
-                .spawn(move || read_loop(file, code, hotkey.mods, &trigger));
-        }
-        if opened == 0 {
-            log::warn!(
-                "hotkey evdev: cannot open /dev/input/event* (join the `input` group); {FALLBACK_HINT}"
-            );
-        } else {
-            log::info!("hotkey evdev: reading {opened} devices");
-            set_info(&info, HotkeyBackend::Evdev, Some(hotkey.label()), &hotkey);
+        let r = std::thread::Builder::new()
+            .name("revry-hotkey-evdev-scan".into())
+            .spawn(move || {
+                let readers = Arc::new(Mutex::new(Readers::default()));
+                let mut bound = None;
+                loop {
+                    scan(&readers, code, hotkey.mods, &trigger);
+                    let n = lock(&readers).open.len();
+                    if bound != Some(n > 0) {
+                        bound = Some(n > 0);
+                        if n > 0 {
+                            log::info!("hotkey evdev: reading {n} devices");
+                            set_info(&info, HotkeyBackend::Evdev, Some(hotkey.label()), &hotkey);
+                        } else {
+                            log::warn!(
+                                "hotkey evdev: cannot open /dev/input/event* (join the `input` group); {FALLBACK_HINT}"
+                            );
+                            set_unbound(&info, HotkeyBackend::Evdev, &hotkey);
+                        }
+                    }
+                    std::thread::sleep(RESCAN);
+                }
+            });
+        if let Err(e) = r {
+            log::warn!("hotkey evdev: thread: {e}");
         }
     }
 
-    fn read_loop(mut file: std::fs::File, code: u16, want: Mods, trigger: &Trigger) {
-        let mut held = Mods::default();
+    /// Start a reader for each `/dev/input/event*` device that has none.
+    fn scan(readers: &Arc<Mutex<Readers>>, code: u16, want: Mods, trigger: &Trigger) {
+        let Ok(dir) = std::fs::read_dir("/dev/input") else {
+            return;
+        };
+        for path in dir.flatten().map(|e| e.path()) {
+            let is_event = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("event"));
+            if !is_event || lock(readers).open.contains(&path) {
+                continue;
+            }
+            let Ok(file) = std::fs::File::open(&path) else {
+                continue;
+            };
+            lock(readers).open.insert(path.clone());
+            let (r, t, p) = (Arc::clone(readers), Arc::clone(trigger), path.clone());
+            let spawned = std::thread::Builder::new()
+                .name("revry-hotkey-evdev".into())
+                .spawn(move || {
+                    read_loop(file, code, want, &t, &r);
+                    log::debug!("hotkey evdev: {} closed", p.display());
+                    forget(&r, &p);
+                });
+            if spawned.is_err() {
+                forget(readers, &path);
+            }
+        }
+    }
+
+    /// Drop a device that has no reader now. Its held modifiers are lost
+    /// with it, so clear them all rather than keep one stuck.
+    fn forget(readers: &Mutex<Readers>, path: &Path) {
+        let mut g = lock(readers);
+        g.open.remove(path);
+        g.mods = 0;
+    }
+
+    /// Read key events until the device fails (unplug).
+    fn read_loop(
+        mut file: std::fs::File,
+        code: u16,
+        want: Mods,
+        trigger: &Trigger,
+        readers: &Mutex<Readers>,
+    ) {
         let mut buf = [0u8; EVENT_SIZE];
         while file.read_exact(&mut buf).is_ok() {
             let t = EVENT_SIZE - 8;
             let ty = u16::from_ne_bytes([buf[t], buf[t + 1]]);
             let c = u16::from_ne_bytes([buf[t + 2], buf[t + 3]]);
             let value = i32::from_ne_bytes([buf[t + 4], buf[t + 5], buf[t + 6], buf[t + 7]]);
-            if ty != EV_KEY {
-                continue;
-            }
-            let down = value != 0;
-            match c {
-                29 | 97 => held.ctrl = down,
-                56 | 100 => held.alt = down,
-                42 | 54 => held.shift = down,
-                125 | 126 => held.logo = down,
-                _ if c == code && value == 1 && held == want => trigger(),
-                _ => {}
+            if ty == EV_KEY && on_key(&mut lock(readers).mods, c, value, code, want) {
+                trigger();
             }
         }
+    }
+
+    /// Apply one key event (`value` 0 up, 1 down, 2 repeat) to the
+    /// modifier bits. True for a press of `key` with exactly `want` held.
+    pub(super) fn on_key(mods: &mut u8, c: u16, value: i32, key: u16, want: Mods) -> bool {
+        if let Some(i) = MOD_KEYS.iter().position(|&k| k == c) {
+            if value == 0 {
+                *mods &= !(1 << i);
+            } else {
+                *mods |= 1 << i;
+            }
+            return false;
+        }
+        let pair = |i: u8| (*mods & (0b11 << i)) != 0;
+        let held = Mods {
+            ctrl: pair(0),
+            alt: pair(2),
+            shift: pair(4),
+            logo: pair(6),
+        };
+        c == key && value == 1 && held == want
     }
 }
 
@@ -971,6 +901,27 @@ mod tests {
         assert!(!f.press());
         f.release();
         assert!(f.press());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn evdev_tracks_left_and_right_modifiers_apart() {
+        let h = Hotkey::parse("Ctrl+F10").unwrap();
+        let key = h.evdev_code().unwrap();
+        let mut m = 0;
+        let mut ev = |c: u16, value: i32| evdev::on_key(&mut m, c, value, key, h.mods);
+        assert!(!ev(key, 1));
+        assert!(!ev(29, 1)); // left Ctrl down
+        assert!(!ev(97, 1)); // right Ctrl down
+        assert!(!ev(97, 0)); // right Ctrl up: left still held
+        assert!(ev(key, 1));
+        assert!(!ev(key, 2)); // auto-repeat
+        assert!(!ev(key, 0));
+        assert!(!ev(42, 1)); // Shift too: no match
+        assert!(!ev(key, 1));
+        assert!(!ev(42, 0));
+        assert!(!ev(29, 0));
+        assert!(!ev(key, 1));
     }
 
     #[test]

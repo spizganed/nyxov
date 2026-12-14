@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -12,7 +15,7 @@ jobs:
   check:
     runs-on: ubuntu-latest
     # Ubuntu 26.04 ships FFmpeg 8, the version that revry-encode targets.
-    container: ubuntu:26.04
+    container: ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
     steps:
       - name: Install system packages
         run: |
@@ -26,10 +29,10 @@ jobs:
             libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libwayland-dev libx11-xcb-dev libxcb-xkb-dev libva-dev
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.100.0
+      - uses: dtolnay/rust-toolchain@fb72c7dba8678c49f2203198a77b99871dcab9f6 # 1.100.0
         with:
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
@@ -38,6 +41,9 @@ jobs:
     runs-on: windows-latest
     env:
       FFMPEG_DIR: C:\ffmpeg
+      FFMPEG_TAG: autobuild-2026-12-14-12-45
+      FFMPEG_ZIP: ffmpeg-n8.1.4-24-ge1b5b997de-win64-gpl-shared-8.1.zip
+      FFMPEG_SHA256: 10952B81BB45C69772EAE396F747CC707619A1009734E041F05F17D572EFE473
       LIBCLANG_PATH: C:\Program Files\LLVM\bin
       RUSTFLAGS: -C link-arg=/STACK:16777216
     steps:
@@ -47,22 +53,24 @@ jobs:
         uses: actions/cache@v4
         with:
           path: C:\ffmpeg
-          key: ffmpeg-n8.1-win64-gpl-shared-v1
+          key: ffmpeg-${{ env.FFMPEG_ZIP }}-${{ env.FFMPEG_SHA256 }}
       - name: Install FFmpeg 8.1
         if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
-          $url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-win64-gpl-shared-8.1.zip"
+          $url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/$env:FFMPEG_TAG/$env:FFMPEG_ZIP"
           $zip = "$env:RUNNER_TEMP\ffmpeg.zip"
           $extract = "$env:RUNNER_TEMP\ffmpeg-extract"
           curl.exe -fsSL -o $zip $url
+          $got = (Get-FileHash -Algorithm SHA256 $zip).Hash
+          if ($got -ne $env:FFMPEG_SHA256) { throw "FFmpeg zip hash mismatch: $got" }
           Expand-Archive -Path $zip -DestinationPath $extract -Force
           $root = Get-ChildItem -Path $extract -Directory | Select-Object -First 1
           Move-Item -Path $root.FullName -Destination $env:FFMPEG_DIR
       - name: Add FFmpeg DLLs to PATH
         shell: pwsh
         run: echo "$env:FFMPEG_DIR\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-      - uses: dtolnay/rust-toolchain@1.100.0
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@fb72c7dba8678c49f2203198a77b99871dcab9f6 # 1.100.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo check --locked --workspace --tests
       - run: cargo test --locked --workspace -- --test-threads=2

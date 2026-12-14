@@ -5,7 +5,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -14,8 +14,8 @@ use crate::nas::NasKind;
 use crate::oauth::OAuthProvider;
 
 /// Path of the Revry-owned rclone config: `$XDG_CONFIG_HOME/revry/rclone.conf`
-/// (on Windows: `%APPDATA%\revry\rclone.conf`).
-pub fn config_path() -> PathBuf {
+/// (on Windows: `%APPDATA%\revry\rclone.conf`). Fails when no home folder is set.
+pub fn config_path() -> Result<PathBuf, CloudError> {
     #[cfg(windows)]
     let base = std::env::var_os("APPDATA")
         .filter(|v| !v.is_empty())
@@ -25,7 +25,7 @@ pub fn config_path() -> PathBuf {
                 .filter(|v| !v.is_empty())
                 .map(|h| PathBuf::from(h).join("AppData").join("Roaming"))
         })
-        .unwrap_or_else(|| PathBuf::from("."));
+        .ok_or_else(no_home)?;
     #[cfg(not(windows))]
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .filter(|v| !v.is_empty())
@@ -35,8 +35,14 @@ pub fn config_path() -> PathBuf {
                 .filter(|v| !v.is_empty())
                 .map(|h| PathBuf::from(h).join(".config"))
         })
-        .unwrap_or_else(|| PathBuf::from("."));
-    base.join("revry").join("rclone.conf")
+        .ok_or_else(no_home)?;
+    Ok(base.join("revry").join("rclone.conf"))
+}
+
+fn no_home() -> CloudError {
+    CloudError::Io(std::io::Error::other(
+        "no home folder: set HOME, XDG_CONFIG_HOME or APPDATA",
+    ))
 }
 
 #[cfg(windows)]
@@ -109,7 +115,7 @@ impl Rclone {
 
     /// Locate rclone and use the default Revry config path.
     pub fn locate() -> Result<Self, CloudError> {
-        Self::new(locate_rclone()?, config_path())
+        Self::new(locate_rclone()?, config_path()?)
     }
 
     /// Limit for the browser step of an OAuth flow. Default 300 s.
@@ -302,6 +308,9 @@ fn restrict_dir(dir: &Path) {
 }
 
 fn ensure_config(path: &Path) -> Result<(), CloudError> {
+    if path.as_os_str().is_empty() {
+        return Err(no_home());
+    }
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
         restrict_dir(dir);
@@ -431,6 +440,10 @@ fn strip_ini_section(ini: &str, section: &str) -> String {
     out
 }
 
+/// Uploads running in this process. rclone rewrites the config when it
+/// refreshes a token, so Revry must not replace the file meanwhile.
+pub(crate) static UPLOADS: AtomicUsize = AtomicUsize::new(0);
+
 /// Insert or replace `[section]` in `config_path` atomically with `0600` mode.
 pub(crate) fn upsert_ini_section(
     config_path: &Path,
@@ -438,6 +451,11 @@ pub(crate) fn upsert_ini_section(
     entries: &[(&str, &str)],
 ) -> Result<(), CloudError> {
     validate_remote_name(section)?;
+    if UPLOADS.load(Ordering::SeqCst) > 0 {
+        return Err(CloudError::Io(std::io::Error::other(
+            "an upload is running: wait for it before changing accounts",
+        )));
+    }
     for (k, v) in entries {
         validate_ini_value(k, "config key")?;
         validate_ini_value(v, k)?;

@@ -71,8 +71,6 @@ pub enum SetupEvent {
     StartWithSystem(bool),
     /// The user changed what happens when closing the window. `ui.toml` keeps it.
     CloseAction(Option<CloseAction>),
-    /// The user toggled deleting the original clip after trim. `ui.toml` keeps it.
-    PurgeOriginalAfterTrim(bool),
     /// The user selected a microphone device. `ui.toml` keeps it.
     MicDevice(Option<String>),
     /// Ask the daemon to open the Wayland GlobalShortcuts picker.
@@ -104,8 +102,6 @@ pub struct SetupOptions {
     pub start_with_system: bool,
     /// What happens when the window close button is clicked.
     pub close_action: Option<CloseAction>,
-    /// Whether to delete/trash the original clip after saving a trimmed clip.
-    pub purge_original_after_trim: bool,
     /// Preferred microphone device name.
     pub mic_device: Option<String>,
     /// Display language preference.
@@ -273,7 +269,6 @@ pub struct Setup {
     update: UpdateState,
     start_with_system: bool,
     close_action: Option<CloseAction>,
-    purge_original_after_trim: bool,
     mic_device: Option<String>,
     gpu: Gpu,
     info: Option<DaemonInfo>,
@@ -405,7 +400,6 @@ impl Setup {
             update: opts.update.clone(),
             start_with_system: opts.start_with_system,
             close_action: opts.close_action,
-            purge_original_after_trim: opts.purge_original_after_trim,
             mic_device: opts.mic_device.clone(),
             gpu,
             info,
