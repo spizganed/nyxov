@@ -19,7 +19,7 @@ revry-audio = { workspace = true }
 revry-cloud = { workspace = true }
 # gpui-kit makes breaking releases each week. Keep the exact pin (ADR 002).
 # No default features: they select the upstream `gpui-pre` engine too.
-gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-fast", "component", "assets"] }
+gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-fast", "component", "assets"] }
 ffmpeg-next = { version = "9.1", default-features = false, features = ["codec", "format", "software-scaling", "software-resampling"] }
 log.workspace = true
 libc.workspace = true
@@ -39,7 +39,7 @@ ring = "0.17"
 trash = "5"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-gpui-kit = { version = "=0.13.0", default-features = false, features = ["x11"] }
+gpui-kit = { version = "=1.0.0", default-features = false, features = ["x11"] }
 # The file manager call (ShowItems). The same major version that GPUI uses.
 zbus = "5"
 pipewire = { version = "0.10", features = ["v0_3_65"] }
@@ -47,13 +47,16 @@ pipewire = { version = "0.10", features = ["v0_3_65"] }
 [target.'cfg(target_os = "windows")'.dependencies]
 rodio = { version = "0.23", default-features = false, features = ["playback"] }
 windows = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Registry", "Win32_System_Threading"] }
+# build.rs embeds our own manifest; stop GPUI Fast from embedding a second one.
+# Same version as gpui-kit uses.
+gpui-fast-platform = { version = "=0.1.23", features = ["windows-manifest-provided-by-host"] }
 
 [target.'cfg(target_os = "windows")'.build-dependencies]
 winresource = "0.1"
 
 [dev-dependencies]
-gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-fast", "component", "assets", "test-support"] }
+gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-fast", "component", "assets", "test-support"] }
 tempfile.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-gpui-kit = { version = "=0.13.0", default-features = false, features = ["x11"] }
+gpui-kit = { version = "=1.0.0", default-features = false, features = ["x11"] }
