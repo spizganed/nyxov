@@ -48,6 +48,7 @@ fn options(save_dir: &Path, cache: &Path) -> AppOptions {
         bench: None,
         install: InstallKind::Other,
         update_api: None,
+        update_key: test_key_public(),
     }
 }
 
@@ -1318,6 +1319,16 @@ fn sha_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
+/// The key that signs the fake releases.
+fn test_key() -> ring::signature::Ed25519KeyPair {
+    ring::signature::Ed25519KeyPair::from_seed_unchecked(&[9; 32]).unwrap()
+}
+
+fn test_key_public() -> Vec<u8> {
+    use ring::signature::KeyPair;
+    test_key().public_key().as_ref().to_vec()
+}
+
 /// A fake GitHub on 127.0.0.1 with release 9.9.9 whose AppImage is `image`.
 fn fake_github(image: &[u8]) -> String {
     use std::io::{BufRead, BufReader, Write};
@@ -1326,12 +1337,14 @@ fn fake_github(image: &[u8]) -> String {
     let release = format!(
         r#"{{"tag_name":"v9.9.9","prerelease":false,"draft":false,"body":"New\n- a faster thing","html_url":"{base}/page","assets":[
 {{"name":"Revry-9.9.9-x86_64.AppImage","browser_download_url":"{base}/app"}},
-{{"name":"SHA256SUMS","browser_download_url":"{base}/sums"}}]}}"#
+{{"name":"SHA256SUMS","browser_download_url":"{base}/sums"}},
+{{"name":"SHA256SUMS.sig","browser_download_url":"{base}/sig"}}]}}"#
     );
     let sums = format!("{}  Revry-9.9.9-x86_64.AppImage\n", sha_hex(image));
     let routes = [
         ("/releases/latest", release.into_bytes()),
         ("/app", image.to_vec()),
+        ("/sig", test_key().sign(sums.as_bytes()).as_ref().to_vec()),
         ("/sums", sums.into_bytes()),
     ];
     std::thread::spawn(move || {

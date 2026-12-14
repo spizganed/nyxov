@@ -5,7 +5,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -440,10 +440,6 @@ fn strip_ini_section(ini: &str, section: &str) -> String {
     out
 }
 
-/// Uploads running in this process. rclone rewrites the config when it
-/// refreshes a token, so Revry must not replace the file meanwhile.
-pub(crate) static UPLOADS: AtomicUsize = AtomicUsize::new(0);
-
 /// Insert or replace `[section]` in `config_path` atomically with `0600` mode.
 pub(crate) fn upsert_ini_section(
     config_path: &Path,
@@ -451,11 +447,6 @@ pub(crate) fn upsert_ini_section(
     entries: &[(&str, &str)],
 ) -> Result<(), CloudError> {
     validate_remote_name(section)?;
-    if UPLOADS.load(Ordering::SeqCst) > 0 {
-        return Err(CloudError::Io(std::io::Error::other(
-            "an upload is running: wait for it before changing accounts",
-        )));
-    }
     for (k, v) in entries {
         validate_ini_value(k, "config key")?;
         validate_ini_value(v, k)?;

@@ -1013,8 +1013,7 @@ fn write_encoded(
     p: &EncodedPacket,
 ) -> Result<(), ExportError> {
     let mut pkt = ff::Packet::copy(&p.data);
-    // The first Opus packets have a negative time (pre-skip).
-    let dts = p.dts;
+    let dts = p.dts.max(0);
     let pts = p.pts.max(dts);
     pkt.set_pts(Some(pts));
     pkt.set_dts(Some(dts));

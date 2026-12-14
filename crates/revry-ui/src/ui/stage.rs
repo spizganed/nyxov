@@ -89,7 +89,10 @@ pub enum StageEvent {
     OpenCloud,
     /// The user changed the player volume (percent) or mute. The app saves
     /// it.
-    Volume { volume: u8, muted: bool },
+    Volume {
+        volume: u8,
+        muted: bool,
+    },
     /// A rename, show or delete of the open clip.
     Clip(ClipAction),
     /// The back button: leave the clip for the library.

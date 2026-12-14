@@ -31,7 +31,7 @@ pub const SUMS: &str = "SHA256SUMS";
 /// The raw 64-byte Ed25519 signature of the exact `SHA256SUMS` bytes.
 pub const SUMS_SIG: &str = "SHA256SUMS.sig";
 /// The raw 32-byte Ed25519 public key that signs `SHA256SUMS`.
-const UPDATE_KEY: &[u8; 32] = include_bytes!("update_key.bin");
+pub const UPDATE_KEY: &[u8; 32] = include_bytes!("update_key.bin");
 /// How long the update waits for the daemon to finish its saves and exit.
 const DAEMON_STOP_WAIT: Duration = Duration::from_secs(60);
 /// The binaries of the tarball. The install replaces them as a set.
@@ -374,8 +374,8 @@ fn plan<'a>(
     let find = |wanted: &str| release.assets.iter().find(|a| a.name == wanted);
     let file = find(&name).ok_or_else(|| format!("The release has no file {name}."))?;
     let sums = find(SUMS).ok_or_else(|| format!("The release has no {SUMS}. Not installing."))?;
-    let sig = find(SUMS_SIG)
-        .ok_or_else(|| format!("The release has no {SUMS_SIG}. Not installing."))?;
+    let sig =
+        find(SUMS_SIG).ok_or_else(|| format!("The release has no {SUMS_SIG}. Not installing."))?;
     Ok((file, sums, sig))
 }
 
@@ -501,11 +501,8 @@ fn sync_dir(dir: &Path) {
 ///
 /// For `WindowsInstaller`, `Ok` means the daemon stopped and the installer
 /// started. The installer closes this app and starts the new one.
-pub fn install(kind: &InstallKind, release: &Release) -> Result<(), String> {
-    install_with_key(kind, release, UPDATE_KEY)
-}
-
-fn install_with_key(kind: &InstallKind, release: &Release, key: &[u8]) -> Result<(), String> {
+/// `key` is the Ed25519 public key that signs `SHA256SUMS`: `UPDATE_KEY`.
+pub fn install(kind: &InstallKind, release: &Release, key: &[u8]) -> Result<(), String> {
     let (file, sums, sig) = plan(kind, release)?;
     let mut bytes = Vec::new();
     get(&sums.url, 1 << 20)?
@@ -1029,7 +1026,7 @@ mod tests {
     }
 
     fn install(kind: &InstallKind, release: &Release) -> Result<(), String> {
-        install_with_key(kind, release, &test_public())
+        super::install(kind, release, &test_public())
     }
 
     /// A release served by a fake host, with the files of a tarball and an

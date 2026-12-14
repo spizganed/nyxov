@@ -134,6 +134,8 @@ pub struct AppOptions {
     pub install: InstallKind,
     /// The release API root. `None` makes no request (tests).
     pub update_api: Option<String>,
+    /// The key that signs releases: `update::UPDATE_KEY` (tests use their own).
+    pub update_key: Vec<u8>,
 }
 
 impl AppOptions {
@@ -163,6 +165,7 @@ impl AppOptions {
             bench: None,
             install: InstallKind::detect_here(),
             update_api: Some(update::API.to_string()),
+            update_key: update::UPDATE_KEY.to_vec(),
         }
     }
 }

@@ -1393,10 +1393,7 @@ impl Setup {
                 (rows, self.audio_advanced(look))
             }
             Category::Saving => {
-                let mut rows = vec![
-                    self.folder_row(look, cx),
-                    self.container_row(look, cx),
-                ];
+                let mut rows = vec![self.folder_row(look, cx), self.container_row(look, cx)];
                 rows.extend(self.key_rows(look, cx));
                 (rows, self.saving_advanced(look, cx))
             }

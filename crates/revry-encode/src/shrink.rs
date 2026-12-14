@@ -38,9 +38,7 @@ use crate::backend::{Backend, BackendPreference, Candidate, Codec, EncoderOption
 use crate::frame::{EncodedPacket, TIME_BASE_DEN};
 use crate::gpu::{self, BufRef};
 use crate::mix::{ALL_TITLE, Mixer, derived_streams};
-use crate::mux::{
-    Container, add_copy_stream, copied_metadata, sanitize_packet_ts, stream_metadata,
-};
+use crate::mux::{Container, add_copy_stream, copied_metadata, stream_metadata};
 use crate::{EncodeError, init};
 
 /// Share of the target size the streams may use. The rest is for the
@@ -681,8 +679,7 @@ impl Out {
     /// Write a packet of the mix to output stream `index`.
     fn write_audio(&mut self, index: usize, p: &EncodedPacket) -> Result<(), ShrinkError> {
         let mut pkt = ff::Packet::copy(&p.data);
-        // The first Opus packets have a negative time (pre-skip).
-        let dts = p.dts;
+        let dts = p.dts.max(0);
         let pts = p.pts.max(dts);
         pkt.set_pts(Some(pts));
         pkt.set_dts(Some(dts));
@@ -962,13 +959,14 @@ impl<'a> VideoPipe<'a> {
                     if let Some(o) = out {
                         pkt.set_stream(self.out_index);
                         pkt.rescale_ts(ENC_TB, o.tb[self.out_index]);
-                        // Keep a negative first dts (B-frames).
-                        let dts = pkt.dts().unwrap_or(0);
-                        let (pts, dts) = sanitize_packet_ts(
-                            pkt.pts().unwrap_or(dts),
-                            dts,
-                            &mut self.last_dts,
-                        );
+                        let mut dts = pkt.dts().unwrap_or(0).max(0);
+                        if let Some(prev) = self.last_dts
+                            && dts <= prev
+                        {
+                            dts = prev + 1;
+                        }
+                        let pts = pkt.pts().unwrap_or(dts).max(dts);
+                        self.last_dts = Some(dts);
                         pkt.set_pts(Some(pts));
                         pkt.set_dts(Some(dts));
                         pkt.write_interleaved(&mut o.octx)?;

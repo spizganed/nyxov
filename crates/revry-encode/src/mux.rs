@@ -225,7 +225,7 @@ pub fn save(
 /// failing with `EINVAL` when fine-grained input timestamps collide after
 /// rescaling to a coarser container time base (e.g. MKV `1/1000`) or when
 /// a stream hiccups backwards, while preserving valid negative B-frame DTS.
-pub(crate) fn sanitize_packet_ts(pts: i64, dts: i64, last_dts: &mut Option<i64>) -> (i64, i64) {
+fn sanitize_packet_ts(pts: i64, dts: i64, last_dts: &mut Option<i64>) -> (i64, i64) {
     let mut dts = dts;
     if let Some(prev) = *last_dts
         && dts <= prev

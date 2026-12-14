@@ -8,23 +8,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::error::CloudError;
-use crate::rclone::{Rclone, UPLOADS, read_lossy_lines, validate_remote_name};
-
-/// Counts a running upload while it lives.
-struct UploadGuard;
-
-impl UploadGuard {
-    fn new() -> Self {
-        UPLOADS.fetch_add(1, Ordering::SeqCst);
-        Self
-    }
-}
-
-impl Drop for UploadGuard {
-    fn drop(&mut self) {
-        UPLOADS.fetch_sub(1, Ordering::SeqCst);
-    }
-}
+use crate::rclone::{Rclone, read_lossy_lines, validate_remote_name};
 
 /// Ask rclone to stop (SIGTERM on Unix) so it can clean up, then kill it
 /// after 3 s. Partial data can still remain on the remote.
@@ -118,7 +102,6 @@ impl Rclone {
         } else {
             format!("{remote}:{folder}/{name}")
         };
-        let _guard = UploadGuard::new();
         let mut child = self
             .command()
             .args(["copyto", "--use-json-log", "--stats", "1s", "-v", "--"])

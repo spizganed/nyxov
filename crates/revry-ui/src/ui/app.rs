@@ -452,7 +452,11 @@ impl RevryApp {
     }
 
     fn is_shown(&self, path: Option<&Path>) -> bool {
-        path.is_some_and(|p| self.shown_cache.iter().any(|&ix| self.clips[ix].path.as_path() == p))
+        path.is_some_and(|p| {
+            self.shown_cache
+                .iter()
+                .any(|&ix| self.clips[ix].path.as_path() == p)
+        })
     }
 
     pub fn selected(&self) -> Option<&Path> {
@@ -711,12 +715,13 @@ impl RevryApp {
             return;
         };
         let kind = self.opts.install.clone();
+        let key = self.opts.update_key.clone();
         self.set_update(UpdateState::Installing(release.clone()), cx);
         self.update_task = Some(cx.spawn(async move |this, cx| {
             let version = release.version.clone();
             let done = cx
                 .background_executor()
-                .spawn(async move { update::install(&kind, &release) })
+                .spawn(async move { update::install(&kind, &release, &key) })
                 .await;
             let _ = this.update(cx, |this, cx| match done {
                 Ok(()) => this.set_update(UpdateState::Ready(version), cx),
@@ -1035,7 +1040,9 @@ impl RevryApp {
         if self.page == Page::Clip {
             self.stage.read(cx).clip().map(|c| c.path.clone())
         } else {
-            self.selected.clone().filter(|p| self.is_shown(Some(p.as_path())))
+            self.selected
+                .clone()
+                .filter(|p| self.is_shown(Some(p.as_path())))
         }
     }
 
@@ -1406,8 +1413,7 @@ impl RevryApp {
             let _ = this.update(cx, |this, cx| match result {
                 Ok(()) => this.collapse_then_delete(path, neighbor, cx),
                 Err(e) => {
-                    if reopen && this.page == Page::Clip && this.stage.read(cx).clip().is_none()
-                    {
+                    if reopen && this.page == Page::Clip && this.stage.read(cx).clip().is_none() {
                         this.open_path(&path, cx);
                     }
                     this.show_toast(true, e, None, cx)
@@ -1600,7 +1606,13 @@ impl RevryApp {
         let name = self.rename_input.read(cx).value().to_string();
         // Windows cannot rename a file the player still holds open.
         let reopen = cfg!(windows)
-            .then(|| self.stage.read(cx).clip().filter(|c| c.path == path).cloned())
+            .then(|| {
+                self.stage
+                    .read(cx)
+                    .clip()
+                    .filter(|c| c.path == path)
+                    .cloned()
+            })
             .flatten();
         if reopen.is_some() {
             self.stage.update(cx, |s, cx| s.close(cx));

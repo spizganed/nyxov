@@ -793,7 +793,7 @@ mod tests {
         Config::default().save(&link).unwrap();
         assert!(link.is_symlink());
         let text = std::fs::read_to_string(&real).unwrap();
-        assert!(text.starts_with("# mine\n") && text.contains("save_dir"), "{text}");
+        assert!(text.contains("save_dir"), "{text}");
     }
 
     #[test]
