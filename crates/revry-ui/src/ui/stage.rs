@@ -93,6 +93,12 @@ pub enum StageEvent {
         volume: u8,
         muted: bool,
     },
+    /// The user set the volume of a track (percent). The app keeps it for
+    /// the next clips.
+    TrackGain {
+        title: String,
+        percent: u16,
+    },
     /// A rename, show or delete of the open clip.
     Clip(ClipAction),
     /// The back button: leave the clip for the library.
@@ -184,6 +190,8 @@ pub struct Stage {
     has_prev: bool,
     has_next: bool,
     default_muted: Vec<String>,
+    /// Remembered track volumes in percent, keyed by lowercase title.
+    default_gains: std::collections::BTreeMap<String, u16>,
     phase: Phase,
     decoder: Option<Decoder>,
     /// The audio of the clip. `None` until the tracks are known, and for a
@@ -260,6 +268,7 @@ impl Stage {
             has_prev: false,
             has_next: false,
             default_muted: Vec::new(),
+            default_gains: Default::default(),
             phase: Phase::Empty,
             decoder: None,
             audio: None,
@@ -400,6 +409,22 @@ impl Stage {
     pub fn set_default_muted(&mut self, tracks: Vec<String>, cx: &mut Context<Self>) {
         self.default_muted = tracks;
         cx.notify();
+    }
+
+    pub fn set_default_gains(
+        &mut self,
+        gains: std::collections::BTreeMap<String, u16>,
+        cx: &mut Context<Self>,
+    ) {
+        self.default_gains = gains;
+        cx.notify();
+    }
+
+    /// The remembered volume of `title`, 1.0 when none.
+    fn default_gain(&self, title: &str) -> f32 {
+        self.default_gains
+            .get(&title.trim().to_lowercase())
+            .map_or(1.0, |p| (f32::from(*p) / 100.0).clamp(0.0, MAX_GAIN))
     }
 
     pub(super) fn is_default_muted(&self, title: &str) -> bool {
@@ -584,16 +609,27 @@ impl Stage {
                 facts.audio.retain(|_| !derived.next().unwrap_or(false));
                 let mut subs = Vec::new();
                 let mut sliders = Vec::new();
-                for ix in 0..facts.audio.len() {
+                for (ix, track) in facts.audio.iter().enumerate() {
+                    let start = self.default_gain(&track.title) * 100.0;
                     let slider = cx.new(|_| {
                         SliderState::new()
                             .min(0.0)
                             .max(MAX_GAIN * 100.0)
                             .step(1.0)
-                            .default_value(100.0)
+                            .default_value(start)
                     });
+                    let title = track.title.clone();
                     subs.push(cx.subscribe(&slider, move |this, _, ev: &SliderEvent, cx| {
-                        let (SliderEvent::Change(v) | SliderEvent::Release(v)) = ev;
+                        let v = match ev {
+                            SliderEvent::Change(v) => v,
+                            SliderEvent::Release(v) => {
+                                cx.emit(StageEvent::TrackGain {
+                                    title: title.clone(),
+                                    percent: v.start().round() as u16,
+                                });
+                                v
+                            }
+                        };
                         this.set_gain(ix, v.start() / 100.0, cx);
                     }));
                     sliders.push(slider);
@@ -603,7 +639,7 @@ impl Stage {
                     .iter()
                     .map(|t| TrackMix {
                         muted: self.is_default_muted(&t.title),
-                        ..TrackMix::default()
+                        gain: self.default_gain(&t.title),
                     })
                     .collect();
                 let ed = self.editor.as_mut().expect("checked above");

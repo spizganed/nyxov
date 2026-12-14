@@ -203,6 +203,13 @@ impl RevryApp {
                     this.prefs.muted = *muted;
                     this.save_prefs();
                 }
+                StageEvent::TrackGain { title, percent } => {
+                    this.prefs.set_track_gain(title, *percent);
+                    this.save_prefs();
+                    let gains = this.prefs.track_gains.clone();
+                    this.stage
+                        .update(cx, |s, cx| s.set_default_gains(gains, cx));
+                }
                 StageEvent::Clip(action) => {
                     if let Some(path) = this.target_path(cx) {
                         this.clip_action(*action, path, window, cx);
@@ -531,7 +538,7 @@ impl RevryApp {
 
     /// Show the first-launch wizard with the current config.
     pub fn open_wizard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.new_setup(Mode::Wizard(Step::Capture), window, cx);
+        self.new_setup(Mode::Wizard(Step::Welcome), window, cx);
         self.screen = Screen::Wizard;
         self.focus_setup(window, cx);
         cx.notify();
@@ -1024,10 +1031,12 @@ impl RevryApp {
         };
         let starred = self.prefs.is_starred(&clip.path);
         let muted_tracks = self.prefs.muted_tracks.clone();
+        let track_gains = self.prefs.track_gains.clone();
         let clip = self.stage_clip(clip);
         self.stage.update(cx, |stage, cx| {
             stage.set_starred(starred, cx);
             stage.set_default_muted(muted_tracks, cx);
+            stage.set_default_gains(track_gains, cx);
             if stage.clip() != Some(&clip) {
                 stage.open(clip, cx);
             }
@@ -1071,10 +1080,12 @@ impl RevryApp {
         self.selected = Some(clip.path.clone());
         let starred = self.prefs.is_starred(&clip.path);
         let muted_tracks = self.prefs.muted_tracks.clone();
+        let track_gains = self.prefs.track_gains.clone();
         let stage_clip = self.stage_clip(&clip);
         self.stage.update(cx, |stage, cx| {
             stage.set_starred(starred, cx);
             stage.set_default_muted(muted_tracks, cx);
+            stage.set_default_gains(track_gains, cx);
             stage.open(stage_clip, cx);
         });
         self.page = Page::Clip;

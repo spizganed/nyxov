@@ -1,10 +1,11 @@
 //! Revry core: user config, GPU encoder profiles, the GPU prober and the
-//! profile resolver, and the IPC protocol.
+//! profile resolver, the IPC protocol, and translations.
 
 pub mod config;
 pub mod gnome;
 pub mod gpu;
 pub mod hotkey;
+pub mod i18n;
 pub mod ipc;
 pub mod limit;
 pub mod profile;

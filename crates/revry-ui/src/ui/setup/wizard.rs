@@ -1,4 +1,4 @@
-//! The first-launch wizard: five cards (spec section 3.4). It fills the
+//! The first-launch wizard: seven cards (spec section 3.4). It fills the
 //! window on the first start only (no `config.toml` yet). Settings can
 //! open it again.
 
@@ -110,16 +110,24 @@ impl Setup {
                     )
             }));
         let (lead, rows): (&str, Vec<AnyElement>) = match step {
+            Step::Welcome => (
+                "Pick your language and theme. You can change both later in Settings.",
+                vec![self.language_row(look, cx), self.theme_row(look, cx)],
+            ),
             Step::Capture => (
                 "Choose what Revry keeps in the replay buffer. You can change it later in \
                  Settings.",
                 self.capture_rows(true, look, cx),
             ),
-            Step::Audio => (
-                "Revry can keep each kind of sound on its own track, so a loud call does \
-                 not ruin a clip.",
-                self.audio_rows(look, cx),
-            ),
+            Step::Audio => {
+                let mut rows = self.audio_rows(look, cx);
+                rows.push(self.mic_row(look, cx));
+                (
+                    "Revry can keep each kind of sound on its own track, so a loud call does \
+                     not ruin a clip.",
+                    rows,
+                )
+            }
             Step::Gpu => {
                 let in_use = setup::is_recommended(Category::Recording, &self.draft);
                 let button = recommended_button(
@@ -149,6 +157,7 @@ impl Setup {
                             .into_any_element(),
                         field_row("Profile", None, control, look).into_any_element(),
                         self.folder_row(look, cx),
+                        self.container_row(look, cx),
                     ],
                 )
             }
@@ -165,8 +174,10 @@ impl Setup {
             Step::Updates => {
                 let mut rows = vec![self.start_with_system_row(t("Launch on startup"), look, cx)];
                 rows.extend(self.update_mode_rows(look, cx));
+                rows.push(self.close_action_row(look, cx));
                 (
-                    "Choose whether Revry starts when you log in, and how it checks for updates.",
+                    "Choose whether Revry starts when you log in, how it checks for updates, \
+                     and what closing the window does.",
                     rows,
                 )
             }

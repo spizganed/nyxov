@@ -182,6 +182,39 @@ impl Setup {
             (None, Some(v)) => format!("Now a custom value, {v}. See Advanced.").into(),
             _ => format!("Balanced is {base_quality} for this GPU. Lower is better.").into(),
         };
+        vec![
+            field_row(
+                t("Replay length"),
+                Some(buffer_hint),
+                v_flex()
+                    .gap(space::SM)
+                    .child(buffer_control)
+                    .when(buffer_custom, |el| {
+                        el.child(self.num_input(Num::Buffer, "s, or m:ss", None, look))
+                    }),
+                look,
+            )
+            .into_any_element(),
+            field_row(
+                t("Frame rate"),
+                Some("Match your game or monitor.".into()),
+                v_flex()
+                    .gap(space::SM)
+                    .child(fps_control)
+                    .when(fps_custom, |el| {
+                        el.child(self.num_input(Num::Fps, "fps", None, look))
+                    }),
+                look,
+            )
+            .into_any_element(),
+            field_row(t("Quality"), Some(quality_hint), quality_control, look).into_any_element(),
+            self.start_with_system_row(t("Start with system"), look, cx),
+            self.close_action_row(look, cx),
+            field_row("GPU", None, self.gpu_panel(look), look).into_any_element(),
+        ]
+    }
+
+    pub(super) fn close_action_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let close_selected = match self.close_action {
             None => Some(0),
             Some(CloseAction::Tray) => Some(1),
@@ -211,44 +244,13 @@ impl Setup {
                 });
             },
         );
-        vec![
-            field_row(
-                t("Replay length"),
-                Some(buffer_hint),
-                v_flex()
-                    .gap(space::SM)
-                    .child(buffer_control)
-                    .when(buffer_custom, |el| {
-                        el.child(self.num_input(Num::Buffer, "s, or m:ss", None, look))
-                    }),
-                look,
-            )
-            .into_any_element(),
-            field_row(
-                t("Frame rate"),
-                Some("Match your game or monitor.".into()),
-                v_flex()
-                    .gap(space::SM)
-                    .child(fps_control)
-                    .when(fps_custom, |el| {
-                        el.child(self.num_input(Num::Fps, "fps", None, look))
-                    }),
-                look,
-            )
-            .into_any_element(),
-            field_row(t("Quality"), Some(quality_hint), quality_control, look).into_any_element(),
-            self.start_with_system_row(t("Start with system"), look, cx),
-            field_row(
-                t("When closing window"),
-                Some(
-                    "Choose whether clicking X keeps recording in the tray or quits Revry.".into(),
-                ),
-                close_control,
-                look,
-            )
-            .into_any_element(),
-            field_row("GPU", None, self.gpu_panel(look), look).into_any_element(),
-        ]
+        field_row(
+            t("When closing window"),
+            Some("Choose whether clicking X keeps recording in the tray or quits Revry.".into()),
+            close_control,
+            look,
+        )
+        .into_any_element()
     }
 
     /// A number field with its unit and, after the user left it, its error.
@@ -509,7 +511,7 @@ impl Setup {
         .into_any_element()
     }
 
-    fn mic_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn mic_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let control: AnyElement = match &self.sources {
             Sources::Loading => h_flex()
                 .id("mics-loading")
@@ -807,7 +809,7 @@ impl Setup {
         ]
     }
 
-    fn language_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn language_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let setup = cx.entity();
         let entity = setup.clone();
         let look_copy = *look;
@@ -903,8 +905,8 @@ impl Setup {
         .into_any_element()
     }
 
-    fn appearance_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let (theme, preset) = self.look;
+    pub(super) fn theme_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+        let theme = self.look.0;
         let entity = cx.entity();
         let themes = segmented(
             "theme",
@@ -921,6 +923,17 @@ impl Setup {
                 });
             },
         );
+        field_row(
+            t("Theme"),
+            Some("OLED Pitch is pure black for OLED screens.".into()),
+            themes,
+            look,
+        )
+        .into_any_element()
+    }
+
+    fn appearance_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let preset = self.look.1;
         let entity = cx.entity();
         let presets = segmented(
             "type-preset",
@@ -939,13 +952,7 @@ impl Setup {
         );
         vec![
             self.language_row(look, cx),
-            field_row(
-                t("Theme"),
-                Some("OLED Pitch is pure black for OLED screens.".into()),
-                themes,
-                look,
-            )
-            .into_any_element(),
+            self.theme_row(look, cx),
             field_row(
                 t("Type"),
                 Some("The mono face shows every number.".into()),

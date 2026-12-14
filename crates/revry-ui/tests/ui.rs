@@ -570,6 +570,22 @@ fn setup_of(app: &Entity<RevryApp>, cx: &mut TestAppContext) -> Entity<revry_ui:
 }
 
 #[gpui_kit::test]
+async fn wizard_first_card_has_language_and_theme(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let mut opts = options(dir.path(), cache.path());
+    opts.first_launch = true;
+    let (handle, _app) = open(opts, cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("language-picker").visible());
+        assert!(window.find(("theme", 0usize)).visible());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 async fn wizard_opens_on_first_launch_and_walks_the_steps(cx: &mut TestAppContext) {
     use revry_ui::setup::Step;
     use revry_ui::ui::Mode;
@@ -587,6 +603,9 @@ async fn wizard_opens_on_first_launch_and_walks_the_steps(cx: &mut TestAppContex
         assert!(window.find("wizard").visible());
         assert!(window.try_find("rail").is_none(), "no library behind it");
         assert_eq!(window.find("wizard-back").disabled(), Some(true));
+        // Card 1 is language and look: go on to Capture.
+        window.click("wizard-next", cx);
+        window.render_frame(cx);
         // Specific apps without an app blocks Next and says why.
         window.click(("capture-mode", 1usize), cx);
         window.render_frame(cx);
@@ -1236,6 +1255,9 @@ async fn running_app_picker_adds_an_app_to_the_allowlist(cx: &mut TestAppContext
         sound: false,
     };
     cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        // Past the Language and look card.
+        window.click("wizard-next", cx);
         window.render_frame(cx);
         window.click(("capture-mode", 1usize), cx);
         window.render_frame(cx);

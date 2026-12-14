@@ -11,6 +11,7 @@ use revry_core::{CaptureMode, Config, ContainerKind, HotkeyConfig};
 /// The cards of the first-launch wizard (spec section 3.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
+    Welcome,
     Capture,
     Audio,
     Gpu,
@@ -20,7 +21,8 @@ pub enum Step {
 }
 
 impl Step {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
+        Self::Welcome,
         Self::Capture,
         Self::Audio,
         Self::Gpu,
@@ -31,12 +33,13 @@ impl Step {
 
     pub fn title(self) -> &'static str {
         match self {
+            Self::Welcome => "Language and look",
             Self::Capture => "Capture",
             Self::Audio => "Audio tracks",
             Self::Gpu => "GPU and clip folder",
             Self::Keys => "Save key and sound",
             Self::Cloud => "Cloud and NAS",
-            Self::Updates => "Updates",
+            Self::Updates => "Startup and updates",
         }
     }
 
@@ -532,13 +535,14 @@ mod tests {
 
     #[test]
     fn steps_walk_in_order() {
-        assert_eq!(Step::Capture.prev(), None);
+        assert_eq!(Step::Welcome.prev(), None);
+        assert_eq!(Step::Welcome.next(), Some(Step::Capture));
         assert_eq!(Step::Capture.next(), Some(Step::Audio));
         assert_eq!(Step::Cloud.next(), Some(Step::Updates));
         assert_eq!(Step::Updates.next(), None);
         assert!(Step::Updates.is_last());
         assert_eq!(Step::Updates.prev(), Some(Step::Cloud));
-        let walked: Vec<Step> = std::iter::successors(Some(Step::Capture), |s| s.next()).collect();
+        let walked: Vec<Step> = std::iter::successors(Some(Step::Welcome), |s| s.next()).collect();
         assert_eq!(walked, Step::ALL);
     }
 

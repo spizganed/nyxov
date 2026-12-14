@@ -463,6 +463,11 @@ pub fn config_path() -> PathBuf {
     base.join("revry").join("config.toml")
 }
 
+/// UI preferences path: `ui.toml` next to `config.toml`.
+pub fn ui_path() -> PathBuf {
+    config_path().with_file_name("ui.toml")
+}
+
 /// Clip file name for a local time: `Revry_YYYY-MM-DD_HH-MM-SS.<ext>`.
 pub fn clip_file_name(time: &jiff::civil::DateTime, container: ContainerKind) -> String {
     format!(

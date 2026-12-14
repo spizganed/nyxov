@@ -1,9 +1,10 @@
 //! UI preferences: `$XDG_CONFIG_HOME/revry/ui.toml`, next to `config.toml`.
 //!
-//! The daemon does not read this file. A missing file or key gives the
-//! default. A bad file gives the defaults, one log line and a `ui.toml.bak` copy.
+//! The daemon reads only `language` (`revry_core::i18n::ui_language`). A
+//! missing file or key gives the default. A bad file gives the defaults, one log line and a `ui.toml.bak` copy.
 
-use std::path::{Path, PathBuf};
+use std::collections::BTreeMap;
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
@@ -53,6 +54,9 @@ pub struct Prefs {
     pub starred: Vec<String>,
     /// Audio track titles that start muted by default in the editor (case-insensitive).
     pub muted_tracks: Vec<String>,
+    /// Editor volume in percent per track title (lowercase). A track not
+    /// listed starts at 100 %.
+    pub track_gains: BTreeMap<String, u16>,
 }
 
 impl Default for Prefs {
@@ -71,14 +75,12 @@ impl Default for Prefs {
             mic_device: None,
             starred: Vec::new(),
             muted_tracks: Vec::new(),
+            track_gains: BTreeMap::new(),
         }
     }
 }
 
-/// Path of `ui.toml`.
-pub fn path() -> PathBuf {
-    revry_core::config::config_path().with_file_name("ui.toml")
-}
+pub use revry_core::config::ui_path as path;
 
 impl Prefs {
     pub fn load(path: &Path) -> Self {
@@ -151,6 +153,20 @@ impl Prefs {
                 .any(|t| t.trim().to_lowercase() == lower)
     }
 
+    /// Remember the editor volume of `title` for the next clips. 100 %
+    /// forgets it.
+    pub fn set_track_gain(&mut self, title: &str, percent: u16) {
+        let key = title.trim().to_lowercase();
+        if key.is_empty() {
+            return;
+        }
+        if percent == 100 {
+            self.track_gains.remove(&key);
+        } else {
+            self.track_gains.insert(key, percent);
+        }
+    }
+
     /// Toggle whether `title` starts muted by default in the editor.
     pub fn toggle_default_mute(&mut self, title: &str) -> bool {
         let clean = title.trim();
@@ -195,6 +211,7 @@ mod tests {
             mic_device: Some("alsa_input.usb-mic".into()),
             starred: vec!["clip.mkv".into()],
             muted_tracks: vec!["Spotify".into()],
+            track_gains: [("mic".to_string(), 40)].into(),
         };
         prefs.save(&path).unwrap();
         assert_eq!(Prefs::load(&path), prefs);
@@ -219,5 +236,19 @@ mod tests {
         assert_eq!(Prefs::load(&path), Prefs::default());
         let bak = std::fs::read_to_string(path.with_extension("toml.bak")).unwrap();
         assert_eq!(bak, "theme = 5");
+    }
+
+    #[test]
+    fn track_gains_are_remembered_by_title() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("ui.toml");
+        let mut p = Prefs::default();
+        p.set_track_gain(" Mic ", 40);
+        p.set_track_gain("Discord", 120);
+        p.set_track_gain("Discord", 100);
+        assert_eq!(p.track_gains.get("mic"), Some(&40));
+        assert!(!p.track_gains.contains_key("discord"));
+        p.save(&path).unwrap();
+        assert_eq!(Prefs::load(&path).track_gains, p.track_gains);
     }
 }
