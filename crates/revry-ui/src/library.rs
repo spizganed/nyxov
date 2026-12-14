@@ -63,8 +63,16 @@ pub enum ScanError {
 impl std::fmt::Display for ScanError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Missing(p) => write!(f, "{} does not exist", p.display()),
-            Self::Io(p, e) => write!(f, "cannot read {}: {e}", p.display()),
+            Self::Missing(p) => write!(
+                f,
+                "{}",
+                crate::i18n::tf("{0} does not exist", &[&p.display()])
+            ),
+            Self::Io(p, e) => write!(
+                f,
+                "{}",
+                crate::i18n::tf("cannot read {0}: {1}", &[&p.display(), e])
+            ),
         }
     }
 }
@@ -138,10 +146,10 @@ impl SortKey {
 
     pub fn tooltip(self) -> &'static str {
         match self {
-            Self::Date => "Newest first",
-            Self::Name => "A to Z",
-            Self::Size => "Largest first",
-            Self::Length => "Longest first",
+            Self::Date => crate::i18n::t("Newest first"),
+            Self::Name => crate::i18n::t("A to Z"),
+            Self::Size => crate::i18n::t("Largest first"),
+            Self::Length => crate::i18n::t("Longest first"),
         }
     }
 }
@@ -168,15 +176,12 @@ pub fn arrange(
     shown
 }
 
-/// The error of a rename onto a name that exists.
-pub const NAME_TAKEN: &str = "A file with that name exists. Pick another name.";
-
 /// The path that a rename of `path` to the file stem `name` makes. The
 /// folder and the extension stay. An error says what to change.
 pub fn rename_target(path: &Path, name: &str) -> Result<PathBuf, String> {
     let name = name.trim();
     if name.is_empty() {
-        return Err("Enter a name.".into());
+        return Err(crate::i18n::t("Enter a name.").into());
     }
     // On Windows `\` and `C:` leave the folder and `name:x` writes an
     // alternate data stream.
@@ -186,10 +191,10 @@ pub fn rename_target(path: &Path, name: &str) -> Result<PathBuf, String> {
         &['/', '\0']
     };
     if name.contains(bad) {
-        return Err("A name cannot contain a slash or a colon.".into());
+        return Err(crate::i18n::t("A name cannot contain a slash or a colon.").into());
     }
     if name.starts_with('.') {
-        return Err("A name cannot start with a dot.".into());
+        return Err(crate::i18n::t("A name cannot start with a dot.").into());
     }
     let mut file = name.to_string();
     if let Some(ext) = path.extension() {
@@ -197,11 +202,11 @@ pub fn rename_target(path: &Path, name: &str) -> Result<PathBuf, String> {
         file.push_str(&ext.to_string_lossy());
     }
     if file.len() > 255 {
-        return Err("That name is too long.".into());
+        return Err(crate::i18n::t("That name is too long.").into());
     }
     let target = path.with_file_name(file);
     if target != path && target.symlink_metadata().is_ok() {
-        return Err(NAME_TAKEN.into());
+        return Err(crate::i18n::t("A file with that name exists. Pick another name.").into());
     }
     Ok(target)
 }
@@ -221,12 +226,12 @@ pub fn title_for(stem: &str) -> String {
     if date.len() != 10 || !time_ok {
         return stem.to_string();
     }
-    let mut title = format!("Replay {}", time.replace('-', ":"));
+    let mut title = crate::i18n::tf("Replay {0}", &[&time.replace('-', ":")]);
     for part in parts {
         if let Some(mb) = part.strip_suffix("mb").filter(|n| n.parse::<u32>().is_ok()) {
-            title.push_str(&format!(", shrunk to {mb} MB"));
+            title.push_str(&crate::i18n::tf(", shrunk to {0} MB", &[&mb]));
         } else if part == "edit" {
-            title.push_str(", edited");
+            title.push_str(crate::i18n::t(", edited"));
         } else if part.parse::<u32>().is_ok() {
             title.push_str(&format!(" ({part})"));
         } else {

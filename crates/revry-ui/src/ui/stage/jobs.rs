@@ -23,6 +23,7 @@ use revry_core::ipc::Response;
 use super::{Load, Stage, StageEvent, reveal};
 use crate::daemon::{self, ShrinkCancel};
 use crate::edit::{self, SHRINK_MAX_MB, SHRINK_MIN_MB, SHRINK_PRESETS};
+use crate::i18n::{t, tf};
 use crate::library::format_size;
 use crate::tokens::{Look, PROGRESS_DELAY, PROGRESS_TICK, SNACK_HIDE, size, space, text};
 
@@ -202,19 +203,19 @@ impl Stage {
         let name = file_name(output);
         match msg {
             SaveMsg::Done => {
-                self.show_snack(false, format!("Saved as {name}"), cx);
+                self.show_snack(false, tf("Saved as {0}", &[&name]), cx);
                 cx.emit(StageEvent::Created {
                     path: output.to_path_buf(),
                     source: job.source.clone(),
                 });
             }
             SaveMsg::Cancelled => {
-                self.show_snack(false, "Save cancelled. No file was written.".into(), cx);
+                self.show_snack(false, t("Save cancelled. No file was written.").into(), cx);
             }
             SaveMsg::Failed { errno, detail } => {
                 let dir = output.parent().unwrap_or_else(|| Path::new("."));
                 let text = edit::save_error_text(errno, &detail, dir);
-                self.show_snack(true, format!("Save failed. {text}"), cx);
+                self.show_snack(true, tf("Save failed. {0}", &[&text]), cx);
             }
         }
         cx.notify();
@@ -250,9 +251,9 @@ impl Stage {
                 let (error, text) = match result {
                     Ok((path, copied)) => {
                         let msg = if copied {
-                            format!("Exported GIF & copied: {}", file_name(&path))
+                            tf("Exported GIF & copied: {0}", &[&file_name(&path)])
                         } else {
-                            format!("Exported GIF: {}", file_name(&path))
+                            tf("Exported GIF: {0}", &[&file_name(&path)])
                         };
                         cx.emit(StageEvent::Created {
                             path,
@@ -260,9 +261,10 @@ impl Stage {
                         });
                         (false, msg)
                     }
-                    Err(_) if cancelled => {
-                        (false, "GIF export cancelled. No file was kept.".to_string())
-                    }
+                    Err(_) if cancelled => (
+                        false,
+                        t("GIF export cancelled. No file was kept.").to_string(),
+                    ),
                     Err(e) => (true, e),
                 };
                 this.show_snack(error, text, cx);
@@ -355,9 +357,12 @@ impl Stage {
                             let _ = crate::files::copy_file_to_clipboard(&p);
                         })
                         .detach();
-                    format!("Shrunk to {target_mb} MB & copied: {}", file_name(&path))
+                    tf(
+                        "Shrunk to {0} MB & copied: {1}",
+                        &[&target_mb, &file_name(&path)],
+                    )
                 } else {
-                    format!("Shrunk to {target_mb} MB: {}", file_name(&path))
+                    tf("Shrunk to {0} MB: {1}", &[&target_mb, &file_name(&path)])
                 };
                 cx.emit(StageEvent::Created {
                     path,
@@ -367,20 +372,23 @@ impl Stage {
             }
             Ok(Response::Error(e)) => (
                 true,
-                format!("Shrink failed: {e}. The original clip is unchanged."),
+                tf("Shrink failed: {0}. The original clip is unchanged.", &[&e]),
             ),
             Ok(other) => (
                 true,
-                format!("Shrink failed: the daemon gave an unexpected answer ({other:?})."),
+                tf(
+                    "Shrink failed: the daemon gave an unexpected answer ({0}).",
+                    &[&format!("{other:?}")],
+                ),
             ),
             Err(_) if cancel.is_cancelled() => {
-                (false, "Shrink cancelled. No file was kept.".to_string())
+                (false, t("Shrink cancelled. No file was kept.").to_string())
             }
             Err(e) => (
                 true,
-                format!(
-                    "Shrink failed: no answer from the daemon ({e}). \
-                     Check the daemon status in the status bar, then try again."
+                tf(
+                    "Shrink failed: no answer from the daemon ({0}). Check the daemon status in the status bar, then try again.",
+                    &[&e],
                 ),
             ),
         };
@@ -448,7 +456,7 @@ impl Stage {
                                 .font_family(look.mono_font())
                                 .text_size(text::DETAIL)
                                 .text_color(look.c(|p| p.text))
-                                .child(format!("Saving {:.0} %", progress * 100.0))
+                                .child(tf("Saving {0} %", &[&format!("{:.0}", progress * 100.0)]))
                                 .test_support(),
                         )
                 }
@@ -472,7 +480,8 @@ impl Stage {
                                 .text_color(look.c(|p| p.text))
                                 .child(format!("{label} {:.0} %", progress * 100.0))
                                 .tooltip({
-                                    let tip: SharedString = format!("Uploading to {label}").into();
+                                    let tip: SharedString =
+                                        tf("Uploading to {0}", &[&label]).into();
                                     move |window, cx| {
                                         gpui_kit::component::tooltip::Tooltip::new(tip.clone())
                                             .build(window, cx)
@@ -491,15 +500,21 @@ impl Stage {
                     let label = if frac >= 0.03 {
                         let rem = ((elapsed / frac) - elapsed).max(0.0).round() as u64;
                         let eta = if rem >= 60 {
-                            format!("~{}m {}s left", rem / 60, rem % 60)
+                            tf("~{0}m {1}s left", &[&(rem / 60), &(rem % 60)])
                         } else {
-                            format!("~{rem}s left")
+                            tf("~{0}s left", &[&rem])
                         };
-                        format!("Shrinking to {target_mb} MB · {:.0}% ({eta})", frac * 100.0)
+                        tf(
+                            "Shrinking to {0} MB · {1}% ({2})",
+                            &[&target_mb, &format!("{:.0}", frac * 100.0), &eta],
+                        )
                     } else if frac > 0.0 {
-                        format!("Shrinking to {target_mb} MB · {:.0}%", frac * 100.0)
+                        tf(
+                            "Shrinking to {0} MB · {1}%",
+                            &[&target_mb, &format!("{:.0}", frac * 100.0)],
+                        )
                     } else {
-                        format!("Shrinking to {target_mb} MB")
+                        tf("Shrinking to {0} MB", &[&target_mb])
                     };
                     let bar_w = 80.0_f32;
                     let fill_w = (bar_w * frac).clamp(0.0, bar_w);
@@ -541,7 +556,7 @@ impl Stage {
                             .id("job-status")
                             .text_size(text::DETAIL)
                             .text_color(look.c(|p| p.text))
-                            .child("Exporting GIF...")
+                            .child(t("Exporting GIF..."))
                             .test_support(),
                     ),
             };
@@ -549,8 +564,8 @@ impl Stage {
                 Button::new("cancel-job")
                     .small()
                     .outline()
-                    .label("Cancel")
-                    .tooltip("Cancel (Esc)")
+                    .label(t("Cancel"))
+                    .tooltip(t("Cancel (Esc)"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.dismiss(cx);
                     })),
@@ -564,8 +579,8 @@ impl Stage {
             .and_then(super::Editor::estimate);
         let save_reason = self.save_block().map(edit::SaveBlock::reason);
         let save_tip: SharedString = match save_reason {
-            Some(reason) => format!("Save (Ctrl+S). {reason}").into(),
-            None => "Save a new file next to the clip (Ctrl+S)".into(),
+            Some(reason) => tf("Save (Ctrl+S). {0}", &[&reason]).into(),
+            None => t("Save a new file next to the clip (Ctrl+S)").into(),
         };
         let idle = strip
             .when_some(estimate, |el, bytes| {
@@ -577,9 +592,9 @@ impl Stage {
                         .text_color(look.c(|p| p.text_muted))
                         .child(format!("≈ {}", format_size(bytes)))
                         .tooltip(|window, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new(
+                            gpui_kit::component::tooltip::Tooltip::new(t(
                                 "Estimated size of the saved file",
-                            )
+                            ))
                             .build(window, cx)
                         })
                         .test_support(),
@@ -590,7 +605,7 @@ impl Stage {
                 Button::new("save")
                     .small()
                     .primary()
-                    .label(crate::i18n::t("Save"))
+                    .label(t("Save"))
                     .tooltip(save_tip)
                     .disabled(save_disabled)
                     .when(save_disabled, |b| {
@@ -609,11 +624,11 @@ impl Stage {
         let button = Button::new("shrink")
             .small()
             .outline()
-            .label(crate::i18n::t("Shrink"))
+            .label(t("Shrink"))
             .dropdown_caret(true);
         if let Some(reason) = self.shrink_block() {
             return button
-                .tooltip(format!("Shrink (Ctrl+Shift+S). {reason}"))
+                .tooltip(tf("Shrink (Ctrl+Shift+S). {0}", &[&reason]))
                 .disabled(true)
                 .into_any_element();
         }
@@ -624,7 +639,7 @@ impl Stage {
             .anchor(Anchor::TopRight)
             .trigger(
                 button
-                    .tooltip("Shrink to a target size (Ctrl+Shift+S)")
+                    .tooltip(t("Shrink to a target size (Ctrl+Shift+S)"))
                     .selected(self.shrink_open),
             )
             .open(self.shrink_open)
@@ -646,13 +661,14 @@ impl Stage {
                 let clip_bytes = this.clip.as_ref().map_or(0, |c| c.bytes);
                 let presets = SHRINK_PRESETS.map(|(tier, mb)| {
                     let stage = stage.clone();
-                    let mut tip = format!("Shrink to {mb} MB, the {tier} upload limit");
-                    if clip_bytes <= u64::from(mb) * 1_000_000 {
-                        tip.push_str(
-                            ". The clip is smaller already. Shrink still makes an H.264 \
-                             copy with one audio track, which Discord can play.",
-                        );
-                    }
+                    let tip = if clip_bytes <= u64::from(mb) * 1_000_000 {
+                        tf(
+                            "Shrink to {0} MB, the {1} upload limit. The clip is smaller already. Shrink still makes an H.264 copy with one audio track, which Discord can play.",
+                            &[&mb, &tier],
+                        )
+                    } else {
+                        tf("Shrink to {0} MB, the {1} upload limit", &[&mb, &tier])
+                    };
                     Button::new(("shrink-preset", mb as usize))
                         .small()
                         .outline()
@@ -673,16 +689,16 @@ impl Stage {
                         div()
                             .text_size(text::BODY)
                             .text_color(look.c(|p| p.text))
-                            .child("Shrink or export"),
+                            .child(t("Shrink or export")),
                     )
                     .child(
                         Button::new("shrink-discord-copy")
                             .small()
                             .primary()
                             .icon(IconName::Copy)
-                            .label("Export for Discord (10 MB + Copy)")
+                            .label(t("Export for Discord (10 MB + Copy)"))
                             .tooltip(
-                                "Shrink to 10 MB and copy the file to your clipboard for Discord",
+                                t("Shrink to 10 MB and copy the file to your clipboard for Discord"),
                             )
                             .on_click(move |_, _, cx| {
                                 discord_stage
@@ -693,9 +709,9 @@ impl Stage {
                         Button::new("export-gif")
                             .small()
                             .outline()
-                            .label("Export GIF (15 fps + Copy)")
+                            .label(t("Export GIF (15 fps + Copy)"))
                             .tooltip(
-                                "Export the clip (or trimmed range) as a loopable GIF and copy it",
+                                t("Export the clip (or trimmed range) as a loopable GIF and copy it"),
                             )
                             .on_click(move |_, _, cx| {
                                 gif_stage.update(cx, |this, cx| this.start_gif(cx));
@@ -706,8 +722,7 @@ impl Stage {
                             .text_size(text::DETAIL)
                             .text_color(look.c(|p| p.text_muted))
                             .child(
-                                "The daemon makes a smaller MP4 next to the clip. \
-                                 The clip stays as it is.",
+                                t("The daemon makes a smaller MP4 next to the clip. The clip stays as it is."),
                             ),
                     )
                     .when(trimmed, |el| {
@@ -717,8 +732,7 @@ impl Stage {
                                 .text_size(text::DETAIL)
                                 .text_color(look.c(|p| p.text_muted))
                                 .child(
-                                    "Shrink uses the whole clip, not the In and Out range. \
-                                     Save the trim first, then shrink the new clip.",
+                                    t("Shrink uses the whole clip, not the In and Out range. Save the trim first, then shrink the new clip."),
                                 ),
                         )
                     })
@@ -731,7 +745,7 @@ impl Stage {
                                     NumberInput::new(&input)
                                         .small()
                                         .w(size::NUMBER_W)
-                                        .accessibility_label("Custom size in MB"),
+                                        .accessibility_label(t("Custom size in MB")),
                                 )
                             })
                             .child(
@@ -744,8 +758,8 @@ impl Stage {
                                 Button::new("shrink-custom")
                                     .small()
                                     .outline()
-                                    .label(crate::i18n::t("Shrink"))
-                                    .tooltip("Shrink to the custom size (Enter)")
+                                    .label(t("Shrink"))
+                                    .tooltip(t("Shrink to the custom size (Enter)"))
                                     .on_click(move |_, _, cx| {
                                         custom_stage.update(cx, |this, cx| this.shrink_custom(cx));
                                     }),
@@ -817,7 +831,7 @@ impl Stage {
                                 .ghost()
                                 .xsmall()
                                 .icon(IconName::Close)
-                                .tooltip("Close (Esc)")
+                                .tooltip(t("Close (Esc)"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.snack = None;
                                     cx.notify();

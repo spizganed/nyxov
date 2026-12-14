@@ -29,9 +29,9 @@ impl ThemeName {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::OledPitch => "OLED Pitch",
-            Self::StudioCharcoal => "Studio Charcoal",
-            Self::DaylightPaper => "Daylight Paper",
+            Self::OledPitch => crate::i18n::t("OLED Pitch"),
+            Self::StudioCharcoal => crate::i18n::t("Studio Charcoal"),
+            Self::DaylightPaper => crate::i18n::t("Daylight Paper"),
         }
     }
 

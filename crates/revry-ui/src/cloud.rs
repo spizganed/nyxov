@@ -94,25 +94,27 @@ pub fn form_block(form: &ConnectForm) -> Option<&'static str> {
             provider: OAuthProvider::Drive,
             client_id,
             client_secret,
-        } if client_id.trim().is_empty() || client_secret.trim().is_empty() => Some(
-            "Google Drive needs your own OAuth client ID and secret. Open Advanced to enter them.",
-        ),
-        ConnectForm::Nas { host, .. } if host.trim().is_empty() => {
-            Some("Enter the host or the address of the server.")
+        } if client_id.trim().is_empty() || client_secret.trim().is_empty() => {
+            Some(crate::i18n::t(
+                "Google Drive needs your own OAuth client ID and secret. Open Advanced to enter them.",
+            ))
         }
+        ConnectForm::Nas { host, .. } if host.trim().is_empty() => Some(crate::i18n::t(
+            "Enter the host or the address of the server.",
+        )),
         ConnectForm::Nas {
             kind: NasKind::Sftp,
             password,
             key_file,
             ..
         } if password.is_empty() && key_file.trim().is_empty() => {
-            Some("Enter a password or a key file.")
+            Some(crate::i18n::t("Enter a password or a key file."))
         }
         ConnectForm::Nas {
             kind: NasKind::S3,
             path,
             ..
-        } if path.trim().is_empty() => Some("Enter the bucket name as the path."),
+        } if path.trim().is_empty() => Some(crate::i18n::t("Enter the bucket name as the path.")),
         _ => None,
     }
 }
@@ -215,23 +217,29 @@ pub fn share(
 pub fn error_text(e: &CloudError) -> String {
     match e {
         CloudError::RcloneNotFound => {
-            "rclone is not installed. Install the rclone package, then try again.".into()
+            crate::i18n::t("rclone is not installed. Install the rclone package, then try again.")
+                .into()
         }
-        CloudError::DriveCredentialsRequired => format!("{e}."),
-        CloudError::Timeout(what) => {
-            format!("No answer in time ({what}). Check the network, then try again.")
-        }
-        CloudError::Rclone { message, .. } => {
-            format!("rclone: {message}. Check the account or the server, then try again.")
-        }
+        CloudError::DriveCredentialsRequired => crate::i18n::tf("{0}.", &[e]),
+        CloudError::Timeout(what) => crate::i18n::tf(
+            "No answer in time ({0}). Check the network, then try again.",
+            &[what],
+        ),
+        CloudError::Rclone { message, .. } => crate::i18n::tf(
+            "rclone: {0}. Check the account or the server, then try again.",
+            &[message],
+        ),
         CloudError::Share(m) => {
             let m = m.trim_end_matches('.');
-            format!("{m}. Check the network, then try again or pick the other host.")
+            crate::i18n::tf(
+                "{0}. Check the network, then try again or pick the other host.",
+                &[&m],
+            )
         }
         CloudError::Cancelled => {
-            "Upload cancelled. Part of the file may remain on the remote.".into()
+            crate::i18n::t("Upload cancelled. Part of the file may remain on the remote.").into()
         }
-        other => format!("{other}. Try again."),
+        other => crate::i18n::tf("{0}. Try again.", &[other]),
     }
 }
 

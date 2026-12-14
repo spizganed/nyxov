@@ -13,7 +13,7 @@ use gpui_kit::{
 use revry_core::Config;
 
 use super::{Mode, Setup};
-use crate::i18n::t;
+use crate::i18n::{t, tf};
 use crate::setup::{self, Category, Step};
 use crate::tokens::{Look, size, space, text};
 use crate::ui::stage::reveal;
@@ -73,7 +73,9 @@ impl Setup {
                     .small()
                     .ghost()
                     .label(t("Skip setup"))
-                    .tooltip("Use the default settings. Change them later in Settings.")
+                    .tooltip(t(
+                        "Use the default settings. Change them later in Settings.",
+                    ))
                     .on_click(cx.listener(|this, _, _, cx| this.wizard_skip(cx))),
             );
         let progress = h_flex()
@@ -111,20 +113,22 @@ impl Setup {
             }));
         let (lead, rows): (&str, Vec<AnyElement>) = match step {
             Step::Welcome => (
-                "Pick your language and theme. You can change both later in Settings.",
+                t("Pick your language and theme. You can change both later in Settings."),
                 vec![self.language_row(look, cx), self.theme_row(look, cx)],
             ),
             Step::Capture => (
-                "Choose what Revry keeps in the replay buffer. You can change it later in \
-                 Settings.",
+                t(
+                    "Choose what Revry keeps in the replay buffer. You can change it later in Settings.",
+                ),
                 self.capture_rows(true, look, cx),
             ),
             Step::Audio => {
                 let mut rows = self.audio_rows(look, cx);
                 rows.push(self.mic_row(look, cx));
                 (
-                    "Revry can keep each kind of sound on its own track, so a loud call does \
-                     not ruin a clip.",
+                    t(
+                        "Revry can keep each kind of sound on its own track, so a loud call does not ruin a clip.",
+                    ),
                     rows,
                 )
             }
@@ -133,7 +137,7 @@ impl Setup {
                 let button = recommended_button(
                     "use-recommended",
                     t("Use recommended"),
-                    "Record with the tuned defaults for this GPU",
+                    t("Record with the tuned defaults for this GPU"),
                     false,
                     look,
                     cx,
@@ -143,32 +147,35 @@ impl Setup {
                 );
                 let control = h_flex().gap(space::MD).child(button).child(note(
                     if in_use {
-                        "In use: the defaults for this GPU."
+                        t("In use: the defaults for this GPU.")
                     } else {
-                        "You changed the recording values."
+                        t("You changed the recording values.")
                     },
                     look,
                 ));
                 (
-                    "Revry has tuned defaults for each GPU family: codec, quality, frame rate \
-                     and buffer length.",
+                    t(
+                        "Revry has tuned defaults for each GPU family: codec, quality, frame rate and buffer length.",
+                    ),
                     vec![
-                        field_row("Detected GPU", None, self.gpu_panel(look), look)
+                        field_row(t("Detected GPU"), None, self.gpu_panel(look), look)
                             .into_any_element(),
-                        field_row("Profile", None, control, look).into_any_element(),
+                        field_row(t("Profile"), None, control, look).into_any_element(),
                         self.folder_row(look, cx),
                         self.container_row(look, cx),
                     ],
                 )
             }
             Step::Keys => (
-                "Press the save key in a game to keep the last moments. A short sound tells \
-                 you the clip is saved.",
+                t(
+                    "Press the save key in a game to keep the last moments. A short sound tells you the clip is saved.",
+                ),
                 self.key_rows(look, cx),
             ),
             Step::Cloud => (
-                "Optional. Upload clips to your own cloud drive or home NAS. Clips always \
-                 stay on this PC too.",
+                t(
+                    "Optional. Upload clips to your own cloud drive or home NAS. Clips always stay on this PC too.",
+                ),
                 vec![self.cloud.clone().into_any_element()],
             ),
             Step::Updates => {
@@ -176,8 +183,9 @@ impl Setup {
                 rows.extend(self.update_mode_rows(look, cx));
                 rows.push(self.close_action_row(look, cx));
                 (
-                    "Choose whether Revry starts when you log in, how it checks for updates, \
-                     and what closing the window does.",
+                    t(
+                        "Choose whether Revry starts when you log in, how it checks for updates, and what closing the window does.",
+                    ),
                     rows,
                 )
             }
@@ -220,8 +228,8 @@ impl Setup {
         };
         let next_tip = match (block, step.is_last()) {
             (Some(reason), _) => format!("{next_label}. {reason}"),
-            (None, true) => "Save the settings and start the replay buffer".into(),
-            (None, false) => format!("Next: {}", step.next().map_or("", Step::title)),
+            (None, true) => t("Save the settings and start the replay buffer").into(),
+            (None, false) => tf("Next: {0}", &[&step.next().map_or("", Step::title)]),
         };
         let footer = h_flex()
             .w(size::SETUP_W)
@@ -232,8 +240,8 @@ impl Setup {
                     .outline()
                     .label(t("Back"))
                     .tooltip(match step.prev() {
-                        Some(prev) => format!("Back: {}", prev.title()),
-                        None => "Back. This is the first step.".into(),
+                        Some(prev) => tf("Back: {0}", &[&prev.title()]),
+                        None => t("Back. This is the first step.").into(),
                     })
                     .disabled(step.prev().is_none())
                     .on_click(cx.listener(|this, _, _, cx| this.wizard_back(cx))),

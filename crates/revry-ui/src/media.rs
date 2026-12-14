@@ -21,6 +21,8 @@ use ff::{codec, ffi, frame, media};
 use ffmpeg_next as ff;
 use gpui_kit::RenderImage;
 
+use crate::i18n::{t, tf};
+
 /// Initialize FFmpeg once and silence its log.
 pub fn init() {
     static ONCE: Once = Once::new();
@@ -195,7 +197,7 @@ impl VideoInput {
         let stream = ictx
             .streams()
             .best(media::Type::Video)
-            .ok_or_else(|| err("the file has no video stream"))?;
+            .ok_or_else(|| err(t("the file has no video stream")))?;
         let index = stream.index();
         let time_base = stream.time_base();
         let start = stream.start_time().max(0);
@@ -392,7 +394,7 @@ pub fn thumbnail(path: &Path, out: &Path, max: (u32, u32)) -> Result<(), MediaEr
     let mut f = frame::Video::empty();
     let mut eof = false;
     if !input.next_frame(&mut f, &mut eof)? {
-        return Err(err("the file has no video frames"));
+        return Err(err(t("the file has no video frames")));
     }
     let mut conv = None;
     let rgb = Converter::run(&mut conv, &f, Pixel::RGB24, max)?;
@@ -692,7 +694,7 @@ pub fn clip_facts(path: &Path) -> Result<ClipFacts, MediaError> {
         .enumerate()
         .map(|(n, s)| {
             let title = revry_encode::stream_title(&s.metadata())
-                .unwrap_or_else(|| format!("Track {}", n + 1));
+                .unwrap_or_else(|| tf("Track {0}", &[&(n + 1)]));
             // SAFETY: `codecpar` is valid while the input is open.
             let rate = unsafe { (*s.parameters().as_ptr()).bit_rate };
             AudioTrack {
@@ -723,7 +725,7 @@ pub fn keyframes(path: &Path, cancel: &AtomicBool) -> Result<Vec<Duration>, Medi
         let s = ictx
             .streams()
             .best(media::Type::Video)
-            .ok_or_else(|| err("the file has no video stream"))?;
+            .ok_or_else(|| err(t("the file has no video stream")))?;
         (s.index(), s.time_base(), s.start_time().max(0))
     };
     let to_time = |ts: i64| ts_to_duration(ts, start, tb);

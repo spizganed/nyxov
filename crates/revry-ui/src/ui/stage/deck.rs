@@ -19,6 +19,7 @@ use gpui_kit::{
 use super::{Load, Stage, reveal, tick_steps};
 use crate::assets::{VOLUME_ON, VOLUME_X};
 use crate::edit::{self, Format, Handle};
+use crate::i18n::{t, tf};
 use crate::library::{format_duration, format_timecode};
 use crate::tokens::{DIM_OUTSIDE, HANDLE_HOVER, Look, size, space, text};
 use crate::ui::widgets::{SlideMark, choice};
@@ -75,7 +76,7 @@ impl Stage {
             DeckTab::Audio => div()
                 .text_size(text::DETAIL)
                 .text_color(look.c(|p| p.text_muted))
-                .child("The saved file gets one track that mixes the tracks at these levels. The preview plays the same mix.")
+                .child(t("The saved file gets one track that mixes the tracks at these levels. The preview plays the same mix."))
                 .into_any_element(),
         };
         let tab = |id: &'static str, label: &'static str, key: &str, which: DeckTab| {
@@ -83,25 +84,15 @@ impl Stage {
             choice(Button::new(id).small(), selected, false, look)
                 .w(size::TAB_W)
                 .label(label)
-                .tooltip(format!("{label} ({key})"))
+                .tooltip(tf("{0} ({1})", &[&label, &key]))
                 .on_click(cx.listener(move |this, _, _, cx| this.set_tab(which, cx)))
         };
         let tabs = h_flex()
             .id("deck-tabs")
             .relative()
             .h_full()
-            .child(tab(
-                "tab-trim",
-                crate::i18n::t("Video & Trim"),
-                "Ctrl+1",
-                DeckTab::Trim,
-            ))
-            .child(tab(
-                "tab-audio",
-                crate::i18n::t("Audio"),
-                "Ctrl+2",
-                DeckTab::Audio,
-            ))
+            .child(tab("tab-trim", t("Video & Trim"), "Ctrl+1", DeckTab::Trim))
+            .child(tab("tab-audio", t("Audio"), "Ctrl+2", DeckTab::Audio))
             .child(SlideMark {
                 id: "tab-line".into(),
                 at: self.tab as usize,
@@ -142,17 +133,17 @@ impl Stage {
             .text_size(text::DETAIL)
             .child(pair(
                 "mark-in",
-                "In",
+                t("In"),
                 time(trim.as_ref().map(|t| t.start())),
             ))
             .child(pair(
                 "mark-out",
-                "Out",
+                t("Out"),
                 time(trim.as_ref().map(|t| t.end())),
             ))
             .child(pair(
                 "mark-length",
-                crate::i18n::t("Length"),
+                t("Length"),
                 time(trim.as_ref().map(|t| t.length())),
             ));
         let can_split = !busy && trim.as_ref().is_some_and(|t| t.can_split_at(self.position));
@@ -163,11 +154,11 @@ impl Stage {
                 Button::new("split-trim")
                     .xsmall()
                     .outline()
-                    .label(crate::i18n::t("Split at playhead"))
+                    .label(t("Split at playhead"))
                     .tooltip(if can_split {
-                        "Split the kept segment at the current playhead"
+                        t("Split the kept segment at the current playhead")
                     } else {
-                        "Move the playhead inside a kept segment to split it"
+                        t("Move the playhead inside a kept segment to split it")
                     })
                     .disabled(!can_split)
                     .on_click(cx.listener(|this, _, _, cx| this.split_at_playhead(cx))),
@@ -177,8 +168,8 @@ impl Stage {
                     Button::new("reset-trim")
                         .xsmall()
                         .ghost()
-                        .label(crate::i18n::t("Reset"))
-                        .tooltip("Reset trim to the full clip")
+                        .label(t("Reset"))
+                        .tooltip(t("Reset trim to the full clip"))
                         .on_click(cx.listener(|this, _, _, cx| this.reset_trim(cx))),
                 )
             });
@@ -192,7 +183,7 @@ impl Stage {
             .w(size::SEGMENT_W)
             .h_full()
             .label(f.label())
-            .tooltip(format!("Save as {} (F switches)", f.label()))
+            .tooltip(tf("Save as {0} (F switches)", &[&f.label()]))
             .disabled(busy)
             .on_click(cx.listener(move |this, _, _, cx| this.set_format(f, cx)))
         };
@@ -524,15 +515,17 @@ impl Stage {
                                 Button::new(("select-segment", ix))
                                     .ghost()
                                     .xsmall()
-                                    .label(format!(
-                                        "Part {} · {}–{}",
-                                        ix + 1,
-                                        format_duration(seg.start),
-                                        format_duration(seg.end)
+                                    .label(tf(
+                                        "Part {0} · {1}–{2}",
+                                        &[
+                                            &(ix + 1),
+                                            &format_duration(seg.start),
+                                            &format_duration(seg.end),
+                                        ],
                                     ))
-                                    .tooltip(
+                                    .tooltip(t(
                                         "Select this kept segment to edit its In and Out points",
-                                    )
+                                    ))
                                     .disabled(busy)
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.select_trim_segment(ix, cx)
@@ -543,7 +536,7 @@ impl Stage {
                                     .ghost()
                                     .xsmall()
                                     .icon(IconName::Close)
-                                    .tooltip("Remove this segment from the exported clip")
+                                    .tooltip(t("Remove this segment from the exported clip"))
                                     .disabled(busy)
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.remove_trim_segment(ix, cx)
@@ -629,8 +622,9 @@ impl Stage {
                 return center()
                     .id("audio-error")
                     .text_color(look.c(|p| p.danger_text))
-                    .child(format!(
-                        "Cannot read the audio tracks: {e}. Save cannot mix them."
+                    .child(tf(
+                        "Cannot read the audio tracks: {0}. Save cannot mix them.",
+                        &[&e],
                     ))
                     .into_any_element();
             }
@@ -639,25 +633,22 @@ impl Stage {
         if facts.audio.is_empty() {
             return center()
                 .id("audio-empty")
-                .child(crate::i18n::t("This clip has no audio tracks."))
+                .child(t("This clip has no audio tracks."))
                 .test_support()
                 .into_any_element();
         }
         let busy = self.job.is_some();
         let lanes = facts.audio.iter().enumerate().map(|(ix, track)| {
             let mix = ed.mix.get(ix).copied().unwrap_or_default();
-            let key = if ix < MUTE_KEYS {
-                format!(" (Alt+{})", ix + 1)
-            } else {
-                String::new()
-            };
-            let (tip, icon) = if mix.muted {
-                (format!("Unmute {}{key}", track.title), VOLUME_X)
-            } else {
-                (format!("Mute {}{key}", track.title), VOLUME_ON)
+            let alt = (ix < MUTE_KEYS).then_some(ix + 1);
+            let (tip, icon) = match (mix.muted, alt) {
+                (true, Some(n)) => (tf("Unmute {0} (Alt+{1})", &[&track.title, &n]), VOLUME_X),
+                (true, None) => (tf("Unmute {0}", &[&track.title]), VOLUME_X),
+                (false, Some(n)) => (tf("Mute {0} (Alt+{1})", &[&track.title, &n]), VOLUME_ON),
+                (false, None) => (tf("Mute {0}", &[&track.title]), VOLUME_ON),
             };
             let readout = if mix.output_gain() == 0.0 {
-                crate::i18n::t("Muted").to_string()
+                t("Muted").to_string()
             } else {
                 format!("{:.0} %", mix.gain * 100.0)
             };
@@ -687,7 +678,7 @@ impl Stage {
                             ("mute-icon", ix * 2 + usize::from(mix.muted)),
                             cx,
                         ))
-                        .accessibility_label(format!("Mute {}", track.title))
+                        .accessibility_label(tf("Mute {0}", &[&track.title]))
                         .tooltip(tip)
                         .selected(mix.muted)
                         .toggled(mix.muted)
@@ -709,7 +700,7 @@ impl Stage {
                             Slider::new(slider)
                                 .horizontal()
                                 .disabled(mix.muted || busy)
-                                .accessibility_label(format!("{} volume", track.title)),
+                                .accessibility_label(tf("{0} volume", &[&track.title])),
                         ),
                     )
                 })
@@ -739,14 +730,17 @@ impl Stage {
                             })
                         })
                         .label(if always {
-                            crate::i18n::t("Auto-muted")
+                            t("Auto-muted")
                         } else {
-                            crate::i18n::t("Always mute")
+                            t("Always mute")
                         })
                         .tooltip(if always {
-                            format!("Stop auto-muting {} on new clips", track.title)
+                            tf("Stop auto-muting {0} on new clips", &[&track.title])
                         } else {
-                            format!("Always mute {} by default when opening clips", track.title)
+                            tf(
+                                "Always mute {0} by default when opening clips",
+                                &[&track.title],
+                            )
                         })
                         .disabled(busy)
                         .on_click(cx.listener(move |this, _, _, cx| {

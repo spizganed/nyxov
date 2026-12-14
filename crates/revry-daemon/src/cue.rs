@@ -72,10 +72,12 @@ pub fn play_error_chime() {
 /// Show a desktop notification for a saved clip. Errors are logged.
 pub fn notify_saved(path: &Path) {
     #[cfg(target_os = "linux")]
+    revry_core::i18n::set_language(revry_core::i18n::ui_language());
+    #[cfg(target_os = "linux")]
     {
         let r = notify_rust::Notification::new()
             .appname("Revry")
-            .summary("Clip saved")
+            .summary(revry_core::i18n::t("Clip saved"))
             .body(&path.display().to_string())
             .icon("media-record")
             .timeout(notify_rust::Timeout::Milliseconds(4000))
@@ -93,10 +95,12 @@ pub fn notify_saved(path: &Path) {
 /// Show a desktop notification when a clip save fails. Errors are logged.
 pub fn notify_failed(reason: &str) {
     #[cfg(target_os = "linux")]
+    revry_core::i18n::set_language(revry_core::i18n::ui_language());
+    #[cfg(target_os = "linux")]
     {
         let r = notify_rust::Notification::new()
             .appname("Revry")
-            .summary("Clip failed")
+            .summary(revry_core::i18n::t("Clip failed"))
             .body(reason)
             .icon("dialog-error")
             .timeout(notify_rust::Timeout::Milliseconds(5000))

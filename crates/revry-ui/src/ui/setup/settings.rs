@@ -18,7 +18,7 @@ use revry_audio::RoutingRules;
 use revry_core::profile::Vendor;
 
 use super::{Diagnostics, Mode, Num, Setup, SetupEvent, Sources, running_row};
-use crate::i18n::{Language, t};
+use crate::i18n::{Language, t, tf};
 use crate::prefs::CloseAction;
 use crate::setup::{self, BUFFER_CHOICES, Category, FPS_CHOICES, Quality};
 use crate::tokens::{Look, ThemeName, TypePreset, size, space, text};
@@ -72,14 +72,14 @@ impl Setup {
     fn category_lead(category: Category) -> &'static str {
         match category {
             Category::Recording => {
-                "How the replay buffer encodes. The GPU profile sets the defaults."
+                t("How the replay buffer encodes. The GPU profile sets the defaults.")
             }
-            Category::Capture => "What Revry keeps in the replay buffer, and when.",
-            Category::Audio => "How app sound splits into the tracks of a clip.",
-            Category::Saving => "Where clips go, their format, and how you save one.",
-            Category::Cloud => "Upload clips to your own cloud drive or home NAS.",
-            Category::Appearance => "Theme and type. They change at once and stay on this PC.",
-            Category::About => "The version, the links and the updates.",
+            Category::Capture => t("What Revry keeps in the replay buffer, and when."),
+            Category::Audio => t("How app sound splits into the tracks of a clip."),
+            Category::Saving => t("Where clips go, their format, and how you save one."),
+            Category::Cloud => t("Upload clips to your own cloud drive or home NAS."),
+            Category::Appearance => t("Theme and type. They change at once and stay on this PC."),
+            Category::About => t("The version, the links and the updates."),
         }
     }
 
@@ -98,13 +98,13 @@ impl Setup {
             .map(|s| {
                 Segment::new(
                     seconds_label(*s),
-                    format!("Keep the last {}", seconds_label(*s)),
+                    tf("Keep the last {0}", &[&seconds_label(*s)]),
                 )
             })
             .collect();
         buffer_segments.push(Segment::new(
             t("Custom"),
-            "Type a length from 5 s to 30 min",
+            t("Type a length from 5 s to 30 min"),
         ));
         let buffer_control = segmented(
             "buffer",
@@ -129,9 +129,12 @@ impl Setup {
         let entity = cx.entity();
         let mut fps_segments: Vec<Segment> = FPS_CHOICES
             .iter()
-            .map(|f| Segment::new(format!("{f}"), format!("Record at {f} frames per second")))
+            .map(|f| Segment::new(format!("{f}"), tf("Record at {0} frames per second", &[f])))
             .collect();
-        fps_segments.push(Segment::new(t("Custom"), "Type a rate from 1 to 240 fps"));
+        fps_segments.push(Segment::new(
+            t("Custom"),
+            t("Type a rate from 1 to 240 fps"),
+        ));
         let fps_control = segmented(
             "fps",
             fps_segments,
@@ -157,9 +160,9 @@ impl Setup {
         let quality_control = segmented(
             "quality",
             vec![
-                Segment::new(t("High"), "Better picture, bigger files"),
-                Segment::new(t("Balanced"), "The GPU profile value"),
-                Segment::new(t("Small"), "Smaller files, softer picture"),
+                Segment::new(t("High"), t("Better picture, bigger files")),
+                Segment::new(t("Balanced"), t("The GPU profile value")),
+                Segment::new(t("Small"), t("Smaller files, softer picture")),
             ],
             quality.map(|q| q as usize),
             size::SEGMENT_WIDE_W,
@@ -171,16 +174,20 @@ impl Setup {
         );
         let buffer_hint: SharedString =
             match setup::video_bitrate_kbps(self.recommended(), &self.draft.encode) {
-                Some(kbps) => format!(
-                    "The buffer lives in RAM. {}",
-                    setup::buffer_ram_text(kbps, buffer)
+                Some(kbps) => tf(
+                    "The buffer lives in RAM. {0}",
+                    &[&setup::buffer_ram_text(kbps, buffer)],
                 ),
-                None => "The buffer lives in RAM. Longer needs more memory.".to_string(),
+                None => t("The buffer lives in RAM. Longer needs more memory.").to_string(),
             }
             .into();
         let quality_hint: SharedString = match (quality, self.draft.encode.quality) {
-            (None, Some(v)) => format!("Now a custom value, {v}. See Advanced.").into(),
-            _ => format!("Balanced is {base_quality} for this GPU. Lower is better.").into(),
+            (None, Some(v)) => tf("Now a custom value, {0}. See Advanced.", &[&v]).into(),
+            _ => tf(
+                "Balanced is {0} for this GPU. Lower is better.",
+                &[&base_quality],
+            )
+            .into(),
         };
         vec![
             field_row(
@@ -190,14 +197,14 @@ impl Setup {
                     .gap(space::SM)
                     .child(buffer_control)
                     .when(buffer_custom, |el| {
-                        el.child(self.num_input(Num::Buffer, "s, or m:ss", None, look))
+                        el.child(self.num_input(Num::Buffer, t("s, or m:ss"), None, look))
                     }),
                 look,
             )
             .into_any_element(),
             field_row(
                 t("Frame rate"),
-                Some("Match your game or monitor.".into()),
+                Some(t("Match your game or monitor.").into()),
                 v_flex()
                     .gap(space::SM)
                     .child(fps_control)
@@ -210,7 +217,7 @@ impl Setup {
             field_row(t("Quality"), Some(quality_hint), quality_control, look).into_any_element(),
             self.start_with_system_row(t("Start with system"), look, cx),
             self.close_action_row(look, cx),
-            field_row("GPU", None, self.gpu_panel(look), look).into_any_element(),
+            field_row(t("GPU"), None, self.gpu_panel(look), look).into_any_element(),
         ]
     }
 
@@ -224,9 +231,9 @@ impl Setup {
         let close_control = segmented(
             "close-action",
             vec![
-                Segment::new(t("Ask"), "Ask what to do when closing the window"),
-                Segment::new(t("Tray"), "Minimize to tray and keep recording"),
-                Segment::new(t("Quit"), "Stop the daemon and quit Revry completely"),
+                Segment::new(t("Ask"), t("Ask what to do when closing the window")),
+                Segment::new(t("Tray"), t("Minimize to tray and keep recording")),
+                Segment::new(t("Quit"), t("Stop the daemon and quit Revry completely")),
             ],
             close_selected,
             size::SEGMENT_WIDE_W,
@@ -246,7 +253,7 @@ impl Setup {
         );
         field_row(
             t("When closing window"),
-            Some("Choose whether clicking X keeps recording in the tray or quits Revry.".into()),
+            Some(t("Choose whether clicking X keeps recording in the tray or quits Revry.").into()),
             close_control,
             look,
         )
@@ -339,10 +346,10 @@ impl Setup {
             setup::CODECS
                 .iter()
                 .map(|(v, l)| {
-                    Segment::new(*l, format!("Encode with {l}")).disabled_because(
-                        (*v == "av1" && no_av1).then_some(
+                    Segment::new(*l, tf("Encode with {0}", &[l])).disabled_because(
+                        (*v == "av1" && no_av1).then_some(t(
                             "This GPU has no AV1 encoder; Revry would fall back to HEVC",
-                        ),
+                        )),
                     )
                 })
                 .collect(),
@@ -364,9 +371,9 @@ impl Setup {
         let rc_control = segmented(
             "rate-control",
             vec![
-                Segment::new("CQP", "Constant quality: the size follows the picture"),
-                Segment::new("VBR", "Variable bitrate around a target"),
-                Segment::new("CBR", "Constant bitrate: steady size"),
+                Segment::new("CQP", t("Constant quality: the size follows the picture")),
+                Segment::new("VBR", t("Variable bitrate around a target")),
+                Segment::new("CBR", t("Constant bitrate: steady size")),
             ],
             setup::RATE_CONTROLS
                 .iter()
@@ -395,8 +402,11 @@ impl Setup {
             setup::NVENC_PRESETS
                 .iter()
                 .map(|p| {
-                    Segment::new(*p, format!("NVENC preset {p}: higher is slower and better"))
-                        .disabled_because((!nvenc).then_some("VA-API has no presets"))
+                    Segment::new(
+                        *p,
+                        tf("NVENC preset {0}: higher is slower and better", &[p]),
+                    )
+                    .disabled_because((!nvenc).then_some(t("VA-API has no presets")))
                 })
                 .collect(),
             setup::NVENC_PRESETS
@@ -412,46 +422,50 @@ impl Setup {
                 });
             },
         );
-        let profile_value = |v: Option<u32>| v.map_or("no value".to_string(), |v| v.to_string());
+        let profile_value = |v: Option<u32>| v.map_or(t("no value").to_string(), |v| v.to_string());
         let r = profile.as_ref();
         vec![
             field_row(
-                "Codec",
-                Some("HEVC is the safe default.".into()),
+                t("Codec"),
+                Some(t("HEVC is the safe default.").into()),
                 codec_control,
                 look,
             )
             .into_any_element(),
-            field_row("Rate control", None, rc_control, look).into_any_element(),
+            field_row(t("Rate control"), None, rc_control, look).into_any_element(),
             self.num_row(
                 Num::Quality,
-                "Quality value",
+                t("Quality value"),
                 "QP",
-                format!(
-                    "CQP value or VBR target. Profile: {}.",
-                    profile_value(r.and_then(|r| r.cqp_value.or(r.target_quality)))
+                tf(
+                    "CQP value or VBR target. Profile: {0}.",
+                    &[&profile_value(
+                        r.and_then(|r| r.cqp_value.or(r.target_quality)),
+                    )],
                 ),
                 None,
                 look,
             ),
             self.num_row(
                 Num::Bitrate,
-                "Bitrate",
+                t("Bitrate"),
                 "kbit/s",
-                format!(
-                    "VBR and CBR only. Profile: {}.",
-                    profile_value(r.and_then(|r| r.average_bitrate).filter(|b| *b > 0))
+                tf(
+                    "VBR and CBR only. Profile: {0}.",
+                    &[&profile_value(
+                        r.and_then(|r| r.average_bitrate).filter(|b| *b > 0),
+                    )],
                 ),
                 rc.eq_ignore_ascii_case("cqp")
-                    .then_some("CQP does not use it."),
+                    .then_some(t("CQP does not use it.")),
                 look,
             ),
             field_row(
-                "NVENC preset",
+                t("NVENC preset"),
                 Some(if nvenc {
-                    "p1 is the fastest, p7 the best.".into()
+                    t("p1 is the fastest, p7 the best.").into()
                 } else {
-                    "VA-API has no presets.".into()
+                    t("VA-API has no presets.").into()
                 }),
                 preset_control,
                 look,
@@ -459,28 +473,28 @@ impl Setup {
             .into_any_element(),
             self.num_row(
                 Num::BFrames,
-                "B-frames",
-                "frames",
-                format!(
-                    "Revry keeps it within what the GPU supports. Profile: {}.",
-                    r.map_or("2".into(), |r| r.b_frames.to_string())
+                t("B-frames"),
+                t("frames"),
+                tf(
+                    "Revry keeps it within what the GPU supports. Profile: {0}.",
+                    &[&r.map_or("2".to_string(), |r| r.b_frames.to_string())],
                 ),
                 None,
                 look,
             ),
             self.num_row(
                 Num::Gop,
-                "Keyframe interval",
+                t("Keyframe interval"),
                 "s",
-                format!(
-                    "Shorter makes trims more exact, files bigger. Profile: {} s.",
-                    r.map_or("2".into(), |r| r.keyframe_interval_sec.to_string())
+                tf(
+                    "Shorter makes trims more exact, files bigger. Profile: {0} s.",
+                    &[&r.map_or("2".to_string(), |r| r.keyframe_interval_sec.to_string())],
                 ),
                 None,
                 look,
             ),
             note(
-                "An empty field uses the profile value. The replay buffer always lives in RAM.",
+                t("An empty field uses the profile value. The replay buffer always lives in RAM."),
                 look,
             )
             .into_any_element(),
@@ -496,11 +510,11 @@ impl Setup {
         let on = self.start_with_system;
         field_row(
             title,
-            Some("Record from login, with no window open.".into()),
+            Some(t("Record from login, with no window open.").into()),
             Switch::new("start-with-system")
                 .checked(on)
                 .label(if on { t("On") } else { t("Off") })
-                .tooltip("Start the replay buffer when you log in")
+                .tooltip(t("Start the replay buffer when you log in"))
                 .on_click(cx.listener(|this, on: &bool, _, cx| {
                     this.start_with_system = *on;
                     cx.emit(SetupEvent::StartWithSystem(*on));
@@ -517,13 +531,13 @@ impl Setup {
                 .id("mics-loading")
                 .gap(space::SM)
                 .child(Spinner::new().xsmall().color(look.c(|p| p.text_muted)))
-                .child(note("Looking for microphones", look))
+                .child(note(t("Looking for microphones"), look))
                 .into_any_element(),
             Sources::Failed(e) => {
                 error_line("mics-error", format!("{e}."), look).into_any_element()
             }
             Sources::Ready(sources) if sources.is_empty() => note(
-                "No input microphones found. Revry records your system default microphone.",
+                t("No input microphones found. Revry records your system default microphone."),
                 look,
             )
             .id("mics-empty")
@@ -567,7 +581,7 @@ impl Setup {
                                         .child(source.description.clone()),
                                 ),
                         )
-                        .tooltip(format!("Use {} as the Mic track input", source.description))
+                        .tooltip(tf("Use {0} as the Mic track input", &[&source.description]))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.select_mic(source_clone.clone(), cx);
                         }))
@@ -580,7 +594,7 @@ impl Setup {
         };
         field_row(
             t("Microphone"),
-            Some("Choose the input device recorded to the Mic track.".into()),
+            Some(t("Choose the input device recorded to the Mic track.").into()),
             control,
             look,
         )
@@ -597,9 +611,9 @@ impl Setup {
                 Button::new("pick-exclude-app")
                     .small()
                     .outline()
-                    .label("Pick a running app")
+                    .label(t("Pick a running app"))
                     .dropdown_caret(true)
-                    .tooltip("Choose a running app to exclude from audio capture")
+                    .tooltip(t("Choose a running app to exclude from audio capture"))
                     .selected(self.exclude_picker_open),
             )
             .open(self.exclude_picker_open)
@@ -619,12 +633,12 @@ impl Setup {
                         .id("exclude-running-loading")
                         .gap(space::SM)
                         .child(Spinner::new().xsmall().color(look_copy.c(|p| p.text_muted)))
-                        .child(note("Looking for running apps", &look_copy))
+                        .child(note(t("Looking for running apps"), &look_copy))
                         .into_any_element(),
                     super::Running::Ready(list) if list.is_empty() => v_flex()
                         .items_start()
                         .gap(space::SM)
-                        .child(note("No running apps found.", &look_copy))
+                        .child(note(t("No running apps found."), &look_copy))
                         .into_any_element(),
                     super::Running::Ready(list) => v_flex()
                         .id("exclude-running-list")
@@ -641,9 +655,13 @@ impl Setup {
                                 Button::new(("pick-exclude-running", ix))
                                     .xsmall()
                                     .outline()
-                                    .label(if is_added { "Excluded" } else { "Exclude" })
+                                    .label(if is_added {
+                                        t("Excluded")
+                                    } else {
+                                        t("Exclude")
+                                    })
                                     .disabled(is_added)
-                                    .tooltip(format!("Never record audio from {name}"))
+                                    .tooltip(tf("Never record audio from {0}", &[&name]))
                                     .on_click(move |_, _, cx| {
                                         setup
                                             .update(cx, |this, cx| this.pick_exclude_app(&name, cx))
@@ -659,7 +677,7 @@ impl Setup {
                         div()
                             .text_size(text::BODY)
                             .text_color(look_copy.c(|p| p.text))
-                            .child("Exclude a running app"),
+                            .child(t("Exclude a running app")),
                     )
                     .child(body)
             });
@@ -690,7 +708,7 @@ impl Setup {
                             .ghost()
                             .xsmall()
                             .icon(IconName::Close)
-                            .tooltip(format!("Remove {app}"))
+                            .tooltip(tf("Remove {0}", &[app]))
                             .on_click(
                                 cx.listener(move |this, _, _, cx| this.remove_exclude_app(ix, cx)),
                             ),
@@ -716,8 +734,8 @@ impl Setup {
                             .small()
                             .outline()
                             .icon(IconName::Plus)
-                            .label("Add")
-                            .tooltip("Exclude this app from audio capture (Enter)")
+                            .label(t("Add"))
+                            .tooltip(t("Exclude this app from audio capture (Enter)"))
                             .on_click(cx.listener(|this, _, _, cx| this.add_exclude_app(cx))),
                     ),
             )
@@ -727,7 +745,7 @@ impl Setup {
             .map(|el| {
                 if self.draft.audio_exclude.is_empty() {
                     el.child(note(
-                        "No excluded apps. Add an app (e.g. spotify) to never record its audio.",
+                        t("No excluded apps. Add an app (e.g. spotify) to never record its audio."),
                         look,
                     ))
                 } else {
@@ -742,7 +760,7 @@ impl Setup {
             });
         field_row(
             t("Excluded apps"),
-            Some("Apps whose audio is never recorded.".into()),
+            Some(t("Apps whose audio is never recorded.").into()),
             editor,
             look,
         )
@@ -753,17 +771,17 @@ impl Setup {
         let _ = RoutingRules::default();
         vec![
             field_row(
-                "Per-app tracks",
-                Some("Automatic".into()),
+                t("Per-app tracks"),
+                Some(t("Automatic").into()),
                 note(
-                    "Each app that plays audio gets its own track named after the app, plus All (mixed) and Mic.",
+                    t("Each app that plays audio gets its own track named after the app, plus All (mixed) and Mic."),
                     look,
                 ),
                 look,
             )
             .into_any_element(),
             note(
-                "Turn Split tracks off to put every app into one Desktop track (plus Mic).",
+                t("Turn Split tracks off to put every app into one Desktop track (plus Mic)."),
                 look,
             )
             .into_any_element(),
@@ -775,12 +793,12 @@ impl Setup {
         let evdev = self.draft.hotkey.evdev;
         vec![
             field_row(
-                "Notification",
-                Some("A desktop notification with the file name.".into()),
+                t("Notification"),
+                Some(t("A desktop notification with the file name.").into()),
                 Switch::new("notify")
                     .checked(notify)
-                    .label(if notify { "On" } else { "Off" })
-                    .tooltip("Show a notification when a clip is saved")
+                    .label(if notify { t("On") } else { t("Off") })
+                    .tooltip(t("Show a notification when a clip is saved"))
                     .on_click(cx.listener(|this, on: &bool, _, cx| {
                         let on = *on;
                         this.edit(cx, |c| c.notify = on);
@@ -789,16 +807,15 @@ impl Setup {
             )
             .into_any_element(),
             field_row(
-                "Input devices",
+                t("Input devices"),
                 Some(
-                    "Read the key from /dev/input when your desktop has no shortcut portal \
-                     (requires input group). Leave off for anti-cheat games."
+                    t("Read the key from /dev/input when your desktop has no shortcut portal (requires input group). Leave off for anti-cheat games.")
                         .into(),
                 ),
                 Switch::new("evdev")
                     .checked(evdev)
-                    .label(if evdev { "On" } else { "Off" })
-                    .tooltip("Read the save key from the input devices")
+                    .label(if evdev { t("On") } else { t("Off") })
+                    .tooltip(t("Read the save key from the input devices"))
                     .on_click(cx.listener(|this, on: &bool, _, cx| {
                         let on = *on;
                         this.edit(cx, |c| c.hotkey.evdev = on);
@@ -912,7 +929,7 @@ impl Setup {
             "theme",
             ThemeName::ALL
                 .iter()
-                .map(|t| Segment::new(t.label(), format!("Use the {} theme", t.label())))
+                .map(|th| Segment::new(th.label(), tf("Use the {0} theme", &[&th.label()])))
                 .collect(),
             ThemeName::ALL.iter().position(|t| *t == theme),
             size::THEME_W,
@@ -925,7 +942,7 @@ impl Setup {
         );
         field_row(
             t("Theme"),
-            Some("OLED Pitch is pure black for OLED screens.".into()),
+            Some(t("OLED Pitch is pure black for OLED screens.").into()),
             themes,
             look,
         )
@@ -939,7 +956,7 @@ impl Setup {
             "type-preset",
             TypePreset::ALL
                 .iter()
-                .map(|p| Segment::new(p.label(), format!("Use {}", p.label())))
+                .map(|p| Segment::new(p.label(), tf("Use {0}", &[&p.label()])))
                 .collect(),
             TypePreset::ALL.iter().position(|p| *p == preset),
             size::PRESET_W,
@@ -955,7 +972,7 @@ impl Setup {
             self.theme_row(look, cx),
             field_row(
                 t("Type"),
-                Some("The mono face shows every number.".into()),
+                Some(t("The mono face shows every number.").into()),
                 presets,
                 look,
             )
@@ -992,11 +1009,14 @@ impl Setup {
                             .font_family(look.mono_font())
                             .text_size(text::BODY)
                             .text_color(look.c(|p| p.text))
-                            .child(format!("Version {}", update::VERSION))
+                            .child(tf("Version {0}", &[&update::VERSION]))
                             .test_support(),
                     )
-                    .child(note("Instant replay clips with hardware encoding.", look))
-                    .child(note("MIT license", look)),
+                    .child(note(
+                        t("Instant replay clips with hardware encoding."),
+                        look,
+                    ))
+                    .child(note(t("MIT license"), look)),
             );
         let links = h_flex()
             .id("about-links")
@@ -1006,24 +1026,29 @@ impl Setup {
                 Button::new(("about-link", ix))
                     .small()
                     .outline()
-                    .label(label)
+                    .label(match ix {
+                        1 => t("Releases"),
+                        2 => t("Report a bug"),
+                        3 => t("Support on Ko-fi"),
+                        _ => label,
+                    })
                     .tooltip(url)
                     .on_click(cx.listener(move |_, _, _, cx| cx.open_url(url)))
             }));
         let mut rows = vec![
             identity.into_any_element(),
-            field_row("Links", None, links, look).into_any_element(),
-            field_row("Version", None, self.update_status(look, cx), look).into_any_element(),
+            field_row(t("Links"), None, links, look).into_any_element(),
+            field_row(t("Version"), None, self.update_status(look, cx), look).into_any_element(),
         ];
         rows.extend(self.update_mode_rows(look, cx));
         rows.push(self.diagnostics_row(look, cx));
         rows.push(self.logs_folder_row(look, cx));
         rows.push(
             field_row(
-                "Credits",
+                t("Credits"),
                 None,
                 note(
-                    "Built with FFmpeg, PipeWire, GPUI and gpui-kit. Cloud upload uses rclone.",
+                    t("Built with FFmpeg, PipeWire, GPUI and gpui-kit. Cloud upload uses rclone."),
                     look,
                 ),
                 look,
@@ -1057,7 +1082,9 @@ impl Setup {
                     .small()
                     .outline()
                     .label(run_label)
-                    .tooltip("Run revry doctor to inspect GPU, capture, audio and daemon health")
+                    .tooltip(t(
+                        "Run revry doctor to inspect GPU, capture, audio and daemon health",
+                    ))
                     .disabled(running)
                     .on_click(cx.listener(|this, _, _, cx| this.run_diagnostics(cx))),
             )
@@ -1067,13 +1094,13 @@ impl Setup {
                     .outline()
                     .icon(IconName::Copy)
                     .label(copy_label)
-                    .tooltip("Copy the diagnostics output to the clipboard")
+                    .tooltip(t("Copy the diagnostics output to the clipboard"))
                     .disabled(!has_output)
                     .on_click(cx.listener(|this, _, _, cx| this.copy_diagnostics(cx))),
             );
         let body: AnyElement = match &self.diagnostics {
             Diagnostics::Idle => note(
-                "Click Run diagnostics to check GPU, capture, audio and daemon status.",
+                t("Click Run diagnostics to check GPU, capture, audio and daemon status."),
                 look,
             )
             .into_any_element(),
@@ -1081,7 +1108,7 @@ impl Setup {
                 .id("diagnostics-running")
                 .gap(space::SM)
                 .child(Spinner::new().xsmall().color(look.c(|p| p.text_muted)))
-                .child(note("Running revry doctor...", look))
+                .child(note(t("Running revry doctor..."), look))
                 .into_any_element(),
             Diagnostics::Failed(e) => {
                 error_line("diagnostics-error", e.clone(), look).into_any_element()
@@ -1120,7 +1147,7 @@ impl Setup {
         };
         field_row(
             t("Diagnostics"),
-            Some("Run revry doctor and copy the output for bug reports.".into()),
+            Some(t("Run revry doctor and copy the output for bug reports.").into()),
             v_flex()
                 .w_full()
                 .items_start()
@@ -1136,7 +1163,7 @@ impl Setup {
         let dir = crate::files::state_dir().display().to_string();
         field_row(
             t("Logs & state"),
-            Some("Local Revry state, socket and log files.".into()),
+            Some(t("Local Revry state, socket and log files.").into()),
             v_flex()
                 .w_full()
                 .items_start()
@@ -1155,7 +1182,9 @@ impl Setup {
                         .outline()
                         .icon(IconName::FolderOpen)
                         .label(t("Open logs folder"))
-                        .tooltip("Open the Revry logs and state folder in the file manager")
+                        .tooltip(t(
+                            "Open the Revry logs and state folder in the file manager",
+                        ))
                         .on_click(cx.listener(|this, _, _, cx| this.open_logs_folder(cx))),
                 )
                 .when_some(self.diagnostics_error.clone(), |el, e| {
@@ -1173,7 +1202,7 @@ impl Setup {
                 .small()
                 .outline()
                 .label(label)
-                .tooltip("Ask GitHub for the latest release")
+                .tooltip(t("Ask GitHub for the latest release"))
                 .disabled(busy)
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(SetupEvent::CheckUpdate)))
         };
@@ -1204,18 +1233,18 @@ impl Setup {
                 .child(busy(t("Checking for updates...").into()))
                 .child(check(t("Check for updates"), true, cx)),
             UpdateState::UpToDate => column
-                .child(line(format!(
-                    "Up to date — Revry {} is the latest version.",
-                    update::VERSION
+                .child(line(tf(
+                    "Up to date — Revry {0} is the latest version.",
+                    &[&update::VERSION],
                 )))
                 .child(check(t("Check for updates"), false, cx)),
             UpdateState::Available(release) => {
                 let can = self.opts.install.can_self_update();
                 let page = release.page.clone();
                 column
-                    .child(line(format!(
-                        "Update available — Revry {}.",
-                        release.version
+                    .child(line(tf(
+                        "Update available — Revry {0}.",
+                        &[&release.version],
                     )))
                     .child(
                         div()
@@ -1234,7 +1263,7 @@ impl Setup {
                                         .small()
                                         .primary()
                                         .label(t("Install"))
-                                        .tooltip("Download, verify and install this version")
+                                        .tooltip(t("Download, verify and install this version"))
                                         .on_click(cx.listener(|_, _, _, cx| {
                                             cx.emit(SetupEvent::InstallUpdate)
                                         })),
@@ -1256,18 +1285,19 @@ impl Setup {
                     )
             }
             UpdateState::Installing(release) => column
-                .child(busy(format!("Installing Revry {}...", release.version)))
+                .child(busy(tf("Installing Revry {0}...", &[&release.version])))
                 .child(check(t("Check for updates"), true, cx)),
             UpdateState::Ready(version) => column
-                .child(line(format!(
-                    "Revry {version} is ready. Restart to use it."
+                .child(line(tf(
+                    "Revry {0} is ready. Restart to use it.",
+                    &[version],
                 )))
                 .child(
                     Button::new("restart-update")
                         .small()
                         .primary()
                         .label(t("Restart"))
-                        .tooltip("Close Revry and open the new version")
+                        .tooltip(t("Close Revry and open the new version"))
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(SetupEvent::Restart))),
                 ),
             UpdateState::Failed(e) => column
@@ -1299,9 +1329,9 @@ impl Setup {
                     .icon(IconName::ArrowLeft)
                     .label(t("Clips"))
                     .tooltip(if self.is_dirty() {
-                        "Back to the clips (Esc). Your unsaved changes stay here."
+                        t("Back to the clips (Esc). Your unsaved changes stay here.")
                     } else {
-                        "Back to the clips (Esc)"
+                        t("Back to the clips (Esc)")
                     })
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(SetupEvent::Close))),
             )
@@ -1351,7 +1381,7 @@ impl Setup {
                     .ghost()
                     .w_full()
                     .child(div().flex_1().child(t("Run setup again")))
-                    .tooltip("Open the first-launch setup with your current settings")
+                    .tooltip(t("Open the first-launch setup with your current settings"))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(SetupEvent::RunWizard))),
             );
         let recommended: Option<AnyElement> = match category {
@@ -1362,7 +1392,7 @@ impl Setup {
                     recommended_button(
                         "recommended",
                         t("Recommended"),
-                        "Studio Charcoal with Ubuntu and Cascadia Mono",
+                        t("Studio Charcoal with Ubuntu and Cascadia Mono"),
                         already,
                         look,
                         cx,
@@ -1376,9 +1406,9 @@ impl Setup {
             c => {
                 let already = setup::is_recommended(c, &self.draft);
                 let tip = if c == Category::Recording {
-                    "Load the defaults of this GPU profile"
+                    t("Load the defaults of this GPU profile")
                 } else {
-                    "Load the recommended values of this category"
+                    t("Load the recommended values of this category")
                 };
                 Some(
                     recommended_button("recommended", t("Recommended"), tip, already, look, cx)
@@ -1427,9 +1457,9 @@ impl Setup {
                         })
                         .label(t("Advanced"))
                         .tooltip(if open {
-                            "Hide the advanced controls"
+                            t("Hide the advanced controls")
                         } else {
-                            "Show the advanced controls"
+                            t("Show the advanced controls")
                         })
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.advanced[category as usize] = !open;
@@ -1491,12 +1521,12 @@ impl Setup {
         let (status, status_color): (SharedString, _) = match (&self.save_error, &self.saved_note) {
             (Some(e), _) => (e.clone().into(), look.c(|p| p.danger_text)),
             (None, _) if dirty && self.daemon_running => (
-                "Unsaved changes. Saving restarts the replay buffer.".into(),
+                t("Unsaved changes. Saving restarts the replay buffer.").into(),
                 look.c(|p| p.text),
             ),
-            (None, _) if dirty => ("Unsaved changes.".into(), look.c(|p| p.text)),
+            (None, _) if dirty => (t("Unsaved changes.").into(), look.c(|p| p.text)),
             (None, Some((_, note))) => (note.clone(), look.c(|p| p.text)),
-            (None, None) => ("No unsaved changes.".into(), look.c(|p| p.text_muted)),
+            (None, None) => (t("No unsaved changes.").into(), look.c(|p| p.text_muted)),
         };
         let footer = h_flex()
             .id("settings-footer")
@@ -1524,9 +1554,9 @@ impl Setup {
                     .outline()
                     .label(t("Discard"))
                     .tooltip(if dirty {
-                        "Drop the unsaved changes"
+                        t("Drop the unsaved changes")
                     } else {
-                        "Discard. Nothing changed."
+                        t("Discard. Nothing changed.")
                     })
                     .disabled(!dirty)
                     .on_click(cx.listener(|this, _, _, cx| this.discard(cx))),
@@ -1537,9 +1567,9 @@ impl Setup {
                     .primary()
                     .label(t("Save"))
                     .tooltip(if dirty {
-                        "Write config.toml (Ctrl+S)"
+                        t("Write config.toml (Ctrl+S)")
                     } else {
-                        "Save (Ctrl+S). Nothing changed."
+                        t("Save (Ctrl+S). Nothing changed.")
                     })
                     .disabled(!dirty)
                     .on_click(cx.listener(|this, _, _, cx| this.save(false, cx))),

@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::i18n::{t, tf};
 use revry_encode::{ExportOptions, TrackEdit, TrimSegment};
 
 /// Gain range of the volume slider: 0 to 200 %.
@@ -385,12 +386,12 @@ impl SaveBlock {
     /// The reason, for the tooltip of the disabled button.
     pub fn reason(self) -> &'static str {
         match self {
-            Self::Loading => "The clip is still opening.",
-            Self::Failed => "The clip cannot be read.",
-            Self::Busy => "Wait until the current save, shrink or upload ends.",
-            Self::EmptyRange => "In and Out are at the same time. Move Out to the right of In.",
+            Self::Loading => t("The clip is still opening."),
+            Self::Failed => t("The clip cannot be read."),
+            Self::Busy => t("Wait until the current save, shrink or upload ends."),
+            Self::EmptyRange => t("In and Out are at the same time. Move Out to the right of In."),
             Self::NoChange => {
-                "Nothing to save yet. Set In and Out (I, O), or change a track in Audio."
+                t("Nothing to save yet. Set In and Out (I, O), or change a track in Audio.")
             }
         }
     }
@@ -499,7 +500,12 @@ pub const SHRINK_MAX_MB: u32 = 4000;
 
 /// Read the custom Shrink size. The error text says what to type.
 pub fn parse_shrink_mb(text: &str) -> Result<u32, String> {
-    let range = || format!("Type a size from {SHRINK_MIN_MB} to {SHRINK_MAX_MB} MB.");
+    let range = || {
+        tf(
+            "Type a size from {0} to {1} MB.",
+            &[&SHRINK_MIN_MB, &SHRINK_MAX_MB],
+        )
+    };
     match text.trim().parse::<u32>() {
         Ok(mb) if (SHRINK_MIN_MB..=SHRINK_MAX_MB).contains(&mb) => Ok(mb),
         _ => Err(range()),
@@ -511,23 +517,34 @@ pub fn save_error_text(errno: Option<i32>, detail: &str, dir: &Path) -> String {
     let dir = dir.display();
     #[cfg(unix)]
     if matches!(errno, Some(libc::EDQUOT)) {
-        return format!("The disk is full. Free some space in {dir}, then save again.");
+        return tf(
+            "The disk is full. Free some space in {0}, then save again.",
+            &[&dir],
+        );
     }
     #[cfg(unix)]
     if matches!(errno, Some(libc::EROFS)) {
-        return format!("The folder {dir} is read-only. Move the clip to a writable folder.");
+        return tf(
+            "The folder {0} is read-only. Move the clip to a writable folder.",
+            &[&dir],
+        );
     }
     match errno {
-        Some(libc::ENOSPC) => {
-            format!("The disk is full. Free some space in {dir}, then save again.")
-        }
-        Some(libc::EACCES) | Some(libc::EPERM) => format!(
-            "No permission to write in {dir}. Check the folder permissions, then save again."
+        Some(libc::ENOSPC) => tf(
+            "The disk is full. Free some space in {0}, then save again.",
+            &[&dir],
+        ),
+        Some(libc::EACCES) | Some(libc::EPERM) => tf(
+            "No permission to write in {0}. Check the folder permissions, then save again.",
+            &[&dir],
         ),
         Some(libc::ENOENT) => {
-            "The clip file is gone. It was moved or deleted while it was open.".to_string()
+            t("The clip file is gone. It was moved or deleted while it was open.").to_string()
         }
-        _ => format!("{detail}. The original clip is unchanged. Try again."),
+        _ => tf(
+            "{0}. The original clip is unchanged. Try again.",
+            &[&detail],
+        ),
     }
 }
 

@@ -20,6 +20,7 @@ use gpui_kit::{
 use super::jobs::{Job, JobKind, file_name};
 use super::{Phase, Stage, StageEvent};
 use crate::cloud::{self, Remote};
+use crate::i18n::{t, tf};
 use crate::tokens::{Look, size, space, text};
 use crate::ui::widgets::{Segment, error_line, note, segmented};
 use revry_cloud::{Expiry, ShareHost};
@@ -44,9 +45,9 @@ impl Stage {
     /// Why Upload cannot run now, or `None`.
     pub fn upload_block(&self) -> Option<&'static str> {
         if self.phase != Phase::Ready {
-            Some("The clip is still opening.")
+            Some(t("The clip is still opening."))
         } else if self.job.is_some() {
-            Some("Wait until the current save, shrink or upload ends.")
+            Some(t("Wait until the current save, shrink or upload ends."))
         } else {
             None
         }
@@ -156,24 +157,22 @@ impl Stage {
         match result {
             Ok(()) => self.show_snack(
                 false,
-                format!(
-                    "Uploaded to {}: {}/{name}",
-                    remote.label,
-                    cloud::UPLOAD_FOLDER
+                tf(
+                    "Uploaded to {0}: {1}/{2}",
+                    &[&remote.label, &cloud::UPLOAD_FOLDER, &name],
                 ),
                 cx,
             ),
             Err(revry_cloud::CloudError::Cancelled) => self.show_snack(
                 false,
-                "Upload cancelled. A partial copy may remain on the remote.".into(),
+                t("Upload cancelled. A partial copy may remain on the remote.").into(),
                 cx,
             ),
             Err(e) => self.show_snack(
                 true,
-                format!(
-                    "Upload to {} failed. {}",
-                    remote.label,
-                    cloud::error_text(&e)
+                tf(
+                    "Upload to {0} failed. {1}",
+                    &[&remote.label, &cloud::error_text(&e)],
                 ),
                 cx,
             ),
@@ -241,17 +240,16 @@ impl Stage {
         match result {
             Ok(url) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
-                self.show_snack(false, format!("Link copied: {url}"), cx);
+                self.show_snack(false, tf("Link copied: {0}", &[&url]), cx);
             }
             Err(revry_cloud::CloudError::Cancelled) => {
-                self.show_snack(false, "Upload cancelled. No link was made.".into(), cx)
+                self.show_snack(false, t("Upload cancelled. No link was made.").into(), cx)
             }
             Err(e) => self.show_snack(
                 true,
-                format!(
-                    "Link upload to {} failed. {}",
-                    host.name(),
-                    cloud::error_text(&e)
+                tf(
+                    "Link upload to {0} failed. {1}",
+                    &[&host.name(), &cloud::error_text(&e)],
                 ),
                 cx,
             ),
@@ -262,11 +260,11 @@ impl Stage {
         let button = Button::new("upload")
             .small()
             .outline()
-            .label(crate::i18n::t("Upload"))
+            .label(t("Upload"))
             .dropdown_caret(true);
         if let Some(reason) = self.upload_block() {
             return button
-                .tooltip(format!("Upload (Ctrl+U). {reason}"))
+                .tooltip(tf("Upload (Ctrl+U). {0}", &[&reason]))
                 .disabled(true)
                 .into_any_element();
         }
@@ -277,7 +275,7 @@ impl Stage {
             .anchor(Anchor::TopRight)
             .trigger(
                 button
-                    .tooltip("Upload to your cloud or NAS (Ctrl+U)")
+                    .tooltip(t("Upload to your cloud or NAS (Ctrl+U)"))
                     .selected(self.upload_open),
             )
             .open(self.upload_open)
@@ -293,14 +291,14 @@ impl Stage {
                         .id("upload-loading")
                         .gap(space::SM)
                         .child(Spinner::new().xsmall().color(look.c(|p| p.text_muted)))
-                        .child(note("Reading the connected providers", &look))
+                        .child(note(t("Reading the connected providers"), &look))
                         .test_support()
                         .into_any_element(),
                     UploadRemotes::Failed(e) => error_line("upload-error", e.clone(), &look)
                         .test_support()
                         .into_any_element(),
                     UploadRemotes::Ready(list) if list.is_empty() => note(
-                        "No provider connected yet. Connect your cloud drive or NAS first.",
+                        t("No provider connected yet. Connect your cloud drive or NAS first."),
                         &look,
                     )
                     .id("upload-empty")
@@ -334,11 +332,10 @@ impl Stage {
                                     Button::new(("upload-to", ix))
                                         .xsmall()
                                         .outline()
-                                        .label(crate::i18n::t("Upload"))
-                                        .tooltip(format!(
-                                            "Upload the clip to the {} folder of {}",
-                                            cloud::UPLOAD_FOLDER,
-                                            remote.label
+                                        .label(t("Upload"))
+                                        .tooltip(tf(
+                                            "Upload the clip to the {0} folder of {1}",
+                                            &[&cloud::UPLOAD_FOLDER, &remote.label],
                                         ))
                                         .on_click(move |_, _, cx| {
                                             stage.update(cx, |this, cx| {
@@ -360,19 +357,18 @@ impl Stage {
                         div()
                             .text_size(text::BODY)
                             .text_color(look.c(|p| p.text))
-                            .child("Upload to your cloud"),
+                            .child(t("Upload to your cloud")),
                     )
                     .child(note(
-                        format!(
-                            "Revry copies the clip into the {} folder. The clip stays here too.",
-                            cloud::UPLOAD_FOLDER
+                        tf(
+                            "Revry copies the clip into the {0} folder. The clip stays here too.",
+                            &[&cloud::UPLOAD_FOLDER],
                         ),
                         &look,
                     ))
                     .when(trimmed, |el| {
                         el.child(note(
-                            "Upload sends the whole clip, not the In and Out range. Save the \
-                             trim first, then upload the new clip.",
+                            t("Upload sends the whole clip, not the In and Out range. Save the trim first, then upload the new clip."),
                             &look,
                         ))
                     })
@@ -383,8 +379,8 @@ impl Stage {
                                 .xsmall()
                                 .ghost()
                                 .icon(IconName::Settings)
-                                .label("Connect a provider")
-                                .tooltip("Open Settings, Cloud and NAS")
+                                .label(t("Connect a provider"))
+                                .tooltip(t("Open Settings, Cloud and NAS"))
                                 .on_click(move |_, _, cx| {
                                     open_settings.update(cx, |this, cx| {
                                         this.upload_open = false;
@@ -430,9 +426,9 @@ fn share_section(
                 Button::new(id)
                     .xsmall()
                     .outline()
-                    .label("Get link")
+                    .label(t("Get link"))
                     .tooltip(block.clone().unwrap_or_else(|| {
-                        format!("Upload the clip to {} and copy the link", host.name())
+                        tf("Upload the clip to {0} and copy the link", &[&host.name()])
                     }))
                     .disabled(block.is_some())
                     .on_click(move |_, _, cx| {
@@ -450,12 +446,12 @@ fn share_section(
             div()
                 .text_size(text::BODY)
                 .text_color(look.c(|p| p.text))
-                .child("Share a link"),
+                .child(t("Share a link")),
         )
         .child(host_row(
             "share-litterbox",
             lit,
-            format!("Temporary link, gone after {}.", expiry.label()),
+            tf("Temporary link, gone after {0}.", &[&expiry.label()]),
         ))
         .child({
             let stage = stage.clone();
@@ -466,7 +462,7 @@ fn share_section(
                     .map(|e| {
                         Segment::new(
                             e.label(),
-                            format!("The link stops working after {}", e.label()),
+                            tf("The link stops working after {0}", &[&e.label()]),
                         )
                     })
                     .collect(),
@@ -484,10 +480,10 @@ fn share_section(
         .child(host_row(
             "share-catbox",
             ShareHost::Catbox,
-            "Permanent link, anyone with the link can see it.".into(),
+            t("Permanent link, anyone with the link can see it.").into(),
         ))
         .child(note(
-            "The link is public. Anyone who gets it can watch the clip.",
+            t("The link is public. Anyone who gets it can watch the clip."),
             look,
         ))
         .test_support()

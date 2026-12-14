@@ -33,7 +33,7 @@ use super::*;
 use crate::autostart;
 use crate::daemon::{self, DaemonState, FooterAction, Tone};
 use crate::files;
-use crate::i18n::{self, Language, t};
+use crate::i18n::{self, Language, t, tf};
 use crate::library::{
     self, Arrow, Clip, GridLine, Group, ScanError, SortKey, card_detail, card_width, detail_line,
     format_duration, grid_columns, grid_lines, grid_step, local_day,
@@ -230,9 +230,9 @@ impl RevryApp {
                     this.show_toast(
                         false,
                         if on {
-                            format!("Always mute {title} on new clips")
+                            tf("Always mute {0} on new clips", &[&title])
                         } else {
-                            format!("Removed auto-mute for {title}")
+                            tf("Removed auto-mute for {0}", &[&title])
                         },
                         None,
                         cx,
@@ -777,7 +777,7 @@ impl RevryApp {
                     }
                     new_app
                         .spawn()
-                        .map_err(|e| format!("Cannot start {}: {e}", program.display()))?;
+                        .map_err(|e| tf("Cannot start {0}: {1}", &[&program.display(), &e]))?;
                     if daemon_up
                         && !appimage
                         && let Err(e) = daemon::request(&socket, &Request::Restart)
@@ -872,9 +872,9 @@ impl RevryApp {
             }
             (DaemonState::NotRunning, Some(_)) => {
                 self.start_at = None;
-                DaemonState::Failed(format!(
-                    "The daemon did not start. Run {} in a terminal to see why.",
-                    self.opts.daemon_program.display()
+                DaemonState::Failed(tf(
+                    "The daemon did not start. Run {0} in a terminal to see why.",
+                    &[&self.opts.daemon_program.display()],
                 ))
             }
             (state, _) => {
@@ -1319,9 +1319,9 @@ impl RevryApp {
                 self.show_toast(
                     false,
                     if starred {
-                        "Added to favorites"
+                        t("Added to favorites")
                     } else {
-                        "Removed from favorites"
+                        t("Removed from favorites")
                     },
                     None,
                     cx,
@@ -1335,7 +1335,7 @@ impl RevryApp {
                 cx.spawn(async move |this, cx| {
                     let result = task.await;
                     let _ = this.update(cx, |this, cx| match result {
-                        Ok(()) => this.show_toast(false, "Copied clip to clipboard", None, cx),
+                        Ok(()) => this.show_toast(false, t("Copied clip to clipboard"), None, cx),
                         Err(e) => this.show_toast(true, e, None, cx),
                     });
                 })
@@ -1399,7 +1399,7 @@ impl RevryApp {
         if self.stage.read(cx).job_source() == Some(path.as_path()) {
             self.show_toast(
                 true,
-                "Wait for the current job to finish before deleting this clip.",
+                t("Wait for the current job to finish before deleting this clip."),
                 None,
                 cx,
             );
@@ -1492,7 +1492,7 @@ impl RevryApp {
                 }
             }
         }
-        self.show_toast(false, "Clip moved to Trash", Some(path), cx);
+        self.show_toast(false, t("Clip moved to Trash"), Some(path), cx);
         self.rescan(cx);
     }
 
@@ -1572,7 +1572,7 @@ impl RevryApp {
                                 Button::new("toast-undo")
                                     .ghost()
                                     .small()
-                                    .label("Undo")
+                                    .label(t("Undo"))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.undo_delete(path.clone(), cx)
                                     })),
@@ -1583,7 +1583,7 @@ impl RevryApp {
                                 .ghost()
                                 .xsmall()
                                 .icon(IconName::Close)
-                                .tooltip("Close")
+                                .tooltip(t("Close"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.toast = None;
                                     cx.notify();
@@ -1615,7 +1615,7 @@ impl RevryApp {
             if blur {
                 self.cancel_rename(window, cx);
             } else if let Some(r) = self.rename.as_mut() {
-                r.error = Some("Wait for the current job to finish before renaming.".into());
+                r.error = Some(t("Wait for the current job to finish before renaming.").into());
                 cx.notify();
             }
             return;
@@ -1755,8 +1755,9 @@ impl RevryApp {
                     self.daemon = DaemonState::Starting;
                 }
                 Err(e) => {
-                    self.daemon = DaemonState::Failed(format!(
-                        "{e}. Install revry-daemon or start it from a terminal."
+                    self.daemon = DaemonState::Failed(tf(
+                        "{0}. Install revry-daemon or start it from a terminal.",
+                        &[&e],
                     ));
                 }
             },
@@ -1772,7 +1773,7 @@ impl RevryApp {
                     let _ = this.update(cx, |this, cx| match result {
                         Ok(state) => this.on_daemon(state, cx),
                         Err(e) => {
-                            this.on_daemon(DaemonState::Failed(format!("Pause failed: {e}")), cx)
+                            this.on_daemon(DaemonState::Failed(tf("Pause failed: {0}", &[&e])), cx)
                         }
                     });
                 })
@@ -1791,7 +1792,7 @@ impl RevryApp {
                     let _ = this.update(cx, |this, cx| match result {
                         Ok(state) => this.on_daemon(state, cx),
                         Err(e) => {
-                            this.on_daemon(DaemonState::Failed(format!("Resume failed: {e}")), cx)
+                            this.on_daemon(DaemonState::Failed(tf("Resume failed: {0}", &[&e])), cx)
                         }
                     });
                 })
@@ -1819,19 +1820,19 @@ impl RevryApp {
                         let name = path
                             .file_name()
                             .map(|n| n.to_string_lossy().into_owned())
-                            .unwrap_or_else(|| "clip".to_string());
+                            .unwrap_or_else(|| t("clip").to_string());
                         this.rescan(cx);
-                        this.show_toast(false, format!("Saved {name}"), None, cx);
+                        this.show_toast(false, tf("Saved {0}", &[&name]), None, cx);
                     }
                     Ok(Response::Error(msg)) => {
-                        this.show_toast(true, format!("Save failed: {msg}"), None, cx);
+                        this.show_toast(true, tf("Save failed: {0}", &[&msg]), None, cx);
                     }
                     Ok(_) => {
                         this.rescan(cx);
-                        this.show_toast(false, "Clip saved", None, cx);
+                        this.show_toast(false, t("Clip saved"), None, cx);
                     }
                     Err(e) => {
-                        this.show_toast(true, format!("Save failed: {e}"), None, cx);
+                        this.show_toast(true, tf("Save failed: {0}", &[&e]), None, cx);
                     }
                 }
                 cx.notify();
@@ -1847,14 +1848,19 @@ impl RevryApp {
         let count = if self.query.trim().is_empty() {
             self.clips.len().to_string()
         } else {
-            format!("{shown} of {}", self.clips.len())
+            tf("{0} of {1}", &[&shown, &self.clips.len()])
         };
         let entity = cx.entity();
         let sort = segmented(
             "sort",
             SortKey::ALL
                 .iter()
-                .map(|k| Segment::new(k.label(), format!("Sort by {}: {}", k.label(), k.tooltip())))
+                .map(|k| {
+                    Segment::new(
+                        k.label(),
+                        tf("Sort by {0}: {1}", &[&k.label(), &k.tooltip()]),
+                    )
+                })
                 .collect(),
             SortKey::ALL.iter().position(|k| *k == self.prefs.sort),
             size::SORT_W,
@@ -1892,7 +1898,7 @@ impl RevryApp {
                     .outline()
                     .icon(favorite_icon(self.starred_only, look))
                     .label(t("Favorites"))
-                    .tooltip("Show favorite clips only")
+                    .tooltip(t("Show favorite clips only"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.starred_only = !this.starred_only;
                         this.refresh_shown(cx);
@@ -1934,8 +1940,11 @@ impl RevryApp {
                 .flex_1()
                 .p(space::LG)
                 .child(message(
-                    "Cannot read the clip folder",
-                    format!("{msg}. Check the folder permissions or set save_dir in config.toml."),
+                    t("Cannot read the clip folder"),
+                    tf(
+                        "{0}. Check the folder permissions or set save_dir in config.toml.",
+                        &[&msg],
+                    ),
                     look,
                 ))
                 .into_any_element(),
@@ -1949,18 +1958,24 @@ impl RevryApp {
                     .gap(space::MD)
                     .p(space::XL)
                     .child(message(
-                        "No clips yet",
-                        "Revry keeps the last moments in a replay buffer. Save one when \
+                        t("No clips yet"),
+                        t(
+                            "Revry keeps the last moments in a replay buffer. Save one when \
                          something good happens.",
+                        ),
                         look,
                     ))
-                    .child(key_hint("Press", &self.opts.hotkey, "to save a clip", look))
+                    .child(key_hint(
+                        t("Press {0} to save a clip"),
+                        &self.opts.hotkey,
+                        look,
+                    ))
                     .child(
                         div()
                             .font_family(look.mono_font())
                             .text_size(text::DETAIL)
                             .text_color(look.c(|p| p.text_muted))
-                            .child(format!("Clips go to {folder}")),
+                            .child(tf("Clips go to {0}", &[&folder])),
                     )
                     .test_support()
                     .into_any_element()
@@ -1973,15 +1988,15 @@ impl RevryApp {
                 .items_start()
                 .text_size(text::BODY)
                 .text_color(look.c(|p| p.text_muted))
-                .child(div().text_color(look.c(|p| p.text)).child(format!(
-                    "No clip matches \u{201c}{}\u{201d}.",
-                    self.query.trim()
+                .child(div().text_color(look.c(|p| p.text)).child(tf(
+                    "No clip matches \u{201c}{0}\u{201d}.",
+                    &[&self.query.trim()],
                 )))
                 .child(
                     Button::new("search-clear")
                         .small()
                         .outline()
-                        .label("Clear search")
+                        .label(t("Clear search"))
                         .on_click(cx.listener(|this, _, window, cx| this.clear_search(window, cx))),
                 )
                 .test_support()
@@ -2193,9 +2208,9 @@ impl RevryApp {
                                         }
                                     })
                                     .tooltip(if favorited {
-                                        "Remove favorite"
+                                        t("Remove favorite")
                                     } else {
-                                        "Favorite"
+                                        t("Favorite")
                                     })
                                     .on_click({
                                         let app = app.clone();
@@ -2224,7 +2239,7 @@ impl RevryApp {
                                             0.55,
                                         ),
                                     ))
-                                    .tooltip("More actions")
+                                    .tooltip(t("More actions"))
                                     .dropdown_menu_with_anchor(Anchor::BottomRight, {
                                         let app = app.clone();
                                         let path = dot_menu_path.clone();
@@ -2358,9 +2373,12 @@ impl RevryApp {
         );
         let save_clip = can_save_clip.then(|| {
             let tip = if self.opts.hotkey.is_empty() {
-                "Save the replay buffer as a clip".to_string()
+                t("Save the replay buffer as a clip").to_string()
             } else {
-                format!("Save the replay buffer as a clip ({})", self.opts.hotkey)
+                tf(
+                    "Save the replay buffer as a clip ({0})",
+                    &[&self.opts.hotkey],
+                )
             };
             Button::new("save-clip")
                 .small()
@@ -2372,9 +2390,9 @@ impl RevryApp {
         });
         let action = view.action.map(|action| {
             let (icon, tip) = match action {
-                FooterAction::StartDaemon => (IconName::Play, "Start the replay buffer daemon"),
-                FooterAction::Pause => (IconName::Pause, "Pause the replay buffer"),
-                FooterAction::Resume => (IconName::Play, "Resume recording the replay buffer"),
+                FooterAction::StartDaemon => (IconName::Play, t("Start the replay buffer daemon")),
+                FooterAction::Pause => (IconName::Pause, t("Pause the replay buffer")),
+                FooterAction::Resume => (IconName::Play, t("Resume recording the replay buffer")),
             };
             Button::new("daemon-action")
                 .small()
@@ -2471,24 +2489,25 @@ impl RevryApp {
                             cx.notify();
                         }))
                 };
-                let mut buttons =
-                    h_flex()
-                        .gap(space::SM)
-                        .child(toggle("update-notes-toggle", "What's new", cx));
+                let mut buttons = h_flex().gap(space::SM).child(toggle(
+                    "update-notes-toggle",
+                    t("What's new"),
+                    cx,
+                ));
                 buttons = if can {
                     buttons.child(
                         Button::new("update-install")
                             .small()
                             .outline()
-                            .label("Install")
-                            .tooltip("Download, verify and install this version")
+                            .label(t("Install"))
+                            .tooltip(t("Download, verify and install this version"))
                             .on_click(cx.listener(|this, _, _, cx| this.install_update(None, cx))),
                     )
                 } else {
-                    buttons.child(toggle("update-how", "How to update", cx))
+                    buttons.child(toggle("update-how", t("How to update"), cx))
                 };
                 column
-                    .child(line(format!("Revry {} is available.", release.version)))
+                    .child(line(tf("Revry {0} is available.", &[&release.version])))
                     .when(self.update_open, |el| {
                         el.child(
                             div()
@@ -2511,18 +2530,19 @@ impl RevryApp {
                 h_flex()
                     .gap(space::SM)
                     .child(Spinner::new().xsmall().color(look.c(|p| p.text_muted)))
-                    .child(line(format!("Installing Revry {}...", release.version))),
+                    .child(line(tf("Installing Revry {0}...", &[&release.version]))),
             ),
             UpdateState::Ready(version) => column
-                .child(line(format!(
-                    "Revry {version} is ready. Restart to use it."
+                .child(line(tf(
+                    "Revry {0} is ready. Restart to use it.",
+                    &[&version],
                 )))
                 .child(
                     Button::new("update-restart")
                         .small()
                         .outline()
-                        .label("Restart")
-                        .tooltip("Close Revry and open the new version")
+                        .label(t("Restart"))
+                        .tooltip(t("Close Revry and open the new version"))
                         .on_click(cx.listener(|this, _, _, cx| this.restart(cx))),
                 ),
             UpdateState::Failed(e) => column.child(error_line("update-error", e.clone(), look)),
@@ -2927,8 +2947,9 @@ impl RevryApp {
                         .rounded(size::RADIUS)
                         .text_size(text::DETAIL)
                         .text_color(look.c(|p| p.danger_text))
-                        .child(format!(
-                            "{err}. Using the default settings; fix the file and restart."
+                        .child(tf(
+                            "{0}. Using the default settings; fix the file and restart.",
+                            &[&err],
                         )),
                 )
             })

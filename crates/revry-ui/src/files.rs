@@ -14,7 +14,8 @@ use crate::thumbs;
 /// Move the clip file to the Trash and delete its cached thumbnails (they
 /// are made again when the clip comes back).
 pub fn trash_clip(clip: &Clip, thumbs_dir: &Path) -> Result<(), String> {
-    trash::delete(&clip.path).map_err(|e| format!("Cannot move the clip to the Trash: {e}."))?;
+    trash::delete(&clip.path)
+        .map_err(|e| crate::i18n::tf("Cannot move the clip to the Trash: {0}.", &[&e]))?;
     let strip = thumbs::strip_paths(thumbs_dir, clip, crate::tokens::size::STRIP_COUNT);
     for cache in std::iter::once(thumbs::cache_path(thumbs_dir, clip)).chain(strip) {
         let _ = std::fs::remove_file(cache);
@@ -44,9 +45,9 @@ pub fn rename_noreplace(from: &Path, to: &Path) -> Result<(), String> {
     }
     let e = std::io::Error::last_os_error();
     if e.raw_os_error() == Some(libc::EEXIST) {
-        Err(crate::library::NAME_TAKEN.into())
+        Err(crate::i18n::t("A file with that name exists. Pick another name.").into())
     } else {
-        Err(format!("Cannot rename the file: {e}."))
+        Err(crate::i18n::tf("Cannot rename the file: {0}.", &[&e]))
     }
 }
 
@@ -63,9 +64,9 @@ pub fn rename_noreplace(from: &Path, to: &Path) -> Result<(), String> {
     match r.map_err(|e| std::io::Error::from_raw_os_error(e.code().0 & 0xFFFF)) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            Err(crate::library::NAME_TAKEN.into())
+            Err(crate::i18n::t("A file with that name exists. Pick another name.").into())
         }
-        Err(e) => Err(format!("Cannot rename the file: {e}.")),
+        Err(e) => Err(crate::i18n::tf("Cannot rename the file: {0}.", &[&e])),
     }
 }
 
@@ -73,23 +74,24 @@ pub fn rename_noreplace(from: &Path, to: &Path) -> Result<(), String> {
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
 pub fn rename_noreplace(from: &Path, to: &Path) -> Result<(), String> {
     if to.exists() {
-        return Err(crate::library::NAME_TAKEN.into());
+        return Err(crate::i18n::t("A file with that name exists. Pick another name.").into());
     }
-    std::fs::rename(from, to).map_err(|e| format!("Cannot rename the file: {e}."))
+    std::fs::rename(from, to).map_err(|e| crate::i18n::tf("Cannot rename the file: {0}.", &[&e]))
 }
 
 /// Put the newest Trash entry of `original` back where it was.
 pub fn restore_clip(original: &Path) -> Result<(), String> {
     let mut items: Vec<_> = trash::os_limited::list()
-        .map_err(|e| format!("Cannot read the Trash: {e}."))?
+        .map_err(|e| crate::i18n::tf("Cannot read the Trash: {0}.", &[&e]))?
         .into_iter()
         .filter(|item| item.original_path() == original)
         .collect();
     items.sort_by_key(|item| item.time_deleted);
     let newest = items
         .pop()
-        .ok_or_else(|| "The clip is no longer in the Trash.".to_string())?;
-    trash::os_limited::restore_all([newest]).map_err(|e| format!("Cannot restore the clip: {e}."))
+        .ok_or_else(|| crate::i18n::t("The clip is no longer in the Trash.").to_string())?;
+    trash::os_limited::restore_all([newest])
+        .map_err(|e| crate::i18n::tf("Cannot restore the clip: {0}.", &[&e]))
 }
 
 /// Show the file in the file manager with the file selected. A file
@@ -104,7 +106,7 @@ pub fn show_in_file_manager(path: &Path) -> Result<(), String> {
         .arg(dir)
         .spawn()
         .map(drop)
-        .map_err(|e| format!("Cannot open the folder: {e}."))
+        .map_err(|e| crate::i18n::tf("Cannot open the folder: {0}.", &[&e]))
 }
 
 /// Reveal the file in Windows Explorer, or open its parent folder.
@@ -124,7 +126,7 @@ pub fn show_in_file_manager(path: &Path) -> Result<(), String> {
         .arg(dir)
         .spawn()
         .map(drop)
-        .map_err(|e| format!("Cannot open the folder: {e}."))
+        .map_err(|e| crate::i18n::tf("Cannot open the folder: {0}.", &[&e]))
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
@@ -134,7 +136,7 @@ pub fn show_in_file_manager(path: &Path) -> Result<(), String> {
         .arg(dir)
         .spawn()
         .map(drop)
-        .map_err(|e| format!("Cannot open the folder: {e}."))
+        .map_err(|e| crate::i18n::tf("Cannot open the folder: {0}.", &[&e]))
 }
 
 /// Platform folder for Revry state, socket and logs:
@@ -181,7 +183,7 @@ pub fn open_folder(dir: &Path) -> Result<(), String> {
     };
     cmd.spawn()
         .map(drop)
-        .map_err(|e| format!("Cannot open the folder: {e}."))
+        .map_err(|e| crate::i18n::tf("Cannot open the folder: {0}.", &[&e]))
 }
 
 #[cfg(target_os = "linux")]
@@ -256,12 +258,15 @@ pub fn copy_file_to_clipboard(path: &Path) -> Result<(), String> {
             _ => continue,
         }
     }
-    Err("Install wl-clipboard (Wayland) or xclip (X11) to copy clip files.".to_string())
+    Err(
+        crate::i18n::t("Install wl-clipboard (Wayland) or xclip (X11) to copy clip files.")
+            .to_string(),
+    )
 }
 
 #[cfg(not(target_os = "linux"))]
 pub fn copy_file_to_clipboard(_path: &Path) -> Result<(), String> {
-    Err("File clipboard copy is only supported on Linux.".to_string())
+    Err(crate::i18n::t("File clipboard copy is only supported on Linux.").to_string())
 }
 
 /// Export a clip (or its trimmed range) as a high-quality loopable GIF next to
@@ -297,7 +302,9 @@ pub fn export_gif(
                 .ok()
                 .map(|_| p)
         })
-        .ok_or_else(|| "Cannot create the GIF file next to the clip.".to_string())?;
+        .ok_or_else(|| {
+            crate::i18n::t("Cannot create the GIF file next to the clip.").to_string()
+        })?;
     let mut cmd = Command::new("ffmpeg");
     cmd.arg("-y")
         .stdin(Stdio::null())
@@ -319,14 +326,14 @@ pub fn export_gif(
     .arg(&out);
     let mut child = cmd.spawn().map_err(|e| {
         let _ = std::fs::remove_file(&out);
-        format!("Cannot run ffmpeg for GIF export: {e}.")
+        crate::i18n::tf("Cannot run ffmpeg for GIF export: {0}.", &[&e])
     })?;
     let status = loop {
         if cancel.load(Ordering::Relaxed) {
             let _ = child.kill();
             let _ = child.wait();
             let _ = std::fs::remove_file(&out);
-            return Err("GIF export cancelled.".to_string());
+            return Err(crate::i18n::t("GIF export cancelled.").to_string());
         }
         match child.try_wait() {
             Ok(Some(s)) => break s,
@@ -335,13 +342,13 @@ pub fn export_gif(
                 let _ = child.kill();
                 let _ = child.wait();
                 let _ = std::fs::remove_file(&out);
-                return Err(format!("GIF export failed: {e}."));
+                return Err(crate::i18n::tf("GIF export failed: {0}.", &[&e]));
             }
         }
     };
     if !status.success() {
         let _ = std::fs::remove_file(&out);
-        return Err("ffmpeg failed while exporting the GIF.".to_string());
+        return Err(crate::i18n::t("ffmpeg failed while exporting the GIF.").to_string());
     }
     let copied = copy_file_to_clipboard(&out).is_ok();
     Ok((out, copied))

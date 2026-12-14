@@ -14,6 +14,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use revry_core::i18n::{t, tf};
 use revry_core::ipc::{HotkeyBackend, HotkeyInfo};
 
 /// The bound key state. A backend writes it when it binds.
@@ -50,9 +51,9 @@ fn set_info(info: &SharedInfo, backend: HotkeyBackend, trigger: Option<String>, 
 #[cfg(any(target_os = "linux", test))]
 fn clash_hint(key: &str, by: &str) -> String {
     let name = by.rsplit(' ').next().unwrap_or(by);
-    format!(
-        "GNOME also uses {key} for {name}. \
-         Pick another key in Revry setup, or remove it in GNOME Settings > Keyboard."
+    tf(
+        "GNOME also uses {0} for {1}. Pick another key in Revry setup, or remove it in GNOME Settings > Keyboard.",
+        &[&key, &name],
     )
 }
 
@@ -65,7 +66,7 @@ fn set_unbound(info: &SharedInfo, backend: HotkeyBackend, hotkey: &Hotkey) {
     *info.lock().unwrap_or_else(|e| e.into_inner()) = HotkeyInfo {
         backend,
         trigger: None,
-        hint: Some(format!("Save key not bound. {hint}")),
+        hint: Some(tf("Save key not bound. {0}", &[&hint])),
     };
 }
 
@@ -99,9 +100,9 @@ pub fn bind_hint(desktop: &str, hotkey: &Hotkey, app_id: &str) -> String {
             k => k.to_string(),
         };
         keys.push(&key);
-        format!(
-            "Add to the sway config: bindsym {} exec revry clip",
-            keys.join("+")
+        tf(
+            "Add to the sway config: bindsym {0} exec revry clip",
+            &[&keys.join("+")],
         )
     } else if is("hyprland") {
         let m = &hotkey.mods;
@@ -119,15 +120,14 @@ pub fn bind_hint(desktop: &str, hotkey: &Hotkey, app_id: &str) -> String {
         } else {
             app_id
         };
-        format!(
-            "Add to hyprland.conf: bind = {}, {}, global, {id}:save-clip",
-            mods.join(" "),
-            hotkey.key
+        tf(
+            "Add to hyprland.conf: bind = {0}, {1}, global, {2}:save-clip",
+            &[&mods.join(" "), &hotkey.key, &id],
         )
     } else if is("gnome") {
-        "Install gnome-control-center, or bind revry clip in Settings > Keyboard".into()
+        t("Install gnome-control-center, or bind revry clip in Settings > Keyboard").into()
     } else {
-        "Bind revry clip in your desktop's shortcut settings".into()
+        t("Bind revry clip in your desktop's shortcut settings").into()
     }
 }
 
@@ -180,8 +180,9 @@ pub fn start(
             *info.lock().unwrap_or_else(|e| e.into_inner()) = HotkeyInfo {
                 backend: HotkeyBackend::None,
                 trigger: None,
-                hint: Some(format!(
-                    "Save key not bound ({e}). Pick another key in Revry setup."
+                hint: Some(tf(
+                    "Save key not bound ({0}). Pick another key in Revry setup.",
+                    &[&e],
                 )),
             };
             return;
@@ -308,9 +309,9 @@ mod win {
             *info.lock().unwrap_or_else(|e| e.into_inner()) = HotkeyInfo {
                 backend: HotkeyBackend::None,
                 trigger: None,
-                hint: Some(format!(
-                    "Save key not bound: unsupported key {}",
-                    hotkey.key
+                hint: Some(tf(
+                    "Save key not bound: unsupported key {0}",
+                    &[&hotkey.key],
                 )),
             };
             return;
@@ -340,8 +341,9 @@ mod win {
                     *info.lock().unwrap_or_else(|e| e.into_inner()) = HotkeyInfo {
                         backend: HotkeyBackend::None,
                         trigger: None,
-                        hint: Some(format!(
-                            "Save key not bound ({msg}). Pick another key in Revry setup."
+                        hint: Some(tf(
+                            "Save key not bound ({0}). Pick another key in Revry setup.",
+                            &[&msg],
                         )),
                     };
                     let _ = tx.send(Err(msg));
@@ -395,6 +397,7 @@ mod portal {
     use futures_util::future::{Either, select};
 
     use super::{FALLBACK_HINT, Fallback, Hotkey, SharedInfo, Trigger, set_info, set_unbound};
+    use revry_core::i18n::t;
     use revry_core::ipc::HotkeyBackend;
 
     pub(super) struct PortalSession {
@@ -553,8 +556,8 @@ mod portal {
             .create_session(CreateSessionOptions::default())
             .await?;
         let wanted = hotkey.portal_trigger();
-        let shortcut =
-            NewShortcut::new("save-clip", "Save a Revry clip").preferred_trigger(wanted.as_str());
+        let shortcut = NewShortcut::new("save-clip", t("Save a Revry clip"))
+            .preferred_trigger(wanted.as_str());
         let bound = portal
             .bind_shortcuts(&session, &[shortcut], None, BindShortcutsOptions::default())
             .await?

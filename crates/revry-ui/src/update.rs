@@ -16,6 +16,7 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::i18n::{t, tf};
 use serde::{Deserialize, Serialize};
 use ureq::Agent;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
@@ -62,9 +63,9 @@ impl UpdateMode {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Auto => "Install updates automatically",
-            Self::Notify => "Only tell me",
-            Self::Off => "Never check",
+            Self::Auto => t("Install updates automatically"),
+            Self::Notify => t("Only tell me"),
+            Self::Off => t("Never check"),
         }
     }
 }
@@ -166,10 +167,10 @@ impl InstallKind {
     pub fn how_to_update(&self) -> Option<&'static str> {
         match self {
             Self::AppImage(_) | Self::Tarball(_) | Self::WindowsInstaller(_) => None,
-            Self::Flatpak => Some("Update with Flathub or your software center."),
-            Self::Package | Self::Other => Some(
+            Self::Flatpak => Some(t("Update with Flathub or your software center.")),
+            Self::Package | Self::Other => Some(t(
                 "Managed by your package manager — update with your system updater or use AppImage for automatic updates.",
-            ),
+            )),
         }
     }
 
@@ -370,12 +371,12 @@ fn plan<'a>(
 ) -> Result<(&'a Asset, &'a Asset, &'a Asset), String> {
     let name = kind
         .asset_name(&release.version)
-        .ok_or("This install cannot update itself.")?;
+        .ok_or(t("This install cannot update itself."))?;
     let find = |wanted: &str| release.assets.iter().find(|a| a.name == wanted);
-    let file = find(&name).ok_or_else(|| format!("The release has no file {name}."))?;
-    let sums = find(SUMS).ok_or_else(|| format!("The release has no {SUMS}. Not installing."))?;
-    let sig =
-        find(SUMS_SIG).ok_or_else(|| format!("The release has no {SUMS_SIG}. Not installing."))?;
+    let file = find(&name).ok_or_else(|| tf("The release has no file {0}.", &[&name]))?;
+    let sums = find(SUMS).ok_or_else(|| tf("The release has no {0}. Not installing.", &[&SUMS]))?;
+    let sig = find(SUMS_SIG)
+        .ok_or_else(|| tf("The release has no {0}. Not installing.", &[&SUMS_SIG]))?;
     Ok((file, sums, sig))
 }
 
@@ -383,7 +384,12 @@ fn plan<'a>(
 fn verify_sums(sums: &[u8], sig: &[u8], key: &[u8]) -> Result<(), String> {
     ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
         .verify(sums, sig)
-        .map_err(|_| format!("The signature of {SUMS} is not valid. Not installing."))
+        .map_err(|_| {
+            tf(
+                "The signature of {0} is not valid. Not installing.",
+                &[&SUMS],
+            )
+        })
 }
 
 /// The hash of `name` in the text of a `SHA256SUMS` file.
@@ -420,7 +426,7 @@ fn get(url: &str, limit: u64) -> Result<impl Read, String> {
         .get(url)
         .header("Accept", "application/vnd.github+json")
         .call()
-        .map_err(|e| format!("Cannot reach {}: {e}", host(url)))?;
+        .map_err(|e| tf("Cannot reach {0}: {1}", &[&host(url), &e]))?;
     Ok(resp.into_body().into_with_config().limit(limit).reader())
 }
 
@@ -433,7 +439,7 @@ fn host(url: &str) -> &str {
 
 /// Ask `api` for a release newer than `current`.
 pub fn check(api: &str, current: &str) -> Result<Option<Release>, String> {
-    let current = Version::parse(current).ok_or("This build has no valid version.")?;
+    let current = Version::parse(current).ok_or(t("This build has no valid version."))?;
     let (url, list) = if current.is_prerelease() {
         (format!("{api}/releases?per_page=10"), true)
     } else {
@@ -442,8 +448,8 @@ pub fn check(api: &str, current: &str) -> Result<Option<Release>, String> {
     let mut text = String::new();
     get(&url, 4 << 20)?
         .read_to_string(&mut text)
-        .map_err(|e| format!("Cannot read the release list: {e}"))?;
-    let bad = |e: serde_json::Error| format!("The release list is not valid: {e}");
+        .map_err(|e| tf("Cannot read the release list: {0}", &[&e]))?;
+    let bad = |e: serde_json::Error| tf("The release list is not valid: {0}", &[&e]);
     let raw: Vec<RawRelease> = if list {
         serde_json::from_str(&text).map_err(bad)?
     } else {
@@ -455,14 +461,14 @@ pub fn check(api: &str, current: &str) -> Result<Option<Release>, String> {
 /// Download `url` into `dest` and return the SHA-256 of the bytes.
 fn download(url: &str, dest: &Path) -> Result<String, String> {
     let mut body = get(url, MAX_DOWNLOAD)?;
-    let io = |e: std::io::Error| format!("Cannot write {}: {e}", dest.display());
+    let io = |e: std::io::Error| tf("Cannot write {0}: {1}", &[&dest.display(), &e]);
     let mut file = File::create(dest).map_err(io)?;
     let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
     let mut buf = vec![0u8; 64 * 1024];
     loop {
         let n = body
             .read(&mut buf)
-            .map_err(|e| format!("The download stopped: {e}"))?;
+            .map_err(|e| tf("The download stopped: {0}", &[&e]))?;
         if n == 0 {
             break;
         }
@@ -481,7 +487,7 @@ fn download(url: &str, dest: &Path) -> Result<String, String> {
 #[cfg(unix)]
 fn make_executable(path: &Path) -> Result<(), String> {
     fs::set_permissions(path, fs::Permissions::from_mode(0o755))
-        .map_err(|e| format!("Cannot set the mode of {}: {e}", path.display()))
+        .map_err(|e| tf("Cannot set the mode of {0}: {1}", &[&path.display(), &e]))
 }
 
 #[cfg(not(unix))]
@@ -507,19 +513,19 @@ pub fn install(kind: &InstallKind, release: &Release, key: &[u8]) -> Result<(), 
     let mut bytes = Vec::new();
     get(&sums.url, 1 << 20)?
         .read_to_end(&mut bytes)
-        .map_err(|e| format!("Cannot read {SUMS}: {e}"))?;
+        .map_err(|e| tf("Cannot read {0}: {1}", &[&SUMS, &e]))?;
     let mut sig_bytes = Vec::new();
     get(&sig.url, 1024)?
         .read_to_end(&mut sig_bytes)
-        .map_err(|e| format!("Cannot read {SUMS_SIG}: {e}"))?;
+        .map_err(|e| tf("Cannot read {0}: {1}", &[&SUMS_SIG, &e]))?;
     // No hash in the sums counts before the signature is good.
     verify_sums(&bytes, &sig_bytes, key)?;
     let text =
-        String::from_utf8(bytes).map_err(|_| format!("{SUMS} is not text. Not installing."))?;
+        String::from_utf8(bytes).map_err(|_| tf("{0} is not text. Not installing.", &[&SUMS]))?;
     let expected = parse_sums(&text, &file.name).ok_or_else(|| {
-        format!(
-            "{SUMS} has no valid entry for {}. Not installing.",
-            file.name
+        tf(
+            "{0} has no valid entry for {1}. Not installing.",
+            &[&SUMS, &file.name],
         )
     })?;
     let dir = match kind {
@@ -528,7 +534,7 @@ pub fn install(kind: &InstallKind, release: &Release, key: &[u8]) -> Result<(), 
         InstallKind::WindowsInstaller(_) => Some(std::env::temp_dir()),
         _ => None,
     }
-    .ok_or("This install cannot update itself.")?;
+    .ok_or(t("This install cannot update itself."))?;
     let stage = create_stage_dir(&dir)?;
     let result = stage_and_swap(kind, file, &expected, &dir, &stage);
     // Keep the staging dir when launching the Windows installer detached so we
@@ -548,12 +554,12 @@ fn create_stage_dir(dir: &Path) -> Result<PathBuf, String> {
         match fs::create_dir(&stage) {
             Ok(()) => return Ok(stage),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(format!("Cannot write in {}: {e}", dir.display())),
+            Err(e) => return Err(tf("Cannot write in {0}: {1}", &[&dir.display(), &e])),
         }
     }
-    Err(format!(
-        "Cannot create update staging dir in {}",
-        dir.display()
+    Err(tf(
+        "Cannot create update staging dir in {0}",
+        &[&dir.display()],
     ))
 }
 
@@ -573,25 +579,25 @@ fn stage_and_swap(
     stage: &Path,
 ) -> Result<(), String> {
     if !is_single_component(&file.name) {
-        return Err(format!("Invalid asset name: {}", file.name));
+        return Err(tf("Invalid asset name: {0}", &[&file.name]));
     }
     let part = stage.join(&file.name);
     let got = download(&file.url, &part)?;
     if got != expected {
-        return Err(format!(
-            "The download of {} does not match {SUMS}. Not installing.",
-            file.name
+        return Err(tf(
+            "The download of {0} does not match {1}. Not installing.",
+            &[&file.name, &SUMS],
         ));
     }
     match kind {
         InstallKind::AppImage(target) => {
             make_executable(&part)?;
             fs::rename(&part, target)
-                .map_err(|e| format!("Cannot replace {}: {e}", target.display()))?;
+                .map_err(|e| tf("Cannot replace {0}: {1}", &[&target.display(), &e]))?;
         }
         InstallKind::Tarball(_) => {
             let out = stage.join("new");
-            fs::create_dir(&out).map_err(|e| format!("Cannot unpack: {e}"))?;
+            fs::create_dir(&out).map_err(|e| tf("Cannot unpack: {0}", &[&e]))?;
             let status = Command::new("tar")
                 .args(["-xzf"])
                 .arg(&part)
@@ -599,20 +605,20 @@ fn stage_and_swap(
                 .arg(&out)
                 .arg("--no-same-owner")
                 .status()
-                .map_err(|e| format!("Cannot run tar: {e}"))?;
+                .map_err(|e| tf("Cannot run tar: {0}", &[&e]))?;
             if !status.success() {
-                return Err("The archive is damaged. Not installing.".into());
+                return Err(t("The archive is damaged. Not installing.").into());
             }
             for name in BINARIES {
                 let path = out.join(name);
                 let is_file = fs::symlink_metadata(&path).is_ok_and(|m| m.is_file());
                 if !is_file {
-                    return Err(format!("The archive has no {name}. Not installing."));
+                    return Err(tf("The archive has no {0}. Not installing.", &[&name]));
                 }
                 make_executable(&path)?;
                 File::open(&path)
                     .and_then(|f| f.sync_all())
-                    .map_err(|e| format!("Cannot write {name}: {e}"))?;
+                    .map_err(|e| tf("Cannot write {0}: {1}", &[&name, &e]))?;
             }
             // Back up existing binaries first and roll back on any failure so
             // a partial rename never leaves mixed versions on disk.
@@ -625,7 +631,7 @@ fn stage_and_swap(
             launch_windows_installer(&part)?;
             return Ok(());
         }
-        _ => return Err("This install cannot update itself.".into()),
+        _ => return Err(t("This install cannot update itself.").into()),
     }
     sync_dir(dir);
     Ok(())
@@ -642,7 +648,7 @@ fn stop_daemon() -> Result<(), String> {
     let until = std::time::Instant::now() + DAEMON_STOP_WAIT;
     while crate::daemon::request(&socket, &Request::Status).is_ok() {
         if std::time::Instant::now() >= until {
-            return Err("The daemon did not stop. Not installing.".into());
+            return Err(t("The daemon did not stop. Not installing.").into());
         }
         std::thread::sleep(Duration::from_millis(200));
     }
@@ -668,7 +674,7 @@ fn launch_windows_installer(installer: &Path) -> Result<(), String> {
         cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
     }
     cmd.spawn()
-        .map_err(|e| format!("Cannot launch {}: {e}", installer.display()))?;
+        .map_err(|e| tf("Cannot launch {0}: {1}", &[&installer.display(), &e]))?;
     Ok(())
 }
 
@@ -677,7 +683,7 @@ where
     F: FnMut(&Path, &Path) -> std::io::Result<()>,
 {
     let backup = stage.join("old");
-    fs::create_dir(&backup).map_err(|e| format!("Cannot prepare backup: {e}"))?;
+    fs::create_dir(&backup).map_err(|e| tf("Cannot prepare backup: {0}", &[&e]))?;
     let mut backed_up = Vec::new();
     for name in BINARIES {
         let dst = dir.join(name);
@@ -688,7 +694,7 @@ where
                 for prev in backed_up.into_iter().rev() {
                     let _ = fs::rename(backup.join(prev), dir.join(prev));
                 }
-                return Err(format!("Cannot replace {name}: {e}"));
+                return Err(tf("Cannot replace {0}: {1}", &[&name, &e]));
             }
         }
     }
@@ -701,7 +707,7 @@ where
             for prev in backed_up.into_iter().rev() {
                 let _ = fs::rename(backup.join(prev), dir.join(prev));
             }
-            return Err(format!("Cannot replace {name}: {e}"));
+            return Err(tf("Cannot replace {0}: {1}", &[&name, &e]));
         }
         installed.push(name);
     }

@@ -15,7 +15,7 @@ use gpui_kit::{
 };
 
 use crate::assets::{PENCIL, TRASH};
-use crate::i18n::t;
+use crate::i18n::{t, tf};
 use crate::tokens::{Look, Motion, size, space, text};
 
 /// Fade `el` in and let it rise from `Motion::Enter.shift` to its place
@@ -119,14 +119,21 @@ pub fn message(
 }
 
 /// A row of a hint: text, key cap, text.
-pub fn key_hint(before: &str, key: &str, after: &str, look: &Look) -> Div {
+/// `sentence` is translated text with `{0}` where the keycap goes, so each
+/// language keeps its own word order.
+pub fn key_hint(sentence: &str, key: &str, look: &Look) -> Div {
+    let (before, after) = sentence.split_once("{0}").unwrap_or((sentence, ""));
     h_flex()
         .gap(space::XS)
         .text_size(text::BODY)
         .text_color(look.c(|p| p.text_muted))
-        .child(before.to_string())
+        .when(!before.trim().is_empty(), |d| {
+            d.child(before.trim().to_string())
+        })
         .child(keycap(key.to_string(), look))
-        .child(after.to_string())
+        .when(!after.trim().is_empty(), |d| {
+            d.child(after.trim().to_string())
+        })
 }
 
 /// Style a button as one choice of a set (a deck tab, a segment): no fill
@@ -213,7 +220,7 @@ pub fn segmented(
         let on_pick = on_pick.clone();
         let disabled = s.disabled.is_some();
         let tip: SharedString = match &s.disabled {
-            Some(reason) => format!("{}. {reason}", s.tooltip).into(),
+            Some(reason) => tf("{0}. {1}", &[&s.tooltip, &reason]).into(),
             None => s.tooltip.clone(),
         };
         choice(
@@ -270,10 +277,10 @@ pub fn recommended_button(
     let tooltip: SharedString = tooltip.into();
     let button = Button::new(id).small().label(label);
     if already {
-        return button
-            .outline()
-            .disabled(true)
-            .tooltip(format!("{tooltip}. These are the recommended values now."));
+        return button.outline().disabled(true).tooltip(tf(
+            "{0}. These are the recommended values now.",
+            &[&tooltip],
+        ));
     }
     button
         .custom(

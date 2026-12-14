@@ -13,6 +13,8 @@ use revry_core::ipc::StatusInfo;
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIconBuilder};
 
+use revry_core::i18n::{current, set_language, t, tf, ui_language};
+
 use crate::Daemon;
 
 const ICON_IDLE: &[u8] = include_bytes!("../../../assets/icons/tray/revry-tray-32.png");
@@ -20,16 +22,16 @@ const ICON_REC: &[u8] = include_bytes!("../../../assets/icons/tray/revry-tray-re
 
 /// The status line of the menu.
 pub fn status_line(s: &StatusInfo) -> String {
-    let state = if s.paused {
-        "Paused"
+    let n = &s.buffer_seconds;
+    if s.paused {
+        tf("Paused: {0} s in buffer", &[n])
     } else if s.halted {
-        "Stopped (no screen share)"
+        tf("Stopped (no screen share): {0} s in buffer", &[n])
     } else if s.buffering {
-        "Buffering"
+        tf("Buffering: {0} s in buffer", &[n])
     } else {
-        "Waiting"
-    };
-    format!("{state}: {} s in buffer", s.buffer_seconds)
+        tf("Waiting: {0} s in buffer", &[n])
+    }
 }
 
 fn decode_icon(png_bytes: &[u8]) -> Option<Icon> {
@@ -113,12 +115,14 @@ fn open_folder(dir: &Path) {
 }
 
 fn run(daemon: &Arc<Daemon>) {
-    let ui = MenuItem::new("↗  Open Revry", true, None);
-    let status = MenuItem::new("Starting", false, None);
-    let save = MenuItem::new("●  Save clip", true, None);
-    let pause = MenuItem::new("‖  Pause", true, None);
-    let folder = MenuItem::new("›  Open clips folder", true, None);
-    let quit = MenuItem::new("✕  Quit", true, None);
+    set_language(ui_language());
+    let mut lang = current();
+    let ui = MenuItem::new(tf("↗  {0}", &[&t("Open Revry")]), true, None);
+    let status = MenuItem::new(t("Starting"), false, None);
+    let save = MenuItem::new(tf("●  {0}", &[&t("Save clip")]), true, None);
+    let pause = MenuItem::new(tf("‖  {0}", &[&t("Pause")]), true, None);
+    let folder = MenuItem::new(tf("›  {0}", &[&t("Open clips folder")]), true, None);
+    let quit = MenuItem::new(tf("✕  {0}", &[&t("Quit")]), true, None);
     let menu = Menu::new();
     let sep = PredefinedMenuItem::separator();
     let sep2 = PredefinedMenuItem::separator();
@@ -130,7 +134,7 @@ fn run(daemon: &Arc<Daemon>) {
     let mut builder = TrayIconBuilder::new()
         .with_id("revry")
         .with_title("Revry")
-        .with_tooltip("Revry replay buffer")
+        .with_tooltip(t("Revry replay buffer"))
         .with_menu(Box::new(menu));
     if let Some(i) = idle.clone() {
         builder = builder.with_icon(i);
@@ -177,12 +181,21 @@ fn run(daemon: &Arc<Daemon>) {
         if Instant::now() >= next_update {
             next_update = Instant::now() + Duration::from_secs(1);
             let s = daemon.status();
+            set_language(ui_language());
+            if current() != lang {
+                lang = current();
+                ui.set_text(tf("↗  {0}", &[&t("Open Revry")]));
+                save.set_text(tf("●  {0}", &[&t("Save clip")]));
+                folder.set_text(tf("›  {0}", &[&t("Open clips folder")]));
+                quit.set_text(tf("✕  {0}", &[&t("Quit")]));
+                last = None;
+            }
             if last.as_ref() != Some(&s) {
                 status.set_text(status_line(&s));
                 pause.set_text(if s.paused || s.halted {
-                    "▶  Resume"
+                    tf("▶  {0}", &[&t("Resume")])
                 } else {
-                    "‖  Pause"
+                    tf("‖  {0}", &[&t("Pause")])
                 });
                 if last.as_ref().is_none_or(|l| l.buffering != s.buffering) {
                     let icon = if s.buffering { &rec } else { &idle };
@@ -361,17 +374,20 @@ fn pump_win32_messages() {
 
 fn health_tooltip(s: &StatusInfo) -> String {
     if s.halted {
-        "Revry · Stopped (click Resume)".to_string()
+        t("Revry · Stopped (click Resume)").to_string()
     } else if s.paused {
-        "Revry · Paused".to_string()
+        t("Revry · Paused").to_string()
     } else if s.buffering {
         if s.hotkey_hint.is_some() {
-            format!("Revry · Recording ({}s) — hotkey warning", s.buffer_seconds)
+            tf(
+                "Revry · Recording ({0}s) — hotkey warning",
+                &[&s.buffer_seconds],
+            )
         } else {
-            format!("Revry · Recording ({}s)", s.buffer_seconds)
+            tf("Revry · Recording ({0}s)", &[&s.buffer_seconds])
         }
     } else {
-        "Revry · Waiting for capture".to_string()
+        t("Revry · Waiting for capture").to_string()
     }
 }
 

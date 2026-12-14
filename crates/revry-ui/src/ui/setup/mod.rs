@@ -185,11 +185,7 @@ impl Num {
         let (lo, hi) = self.range();
         match setup::parse_length(t) {
             Some(v) if (lo..=hi).contains(&v) => Ok(Some(v)),
-            _ => Err(
-                "Enter 5 s to 30 min as seconds (90) or minutes and seconds (1:30), \
-                      or leave it empty."
-                    .into(),
-            ),
+            _ => Err(crate::i18n::t("Enter 5 s to 30 min as seconds (90) or minutes and seconds (1:30), or leave it empty.").into()),
         }
     }
     fn range(self) -> (u32, u32) {
@@ -234,8 +230,9 @@ fn parse_num(text: &str, (lo, hi): (u32, u32)) -> Result<Option<u32>, String> {
     }
     match t.parse::<u32>() {
         Ok(v) if (lo..=hi).contains(&v) => Ok(Some(v)),
-        _ => Err(format!(
-            "Enter a whole number from {lo} to {hi}, or leave it empty."
+        _ => Err(crate::i18n::tf(
+            "Enter a whole number from {0} to {1}, or leave it empty.",
+            &[&lo, &hi],
         )),
     }
 }
@@ -788,8 +785,9 @@ impl Setup {
     /// makes them.
     fn ensure_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.inputs.app.is_none() {
-            let input =
-                cx.new(|cx| InputState::new(window, cx).placeholder("Process name, e.g. cs2"));
+            let input = cx.new(|cx| {
+                InputState::new(window, cx).placeholder(crate::i18n::t("Process name, e.g. cs2"))
+            });
             self._subs.push(
                 cx.subscribe(&input, |this, _, ev: &InputEvent, cx| match ev {
                     InputEvent::PressEnter { .. } => this.add_app(cx),
@@ -801,7 +799,8 @@ impl Setup {
         }
         if self.inputs.exclude_app.is_none() {
             let input = cx.new(|cx| {
-                InputState::new(window, cx).placeholder("App or process name, e.g. spotify")
+                InputState::new(window, cx)
+                    .placeholder(crate::i18n::t("App or process name, e.g. spotify"))
             });
             self._subs.push(
                 cx.subscribe(&input, |this, _, ev: &InputEvent, cx| match ev {
@@ -975,7 +974,7 @@ impl Setup {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Use this folder".into()),
+            prompt: Some(crate::i18n::t("Use this folder").into()),
         });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = paths.await
@@ -1046,9 +1045,9 @@ impl Setup {
             })
             .err()
             .map(|e| {
-                format!(
-                    "Cannot play the sound: {} ({e}). Install revry-daemon.",
-                    self.opts.daemon_program.display()
+                crate::i18n::tf(
+                    "Cannot play the sound: {0} ({1}). Install revry-daemon.",
+                    &[&self.opts.daemon_program.display(), &e],
                 )
             });
         cx.notify();
@@ -1070,7 +1069,8 @@ impl Setup {
             if hidden {
                 self.advanced[Category::Recording as usize] = true;
             }
-            self.save_error = Some("A field has a bad value. Fix it, then save again.".into());
+            self.save_error =
+                Some(crate::i18n::t("A field has a bad value. Fix it, then save again.").into());
             cx.notify();
         }
         ok
@@ -1082,8 +1082,9 @@ impl Setup {
             return;
         }
         if let Err(e) = self.draft.save(&self.opts.config_path) {
-            self.save_error = Some(format!(
-                "{e}. Nothing was saved. Fix the file, then save again."
+            self.save_error = Some(crate::i18n::tf(
+                "{0}. Nothing was saved. Fix the file, then save again.",
+                &[&e],
             ));
             cx.notify();
             return;
@@ -1092,9 +1093,9 @@ impl Setup {
         self.save_error = None;
         if !finish {
             let text = if self.daemon_running {
-                "Saved. The daemon restarts with the new settings."
+                crate::i18n::t("Saved. The daemon restarts with the new settings.")
             } else {
-                "Saved. The daemon uses them when it starts."
+                crate::i18n::t("Saved. The daemon uses them when it starts.")
             };
             self.show_note(text, cx);
         }
@@ -1150,14 +1151,20 @@ impl Setup {
             CaptureMode::Manual => 2,
         };
         let mut segments = vec![
-            Segment::new("Desktop", "Buffer the desktop all the time"),
             Segment::new(
-                "Specific apps",
-                "Buffer only while an app from the list runs",
+                crate::i18n::t("Desktop"),
+                crate::i18n::t("Buffer the desktop all the time"),
+            ),
+            Segment::new(
+                crate::i18n::t("Specific apps"),
+                crate::i18n::t("Buffer only while an app from the list runs"),
             ),
         ];
         if !wizard {
-            segments.push(Segment::new("Manual", "Buffer only after you press Resume"));
+            segments.push(Segment::new(
+                crate::i18n::t("Manual"),
+                crate::i18n::t("Buffer only after you press Resume"),
+            ));
         }
         let entity = cx.entity();
         let mode = segmented(
@@ -1181,13 +1188,15 @@ impl Setup {
             },
         );
         let hint = match mode_ix {
-            0 => "Clip Discord jokes and browser moments too, no game needed.",
-            1 => "The encoder runs only while one of these apps runs.",
-            _ => {
-                "Nothing records until you resume from the tray, the status bar or `revry resume`."
-            }
+            0 => crate::i18n::t("Clip Discord jokes and browser moments too, no game needed."),
+            1 => crate::i18n::t("The encoder runs only while one of these apps runs."),
+            _ => crate::i18n::t(
+                "Nothing records until you resume from the tray, the status bar or `revry resume`.",
+            ),
         };
-        let mut rows = vec![field_row("Mode", Some(hint.into()), mode, look).into_any_element()];
+        let mut rows = vec![
+            field_row(crate::i18n::t("Mode"), Some(hint.into()), mode, look).into_any_element(),
+        ];
         match &self.draft.capture {
             CaptureMode::Desktop { monitor } => {
                 rows.push(self.monitor_row(monitor, look, cx).into_any_element())
@@ -1203,13 +1212,21 @@ impl Setup {
     fn monitor_row(&self, monitor: &str, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
         let count = cx.displays().len().max(1);
         let wayland = self.opts.session == Session::Wayland;
-        let reason = wayland.then_some("On Wayland the screen share dialog picks the monitor");
+        let reason = wayland.then_some(crate::i18n::t(
+            "On Wayland the screen share dialog picks the monitor",
+        ));
         let mut segments = vec![
-            Segment::new("Active", "The monitor with the focused window").disabled_because(reason),
+            Segment::new(
+                crate::i18n::t("Active"),
+                crate::i18n::t("The monitor with the focused window"),
+            )
+            .disabled_because(reason),
         ];
         for n in 1..=count {
-            segments
-                .push(Segment::new(n.to_string(), format!("Monitor {n}")).disabled_because(reason));
+            segments.push(
+                Segment::new(n.to_string(), crate::i18n::tf("Monitor {0}", &[&n]))
+                    .disabled_because(reason),
+            );
         }
         let selected = if monitor == "active" {
             Some(0)
@@ -1235,11 +1252,12 @@ impl Setup {
             },
         );
         let hint: SharedString = if wayland {
-            "You pick the monitor in the screen share dialog when recording starts.".into()
+            crate::i18n::t("You pick the monitor in the screen share dialog when recording starts.")
+                .into()
         } else {
-            "Active follows the focused window.".into()
+            crate::i18n::t("Active follows the focused window.").into()
         };
-        field_row("Monitor", Some(hint), picker, look)
+        field_row(crate::i18n::t("Monitor"), Some(hint), picker, look)
     }
 
     fn allowlist_row(
@@ -1271,7 +1289,7 @@ impl Setup {
                         .ghost()
                         .xsmall()
                         .icon(IconName::Close)
-                        .tooltip(format!("Remove {app}"))
+                        .tooltip(crate::i18n::tf("Remove {0}", &[app]))
                         .on_click(cx.listener(move |this, _, _, cx| this.remove_app(ix, cx))),
                 )
                 .test_support()
@@ -1295,8 +1313,8 @@ impl Setup {
                             .small()
                             .outline()
                             .icon(IconName::Plus)
-                            .label("Add")
-                            .tooltip("Add the app to the list (Enter)")
+                            .label(crate::i18n::t("Add"))
+                            .tooltip(crate::i18n::t("Add the app to the list (Enter)"))
                             .on_click(cx.listener(|this, _, _, cx| this.add_app(cx))),
                     ),
             )
@@ -1306,8 +1324,7 @@ impl Setup {
             .map(|el| {
                 if apps.is_empty() {
                     el.child(note(
-                        "No apps yet. Pick a running app, or type the process name as `ps` \
-                         or the task manager shows it.",
+                        crate::i18n::t("No apps yet. Pick a running app, or type the process name as `ps` or the task manager shows it."),
                         look,
                     ))
                 } else {
@@ -1321,8 +1338,8 @@ impl Setup {
                 }
             });
         field_row(
-            "Apps",
-            Some("Case does not matter; .exe is ignored.".into()),
+            crate::i18n::t("Apps"),
+            Some(crate::i18n::t("Case does not matter; .exe is ignored.").into()),
             editor,
             look,
         )
@@ -1339,9 +1356,11 @@ impl Setup {
                 Button::new("pick-app")
                     .small()
                     .outline()
-                    .label("Pick a running app")
+                    .label(crate::i18n::t("Pick a running app"))
                     .dropdown_caret(true)
-                    .tooltip("Choose from the games and apps that run now")
+                    .tooltip(crate::i18n::t(
+                        "Choose from the games and apps that run now",
+                    ))
                     .selected(self.picker_open),
             )
             .open(self.picker_open)
@@ -1361,7 +1380,7 @@ impl Setup {
                         .id("running-loading")
                         .gap(space::SM)
                         .child(Spinner::new().xsmall().color(look.c(|p| p.text_muted)))
-                        .child(note("Looking for running apps", &look))
+                        .child(note(crate::i18n::t("Looking for running apps"), &look))
                         .test_support()
                         .into_any_element(),
                     Running::Ready(list) if list.is_empty() => v_flex()
@@ -1369,14 +1388,14 @@ impl Setup {
                         .items_start()
                         .gap(space::SM)
                         .child(note(
-                            "No apps found. Start your game, then look again.",
+                            crate::i18n::t("No apps found. Start your game, then look again."),
                             &look,
                         ))
                         .child(
                             Button::new("running-refresh")
                                 .small()
                                 .outline()
-                                .label("Refresh")
+                                .label(crate::i18n::t("Refresh"))
                                 .on_click({
                                     let setup = setup.clone();
                                     move |_, _, cx| {
@@ -1405,9 +1424,13 @@ impl Setup {
                                 Button::new(("pick-running", ix))
                                     .xsmall()
                                     .outline()
-                                    .label(if is_added { "Added" } else { "Add" })
+                                    .label(if is_added {
+                                        crate::i18n::t("Added")
+                                    } else {
+                                        crate::i18n::t("Add")
+                                    })
                                     .disabled(is_added)
-                                    .tooltip(format!("Add {name} to the list"))
+                                    .tooltip(crate::i18n::tf("Add {0} to the list", &[&name]))
                                     .on_click(move |_, _, cx| {
                                         setup.update(cx, |this, cx| this.pick_app(&name, cx))
                                     }),
@@ -1424,7 +1447,7 @@ impl Setup {
                         div()
                             .text_size(text::BODY)
                             .text_color(look.c(|p| p.text))
-                            .child("Running apps"),
+                            .child(crate::i18n::t("Running apps")),
                     )
                     .child(body)
             })
@@ -1434,17 +1457,23 @@ impl Setup {
         let split = self.draft.audio_split;
         let switch = Switch::new("audio-split")
             .checked(split)
-            .label(if split { "On" } else { "Off" })
-            .tooltip("Split app audio into separate tracks")
+            .label(if split {
+                crate::i18n::t("On")
+            } else {
+                crate::i18n::t("Off")
+            })
+            .tooltip(crate::i18n::t("Split app audio into separate tracks"))
             .on_click(cx.listener(|this, checked: &bool, _, cx| {
                 let on = *checked;
                 this.edit(cx, |c| c.audio_split = on);
             }));
         let split_row = field_row(
-            "Split tracks",
+            crate::i18n::t("Split tracks"),
             Some(
-                "Game, Comms, Mic and Background each get a track, so you can mute one later."
-                    .into(),
+                crate::i18n::t(
+                    "Game, Comms, Mic and Background each get a track, so you can mute one later.",
+                )
+                .into(),
             ),
             switch,
             look,
@@ -1454,11 +1483,18 @@ impl Setup {
                 .id("apps-loading")
                 .gap(space::SM)
                 .child(Spinner::new().xsmall().color(look.c(|p| p.text_muted)))
-                .child(note("Looking for apps that play sound", look))
+                .child(note(
+                    crate::i18n::t("Looking for apps that play sound"),
+                    look,
+                ))
                 .into_any_element(),
-            Apps::Failed(e) => error_line("apps-error", format!("{e}."), look).into_any_element(),
+            Apps::Failed(e) => {
+                error_line("apps-error", crate::i18n::tf("{0}.", &[e]), look).into_any_element()
+            }
             Apps::Ready(apps) if apps.is_empty() => note(
-                "No app plays sound now. Start a game, a call or a video and it shows here.",
+                crate::i18n::t(
+                    "No app plays sound now. Start a game, a call or a video and it shows here.",
+                ),
                 look,
             )
             .id("apps-empty")
@@ -1472,7 +1508,7 @@ impl Setup {
                     let route: String = if split {
                         app.route.label().to_string()
                     } else {
-                        "Desktop".to_string()
+                        crate::i18n::t("Desktop").to_string()
                     };
                     h_flex()
                         .id(("audio-app", ix))
@@ -1503,8 +1539,8 @@ impl Setup {
                 .into_any_element(),
         };
         let playing = field_row(
-            "Playing now",
-            Some("Your default microphone goes to Mic.".into()),
+            crate::i18n::t("Playing now"),
+            Some(crate::i18n::t("Your default microphone goes to Mic.").into()),
             list,
             look,
         );
@@ -1524,8 +1560,7 @@ impl Setup {
         match &self.gpu {
             Gpu::Unknown => panel
                 .child(note(
-                    "Start the daemon to see the GPU profile. Recommended still resets the \
-                     values to the GPU defaults.",
+                    crate::i18n::t("Start the daemon to see the GPU profile. Recommended still resets the values to the GPU defaults."),
                     look,
                 ))
                 .into_any_element(),
@@ -1534,7 +1569,7 @@ impl Setup {
                     h_flex()
                         .gap(space::SM)
                         .child(Spinner::new().xsmall().color(look.c(|p| p.text_muted)))
-                        .child(note("Checking the GPU encoder", look)),
+                        .child(note(crate::i18n::t("Checking the GPU encoder"), look)),
                 )
                 .into_any_element(),
             Gpu::Ready(report) => {
@@ -1545,8 +1580,8 @@ impl Setup {
                         generation_label(&p.architecture.generation)
                     ),
                     (Some(p), None) => generation_label(&p.architecture.generation),
-                    (None, Some(v)) => format!("{} GPU", vendor_label(v)),
-                    (None, None) => "No GPU found".into(),
+                    (None, Some(v)) => crate::i18n::tf("{0} GPU", &[&vendor_label(v)]),
+                    (None, None) => crate::i18n::t("No GPU found").into(),
                 };
                 panel
                     .child(
@@ -1603,13 +1638,16 @@ impl Setup {
                     .small()
                     .outline()
                     .icon(IconName::FolderOpen)
-                    .label("Browse")
-                    .tooltip("Choose the folder for your clips")
+                    .label(crate::i18n::t("Browse"))
+                    .tooltip(crate::i18n::t("Choose the folder for your clips"))
                     .on_click(cx.listener(|this, _, _, cx| this.pick_folder(cx))),
             );
         field_row(
-            "Clip folder",
-            Some("~ means your home folder. Revry makes the folder when it saves.".into()),
+            crate::i18n::t("Clip folder"),
+            Some(
+                crate::i18n::t("~ means your home folder. Revry makes the folder when it saves.")
+                    .into(),
+            ),
             control,
             look,
         )
@@ -1638,14 +1676,18 @@ impl Setup {
                     backend: HotkeyBackend::Portal,
                     trigger: Some(t),
                     ..
-                }) => format!("Your desktop binds it as {t}.").into(),
+                }) => crate::i18n::tf("Your desktop binds it as {0}.", &[t]).into(),
                 Some(HotkeyInfo {
                     backend: HotkeyBackend::Evdev,
                     trigger: Some(t),
                     ..
-                }) => format!("Revry reads it from the input devices as {t}.").into(),
-                Some(_) => "No backend bound the key. Bind `revry clip` in your compositor.".into(),
-                None => "The daemon asks your desktop for this key when it starts.".into(),
+                }) => crate::i18n::tf("Revry reads it from the input devices as {0}.", &[t]).into(),
+                Some(_) => crate::i18n::t(
+                    "No backend bound the key. Bind `revry clip` in your compositor.",
+                )
+                .into(),
+                None => crate::i18n::t("The daemon asks your desktop for this key when it starts.")
+                    .into(),
             };
             let caps_row =
                 h_flex()
@@ -1657,7 +1699,7 @@ impl Setup {
                             Button::new("hotkey-configure")
                                 .small()
                                 .outline()
-                                .label("Change shortcut")
+                                .label(crate::i18n::t("Change shortcut"))
                                 .on_click(cx.listener(|_, _, _, cx| {
                                     cx.emit(SetupEvent::ConfigureShortcuts);
                                 })),
@@ -1670,11 +1712,9 @@ impl Setup {
                 .child(note(status, look))
                 .child(note(
                     if can_configure {
-                        "Click Change shortcut to pick a new key in your desktop's shortcut dialog."
+                        crate::i18n::t("Click Change shortcut to pick a new key in your desktop's shortcut dialog.")
                     } else {
-                        "On Wayland your desktop owns global keys, so Revry cannot record one. \
-                         Change it in the shortcut settings of your desktop (Revry, Save a Revry \
-                         clip), or bind `revry clip` in Sway, Hyprland or COSMIC."
+                        crate::i18n::t("On Wayland your desktop owns global keys, so Revry cannot record one. Change it in the shortcut settings of your desktop (Revry, Save a Revry clip), or bind `revry clip` in Sway, Hyprland or COSMIC.")
                     },
                     look,
                 ))
@@ -1704,9 +1744,9 @@ impl Setup {
                                 .flex_1()
                                 .text_size(text::BODY)
                                 .text_color(look.c(|p| p.text))
-                                .child("Press the new key"),
+                                .child(crate::i18n::t("Press the new key")),
                         )
-                        .child(note("Esc cancels", look))
+                        .child(note(crate::i18n::t("Esc cancels"), look))
                         .test_support(),
                 )
                 .when_some(self.key_error, |el, e| {
@@ -1722,7 +1762,7 @@ impl Setup {
                         .small()
                         .outline()
                         .label(t("Change"))
-                        .tooltip("Record a new save key")
+                        .tooltip(crate::i18n::t("Record a new save key"))
                         .on_click(
                             cx.listener(|this, _, window, cx| this.start_key_recording(window, cx)),
                         ),
@@ -1731,7 +1771,7 @@ impl Setup {
         };
         let key_row = field_row(
             t("Save key"),
-            Some("Press it in a game to save the last moments.".into()),
+            Some(crate::i18n::t("Press it in a game to save the last moments.").into()),
             control,
             look,
         );
@@ -1745,7 +1785,7 @@ impl Setup {
                         Switch::new("save-cue")
                             .checked(cue)
                             .label(if cue { t("On") } else { t("Off") })
-                            .tooltip("Play a short chime when a clip is saved")
+                            .tooltip(crate::i18n::t("Play a short chime when a clip is saved"))
                             .on_click(cx.listener(|this, checked: &bool, _, cx| {
                                 let on = *checked;
                                 this.edit(cx, |c| c.save_cue = on);
@@ -1757,7 +1797,7 @@ impl Setup {
                             .ghost()
                             .icon(gpui_kit::component::Icon::empty().path(crate::assets::VOLUME_ON))
                             .label(t("Play"))
-                            .tooltip("Play the save sound now")
+                            .tooltip(crate::i18n::t("Play the save sound now"))
                             .on_click(cx.listener(|this, _, _, cx| this.play_cue(cx))),
                     ),
             )
@@ -1766,7 +1806,10 @@ impl Setup {
             });
         let sound_row = field_row(
             t("Save sound"),
-            Some("No overlay in games: the sound tells you the clip is saved.".into()),
+            Some(
+                crate::i18n::t("No overlay in games: the sound tells you the clip is saved.")
+                    .into(),
+            ),
             sound,
             look,
         );
@@ -1779,9 +1822,9 @@ impl Setup {
         let can = self.opts.install.can_self_update();
         let blocked = self.opts.install.how_to_update();
         let details = [
-            "Download and install new releases. A restart uses them.",
-            "Check once a day and show a note when a release is out.",
-            "Make no request to GitHub. You can still use Check for updates.",
+            crate::i18n::t("Download and install new releases. A restart uses them."),
+            crate::i18n::t("Check once a day and show a note when a release is out."),
+            crate::i18n::t("Make no request to GitHub. You can still use Check for updates."),
         ];
         let choices = v_flex()
             .id("update-mode")
@@ -1795,7 +1838,7 @@ impl Setup {
                         let off = mode == UpdateMode::Auto && !can;
                         let tip = if off {
                             blocked
-                                .unwrap_or("This install cannot update itself.")
+                                .unwrap_or(crate::i18n::t("This install cannot update itself."))
                                 .to_string()
                         } else {
                             detail.to_string()
@@ -1871,8 +1914,11 @@ impl Setup {
         let control = segmented(
             "container",
             vec![
-                Segment::new("MKV", "Save clips as MKV: safe if the PC crashes"),
-                Segment::new("MP4", "Save clips as MP4: plays everywhere"),
+                Segment::new(
+                    "MKV",
+                    crate::i18n::t("Save clips as MKV: safe if the PC crashes"),
+                ),
+                Segment::new("MP4", crate::i18n::t("Save clips as MP4: plays everywhere")),
             ],
             Some(selected),
             size::SEGMENT_W,
@@ -1887,8 +1933,8 @@ impl Setup {
             },
         );
         field_row(
-            "Format",
-            Some("MKV keeps every audio track and survives a crash.".into()),
+            crate::i18n::t("Format"),
+            Some(crate::i18n::t("MKV keeps every audio track and survives a crash.").into()),
             control,
             look,
         )
@@ -2015,7 +2061,7 @@ fn running_row(app: &RunningApp, ix: usize, added: bool, look: &Look) -> Statefu
                     .rounded(size::RADIUS)
                     .text_size(text::DETAIL)
                     .text_color(look.c(|p| p.text_muted))
-                    .child("Game"),
+                    .child(crate::i18n::t("Game")),
             )
         })
         .when(added, |el| el.opacity(0.6))

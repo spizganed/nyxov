@@ -47,6 +47,7 @@ fn main() -> ExitCode {
         revry_daemon::cue::play_chime();
         return ExitCode::SUCCESS;
     }
+    revry_core::i18n::set_language(revry_core::i18n::ui_language());
     let config_path = args.config.unwrap_or_else(revry_core::config::config_path);
     let config = match Config::load(&config_path) {
         Ok(c) => c,

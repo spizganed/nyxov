@@ -40,6 +40,7 @@ use crate::assets::{MAXIMIZE, MINIMIZE, PENCIL, TRASH};
 use crate::assets::{VOLUME_ON, VOLUME_X};
 use crate::cloud::CloudPaths;
 use crate::edit::{self, Format, Handle, MAX_GAIN, SaveBlock, SaveFacts, TrackMix, Trim};
+use crate::i18n::{t, tf};
 use crate::library::{Clip, format_timecode};
 use crate::media::{self, ClipFacts, Decoder, DecoderEvent, VideoFrame, VideoInfo};
 use crate::playback::{self, Player};
@@ -1001,11 +1002,11 @@ impl Stage {
     /// Why Shrink cannot run now, or `None`.
     pub fn shrink_block(&self) -> Option<&'static str> {
         if self.phase != Phase::Ready {
-            Some("The clip is still opening.")
+            Some(t("The clip is still opening."))
         } else if !self.daemon_running {
-            Some("The daemon runs Shrink. Start it in the status bar.")
+            Some(t("The daemon runs Shrink. Start it in the status bar."))
         } else if self.job.is_some() {
-            Some("Wait until the current save, shrink or upload ends.")
+            Some(t("Wait until the current save, shrink or upload ends."))
         } else {
             None
         }
@@ -1278,10 +1279,10 @@ impl Stage {
             .p(space::XL)
             .child(
                 message(
-                    format!("Cannot play {name}"),
-                    format!(
-                        "FFmpeg: {msg}. The file may be cut short or still being written. \
-                         Open the clip folder and check the file."
+                    tf("Cannot play {0}", &[&name]),
+                    tf(
+                        "FFmpeg: {0}. The file may be cut short or still being written. Open the clip folder and check the file.",
+                        &[&msg],
                     ),
                     look,
                 )
@@ -1299,9 +1300,9 @@ impl Stage {
             (now.as_secs_f32() / duration.as_secs_f32()).clamp(0.0, 1.0)
         };
         let (icon, label) = if self.playing {
-            (IconName::Pause, "Pause (Space)")
+            (IconName::Pause, t("Pause (Space)"))
         } else {
-            (IconName::Play, "Play (Space)")
+            (IconName::Play, t("Play (Space)"))
         };
         h_flex()
             .id("transport")
@@ -1345,16 +1346,16 @@ impl Stage {
 
     fn render_fullscreen_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let (icon, tip) = if self.fullscreen {
-            (MINIMIZE, "Exit full screen (F)")
+            (MINIMIZE, t("Exit full screen (F)"))
         } else {
-            (MAXIMIZE, "Full screen (F)")
+            (MAXIMIZE, t("Full screen (F)"))
         };
         Button::new("fullscreen")
             .ghost()
             .w(size::TARGET)
             .h(size::TARGET)
             .child(Icon::empty().path(icon).w(size::ICON).h(size::ICON))
-            .accessibility_label("Full screen")
+            .accessibility_label(t("Full screen"))
             .tooltip(tip)
             .on_click(cx.listener(|this, _, window, cx| this.toggle_fullscreen(window, cx)))
     }
@@ -1381,11 +1382,11 @@ impl Stage {
     fn render_volume(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
         let silent = self.muted || self.volume == 0;
         let (icon, tip) = if self.muted {
-            (VOLUME_X, "Unmute (M)")
+            (VOLUME_X, t("Unmute (M)"))
         } else if self.volume == 0 {
-            (VOLUME_X, "Mute (M)")
+            (VOLUME_X, t("Mute (M)"))
         } else {
-            (VOLUME_ON, "Mute (M)")
+            (VOLUME_ON, t("Mute (M)"))
         };
         h_flex()
             .id("volume")
@@ -1401,7 +1402,7 @@ impl Stage {
                         ("volume-icon", usize::from(silent)),
                         cx,
                     ))
-                    .accessibility_label("Mute")
+                    .accessibility_label(t("Mute"))
                     .tooltip(tip)
                     .selected(self.muted)
                     .toggled(self.muted)
@@ -1413,7 +1414,7 @@ impl Stage {
                         Slider::new(slider)
                             .horizontal()
                             .disabled(self.muted)
-                            .accessibility_label("Volume"),
+                            .accessibility_label(t("Volume")),
                     ),
                 )
             })
@@ -1631,9 +1632,9 @@ impl Render for Stage {
                                 .items_center()
                                 .gap(space::XS)
                                 .child(Icon::new(IconName::ArrowLeft).w(size::ICON).h(size::ICON))
-                                .child(crate::i18n::t("Library")),
+                                .child(t("Library")),
                         )
-                        .tooltip("Back to the library (Esc)")
+                        .tooltip(t("Back to the library (Esc)"))
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(StageEvent::Back))),
                 )
                 .child(
@@ -1647,7 +1648,7 @@ impl Render for Stage {
                                 .h(size::TARGET)
                                 .child(Icon::new(IconName::ChevronLeft).w(size::ICON).h(size::ICON))
                                 .disabled(!self.has_prev)
-                                .tooltip("Previous clip ([ or Alt+Left)")
+                                .tooltip(t("Previous clip ([ or Alt+Left)"))
                                 .on_click(cx.listener(|_, _, _, cx| cx.emit(StageEvent::PrevClip))),
                         )
                         .child(
@@ -1661,7 +1662,7 @@ impl Render for Stage {
                                         .h(size::ICON),
                                 )
                                 .disabled(!self.has_next)
-                                .tooltip("Next clip (] or Alt+Right)")
+                                .tooltip(t("Next clip (] or Alt+Right)"))
                                 .on_click(cx.listener(|_, _, _, cx| cx.emit(StageEvent::NextClip))),
                         ),
                 )
@@ -1703,9 +1704,9 @@ impl Render for Stage {
                                             }
                                         })
                                         .tooltip(if self.starred {
-                                            "Remove favorite"
+                                            t("Remove favorite")
                                         } else {
-                                            "Favorite clip"
+                                            t("Favorite clip")
                                         })
                                         .on_click(cx.listener(|_, _, _, cx| {
                                             cx.emit(StageEvent::Clip(ClipAction::ToggleStar))
@@ -1719,7 +1720,7 @@ impl Render for Stage {
                                         .child(
                                             Icon::new(IconName::Copy).w(size::ICON).h(size::ICON),
                                         )
-                                        .tooltip("Copy clip to clipboard")
+                                        .tooltip(t("Copy clip to clipboard"))
                                         .on_click(cx.listener(|_, _, _, cx| {
                                             cx.emit(StageEvent::Clip(ClipAction::CopyFile))
                                         })),
@@ -1732,7 +1733,7 @@ impl Render for Stage {
                                         .child(
                                             Icon::empty().path(PENCIL).w(size::ICON).h(size::ICON),
                                         )
-                                        .tooltip("Rename (F2)")
+                                        .tooltip(t("Rename (F2)"))
                                         .on_click(cx.listener(|_, _, _, cx| {
                                             cx.emit(StageEvent::Clip(ClipAction::Rename))
                                         })),
@@ -1747,7 +1748,7 @@ impl Render for Stage {
                                                 .w(size::ICON)
                                                 .h(size::ICON),
                                         )
-                                        .tooltip("Show in file manager")
+                                        .tooltip(t("Show in file manager"))
                                         .on_click(cx.listener(|_, _, _, cx| {
                                             cx.emit(StageEvent::Clip(ClipAction::ShowInFileManager))
                                         })),
@@ -1764,7 +1765,7 @@ impl Render for Stage {
                                                 .h(size::ICON)
                                                 .text_color(look.c(|p| p.danger_text)),
                                         )
-                                        .tooltip("Delete (Del)")
+                                        .tooltip(t("Delete (Del)"))
                                         .on_click(cx.listener(|_, _, _, cx| {
                                             cx.emit(StageEvent::Clip(ClipAction::Delete))
                                         })),

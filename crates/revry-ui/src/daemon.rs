@@ -63,11 +63,11 @@ pub enum FooterAction {
 
 impl FooterAction {
     pub fn label(self) -> &'static str {
-        crate::i18n::t(match self {
-            Self::StartDaemon => "Start",
-            Self::Pause => "Pause",
-            Self::Resume => "Record",
-        })
+        match self {
+            Self::StartDaemon => crate::i18n::t("Start"),
+            Self::Pause => crate::i18n::t("Pause"),
+            Self::Resume => crate::i18n::t("Record"),
+        }
     }
 }
 
@@ -89,7 +89,7 @@ impl DaemonState {
             Self::NotRunning => view(
                 Tone::Error,
                 crate::i18n::t("Daemon not running"),
-                Some("No replay buffer. Start it to record."),
+                Some(crate::i18n::t("No replay buffer. Start it to record.")),
                 Some(FooterAction::StartDaemon),
             ),
             Self::Starting => view(
@@ -107,13 +107,15 @@ impl DaemonState {
             Self::Running(s) if s.halted => view(
                 Tone::Quiet,
                 crate::i18n::t("Capture stopped"),
-                Some("The screen share was cancelled. Resume to pick a screen."),
+                Some(crate::i18n::t(
+                    "The screen share was cancelled. Resume to pick a screen.",
+                )),
                 Some(FooterAction::Resume),
             ),
             Self::Running(s) if s.paused => view(
                 Tone::Quiet,
                 crate::i18n::t("Paused"),
-                Some("The replay buffer is off."),
+                Some(crate::i18n::t("The replay buffer is off.")),
                 Some(FooterAction::Resume),
             ),
             Self::Running(s) if s.buffering => FooterView {
@@ -122,14 +124,14 @@ impl DaemonState {
                 } else {
                     Tone::Live
                 },
-                text: format!("REC · {}s", s.buffer_seconds),
+                text: crate::i18n::tf("REC · {0}s", &[&s.buffer_seconds]),
                 hint: None,
                 action: Some(FooterAction::Pause),
             },
             Self::Running(_) => view(
                 Tone::Quiet,
                 crate::i18n::t("Waiting for capture"),
-                Some("The buffer starts when capture starts."),
+                Some(crate::i18n::t("The buffer starts when capture starts.")),
                 None,
             ),
         };
@@ -232,7 +234,10 @@ pub fn poll(socket: &Path) -> DaemonState {
     match request(socket, &Request::Status) {
         Ok(Response::Status(s)) => DaemonState::Running(s),
         Ok(Response::Error(e)) => DaemonState::Failed(e),
-        Ok(other) => DaemonState::Failed(format!("unexpected answer: {other:?}")),
+        Ok(other) => DaemonState::Failed(crate::i18n::tf(
+            "unexpected answer: {0}",
+            &[&format!("{other:?}")],
+        )),
         Err(e)
             if matches!(
                 e.kind(),
@@ -241,7 +246,7 @@ pub fn poll(socket: &Path) -> DaemonState {
         {
             DaemonState::NotRunning
         }
-        Err(e) => DaemonState::Failed(format!("cannot read the daemon status: {e}")),
+        Err(e) => DaemonState::Failed(crate::i18n::tf("cannot read the daemon status: {0}", &[&e])),
     }
 }
 
@@ -286,7 +291,7 @@ pub fn run_doctor() -> Result<String, String> {
     }
     let output = cmd
         .output()
-        .map_err(|e| format!("Cannot run {} doctor: {e}.", program.display()))?;
+        .map_err(|e| crate::i18n::tf("Cannot run {0} doctor: {1}.", &[&program.display(), &e]))?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     let mut text = stdout.trim_end().to_string();
@@ -298,10 +303,9 @@ pub fn run_doctor() -> Result<String, String> {
         text.push_str(err);
     }
     if text.is_empty() {
-        text = format!(
-            "{} doctor exited with status {} and produced no output.",
-            program.display(),
-            output.status
+        text = crate::i18n::tf(
+            "{0} doctor exited with status {1} and produced no output.",
+            &[&program.display(), &output.status],
         );
     }
     Ok(text)
@@ -332,7 +336,10 @@ pub fn start(program: &Path) -> io::Result<()> {
     #[cfg(unix)]
     cmd.process_group(0);
     let mut child = cmd.spawn().map_err(|e| {
-        io::Error::new(e.kind(), format!("cannot start {}: {e}", program.display()))
+        io::Error::new(
+            e.kind(),
+            crate::i18n::tf("cannot start {0}: {1}", &[&program.display(), &e]),
+        )
     })?;
     let _ = std::thread::Builder::new()
         .name("revry-ui-reap".into())

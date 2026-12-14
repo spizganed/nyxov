@@ -144,11 +144,11 @@ impl CloudPanel {
         };
         self.fields = Some(Fields {
             client_id: make("123456-abc.apps.googleusercontent.com", false),
-            client_secret: make("Client secret", true),
+            client_secret: make(crate::i18n::t("Client secret"), true),
             host: make("nas.local", false),
-            user: make("User name", false),
-            password: make("Password", true),
-            key_file: make("~/.ssh/id_ed25519 (optional)", false),
+            user: make(crate::i18n::t("User name"), false),
+            password: make(crate::i18n::t("Password"), true),
+            key_file: make(crate::i18n::t("~/.ssh/id_ed25519 (optional)"), false),
             path: make("clips", false),
         });
     }
@@ -218,7 +218,7 @@ impl CloudPanel {
             let _ = this.update(cx, |this, cx| {
                 this.job = None;
                 match result {
-                    Ok(_) => this.done = Some(format!("Connected to {label}.")),
+                    Ok(_) => this.done = Some(crate::i18n::tf("Connected to {0}.", &[&label])),
                     Err(e) => this.error = Some(cloud::error_text(&e)),
                 }
                 this.refresh(cx);
@@ -257,7 +257,7 @@ impl CloudPanel {
         let label: &'static str = PROVIDERS
             .iter()
             .find(|p| p.label() == remote.label)
-            .map_or("the remote", |p| p.label());
+            .map_or(crate::i18n::t("the remote"), |p| p.label());
         let work = cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -266,7 +266,9 @@ impl CloudPanel {
             let _ = this.update(cx, |this, cx| {
                 this.job = None;
                 match result {
-                    Ok(()) => this.done = Some(format!("Disconnected {}.", remote.label)),
+                    Ok(()) => {
+                        this.done = Some(crate::i18n::tf("Disconnected {0}.", &[&remote.label]))
+                    }
                     Err(e) => this.error = Some(cloud::error_text(&e)),
                 }
                 this.refresh(cx);
@@ -305,7 +307,10 @@ impl CloudPanel {
                 .id("remotes-loading")
                 .gap(space::SM)
                 .child(Spinner::new().xsmall().color(look.c(|p| p.text_muted)))
-                .child(note("Reading the connected providers", look))
+                .child(note(
+                    crate::i18n::t("Reading the connected providers"),
+                    look,
+                ))
                 .into_any_element(),
             Remotes::Failed(e) => v_flex()
                 .items_start()
@@ -315,13 +320,15 @@ impl CloudPanel {
                     Button::new("remotes-retry")
                         .small()
                         .outline()
-                        .label("Check again")
-                        .tooltip("Look for rclone and the providers again")
+                        .label(crate::i18n::t("Check again"))
+                        .tooltip(crate::i18n::t("Look for rclone and the providers again"))
                         .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
                 )
                 .into_any_element(),
             Remotes::Ready(list) if list.is_empty() => note(
-                "No provider yet. Connect one below, then upload clips from the stage.",
+                crate::i18n::t(
+                    "No provider yet. Connect one below, then upload clips from the stage.",
+                ),
                 look,
             )
             .id("remotes-empty")
@@ -361,14 +368,17 @@ impl CloudPanel {
                             Button::new(("disconnect", ix))
                                 .xsmall()
                                 .ghost()
-                                .label("Disconnect")
+                                .label(crate::i18n::t("Disconnect"))
                                 .tooltip(if busy {
-                                    format!(
-                                        "Disconnect {}. Wait for the running step.",
-                                        remote.label
+                                    crate::i18n::tf(
+                                        "Disconnect {0}. Wait for the running step.",
+                                        &[&remote.label],
                                     )
                                 } else {
-                                    format!("Disconnect {} and forget its sign-in", remote.label)
+                                    crate::i18n::tf(
+                                        "Disconnect {0} and forget its sign-in",
+                                        &[&remote.label],
+                                    )
                                 })
                                 .disabled(busy)
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -386,7 +396,7 @@ impl CloudPanel {
             return div().into_any_element();
         };
         let busy = self.job.is_some();
-        let busy_reason = busy.then_some("Wait for the running step");
+        let busy_reason = busy.then_some(crate::i18n::t("Wait for the running step"));
         let provider = PROVIDERS[self.provider];
         let group = |id: &'static str, range: std::ops::Range<usize>, cx: &mut Context<Self>| {
             let entity = cx.entity();
@@ -394,7 +404,7 @@ impl CloudPanel {
             let segments = PROVIDERS[range.clone()]
                 .iter()
                 .map(|p| {
-                    Segment::new(p.label(), format!("Connect {}", p.label()))
+                    Segment::new(p.label(), crate::i18n::tf("Connect {0}", &[&p.label()]))
                         .disabled_because(busy_reason)
                 })
                 .collect();
@@ -417,13 +427,21 @@ impl CloudPanel {
             .child(
                 h_flex()
                     .gap(space::MD)
-                    .child(div().w(size::NAS_LABEL_W).child(note("Cloud", look)))
+                    .child(
+                        div()
+                            .w(size::NAS_LABEL_W)
+                            .child(note(crate::i18n::t("Cloud"), look)),
+                    )
                     .child(group("provider-cloud", 0..FIRST_NAS, cx)),
             )
             .child(
                 h_flex()
                     .gap(space::MD)
-                    .child(div().w(size::NAS_LABEL_W).child(note("Home NAS", look)))
+                    .child(
+                        div()
+                            .w(size::NAS_LABEL_W)
+                            .child(note(crate::i18n::t("Home NAS"), look)),
+                    )
                     .child(group("provider-nas", FIRST_NAS..PROVIDERS.len(), cx)),
             );
         let input = |label: &'static str, state: &Entity<InputState>| {
@@ -442,8 +460,7 @@ impl CloudPanel {
                 v_flex()
                     .gap(space::SM)
                     .child(note(
-                        "Revry opens your browser to sign in. The sign-in stays in Revry's own \
-                         rclone config, never in your global one.",
+                        crate::i18n::t("Revry opens your browser to sign in. The sign-in stays in Revry's own rclone config, never in your global one."),
                         look,
                     ))
                     .when(drive, |el| {
@@ -456,8 +473,8 @@ impl CloudPanel {
                                 } else {
                                     IconName::ChevronRight
                                 })
-                                .label("Advanced: your Google OAuth client")
-                                .tooltip("Google Drive needs your own OAuth client ID and secret")
+                                .label(crate::i18n::t("Advanced: your Google OAuth client"))
+                                .tooltip(crate::i18n::t("Google Drive needs your own OAuth client ID and secret"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.advanced = !this.advanced;
                                     cx.notify();
@@ -472,13 +489,11 @@ impl CloudPanel {
                                         .gap(space::SM)
                                         .pl(space::LG)
                                         .child(note(
-                                            "rclone has no shared Google client since 2026. \
-                                             Create a Desktop OAuth client in the Google Cloud \
-                                             console and paste its ID and secret here.",
+                                            crate::i18n::t("rclone has no shared Google client since 2026. Create a Desktop OAuth client in the Google Cloud console and paste its ID and secret here."),
                                             look,
                                         ))
-                                        .child(input("Client ID", &f.client_id))
-                                        .child(input("Client secret", &f.client_secret)),
+                                        .child(input(crate::i18n::t("Client ID"), &f.client_id))
+                                        .child(input(crate::i18n::t("Client secret"), &f.client_secret)),
                                 ),
                         )
                     })
@@ -486,9 +501,24 @@ impl CloudPanel {
             }
             Provider::Nas(kind) => {
                 let (host, user, secret, path) = match kind {
-                    NasKind::S3 => ("Endpoint", "Access key", "Secret key", "Bucket"),
-                    NasKind::WebDav => ("URL", "User", "Password", "Folder"),
-                    _ => ("Host", "User", "Password", "Folder"),
+                    NasKind::S3 => (
+                        crate::i18n::t("Endpoint"),
+                        crate::i18n::t("Access key"),
+                        crate::i18n::t("Secret key"),
+                        crate::i18n::t("Bucket"),
+                    ),
+                    NasKind::WebDav => (
+                        crate::i18n::t("URL"),
+                        crate::i18n::t("User"),
+                        crate::i18n::t("Password"),
+                        crate::i18n::t("Folder"),
+                    ),
+                    _ => (
+                        crate::i18n::t("Host"),
+                        crate::i18n::t("User"),
+                        crate::i18n::t("Password"),
+                        crate::i18n::t("Folder"),
+                    ),
                 };
                 let sftp = kind == NasKind::Sftp;
                 v_flex()
@@ -498,27 +528,30 @@ impl CloudPanel {
                     .child(input(secret, &f.password))
                     .when(sftp, |el| {
                         el.child(
-                            input("Key file", &f.key_file)
+                            input(crate::i18n::t("Key file"), &f.key_file)
                                 .id("sftp-key-file")
                                 .test_support(),
                         )
-                        .child(note("Password is optional when a key file is set.", look))
+                        .child(note(
+                            crate::i18n::t("Password is optional when a key file is set."),
+                            look,
+                        ))
                     })
                     .child(input(path, &f.path))
                     .into_any_element()
             }
         };
         let action_label = match provider {
-            Provider::OAuth(p) => format!("Connect {}", p.label()),
-            Provider::Nas(_) => "Test connection".into(),
+            Provider::OAuth(p) => crate::i18n::tf("Connect {0}", &[&p.label()]),
+            Provider::Nas(_) => crate::i18n::t("Test connection").into(),
         };
         let action_tip: SharedString = match (provider, busy) {
-            (_, true) => "Wait for the running step".into(),
+            (_, true) => crate::i18n::t("Wait for the running step").into(),
             (Provider::OAuth(p), false) => {
-                format!("Sign in to {} in your browser", p.label()).into()
+                crate::i18n::tf("Sign in to {0} in your browser", &[&p.label()]).into()
             }
             (Provider::Nas(k), false) => {
-                format!("Save the {} server and test the connection", k.label()).into()
+                crate::i18n::tf("Save the {0} server and test the connection", &[&k.label()]).into()
             }
         };
         let status: Option<AnyElement> = self.job.as_ref().map(|job| match (&job.kind, provider) {
@@ -527,9 +560,9 @@ impl CloudPanel {
                 .child(busy_line(
                     "connect-busy",
                     job.since,
-                    format!(
-                        "Finish the sign-in to {} in your browser. Revry waits up to 5 minutes.",
-                        job.label
+                    crate::i18n::tf(
+                        "Finish the sign-in to {0} in your browser. Revry waits up to 5 minutes.",
+                        &[&job.label],
                     ),
                     look,
                 ))
@@ -539,7 +572,7 @@ impl CloudPanel {
                             .xsmall()
                             .ghost()
                             .icon(IconName::ExternalLink)
-                            .label("Open the sign-in page again")
+                            .label(crate::i18n::t("Open the sign-in page again"))
                             .tooltip(url.clone())
                             .on_click(move |_, _, cx| cx.open_url(&url)),
                     )
@@ -548,13 +581,13 @@ impl CloudPanel {
             (JobKind::Connect, Provider::Nas(_)) => busy_line(
                 "connect-busy",
                 job.since,
-                format!("Testing the connection to {}", job.label),
+                crate::i18n::tf("Testing the connection to {0}", &[&job.label]),
                 look,
             ),
             (JobKind::Disconnect, _) => busy_line(
                 "connect-busy",
                 job.since,
-                format!("Disconnecting {}", job.label),
+                crate::i18n::tf("Disconnecting {0}", &[&job.label]),
                 look,
             ),
         });
@@ -601,15 +634,22 @@ impl Render for CloudPanel {
             .id("cloud-panel")
             .w_full()
             .child(field_row(
-                "Connected",
-                Some(format!("Clips go to the {} folder.", cloud::UPLOAD_FOLDER).into()),
+                crate::i18n::t("Connected"),
+                Some(
+                    crate::i18n::tf("Clips go to the {0} folder.", &[&cloud::UPLOAD_FOLDER]).into(),
+                ),
                 self.render_remotes(&look, cx),
                 &look,
             ))
             .when(!rclone_missing, |el| {
                 el.child(field_row(
-                    "Connect",
-                    Some("Your own account or server. Revry has no cloud of its own.".into()),
+                    crate::i18n::t("Connect"),
+                    Some(
+                        crate::i18n::t(
+                            "Your own account or server. Revry has no cloud of its own.",
+                        )
+                        .into(),
+                    ),
                     self.render_connect(&look, cx),
                     &look,
                 ))

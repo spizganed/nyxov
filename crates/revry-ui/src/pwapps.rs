@@ -7,6 +7,7 @@
 #[cfg(target_os = "linux")]
 use std::process::{Command, Stdio};
 
+use crate::i18n::{t, tf};
 use revry_audio::{NodeInfo, NodeKind, RoutingRules, Track, classify};
 use serde_json::Value;
 
@@ -23,7 +24,7 @@ impl Route {
     pub fn label(&self) -> &str {
         match self {
             Self::Track(t) => t.title(),
-            Self::Focus => "Game when in focus",
+            Self::Focus => t("Game when in focus"),
         }
     }
 }
@@ -40,7 +41,7 @@ pub struct AudioApp {
 /// Read the app output streams from `pw-dump` JSON. One entry for each
 /// app name, sorted by name.
 pub fn parse(json: &str, split: bool) -> Result<Vec<AudioApp>, String> {
-    let v: Value = serde_json::from_str(json).map_err(|e| format!("cannot read pw-dump: {e}"))?;
+    let v: Value = serde_json::from_str(json).map_err(|e| tf("cannot read pw-dump: {0}", &[&e]))?;
     let rules = RoutingRules {
         split,
         ..RoutingRules::default()
@@ -111,7 +112,7 @@ pub struct AudioSource {
 /// Read input microphone sources (`Audio/Source` and `Audio/Source/Virtual`)
 /// from `pw-dump` JSON, marking the current default source.
 pub fn parse_sources(json: &str) -> Result<Vec<AudioSource>, String> {
-    let v: Value = serde_json::from_str(json).map_err(|e| format!("cannot read pw-dump: {e}"))?;
+    let v: Value = serde_json::from_str(json).map_err(|e| tf("cannot read pw-dump: {0}", &[&e]))?;
     let mut default_name: Option<String> = None;
     for obj in v.as_array().into_iter().flatten() {
         if obj.get("type").and_then(Value::as_str) != Some("PipeWire:Interface:Metadata") {
@@ -172,9 +173,14 @@ pub fn detect_all(split: bool) -> Result<(Vec<AudioApp>, Vec<AudioSource>), Stri
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
-        .map_err(|e| format!("cannot run pw-dump ({e}). Install the PipeWire tools"))?;
+        .map_err(|e| {
+            tf(
+                "cannot run pw-dump ({0}). Install the PipeWire tools",
+                &[&e],
+            )
+        })?;
     if !out.status.success() {
-        return Err("pw-dump cannot reach PipeWire. Check that PipeWire runs".into());
+        return Err(t("pw-dump cannot reach PipeWire. Check that PipeWire runs").into());
     }
     let json = String::from_utf8_lossy(&out.stdout);
     let apps = parse(&json, split)?;
@@ -207,11 +213,11 @@ pub fn set_default_source(source: &AudioSource) -> Result<(), String> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
-        .map_err(|e| format!("Cannot switch microphone (need wpctl or pactl): {e}"))?;
+        .map_err(|e| tf("Cannot switch microphone (need wpctl or pactl): {0}", &[&e]))?;
     if status.success() {
         Ok(())
     } else {
-        Err("Failed to set default microphone.".into())
+        Err(t("Failed to set default microphone.").into())
     }
 }
 

@@ -32,14 +32,15 @@ impl Step {
     ];
 
     pub fn title(self) -> &'static str {
+        use crate::i18n::t;
         match self {
-            Self::Welcome => "Language and look",
-            Self::Capture => "Capture",
-            Self::Audio => "Audio tracks",
-            Self::Gpu => "GPU and clip folder",
-            Self::Keys => "Save key and sound",
-            Self::Cloud => "Cloud and NAS",
-            Self::Updates => "Startup and updates",
+            Self::Welcome => t("Language and look"),
+            Self::Capture => t("Capture"),
+            Self::Audio => t("Audio tracks"),
+            Self::Gpu => t("GPU and clip folder"),
+            Self::Keys => t("Save key and sound"),
+            Self::Cloud => t("Cloud and NAS"),
+            Self::Updates => t("Startup and updates"),
         }
     }
 
@@ -66,15 +67,15 @@ pub fn step_block(step: Step, config: &Config) -> Option<&'static str> {
     match step {
         Step::Capture => match &config.capture {
             CaptureMode::Allowlist { apps } if apps.is_empty() => {
-                Some("Add at least one app, or choose Desktop.")
+                Some(crate::i18n::t("Add at least one app, or choose Desktop."))
             }
             _ => None,
         },
         Step::Gpu if config.save_dir.as_os_str().is_empty() => {
-            Some("Choose a folder for your clips.")
+            Some(crate::i18n::t("Choose a folder for your clips."))
         }
         Step::Keys if parse_hotkey(&config.hotkey.save_clip).is_err() => {
-            Some("Set a save key first.")
+            Some(crate::i18n::t("Set a save key first."))
         }
         _ => None,
     }
@@ -91,13 +92,15 @@ pub fn is_first_launch(config_path: &Path) -> bool {
 pub fn add_app(apps: &mut Vec<String>, name: &str) -> Result<(), &'static str> {
     let name = name.trim();
     if name.is_empty() {
-        return Err("Type the process name of the app, for example cs2.");
+        return Err(crate::i18n::t(
+            "Type the process name of the app, for example cs2.",
+        ));
     }
     if name.contains('/') {
-        return Err("Type the process name, not a path.");
+        return Err(crate::i18n::t("Type the process name, not a path."));
     }
     if apps.iter().any(|a| a.eq_ignore_ascii_case(name)) {
-        return Err("This app is already in the list.");
+        return Err(crate::i18n::t("This app is already in the list."));
     }
     apps.push(name.to_string());
     Ok(())
@@ -127,15 +130,15 @@ impl Category {
     ];
 
     pub fn label(self) -> &'static str {
-        crate::i18n::t(match self {
-            Self::Recording => "Recording",
-            Self::Capture => "Capture",
-            Self::Audio => "Audio",
-            Self::Saving => "Saving and keys",
-            Self::Cloud => "Cloud and NAS",
-            Self::Appearance => "Appearance",
-            Self::About => "About",
-        })
+        match self {
+            Self::Recording => crate::i18n::t("Recording"),
+            Self::Capture => crate::i18n::t("Capture"),
+            Self::Audio => crate::i18n::t("Audio"),
+            Self::Saving => crate::i18n::t("Saving and keys"),
+            Self::Cloud => crate::i18n::t("Cloud and NAS"),
+            Self::Appearance => crate::i18n::t("Appearance"),
+            Self::About => crate::i18n::t("About"),
+        }
     }
 
     /// True when the category writes `config.toml` (and so has the
@@ -196,11 +199,11 @@ impl Quality {
     pub const ALL: [Self; 3] = [Self::High, Self::Balanced, Self::Small];
 
     pub fn label(self) -> &'static str {
-        crate::i18n::t(match self {
-            Self::High => "High",
-            Self::Balanced => "Balanced",
-            Self::Small => "Small",
-        })
+        match self {
+            Self::High => crate::i18n::t("High"),
+            Self::Balanced => crate::i18n::t("Balanced"),
+            Self::Small => crate::i18n::t("Small"),
+        }
     }
 
     /// The config value for this step. Balanced is the profile value, so
@@ -299,7 +302,10 @@ pub fn buffer_ram_text(kbps: u32, seconds: u32) -> String {
         format!("{mb:.0} MB")
     };
     let rate = f64::from(kbps) / 1000.0;
-    format!("About {size} of video at {rate:.1} Mbit/s.")
+    crate::i18n::tf(
+        "About {0} of video at {1} Mbit/s.",
+        &[&size, &format!("{rate:.1}")],
+    )
 }
 
 /// What the UI knows about the GPU: from the daemon (`Info`), else from
@@ -341,9 +347,7 @@ pub fn probe_gpu() -> GpuReport {
         p
     });
     let error = recommended.is_none().then(|| {
-        "No supported GPU found. Revry needs an NVIDIA (GTX 16 or newer), AMD (RX 5000 or \
-         newer) or Intel GPU with a hardware encoder."
-            .to_string()
+        crate::i18n::t("No supported GPU found. Revry needs an NVIDIA (GTX 16 or newer), AMD (RX 5000 or newer) or Intel GPU with a hardware encoder.").to_string()
     });
     GpuReport {
         gpu: picked.map(|g| g.pci_id()),
@@ -393,11 +397,10 @@ pub fn profile_summary(p: &GpuProfile) -> String {
         .cqp_value
         .or(r.target_quality)
         .map_or(String::new(), |q| format!(" {q}"));
-    format!(
-        "{} · {rc}{quality} · {} fps · {} s buffer",
-        codec_label(&r.codec),
-        r.fps,
-        r.buffer_seconds
+    let codec = codec_label(&r.codec);
+    crate::i18n::tf(
+        "{0} · {1}{2} · {3} fps · {4} s buffer",
+        &[&codec, &rc, &quality, &r.fps, &r.buffer_seconds],
     )
 }
 
@@ -405,11 +408,11 @@ pub fn profile_summary(p: &GpuProfile) -> String {
 pub fn capture_summary(mode: &CaptureMode) -> String {
     match mode {
         CaptureMode::Desktop { monitor } if monitor == "active" => {
-            "Desktop, the active monitor".into()
+            crate::i18n::t("Desktop, the active monitor").into()
         }
-        CaptureMode::Desktop { monitor } => format!("Desktop, monitor {monitor}"),
-        CaptureMode::Allowlist { apps } => format!("While {} runs", apps.join(", ")),
-        CaptureMode::Manual => "Manual".into(),
+        CaptureMode::Desktop { monitor } => crate::i18n::tf("Desktop, monitor {0}", &[monitor]),
+        CaptureMode::Allowlist { apps } => crate::i18n::tf("While {0} runs", &[&apps.join(", ")]),
+        CaptureMode::Manual => crate::i18n::t("Manual").into(),
     }
 }
 
@@ -464,13 +467,12 @@ impl Mods {
 /// The hotkey text (for example `Alt+F10`) of a recorded key. Returns the
 /// reason when the daemon cannot bind it.
 pub fn hotkey_text(mods: Mods, key: &str) -> Result<String, &'static str> {
-    let key = daemon_key(key).ok_or(
-        "Revry cannot bind this key. Use a letter, a digit, F1 to F24, Space, Print, Pause, \
-         Insert, Home or End.",
-    )?;
+    let key = daemon_key(key).ok_or(crate::i18n::t("Revry cannot bind this key. Use a letter, a digit, F1 to F24, Space, Print, Pause, Insert, Home or End."))?;
     let free = key.starts_with('F') && key.len() > 1 || key == "Print" || key == "Pause";
     if !mods.any() && !free {
-        return Err("Add Ctrl, Alt, Shift or Super, so the key does not block typing.");
+        return Err(crate::i18n::t(
+            "Add Ctrl, Alt, Shift or Super, so the key does not block typing.",
+        ));
     }
     let mut parts: Vec<&str> = Vec::new();
     for (on, name) in [
@@ -492,7 +494,7 @@ pub fn hotkey_text(mods: Mods, key: &str) -> Result<String, &'static str> {
 pub fn parse_hotkey(text: &str) -> Result<Vec<String>, &'static str> {
     let parts: Vec<&str> = text.split('+').map(str::trim).collect();
     let Some((key, mods)) = parts.split_last() else {
-        return Err("No key is set.");
+        return Err(crate::i18n::t("No key is set."));
     };
     let mut out = Vec::new();
     for m in mods {
@@ -501,11 +503,11 @@ pub fn parse_hotkey(text: &str) -> Result<Vec<String>, &'static str> {
             "alt" => "Alt",
             "shift" => "Shift",
             "super" | "logo" | "meta" | "win" => "Super",
-            _ => return Err("The key has an unknown modifier."),
+            _ => return Err(crate::i18n::t("The key has an unknown modifier.")),
         };
         out.push(name.to_string());
     }
-    out.push(daemon_key(key).ok_or("The key is not one that Revry can bind.")?);
+    out.push(daemon_key(key).ok_or(crate::i18n::t("The key is not one that Revry can bind."))?);
     Ok(out)
 }
 
