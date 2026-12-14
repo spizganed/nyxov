@@ -384,6 +384,21 @@ pub fn favorite_icon(favorited: bool, look: &Look) -> Icon {
     }
 }
 
+/// Play the Pop role on a star icon the user just toggled: it grows and
+/// settles when `starred`, dips when not. A new `id` replays it.
+pub fn star_pop(icon: Icon, id: impl Into<ElementId>, starred: bool, reduce: bool) -> AnyElement {
+    let motion = Motion::Pop.duration(reduce);
+    if motion.is_zero() {
+        return icon.into_any_element();
+    }
+    let amp = if starred { 0.45 } else { -0.2 };
+    icon.with_animation(id, Animation::new(motion), move |icon, t| {
+        let s = 1.0 + amp * (t * std::f32::consts::PI).sin();
+        icon.transform(gpui_kit::Transformation::scale(gpui_kit::size(s, s)))
+    })
+    .into_any_element()
+}
+
 /// What the user can do with a clip from a menu or a button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClipAction {

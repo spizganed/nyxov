@@ -27,7 +27,7 @@ use super::setup::{Mode, Setup, SetupEvent, SetupOptions};
 use super::stage::{Stage, StageClip, StageEvent};
 use super::widgets::{
     ClipAction, Eased, Segment, clip_menu, dot, enter, error_line, favorite_icon, key_hint,
-    message, note, segmented,
+    message, note, segmented, star_pop,
 };
 use super::*;
 use crate::autostart;
@@ -123,6 +123,9 @@ pub struct RevryApp {
     /// Columns of the grid in the last frame, for the arrow keys.
     columns: usize,
     hover: Option<Hover>,
+    /// The clip whose star the user toggled last, and a count that
+    /// replays its pop.
+    star_pop: Option<(PathBuf, usize)>,
     /// The clip whose card collapses before it leaves the list.
     leaving: Option<PathBuf>,
     /// Cards of new clips fade in. `enter_seq` tells the timer that clears
@@ -356,6 +359,7 @@ impl RevryApp {
             grid_scroll: ScrollHandle::new(),
             columns: 3,
             hover: None,
+            star_pop: None,
             leaving: None,
             entering: HashSet::new(),
             enter_seq: 0,
@@ -1306,8 +1310,10 @@ impl RevryApp {
             ClipAction::ToggleStar => {
                 let starred = self.prefs.toggle_star(&path);
                 self.save_prefs();
+                let pops = self.star_pop.as_ref().map_or(0, |(_, n)| *n) + 1;
+                self.star_pop = Some((path.clone(), pops));
                 if self.stage.read(cx).clip().map(|c| &c.path) == Some(&path) {
-                    self.stage.update(cx, |s, cx| s.set_starred(starred, cx));
+                    self.stage.update(cx, |s, cx| s.star_toggled(starred, cx));
                 }
                 self.refresh_shown(cx);
                 self.show_toast(
@@ -2068,6 +2074,12 @@ impl RevryApp {
         let look = *look;
         let id = clip.id();
         let favorited = self.prefs.is_starred(&clip.path);
+        let star_pop_n = self
+            .star_pop
+            .as_ref()
+            .filter(|(p, _)| *p == clip.path)
+            .map(|(_, n)| *n);
+        let star_reduce = cx.reduce_motion();
         let selected = self.selected.as_ref() == Some(&clip.path);
         let hovered = self.hover == Some(Hover::Card(id));
         let renaming = self
@@ -2168,7 +2180,18 @@ impl RevryApp {
                                 Button::new(("card-favorite", id))
                                     .ghost()
                                     .xsmall()
-                                    .icon(favorite_icon(favorited, &look))
+                                    .child({
+                                        let icon = favorite_icon(favorited, &look).xsmall();
+                                        match star_pop_n {
+                                            Some(n) => star_pop(
+                                                icon,
+                                                ("card-star-pop", n),
+                                                favorited,
+                                                star_reduce,
+                                            ),
+                                            None => icon.into_any_element(),
+                                        }
+                                    })
                                     .tooltip(if favorited {
                                         "Remove favorite"
                                     } else {

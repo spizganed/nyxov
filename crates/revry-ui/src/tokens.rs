@@ -398,6 +398,9 @@ pub enum Motion {
     /// A selection mark moves to the new choice: the deck tab underline
     /// and the thumb of a segmented control. A spring.
     Slide,
+    /// The star of a clip the user just starred grows and settles back;
+    /// unstarring dips it.
+    Pop,
 }
 
 impl Motion {
@@ -409,6 +412,7 @@ impl Motion {
             Self::Reveal => Duration::from_millis(140),
             Self::Pulse => Duration::from_millis(1600),
             Self::Slide => Duration::from_millis(220),
+            Self::Pop => Duration::from_millis(300),
         }
     }
 
@@ -417,7 +421,9 @@ impl Motion {
     /// content.
     pub fn duration(self, reduce: bool) -> Duration {
         match (self, reduce) {
-            (Self::Panel | Self::Press | Self::Pulse | Self::Slide, true) => Duration::ZERO,
+            (Self::Panel | Self::Press | Self::Pulse | Self::Slide | Self::Pop, true) => {
+                Duration::ZERO
+            }
             _ => self.base(),
         }
     }

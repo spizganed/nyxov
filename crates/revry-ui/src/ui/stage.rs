@@ -35,7 +35,7 @@ pub use deck::DeckTab;
 use jobs::{Job, Snack};
 pub use upload::UploadRemotes;
 
-use super::widgets::{ClipAction, clip_menu, favorite_icon, message};
+use super::widgets::{ClipAction, clip_menu, favorite_icon, message, star_pop};
 use crate::assets::{MAXIMIZE, MINIMIZE, PENCIL, TRASH};
 use crate::assets::{VOLUME_ON, VOLUME_X};
 use crate::cloud::CloudPaths;
@@ -187,6 +187,8 @@ impl Editor {
 pub struct Stage {
     clip: Option<StageClip>,
     starred: bool,
+    /// Star toggles on this clip: a new count replays the star pop.
+    star_pops: usize,
     has_prev: bool,
     has_next: bool,
     default_muted: Vec<String>,
@@ -265,6 +267,7 @@ impl Stage {
         Self {
             clip: None,
             starred: false,
+            star_pops: 0,
             has_prev: false,
             has_next: false,
             default_muted: Vec::new(),
@@ -399,6 +402,13 @@ impl Stage {
         !self.fullscreen || self.last_motion.elapsed() < CONTROLS_HIDE
     }
 
+    /// The user toggled the star of the shown clip: set it and pop it.
+    pub fn star_toggled(&mut self, starred: bool, cx: &mut Context<Self>) {
+        self.star_pops += 1;
+        self.starred = starred;
+        cx.notify();
+    }
+
     pub fn set_starred(&mut self, starred: bool, cx: &mut Context<Self>) {
         if self.starred != starred {
             self.starred = starred;
@@ -501,6 +511,7 @@ impl Stage {
             return;
         }
         self.close_decoder();
+        self.star_pops = 0;
         let max = if self.picture_px.0 > 0 {
             self.picture_px
         } else {
@@ -1676,11 +1687,21 @@ impl Render for Stage {
                                         .ghost()
                                         .w(size::TARGET)
                                         .h(size::TARGET)
-                                        .child(
-                                            favorite_icon(self.starred, &look)
+                                        .child({
+                                            let icon = favorite_icon(self.starred, &look)
                                                 .w(size::ICON)
-                                                .h(size::ICON),
-                                        )
+                                                .h(size::ICON);
+                                            if self.star_pops == 0 {
+                                                icon.into_any_element()
+                                            } else {
+                                                star_pop(
+                                                    icon,
+                                                    ("star-pop", self.star_pops),
+                                                    self.starred,
+                                                    cx.reduce_motion(),
+                                                )
+                                            }
+                                        })
                                         .tooltip(if self.starred {
                                             "Remove favorite"
                                         } else {
