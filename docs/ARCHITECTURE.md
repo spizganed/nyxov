@@ -63,9 +63,9 @@ Profile resolve:
 The daemon listens on a Unix domain socket. Clients are `revry` and `revry-ui`. The code is in `crates/revry-core/src/ipc.rs`.
 
 - Path: `$XDG_RUNTIME_DIR/revry/daemon.sock`. If the variable is unset, the path is `/tmp/revry-$UID/daemon.sock`. The daemon creates the directory with mode 0700.
-- Frame: a `u32` little-endian length, then a `postcard` payload. The maximum payload is 1 MiB. Both sides reject a larger frame.
-- Requests: `Clip`, `Status`, `Pause`, `Resume`, `Shutdown`, `Shrink`, `Info`, `Restart`.
-- Responses: `Ok`, `Status { buffering, paused, halted, buffer_seconds, retained_seconds, drops, hotkey_hint }`, `Info(DaemonInfo)`, `Clip(path)`, `Shrunk(path)`, `Error(String)`. `buffer_seconds` is the content in the live buffer now, and `retained_seconds` is the kept buffer of the last pipeline. Both sides use the same version of the enum; there is no version field.
+- Frame: a `u32` little-endian header, then a `postcard` payload. The top 8 bits of the header are `PROTOCOL_VERSION`, the low 24 bits the payload length. The maximum payload is 1 MiB. Both sides reject a larger frame and a frame of another version.
+- Requests: `Clip`, `Status`, `Pause`, `Resume`, `Shutdown`, `Shrink`, `Info`, `Restart`, `ConfigureShortcuts`.
+- Responses: `Ok`, `Status { buffering, paused, halted, buffer_seconds, retained_seconds, drops, hotkey_hint }`, `Info(DaemonInfo)`, `Clip(path)`, `Shrunk(path)`, `Error(String)`. `buffer_seconds` is the content in the live buffer now, and `retained_seconds` is the kept buffer of the last pipeline. A change to `Request` or `Response` bumps `PROTOCOL_VERSION`, so a mismatched peer gets a clear error.
 - `Info` reports the GPU (PCI id and vendor), the `recommended` profile (the probe pick, no config key, no `[encode]` overrides), the `active` profile (config key and `[encode]` overrides applied, B-frames clamped), the profile error if any, and the hotkey (`HotkeyInfo`: backend, bound trigger and `hint`). `Restart` answers `Ok`, then the daemon stops like `Shutdown` and `main` runs `exec` on `/proc/self/exe` (valid after a package upgrade replaced the file) with the same `argv`, so the process keeps its PID and reads `config.toml` again.
 - The daemon answers each request with one response. One connection can carry many requests. The daemon closes a connection that sends no request for 30 s or does not read an answer for 10 s. `ipc::reply_timeout` gives the client wait: 10 s, 120 s for `Clip`, no limit for `Shrink` (the job ends when the client leaves). `Resume` answers before the capture starts.
 - The daemon runs one thread for each client. State is behind a `Mutex`. `Clip` waits for the save and then answers.
@@ -140,7 +140,7 @@ Flows:
 - DMA-BUF import exists because some compositors (sway with the GLES renderer and `xdg-desktop-portal-wlr`) offer no shared memory buffers, and a CPU copy of each frame costs time. `libEGL` and `libcuda` load with `dlopen`, so the binary runs without NVIDIA.
 - The UI uses `gpui-kit` with the GPUI Fast engine, because its retained mode redraws only the views that changed. The player redraws the stage at the video frame rate and the rest of the window must cost no CPU then. `gpui-fast` needs Rust 1.100, so `rust-toolchain.toml` pins it.
 - GPU profiles are TOML data in `profiles/gpus/`, so the community can fix a default in a pull request. The profile match uses vendor and generation. PCI IDs are for overrides only.
-- The release packages link the system FFmpeg 8, PipeWire and libva dynamically and bundle no FFmpeg. This avoids FFmpeg license and codec patent duties and keeps packages small. Users on a distribution without FFmpeg 8 use the Flatpak, which takes FFmpeg from the `org.freedesktop.Platform.ffmpeg-full` extension.
+- The deb, rpm, tarball and PKGBUILD link the system FFmpeg 8, PipeWire and libva dynamically and bundle no FFmpeg. The AppImage and the Windows installer bundle GPL FFmpeg builds with their licence and a note on where the source is (`FFmpeg-SOURCE.txt`). The Flatpak takes FFmpeg from the `org.freedesktop.Platform.ffmpeg-full` extension. GIF export runs the `ffmpeg` program: the Windows installer ships `ffmpeg.exe`, the deb and rpm depend on `ffmpeg`, and the AppImage and tarball use the one on `PATH`.
 
 ## Cloud and packaging
 

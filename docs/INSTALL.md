@@ -19,7 +19,7 @@ sha256sum -c --ignore-missing SHA256SUMS
 Download `Revry-<ver>-windows-x64-setup.exe` and run it.
 
 - Per-user Inno Setup installer (no admin rights required).
-- Bundles `revry.exe`, `revry-daemon.exe`, `revry-ui.exe`, and FFmpeg 8 DLLs—no extra dependencies needed.
+- Bundles `revry.exe`, `revry-daemon.exe`, `revry-ui.exe`, FFmpeg 8 DLLs and `ffmpeg.exe` (for GIF export), so it needs no extra dependencies.
 
 ### AppImage (Universal Linux)
 
@@ -31,6 +31,7 @@ chmod +x Revry-<ver>-x86_64.AppImage
 ```
 
 - Bundles FFmpeg 8 and core runtime libraries, so it works on distros shipping newer or older FFmpeg versions (including Arch and Fedora 45+).
+- GIF export runs the `ffmpeg` program of your system. Install `ffmpeg` with your package manager if `ffmpeg -version` fails.
 - Built on Ubuntu 26.04: it needs that glibc or newer, so it does not start on Ubuntu 24.04 or Debian 13.
 - Opening the app starts the background daemon automatically.
 - The setup wizard asks whether the daemon starts at login. You can change it later under **Settings → Recording → Start with system**.

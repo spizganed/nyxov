@@ -14,7 +14,7 @@ add-extensions:
     add-ld-path: .
 finish-args:
   - --share=ipc
-  - --share=network            # rclone upload only
+  - --share=network            # update check and uploads
   - --socket=wayland
   - --socket=fallback-x11
   - --device=dri               # VA-API and NVENC
