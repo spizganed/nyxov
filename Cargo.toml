@@ -27,3 +27,9 @@ revry-capture = { path = "crates/revry-capture" }
 revry-audio = { path = "crates/revry-audio" }
 revry-encode = { path = "crates/revry-encode" }
 revry-cloud = { path = "crates/revry-cloud" }
+
+# gpui-fast-wgpu 0.1.23 with upstream fix #266 backported: a reused popup
+# renderer asked for Mailbox, which NVIDIA on X11 lacks, and the app
+# panicked. Drop this when a gpui-fast release includes #266.
+[patch.crates-io]
+gpui-fast-wgpu = { git = "https://github.com/spizganed/gpui-fast", rev = "c368ea808cf9ce15d0ced3ce34b614b217dbb71f" }

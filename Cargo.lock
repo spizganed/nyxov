@@ -2975,8 +2975,7 @@ dependencies = [
 [[package]]
 name = "gpui-fast-wgpu"
 version = "0.1.23"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e885157c304d7c41a92b4f3e48bb7c178645e14b0c1025ca37a27414957eb96e"
+source = "git+https://github.com/spizganed/gpui-fast?rev=c368ea808cf9ce15d0ced3ce34b614b217dbb71f#c368ea808cf9ce15d0ced3ce34b614b217dbb71f"
 dependencies = [
  "anyhow",
  "bytemuck",
