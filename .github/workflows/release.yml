@@ -23,7 +23,7 @@ jobs:
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            ca-certificates curl git build-essential pkg-config clang libclang-dev \
+            ca-certificates curl git build-essential pkg-config clang libclang-dev zstd \
             file rpm desktop-file-utils xz-utils \
             libavcodec-dev libavformat-dev libavutil-dev libswscale-dev \
             libswresample-dev libavfilter-dev libavdevice-dev \
@@ -88,7 +88,7 @@ jobs:
           cp packaging/linux/revry.desktop packaging/linux/revry-daemon.service "dist/$d/"
           cp -r assets/icons "dist/$d/icons"
           mkdir -p "dist/$d/licenses"
-          cp LICENSE crates/revry-ui/assets/fonts/*.txt crates/revry-ui/assets/icons/*.txt "dist/$d/licenses/"
+          cp LICENSE THIRD-PARTY-LICENSES.txt crates/revry-ui/assets/fonts/*.txt crates/revry-ui/assets/icons/*.txt "dist/$d/licenses/"
           tar -C "dist/$d" -czf "dist/$d.tar.gz" .
       - name: Stage Linux artifacts
         run: |
@@ -142,10 +142,14 @@ jobs:
         if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
+          # Our mirror first (BtbN prunes old autobuilds), then BtbN. The hash
+          # check below holds for both.
+          $mirror = "https://github.com/spizganed/revry/releases/download/deps-ffmpeg-win64-n8.1.4/$env:FFMPEG_ZIP"
           $url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/$env:FFMPEG_TAG/$env:FFMPEG_ZIP"
           $zip = "$env:RUNNER_TEMP\ffmpeg.zip"
           $extract = "$env:RUNNER_TEMP\ffmpeg-extract"
-          curl.exe -fsSL -o $zip $url
+          curl.exe -fsSL -o $zip $mirror
+          if ($LASTEXITCODE -ne 0) { curl.exe -fsSL -o $zip $url }
           $got = (Get-FileHash -Algorithm SHA256 $zip).Hash
           if ($got -ne $env:FFMPEG_SHA256) { throw "FFmpeg zip hash mismatch: $got" }
           Expand-Archive -Path $zip -DestinationPath $extract -Force
@@ -209,7 +213,7 @@ jobs:
           # Fonts and icons embedded in revry-ui.exe.
           $lic = Join-Path $stageDir "licenses"
           New-Item -ItemType Directory -Path $lic -Force | Out-Null
-          Copy-Item -Path "crates\revry-ui\assets\fonts\*.txt", "crates\revry-ui\assets\icons\*.txt" -Destination $lic
+          Copy-Item -Path "crates\revry-ui\assets\fonts\*.txt", "crates\revry-ui\assets\icons\*.txt", "THIRD-PARTY-LICENSES.txt" -Destination $lic
       - name: Package Inno Setup installer
         shell: pwsh
         run: |

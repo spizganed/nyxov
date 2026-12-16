@@ -14,6 +14,7 @@ cargo test --workspace
 - Use `jiff` for dates and times. Do not add `chrono`.
 - Write docs and comments in short, active sentences.
 - Update `docs/ARCHITECTURE.md` in the same pull request when you change the structure.
+- When you add or update a dependency, regenerate `THIRD-PARTY-LICENSES.txt` with `cargo about generate --locked about.hbs -o THIRD-PARTY-LICENSES.txt` (`cargo install --locked cargo-about --features cli`). A licence outside `about.toml` fails on purpose: ask in the pull request first.
 
 ## Build
 

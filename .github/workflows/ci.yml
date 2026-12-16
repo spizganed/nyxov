@@ -21,7 +21,7 @@ jobs:
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            ca-certificates curl git build-essential pkg-config clang libclang-dev \
+            ca-certificates curl git build-essential pkg-config clang libclang-dev zstd \
             ffmpeg libavcodec-dev libavformat-dev libavutil-dev libswscale-dev \
             libswresample-dev libavfilter-dev libavdevice-dev \
             libpipewire-0.3-dev libspa-0.2-dev libdbus-1-dev libdrm-dev \
@@ -58,10 +58,14 @@ jobs:
         if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
+          # Our mirror first (BtbN prunes old autobuilds), then BtbN. The hash
+          # check below holds for both.
+          $mirror = "https://github.com/spizganed/revry/releases/download/deps-ffmpeg-win64-n8.1.4/$env:FFMPEG_ZIP"
           $url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/$env:FFMPEG_TAG/$env:FFMPEG_ZIP"
           $zip = "$env:RUNNER_TEMP\ffmpeg.zip"
           $extract = "$env:RUNNER_TEMP\ffmpeg-extract"
-          curl.exe -fsSL -o $zip $url
+          curl.exe -fsSL -o $zip $mirror
+          if ($LASTEXITCODE -ne 0) { curl.exe -fsSL -o $zip $url }
           $got = (Get-FileHash -Algorithm SHA256 $zip).Hash
           if ($got -ne $env:FFMPEG_SHA256) { throw "FFmpeg zip hash mismatch: $got" }
           Expand-Archive -Path $zip -DestinationPath $extract -Force
@@ -92,7 +96,7 @@ jobs:
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            ca-certificates curl build-essential pkg-config libssl-dev
+            ca-certificates curl build-essential pkg-config libssl-dev zstd
       - uses: dtolnay/rust-toolchain@fb72c7dba8678c49f2203198a77b99871dcab9f6 # 1.100.0
         if: steps.packagers.outputs.cache-hit != 'true'
       - name: Build packagers

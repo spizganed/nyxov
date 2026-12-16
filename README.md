@@ -98,4 +98,4 @@ Setting the save key on Wayland desktops: see [docs/INSTALL.md](docs/INSTALL.md#
 
 ## License
 
-Revry is licensed under the [MIT License](LICENSE). The Windows installer and the AppImage bundle FFmpeg, which is licensed under the GPL. Each ships `FFmpeg-SOURCE.txt` with where its FFmpeg source is. The fonts and icons Revry embeds come with their licences (SIL OFL, Ubuntu Font Licence, ISC) in the packages.
+Revry is licensed under the [MIT License](LICENSE). The Windows installer and the AppImage bundle FFmpeg, which is licensed under the GPL. Each ships `FFmpeg-SOURCE.txt` with where its FFmpeg source is. The fonts and icons Revry embeds come with their licences (SIL OFL, Ubuntu Font Licence, ISC) in the packages, and `THIRD-PARTY-LICENSES.txt` lists the licences of the Rust crates.

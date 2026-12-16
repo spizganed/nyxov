@@ -28,6 +28,7 @@ assets = [
   { source = "crates/revry-ui/assets/fonts/Ubuntu-UFL.txt", dest = "/usr/share/licenses/revry/Ubuntu-UFL.txt", mode = "644", doc = true },
   { source = "crates/revry-ui/assets/fonts/CascadiaMono-OFL.txt", dest = "/usr/share/licenses/revry/CascadiaMono-OFL.txt", mode = "644", doc = true },
   { source = "crates/revry-ui/assets/icons/Lucide-ISC.txt", dest = "/usr/share/licenses/revry/Lucide-ISC.txt", mode = "644", doc = true },
+  { source = "THIRD-PARTY-LICENSES.txt", dest = "/usr/share/licenses/revry/THIRD-PARTY-LICENSES.txt", mode = "644", doc = true },
 ]
 
 [package.metadata.generate-rpm.requires]
