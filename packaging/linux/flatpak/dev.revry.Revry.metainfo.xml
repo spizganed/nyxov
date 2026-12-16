@@ -9,6 +9,7 @@
   <url type="homepage">https://github.com/spizganed/revry</url>
   <description>
     <p>Revry keeps the last minutes of your screen in memory. Press a hotkey to save a clip. It uses NVENC or VA-API, so it costs little CPU.</p>
+    <p>Revry works offline, with no account and no telemetry. It uses the network only to check for updates (you can turn this off) and for uploads you start.</p>
   </description>
   <content_rating type="oars-1.1"/>
   <releases>

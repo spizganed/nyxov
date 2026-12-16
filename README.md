@@ -20,6 +20,14 @@ Revry keeps the last few minutes of your screen and sound in memory. When someth
 
 Linux and Windows are both first-class: one codebase, native capture on each, the same app and the same features.
 
+## Privacy
+
+Revry works fully offline. It has no account, no telemetry and no ads, and your clips stay on your PC.
+
+It uses the network only for:
+- **Update checks:** one request a day to the GitHub API. Pick **Never check** in Settings to turn them off.
+- **Uploads you start:** a Litterbox or Catbox link, or `rclone` to your own cloud drive or NAS.
+
 ## Features
 
 **Recording**
@@ -83,6 +91,7 @@ Setting the save key on Wayland desktops: see [docs/INSTALL.md](docs/INSTALL.md#
 ## Help and contributing
 
 - Common questions: [FAQ.md](FAQ.md)
+- Bug reports: attach the output of `revry doctor` and the log files from **Settings → About → Open logs folder**
 - Contributing guide: [CONTRIBUTING.md](CONTRIBUTING.md)
 - Architecture and internals: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - Security reports: [SECURITY.md](SECURITY.md)
