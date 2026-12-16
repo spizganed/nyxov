@@ -15,7 +15,7 @@ jobs:
   check:
     runs-on: ubuntu-latest
     # Ubuntu 26.04 ships FFmpeg 8, the version that revry-encode targets.
-    container: ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+    container: public.ecr.aws/docker/library/ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
     steps:
       - name: Install system packages
         run: |
@@ -80,7 +80,7 @@ jobs:
   packagers:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
-    container: ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+    container: public.ecr.aws/docker/library/ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
     steps:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: packagers

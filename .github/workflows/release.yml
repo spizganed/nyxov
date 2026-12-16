@@ -15,7 +15,7 @@ jobs:
   linux:
     runs-on: ubuntu-latest
     # Ubuntu 26.04 ships FFmpeg 8 (libavcodec 62).
-    container: ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+    container: public.ecr.aws/docker/library/ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
     env:
       APPIMAGE_EXTRACT_AND_RUN: '1'
     steps:
