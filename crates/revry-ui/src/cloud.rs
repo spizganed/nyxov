@@ -246,6 +246,7 @@ pub fn error_text(e: &CloudError) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::sync::Arc;
     #[cfg(unix)]
     use std::sync::atomic::Ordering;
