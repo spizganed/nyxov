@@ -23,12 +23,19 @@ assets = [
   { source = "assets/icons/hicolor/512x512.png", dest = "/usr/share/icons/hicolor/512x512/apps/revry.png", mode = "644" },
   { source = "packaging/linux/revry-daemon.service", dest = "/usr/lib/systemd/user/revry-daemon.service", mode = "644" },
   { source = "LICENSE", dest = "/usr/share/licenses/revry/LICENSE", mode = "644", doc = true },
+  { source = "crates/revry-ui/assets/fonts/Inter-OFL.txt", dest = "/usr/share/licenses/revry/Inter-OFL.txt", mode = "644", doc = true },
+  { source = "crates/revry-ui/assets/fonts/JetBrainsMono-OFL.txt", dest = "/usr/share/licenses/revry/JetBrainsMono-OFL.txt", mode = "644", doc = true },
+  { source = "crates/revry-ui/assets/fonts/Ubuntu-UFL.txt", dest = "/usr/share/licenses/revry/Ubuntu-UFL.txt", mode = "644", doc = true },
+  { source = "crates/revry-ui/assets/fonts/CascadiaMono-OFL.txt", dest = "/usr/share/licenses/revry/CascadiaMono-OFL.txt", mode = "644", doc = true },
+  { source = "crates/revry-ui/assets/icons/Lucide-ISC.txt", dest = "/usr/share/licenses/revry/Lucide-ISC.txt", mode = "644", doc = true },
 ]
 
 [package.metadata.generate-rpm.requires]
 # FFmpeg 8 sonames: Fedora 45+ has FFmpeg 9, which this build cannot use.
 # Require ffmpeg-libs (RPM Fusion free) so dnf does not pick Fedora's stripped libavcodec-free.
 ffmpeg-libs = "*"
+# GIF export runs the ffmpeg program (RPM Fusion free).
+ffmpeg = "*"
 "libavcodec.so.62()(64bit)" = "*"
 "libavformat.so.62()(64bit)" = "*"
 "libavfilter.so.11()(64bit)" = "*"

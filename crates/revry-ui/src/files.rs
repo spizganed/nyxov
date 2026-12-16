@@ -139,6 +139,21 @@ pub fn show_in_file_manager(path: &Path) -> Result<(), String> {
         .map_err(|e| crate::i18n::tf("Cannot open the folder: {0}.", &[&e]))
 }
 
+/// The `ffmpeg` program for GIF export: the copy next to Revry (the
+/// Windows installer ships one), else `ffmpeg` from `PATH`.
+fn ffmpeg_program() -> std::path::PathBuf {
+    let name = if cfg!(windows) {
+        "ffmpeg.exe"
+    } else {
+        "ffmpeg"
+    };
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join(name)))
+        .filter(|path| path.is_file())
+        .unwrap_or_else(|| name.into())
+}
+
 /// Open `dir` in the system file manager, creating it first if missing.
 pub fn open_folder(dir: &Path) -> Result<(), String> {
     let _ = std::fs::create_dir_all(dir);
@@ -284,7 +299,7 @@ pub fn export_gif(
         .ok_or_else(|| {
             crate::i18n::t("Cannot create the GIF file next to the clip.").to_string()
         })?;
-    let mut cmd = Command::new("ffmpeg");
+    let mut cmd = Command::new(ffmpeg_program());
     cmd.arg("-y")
         .stdin(Stdio::null())
         .stdout(Stdio::null())

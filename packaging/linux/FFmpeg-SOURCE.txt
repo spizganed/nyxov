@@ -1,0 +1,4 @@
+The AppImage bundles the FFmpeg 8 libraries of Ubuntu 26.04 (GPL).
+Their source is the Ubuntu "ffmpeg" source package of that release:
+https://launchpad.net/ubuntu/+source/ffmpeg
+FFmpeg upstream: https://ffmpeg.org/download.html

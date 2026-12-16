@@ -45,4 +45,5 @@ package() {
   install -Dm644 packaging/linux/revry.desktop "$pkgdir/usr/share/applications/dev.revry.Revry.desktop"
   install -Dm644 packaging/linux/revry-daemon.service "$pkgdir/usr/lib/systemd/user/revry-daemon.service"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" crates/revry-ui/assets/fonts/*.txt crates/revry-ui/assets/icons/*.txt
 }

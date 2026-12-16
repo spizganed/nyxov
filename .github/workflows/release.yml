@@ -74,6 +74,8 @@ jobs:
           cp target/release/revry target/release/revry-daemon target/release/revry-ui "dist/$d/"
           cp packaging/linux/revry.desktop packaging/linux/revry-daemon.service "dist/$d/"
           cp -r assets/icons "dist/$d/icons"
+          mkdir -p "dist/$d/licenses"
+          cp LICENSE crates/revry-ui/assets/fonts/*.txt crates/revry-ui/assets/icons/*.txt "dist/$d/licenses/"
           tar -C "dist/$d" -czf "dist/$d.tar.gz" .
       - name: Stage Linux artifacts
         run: |
@@ -179,8 +181,18 @@ jobs:
             }
             Copy-Item -Path $matches.FullName -Destination $stageDir -Force
           }
-          # The DLLs are GPL builds: ship their licence.
+          # GIF export runs ffmpeg.exe; it uses the DLLs above.
+          Copy-Item -Path "$env:FFMPEG_DIR\bin\ffmpeg.exe" -Destination $stageDir -Force
+          # The DLLs are GPL builds: ship their licence and where their source is.
           Copy-Item -Path "$env:FFMPEG_DIR\LICENSE.txt" -Destination "$stageDir\FFmpeg-LICENSE.txt"
+          $src = "FFmpeg build $env:FFMPEG_ZIP (GPL).`r`n" +
+            "Build scripts and source: https://github.com/BtbN/FFmpeg-Builds/releases/tag/$env:FFMPEG_TAG`r`n" +
+            "FFmpeg upstream: https://ffmpeg.org/download.html`r`n"
+          [IO.File]::WriteAllText("$stageDir\FFmpeg-SOURCE.txt", $src)
+          # Fonts and icons embedded in revry-ui.exe.
+          $lic = Join-Path $stageDir "licenses"
+          New-Item -ItemType Directory -Path $lic -Force | Out-Null
+          Copy-Item -Path "crates\revry-ui\assets\fonts\*.txt", "crates\revry-ui\assets\icons\*.txt" -Destination $lic
       - name: Package Inno Setup installer
         shell: pwsh
         run: |
