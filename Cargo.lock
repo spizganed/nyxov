@@ -2975,7 +2975,7 @@ dependencies = [
 [[package]]
 name = "gpui-fast-wgpu"
 version = "0.1.23"
-source = "git+https://github.com/spizganed/gpui-fast?rev=c368ea808cf9ce15d0ced3ce34b614b217dbb71f#c368ea808cf9ce15d0ced3ce34b614b217dbb71f"
+source = "git+https://github.com/spizganed/gpui-fast?rev=afd97d9d31c47a0c6baf481ef730db4124309c22#afd97d9d31c47a0c6baf481ef730db4124309c22"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3004,8 +3004,7 @@ dependencies = [
 [[package]]
 name = "gpui-fast-windows"
 version = "0.1.23"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "990758fb623aff96f8d097d103cd41e6ad1c6538ae9399c8d3346b0b99a703ab"
+source = "git+https://github.com/spizganed/gpui-fast?rev=afd97d9d31c47a0c6baf481ef730db4124309c22#afd97d9d31c47a0c6baf481ef730db4124309c22"
 dependencies = [
  "accesskit 0.25.2",
  "accesskit_windows 0.35.3",

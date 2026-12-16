@@ -28,11 +28,15 @@ revry-audio = { path = "crates/revry-audio" }
 revry-encode = { path = "crates/revry-encode" }
 revry-cloud = { path = "crates/revry-cloud" }
 
-# gpui-fast-wgpu 0.1.23 with upstream fix #266 backported: a reused popup
-# renderer asked for Mailbox, which NVIDIA on X11 lacks, and the app
-# panicked. Drop this when a gpui-fast release includes #266.
+# GPUI Fast 0.1.23 with two upstream fixes backported. Drop each when a
+# gpui-fast release includes it.
+# - gpui-fast-wgpu, #266: a reused popup renderer asked for Mailbox, which
+#   NVIDIA on X11 lacks, and the app panicked.
+# - gpui-fast-windows, #268: a frame asked for while the window was still
+#   hidden was lost, and the window repainted only on a resize.
 [patch.crates-io]
-gpui-fast-wgpu = { git = "https://github.com/spizganed/gpui-fast", rev = "c368ea808cf9ce15d0ced3ce34b614b217dbb71f" }
+gpui-fast-wgpu = { git = "https://github.com/spizganed/gpui-fast", rev = "afd97d9d31c47a0c6baf481ef730db4124309c22" }
+gpui-fast-windows = { git = "https://github.com/spizganed/gpui-fast", rev = "afd97d9d31c47a0c6baf481ef730db4124309c22" }
 
 # Debug builds keep line numbers for backtraces but no full debug info:
 # faster builds and links, and a much smaller target folder.
