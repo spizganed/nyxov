@@ -12,23 +12,25 @@ depends=('ffmpeg>=8' 'pipewire' 'libva' 'libxkbcommon' 'libxkbcommon-x11' 'xdg-d
 makedepends=('rust' 'clang' 'pkgconf')
 optdepends=('rclone: upload to cloud or NAS')
 conflicts=('revry-git')
-source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+# The tag of a pre-release: pkgver 0.1.0_rc.2 is tag v0.1.0-rc.2.
+_ver=${pkgver//_/-}
+source=("$pkgname-$_ver.tar.gz::$url/archive/refs/tags/v$_ver.tar.gz")
 # The release workflow writes the real sum (out/revry.PKGBUILD).
 sha256sums=('SKIP')
 
 prepare() {
-  cd "$pkgname-$pkgver"
+  cd "$pkgname-$_ver"
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
 }
 
 build() {
-  cd "$pkgname-$pkgver"
+  cd "$pkgname-$_ver"
   export CARGO_TARGET_DIR=target
   cargo build --release --frozen -p revry-cli -p revry-daemon -p revry-ui
 }
 
 package() {
-  cd "$pkgname-$pkgver"
+  cd "$pkgname-$_ver"
   install -Dm755 target/release/revry "$pkgdir/usr/bin/revry"
   install -Dm755 target/release/revry-daemon "$pkgdir/usr/bin/revry-daemon"
   install -Dm755 target/release/revry-ui "$pkgdir/usr/bin/revry-ui"
@@ -37,4 +39,5 @@ package() {
   done
   install -Dm644 packaging/linux/revry.desktop "$pkgdir/usr/share/applications/dev.revry.Revry.desktop"
   install -Dm644 packaging/linux/revry-daemon.service "$pkgdir/usr/lib/systemd/user/revry-daemon.service"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

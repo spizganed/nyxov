@@ -6,7 +6,7 @@ Overlays can trigger anti-cheat systems. Wayland, X11 and each desktop handle ov
 
 ## Which Linux distros and desktop environments are supported?
 
-Revry is developed on CachyOS with KDE Plasma. It uses standard `xdg-desktop-portal` and PipeWire, and it has an X11 capture path. Other desktops (GNOME, Hyprland, Sway) need less testing, so please report problems. Revry needs FFmpeg 8 (`libavcodec` 62): Ubuntu 26.04, Fedora 43, Arch and CachyOS ship it. On an older distribution, use the Flatpak. Some compositors have no `GlobalShortcuts` portal. See the next section.
+Revry is developed on CachyOS with KDE Plasma. It uses standard `xdg-desktop-portal` and PipeWire, and it has an X11 capture path. Other desktops (GNOME, Hyprland, Sway) need less testing, so please report problems. The prebuilt packages need FFmpeg 8 (`libavcodec` 62), which Ubuntu 26.04 and Fedora 43 ship. On Arch and CachyOS, use the AppImage or build the release `revry.PKGBUILD`, which links the FFmpeg your system has. Some compositors have no `GlobalShortcuts` portal. See the next section.
 
 ## How do I set the save key on my desktop?
 
@@ -33,7 +33,7 @@ MKV survives a crash during a buffer flush. It also holds many Opus audio tracks
 
 ## Privacy and cloud
 
-Revry is local-first. It sends no data to Revry servers. Optional uploads go only to your own Google Drive, Dropbox, OneDrive or home NAS, through `rclone`. Revry keeps its own `rclone` config file and never reads your global one.
+Revry is local-first. It sends no data to Revry servers. Clips leave your PC only when you upload one: to a public link host (Litterbox or Catbox, no account), or through `rclone` to your own Google Drive, Dropbox, OneDrive or home NAS. Revry keeps its own `rclone` config file and never reads your global one. The update check asks GitHub for the latest release; you can turn it off in Settings.
 
 ## Is Windows supported?
 

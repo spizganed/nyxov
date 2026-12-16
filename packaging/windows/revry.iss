@@ -54,6 +54,7 @@ Source: "{#StageDir}\revry-ui.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\revry-daemon.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\revry.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\*.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StageDir}\FFmpeg-LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\Revry"; Filename: "{app}\revry-ui.exe"; IconFilename: "{app}\revry-ui.exe"

@@ -31,6 +31,7 @@ chmod +x Revry-<ver>-x86_64.AppImage
 ```
 
 - Bundles FFmpeg 8 and core runtime libraries, so it works on distros shipping newer or older FFmpeg versions (including Arch and Fedora 45+).
+- Built on Ubuntu 26.04: it needs that glibc or newer, so it does not start on Ubuntu 24.04 or Debian 13.
 - Opening the app starts the background daemon automatically.
 - By default, the AppImage creates an XDG autostart entry so the daemon starts at login. You can turn this off under **Settings → Recording → Start with system**.
 - To run the daemon in the foreground manually, use `revry daemon`.
@@ -60,7 +61,7 @@ sudo dnf install ./revry-<ver>-1.x86_64.rpm
 You have two easy options:
 
 1. **AppImage (fastest, no build step):** Download `Revry-<ver>-x86_64.AppImage`, run `chmod +x Revry-*.AppImage && ./Revry-*.AppImage`.
-2. **Native package via `makepkg`:** Arch ships FFmpeg 9, so the prebuilt Linux tarball does not run on Arch. Instead, build a native package using the `revry.PKGBUILD` attached to the release (or `packaging/linux/aur/revry/` / `packaging/linux/aur/revry-git/` in this repo). `makepkg -si` automatically installs all required dependencies:
+2. **Native package via `makepkg`:** Arch moves to new FFmpeg majors before the prebuilt Linux tarball (FFmpeg 8) can follow. Instead, build a native package using the `revry.PKGBUILD` attached to the release (or `packaging/linux/aur/revry/` / `packaging/linux/aur/revry-git/` in this repo). `makepkg -si` automatically installs all required dependencies:
 
 ```sh
 # Using the release PKGBUILD:
@@ -95,7 +96,7 @@ A Flatpak manifest lives in `packaging/linux/flatpak/dev.revry.Revry.yml`. To bu
 
 Download `revry-<ver>-x86_64-linux.tar.gz` (requires FFmpeg 8 / `libavcodec` 62):
 
-1. Extract `revry`, `revry-daemon`, and `revry-ui` into one folder on your `PATH` (for example `~/.local/bin` or `/usr/local/bin`).
+1. Extract the whole tarball into one folder on your `PATH` (for example `~/.local/bin`). Keep `revry-daemon.service` next to the binaries: the in-app updater uses it to tell a tarball install apart, and turns updates off without it.
 2. Optional systemd user service: copy `revry-daemon.service` to `~/.config/systemd/user/` and update `ExecStart=/usr/bin/revry-daemon` to match where you placed `revry-daemon`, then run:
    ```sh
    systemctl --user enable --now revry-daemon.service
@@ -137,7 +138,7 @@ If no key is bound, Revry shows **"Save key not bound"** along with the bind lin
 
 ## Configuration
 
-Revry reads `$XDG_CONFIG_HOME/revry/config.toml` (usually `~/.config/revry/config.toml`). Missing files or keys fall back to defaults. The **Settings** page in the app edits this same file.
+Revry reads `$XDG_CONFIG_HOME/revry/config.toml` (usually `~/.config/revry/config.toml`; on Windows `%APPDATA%\revry\config.toml`). Missing files or keys fall back to defaults. The **Settings** page in the app edits this same file.
 
 ```toml
 save_dir = "~/Videos/Revry"
