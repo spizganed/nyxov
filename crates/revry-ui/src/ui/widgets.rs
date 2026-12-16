@@ -206,6 +206,9 @@ impl Segment {
 /// track on the canvas, segments of one width and a thumb in the
 /// `selected` colour that slides to the selected segment (Slide). No
 /// selection hides the thumb (a custom value). `on_pick` gets the index.
+///
+/// Each segment is at least `width` wide. A longer label (a translation)
+/// makes every segment as wide as it, so no label is cut.
 pub fn segmented(
     id: &'static str,
     segments: Vec<Segment>,
@@ -229,16 +232,20 @@ pub fn segmented(
             disabled,
             look,
         )
-        .w(width)
+        .min_w(width)
         .h_full()
         .label(s.label)
         .tooltip(tip)
         .disabled(disabled)
         .on_click(move |_, window, cx| on_pick(ix, window, cx))
     });
-    h_flex()
+    div()
         .id(id)
         .relative()
+        // Equal columns as wide as the widest segment: the thumb takes
+        // 1 / count of the track.
+        .grid()
+        .grid_cols_min_content(count as u16)
         .flex_shrink_0()
         .h(size::SEGMENT_H)
         .p(space::XXS)

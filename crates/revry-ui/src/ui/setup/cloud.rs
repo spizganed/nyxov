@@ -434,7 +434,7 @@ impl CloudPanel {
                 id,
                 segments,
                 selected,
-                size::PROVIDER_W,
+                size::SEGMENT_MID_W,
                 look,
                 move |ix, _, cx| {
                     entity.update(cx, |this, cx| this.pick(start + ix, cx));
@@ -653,7 +653,7 @@ impl Render for CloudPanel {
             .id("cloud-panel")
             .w_full()
             .child(field_row(
-                crate::i18n::t("Connected"),
+                crate::i18n::t("Your providers"),
                 Some(
                     crate::i18n::tf("Clips go to the {0} folder.", &[&cloud::UPLOAD_FOLDER]).into(),
                 ),

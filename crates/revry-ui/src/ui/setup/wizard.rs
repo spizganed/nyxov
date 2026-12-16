@@ -81,6 +81,8 @@ impl Setup {
         let progress = h_flex()
             .id("wizard-steps")
             .w(size::SETUP_W)
+            // Steps with a wrapped title stay aligned at the top line.
+            .items_start()
             .gap(space::SM)
             .children(Step::ALL.into_iter().map(|s| {
                 let reached = s.index() <= step.index();
@@ -96,6 +98,7 @@ impl Setup {
                     }))
                     .child(
                         h_flex()
+                            .items_start()
                             .gap(space::XS)
                             .text_size(text::DETAIL)
                             .text_color(if current {
@@ -108,7 +111,8 @@ impl Setup {
                                     .font_family(look.mono_font())
                                     .child(format!("{}", s.index() + 1)),
                             )
-                            .child(div().min_w_0().truncate().child(s.title())),
+                            // A long title (a translation) wraps; it is never cut.
+                            .child(div().min_w_0().child(s.title())),
                     )
             }));
         let (lead, rows): (&str, Vec<AnyElement>) = match step {
@@ -192,7 +196,7 @@ impl Setup {
         };
         let body = v_flex()
             .id(("wizard-card", step.index()))
-            .size_full()
+            .w_full()
             .gap(space::SM)
             .child(
                 div()
@@ -212,9 +216,10 @@ impl Setup {
         let card = div()
             .id("wizard-body")
             .w(size::SETUP_W)
-            .h(size::SETUP_BODY_H)
+            // Grows with the page, so no text is cut. The wizard scrolls
+            // when the window is too short.
+            .min_h(size::SETUP_BODY_H)
             .p(space::XL)
-            .overflow_y_scroll()
             .bg(look.c(|p| p.panel))
             .border_1()
             .border_color(look.c(|p| p.border))
@@ -278,14 +283,22 @@ impl Setup {
             .id("wizard")
             .size_full()
             .items_center()
-            .justify_center()
-            .gap(space::LG)
+            .overflow_y_scroll()
             .p(space::XL)
             .bg(look.c(|p| p.canvas))
-            .child(header)
-            .child(progress)
-            .child(card)
-            .child(footer)
+            .child(
+                // Auto margins center the page and, unlike `justify_center`,
+                // keep its top reachable when it is taller than the window.
+                v_flex()
+                    .my_auto()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap(space::LG)
+                    .child(header)
+                    .child(progress)
+                    .child(card)
+                    .child(footer),
+            )
             .test_support()
     }
 }

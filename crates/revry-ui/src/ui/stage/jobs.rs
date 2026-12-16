@@ -452,7 +452,10 @@ impl Stage {
                         .child(
                             div()
                                 .id("job-status")
-                                .w(size::PROGRESS_W)
+                                // Fixed least width so the bar does not jump as
+                                // the number grows; a longer word widens it.
+                                .min_w(size::PROGRESS_W)
+                                .whitespace_nowrap()
                                 .font_family(look.mono_font())
                                 .text_size(text::DETAIL)
                                 .text_color(look.c(|p| p.text))

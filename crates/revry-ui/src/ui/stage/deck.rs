@@ -82,15 +82,21 @@ impl Stage {
         let tab = |id: &'static str, label: &'static str, key: &str, which: DeckTab| {
             let selected = self.tab == which;
             choice(Button::new(id).small(), selected, false, look)
-                .w(size::TAB_W)
+                .min_w(size::TAB_W)
                 .label(label)
                 .tooltip(tf("{0} ({1})", &[&label, &key]))
                 .on_click(cx.listener(move |this, _, _, cx| this.set_tab(which, cx)))
         };
-        let tabs = h_flex()
+        // Equal columns as wide as the longest label, so the underline
+        // only slides.
+        let tabs = div()
             .id("deck-tabs")
             .relative()
-            .h_full()
+            .grid()
+            .grid_cols_min_content(2)
+            .items_center()
+            .flex_shrink_0()
+            .h(size::BAR)
             .child(tab("tab-trim", t("Video & Trim"), "Ctrl+1", DeckTab::Trim))
             .child(tab("tab-audio", t("Audio"), "Ctrl+2", DeckTab::Audio))
             .child(SlideMark {
@@ -99,13 +105,16 @@ impl Stage {
                 count: 2,
                 mark: div().bottom_0().h(size::TAB_LINE).bg(look.c(|p| p.text)),
             });
+        // A long translation wraps the right part to a second line
+        // instead of pushing it out of the window.
         h_flex()
-            .h(size::BAR)
+            .flex_wrap()
+            .min_h(size::BAR)
             .px(space::MD)
             .gap(space::LG)
             .child(tabs)
             .child(div().flex_1())
-            .child(right)
+            .child(div().min_w_0().child(right))
     }
 
     /// The trim readout (In, Out, length) and the format switch.
@@ -706,7 +715,10 @@ impl Stage {
                 })
                 .child(
                     div()
-                        .w(size::PERCENT_W)
+                        // At least as wide as "100 %"; a longer word ("Muted"
+                        // translated) widens it.
+                        .min_w(size::PERCENT_W)
+                        .flex_shrink_0()
                         .text_right()
                         .font_family(look.mono_font())
                         .text_size(text::DETAIL)

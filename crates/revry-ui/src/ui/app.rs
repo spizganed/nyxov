@@ -2459,6 +2459,16 @@ impl RevryApp {
                                             .id("status-text")
                                             .min_w_0()
                                             .truncate()
+                                            // The full text when a narrow window cuts it.
+                                            .tooltip({
+                                                let full = view.text.clone();
+                                                move |window, cx| {
+                                                    gpui_kit::component::tooltip::Tooltip::new(
+                                                        full.clone(),
+                                                    )
+                                                    .build(window, cx)
+                                                }
+                                            })
                                             .text_size(text::BODY)
                                             .text_color(text_color)
                                             .when(
@@ -2845,7 +2855,7 @@ impl RevryApp {
                 .child(
                     v_flex()
                         .id("close-dialog")
-                        .w(size::MESSAGE_W)
+                        .w(size::DIALOG_W)
                         .p(space::XL)
                         .gap(space::MD)
                         .bg(look.c(|p| p.panel))

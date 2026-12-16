@@ -276,6 +276,9 @@ pub mod size {
     pub const READOUT_W: Rems = rems(16.);
     /// Empty-state text column.
     pub const MESSAGE_W: Rems = rems(28.);
+    /// The close dialog: its buttons fit the longest translated choice
+    /// (Italian, 52 characters), as button labels do not wrap.
+    pub const DIALOG_W: Rems = rems(32.);
     /// Corner radius of controls.
     pub const RADIUS: Pixels = px(4.);
     /// Corner radius of popups.
@@ -336,8 +339,8 @@ pub mod size {
     pub const NUMBER_W: Rems = rems(6.25);
     /// Width of the wizard card.
     pub const SETUP_W: Rems = rems(52.);
-    /// Height of the wizard card body, so Back and Next do not move
-    /// between steps.
+    /// Least height of the wizard card body, so Back and Next move little
+    /// between steps. A longer page makes the card taller.
     pub const SETUP_BODY_H: Rems = rems(29.);
     /// Category list of the settings page.
     pub const SETTINGS_NAV: Rems = rems(17.);
@@ -351,9 +354,10 @@ pub mod size {
     pub const SEGMENT_WIDE_W: Rems = rems(6.75);
     /// A segment of the clip sort control in the library header.
     pub const SORT_W: Rems = rems(5.25);
-    /// A segment of the replay length and frame rate controls ("Custom").
+    /// A segment of the replay length, frame rate and cloud provider
+    /// controls ("Custom", "WebDAV").
     pub const SEGMENT_MID_W: Rems = rems(5.5);
-    /// A provider segment of the cloud panel ("Google Drive").
+    /// A segment of the capture mode control ("Specific apps").
     pub const PROVIDER_W: Rems = rems(8.);
     /// A theme segment of Appearance ("Studio Charcoal").
     pub const THEME_W: Rems = rems(11.);

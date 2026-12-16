@@ -1531,7 +1531,9 @@ impl Setup {
         let footer = h_flex()
             .id("settings-footer")
             .flex_shrink_0()
-            .h(size::BAR)
+            // Grows when a long status (a save error) wraps.
+            .min_h(size::BAR)
+            .py(space::XS)
             .px(space::LG)
             .gap(space::MD)
             .bg(look.c(|p| p.panel))
@@ -1542,7 +1544,6 @@ impl Setup {
                     .id("settings-status")
                     .flex_1()
                     .min_w_0()
-                    .truncate()
                     .text_size(text::DETAIL)
                     .text_color(status_color)
                     .child(status)
