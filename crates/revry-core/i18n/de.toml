@@ -593,6 +593,7 @@
 "When closing window" = "Beim Schließen des Fensters"
 "Where clips go, their format, and how you save one." = "Wohin Clips gehen, ihr Format und wie du einen speicherst."
 "While {0} runs" = "Solange {0} läuft"
+"Windows does not allow that name." = "Windows erlaubt diesen Namen nicht."
 "Write config.toml (Ctrl+S)" = "config.toml schreiben (Strg+S)"
 "Yesterday" = "Gestern"
 "You changed the recording values." = "Du hast die Aufnahmewerte geändert."

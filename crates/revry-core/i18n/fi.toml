@@ -593,6 +593,7 @@
 "When closing window" = "Ikkunaa suljettaessa"
 "Where clips go, their format, and how you save one." = "Minne leikkeet menevät, niiden muoto ja miten tallennat ne."
 "While {0} runs" = "Kun {0} on käynnissä"
+"Windows does not allow that name." = "Windows ei salli tätä nimeä."
 "Write config.toml (Ctrl+S)" = "Kirjoita config.toml (Ctrl+S)"
 "Yesterday" = "Eilen"
 "You changed the recording values." = "Muutit tallennusarvoja."

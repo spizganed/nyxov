@@ -304,6 +304,13 @@ pub fn export_gif(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    // ffmpeg.exe is a console program: no window may flash.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
     if let Some((start, end)) = range {
         let dur = end.saturating_sub(start);
         if dur.as_secs_f64() > 0.05 {

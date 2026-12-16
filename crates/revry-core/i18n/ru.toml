@@ -593,6 +593,7 @@
 "When closing window" = "При закрытии окна"
 "Where clips go, their format, and how you save one." = "Куда попадают клипы, их формат и способ сохранения."
 "While {0} runs" = "Пока запущено {0}"
+"Windows does not allow that name." = "Windows не допускает такое имя."
 "Write config.toml (Ctrl+S)" = "Записать config.toml (Ctrl+S)"
 "Yesterday" = "Вчера"
 "You changed the recording values." = "Вы изменили параметры записи."

@@ -593,6 +593,7 @@
 "When closing window" = "Bij het sluiten van het venster"
 "Where clips go, their format, and how you save one." = "Waar clips naartoe gaan, hun indeling en hoe je er een opslaat."
 "While {0} runs" = "Zolang {0} draait"
+"Windows does not allow that name." = "Windows staat deze naam niet toe."
 "Write config.toml (Ctrl+S)" = "config.toml schrijven (Ctrl+S)"
 "Yesterday" = "Gisteren"
 "You changed the recording values." = "Je hebt de opnamewaarden gewijzigd."

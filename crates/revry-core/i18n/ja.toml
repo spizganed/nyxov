@@ -593,6 +593,7 @@
 "When closing window" = "ウィンドウを閉じるとき"
 "Where clips go, their format, and how you save one." = "クリップの保存先、形式、保存のしかた。"
 "While {0} runs" = "{0} の動作中"
+"Windows does not allow that name." = "この名前は Windows で使えません。"
 "Write config.toml (Ctrl+S)" = "config.toml を書き込む (Ctrl+S)"
 "Yesterday" = "昨日"
 "You changed the recording values." = "録画の設定を変更しました。"

@@ -593,6 +593,7 @@
 "When closing window" = "關閉視窗時"
 "Where clips go, their format, and how you save one." = "片段的儲存位置、格式，以及儲存方式。"
 "While {0} runs" = "{0} 執行時"
+"Windows does not allow that name." = "Windows 不允許使用這個名稱。"
 "Write config.toml (Ctrl+S)" = "寫入 config.toml (Ctrl+S)"
 "Yesterday" = "昨天"
 "You changed the recording values." = "你變更了錄製設定。"

@@ -593,6 +593,7 @@
 "When closing window" = "Při zavření okna"
 "Where clips go, their format, and how you save one." = "Kam klipy jdou, jejich formát a jak je ukládáte."
 "While {0} runs" = "Při běhu {0}"
+"Windows does not allow that name." = "Windows takový název nepovoluje."
 "Write config.toml (Ctrl+S)" = "Zapsat config.toml (Ctrl+S)"
 "Yesterday" = "Včera"
 "You changed the recording values." = "Změnili jste hodnoty nahrávání."

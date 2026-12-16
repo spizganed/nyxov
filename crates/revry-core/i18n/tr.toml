@@ -593,6 +593,7 @@
 "When closing window" = "Pencere kapatılırken"
 "Where clips go, their format, and how you save one." = "Kliplerin nereye gittiği, biçimi ve nasıl kaydedileceği."
 "While {0} runs" = "{0} çalışırken"
+"Windows does not allow that name." = "Windows bu ada izin vermiyor."
 "Write config.toml (Ctrl+S)" = "config.toml yaz (Ctrl+S)"
 "Yesterday" = "Dün"
 "You changed the recording values." = "Kayıt değerlerini değiştirdiniz."

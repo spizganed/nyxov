@@ -593,6 +593,7 @@
 "When closing window" = "När fönstret stängs"
 "Where clips go, their format, and how you save one." = "Var klipp hamnar, deras format och hur du sparar ett."
 "While {0} runs" = "Medan {0} körs"
+"Windows does not allow that name." = "Windows tillåter inte det namnet."
 "Write config.toml (Ctrl+S)" = "Skriv config.toml (Ctrl+S)"
 "Yesterday" = "Igår"
 "You changed the recording values." = "Du ändrade inspelningsvärdena."

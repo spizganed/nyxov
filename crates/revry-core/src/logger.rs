@@ -5,8 +5,8 @@
 //! The default is `info`. Records from other crates show only from `warn`
 //! up: zbus logs each D-Bus call of the tray at `info`.
 //!
-//! The file is for bug reports, so it holds no personal data: the home
-//! folder shows as `~`.
+//! The file is for bug reports, so it shows the home folder as `~`, which
+//! hides the user name in paths.
 
 use std::fs::File;
 use std::io::Write as _;
@@ -21,6 +21,11 @@ const ROTATE_BYTES: u64 = 1024 * 1024;
 static FILE: OnceLock<Mutex<File>> = OnceLock::new();
 static PREFIX: OnceLock<&'static str> = OnceLock::new();
 static HOME: OnceLock<Option<String>> = OnceLock::new();
+
+thread_local! {
+    /// This thread is writing a record to the file.
+    static WRITING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 struct Logger;
 
@@ -40,12 +45,17 @@ impl Log for Logger {
         }
         let prefix = PREFIX.get().copied().unwrap_or("revry");
         eprintln!("{prefix}: {} {}: {}", r.level(), r.target(), r.args());
+        // A panic while this thread writes the file (the panic hook logs)
+        // goes to stderr only, instead of waiting on its own lock.
         if let Some(file) = FILE.get()
-            && let Ok(mut file) = file.lock()
+            && !WRITING.replace(true)
         {
+            // A panic elsewhere poisons the lock; the file is still fine.
+            let mut file = file.lock().unwrap_or_else(|e| e.into_inner());
             let now = jiff::Zoned::now().strftime("%Y-%m-%d %H:%M:%S");
             let line = format!("{now} {} {}: {}", r.level(), r.target(), r.args());
             let _ = writeln!(file, "{}", redact(&line, home()));
+            WRITING.set(false);
         }
     }
 
@@ -63,12 +73,35 @@ fn home() -> Option<&'static str> {
     .as_deref()
 }
 
-/// `line` with the home folder shown as `~`.
+/// `line` with the home folder shown as `~`. Windows paths match with
+/// either slash and in any letter case.
 fn redact(line: &str, home: Option<&str>) -> String {
-    match home {
-        Some(home) => line.replace(home, "~"),
-        None => line.to_string(),
+    let Some(home) = home else {
+        return line.to_string();
+    };
+    if !cfg!(windows) {
+        return line.replace(home, "~");
     }
+    let mut out = line.to_string();
+    for form in [home.to_string(), home.replace('\\', "/")] {
+        let lower = out.to_lowercase();
+        let needle = form.to_lowercase();
+        // Lowercasing keeps byte offsets for the ASCII of Windows paths;
+        // skip a line where it does not.
+        if needle.is_empty() || lower.len() != out.len() {
+            continue;
+        }
+        let mut kept = String::with_capacity(out.len());
+        let mut at = 0;
+        while let Some(i) = lower[at..].find(&needle) {
+            kept.push_str(&out[at..at + i]);
+            kept.push('~');
+            at += i + needle.len();
+        }
+        kept.push_str(&out[at..]);
+        out = kept;
+    }
+    out
 }
 
 /// Install the logger, with `prefix` (the program name) on stderr, and

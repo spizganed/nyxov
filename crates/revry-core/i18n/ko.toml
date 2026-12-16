@@ -593,6 +593,7 @@
 "When closing window" = "창을 닫을 때"
 "Where clips go, their format, and how you save one." = "클립 저장 위치, 형식, 저장 방법입니다."
 "While {0} runs" = "{0} 실행 중일 때"
+"Windows does not allow that name." = "Windows에서는 이 이름을 사용할 수 없습니다."
 "Write config.toml (Ctrl+S)" = "config.toml 쓰기 (Ctrl+S)"
 "Yesterday" = "어제"
 "You changed the recording values." = "녹화 값을 변경했습니다."
