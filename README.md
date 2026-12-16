@@ -4,7 +4,7 @@
 
 <h1 align="center">Revry</h1>
 
-<p align="center">Fast, lightweight instant-replay clip recorder for Windows and Linux.</p>
+<p align="center">Fast, lightweight instant-replay clip recorder for Linux and Windows.</p>
 
 <p align="center">
   <a href="https://github.com/spizganed/revry/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/spizganed/revry"></a>
@@ -16,16 +16,30 @@
   <img src="docs/media/library-oled.png" alt="Revry clip library (OLED theme)" width="800">
 </p>
 
-Revry quietly records the last few minutes of your screen in memory. Press one shortcut whenever something great happens to save a clip—no heavy overlay, and zero UI overhead when the window is closed.
+Revry keeps the last few minutes of your screen and sound in memory. When something great happens, press one key and it becomes a clip. No in-game overlay, no account, and nothing runs in the UI when the window is closed.
+
+Linux and Windows are both first-class: one codebase, native capture on each, the same app and the same features.
 
 ## Features
 
-- **Hardware-accelerated instant replay** — Uses your GPU (NVIDIA, AMD, Intel) for smooth recording on Windows and Linux with no in-game overlay and no anti-cheat conflicts.
-- **Per-app audio tracks** — Saves your mic and each open app (game, voice chat, music) on separate tracks so you can adjust or mute individual apps later.
-- **Built-in clip editor** — Trim clips cleanly, mix audio tracks, star favorites, and copy clips straight to your clipboard (`Ctrl+V` into Discord).
-- **One-click Discord & GIF export** — Shrink clips to fit Discord upload limits (10 MB, 20 MB, 50 MB, 500 MB, or custom) or export trimmed GIFs right to your clipboard.
-- **Instant sharing** — Share a link via Litterbox or Catbox (no account required), or upload to your own cloud or NAS with `rclone`.
-- **Simple setup & clean UI** — First-launch setup wizard, system tray icon, save chimes, and 3 themes (including OLED).
+**Recording**
+- **Hardware encoding on any GPU:** NVIDIA (NVENC), AMD and Intel. H.264, HEVC or AV1, with tuned defaults for your GPU.
+- **Native capture:** PipeWire screen capture on Wayland, X11 capture, and DXGI Desktop Duplication on Windows. No DLL injection or hooks, so anti-cheat stays happy.
+- **Per-app audio tracks:** game, voice chat, mic and background apps each get their own track, on Linux (PipeWire) and Windows 11 (WASAPI process loopback). Exclude any app you never want recorded.
+- **Global save key:** `Alt+F10` by default (`Alt+F9` on GNOME). A short chime and a notification confirm each clip.
+
+**Clips**
+- **Editor:** trim without re-encoding, mix or mute tracks (Revry remembers your levels), full-screen preview.
+- **Library:** search, sort by date, name, size or length, star favorites, rename.
+- **Share fast:** copy a clip to the clipboard and paste it into Discord, shrink to fit an upload limit (10, 20, 50, 500 MB or custom), or export a GIF.
+- **Upload:** get a link from Litterbox or Catbox with no account, or send clips to your own Google Drive, Dropbox, OneDrive or NAS through `rclone`.
+
+**App**
+- **Setup wizard** on first launch: language, theme, capture, audio, GPU, save key, cloud and startup.
+- **17 languages**, picked from your system language or by hand.
+- **3 themes:** Studio Charcoal, OLED Pitch and Daylight Paper.
+- **Tray icon**, start with your desktop session, and signed in-app updates.
+- **CLI** for scripts and compositor keybinds.
 
 ## Screenshots
 
@@ -35,24 +49,24 @@ Revry quietly records the last few minutes of your screen in memory. Press one s
 
 ## Install
 
-Download the latest release from [GitHub Releases](https://github.com/spizganed/revry/releases/latest). You don't need to hunt for extra packages—dependencies are either bundled or pulled automatically by your installer or package manager.
+Download the latest release from [GitHub Releases](https://github.com/spizganed/revry/releases/latest). Dependencies are bundled or pulled in by your package manager.
 
-| OS / Distro | File to download | How to install |
+| System | File | How to install |
 | --- | --- | --- |
 | **Windows 11** | `Revry-<ver>-windows-x64-setup.exe` | Run the installer |
-| **Arch / CachyOS / EndeavourOS** | `Revry-<ver>-x86_64.AppImage` *(or `revry.PKGBUILD`)* | `chmod +x Revry-*.AppImage && ./Revry-*.AppImage` *(or `makepkg -si -p revry.PKGBUILD`)* |
 | **Debian / Ubuntu** | `revry_<ver>_amd64.deb` | `sudo apt install ./revry_<ver>_amd64.deb` |
 | **Fedora** | `revry-<ver>-1.x86_64.rpm` | `sudo dnf install ./revry-<ver>-1.x86_64.rpm` |
-| **Universal Linux (AppImage)** | `Revry-<ver>-x86_64.AppImage` | `chmod +x Revry-*.AppImage && ./Revry-*.AppImage` |
-| **Flatpak** | `packaging/linux/flatpak/dev.revry.Revry.yml` | `flatpak-builder --user --install --force-clean build packaging/linux/flatpak/dev.revry.Revry.yml` |
+| **Arch / CachyOS / EndeavourOS** | `revry.PKGBUILD` *(or the AppImage)* | `makepkg -si -p revry.PKGBUILD` |
+| **Any Linux (AppImage)** | `Revry-<ver>-x86_64.AppImage` | `chmod +x Revry-*.AppImage && ./Revry-*.AppImage` |
+| **Flatpak** | `packaging/linux/flatpak/dev.revry.Revry.yml` | See [docs/INSTALL.md](docs/INSTALL.md#flatpak) |
 
-- **Arch / CachyOS / EndeavourOS:** There is **no AUR package** (AUR submissions are locked). Run the AppImage above, or download `revry.PKGBUILD` from the release and run `makepkg -si -p revry.PKGBUILD` to build and install with dependencies handled automatically.
-- **Flatpak:** Not on Flathub yet—use the one-line `flatpak-builder` command in [docs/INSTALL.md](docs/INSTALL.md#flatpak) to install locally, or use the AppImage for instant zero-setup use.
-- **More details:** See [docs/INSTALL.md](docs/INSTALL.md) for Fedora RPM Fusion setup, Linux tarballs, per-desktop shortcuts, and manual config, or [docs/BUILD.md](docs/BUILD.md) to build from source.
+- **Arch:** there is no AUR package yet (AUR sign-ups are locked). The release `revry.PKGBUILD` builds and installs Revry with its dependencies.
+- **Flatpak:** not on Flathub yet. Build it locally with [docs/INSTALL.md](docs/INSTALL.md#flatpak).
+- **More:** [docs/INSTALL.md](docs/INSTALL.md) covers RPM Fusion on Fedora, the Linux tarball, the save key per desktop and `config.toml`. [docs/BUILD.md](docs/BUILD.md) covers building from source.
 
 ## CLI
 
-Press `Alt+F10` to save a clip to your `Videos/Revry` folder (`Alt+F9` on GNOME). You can also control Revry from PowerShell or your terminal:
+Clips go to `Videos/Revry` in your home folder. You can also drive Revry from a terminal or PowerShell:
 
 ```sh
 revry clip                          # save the buffer as a clip
@@ -64,14 +78,15 @@ revry doctor                        # print a paste-ready system report
 revry ui                            # open the desktop app
 ```
 
-Need help with platform setup, desktop shortcuts, or `config.toml`? See [docs/INSTALL.md](docs/INSTALL.md#save-key-per-desktop).
+Setting the save key on Wayland desktops: see [docs/INSTALL.md](docs/INSTALL.md#save-key-per-desktop).
 
-## Contributing & Help
+## Help and contributing
 
 - Common questions: [FAQ.md](FAQ.md)
 - Contributing guide: [CONTRIBUTING.md](CONTRIBUTING.md)
-- Architecture & internals: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- Architecture and internals: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- Security reports: [SECURITY.md](SECURITY.md)
 
 ## License
 
-Revry is licensed under the [MIT License](LICENSE).
+Revry is licensed under the [MIT License](LICENSE). The Windows installer and the AppImage bundle FFmpeg, which is licensed under the GPL.

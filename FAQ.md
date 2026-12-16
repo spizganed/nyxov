@@ -35,6 +35,6 @@ MKV survives a crash during a buffer flush. It also holds many Opus audio tracks
 
 Revry is local-first. It sends no data to Revry servers. Clips leave your PC only when you upload one: to a public link host (Litterbox or Catbox, no account), or through `rclone` to your own Google Drive, Dropbox, OneDrive or home NAS. Revry keeps its own `rclone` config file and never reads your global one. The update check asks GitHub for the latest release; you can turn it off in Settings.
 
-## Is Windows supported?
+## How does Revry work on Windows?
 
-Yes. Windows 11 is supported natively on `main` (single branch for Linux and Windows) using DXGI Desktop Duplication, WASAPI loopback + mic, Win32 `RegisterHotKey`, and anti-cheat-safe Toolhelp process scanning (zero DLL injection, hooking, or `OpenProcess`). A per-user Inno Setup installer (`Revry-<ver>-windows-x64-setup.exe`) bundles the binaries and FFmpeg 8 DLLs.
+Windows 11 is fully supported, from the same codebase and with the same features as Linux. Revry captures with DXGI Desktop Duplication, records per-app audio with WASAPI process loopback plus your mic, and registers the save key with `RegisterHotKey`. It finds running games with a Toolhelp process scan: no DLL injection, no hooks and no `OpenProcess`, so it is anti-cheat safe. The per-user installer (`Revry-<ver>-windows-x64-setup.exe`) bundles the FFmpeg 8 DLLs.
