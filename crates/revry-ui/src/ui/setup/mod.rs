@@ -710,7 +710,7 @@ impl Setup {
 
     pub(super) fn open_logs_folder(&mut self, cx: &mut Context<Self>) {
         self.diagnostics_error = None;
-        let dir = crate::files::state_dir();
+        let dir = revry_core::config::state_dir();
         cx.spawn(async move |this, cx| {
             let res = cx
                 .background_executor()

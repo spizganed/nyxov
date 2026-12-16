@@ -1160,7 +1160,7 @@ impl Setup {
     }
 
     fn logs_folder_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
-        let dir = crate::files::state_dir().display().to_string();
+        let dir = revry_core::config::state_dir().display().to_string();
         field_row(
             t("Logs & state"),
             Some(t("Local Revry state, socket and log files.").into()),
