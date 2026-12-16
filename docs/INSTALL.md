@@ -89,6 +89,7 @@ A Flatpak manifest lives in `packaging/linux/flatpak/dev.revry.Revry.yml`. To bu
 
 **Flatpak sandbox notes:**
 - `rclone` is not bundled inside the Flatpak sandbox (Litterbox and Catbox HTTP sharing still work).
+- GIF export runs an `ffmpeg` program, which the sandbox does not have, so it fails in the Flatpak. Use the AppImage or a distro package for GIFs.
 - `save_dir` defaults to `~/Videos/Revry`. To save clips elsewhere, grant access with:
   ```sh
   flatpak override --user --filesystem=/path/to/folder dev.revry.Revry
