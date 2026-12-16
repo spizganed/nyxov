@@ -61,8 +61,11 @@ jobs:
         run: cargo packager --release --config packaging/linux/Packager.toml
       - name: Package rpm
         run: |
+          # rpm rejects "-" in a version; "~" also sorts 0.1.0~rc.2 before 0.1.0.
+          ver=$(echo "${GITHUB_REF_NAME#v}" | tr - '~')
           cargo generate-rpm -p crates/revry-cli \
-            --metadata-overwrite packaging/linux/rpm.toml#package.metadata.generate-rpm
+            --metadata-overwrite packaging/linux/rpm.toml#package.metadata.generate-rpm \
+            --set-metadata "version = \"$ver\""
       - name: Package tarball
         run: |
           ver="${GITHUB_REF_NAME#v}"
