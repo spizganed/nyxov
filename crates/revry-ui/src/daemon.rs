@@ -65,8 +65,8 @@ impl FooterAction {
     pub fn label(self) -> &'static str {
         match self {
             Self::StartDaemon => crate::i18n::t("Start"),
-            Self::Pause => crate::i18n::t("Pause"),
-            Self::Resume => crate::i18n::t("Record"),
+            Self::Pause => crate::i18n::t("Stop recording"),
+            Self::Resume => crate::i18n::t("Start recording"),
         }
     }
 }
@@ -108,13 +108,13 @@ impl DaemonState {
                 Tone::Quiet,
                 crate::i18n::t("Capture stopped"),
                 Some(crate::i18n::t(
-                    "The screen share was cancelled. Resume to pick a screen.",
+                    "The screen share was cancelled. Start recording to pick a screen.",
                 )),
                 Some(FooterAction::Resume),
             ),
             Self::Running(s) if s.paused => view(
                 Tone::Quiet,
-                crate::i18n::t("Paused"),
+                crate::i18n::t("Recording stopped"),
                 Some(crate::i18n::t("The replay buffer is off.")),
                 Some(FooterAction::Resume),
             ),

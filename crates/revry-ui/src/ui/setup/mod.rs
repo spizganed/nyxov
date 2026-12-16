@@ -1185,7 +1185,7 @@ impl Setup {
         if !wizard {
             segments.push(Segment::new(
                 crate::i18n::t("Manual"),
-                crate::i18n::t("Buffer only after you press Resume"),
+                crate::i18n::t("Buffer only after you press Start recording"),
             ));
         }
         let entity = cx.entity();

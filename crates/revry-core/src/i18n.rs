@@ -461,7 +461,7 @@ mod tests {
 
     #[test]
     fn all_non_english_languages_translate_core_keys() {
-        let core_keys = ["Settings", "Library", "Pause", "Save clip"];
+        let core_keys = ["Settings", "Library", "Stop recording", "Save clip"];
         for lang in Language::LANGUAGES {
             for key in core_keys {
                 let translated = translate(lang, key);

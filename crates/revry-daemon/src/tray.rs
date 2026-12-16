@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use revry_core::ipc::StatusInfo;
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
-use tray_icon::{Icon, TrayIconBuilder};
+use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
 use revry_core::i18n::{current, set_language, t, tf, ui_language};
 
@@ -24,7 +24,7 @@ const ICON_REC: &[u8] = include_bytes!("../../../assets/icons/tray/revry-tray-re
 pub fn status_line(s: &StatusInfo) -> String {
     let n = &s.buffer_seconds;
     if s.paused {
-        tf("Paused: {0} s in buffer", &[n])
+        tf("Recording stopped: {0} s in buffer", &[n])
     } else if s.halted {
         tf("Stopped (no screen share): {0} s in buffer", &[n])
     } else if s.buffering {
@@ -120,7 +120,7 @@ fn run(daemon: &Arc<Daemon>) {
     let ui = MenuItem::new(tf("↗  {0}", &[&t("Open Revry")]), true, None);
     let status = MenuItem::new(t("Starting"), false, None);
     let save = MenuItem::new(tf("●  {0}", &[&t("Save clip")]), true, None);
-    let pause = MenuItem::new(tf("‖  {0}", &[&t("Pause")]), true, None);
+    let pause = MenuItem::new(tf("‖  {0}", &[&t("Stop recording")]), true, None);
     let folder = MenuItem::new(tf("›  {0}", &[&t("Open clips folder")]), true, None);
     let quit = MenuItem::new(tf("✕  {0}", &[&t("Quit")]), true, None);
     let menu = Menu::new();
@@ -135,7 +135,9 @@ fn run(daemon: &Arc<Daemon>) {
         .with_id("revry")
         .with_title("Revry")
         .with_tooltip(t("Revry replay buffer"))
-        .with_menu(Box::new(menu));
+        .with_menu(Box::new(menu))
+        // A left click opens the app; the menu is on the right click.
+        .with_menu_on_left_click(false);
     if let Some(i) = idle.clone() {
         builder = builder.with_icon(i);
     }
@@ -148,11 +150,24 @@ fn run(daemon: &Arc<Daemon>) {
     };
     log::info!("tray: ready");
     let events = MenuEvent::receiver();
+    let clicks = TrayIconEvent::receiver();
     let mut last: Option<StatusInfo> = None;
     let mut next_update = Instant::now();
     while !daemon.stop_flag().load(Ordering::Relaxed) {
         #[cfg(target_os = "windows")]
         pump_win32_messages();
+        // Linux reports the left click on release only; Windows reports the
+        // press and the release.
+        while let Ok(ev) = clicks.try_recv() {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = ev
+            {
+                spawn_ui();
+            }
+        }
         if let Ok(ev) = events.recv_timeout(Duration::from_millis(50)) {
             let id = ev.id();
             if id == save.id() {
@@ -193,9 +208,9 @@ fn run(daemon: &Arc<Daemon>) {
             if last.as_ref() != Some(&s) {
                 status.set_text(status_line(&s));
                 pause.set_text(if s.paused || s.halted {
-                    tf("▶  {0}", &[&t("Resume")])
+                    tf("▶  {0}", &[&t("Start recording")])
                 } else {
-                    tf("‖  {0}", &[&t("Pause")])
+                    tf("‖  {0}", &[&t("Stop recording")])
                 });
                 if last.as_ref().is_none_or(|l| l.buffering != s.buffering) {
                     let icon = if s.buffering { &rec } else { &idle };
@@ -374,9 +389,9 @@ fn pump_win32_messages() {
 
 fn health_tooltip(s: &StatusInfo) -> String {
     if s.halted {
-        t("Revry · Stopped (click Resume)").to_string()
+        t("Revry · Stopped (click Start recording)").to_string()
     } else if s.paused {
-        t("Revry · Paused").to_string()
+        t("Revry · Recording stopped").to_string()
     } else if s.buffering {
         if s.hotkey_hint.is_some() {
             tf(
@@ -412,7 +427,7 @@ mod tests {
         s.paused = true;
         s.buffering = false;
         s.drops = 0;
-        assert!(status_line(&s).starts_with("Paused"));
+        assert!(status_line(&s).starts_with("Recording stopped"));
         s.paused = false;
         s.halted = true;
         assert!(status_line(&s).starts_with("Stopped"));

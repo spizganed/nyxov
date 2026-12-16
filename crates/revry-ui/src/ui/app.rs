@@ -1779,7 +1779,7 @@ impl RevryApp {
                     let _ = this.update(cx, |this, cx| match result {
                         Ok(state) => this.on_daemon(state, cx),
                         Err(e) => {
-                            this.on_daemon(DaemonState::Failed(tf("Pause failed: {0}", &[&e])), cx)
+                            this.on_daemon(DaemonState::Failed(tf("Cannot stop recording: {0}", &[&e])), cx)
                         }
                     });
                 })
@@ -1798,7 +1798,7 @@ impl RevryApp {
                     let _ = this.update(cx, |this, cx| match result {
                         Ok(state) => this.on_daemon(state, cx),
                         Err(e) => {
-                            this.on_daemon(DaemonState::Failed(tf("Resume failed: {0}", &[&e])), cx)
+                            this.on_daemon(DaemonState::Failed(tf("Cannot start recording: {0}", &[&e])), cx)
                         }
                     });
                 })
@@ -2408,8 +2408,8 @@ impl RevryApp {
         let action = view.action.map(|action| {
             let (icon, tip) = match action {
                 FooterAction::StartDaemon => (IconName::Play, t("Start the replay buffer daemon")),
-                FooterAction::Pause => (IconName::Pause, t("Pause the replay buffer")),
-                FooterAction::Resume => (IconName::Play, t("Resume recording the replay buffer")),
+                FooterAction::Pause => (IconName::Pause, t("Stop recording the replay buffer")),
+                FooterAction::Resume => (IconName::Play, t("Start recording the replay buffer")),
             };
             Button::new("daemon-action")
                 .small()
