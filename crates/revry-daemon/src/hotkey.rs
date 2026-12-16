@@ -223,6 +223,7 @@ pub fn start(
 mod win {
     use std::sync::{Arc, Mutex, mpsc};
 
+    use revry_core::i18n::tf;
     use revry_core::ipc::{HotkeyBackend, HotkeyInfo};
     use windows::Win32::Foundation::{ERROR_HOTKEY_ALREADY_REGISTERED, LPARAM, WPARAM};
     use windows::Win32::System::Threading::GetCurrentThreadId;
