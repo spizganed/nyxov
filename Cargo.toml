@@ -33,3 +33,11 @@ revry-cloud = { path = "crates/revry-cloud" }
 # panicked. Drop this when a gpui-fast release includes #266.
 [patch.crates-io]
 gpui-fast-wgpu = { git = "https://github.com/spizganed/gpui-fast", rev = "c368ea808cf9ce15d0ced3ce34b614b217dbb71f" }
+
+# Debug builds keep line numbers for backtraces but no full debug info:
+# faster builds and links, and a much smaller target folder.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

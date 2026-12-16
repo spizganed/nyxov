@@ -28,7 +28,7 @@ jobs:
             libasound2-dev libx11-dev libxcb1-dev libxcb-shm0-dev libxcb-randr0-dev \
             libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libwayland-dev libx11-xcb-dev libxcb-xkb-dev libva-dev
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@fb72c7dba8678c49f2203198a77b99871dcab9f6 # 1.100.0
         with:
           components: rustfmt, clippy
@@ -47,10 +47,10 @@ jobs:
       LIBCLANG_PATH: C:\Program Files\LLVM\bin
       RUSTFLAGS: -C link-arg=/STACK:16777216
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Cache FFmpeg 8.1
         id: ffmpeg-cache
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: C:\ffmpeg
           key: ffmpeg-${{ env.FFMPEG_ZIP }}-${{ env.FFMPEG_SHA256 }}
@@ -74,3 +74,29 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo check --locked --workspace --tests
       - run: cargo test --locked --workspace -- --test-threads=2
+
+  # Fills the packager cache that release.yml restores. A cache hit makes
+  # this job a few seconds long.
+  packagers:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+    steps:
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: packagers
+        with:
+          path: /opt/packagers
+          key: packagers-ubuntu2604-cpk0.11.8-rpm0.21.1
+      - name: Install build tools
+        if: steps.packagers.outputs.cache-hit != 'true'
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates curl build-essential pkg-config libssl-dev
+      - uses: dtolnay/rust-toolchain@fb72c7dba8678c49f2203198a77b99871dcab9f6 # 1.100.0
+        if: steps.packagers.outputs.cache-hit != 'true'
+      - name: Build packagers
+        if: steps.packagers.outputs.cache-hit != 'true'
+        run: |
+          cargo install --locked --root /opt/packagers --version 0.11.8 cargo-packager
+          cargo install --locked --root /opt/packagers --version 0.21.1 cargo-generate-rpm

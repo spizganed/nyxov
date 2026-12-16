@@ -31,19 +31,32 @@ jobs:
             libasound2-dev libx11-dev libxcb1-dev libxcb-shm0-dev libxcb-randr0-dev \
             libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libwayland-dev libx11-xcb-dev libxcb-xkb-dev libva-dev
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@fb72c7dba8678c49f2203198a77b99871dcab9f6 # 1.100.0
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # A cache saved on a tag is only visible to that tag: saving costs
+          # minutes and helps no later run.
+          save-if: false
       - name: Stamp the tag version
         run: |
           ver="${GITHUB_REF_NAME#v}"
           case "$ver" in *[!0-9A-Za-z.+-]*|"") echo "bad tag $ver"; exit 1;; esac
           sed -i "s/^version = \".*\"/version = \"$ver\"/" Cargo.toml packaging/linux/Packager.toml
           cargo update --workspace
+      # ci.yml builds these on main; a tag run can read caches of main.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: packagers
+        with:
+          path: /opt/packagers
+          key: packagers-ubuntu2604-cpk0.11.8-rpm0.21.1
       - name: Install packagers
         run: |
-          cargo install --locked --version 0.11.8 cargo-packager
-          cargo install --locked --version 0.21.1 cargo-generate-rpm
+          if [ "${{ steps.packagers.outputs.cache-hit }}" != true ]; then
+            cargo install --locked --root /opt/packagers --version 0.11.8 cargo-packager
+            cargo install --locked --root /opt/packagers --version 0.21.1 cargo-generate-rpm
+          fi
+          echo /opt/packagers/bin >> "$GITHUB_PATH"
       - name: Build
         run: cargo build --release --locked -p revry-cli -p revry-daemon -p revry-ui
       - name: Seed the AppRun of cargo-packager with mode 0755
@@ -102,7 +115,7 @@ jobs:
           # Generate Flatpak offline crate manifest from Cargo.lock before flatpak-builder:
           #   flatpak-cargo-generator.py Cargo.lock -o packaging/linux/flatpak/cargo-sources.json
           echo "Flatpak manifest uses cargo-sources.json generated from Cargo.lock."
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-linux
           path: out/*
@@ -118,10 +131,10 @@ jobs:
       LIBCLANG_PATH: C:\Program Files\LLVM\bin
       RUSTFLAGS: -C link-arg=/STACK:16777216
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Cache FFmpeg 8.1
         id: ffmpeg-cache
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: C:\ffmpeg
           key: ffmpeg-${{ env.FFMPEG_ZIP }}-${{ env.FFMPEG_SHA256 }}
@@ -143,6 +156,10 @@ jobs:
         run: echo "$env:FFMPEG_DIR\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - uses: dtolnay/rust-toolchain@fb72c7dba8678c49f2203198a77b99871dcab9f6 # 1.100.0
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # A cache saved on a tag is only visible to that tag: saving costs
+          # minutes and helps no later run.
+          save-if: false
       - name: Stamp the tag version
         shell: pwsh
         run: |
@@ -215,7 +232,7 @@ jobs:
           if (-not (Test-Path $installer)) {
             throw "Expected installer not found: $installer"
           }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-windows
           path: out/Revry-*-windows-x64-setup.exe
@@ -227,12 +244,12 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: src
           sparse-checkout: crates/revry-ui/src/update_key.bin
           sparse-checkout-cone-mode: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: release-*
           path: out
@@ -256,7 +273,7 @@ jobs:
             | cmp - src/crates/revry-ui/src/update_key.bin \
             || { echo "REVRY_SIGNING_KEY does not match update_key.bin"; exit 1; }
           openssl pkeyutl -sign -rawin -inkey "$key" -in out/SHA256SUMS -out out/SHA256SUMS.sig
-      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+      - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           files: out/*
           draft: true
