@@ -7,16 +7,15 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{Disableable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Window, div,
+    Animation, AnimationExt, AnyElement, App, Context, ElementId, FontWeight, InteractiveElement,
+    IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px,
 };
 
 use super::{Mode, Setup};
 use crate::i18n::{t, tf};
 use crate::setup::{self, Category, Step};
-use crate::tokens::{Look, size, space, text};
-use crate::ui::stage::reveal;
-use crate::ui::widgets::{field_row, note, recommended_button};
+use crate::tokens::{Look, Motion, size, space, text};
+use crate::ui::widgets::{Eased, field_row, note, recommended_button};
 
 impl Setup {
     /// Go to the next card, or finish on the last one.
@@ -85,35 +84,43 @@ impl Setup {
             .items_start()
             .gap(space::SM)
             .children(Step::ALL.into_iter().map(|s| {
+                let look = *look;
                 let reached = s.index() <= step.index();
                 let current = s == step;
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(space::XS)
-                    .child(div().h(size::STEP_LINE).w_full().bg(if reached {
-                        look.c(|p| p.text)
-                    } else {
-                        look.c(|p| p.border)
-                    }))
-                    .child(
-                        h_flex()
-                            .items_start()
+                // The line and the title colour ease as the step is reached.
+                Eased::new(("wizard-step-line", s.index()), reached, move |line| {
+                    Eased::new(("wizard-step-text", s.index()), current, move |cur| {
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
                             .gap(space::XS)
-                            .text_size(text::DETAIL)
-                            .text_color(if current {
-                                look.c(|p| p.text)
-                            } else {
-                                look.c(|p| p.text_muted)
-                            })
+                            .child(div().h(size::STEP_LINE).w_full().bg(Look::mix(
+                                look.c(|p| p.border),
+                                look.c(|p| p.text),
+                                line,
+                            )))
                             .child(
-                                div()
-                                    .font_family(look.mono_font())
-                                    .child(format!("{}", s.index() + 1)),
+                                h_flex()
+                                    .items_start()
+                                    .gap(space::XS)
+                                    .text_size(text::DETAIL)
+                                    .text_color(Look::mix(
+                                        look.c(|p| p.text_muted),
+                                        look.c(|p| p.text),
+                                        cur,
+                                    ))
+                                    .child(
+                                        div()
+                                            .font_family(look.mono_font())
+                                            .child(format!("{}", s.index() + 1)),
+                                    )
+                                    // A long title (a translation) wraps; it is never cut.
+                                    .child(div().min_w_0().child(s.title())),
                             )
-                            // A long title (a translation) wraps; it is never cut.
-                            .child(div().min_w_0().child(s.title())),
-                    )
+                            .into_any_element()
+                    })
+                    .into_any_element()
+                })
             }));
         let (lead, rows): (&str, Vec<AnyElement>) = match step {
             Step::Welcome => (
@@ -224,7 +231,12 @@ impl Setup {
             .border_1()
             .border_color(look.c(|p| p.border))
             .rounded(size::RADIUS_LG)
-            .child(reveal(body, ("wizard-page", self.page_seq), cx));
+            .child(step_in(
+                body,
+                ("wizard-page", self.page_seq),
+                self.page_back,
+                cx,
+            ));
         let block = setup::step_block(step, &self.draft);
         let next_label = if step.is_last() {
             t("Finish")
@@ -301,4 +313,25 @@ impl Setup {
             )
             .test_support()
     }
+}
+
+/// A wizard step comes in: it fades in and slides from the side it comes
+/// from, the right on Next, the left on Back. Reduced motion keeps the
+/// fade only.
+fn step_in<E>(el: E, id: impl Into<ElementId>, back: bool, cx: &App) -> AnyElement
+where
+    E: IntoElement + Styled + 'static,
+{
+    let reduce = cx.reduce_motion();
+    let shift = match (reduce, back) {
+        (true, _) => px(0.),
+        (false, false) => size::STEP_SHIFT,
+        (false, true) => -size::STEP_SHIFT,
+    };
+    el.with_animation(
+        id,
+        Animation::new(Motion::Enter.duration(reduce)).with_easing(Motion::ease),
+        move |el, t| el.opacity(t).relative().left(shift * (1.0 - t)),
+    )
+    .into_any_element()
 }

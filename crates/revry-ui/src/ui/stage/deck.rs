@@ -22,7 +22,7 @@ use crate::edit::{self, Format, Handle};
 use crate::i18n::{t, tf};
 use crate::library::{format_duration, format_timecode};
 use crate::tokens::{DIM_OUTSIDE, HANDLE_HOVER, Look, size, space, text};
-use crate::ui::widgets::{SlideMark, choice};
+use crate::ui::widgets::{Eased, SlideMark, choice};
 
 /// The tabs of the deck.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -358,23 +358,41 @@ impl Stage {
                 .w(size::HAIRLINE)
                 .h(size::GRIP_H)
                 .bg(look.c(|p| p.stage));
-            let block = div()
-                .id(if left {
-                    "handle-in-grip"
-                } else {
-                    "handle-out-grip"
-                })
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .w(size::HANDLE_W)
-                .cursor(CursorStyle::ResizeLeftRight)
-                .hover(|s| s.bg(signal.opacity(HANDLE_HOVER)))
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(signal)
-                .child(grip);
+            let hovered = self.handle_hover == Some(left);
+            let on_hover = cx.listener(move |this, on: &bool, _, cx| {
+                let next = on.then_some(left);
+                if *on || this.handle_hover == Some(left) {
+                    this.handle_hover = next;
+                    cx.notify();
+                }
+            });
+            let block = Eased::new(("handle-hover", left as usize), hovered, move |t| {
+                div()
+                    .id(if left {
+                        "handle-in-grip"
+                    } else {
+                        "handle-out-grip"
+                    })
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .w(size::HANDLE_W)
+                    .cursor(CursorStyle::ResizeLeftRight)
+                    .on_hover(on_hover)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(signal.opacity(1.0 - (1.0 - HANDLE_HOVER) * t))
+                    .child(grip)
+                    .map(|b| {
+                        if left {
+                            b.right_0().rounded_l(size::RADIUS)
+                        } else {
+                            b.left_0().rounded_r(size::RADIUS)
+                        }
+                    })
+                    .into_any_element()
+            });
             // A zero-width anchor at the mark. In hangs to its left, Out
             // to its right, so neither covers the range.
             div()
@@ -384,11 +402,7 @@ impl Stage {
                 .bottom_0()
                 .left(relative(if left { a } else { b }))
                 .w(Pixels::ZERO)
-                .child(if left {
-                    block.right_0().rounded_l(size::RADIUS)
-                } else {
-                    block.left_0().rounded_r(size::RADIUS)
-                })
+                .child(block)
         };
         let track = div()
             .relative()
@@ -504,52 +518,50 @@ impl Stage {
                     .px(size::HANDLE_W)
                     .children(trim.segments().iter().enumerate().map(|(ix, seg)| {
                         let active = ix == active_ix;
-                        h_flex()
-                            .id(("trim-segment", ix))
-                            .gap(space::XXS)
-                            .pl(space::XS)
-                            .pr(space::XXS)
-                            .h(size::SEGMENT_H)
-                            .border_1()
-                            .border_color(if active { signal } else { look.c(|p| p.border) })
-                            .rounded(size::RADIUS)
-                            .bg(if active {
-                                look.c(|p| p.selected)
-                            } else {
-                                look.c(|p| p.canvas)
-                            })
-                            .child(
-                                Button::new(("select-segment", ix))
-                                    .ghost()
-                                    .xsmall()
-                                    .label(tf(
-                                        "Part {0} · {1}–{2}",
-                                        &[
-                                            &(ix + 1),
-                                            &format_duration(seg.start),
-                                            &format_duration(seg.end),
-                                        ],
-                                    ))
-                                    .tooltip(t(
-                                        "Select this kept segment to edit its In and Out points",
-                                    ))
-                                    .disabled(busy)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.select_trim_segment(ix, cx)
-                                    })),
-                            )
-                            .child(
-                                Button::new(("remove-segment", ix))
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(IconName::Close)
-                                    .tooltip(t("Remove this segment from the exported clip"))
-                                    .disabled(busy)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.remove_trim_segment(ix, cx)
-                                    })),
-                            )
-                            .test_support()
+                        let look = *look;
+                        let select = Button::new(("select-segment", ix))
+                            .ghost()
+                            .xsmall()
+                            .label(tf(
+                                "Part {0} · {1}–{2}",
+                                &[
+                                    &(ix + 1),
+                                    &format_duration(seg.start),
+                                    &format_duration(seg.end),
+                                ],
+                            ))
+                            .tooltip(t("Select this kept segment to edit its In and Out points"))
+                            .disabled(busy)
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.select_trim_segment(ix, cx)),
+                            );
+                        let remove = Button::new(("remove-segment", ix))
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::Close)
+                            .tooltip(t("Remove this segment from the exported clip"))
+                            .disabled(busy)
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.remove_trim_segment(ix, cx)),
+                            );
+                        // The active border and fill ease in and out.
+                        Eased::new(("trim-segment-active", ix), active, move |t| {
+                            h_flex()
+                                .id(("trim-segment", ix))
+                                .gap(space::XXS)
+                                .pl(space::XS)
+                                .pr(space::XXS)
+                                .h(size::SEGMENT_H)
+                                .border_1()
+                                .border_color(Look::mix(look.c(|p| p.border), signal, t))
+                                .rounded(size::RADIUS)
+                                .bg(Look::mix(look.c(|p| p.canvas), look.c(|p| p.selected), t))
+                                .child(select)
+                                .child(remove)
+                                .test_support()
+                                .into_any_element()
+                        })
+                        .into_any_element()
                     }))
             });
         v_flex()

@@ -231,6 +231,8 @@ pub struct Stage {
     editor: Option<Editor>,
     tab: DeckTab,
     strip_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// Trim handle under the pointer (`true` is In).
+    handle_hover: Option<bool>,
     job: Option<Job>,
     daemon_running: bool,
     shrink_open: bool,
@@ -302,6 +304,7 @@ impl Stage {
             editor: None,
             tab: DeckTab::Trim,
             strip_bounds: Rc::default(),
+            handle_hover: None,
             job: None,
             daemon_running: false,
             shrink_open: false,
@@ -512,6 +515,7 @@ impl Stage {
             return;
         }
         self.close_decoder();
+        self.handle_hover = None;
         self.star_pops = 0;
         let max = if self.picture_px.0 > 0 {
             self.picture_px
@@ -676,6 +680,8 @@ impl Stage {
         self.close_decoder();
         self.clip = None;
         self.editor = None;
+        // The strip leaves without a hover-out event.
+        self.handle_hover = None;
         self.phase = Phase::Empty;
         self.shrink_open = false;
         self.upload_open = false;
@@ -939,6 +945,7 @@ impl Stage {
         if self.tab != tab {
             self.tab = tab;
             self.tab_seq += 1;
+            self.handle_hover = None;
             cx.notify();
         }
     }
@@ -1031,8 +1038,11 @@ impl Stage {
         } else if self.upload_open {
             self.upload_open = false;
             true
+        } else if self.snack.as_ref().is_some_and(|s| !s.leaving) {
+            self.hide_snack(cx);
+            true
         } else {
-            self.snack.take().is_some()
+            false
         };
         cx.notify();
         done
@@ -1248,7 +1258,7 @@ impl Stage {
                 )
             })
             .when(opening_long, |el| {
-                el.child(
+                el.child(reveal(
                     div()
                         .id("stage-loading")
                         .absolute()
@@ -1257,7 +1267,9 @@ impl Stage {
                         .items_center()
                         .justify_center()
                         .child(Spinner::new().large().color(look.c(|p| p.focus))),
-                )
+                    "stage-loading-fade",
+                    cx,
+                ))
             })
             // The message sits over the picture, so it never covers the
             // deck.

@@ -108,6 +108,8 @@ struct Toast {
     text: SharedString,
     /// The path of a clip that Undo brings back from the Trash.
     undo: Option<PathBuf>,
+    /// The toast fades out before it goes.
+    leaving: bool,
 }
 
 pub struct RevryApp {
@@ -156,6 +158,8 @@ pub struct RevryApp {
     daemon_was_running: bool,
     /// Show the one-time window close confirmation dialog.
     close_dialog: bool,
+    /// The close dialog fades out before it goes.
+    close_leaving: bool,
     /// Bypass the close dialog on intentional close/quit.
     force_close: bool,
     /// Shutdown IPC to daemon is in flight before exiting.
@@ -384,6 +388,7 @@ impl RevryApp {
             polled: false,
             daemon_was_running: false,
             close_dialog: false,
+            close_leaving: false,
             force_close: false,
             quitting: false,
             dir_stamp: None,
@@ -1379,20 +1384,47 @@ impl RevryApp {
             error,
             text: text.into(),
             undo,
+            leaving: false,
         });
         if !error {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(SNACK_HIDE).await;
                 let _ = this.update(cx, |this, cx| {
                     if this.toast.as_ref().is_some_and(|t| t.id == id) {
-                        this.toast = None;
-                        cx.notify();
+                        this.hide_toast(cx);
                     }
                 });
             })
             .detach();
         }
         cx.notify();
+    }
+
+    /// Fade the toast out (Panel role), then drop it. The timer keeps a
+    /// newer toast.
+    fn hide_toast(&mut self, cx: &mut Context<Self>) {
+        let Some(toast) = self.toast.as_mut().filter(|t| !t.leaving) else {
+            return;
+        };
+        let motion = Motion::Panel.duration(cx.reduce_motion());
+        if motion.is_zero() {
+            self.toast = None;
+            cx.notify();
+            return;
+        }
+        toast.leaving = true;
+        let id = toast.id;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(motion).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.toast.as_ref().is_some_and(|t| t.id == id) {
+                    this.toast = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Move the clip to the Trash. The next clip (or the one before it)
@@ -1504,8 +1536,11 @@ impl RevryApp {
 
     /// Bring the deleted clip back from the Trash. Its card fades in.
     fn undo_delete(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        self.toast = None;
-        cx.notify();
+        // A second click while the toast fades out must not restore twice.
+        if self.toast.as_ref().is_none_or(|t| t.leaving) {
+            return;
+        }
+        self.hide_toast(cx);
         let original = path.clone();
         let task = cx
             .background_executor()
@@ -1535,6 +1570,65 @@ impl RevryApp {
             look.c(|p| p.text)
         };
         let undo = toast.undo.clone();
+        let reduce = cx.reduce_motion();
+        let card = h_flex()
+            .id("toast")
+            .max_w(size::SNACK_W)
+            .gap(space::MD)
+            .px(space::MD)
+            .py(space::SM)
+            .bg(look.c(|p| p.panel))
+            .border_1()
+            .border_color(look.c(|p| p.border))
+            .rounded(size::RADIUS_LG)
+            .when(toast.error, |el| {
+                el.child(
+                    gpui_kit::component::Icon::new(IconName::TriangleAlert)
+                        .small()
+                        .text_color(color),
+                )
+            })
+            .child(
+                div()
+                    .id("toast-text")
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(text::BODY)
+                    .text_color(color)
+                    .child(toast.text.clone())
+                    .test_support(),
+            )
+            .when_some(undo, |el, path| {
+                el.child(
+                    Button::new("toast-undo")
+                        .ghost()
+                        .small()
+                        .label(t("Undo"))
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.undo_delete(path.clone(), cx)),
+                        ),
+                )
+            })
+            .child(
+                Button::new("toast-close")
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::Close)
+                    .tooltip(t("Close"))
+                    .on_click(cx.listener(|this, _, _, cx| this.hide_toast(cx))),
+            )
+            .test_support();
+        // A leaving toast fades out and drops by the enter shift.
+        let card = if toast.leaving {
+            card.with_animation(
+                ("toast-out", toast.id as usize),
+                Animation::new(Motion::Panel.duration(reduce)).with_easing(Motion::ease),
+                |el, t| el.opacity(1.0 - t).relative().top(size::ENTER_SHIFT * t),
+            )
+            .into_any_element()
+        } else {
+            enter(card, ("toast", toast.id as usize), reduce)
+        };
         // `enter` makes its element relative, so the overlay is the parent.
         Some(
             div()
@@ -1545,60 +1639,7 @@ impl RevryApp {
                 .flex()
                 .justify_center()
                 .p(space::LG)
-                .child(enter(
-                    h_flex()
-                        .id("toast")
-                        .max_w(size::SNACK_W)
-                        .gap(space::MD)
-                        .px(space::MD)
-                        .py(space::SM)
-                        .bg(look.c(|p| p.panel))
-                        .border_1()
-                        .border_color(look.c(|p| p.border))
-                        .rounded(size::RADIUS_LG)
-                        .when(toast.error, |el| {
-                            el.child(
-                                gpui_kit::component::Icon::new(IconName::TriangleAlert)
-                                    .small()
-                                    .text_color(color),
-                            )
-                        })
-                        .child(
-                            div()
-                                .id("toast-text")
-                                .flex_1()
-                                .min_w_0()
-                                .text_size(text::BODY)
-                                .text_color(color)
-                                .child(toast.text.clone())
-                                .test_support(),
-                        )
-                        .when_some(undo, |el, path| {
-                            el.child(
-                                Button::new("toast-undo")
-                                    .ghost()
-                                    .small()
-                                    .label(t("Undo"))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.undo_delete(path.clone(), cx)
-                                    })),
-                            )
-                        })
-                        .child(
-                            Button::new("toast-close")
-                                .ghost()
-                                .xsmall()
-                                .icon(IconName::Close)
-                                .tooltip(t("Close"))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.toast = None;
-                                    cx.notify();
-                                })),
-                        )
-                        .test_support(),
-                    ("toast", toast.id as usize),
-                    cx.reduce_motion(),
-                ))
+                .child(card)
                 .into_any_element(),
         )
     }
@@ -2146,171 +2187,177 @@ impl RevryApp {
         });
         let app = cx.entity();
         let clip = clip.clone();
-        Eased::new(("card-lift", id), hovered, move |lift| {
-            let ring = if selected {
-                look.c(|p| p.signal)
-            } else {
-                look.c(|p| p.border)
-            };
-            let mut shadow: Vec<BoxShadow> = look.card_shadow(lift);
-            if selected && focused {
-                // The keyboard focus ring sits outside the selection ring.
-                shadow.push(BoxShadow {
-                    color: look.c(|p| p.focus),
-                    offset: point(px(0.), px(0.)),
-                    blur_radius: px(0.),
-                    spread_radius: size::FOCUS,
-                    inset: false,
-                });
-            }
-            let title = match renaming {
-                Some(error) => v_flex()
-                    .gap(space::XXS)
-                    .children(rename_field)
-                    .child(match error {
-                        Some(e) => error_line("rename-error", e, &look)
-                            .test_support()
-                            .into_any_element(),
-                        None => card_detail_line(&clip, &look).into_any_element(),
-                    })
-                    .into_any_element(),
-                None => h_flex()
-                    .items_start()
-                    .gap(space::XS)
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap(space::XXS)
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(text::BODY)
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(look.c(|p| p.text))
-                                    .child(clip.title.clone()),
-                            )
-                            .child(card_detail_line(&clip, &look)),
-                    )
-                    .child(
-                        h_flex()
-                            .flex_shrink_0()
-                            .items_center()
-                            .gap(px(6.0))
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .child(
-                                Button::new(("card-favorite", id))
-                                    .ghost()
-                                    .xsmall()
-                                    .child({
-                                        let icon = favorite_icon(favorited, &look).xsmall();
-                                        match star_pop_n {
-                                            Some(n) => star_pop(
-                                                icon,
-                                                ("card-star-pop", n),
-                                                favorited,
-                                                star_reduce,
-                                            ),
-                                            None => icon.into_any_element(),
-                                        }
-                                    })
-                                    .tooltip(if favorited {
-                                        t("Remove favorite")
-                                    } else {
-                                        t("Favorite")
-                                    })
-                                    .on_click({
-                                        let app = app.clone();
-                                        let path = fav_path.clone();
-                                        move |_, window, cx| {
-                                            let path = path.clone();
-                                            app.update(cx, |this, cx| {
-                                                this.clip_action(
-                                                    ClipAction::ToggleStar,
-                                                    path,
-                                                    window,
-                                                    cx,
-                                                )
-                                            })
-                                        }
-                                    }),
-                            )
-                            .child(
-                                Button::new(("card-menu", id))
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(Icon::new(IconName::EllipsisVertical).text_color(
-                                        Look::mix(
-                                            look.c(|p| p.text_muted),
-                                            look.c(|p| p.text),
-                                            0.55,
-                                        ),
-                                    ))
-                                    .tooltip(t("More actions"))
-                                    .dropdown_menu_with_anchor(Anchor::BottomRight, {
-                                        let app = app.clone();
-                                        let path = dot_menu_path.clone();
-                                        move |menu, _, _| {
-                                            let (app, path) = (app.clone(), path.clone());
-                                            clip_menu(menu, favorited, move |action, window, cx| {
+        // `pick` eases the selected look in and out.
+        Eased::new(("card-pick", id), selected, move |pick| {
+            Eased::new(("card-lift", id), hovered, move |lift| {
+                let ring = Look::mix(look.c(|p| p.border), look.c(|p| p.signal), pick);
+                let mut shadow: Vec<BoxShadow> = look.card_shadow(lift);
+                if selected && focused {
+                    // The keyboard focus ring sits outside the selection ring.
+                    shadow.push(BoxShadow {
+                        color: look.c(|p| p.focus),
+                        offset: point(px(0.), px(0.)),
+                        blur_radius: px(0.),
+                        spread_radius: size::FOCUS,
+                        inset: false,
+                    });
+                }
+                let title = match renaming {
+                    Some(error) => v_flex()
+                        .gap(space::XXS)
+                        .children(rename_field)
+                        .child(match error {
+                            Some(e) => error_line("rename-error", e, &look)
+                                .test_support()
+                                .into_any_element(),
+                            None => card_detail_line(&clip, &look).into_any_element(),
+                        })
+                        .into_any_element(),
+                    None => h_flex()
+                        .items_start()
+                        .gap(space::XS)
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap(space::XXS)
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(text::BODY)
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(look.c(|p| p.text))
+                                        .child(clip.title.clone()),
+                                )
+                                .child(card_detail_line(&clip, &look)),
+                        )
+                        .child(
+                            h_flex()
+                                .flex_shrink_0()
+                                .items_center()
+                                .gap(px(6.0))
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .child(
+                                    Button::new(("card-favorite", id))
+                                        .ghost()
+                                        .xsmall()
+                                        .child({
+                                            let icon = favorite_icon(favorited, &look).xsmall();
+                                            match star_pop_n {
+                                                Some(n) => star_pop(
+                                                    icon,
+                                                    ("card-star-pop", n),
+                                                    favorited,
+                                                    star_reduce,
+                                                ),
+                                                None => icon.into_any_element(),
+                                            }
+                                        })
+                                        .tooltip(if favorited {
+                                            t("Remove favorite")
+                                        } else {
+                                            t("Favorite")
+                                        })
+                                        .on_click({
+                                            let app = app.clone();
+                                            let path = fav_path.clone();
+                                            move |_, window, cx| {
                                                 let path = path.clone();
                                                 app.update(cx, |this, cx| {
-                                                    this.clip_action(action, path, window, cx)
+                                                    this.clip_action(
+                                                        ClipAction::ToggleStar,
+                                                        path,
+                                                        window,
+                                                        cx,
+                                                    )
                                                 })
-                                            })
-                                        }
-                                    }),
-                            ),
-                    )
-                    .into_any_element(),
-            };
-            let card = div()
-                .id(("clip", id))
-                .w(px(width))
-                .flex_shrink_0()
-                .overflow_hidden()
-                .rounded(size::RADIUS_LG)
-                .border_2()
-                .border_color(ring)
-                .bg(if selected {
-                    look.c(|p| p.selected)
+                                            }
+                                        }),
+                                )
+                                .child(
+                                    Button::new(("card-menu", id))
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(Icon::new(IconName::EllipsisVertical).text_color(
+                                            Look::mix(
+                                                look.c(|p| p.text_muted),
+                                                look.c(|p| p.text),
+                                                0.55,
+                                            ),
+                                        ))
+                                        .tooltip(t("More actions"))
+                                        .dropdown_menu_with_anchor(Anchor::BottomRight, {
+                                            let app = app.clone();
+                                            let path = dot_menu_path.clone();
+                                            move |menu, _, _| {
+                                                let (app, path) = (app.clone(), path.clone());
+                                                clip_menu(
+                                                    menu,
+                                                    favorited,
+                                                    move |action, window, cx| {
+                                                        let path = path.clone();
+                                                        app.update(cx, |this, cx| {
+                                                            this.clip_action(
+                                                                action, path, window, cx,
+                                                            )
+                                                        })
+                                                    },
+                                                )
+                                            }
+                                        }),
+                                ),
+                        )
+                        .into_any_element(),
+                };
+                let card = div()
+                    .id(("clip", id))
+                    .w(px(width))
+                    .flex_shrink_0()
+                    .overflow_hidden()
+                    .rounded(size::RADIUS_LG)
+                    .border_2()
+                    .border_color(ring)
+                    .bg(Look::mix(
+                        Look::mix(look.c(|p| p.panel), look.c(|p| p.lift), lift),
+                        look.c(|p| p.selected),
+                        pick,
+                    ))
+                    .shadow(shadow)
+                    .cursor_pointer()
+                    .child(card_thumb(thumb, thumb_h, duration, &look))
+                    .child(div().px(space::SM).py(space::SM).min_w_0().child(title))
+                    .on_click(on_click)
+                    .on_hover(on_hover)
+                    .test_support()
+                    .context_menu(move |menu, _, _| {
+                        let (app, path) = (app.clone(), menu_path.clone());
+                        clip_menu(menu, favorited, move |action, window, cx| {
+                            let path = path.clone();
+                            app.update(cx, |this, cx| this.clip_action(action, path, window, cx))
+                        })
+                    });
+                let slot = div()
+                    .w(px(width))
+                    .flex_shrink_0()
+                    .relative()
+                    .top(-size::LIFT * lift)
+                    .child(card);
+                if let Some(motion) = collapse {
+                    slot.overflow_hidden()
+                        .with_animation(
+                            ("card-out", id),
+                            Animation::new(motion).with_easing(Motion::ease),
+                            move |el, t| el.w(px(width * (1.0 - t))).opacity(1.0 - t),
+                        )
+                        .into_any_element()
+                } else if fade_in {
+                    enter(slot, ("card-in", id), reduce)
                 } else {
-                    Look::mix(look.c(|p| p.panel), look.c(|p| p.lift), lift)
-                })
-                .shadow(shadow)
-                .cursor_pointer()
-                .child(card_thumb(thumb, thumb_h, duration, &look))
-                .child(div().px(space::SM).py(space::SM).min_w_0().child(title))
-                .on_click(on_click)
-                .on_hover(on_hover)
-                .test_support()
-                .context_menu(move |menu, _, _| {
-                    let (app, path) = (app.clone(), menu_path.clone());
-                    clip_menu(menu, favorited, move |action, window, cx| {
-                        let path = path.clone();
-                        app.update(cx, |this, cx| this.clip_action(action, path, window, cx))
-                    })
-                });
-            let slot = div()
-                .w(px(width))
-                .flex_shrink_0()
-                .relative()
-                .top(-size::LIFT * lift)
-                .child(card);
-            if let Some(motion) = collapse {
-                slot.overflow_hidden()
-                    .with_animation(
-                        ("card-out", id),
-                        Animation::new(motion).with_easing(Motion::ease),
-                        move |el, t| el.w(px(width * (1.0 - t))).opacity(1.0 - t),
-                    )
-                    .into_any_element()
-            } else if fade_in {
-                enter(slot, ("card-in", id), reduce)
-            } else {
-                slot.into_any_element()
-            }
+                    slot.into_any_element()
+                }
+            })
+            .into_any_element()
         })
         .into_any_element()
     }
@@ -2794,6 +2841,7 @@ impl RevryApp {
         match self.prefs.close_action {
             None => {
                 self.close_dialog = true;
+                self.close_leaving = false;
                 cx.notify();
                 false
             }
@@ -2809,10 +2857,40 @@ impl RevryApp {
         self.close_dialog
     }
 
+    /// Fade the close dialog out (Panel role), then drop it.
+    fn hide_close_dialog(&mut self, cx: &mut Context<Self>) {
+        if !self.close_dialog || self.close_leaving {
+            return;
+        }
+        let motion = Motion::Panel.duration(cx.reduce_motion());
+        if motion.is_zero() {
+            self.close_dialog = false;
+            cx.notify();
+            return;
+        }
+        self.close_leaving = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(motion).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.close_leaving {
+                    this.close_dialog = false;
+                    this.close_leaving = false;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     fn choose_close_action(&mut self, action: CloseAction, cx: &mut Context<Self>) {
+        // A leaving dialog ignores clicks.
+        if self.close_leaving {
+            return;
+        }
         self.prefs.close_action = Some(action);
         self.save_prefs();
-        self.close_dialog = false;
+        self.hide_close_dialog(cx);
         match action {
             CloseAction::Tray => {
                 self.force_close = true;
@@ -2827,7 +2905,7 @@ impl RevryApp {
             return;
         }
         self.quitting = true;
-        self.close_dialog = false;
+        self.hide_close_dialog(cx);
         let socket = self.opts.socket.clone();
         cx.spawn(async move |this, cx| {
             cx.background_executor()
@@ -2848,74 +2926,87 @@ impl RevryApp {
         if !self.close_dialog {
             return None;
         }
-        Some(
-            div()
-                .id("close-dialog-overlay")
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(gpui_kit::black().opacity(0.6))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(
-                    v_flex()
-                        .id("close-dialog")
-                        .w(size::DIALOG_W)
-                        .p(space::XL)
-                        .gap(space::MD)
-                        .bg(look.c(|p| p.panel))
-                        .border_1()
-                        .border_color(look.c(|p| p.border))
-                        .rounded(size::RADIUS_LG)
-                        .child(
-                            div()
-                                .text_size(text::TITLE)
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(look.c(|p| p.text))
-                                .child(t("Close Revry?")),
-                        )
-                        .child(
-                            div()
-                                .text_size(text::BODY)
-                                .text_color(look.c(|p| p.text_muted))
-                                .child(t("Choose what happens when you click the close button. \
+        let reduce = cx.reduce_motion();
+        let card = v_flex()
+            .id("close-dialog")
+            .w(size::DIALOG_W)
+            .p(space::XL)
+            .gap(space::MD)
+            .bg(look.c(|p| p.panel))
+            .border_1()
+            .border_color(look.c(|p| p.border))
+            .rounded(size::RADIUS_LG)
+            .child(
+                div()
+                    .text_size(text::TITLE)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(look.c(|p| p.text))
+                    .child(t("Close Revry?")),
+            )
+            .child(
+                div()
+                    .text_size(text::BODY)
+                    .text_color(look.c(|p| p.text_muted))
+                    .child(t("Choose what happens when you click the close button. \
                                      You can change this anytime in Settings.")),
-                        )
-                        .child(
-                            v_flex()
-                                .gap(space::SM)
-                                .pt(space::XS)
-                                .child(
-                                    Button::new("close-choice-tray")
-                                        .primary()
-                                        .w_full()
-                                        .label(t("Minimize to tray (keep recording)"))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.choose_close_action(CloseAction::Tray, cx)
-                                        })),
-                                )
-                                .child(
-                                    Button::new("close-choice-quit")
-                                        .outline()
-                                        .w_full()
-                                        .label(t("Quit Revry completely"))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.choose_close_action(CloseAction::Quit, cx)
-                                        })),
-                                )
-                                .child(
-                                    Button::new("close-choice-cancel")
-                                        .ghost()
-                                        .w_full()
-                                        .label(t("Cancel"))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.close_dialog = false;
-                                            cx.notify();
-                                        })),
-                                ),
-                        )
-                        .test_support(),
+            )
+            .child(
+                v_flex()
+                    .gap(space::SM)
+                    .pt(space::XS)
+                    .child(
+                        Button::new("close-choice-tray")
+                            .primary()
+                            .w_full()
+                            .label(t("Minimize to tray (keep recording)"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.choose_close_action(CloseAction::Tray, cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("close-choice-quit")
+                            .outline()
+                            .w_full()
+                            .label(t("Quit Revry completely"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.choose_close_action(CloseAction::Quit, cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("close-choice-cancel")
+                            .ghost()
+                            .w_full()
+                            .label(t("Cancel"))
+                            .on_click(cx.listener(|this, _, _, cx| this.hide_close_dialog(cx))),
+                    ),
+            )
+            .test_support();
+        let scrim = div()
+            .id("close-dialog-overlay")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(gpui_kit::black().opacity(0.6))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            // The card rises in once; while leaving it only fades with the
+            // scrim, so it does not replay its entrance.
+            .child(if self.close_leaving {
+                card.into_any_element()
+            } else {
+                enter(card, "close-dialog-card", reduce)
+            });
+        // The scrim fades in; on close it fades out with the card.
+        if !self.close_leaving {
+            return Some(super::stage::reveal(scrim, "close-dialog-in", cx));
+        }
+        Some(
+            scrim
+                .with_animation(
+                    "close-dialog-out",
+                    Animation::new(Motion::Panel.duration(reduce)).with_easing(Motion::ease),
+                    |el, t| el.opacity(1.0 - t),
                 )
                 .into_any_element(),
         )
@@ -2925,8 +3016,7 @@ impl RevryApp {
     /// stage, else leave the clip. On the Library page it does nothing.
     fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.close_dialog {
-            self.close_dialog = false;
-            cx.notify();
+            self.hide_close_dialog(cx);
             return;
         }
         match (self.screen, self.page) {

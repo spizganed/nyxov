@@ -310,6 +310,8 @@ pub struct Setup {
     advanced: [bool; Category::ALL.len()],
     /// Counter that keys the reveal of the step or category body.
     page_seq: usize,
+    /// The wizard went to an earlier step: its card slides in from the left.
+    page_back: bool,
     cloud: Entity<CloudPanel>,
     focus: FocusHandle,
     _subs: Vec<Subscription>,
@@ -437,6 +439,7 @@ impl Setup {
             note_seq: 0,
             advanced: [false; Category::ALL.len()],
             page_seq: 0,
+            page_back: false,
             cloud,
             focus: cx.focus_handle(),
             _subs: Vec::new(),
@@ -654,6 +657,10 @@ impl Setup {
     /// Show another settings category or wizard step.
     pub fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
         if self.mode != mode {
+            self.page_back = matches!(
+                (self.mode, mode),
+                (Mode::Wizard(from), Mode::Wizard(to)) if to.index() < from.index()
+            );
             self.mode = mode;
             self.page_seq += 1;
             self.recording_key = false;
@@ -1970,13 +1977,18 @@ pub(super) fn busy_line(
     since: Instant,
     text_: impl Into<SharedString>,
     look: &Look,
+    cx: &gpui_kit::App,
 ) -> AnyElement {
     let late = since.elapsed() >= PROGRESS_DELAY;
     h_flex()
         .id(id)
         .gap(space::SM)
         .when(late, |el| {
-            el.child(Spinner::new().xsmall().color(look.c(|p| p.text_muted)))
+            el.child(crate::ui::stage::reveal(
+                div().child(Spinner::new().xsmall().color(look.c(|p| p.text_muted))),
+                (id, 1usize),
+                cx,
+            ))
         })
         .child(note(text_, look))
         .test_support()

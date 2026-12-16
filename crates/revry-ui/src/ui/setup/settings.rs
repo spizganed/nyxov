@@ -24,7 +24,7 @@ use crate::setup::{self, BUFFER_CHOICES, Category, FPS_CHOICES, Quality};
 use crate::tokens::{Look, ThemeName, TypePreset, size, space, text};
 use crate::ui::stage::reveal;
 use crate::ui::widgets::{
-    Segment, command_box, error_line, field_row, note, recommended_button, segmented,
+    Eased, Segment, command_box, error_line, field_row, note, recommended_button, segmented,
 };
 use crate::update::{self, UpdateState};
 
@@ -532,7 +532,11 @@ impl Setup {
             Sources::Loading => h_flex()
                 .id("mics-loading")
                 .gap(space::SM)
-                .child(Spinner::new().xsmall().color(look.c(|p| p.text_muted)))
+                .child(reveal(
+                    div().child(Spinner::new().xsmall().color(look.c(|p| p.text_muted))),
+                    "mics-loading-spin",
+                    cx,
+                ))
                 .child(note(t("Looking for microphones"), look))
                 .into_any_element(),
             Sources::Failed(e) => {
@@ -634,7 +638,13 @@ impl Setup {
                     super::Running::Loading => h_flex()
                         .id("exclude-running-loading")
                         .gap(space::SM)
-                        .child(Spinner::new().xsmall().color(look_copy.c(|p| p.text_muted)))
+                        .child(reveal(
+                            div().child(
+                                Spinner::new().xsmall().color(look_copy.c(|p| p.text_muted)),
+                            ),
+                            "exclude-running-spin",
+                            cx,
+                        ))
                         .child(note(t("Looking for running apps"), &look_copy))
                         .into_any_element(),
                     super::Running::Ready(list) if list.is_empty() => v_flex()
@@ -1109,7 +1119,11 @@ impl Setup {
             Diagnostics::Running => h_flex()
                 .id("diagnostics-running")
                 .gap(space::SM)
-                .child(Spinner::new().xsmall().color(look.c(|p| p.text_muted)))
+                .child(reveal(
+                    div().child(Spinner::new().xsmall().color(look.c(|p| p.text_muted))),
+                    "diagnostics-spin",
+                    cx,
+                ))
                 .child(note(t("Running revry doctor..."), look))
                 .into_any_element(),
             Diagnostics::Failed(e) => {
@@ -1222,7 +1236,11 @@ impl Setup {
                 .gap(space::SM)
                 .text_size(text::BODY)
                 .text_color(look.c(|p| p.text))
-                .child(Spinner::new().xsmall().color(look.c(|p| p.text_muted)))
+                .child(reveal(
+                    div().child(Spinner::new().xsmall().color(look.c(|p| p.text_muted))),
+                    "update-spin",
+                    cx,
+                ))
                 .child(text)
                 .test_support()
         };
@@ -1362,8 +1380,9 @@ impl Setup {
             .border_color(look.c(|p| p.border))
             .children(Category::ALL.iter().enumerate().map(|(ix, c)| {
                 let selected = *c == category;
+                let look = *look;
                 let c = *c;
-                Button::new(("settings-category", ix))
+                let button = Button::new(("settings-category", ix))
                     .small()
                     .ghost()
                     .w_full()
@@ -1372,15 +1391,16 @@ impl Setup {
                     .child(div().flex_1().child(c.label()))
                     .tooltip(Self::category_lead(c))
                     .selected(selected)
-                    .when(selected, |b| b.bg(look.c(|p| p.selected)))
-                    .text_color(if selected {
-                        look.c(|p| p.text)
-                    } else {
-                        look.c(|p| p.text_muted)
-                    })
                     .on_click(
                         cx.listener(move |this, _, _, cx| this.set_mode(Mode::Settings(c), cx)),
-                    )
+                    );
+                // The highlight and text colour ease between categories.
+                Eased::new(("settings-category-ease", ix), selected, move |t| {
+                    button
+                        .bg(Look::mix(look.c(|p| p.panel), look.c(|p| p.selected), t))
+                        .text_color(Look::mix(look.c(|p| p.text_muted), look.c(|p| p.text), t))
+                        .into_any_element()
+                })
             }))
             .child(div().flex_1())
             .child(

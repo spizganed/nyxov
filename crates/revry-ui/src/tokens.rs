@@ -253,6 +253,8 @@ pub mod size {
     pub const LIFT: Pixels = px(2.);
     /// A page, toast or new card rises from this far below its place.
     pub const ENTER_SHIFT: Pixels = px(8.);
+    /// How far a wizard step slides in from the side.
+    pub const STEP_SHIFT: Pixels = px(24.);
     /// Smallest pointer target (40 px).
     pub const TARGET: Rems = rems(2.5);
     /// Header, footer and transport bars.

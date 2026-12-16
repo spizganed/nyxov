@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Instant;
 
 use gpui_kit::TestSupportExt;
+use gpui_kit::base::spring;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{InputEvent, InputState, NumberInput};
 use gpui_kit::component::popover::Popover;
@@ -15,8 +16,9 @@ use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Disableable, IconName, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, AppContext, Context, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, Window, div,
+    Anchor, Animation, AnimationExt, AnyElement, App, AppContext, Context, ElementId, Hsla,
+    InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
+    Styled, Window, div,
 };
 use revry_core::ipc::Response;
 
@@ -25,7 +27,8 @@ use crate::daemon::{self, ShrinkCancel};
 use crate::edit::{self, SHRINK_MAX_MB, SHRINK_MIN_MB, SHRINK_PRESETS};
 use crate::i18n::{t, tf};
 use crate::library::format_size;
-use crate::tokens::{Look, PROGRESS_DELAY, PROGRESS_TICK, SNACK_HIDE, size, space, text};
+use crate::tokens::{Look, Motion, PROGRESS_DELAY, PROGRESS_TICK, SNACK_HIDE, size, space, text};
+use crate::ui::widgets::enter;
 
 /// The running Save or Shrink. Only one runs at a time.
 pub(super) struct Job {
@@ -82,6 +85,8 @@ pub(super) struct Snack {
     id: u64,
     error: bool,
     text: SharedString,
+    /// The message fades out before it goes.
+    pub(super) leaving: bool,
 }
 
 /// How the export ends.
@@ -99,20 +104,47 @@ impl Stage {
             id,
             error,
             text: text.into(),
+            leaving: false,
         });
         if !error {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(SNACK_HIDE).await;
                 let _ = this.update(cx, |this, cx| {
                     if this.snack.as_ref().is_some_and(|s| s.id == id) {
-                        this.snack = None;
-                        cx.notify();
+                        this.hide_snack(cx);
                     }
                 });
             })
             .detach();
         }
         cx.notify();
+    }
+
+    /// Fade the message out (Panel role), then drop it. The timer keeps a
+    /// newer message.
+    pub(super) fn hide_snack(&mut self, cx: &mut Context<Self>) {
+        let Some(snack) = self.snack.as_mut().filter(|s| !s.leaving) else {
+            return;
+        };
+        let motion = Motion::Panel.duration(cx.reduce_motion());
+        if motion.is_zero() {
+            self.snack = None;
+            cx.notify();
+            return;
+        }
+        snack.leaving = true;
+        let id = snack.id;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(motion).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.snack.as_ref().is_some_and(|s| s.id == id) {
+                    this.snack = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Redraw while a job runs, so its progress shows after
@@ -443,12 +475,11 @@ impl Stage {
                     let progress = f32::from_bits(progress.load(Ordering::Relaxed));
                     h_flex()
                         .gap(space::SM)
-                        .child(
-                            Progress::new("save-progress")
-                                .w(size::PROGRESS_W)
-                                .value(progress * 100.0)
-                                .color(look.c(|p| p.text)),
-                        )
+                        .child(GlideProgress {
+                            id: "save-progress",
+                            value: progress,
+                            color: look.c(|p| p.text),
+                        })
                         .child(
                             div()
                                 .id("job-status")
@@ -469,12 +500,11 @@ impl Stage {
                     let progress = f32::from_bits(progress.load(Ordering::Relaxed));
                     h_flex()
                         .gap(space::SM)
-                        .child(
-                            Progress::new("upload-progress")
-                                .w(size::PROGRESS_W)
-                                .value(progress * 100.0)
-                                .color(look.c(|p| p.text)),
-                        )
+                        .child(GlideProgress {
+                            id: "upload-progress",
+                            value: progress,
+                            color: look.c(|p| p.text),
+                        })
                         .child(
                             div()
                                 .id("job-status")
@@ -791,8 +821,56 @@ impl Stage {
         } else {
             look.c(|p| p.text)
         };
-        let id = ("snack", snack.id as usize);
-        Some(reveal(
+        let reduce = cx.reduce_motion();
+        let card = h_flex()
+            .id("snack")
+            .max_w(size::SNACK_W)
+            .gap(space::MD)
+            .px(space::MD)
+            .py(space::SM)
+            .bg(look.c(|p| p.panel))
+            .border_1()
+            .border_color(look.c(|p| p.border))
+            .rounded(size::RADIUS_LG)
+            .when(snack.error, |el| {
+                el.child(
+                    gpui_kit::component::Icon::new(IconName::TriangleAlert)
+                        .small()
+                        .text_color(color),
+                )
+            })
+            .child(
+                div()
+                    .id("snack-text")
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(text::BODY)
+                    .text_color(color)
+                    .child(snack.text.clone())
+                    .test_support(),
+            )
+            .child(
+                Button::new("snack-close")
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::Close)
+                    .tooltip(t("Close (Esc)"))
+                    .on_click(cx.listener(|this, _, _, cx| this.hide_snack(cx))),
+            )
+            .test_support();
+        // A leaving message fades out and drops by the enter shift.
+        let card = if snack.leaving {
+            card.with_animation(
+                ("snack-out", snack.id as usize),
+                Animation::new(Motion::Panel.duration(reduce)).with_easing(Motion::ease),
+                |el, t| el.opacity(1.0 - t).relative().top(size::ENTER_SHIFT * t),
+            )
+            .into_any_element()
+        } else {
+            enter(card, ("snack", snack.id as usize), reduce)
+        };
+        // `enter` makes its element relative, so the overlay is the parent.
+        Some(
             div()
                 .absolute()
                 .bottom_0()
@@ -801,50 +879,35 @@ impl Stage {
                 .flex()
                 .justify_center()
                 .p(space::LG)
-                .child(
-                    h_flex()
-                        .id("snack")
-                        .max_w(size::SNACK_W)
-                        .gap(space::MD)
-                        .px(space::MD)
-                        .py(space::SM)
-                        .bg(look.c(|p| p.panel))
-                        .border_1()
-                        .border_color(look.c(|p| p.border))
-                        .rounded(size::RADIUS_LG)
-                        .when(snack.error, |el| {
-                            el.child(
-                                gpui_kit::component::Icon::new(IconName::TriangleAlert)
-                                    .small()
-                                    .text_color(color),
-                            )
-                        })
-                        .child(
-                            div()
-                                .id("snack-text")
-                                .flex_1()
-                                .min_w_0()
-                                .text_size(text::BODY)
-                                .text_color(color)
-                                .child(snack.text.clone())
-                                .test_support(),
-                        )
-                        .child(
-                            Button::new("snack-close")
-                                .ghost()
-                                .xsmall()
-                                .icon(IconName::Close)
-                                .tooltip(t("Close (Esc)"))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.snack = None;
-                                    cx.notify();
-                                })),
-                        )
-                        .test_support(),
-                ),
-            id,
+                .child(card)
+                .into_any_element(),
+        )
+    }
+}
+
+/// A job progress bar. Its value glides to the polled one with the Press
+/// spring, which does not overshoot.
+#[derive(IntoElement)]
+struct GlideProgress {
+    id: &'static str,
+    /// 0.0 to 1.0.
+    value: f32,
+    color: Hsla,
+}
+
+impl RenderOnce for GlideProgress {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let value = spring(
+            ElementId::from((self.id, 1usize)),
+            self.value,
+            Motion::press_spring(),
+            window,
             cx,
-        ))
+        );
+        Progress::new(self.id)
+            .w(size::PROGRESS_W)
+            .value(value * 100.0)
+            .color(self.color)
     }
 }
 

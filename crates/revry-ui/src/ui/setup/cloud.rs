@@ -584,6 +584,7 @@ impl CloudPanel {
                         &[&job.label],
                     ),
                     look,
+                    cx,
                 ))
                 .when_some(job.url.clone(), |el, url| {
                     el.child(
@@ -602,12 +603,14 @@ impl CloudPanel {
                 job.since,
                 crate::i18n::tf("Testing the connection to {0}", &[&job.label]),
                 look,
+                cx,
             ),
             (JobKind::Disconnect, _) => busy_line(
                 "connect-busy",
                 job.since,
                 crate::i18n::tf("Disconnecting {0}", &[&job.label]),
                 look,
+                cx,
             ),
         });
         v_flex()
