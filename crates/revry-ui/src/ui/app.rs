@@ -1778,9 +1778,10 @@ impl RevryApp {
                         .await;
                     let _ = this.update(cx, |this, cx| match result {
                         Ok(state) => this.on_daemon(state, cx),
-                        Err(e) => {
-                            this.on_daemon(DaemonState::Failed(tf("Cannot stop recording: {0}", &[&e])), cx)
-                        }
+                        Err(e) => this.on_daemon(
+                            DaemonState::Failed(tf("Cannot stop recording: {0}", &[&e])),
+                            cx,
+                        ),
                     });
                 })
                 .detach();
@@ -1797,9 +1798,10 @@ impl RevryApp {
                         .await;
                     let _ = this.update(cx, |this, cx| match result {
                         Ok(state) => this.on_daemon(state, cx),
-                        Err(e) => {
-                            this.on_daemon(DaemonState::Failed(tf("Cannot start recording: {0}", &[&e])), cx)
-                        }
+                        Err(e) => this.on_daemon(
+                            DaemonState::Failed(tf("Cannot start recording: {0}", &[&e])),
+                            cx,
+                        ),
                     });
                 })
                 .detach();
