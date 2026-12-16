@@ -293,8 +293,7 @@ pub mod size {
     /// Thumbnail file size in pixels: 16:9, sharp on a card of up to 24 rem
     /// at 1x.
     pub const THUMB_PX: (u32, u32) = (384, 216);
-    /// Editor deck body under the tab bar. It holds 4 audio lanes (the
-    /// spec lists 4 apps) without a scroll.
+    /// Body of the Trim tab of the editor deck.
     pub const DECK_BODY: Rems = rems(10.5);
     /// Time ruler above the timeline strip.
     pub const RULER: Rems = rems(1.5);
@@ -311,7 +310,11 @@ pub mod size {
     /// Frames made for the timeline strip and their file size in pixels.
     pub const STRIP_COUNT: usize = 24;
     pub const STRIP_PX: (u32, u32) = (160, 90);
-    /// Audio lane row.
+    /// Height of the audio tab: a mixer of vertical track strips.
+    pub const MIXER_H: Rems = rems(16.);
+    /// Least width of one mixer strip.
+    pub const STRIP_W: Rems = rems(7.5);
+    /// A row of a list (devices, remotes, upload hosts).
     pub const LANE: Rems = rems(2.5);
     /// Volume slider and its readout.
     pub const SLIDER_W: Rems = rems(16.);

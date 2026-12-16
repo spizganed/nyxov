@@ -57,9 +57,7 @@ impl Stage {
                             el.h(size::DECK_BODY)
                         }
                     })
-                    .when(self.tab == DeckTab::Audio, |el| {
-                        el.min_h(size::DECK_BODY).max_h(gpui_kit::rems(16.0))
-                    })
+                    .when(self.tab == DeckTab::Audio, |el| el.h(size::MIXER_H))
                     .border_t_1()
                     .border_color(look.c(|p| p.border))
                     .child(reveal(
@@ -647,7 +645,9 @@ impl Stage {
                 .into_any_element();
         }
         let busy = self.job.is_some();
-        let lanes = facts.audio.iter().enumerate().map(|(ix, track)| {
+        // A mixer: one vertical strip per track, side by side. From the
+        // top: the level, the fader, mute, the name, Always mute.
+        let strips = facts.audio.iter().enumerate().map(|(ix, track)| {
             let mix = ed.mix.get(ix).copied().unwrap_or_default();
             let alt = (ix < MUTE_KEYS).then_some(ix + 1);
             let (tip, icon) = match (mix.muted, alt) {
@@ -666,15 +666,35 @@ impl Stage {
             } else {
                 look.c(|p| p.text)
             };
-            h_flex()
-                .id(("lane", ix))
-                .flex_shrink_0()
-                .w_full()
-                .h(size::LANE)
-                .px(space::LG)
-                .gap(space::MD)
+            v_flex()
+                .id(("strip", ix))
+                .min_w(size::STRIP_W)
+                .h_full()
+                .items_center()
+                .gap(space::SM)
+                .px(space::SM)
+                .py(space::SM)
                 .when(ix > 0, |el| {
-                    el.border_t_1().border_color(look.c(|p| p.border))
+                    el.border_l_1().border_color(look.c(|p| p.border))
+                })
+                .child(
+                    div()
+                        .font_family(look.mono_font())
+                        .text_size(text::DETAIL)
+                        .text_color(look.c(|p| p.text_muted))
+                        .whitespace_nowrap()
+                        .child(readout),
+                )
+                .when_some(ed.sliders.get(ix), |el, slider| {
+                    el.child(
+                        div().flex_1().min_h_0().flex().justify_center().child(
+                            Slider::new(slider)
+                                .vertical()
+                                .h_full()
+                                .disabled(mix.muted || busy)
+                                .accessibility_label(tf("{0} volume", &[&track.title])),
+                        ),
+                    )
                 })
                 .child(
                     // The icon fades in when it changes (Reveal).
@@ -695,35 +715,13 @@ impl Stage {
                         .on_click(cx.listener(move |this, _, _, cx| this.toggle_mute(ix, cx))),
                 )
                 .child(
+                    // A long app name wraps; it is never cut.
                     div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
+                        .w_full()
+                        .text_center()
                         .text_size(text::BODY)
                         .text_color(name_color)
                         .child(track.title.clone()),
-                )
-                .when_some(ed.sliders.get(ix), |el, slider| {
-                    el.child(
-                        div().w(size::SLIDER_W).child(
-                            Slider::new(slider)
-                                .horizontal()
-                                .disabled(mix.muted || busy)
-                                .accessibility_label(tf("{0} volume", &[&track.title])),
-                        ),
-                    )
-                })
-                .child(
-                    div()
-                        // At least as wide as "100 %"; a longer word ("Muted"
-                        // translated) widens it.
-                        .min_w(size::PERCENT_W)
-                        .flex_shrink_0()
-                        .text_right()
-                        .font_family(look.mono_font())
-                        .text_size(text::DETAIL)
-                        .text_color(look.c(|p| p.text_muted))
-                        .child(readout),
                 )
                 .child({
                     let always = self.is_default_muted(&track.title);
@@ -770,13 +768,21 @@ impl Stage {
                         }))
                 })
         });
+        let count = facts.audio.len();
         reveal(
-            v_flex()
+            div()
                 .id("audio-lanes")
                 .size_full()
-                .py(space::XS)
-                .overflow_y_scroll()
-                .children(lanes),
+                .overflow_x_scroll()
+                .child(
+                    // Equal strips as wide as the widest one (a long name
+                    // or translation); many tracks scroll sideways.
+                    div()
+                        .h_full()
+                        .grid()
+                        .grid_cols_min_content(count as u16)
+                        .children(strips),
+                ),
             ("audio-lanes", self.editor_seq as usize),
             cx,
         )
