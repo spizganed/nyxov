@@ -10,6 +10,9 @@ url='https://github.com/spizganed/revry'
 license=('MIT')
 depends=('ffmpeg>=8' 'pipewire' 'libva' 'libxkbcommon' 'libxkbcommon-x11' 'xdg-desktop-portal')
 makedepends=('rust' 'clang' 'pkgconf')
+# makepkg's LTO flags turn the C shim of the libspa crate into GCC bitcode,
+# which rust-lld cannot link.
+options=('!lto')
 optdepends=('rclone: upload to cloud or NAS')
 conflicts=('revry-git')
 # The tag of a pre-release: pkgver 0.1.0_rc.2 is tag v0.1.0-rc.2.

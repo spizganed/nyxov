@@ -45,7 +45,7 @@ sudo apt install ./revry_<ver>_amd64.deb
 
 `apt` pulls all required runtime dependencies automatically.
 
-### Fedora 43+ (`.rpm`)
+### Fedora 43–44 (`.rpm`)
 
 Enable [RPM Fusion](https://rpmfusion.org/Configuration) (`rpmfusion-free` and `rpmfusion-nonfree`) so `dnf` can install `ffmpeg-libs`, then install the package:
 
@@ -112,7 +112,7 @@ You do **not** need to install these manually when using the Windows installer, 
 Revry links against FFmpeg 8 (`libavcodec` 62) in prebuilt Linux binaries:
 
 - **Ubuntu 26.04:** `libavcodec62`, `libavformat62`, `libavfilter11`, `libavutil60`, `libswscale9`, `libswresample6`, `libpipewire-0.3-0t64`, `libasound2t64`, `libxkbcommon0`, `libxkbcommon-x11-0`, `libxcb1`, `libva2`, `libdrm2`, `libfontconfig1`, `libfreetype6`, `libwayland-client0`, `xdg-desktop-portal`. Optional: `rclone` for cloud/NAS upload.
-- **Fedora 43+:** `ffmpeg-libs` (RPM Fusion free), `pipewire-libs`, `alsa-lib`, `libva`, `libdrm`, `libxkbcommon`, `libxkbcommon-x11`, `libxcb`, `libwayland-client`, `fontconfig`, `freetype`, `xdg-desktop-portal`. Optional: `rclone`.
+- **Fedora 43–44:** `ffmpeg-libs` (RPM Fusion free), `pipewire-libs`, `alsa-lib`, `libva`, `libdrm`, `libxkbcommon`, `libxkbcommon-x11`, `libxcb`, `libwayland-client`, `fontconfig`, `freetype`, `xdg-desktop-portal`. Optional: `rclone`.
 - **Arch / CachyOS / EndeavourOS:** `ffmpeg` (8 or newer), `pipewire`, `libva`, `libxkbcommon`, `libxkbcommon-x11`, `xdg-desktop-portal`. Optional: `rclone`.
 
 ---

@@ -80,7 +80,10 @@ jobs:
           # The in-app updater looks up these exact names.
           ver="${GITHUB_REF_NAME#v}"
           mkdir -p out
-          cp dist/*.tar.gz target/packager/*.deb target/generate-rpm/*.rpm out/
+          cp dist/*.tar.gz target/packager/*.deb out/
+          # GitHub renames "~" to "." on upload. Do it first, so SHA256SUMS
+          # names the uploaded file.
+          for f in target/generate-rpm/*.rpm; do cp "$f" "out/$(basename "$f" | tr '~' .)"; done
           cp target/packager/*.AppImage "out/Revry-$ver-x86_64.AppImage"
       - name: Prepare the AUR revry PKGBUILD checksum
         run: |

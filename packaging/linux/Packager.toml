@@ -44,7 +44,7 @@ depends = [
 ]
 section = "video"
 # The portal reads the app ID from the desktop file name.
-files = { "revry-daemon.service" = "usr/lib/systemd/user/revry-daemon.service", "revry.desktop" = "usr/share/applications/dev.revry.Revry.desktop" }
+files = { "revry-daemon.service" = "usr/lib/systemd/user/revry-daemon.service", "revry.desktop" = "usr/share/applications/dev.revry.Revry.desktop", "../../LICENSE" = "usr/share/doc/revry/copyright" }
 
 [linux]
 # Each format installs `revry.desktop` under its own name (below and above).
