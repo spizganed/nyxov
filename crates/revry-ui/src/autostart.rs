@@ -132,8 +132,9 @@ fn launcher(appimage: &str) -> String {
 #[cfg(not(target_os = "windows"))]
 /// Write `dev.revry.Revry.desktop` and the icon below `data_home` for the
 /// AppImage at `appimage`. The icon comes from the mounted image `appdir`.
-/// Files that are already right stay untouched.
-pub fn install_launcher(data_home: &Path, appimage: &str, appdir: &Path) -> io::Result<()> {
+/// Files that are already right stay untouched. True when the desktop
+/// file was written.
+pub fn install_launcher(data_home: &Path, appimage: &str, appdir: &Path) -> io::Result<bool> {
     const ICON: &str = "icons/hicolor/256x256/apps/revry.png";
     let icon = data_home.join(ICON);
     if !icon.exists() {
@@ -143,12 +144,32 @@ pub fn install_launcher(data_home: &Path, appimage: &str, appdir: &Path) -> io::
     let path = data_home.join("applications/dev.revry.Revry.desktop");
     let want = launcher(appimage);
     if std::fs::read_to_string(&path).is_ok_and(|have| have == want) {
-        return Ok(());
+        return Ok(false);
     }
     std::fs::create_dir_all(path.parent().unwrap_or(data_home))?;
     let tmp = path.with_extension("desktop.tmp");
     std::fs::write(&tmp, want)?;
-    std::fs::rename(&tmp, &path)
+    std::fs::rename(&tmp, &path)?;
+    Ok(true)
+}
+
+#[cfg(not(target_os = "windows"))]
+/// Rebuild the KDE app cache now. Does nothing outside KDE.
+fn refresh_kde_apps() {
+    let kde = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.contains("KDE"));
+    if !kde {
+        return;
+    }
+    for tool in ["kbuildsycoca6", "kbuildsycoca5"] {
+        let ran = std::process::Command::new(tool)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+        if ran.is_ok() {
+            return;
+        }
+    }
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -170,7 +191,9 @@ pub fn link_cli(bin_dir: &Path, appimage: &str) -> io::Result<()> {
 
 #[cfg(not(target_os = "windows"))]
 /// `install_launcher` and `link_cli` with the real environment, in an
-/// AppImage only. Logs a failure.
+/// AppImage only. Logs a failure. Call it before the window opens: on
+/// Wayland the compositor takes the window icon from the desktop file of
+/// the app ID when the window appears.
 pub fn apply_launcher() {
     let (Some(image), Some(appdir)) = (std::env::var_os("APPIMAGE"), std::env::var_os("APPDIR"))
     else {
@@ -184,8 +207,12 @@ pub fn apply_launcher() {
         return;
     };
     let image = image.to_string_lossy();
-    if let Err(e) = install_launcher(&data_home, &image, Path::new(&appdir)) {
-        log::warn!("AppImage launcher: {e}");
+    match install_launcher(&data_home, &image, Path::new(&appdir)) {
+        // KDE reads desktop files from its own cache, which it rebuilds a
+        // moment after a change: too late for the window about to open.
+        Ok(true) => refresh_kde_apps(),
+        Ok(false) => {}
+        Err(e) => log::warn!("AppImage launcher: {e}"),
     }
     // `~/.local/bin`: the XDG folder for user programs.
     if let Some(home) = std::env::var_os("HOME")
@@ -376,7 +403,9 @@ mod tests {
         let icon = "usr/share/icons/hicolor/256x256/apps/revry.png";
         std::fs::create_dir_all(appdir.path().join(icon).parent().unwrap()).unwrap();
         std::fs::write(appdir.path().join(icon), b"png").unwrap();
-        install_launcher(data.path(), "/a b/Revry.AppImage", appdir.path()).unwrap();
+        assert!(install_launcher(data.path(), "/a b/Revry.AppImage", appdir.path()).unwrap());
+        // The same file again: nothing to write.
+        assert!(!install_launcher(data.path(), "/a b/Revry.AppImage", appdir.path()).unwrap());
         let text =
             std::fs::read_to_string(data.path().join("applications/dev.revry.Revry.desktop"))
                 .unwrap();

@@ -16,6 +16,9 @@ fn main() -> ExitCode {
     unsafe { revry_core::appimage::restore_host_env() };
     revry_core::logger::init("revry-ui");
     revry_core::logger::to_file("revry-ui.log");
+    // Before the window: Wayland takes its icon from this desktop file.
+    #[cfg(not(target_os = "windows"))]
+    revry_ui::autostart::apply_launcher();
     let mut opts = AppOptions::from_config();
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {

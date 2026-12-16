@@ -409,8 +409,6 @@ impl RevryApp {
             if !app.opts.first_launch {
                 autostart::apply(app.prefs.start_with_system);
             }
-            #[cfg(not(target_os = "windows"))]
-            autostart::apply_launcher();
         }
         // An AppImage update stops the old daemon and asks the new app
         // to start its own one (see `restart`).
