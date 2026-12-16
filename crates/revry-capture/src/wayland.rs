@@ -906,6 +906,9 @@ impl Drop for Release {
     }
 }
 
+/// The longest wait for the acquire point of a DMA-BUF, in ms.
+const ACQUIRE_WAIT_MS: u64 = 3;
+
 fn on_process(stream: &pw::stream::Stream, st: &mut StreamState) {
     // SAFETY: `stream` is live. A null result means no buffer.
     let ptr = unsafe { stream.dequeue_raw_buffer() };
@@ -932,6 +935,7 @@ fn on_process(stream: &pw::stream::Stream, st: &mut StreamState) {
         return;
     }
     // A frame above the target rate goes back to the producer at once.
+    let pacer_before = st.pacer.clone();
     if st.pacer.accept(pts_ns).is_none() {
         return;
     }
@@ -978,14 +982,17 @@ fn on_process(stream: &pw::stream::Stream, st: &mut StreamState) {
             }
         }
         CapturePath::DmaBuf => {
-            // The producer may still render into the buffer. Check the
-            // acquire point without blocking the PipeWire loop: a buffer
-            // that is not ready yet goes back (and is released) unread.
+            // The producer may still render into the buffer: KWin on
+            // NVIDIA hands most buffers over before the GPU is done. Wait a
+            // little, well below one frame of a fast monitor. A buffer that
+            // is still not ready goes back (and is released) unread, and
+            // gives its slot back, so the next buffer can take it.
             if let (Some(dev), Some((fd, point))) = (&st.syncobj, acquire)
-                && let Err(e) = dev.wait(fd, point, 0)
+                && let Err(e) = dev.wait(fd, point, ACQUIRE_WAIT_MS)
             {
                 log::debug!("DMA-BUF acquire point not signaled yet: errno {e}");
                 count_drop(&st.diag);
+                st.pacer = pacer_before;
                 return;
             }
             let mut fds = Vec::with_capacity(datas.len());
