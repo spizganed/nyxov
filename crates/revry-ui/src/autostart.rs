@@ -5,7 +5,7 @@
 //! or renamed AppImage gets a fresh entry.
 //!
 //! An AppImage also gets its own launcher (`install_launcher`), which the
-//! portal needs to accept the app ID.
+//! portal needs to accept the app ID, and a `revry` command (`link_cli`).
 
 #[cfg(not(target_os = "windows"))]
 use std::ffi::OsStr;
@@ -152,8 +152,25 @@ pub fn install_launcher(data_home: &Path, appimage: &str, appdir: &Path) -> io::
 }
 
 #[cfg(not(target_os = "windows"))]
-/// `install_launcher` with the real environment, in an AppImage only.
-/// Logs a failure.
+/// Link `revry` in `bin_dir` to the AppImage, so `revry clip` (a desktop
+/// key binding) and `revry doctor` work. A `revry` that is no link stays:
+/// it is another install.
+pub fn link_cli(bin_dir: &Path, appimage: &str) -> io::Result<()> {
+    let link = bin_dir.join("revry");
+    match std::fs::symlink_metadata(&link) {
+        Ok(m) if !m.file_type().is_symlink() => return Ok(()),
+        Ok(_) if std::fs::read_link(&link)? == Path::new(appimage) => return Ok(()),
+        Ok(_) => std::fs::remove_file(&link)?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    std::fs::create_dir_all(bin_dir)?;
+    std::os::unix::fs::symlink(appimage, &link)
+}
+
+#[cfg(not(target_os = "windows"))]
+/// `install_launcher` and `link_cli` with the real environment, in an
+/// AppImage only. Logs a failure.
 pub fn apply_launcher() {
     let (Some(image), Some(appdir)) = (std::env::var_os("APPIMAGE"), std::env::var_os("APPDIR"))
     else {
@@ -166,8 +183,15 @@ pub fn apply_launcher() {
     else {
         return;
     };
-    if let Err(e) = install_launcher(&data_home, &image.to_string_lossy(), Path::new(&appdir)) {
+    let image = image.to_string_lossy();
+    if let Err(e) = install_launcher(&data_home, &image, Path::new(&appdir)) {
         log::warn!("AppImage launcher: {e}");
+    }
+    // `~/.local/bin`: the XDG folder for user programs.
+    if let Some(home) = std::env::var_os("HOME")
+        && let Err(e) = link_cli(&Path::new(&home).join(".local/bin"), &image)
+    {
+        log::warn!("AppImage revry command: {e}");
     }
 }
 
@@ -360,5 +384,27 @@ mod tests {
         assert!(text.contains("TryExec=/a b/Revry.AppImage\n"), "{text}");
         let copied = data.path().join("icons/hicolor/256x256/apps/revry.png");
         assert_eq!(std::fs::read(copied).unwrap(), b"png");
+    }
+
+    #[test]
+    fn link_cli_points_at_the_image_and_keeps_other_installs() {
+        let bin = tempfile::tempdir().unwrap();
+        let link = bin.path().join("revry");
+        link_cli(bin.path(), "/a/Revry.AppImage").unwrap();
+        assert_eq!(
+            std::fs::read_link(&link).unwrap(),
+            Path::new("/a/Revry.AppImage")
+        );
+        // A moved AppImage moves the link.
+        link_cli(bin.path(), "/b/Revry.AppImage").unwrap();
+        assert_eq!(
+            std::fs::read_link(&link).unwrap(),
+            Path::new("/b/Revry.AppImage")
+        );
+        // A real file (a tarball install) stays.
+        std::fs::remove_file(&link).unwrap();
+        std::fs::write(&link, b"bin").unwrap();
+        link_cli(bin.path(), "/a/Revry.AppImage").unwrap();
+        assert_eq!(std::fs::read(&link).unwrap(), b"bin");
     }
 }
