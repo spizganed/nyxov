@@ -46,6 +46,7 @@ use crate::tokens::{
     space, text,
 };
 use crate::update::{self, Release, UpdateMode, UpdateState};
+use gpui_kit::component::collapsible::Collapsible;
 
 /// Set by the old app after an AppImage update: the new app starts the
 /// daemon of its own AppImage.
@@ -2590,36 +2591,48 @@ impl RevryApp {
                 } else {
                     buttons.child(toggle("update-how", t("How to update"), cx))
                 };
+                // The notes open and close as a drawer, like Advanced in
+                // Settings.
+                let notes = v_flex()
+                    .gap(space::XS)
+                    .child(
+                        div()
+                            .id("update-notes")
+                            .max_h(size::UPDATE_NOTES_H)
+                            .overflow_y_scroll()
+                            .child(note(update::plain_notes(&release.notes, 600), look))
+                            .test_support(),
+                    )
+                    .children(
+                        self.opts
+                            .install
+                            .how_to_update()
+                            .map(|how| note(how, look).id("update-how-text").test_support()),
+                    )
+                    .children(
+                        self.opts
+                            .install
+                            .update_command(release)
+                            .map(|cmd| command_box("update-copy-command", cmd, look)),
+                    );
                 column
                     .child(line(tf("Revry {0} is available.", &[&release.version])))
-                    .when(self.update_open, |el| {
-                        el.child(
-                            div()
-                                .id("update-notes")
-                                .max_h(size::UPDATE_NOTES_H)
-                                .overflow_y_scroll()
-                                .child(note(update::plain_notes(&release.notes, 600), look))
-                                .test_support(),
-                        )
-                        .children(
-                            self.opts
-                                .install
-                                .how_to_update()
-                                .map(|how| note(how, look).id("update-how-text").test_support()),
-                        )
-                        .children(
-                            self.opts
-                                .install
-                                .update_command(release)
-                                .map(|cmd| command_box("update-copy-command", cmd, look)),
-                        )
-                    })
+                    .child(
+                        Collapsible::new()
+                            .motion_id("update-notes-drawer")
+                            .open(self.update_open)
+                            .content(notes),
+                    )
                     .child(buttons)
             }
             UpdateState::Installing(release) => column.child(
                 h_flex()
                     .gap(space::SM)
-                    .child(Spinner::new().xsmall().color(look.c(|p| p.text_muted)))
+                    .child(super::stage::reveal(
+                        div().child(Spinner::new().xsmall().color(look.c(|p| p.text_muted))),
+                        "update-installing-spin",
+                        cx,
+                    ))
                     .child(line(tf("Installing Revry {0}...", &[&release.version]))),
             ),
             UpdateState::Ready(version) => column
@@ -2638,7 +2651,8 @@ impl RevryApp {
             UpdateState::Failed(e) => column.child(error_line("update-error", e.clone(), look)),
             _ => return None,
         };
-        Some(column.into_any_element())
+        // The banner rises in once; a state change inside keeps it.
+        Some(enter(column, "update-banner-in", cx.reduce_motion()))
     }
 
     /// One item of the rail: an icon over its label. The background and the

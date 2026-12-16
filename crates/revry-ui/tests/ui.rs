@@ -1420,8 +1420,9 @@ async fn a_new_release_shows_a_note_that_explains_how_to_update(cx: &mut TestApp
         assert!(window.try_find("update-install").is_none());
         window.click("update-how", cx);
         window.render_frame(cx);
-        assert!(window.find("update-notes").visible());
-        assert!(window.find("update-how-text").visible());
+        // The notes open as a drawer: they exist at once and grow in.
+        window.find("update-notes");
+        window.find("update-how-text");
     })
     .unwrap();
 }
