@@ -176,6 +176,16 @@ impl InstallKind {
         }
     }
 
+    /// The terminal command that installs `release` over a system package
+    /// (deb, rpm or PKGBUILD), which the app cannot replace itself.
+    pub fn update_command(&self, release: &Release) -> Option<String> {
+        if *self != Self::Package {
+            return None;
+        }
+        let os = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+        update_command(distro(&os), release)
+    }
+
     /// The program that starts the new UI after an update.
     pub fn restart_program(&self) -> Option<PathBuf> {
         match self {
@@ -274,6 +284,59 @@ impl Ord for Version {
 pub struct Asset {
     pub name: String,
     pub url: String,
+}
+
+/// The family of a Linux distribution, by its package format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Distro {
+    Arch,
+    Debian,
+    Fedora,
+    Other,
+}
+
+/// The family in the text of `/etc/os-release` (`ID` and `ID_LIKE`).
+pub fn distro(os_release: &str) -> Distro {
+    let ids: Vec<&str> = os_release
+        .lines()
+        .filter_map(|l| l.strip_prefix("ID=").or_else(|| l.strip_prefix("ID_LIKE=")))
+        .flat_map(|v| v.trim_matches('"').split_whitespace())
+        .collect();
+    let any = |names: &[&str]| ids.iter().any(|id| names.contains(id));
+    if any(&["arch"]) {
+        Distro::Arch
+    } else if any(&["debian", "ubuntu"]) {
+        Distro::Debian
+    } else if any(&["fedora", "rhel"]) {
+        Distro::Fedora
+    } else {
+        Distro::Other
+    }
+}
+
+/// The command that installs the package of `release` for `distro`.
+/// `None` when the release has no package for it.
+pub fn update_command(distro: Distro, release: &Release) -> Option<String> {
+    let url = |wanted: fn(&str) -> bool| {
+        release
+            .assets
+            .iter()
+            .find(|a| wanted(&a.name))
+            .map(|a| a.url.clone())
+    };
+    match distro {
+        Distro::Arch => url(|n| n == "revry.PKGBUILD").map(|u| {
+            format!(
+                "mkdir -p ~/revry-pkg && cd ~/revry-pkg && curl -fLo PKGBUILD {u} && makepkg -si"
+            )
+        }),
+        Distro::Debian => url(|n| n.ends_with("_amd64.deb"))
+            .map(|u| format!("curl -fLo /tmp/revry.deb {u} && sudo apt install /tmp/revry.deb")),
+        Distro::Fedora => {
+            url(|n| n.ends_with(".x86_64.rpm")).map(|u| format!("sudo dnf install {u}"))
+        }
+        Distro::Other => None,
+    }
 }
 
 /// A published release that is newer than this build.
@@ -732,6 +795,51 @@ pub enum UpdateState {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn distro_comes_from_id_and_id_like() {
+        assert_eq!(distro("ID=cachyos\nID_LIKE=arch\n"), Distro::Arch);
+        assert_eq!(distro("ID=ubuntu\nID_LIKE=debian\n"), Distro::Debian);
+        assert_eq!(
+            distro("ID=linuxmint\nID_LIKE=\"ubuntu debian\"\n"),
+            Distro::Debian
+        );
+        assert_eq!(distro("ID=fedora\n"), Distro::Fedora);
+        assert_eq!(distro("ID=nixos\n"), Distro::Other);
+    }
+
+    #[test]
+    fn update_command_uses_the_package_of_the_release() {
+        let asset = |name: &str| Asset {
+            name: name.into(),
+            url: format!("https://x/{name}"),
+        };
+        let r = Release {
+            version: "0.2.0".into(),
+            notes: String::new(),
+            page: String::new(),
+            assets: vec![
+                asset("revry_0.2.0_amd64.deb"),
+                asset("revry-0.2.0-1.x86_64.rpm"),
+                asset("revry.PKGBUILD"),
+            ],
+        };
+        assert_eq!(
+            update_command(Distro::Fedora, &r).unwrap(),
+            "sudo dnf install https://x/revry-0.2.0-1.x86_64.rpm"
+        );
+        assert!(
+            update_command(Distro::Debian, &r)
+                .unwrap()
+                .contains("apt install /tmp/revry.deb")
+        );
+        assert!(
+            update_command(Distro::Arch, &r)
+                .unwrap()
+                .contains("curl -fLo PKGBUILD https://x/revry.PKGBUILD")
+        );
+        assert_eq!(update_command(Distro::Other, &r), None);
+    }
+
     use super::*;
     use std::io::{BufRead, BufReader};
     use std::net::TcpListener;

@@ -10,8 +10,8 @@ use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_fl
 use gpui_kit::prelude::*;
 use gpui_kit::{Animation, AnimationExt, AnyElement};
 use gpui_kit::{
-    App, Div, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, Rems, RenderOnce,
-    SharedString, Stateful, Styled, Window, div, relative, transparent_black,
+    App, ClipboardItem, Div, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, Rems,
+    RenderOnce, SharedString, Stateful, Styled, Window, div, relative, transparent_black,
 };
 
 use crate::assets::{PENCIL, TRASH};
@@ -357,6 +357,38 @@ pub fn note(text_: impl Into<SharedString>, look: &Look) -> Div {
         .text_size(text::DETAIL)
         .text_color(look.c(|p| p.text_muted))
         .child(text_.into())
+}
+
+/// A terminal command to copy: what to run, the command in the mono font,
+/// and a Copy button.
+pub fn command_box(id: &'static str, command: String, look: &Look) -> Div {
+    gpui_kit::component::v_flex()
+        .gap(space::XS)
+        .child(note(t("Run this in a terminal to update:"), look))
+        .child(
+            div()
+                .p(space::SM)
+                .rounded(size::RADIUS)
+                .bg(look.c(|p| p.canvas))
+                .border_1()
+                .border_color(look.c(|p| p.border))
+                .font_family(look.mono_font())
+                .text_size(text::DETAIL)
+                .text_color(look.c(|p| p.text))
+                .child(command.clone()),
+        )
+        .child(
+            h_flex().child(
+                Button::new(id)
+                    .small()
+                    .outline()
+                    .label(t("Copy command"))
+                    .tooltip(t("Copy the command to the clipboard"))
+                    .on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(command.clone()))
+                    }),
+            ),
+        )
 }
 
 /// An error line: a warning icon and the text in `danger_text`.

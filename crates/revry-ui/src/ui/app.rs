@@ -26,8 +26,8 @@ use revry_core::ipc::{DaemonInfo, Request, Response};
 use super::setup::{Mode, Setup, SetupEvent, SetupOptions};
 use super::stage::{Stage, StageClip, StageEvent};
 use super::widgets::{
-    ClipAction, Eased, Segment, clip_menu, dot, enter, error_line, favorite_icon, key_hint,
-    message, note, segmented, star_pop,
+    ClipAction, Eased, Segment, clip_menu, command_box, dot, enter, error_line, favorite_icon,
+    key_hint, message, note, segmented, star_pop,
 };
 use super::*;
 use crate::autostart;
@@ -2559,6 +2559,12 @@ impl RevryApp {
                                 .install
                                 .how_to_update()
                                 .map(|how| note(how, look).id("update-how-text").test_support()),
+                        )
+                        .children(
+                            self.opts
+                                .install
+                                .update_command(release)
+                                .map(|cmd| command_box("update-copy-command", cmd, look)),
                         )
                     })
                     .child(buttons)

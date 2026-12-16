@@ -23,7 +23,9 @@ use crate::prefs::CloseAction;
 use crate::setup::{self, BUFFER_CHOICES, Category, FPS_CHOICES, Quality};
 use crate::tokens::{Look, ThemeName, TypePreset, size, space, text};
 use crate::ui::stage::reveal;
-use crate::ui::widgets::{Segment, error_line, field_row, note, recommended_button, segmented};
+use crate::ui::widgets::{
+    Segment, command_box, error_line, field_row, note, recommended_button, segmented,
+};
 use crate::update::{self, UpdateState};
 
 /// The links of the About page: label and address.
@@ -1254,6 +1256,12 @@ impl Setup {
                             .child(update::plain_notes(&release.notes, NOTES_MAX)),
                     )
                     .children(self.opts.install.how_to_update().map(|how| note(how, look)))
+                    .children(
+                        self.opts
+                            .install
+                            .update_command(release)
+                            .map(|cmd| command_box("about-copy-command", cmd, look)),
+                    )
                     .child(
                         h_flex()
                             .gap(space::SM)

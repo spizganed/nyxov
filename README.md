@@ -57,17 +57,18 @@ It uses the network only for:
 
 ## Install
 
-Download the latest release from [GitHub Releases](https://github.com/spizganed/revry/releases/latest). Dependencies are bundled or pulled in by your package manager.
+Get the file for your system from [GitHub Releases](https://github.com/spizganed/revry/releases/latest). Pick the recommended one:
 
-| System | File | How to install |
-| --- | --- | --- |
-| **Windows 11** | `Revry-<ver>-windows-x64-setup.exe` | Run the installer |
-| **Debian / Ubuntu** | `revry_<ver>_amd64.deb` | `sudo apt install ./revry_<ver>_amd64.deb` |
-| **Fedora** | `revry-<ver>-1.x86_64.rpm` | `sudo dnf install ./revry-<ver>-1.x86_64.rpm` |
-| **Arch / CachyOS / EndeavourOS** | `revry.PKGBUILD` *(or the AppImage)* | See the command below |
-| **Any Linux (AppImage)** | `Revry-<ver>-x86_64.AppImage` | `chmod +x Revry-*.AppImage && ./Revry-*.AppImage` |
-| **Flatpak** | `packaging/linux/flatpak/dev.revry.Revry.yml` | See [docs/INSTALL.md](docs/INSTALL.md#flatpak) |
+| Your system | Recommended download | Install | Updates |
+| --- | --- | --- | --- |
+| **Windows 11** | `Revry-<ver>-windows-x64-setup.exe` | Run the installer | In the app, automatic |
+| **Arch, CachyOS, EndeavourOS, Manjaro** | `revry.PKGBUILD` (a pacman package) | The command below | The app shows the command |
+| **Ubuntu 26.04+, Debian testing / sid** | `revry_<ver>_amd64.deb` | `sudo apt install ./revry_<ver>_amd64.deb` | The app shows the command |
+| **Fedora 43–44** (with [RPM Fusion](https://rpmfusion.org/Configuration)) | `revry-<ver>-1.x86_64.rpm` | `sudo dnf install ./revry-<ver>-1.x86_64.rpm` | The app shows the command |
+| **Any other Linux**, Fedora 45+ | `Revry-<ver>-x86_64.AppImage` | `chmod +x Revry-*.AppImage && ./Revry-*.AppImage` | In the app, automatic |
 
+- **Not sure?** On Linux, take the AppImage: it runs on most distributions and updates itself. A package (deb, rpm, PKGBUILD) shows up in your package manager instead, but is not in a distribution repository, so your system updater does not update it: Revry shows the exact command to run when a new release is out.
+- **Too old:** Ubuntu 24.04 and Debian 13 cannot run Revry yet (it needs FFmpeg 8 and a newer glibc).
 - **Arch:** there is no AUR package yet (AUR sign-ups are locked). This builds a pacman package from the latest release with its dependencies; run it again to update:
   ```sh
   mkdir -p ~/revry-pkg && cd ~/revry-pkg && curl -fLo PKGBUILD https://github.com/spizganed/revry/releases/latest/download/revry.PKGBUILD && makepkg -si
