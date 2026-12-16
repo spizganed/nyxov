@@ -103,6 +103,7 @@
 "Choose from the games and apps that run now" = "現在動作中のゲームとアプリから選択"
 "Choose the folder for your clips" = "クリップの保存先フォルダを選択"
 "Choose the input device recorded to the Mic track." = "Mic トラックに録音する入力デバイスを選択します。"
+"The Mic track records the Windows default microphone. Change it in the Windows sound settings." = "Mic トラックは Windows の既定のマイクを録音します。Windows のサウンド設定で変更できます。"
 "Choose what Revry keeps in the replay buffer. You can change it later in Settings." = "Revry がリプレイバッファに保持する内容を選びます。あとで設定から変更できます。"
 "Choose what happens when you click the close button. You can change this anytime in Settings." = "閉じるボタンをクリックしたときの動作を選択してください。設定からいつでも変更できます。"
 "Choose whether Revry starts when you log in, how it checks for updates, and what closing the window does." = "ログイン時に Revry を起動するか、アップデートの確認方法、ウィンドウを閉じたときの動作を選びます。"

@@ -600,7 +600,12 @@ impl Setup {
         };
         field_row(
             t("Microphone"),
-            Some(t("Choose the input device recorded to the Mic track.").into()),
+            // Windows has no public way to switch the default microphone.
+            Some(if cfg!(windows) {
+                t("The Mic track records the Windows default microphone. Change it in the Windows sound settings.").into()
+            } else {
+                t("Choose the input device recorded to the Mic track.").into()
+            }),
             control,
             look,
         )

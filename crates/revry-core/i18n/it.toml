@@ -103,6 +103,7 @@
 "Choose from the games and apps that run now" = "Scegli tra i giochi e le app in esecuzione adesso"
 "Choose the folder for your clips" = "Scegli la cartella per le tue clip"
 "Choose the input device recorded to the Mic track." = "Scegli il dispositivo di ingresso registrato nella traccia Mic."
+"The Mic track records the Windows default microphone. Change it in the Windows sound settings." = "La traccia Mic registra il microfono predefinito di Windows. Cambialo nelle impostazioni audio di Windows."
 "Choose what Revry keeps in the replay buffer. You can change it later in Settings." = "Scegli cosa conserva Revry nel buffer di replay. Puoi cambiarlo più tardi nelle Impostazioni."
 "Choose what happens when you click the close button. You can change this anytime in Settings." = "Scegli cosa succede quando clicchi il pulsante di chiusura. Puoi cambiarlo in qualsiasi momento nelle Impostazioni."
 "Choose whether Revry starts when you log in, how it checks for updates, and what closing the window does." = "Scegli se Revry si avvia all'accesso, come cerca gli aggiornamenti e cosa fa la chiusura della finestra."

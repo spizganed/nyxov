@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, S_OK};
 use windows::Win32::Media::Audio::{
     AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR, AUDCLNT_SHAREMODE_SHARED,
@@ -34,6 +35,7 @@ use windows::Win32::Media::Audio::{
     PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE, VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
     WAVEFORMATEX, eCapture, eConsole, eRender,
 };
+use windows::Win32::System::Com::STGM_READ;
 use windows::Win32::System::Com::StructuredStorage::{
     PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0,
 };
@@ -415,7 +417,7 @@ impl WasapiStream {
                 return DrainStatus::Failed(format!("GetBuffer: {e}"));
             }
 
-            let sample_count = (num_frames as usize) * (CHANNELS as usize);
+            let sample_count = (num_frames as usize) * CHANNELS;
             if num_frames == 0 {
                 let _ = unsafe { self.capture.ReleaseBuffer(0) };
                 continue;
@@ -679,6 +681,73 @@ fn ancestors(pid: u32, procs: &HashMap<u32, ProcessEntry>) -> impl Iterator<Item
     .take(64)
 }
 
+/// COM for this thread (multithreaded), released on drop. A thread that
+/// already runs COM in another mode keeps it.
+struct ComGuard(bool);
+
+impl ComGuard {
+    fn init() -> Self {
+        Self(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok())
+    }
+}
+
+impl Drop for ComGuard {
+    fn drop(&mut self) {
+        if self.0 {
+            unsafe { CoUninitialize() };
+        }
+    }
+}
+
+/// The node of an app audio session, as the capture loop routes it.
+fn app_node(
+    pid: u32,
+    display_name: Option<String>,
+    procs: &HashMap<u32, ProcessEntry>,
+) -> NodeInfo {
+    let exe = procs.get(&pid).map(|p| p.exe.clone());
+    NodeInfo {
+        id: pid_to_node_id(pid),
+        serial: u64::from(pid),
+        node_name: exe.clone().unwrap_or_else(|| format!("pid-{pid}")),
+        kind: NodeKind::AppOutput,
+        app_name: display_name,
+        binary: exe,
+    }
+}
+
+fn device_enumerator() -> Option<IMMDeviceEnumerator> {
+    unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }.ok()
+}
+
+/// The apps with an audio session now, for the settings list. Works
+/// without the daemon.
+pub fn playing_apps() -> Vec<NodeInfo> {
+    let _com = ComGuard::init();
+    let Some(enumerator) = device_enumerator() else {
+        return Vec::new();
+    };
+    let procs = snapshot_processes();
+    enumerate_sessions(&enumerator)
+        .into_iter()
+        .map(|(pid, name)| app_node(pid, name, &procs))
+        .collect()
+}
+
+/// The name of the default microphone (what the Mic track records), `None`
+/// when there is none.
+pub fn default_mic_name() -> Option<String> {
+    let _com = ComGuard::init();
+    let device = unsafe {
+        device_enumerator()?
+            .GetDefaultAudioEndpoint(eCapture, eConsole)
+            .ok()?
+    };
+    let store = unsafe { device.OpenPropertyStore(STGM_READ) }.ok()?;
+    let name = unsafe { store.GetValue(&PKEY_Device_FriendlyName) }.ok()?;
+    Some(name.to_string()).filter(|n| !n.trim().is_empty())
+}
+
 fn pid_to_node_id(pid: u32) -> u32 {
     pid | 0x8000_0000
 }
@@ -711,15 +780,7 @@ fn sync_app_streams(
     let mut candidates = Vec::with_capacity(sessions.len());
     let mut excluded = Vec::new();
     for (pid, display_name) in sessions {
-        let exe = procs.get(&pid).map(|p| p.exe.clone());
-        let node = NodeInfo {
-            id: pid_to_node_id(pid),
-            serial: u64::from(pid),
-            node_name: exe.clone().unwrap_or_else(|| format!("pid-{pid}")),
-            kind: NodeKind::AppOutput,
-            app_name: display_name,
-            binary: exe,
-        };
+        let node = app_node(pid, display_name, &procs);
         match classify(&node, rules, None) {
             Some(track) => candidates.push((pid, track, node)),
             None => excluded.push(pid),
@@ -794,18 +855,7 @@ fn run_wasapi(
     nodes: Arc<Mutex<Vec<NodeInfo>>>,
     chunks: SyncSender<AudioChunk>,
 ) -> Result<(), AudioError> {
-    let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-    let com_init = hr.is_ok();
-    struct ComGuard(bool);
-    impl Drop for ComGuard {
-        fn drop(&mut self) {
-            if self.0 {
-                unsafe { CoUninitialize() };
-            }
-        }
-    }
-    let _guard = ComGuard(com_init);
-
+    let _com = ComGuard::init();
     let enumerator: IMMDeviceEnumerator =
         unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
             .map_err(|e| AudioError::Wasapi(format!("CoCreateInstance MMDeviceEnumerator: {e}")))?;

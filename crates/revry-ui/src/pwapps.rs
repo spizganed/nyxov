@@ -1,7 +1,8 @@
 //! The apps that play sound now, and the audio track each one goes to.
 //!
-//! The UI runs `pw-dump` (part of PipeWire) and reads its JSON, so the list
-//! works before the daemon runs (first launch). The track comes from the
+//! On Linux the UI runs `pw-dump` (part of PipeWire) and reads its JSON; on
+//! Windows it reads the WASAPI audio sessions. Either way the list works
+//! before the daemon runs (first launch). The track comes from the
 //! same classifier as the daemon (`revry_audio::classify`).
 
 #[cfg(target_os = "linux")]
@@ -42,11 +43,7 @@ pub struct AudioApp {
 /// app name, sorted by name.
 pub fn parse(json: &str, split: bool) -> Result<Vec<AudioApp>, String> {
     let v: Value = serde_json::from_str(json).map_err(|e| tf("cannot read pw-dump: {0}", &[&e]))?;
-    let rules = RoutingRules {
-        split,
-        ..RoutingRules::default()
-    };
-    let mut apps: Vec<AudioApp> = Vec::new();
+    let mut nodes = Vec::new();
     for obj in v.as_array().into_iter().flatten() {
         if obj.get("type").and_then(Value::as_str) != Some("PipeWire:Interface:Node") {
             continue;
@@ -58,7 +55,7 @@ pub fn parse(json: &str, split: bool) -> Result<Vec<AudioApp>, String> {
         if text("media.class").as_deref() != Some("Stream/Output/Audio") {
             continue;
         }
-        let node = NodeInfo {
+        nodes.push(NodeInfo {
             id: obj.get("id").and_then(Value::as_u64).unwrap_or(0) as u32,
             serial: props
                 .get("object.serial")
@@ -68,7 +65,20 @@ pub fn parse(json: &str, split: bool) -> Result<Vec<AudioApp>, String> {
             kind: NodeKind::AppOutput,
             app_name: text("application.name"),
             binary: text("application.process.binary"),
-        };
+        });
+    }
+    Ok(apps_of(nodes, split))
+}
+
+/// The apps of these app output nodes and the track each goes to. One
+/// entry for each app name, sorted by name.
+fn apps_of(nodes: Vec<NodeInfo>, split: bool) -> Vec<AudioApp> {
+    let rules = RoutingRules {
+        split,
+        ..RoutingRules::default()
+    };
+    let mut apps: Vec<AudioApp> = Vec::new();
+    for node in nodes {
         let Some(name) = node
             .app_name
             .clone()
@@ -95,7 +105,7 @@ pub fn parse(json: &str, split: bool) -> Result<Vec<AudioApp>, String> {
         });
     }
     apps.sort_by_key(|a| a.name.to_lowercase());
-    Ok(apps)
+    apps
 }
 
 /// One audio input source (microphone) from PipeWire.
@@ -188,7 +198,21 @@ pub fn detect_all(split: bool) -> Result<(Vec<AudioApp>, Vec<AudioSource>), Stri
     Ok((apps, sources))
 }
 
-#[cfg(not(target_os = "linux"))]
+/// Read the apps with an audio session (WASAPI) and the default
+/// microphone, the one the Mic track records.
+#[cfg(target_os = "windows")]
+pub fn detect_all(split: bool) -> Result<(Vec<AudioApp>, Vec<AudioSource>), String> {
+    let apps = apps_of(revry_audio::playing_apps(), split);
+    let mic = revry_audio::default_mic_name().map(|description| AudioSource {
+        id: 0,
+        name: "default".into(),
+        description,
+        is_default: true,
+    });
+    Ok((apps, mic.into_iter().collect()))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
 pub fn detect_all(_split: bool) -> Result<(Vec<AudioApp>, Vec<AudioSource>), String> {
     Ok((Vec::new(), Vec::new()))
 }
@@ -226,15 +250,9 @@ pub fn set_default_source(_source: &AudioSource) -> Result<(), String> {
     Ok(())
 }
 
-/// Run `pw-dump` and read the apps. An error says what to do.
-#[cfg(target_os = "linux")]
+/// Read the apps that play sound now. An error says what to do.
 pub fn detect(split: bool) -> Result<Vec<AudioApp>, String> {
     detect_all(split).map(|(apps, _)| apps)
-}
-
-#[cfg(not(target_os = "linux"))]
-pub fn detect(_split: bool) -> Result<Vec<AudioApp>, String> {
-    Ok(Vec::new())
 }
 
 #[cfg(test)]

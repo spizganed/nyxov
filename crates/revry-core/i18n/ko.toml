@@ -103,6 +103,7 @@
 "Choose from the games and apps that run now" = "지금 실행 중인 게임과 앱에서 선택"
 "Choose the folder for your clips" = "클립을 저장할 폴더 선택"
 "Choose the input device recorded to the Mic track." = "Mic 트랙에 녹음할 입력 장치를 선택하세요."
+"The Mic track records the Windows default microphone. Change it in the Windows sound settings." = "Mic 트랙은 Windows 기본 마이크를 녹음합니다. Windows 소리 설정에서 바꾸세요."
 "Choose what Revry keeps in the replay buffer. You can change it later in Settings." = "Revry가 리플레이 버퍼에 보관할 내용을 선택하세요. 나중에 설정에서 바꿀 수 있습니다."
 "Choose what happens when you click the close button. You can change this anytime in Settings." = "닫기 버튼을 눌렀을 때 동작을 선택하세요. 설정에서 언제든 바꿀 수 있습니다."
 "Choose whether Revry starts when you log in, how it checks for updates, and what closing the window does." = "로그인할 때 Revry를 시작할지, 업데이트를 어떻게 확인할지, 창을 닫으면 어떻게 할지 선택하세요."
