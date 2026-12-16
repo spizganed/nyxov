@@ -45,7 +45,7 @@ fn collect_keys(src: &str, keys: &mut BTreeSet<String>) {
                         Some('t') => key.push('\t'),
                         // Line continuation: Rust drops the newline and the
                         // leading whitespace of the next line.
-                        Some('\n') => chars = chars.as_str().trim_start().chars(),
+                        Some('\r' | '\n') => chars = chars.as_str().trim_start().chars(),
                         Some('u') => {
                             let rest = chars.as_str();
                             let close = rest.find('}').expect("\\u{...} escape");
