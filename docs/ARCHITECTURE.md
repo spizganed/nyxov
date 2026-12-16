@@ -23,7 +23,7 @@ Startup:
 Who starts the daemon:
 
 - The systemd user unit of the deb, rpm and AUR packages.
-- An XDG autostart entry, `$XDG_CONFIG_HOME/autostart/dev.revry.Revry.Daemon.desktop`. The UI writes it at each start and when the "Start with system" switch changes (`autostart.rs`, `ui.toml` key `start_with_system`, default on), and removes it when the switch is off. `Exec` is `"$APPIMAGE" daemon` in an AppImage, else the `revry` CLI next to `revry-ui` with `daemon`. A moved AppImage gets a new entry at the next UI start. Flatpak writes no entry (it needs the Background portal).
+- An XDG autostart entry, `$XDG_CONFIG_HOME/autostart/dev.revry.Revry.Daemon.desktop`. The UI writes it at each start (after the first-launch wizard, which asks) and when the "Start with system" switch changes (`autostart.rs`, `ui.toml` key `start_with_system`, default on), and removes it when the switch is off. `Exec` is `"$APPIMAGE" daemon` in an AppImage, else the `revry` CLI next to `revry-ui` with `daemon`. A moved AppImage gets a new entry at the next UI start. Flatpak writes no entry (it needs the Background portal). An AppImage also writes its launcher `$XDG_DATA_HOME/applications/dev.revry.Revry.desktop` and the 256 px icon at each UI start: the portal accepts the app ID only when that file exists.
 - The UI: its first status poll that finds no daemon starts one (not during the first-launch wizard, which starts it at the end), and the footer Start button does it later. In an AppImage the UI runs `$APPIMAGE daemon`, so the daemon has its own mount and outlives the UI.
 
 `revry daemon` replaces the CLI process with the `revry-daemon` next to it, else from `PATH`. Two starters are harmless: a daemon that finds a live socket logs one line and exits with code 0.

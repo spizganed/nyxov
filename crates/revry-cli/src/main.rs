@@ -44,6 +44,8 @@ enum Cmd {
 }
 
 fn main() -> ExitCode {
+    // SAFETY: no thread runs yet.
+    unsafe { revry_core::appimage::restore_host_env() };
     match run(Cli::parse().command.unwrap_or(Cmd::Ui)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(msg) => {

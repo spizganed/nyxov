@@ -37,6 +37,8 @@ struct Args {
 }
 
 fn main() -> ExitCode {
+    // SAFETY: no thread runs yet.
+    unsafe { revry_core::appimage::restore_host_env() };
     logger::init();
     set_process_name();
     let args = Args::parse();

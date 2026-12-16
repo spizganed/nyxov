@@ -33,7 +33,8 @@ chmod +x Revry-<ver>-x86_64.AppImage
 - Bundles FFmpeg 8 and core runtime libraries, so it works on distros shipping newer or older FFmpeg versions (including Arch and Fedora 45+).
 - Built on Ubuntu 26.04: it needs that glibc or newer, so it does not start on Ubuntu 24.04 or Debian 13.
 - Opening the app starts the background daemon automatically.
-- By default, the AppImage creates an XDG autostart entry so the daemon starts at login. You can turn this off under **Settings → Recording → Start with system**.
+- The setup wizard asks whether the daemon starts at login. You can change it later under **Settings → Recording → Start with system**.
+- On each start, the AppImage adds Revry to your app menu (`~/.local/share/applications/dev.revry.Revry.desktop`). The save key needs this entry on Wayland. To remove Revry, delete the AppImage, that file, and `~/.config/autostart/dev.revry.Revry.Daemon.desktop`.
 - To run the daemon in the foreground manually, use `revry daemon`.
 
 ### Ubuntu 26.04 / Debian (`.deb`)

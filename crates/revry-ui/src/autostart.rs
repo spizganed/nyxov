@@ -3,6 +3,9 @@
 //! `reconcile` makes the file match the `start_with_system` preference.
 //! The UI calls it at each start and when the switch changes, so a moved
 //! or renamed AppImage gets a fresh entry.
+//!
+//! An AppImage also gets its own launcher (`install_launcher`), which the
+//! portal needs to accept the app ID.
 
 #[cfg(not(target_os = "windows"))]
 use std::ffi::OsStr;
@@ -104,6 +107,67 @@ pub fn apply(enabled: bool) {
     let exec = exec_line(std::env::var_os("APPIMAGE").as_deref(), cli.as_deref());
     if let Err(e) = reconcile(home, enabled, &exec) {
         log::warn!("autostart entry: {e}");
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+/// The app's own desktop entry for an AppImage. The portal accepts the
+/// app ID `dev.revry.Revry` only when this file exists, and without the app
+/// ID GlobalShortcuts refuses the save key.
+fn launcher(appimage: &str) -> String {
+    format!(
+        "[Desktop Entry]\n\
+         Type=Application\n\
+         Name=Revry\n\
+         Comment=Instant replay clips with hardware encoding\n\
+         Exec={}\n\
+         TryExec={appimage}\n\
+         Icon=revry\n\
+         Terminal=false\n\
+         Categories=AudioVideo;Video;Recorder;\n",
+        quote(appimage)
+    )
+}
+
+#[cfg(not(target_os = "windows"))]
+/// Write `dev.revry.Revry.desktop` and the icon below `data_home` for the
+/// AppImage at `appimage`. The icon comes from the mounted image `appdir`.
+/// Files that are already right stay untouched.
+pub fn install_launcher(data_home: &Path, appimage: &str, appdir: &Path) -> io::Result<()> {
+    const ICON: &str = "icons/hicolor/256x256/apps/revry.png";
+    let icon = data_home.join(ICON);
+    if !icon.exists() {
+        std::fs::create_dir_all(icon.parent().unwrap_or(data_home))?;
+        std::fs::copy(appdir.join("usr/share").join(ICON), &icon)?;
+    }
+    let path = data_home.join("applications/dev.revry.Revry.desktop");
+    let want = launcher(appimage);
+    if std::fs::read_to_string(&path).is_ok_and(|have| have == want) {
+        return Ok(());
+    }
+    std::fs::create_dir_all(path.parent().unwrap_or(data_home))?;
+    let tmp = path.with_extension("desktop.tmp");
+    std::fs::write(&tmp, want)?;
+    std::fs::rename(&tmp, &path)
+}
+
+#[cfg(not(target_os = "windows"))]
+/// `install_launcher` with the real environment, in an AppImage only.
+/// Logs a failure.
+pub fn apply_launcher() {
+    let (Some(image), Some(appdir)) = (std::env::var_os("APPIMAGE"), std::env::var_os("APPDIR"))
+    else {
+        return;
+    };
+    let Some(data_home) = std::env::var_os("XDG_DATA_HOME")
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".local/share")))
+    else {
+        return;
+    };
+    if let Err(e) = install_launcher(&data_home, &image.to_string_lossy(), Path::new(&appdir)) {
+        log::warn!("AppImage launcher: {e}");
     }
 }
 
@@ -279,5 +343,22 @@ mod tests {
         assert!(!file.exists());
         // Removing a missing file is fine.
         reconcile(dir.path(), false, "").unwrap();
+    }
+
+    #[test]
+    fn install_launcher_writes_the_entry_and_the_icon() {
+        let data = tempfile::tempdir().unwrap();
+        let appdir = tempfile::tempdir().unwrap();
+        let icon = "usr/share/icons/hicolor/256x256/apps/revry.png";
+        std::fs::create_dir_all(appdir.path().join(icon).parent().unwrap()).unwrap();
+        std::fs::write(appdir.path().join(icon), b"png").unwrap();
+        install_launcher(data.path(), "/a b/Revry.AppImage", appdir.path()).unwrap();
+        let text =
+            std::fs::read_to_string(data.path().join("applications/dev.revry.Revry.desktop"))
+                .unwrap();
+        assert!(text.contains("Exec=\"/a b/Revry.AppImage\"\n"), "{text}");
+        assert!(text.contains("TryExec=/a b/Revry.AppImage\n"), "{text}");
+        let copied = data.path().join("icons/hicolor/256x256/apps/revry.png");
+        assert_eq!(std::fs::read(copied).unwrap(), b"png");
     }
 }

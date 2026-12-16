@@ -1,6 +1,7 @@
 //! Revry core: user config, GPU encoder profiles, the GPU prober and the
 //! profile resolver, the IPC protocol, and translations.
 
+pub mod appimage;
 pub mod config;
 pub mod gnome;
 pub mod gpu;

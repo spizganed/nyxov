@@ -405,7 +405,12 @@ impl RevryApp {
         };
         app.rescan(cx);
         if app.opts.background {
-            autostart::apply(app.prefs.start_with_system);
+            // On the first launch the wizard asks first (see `on_setup`).
+            if !app.opts.first_launch {
+                autostart::apply(app.prefs.start_with_system);
+            }
+            #[cfg(not(target_os = "windows"))]
+            autostart::apply_launcher();
         }
         // An AppImage update stops the old daemon and asks the new app
         // to start its own one (see `restart`).
@@ -596,6 +601,9 @@ impl RevryApp {
             SetupEvent::Saved { config, finish } => {
                 self.apply_config(*config, finish, cx);
                 if finish {
+                    if self.opts.background {
+                        autostart::apply(self.prefs.start_with_system);
+                    }
                     self.setup = None;
                     self._setup_events = None;
                     self.close_setup(window, cx);
