@@ -79,7 +79,7 @@ pub fn to_video_frame<'a>(
     f: &'a CapturedFrame,
     scratch: &'a mut Vec<u8>,
 ) -> Result<VideoFrame<'a>, ConvertError> {
-    #[allow(unreachable_patterns)]
+    #[allow(irrefutable_let_patterns)] // Windows has no DmaBuf variant.
     let FrameData::Shm { bytes, stride } = &f.data else {
         return Err(ConvertError::DmaBuf);
     };

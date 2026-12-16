@@ -24,7 +24,7 @@ mod egl;
 #[cfg(target_os = "linux")]
 mod vaapi;
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 use std::ffi::CString;
 #[cfg(target_os = "linux")]
 use std::os::fd::BorrowedFd;
@@ -206,7 +206,7 @@ impl Drop for BufRef {
 unsafe impl Send for BufRef {}
 
 /// Creates an FFmpeg hardware device context.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 pub(crate) fn hw_device(
     kind: ffi::AVHWDeviceType,
     device: Option<&str>,
@@ -233,7 +233,7 @@ pub(crate) fn hw_device(
 
 /// Creates a hardware frames context of `format` frames with `sw_format`
 /// data on `device`. `pool` 0 gives a dynamic pool.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 pub(crate) fn hw_frames(
     device: &BufRef,
     format: ffi::AVPixelFormat,
