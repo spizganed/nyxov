@@ -168,8 +168,10 @@ impl InstallKind {
         match self {
             Self::AppImage(_) | Self::Tarball(_) | Self::WindowsInstaller(_) => None,
             Self::Flatpak => Some(t("Update with Flathub or your software center.")),
+            // Our deb, rpm and PKGBUILD are not in a distro repository, so
+            // the system updater never sees them.
             Self::Package | Self::Other => Some(t(
-                "Managed by your package manager — update with your system updater or use AppImage for automatic updates.",
+                "To update, install the new release the same way you installed this one. On Arch, run the install command again. The AppImage updates itself.",
             )),
         }
     }
@@ -806,10 +808,10 @@ mod tests {
                 .contains("Flathub")
         );
         assert!(
-            InstallKind::Other
+            InstallKind::Package
                 .how_to_update()
                 .unwrap()
-                .contains("package manager")
+                .contains("run the install command again")
         );
     }
 

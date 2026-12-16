@@ -64,11 +64,14 @@ Download the latest release from [GitHub Releases](https://github.com/spizganed/
 | **Windows 11** | `Revry-<ver>-windows-x64-setup.exe` | Run the installer |
 | **Debian / Ubuntu** | `revry_<ver>_amd64.deb` | `sudo apt install ./revry_<ver>_amd64.deb` |
 | **Fedora** | `revry-<ver>-1.x86_64.rpm` | `sudo dnf install ./revry-<ver>-1.x86_64.rpm` |
-| **Arch / CachyOS / EndeavourOS** | `revry.PKGBUILD` *(or the AppImage)* | `makepkg -si -p revry.PKGBUILD` |
+| **Arch / CachyOS / EndeavourOS** | `revry.PKGBUILD` *(or the AppImage)* | See the command below |
 | **Any Linux (AppImage)** | `Revry-<ver>-x86_64.AppImage` | `chmod +x Revry-*.AppImage && ./Revry-*.AppImage` |
 | **Flatpak** | `packaging/linux/flatpak/dev.revry.Revry.yml` | See [docs/INSTALL.md](docs/INSTALL.md#flatpak) |
 
-- **Arch:** there is no AUR package yet (AUR sign-ups are locked). The release `revry.PKGBUILD` builds and installs Revry with its dependencies.
+- **Arch:** there is no AUR package yet (AUR sign-ups are locked). This builds a pacman package from the latest release with its dependencies; run it again to update:
+  ```sh
+  mkdir -p ~/revry-pkg && cd ~/revry-pkg && curl -fLo PKGBUILD https://github.com/spizganed/revry/releases/latest/download/revry.PKGBUILD && makepkg -si
+  ```
 - **Flatpak:** not on Flathub yet. Build it locally with [docs/INSTALL.md](docs/INSTALL.md#flatpak).
 - **More:** [docs/INSTALL.md](docs/INSTALL.md) covers RPM Fusion on Fedora, the Linux tarball, the save key per desktop and `config.toml`. [docs/BUILD.md](docs/BUILD.md) covers building from source.
 

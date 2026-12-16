@@ -63,10 +63,16 @@ sudo dnf install ./revry-<ver>-1.x86_64.rpm
 You have two easy options:
 
 1. **AppImage (fastest, no build step):** Download `Revry-<ver>-x86_64.AppImage`, run `chmod +x Revry-*.AppImage && ./Revry-*.AppImage`.
-2. **Native package via `makepkg`:** Arch moves to new FFmpeg majors before the prebuilt Linux tarball (FFmpeg 8) can follow. Instead, build a native package using the `revry.PKGBUILD` attached to the release (or `packaging/linux/aur/revry/` / `packaging/linux/aur/revry-git/` in this repo). `makepkg -si` automatically installs all required dependencies:
+2. **Native package via `makepkg`:** Arch moves to new FFmpeg majors before the prebuilt Linux tarball (FFmpeg 8) can follow. Instead, build a native package from the `revry.PKGBUILD` of the latest release. It shows up in pacman and your package manager. Copy and paste this (bash and fish). It installs the build dependencies and asks for your password once:
 
 ```sh
-# Using the release PKGBUILD:
+mkdir -p ~/revry-pkg && cd ~/revry-pkg && curl -fLo PKGBUILD https://github.com/spizganed/revry/releases/latest/download/revry.PKGBUILD && makepkg -si
+```
+
+The package is not in an Arch repository, so `pacman -Syu` does not update it. Revry tells you when a new release is out: run the same command again to update. Remove it with `sudo pacman -R revry`.
+
+```sh
+# Or with a PKGBUILD you downloaded:
 makepkg -si -p revry.PKGBUILD
 
 # Or from a cloned repo (release or main branch):
