@@ -1,3 +1,6 @@
+// The Linux probes (portals, DRM, GNOME) have no caller on Windows.
+#![cfg_attr(windows, allow(dead_code))]
+
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;

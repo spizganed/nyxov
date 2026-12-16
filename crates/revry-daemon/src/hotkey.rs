@@ -135,6 +135,7 @@ pub fn bind_hint(desktop: &str, hotkey: &Hotkey, app_id: &str) -> String {
 pub type Trigger = Arc<dyn Fn() + Send + Sync>;
 
 /// Called when a backend ends without a working hotkey.
+#[cfg(target_os = "linux")]
 type Fallback = Box<dyn FnOnce() + Send>;
 
 const FALLBACK_HINT: &str = "bind `revry clip` in your compositor config instead";

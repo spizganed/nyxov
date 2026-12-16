@@ -247,6 +247,7 @@ pub fn error_text(e: &CloudError) -> String {
 mod tests {
     use super::*;
     use std::sync::Arc;
+    #[cfg(unix)]
     use std::sync::atomic::Ordering;
 
     fn fake() -> (tempfile::TempDir, CloudPaths) {
