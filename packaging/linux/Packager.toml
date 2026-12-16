@@ -54,7 +54,8 @@ generate-desktop-entry = false
 # linuxdeploy needs the desktop file named after the main binary. The
 # portal reads the app ID from the name `dev.revry.Revry.desktop`, so the
 # AppImage ships both names.
-files = { "revry.desktop" = "usr/share/applications/revry.desktop", "dev.revry.Revry.desktop" = "usr/share/applications/dev.revry.Revry.desktop" }
+# The bundled FFmpeg libraries are GPL: ship Ubuntu's licence file for them.
+files = { "revry.desktop" = "usr/share/applications/revry.desktop", "dev.revry.Revry.desktop" = "usr/share/applications/dev.revry.Revry.desktop", "/usr/share/doc/libavcodec62/copyright" = "usr/share/doc/ffmpeg/copyright" }
 # These libraries load plugins or drivers from a path set at build time
 # (Ubuntu: /usr/lib/x86_64-linux-gnu/...). A bundled copy does not find
 # them on other distributions: PipeWire then cannot create a stream, and
