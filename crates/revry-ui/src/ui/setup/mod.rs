@@ -607,8 +607,30 @@ impl Setup {
         cx.notify();
     }
 
-    pub fn set_language(&mut self, language: Language, cx: &mut Context<Self>) {
+    pub fn set_language(
+        &mut self,
+        language: Language,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.language = language;
+        // Placeholders are set when the fields are made: set them again.
+        if let Some(input) = &self.inputs.app {
+            input.update(cx, |s, cx| {
+                s.set_placeholder(crate::i18n::t("Process name, e.g. cs2"), window, cx)
+            });
+        }
+        if let Some(input) = &self.inputs.exclude_app {
+            input.update(cx, |s, cx| {
+                s.set_placeholder(
+                    crate::i18n::t("App or process name, e.g. spotify"),
+                    window,
+                    cx,
+                )
+            });
+        }
+        self.cloud
+            .update(cx, |c, cx| c.refresh_placeholders(window, cx));
         cx.notify();
     }
 

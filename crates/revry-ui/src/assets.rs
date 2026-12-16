@@ -21,7 +21,11 @@ pub const PENCIL: &str = "revry/icons/pencil.svg";
 /// Bin: move to the Trash.
 pub const TRASH: &str = "revry/icons/trash-2.svg";
 
-const ICONS: [(&str, &[u8]); 6] = [
+/// Floppy disk: save the replay buffer as a clip.
+pub const SAVE: &str = "revry/icons/save.svg";
+
+const ICONS: [(&str, &[u8]); 7] = [
+    (SAVE, include_bytes!("../assets/icons/save.svg")),
     (PENCIL, include_bytes!("../assets/icons/pencil.svg")),
     (TRASH, include_bytes!("../assets/icons/trash-2.svg")),
     (VOLUME_ON, include_bytes!("../assets/icons/volume-2.svg")),
@@ -59,7 +63,7 @@ mod tests {
 
     #[test]
     fn serves_the_revry_icons_and_the_kit_icons() {
-        for path in [VOLUME_ON, VOLUME_X, PENCIL, TRASH, MAXIMIZE, MINIMIZE] {
+        for path in [VOLUME_ON, VOLUME_X, PENCIL, TRASH, MAXIMIZE, MINIMIZE, SAVE] {
             let bytes = Assets.load(path).unwrap().unwrap();
             assert!(bytes.starts_with(b"<svg"), "{path}");
         }

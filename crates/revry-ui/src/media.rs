@@ -21,7 +21,7 @@ use ff::{codec, ffi, frame, media};
 use ffmpeg_next as ff;
 use gpui_kit::RenderImage;
 
-use crate::i18n::{t, tf};
+use crate::i18n::t;
 
 /// Initialize FFmpeg once and silence its log.
 pub fn init() {
@@ -694,7 +694,9 @@ pub fn clip_facts(path: &Path) -> Result<ClipFacts, MediaError> {
         .enumerate()
         .map(|(n, s)| {
             let title = revry_encode::stream_title(&s.metadata())
-                .unwrap_or_else(|| tf("Track {0}", &[&(n + 1)]));
+                // Not translated: the title is also the key of the saved
+                // volume and mute, and the daemon titles are English too.
+                .unwrap_or_else(|| format!("Track {}", n + 1));
             // SAFETY: `codecpar` is valid while the input is open.
             let rate = unsafe { (*s.parameters().as_ptr()).bit_rate };
             AudioTrack {

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime};
 
 use gpui_kit::TestSupportExt;
-use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
 use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu};
 use gpui_kit::component::spinner::Spinner;
@@ -1731,7 +1731,7 @@ impl RevryApp {
         cx.notify();
         self.stage.update(cx, |_, cx| cx.notify());
         if let Some(setup) = &self.setup {
-            setup.update(cx, |s, cx| s.set_language(language, cx));
+            setup.update(cx, |s, cx| s.set_language(language, window, cx));
         }
     }
 
@@ -2382,7 +2382,18 @@ impl RevryApp {
             };
             Button::new("save-clip")
                 .small()
-                .outline()
+                .custom(
+                    ButtonCustomVariant::new(cx)
+                        .color(look.c(|p| p.signal))
+                        .foreground(look.c(|p| p.signal_text))
+                        .hover(look.c(|p| p.signal).opacity(0.3))
+                        .hover_foreground(look.c(|p| p.signal_text))
+                        .active(look.c(|p| p.signal).opacity(0.4))
+                        .shadow(false),
+                )
+                .border_1()
+                .border_color(look.c(|p| p.signal).opacity(0.45))
+                .icon(Icon::empty().path(crate::assets::SAVE))
                 .label(t("Save clip"))
                 .tooltip(tip)
                 .disabled(self.saving_clip)
@@ -2420,28 +2431,38 @@ impl RevryApp {
                     .gap(px(2.0))
                     .child(
                         h_flex()
+                            .min_w_0()
                             .items_center()
                             .gap(space::SM)
-                            .px(space::SM)
-                            .py(px(2.0))
-                            .rounded_full()
-                            .bg(look.c(|p| p.canvas))
-                            .border_1()
-                            .border_color(pill_border)
-                            .child(mark)
                             .child(
-                                div()
-                                    .id("status-text")
+                                h_flex()
                                     .min_w_0()
-                                    .truncate()
-                                    .text_size(text::BODY)
-                                    .text_color(text_color)
-                                    .when(matches!(view.tone, Tone::Live | Tone::Warn), |el| {
-                                        el.font_family(look.mono_font())
-                                    })
-                                    .child(view.text)
-                                    .test_support(),
-                            ),
+                                    .items_center()
+                                    .gap(space::SM)
+                                    .px(space::SM)
+                                    .py(px(2.0))
+                                    .rounded_full()
+                                    .bg(look.c(|p| p.canvas))
+                                    .border_1()
+                                    .border_color(pill_border)
+                                    .child(mark)
+                                    .child(
+                                        div()
+                                            .id("status-text")
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_size(text::BODY)
+                                            .text_color(text_color)
+                                            .when(
+                                                matches!(view.tone, Tone::Live | Tone::Warn),
+                                                |el| el.font_family(look.mono_font()),
+                                            )
+                                            .child(view.text)
+                                            .test_support(),
+                                    ),
+                            )
+                            .children(save_clip)
+                            .children(action),
                     )
                     .when_some(view.hint, |el, hint| {
                         el.child(
@@ -2453,8 +2474,6 @@ impl RevryApp {
                         )
                     }),
             )
-            .children(save_clip)
-            .children(action)
     }
 
     /// A quiet note above the status footer when a release is out.

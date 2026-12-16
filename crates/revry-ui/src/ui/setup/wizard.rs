@@ -10,7 +10,6 @@ use gpui_kit::{
     AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Window, div,
 };
-use revry_core::Config;
 
 use super::{Mode, Setup};
 use crate::i18n::{t, tf};
@@ -42,9 +41,10 @@ impl Setup {
         }
     }
 
-    /// Leave the wizard with the default settings.
+    /// Leave the wizard with the settings it started with: the defaults on
+    /// the first launch, the user's config when Settings opened it.
     pub fn wizard_skip(&mut self, cx: &mut Context<Self>) {
-        self.draft = Config::default();
+        self.draft = self.saved.clone();
         self.sync_inputs = true;
         self.save(true, cx);
     }

@@ -2,7 +2,7 @@
 //! and daemon sources must be in every language file with the same `{n}`
 //! placeholders, and the files must hold no unused keys.
 //!
-//! `cargo test -p revry-core --test i18n_coverage -- --ignored --nocapture`
+//! `cargo test -p revry-core --test i18n_coverage -- --nocapture`
 //! prints the missing keys per language. `REVRY_I18N_DUMP=1` also writes the
 //! sorted key list to `target/i18n-keys.txt`.
 
@@ -23,22 +23,36 @@ fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Adds the string-literal keys of `t("...")` and `tf("...", ...)` calls in `src`.
+/// Adds the string-literal keys of `t("...")` and `tf("...", ...)` calls in
+/// `src`. The literal may start on the next line.
 fn collect_keys(src: &str, keys: &mut BTreeSet<String>) {
-    for call in ["t(\"", "tf(\""] {
+    for call in ["t(", "tf("] {
         for (at, _) in src.match_indices(call) {
             let before = src[..at].chars().next_back();
             if before.is_some_and(|c| c.is_alphanumeric() || c == '_') {
                 continue;
             }
+            let Some(literal) = src[at + call.len()..].trim_start().strip_prefix('"') else {
+                continue;
+            };
             let mut key = String::new();
-            let mut chars = src[at + call.len()..].chars();
+            let mut chars = literal.chars();
             while let Some(c) = chars.next() {
                 match c {
                     '"' => break,
                     '\\' => match chars.next() {
                         Some('n') => key.push('\n'),
                         Some('t') => key.push('\t'),
+                        // Line continuation: Rust drops the newline and the
+                        // leading whitespace of the next line.
+                        Some('\n') => chars = chars.as_str().trim_start().chars(),
+                        Some('u') => {
+                            let rest = chars.as_str();
+                            let close = rest.find('}').expect("\\u{...} escape");
+                            let code = u32::from_str_radix(&rest[1..close], 16).unwrap();
+                            key.push(char::from_u32(code).unwrap());
+                            chars = rest[close + 1..].chars();
+                        }
                         Some(other) => key.push(other),
                         None => break,
                     },
@@ -61,7 +75,6 @@ fn placeholders(text: &str) -> BTreeSet<&str> {
 }
 
 #[test]
-#[ignore = "enabled once all strings are translated"]
 fn translations_cover_sources() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();

@@ -153,6 +153,25 @@ impl CloudPanel {
         });
     }
 
+    /// Set the translated placeholders again after a language change.
+    pub fn refresh_placeholders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(f) = &self.fields else {
+            return;
+        };
+        f.client_secret.update(cx, |s, cx| {
+            s.set_placeholder(crate::i18n::t("Client secret"), window, cx)
+        });
+        f.user.update(cx, |s, cx| {
+            s.set_placeholder(crate::i18n::t("User name"), window, cx)
+        });
+        f.password.update(cx, |s, cx| {
+            s.set_placeholder(crate::i18n::t("Password"), window, cx)
+        });
+        f.key_file.update(cx, |s, cx| {
+            s.set_placeholder(crate::i18n::t("~/.ssh/id_ed25519 (optional)"), window, cx)
+        });
+    }
+
     fn form(&self, cx: &Context<Self>) -> Option<ConnectForm> {
         let f = self.fields.as_ref()?;
         let v = |e: &Entity<InputState>| e.read(cx).value().to_string();

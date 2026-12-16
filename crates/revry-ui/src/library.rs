@@ -136,12 +136,12 @@ impl SortKey {
     pub const ALL: [Self; 4] = [Self::Date, Self::Name, Self::Size, Self::Length];
 
     pub fn label(self) -> &'static str {
-        crate::i18n::t(match self {
-            Self::Date => "Date",
-            Self::Name => "Name",
-            Self::Size => "Size",
-            Self::Length => "Length",
-        })
+        match self {
+            Self::Date => crate::i18n::t("Date"),
+            Self::Name => crate::i18n::t("Name"),
+            Self::Size => crate::i18n::t("Size"),
+            Self::Length => crate::i18n::t("Length"),
+        }
     }
 
     pub fn tooltip(self) -> &'static str {
