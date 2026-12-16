@@ -6636,6 +6636,7 @@ version = "0.1.0"
 dependencies = [
  "jiff 0.2.46",
  "libc",
+ "log",
  "postcard",
  "serde",
  "tempfile",
@@ -6653,7 +6654,6 @@ dependencies = [
  "clap",
  "crossbeam-channel",
  "futures-util",
- "jiff 0.2.46",
  "libc",
  "log",
  "notify-rust",

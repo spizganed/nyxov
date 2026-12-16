@@ -9,6 +9,7 @@ pub mod hotkey;
 pub mod i18n;
 pub mod ipc;
 pub mod limit;
+pub mod logger;
 pub mod profile;
 
 pub use config::{CaptureMode, Config, ContainerKind, EncodeOverrides, HotkeyConfig};

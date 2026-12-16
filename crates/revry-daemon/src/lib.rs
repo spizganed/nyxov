@@ -7,7 +7,6 @@ pub mod convert;
 pub mod cue;
 pub mod focus;
 pub mod hotkey;
-pub mod logger;
 pub mod monitor;
 pub mod pipeline;
 pub mod shrink_job;

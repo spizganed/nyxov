@@ -28,6 +28,12 @@ pub use gpu::{GpuFrame, Importer};
 pub use mix::{ALL_TITLE, derived_all};
 pub use mux::{Container, RemuxOptions, mute_tracks, remux, save, save_mkv, stream_title, trim};
 pub use probe::probe;
+
+/// The libavcodec version Revry runs with: `major.minor.micro`.
+pub fn avcodec_version() -> String {
+    let v = ffmpeg_next::codec::version();
+    format!("{}.{}.{}", v >> 16, (v >> 8) & 0xff, v & 0xff)
+}
 pub use shrink::{
     BitratePlan, ShrinkError, ShrinkOptions, ShrinkPreset, ShrinkReport, ShrinkTarget, has_encoder,
     plan_bitrate, shrink,

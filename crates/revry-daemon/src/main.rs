@@ -8,7 +8,7 @@ use std::sync::atomic::AtomicBool;
 use clap::Parser;
 use revry_core::Config;
 use revry_daemon::pipeline::SyntheticVideo;
-use revry_daemon::{Daemon, Options, bind, lock_instance, logger, run};
+use revry_daemon::{Daemon, Options, bind, lock_instance, run};
 
 #[derive(Parser)]
 #[command(name = "revry-daemon", version, about = "Revry replay buffer daemon")]
@@ -39,7 +39,7 @@ struct Args {
 fn main() -> ExitCode {
     // SAFETY: no thread runs yet.
     unsafe { revry_core::appimage::restore_host_env() };
-    logger::init();
+    revry_core::logger::init("revry-daemon");
     set_process_name();
     let args = Args::parse();
     if args.shrink_job {
@@ -49,7 +49,8 @@ fn main() -> ExitCode {
         revry_daemon::cue::play_chime();
         return ExitCode::SUCCESS;
     }
-    logger::to_file(&revry_core::config::state_dir().join("revry-daemon.log"));
+    revry_core::logger::to_file("revry-daemon.log");
+    log::info!("FFmpeg: libavcodec {}", revry_encode::avcodec_version());
     revry_core::i18n::set_language(revry_core::i18n::ui_language());
     let config_path = args.config.unwrap_or_else(revry_core::config::config_path);
     let config = match Config::load(&config_path) {

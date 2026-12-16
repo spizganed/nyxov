@@ -20,6 +20,11 @@ body:
     validations:
       required: true
   - type: textarea
+    id: logs
+    attributes:
+      label: Log files
+      description: In Revry, open Settings > About > Open logs folder and attach `revry-daemon.log` and `revry-ui.log`. They show your home folder as `~`.
+  - type: textarea
     id: description
     attributes:
       label: What happened?

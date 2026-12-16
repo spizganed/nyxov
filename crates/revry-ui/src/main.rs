@@ -14,6 +14,8 @@ const USAGE: &str = "usage: revry-ui [--open <clip>] [--bench <seconds>]
 fn main() -> ExitCode {
     // SAFETY: no thread runs yet.
     unsafe { revry_core::appimage::restore_host_env() };
+    revry_core::logger::init("revry-ui");
+    revry_core::logger::to_file("revry-ui.log");
     let mut opts = AppOptions::from_config();
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
