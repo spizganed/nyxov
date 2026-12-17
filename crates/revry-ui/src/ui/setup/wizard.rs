@@ -56,7 +56,8 @@ impl Setup {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let header = h_flex()
-            .w(size::SETUP_W)
+            .w_full()
+            .max_w(size::SETUP_W)
             .gap(space::MD)
             .child(super::super::app::brand_mark())
             .child(
@@ -78,7 +79,8 @@ impl Setup {
             );
         let progress = h_flex()
             .id("wizard-steps")
-            .w(size::SETUP_W)
+            .w_full()
+            .max_w(size::SETUP_W)
             // Steps with a wrapped title stay aligned at the top line.
             .items_start()
             .gap(space::SM)
@@ -215,9 +217,10 @@ impl Setup {
             .test_support();
         let card = div()
             .id("wizard-body")
-            .w(size::SETUP_W)
+            .w_full()
+            .max_w(size::SETUP_W)
             // Keeps Back and Next in place between short steps. A longer
-            // step grows; the wizard scrolls when the window is too short.
+            // step grows; the body scrolls when the window is too short.
             .min_h(size::SETUP_BODY_H)
             .child(step_in(
                 body,
@@ -237,7 +240,8 @@ impl Setup {
             (None, false) => tf("Next: {0}", &[&step.next().map_or("", Step::title)]),
         };
         let footer = h_flex()
-            .w(size::SETUP_W)
+            .w_full()
+            .max_w(size::SETUP_W)
             .gap(space::MD)
             .child(
                 Button::new("wizard-back")
@@ -281,21 +285,32 @@ impl Setup {
             .id("wizard")
             .size_full()
             .items_center()
-            .overflow_y_scroll()
+            .justify_center()
             .p(space::XL)
             .bg(look.c(|p| p.canvas))
             .child(
-                // Auto margins center the page and, unlike `justify_center`,
-                // keep its top reachable when it is taller than the window.
+                // The page is centered and never taller than the window:
+                // the header, the steps and Back / Next stay in view, and
+                // only the step body scrolls.
                 v_flex()
-                    .my_auto()
-                    .flex_shrink_0()
+                    .w_full()
+                    .max_h_full()
+                    .min_h_0()
                     .items_center()
                     .gap(space::LG)
-                    .child(header)
-                    .child(progress)
-                    .child(card)
-                    .child(footer),
+                    .child(header.flex_shrink_0())
+                    .child(progress.flex_shrink_0())
+                    .child(
+                        div()
+                            .id("wizard-scroll")
+                            .w_full()
+                            .max_w(size::SETUP_W)
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .child(card)
+                            .test_support(),
+                    )
+                    .child(footer.flex_shrink_0()),
             )
             .test_support()
     }

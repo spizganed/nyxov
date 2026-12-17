@@ -44,6 +44,14 @@ fn options(save_dir: &Path, cache: &Path) -> AppOptions {
 }
 
 async fn open(opts: AppOptions, cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<RevryApp>) {
+    open_at(opts, size(px(1280.), px(1000.)), cx).await
+}
+
+async fn open_at(
+    opts: AppOptions,
+    window_size: gpui_kit::Size<gpui_kit::Pixels>,
+    cx: &mut TestAppContext,
+) -> (AnyWindowHandle, Entity<RevryApp>) {
     // Keep the app off the real state dir: a real `last-crash.toml` would
     // show the crash banner in every test.
     static STATE: std::sync::Once = std::sync::Once::new();
@@ -62,7 +70,7 @@ async fn open(opts: AppOptions, cx: &mut TestAppContext) -> (AnyWindowHandle, En
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(Bounds::new(
                         Default::default(),
-                        size(px(1280.), px(1000.)),
+                        window_size,
                     ))),
                     ..Default::default()
                 },
@@ -2067,6 +2075,40 @@ async fn interface_size_scales_the_window_at_once(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(window.rem_size(), UiScale::Default.rem());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn wizard_keeps_back_and_next_in_view_in_the_smallest_window(cx: &mut TestAppContext) {
+    use revry_ui::tokens::UiScale;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let mut opts = options(dir.path(), cache.path());
+    opts.first_launch = true;
+    opts.prefs.ui_scale = UiScale::Larger;
+    // The smallest window at the largest size.
+    let min = size(
+        revry_ui::tokens::size::WINDOW_MIN_W,
+        revry_ui::tokens::size::WINDOW_MIN_H,
+    );
+    let (handle, _app) = open_at(opts, min, cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.rem_size(), UiScale::Larger.rem());
+        assert!(window.find("wizard-skip").visible());
+        assert!(window.find("wizard-back").visible());
+        assert!(window.find("wizard-next").visible());
+        // The step body scrolls; Back and Next stay.
+        window.scroll(
+            "wizard-scroll",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-2000.))),
+            cx,
+        );
+        window.render_frame(cx);
+        assert!(window.find("wizard-next").visible());
+        assert!(window.find("wizard-skip").visible());
     })
     .unwrap();
 }
