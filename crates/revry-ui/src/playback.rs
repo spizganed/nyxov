@@ -619,8 +619,9 @@ impl Iterator for RingSource {
         if self.shared.stop.load(Ordering::Relaxed) {
             return None;
         }
+        // Keep the chunk while paused: dropping an odd count would swap
+        // the stereo channels.
         if !self.shared.playing.load(Ordering::Relaxed) {
-            self.chunk.clear();
             return Some(0.0);
         }
         let gain = f32::from_bits(self.shared.volume.load(Ordering::Relaxed));
