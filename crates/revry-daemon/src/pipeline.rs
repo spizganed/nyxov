@@ -171,6 +171,9 @@ pub struct BufferHandle {
     pub buffer: Arc<ReplayBuffer>,
     /// Index 0 is video (empty until the first frame), then audio tracks.
     streams: Arc<Mutex<Vec<Option<StreamParams>>>>,
+    /// Pts of the last audible packet of each stream; `i64::MAX` for the
+    /// fixed streams, so only dynamic tracks are left out when silent.
+    audible: Arc<Mutex<Vec<i64>>>,
     /// The last field, so it drops after `buffer`.
     _trim: Arc<TrimOnDrop>,
 }
@@ -210,6 +213,7 @@ impl BufferHandle {
     pub(crate) fn new(buffer: Arc<ReplayBuffer>, streams: Vec<Option<StreamParams>>) -> Self {
         Self {
             buffer,
+            audible: Arc::new(Mutex::new(vec![i64::MAX; streams.len()])),
             streams: Arc::new(Mutex::new(streams)),
             _trim: Arc::new(TrimOnDrop),
         }
@@ -221,8 +225,8 @@ impl BufferHandle {
     }
 
     /// A copy of the buffer and its stream list, or `None` before the
-    /// video encoder opened. Dynamic audio tracks with zero packets in the
-    /// clip window are pruned and stream indices remapped cleanly.
+    /// video encoder opened. Dynamic audio tracks with no audible packet in
+    /// the clip window are pruned and stream indices remapped cleanly.
     pub fn snapshot(&self) -> Option<(Snapshot, Vec<StreamParams>)> {
         // Snapshot packets FIRST, then lock `streams`: `audio_loop` always
         // pushes a new dynamic `StreamParams` before pushing packets with
@@ -241,11 +245,16 @@ impl BufferHandle {
         if let Some(video) = present.first_mut() {
             *video = true;
         }
+        let start = snap.packets.iter().map(|p| p.pts).min().unwrap_or(0);
+        let audible = lock(&self.audible);
         for p in &snap.packets {
-            if let Some(slot) = present.get_mut(p.stream_index) {
+            if let Some(slot) = present.get_mut(p.stream_index)
+                && audible.get(p.stream_index).is_none_or(|&t| t >= start)
+            {
                 *slot = true;
             }
         }
+        drop(audible);
         let mut remap = vec![0usize; streams.len()];
         let mut kept = Vec::with_capacity(streams.len());
         for (old, (sp, &keep)) in streams.into_iter().zip(&present).enumerate() {
@@ -256,11 +265,12 @@ impl BufferHandle {
         }
         if kept.len() < present.len() {
             log::info!(
-                "clip: {} audio track(s) without packets left out",
+                "clip: {} silent audio track(s) left out",
                 present.len() - kept.len()
             );
         }
-        snap.packets.retain(|p| p.stream_index < remap.len());
+        snap.packets
+            .retain(|p| present.get(p.stream_index).is_some_and(|&keep| keep));
         for p in &mut snap.packets {
             p.stream_index = remap[p.stream_index];
         }
@@ -1120,10 +1130,16 @@ fn audio_capture(
 /// looks 6.5 ms ahead), so all later silent packets are the same.
 const SILENCE_SETTLE_BLOCKS: u32 = 5;
 
+/// Time without sound after which a dynamic track's encoder closes. The
+/// track opens again (as a new stream) when the app plays again.
+const AUDIO_IDLE_CLOSE: Duration = Duration::from_secs(5 * 60);
+
 /// One audio track and its encoder.
 struct AudioTrack {
     track: Track,
     enc: AudioEncoder,
+    /// When the track last had sound.
+    last_sound: Instant,
     /// Silent blocks in a row.
     silent_run: u32,
     /// A packet of the settled encoder for a silent block, and its
@@ -1137,6 +1153,7 @@ impl AudioTrack {
         let block_us = pts_ns / 1000;
         if !samples.iter().all(|s| *s == 0.0) {
             self.silent_run = 0;
+            self.last_sound = Instant::now();
             return self.enc.encode(pts_ns, samples).map_err(|e| e.to_string());
         }
         self.silent_run = self.silent_run.saturating_add(1);
@@ -1180,6 +1197,7 @@ fn audio_loop(
         .map(|(track, enc)| AudioTrack {
             track,
             enc,
+            last_sound: Instant::now(),
             silent_run: 0,
             silence: None,
         })
@@ -1196,9 +1214,11 @@ fn audio_loop(
             mixer.push(c.node_id, c.track, c.pts_ns, &c.samples);
         }
         for block in mixer.pop_ready(revry_audio::monotonic_ns()) {
+            let audible = block.samples.iter().any(|s| *s != 0.0);
             let ix = match outs.iter().position(|t| t.track == block.track) {
                 Some(ix) => ix,
-                None if dynamic => {
+                // A dynamic track opens on its first sound.
+                None if dynamic && audible => {
                     let mut streams = lock(&handle.streams);
                     let stream_index = streams.len();
                     match AudioEncoder::open(bitrate, stream_index, block.track.title()) {
@@ -1208,9 +1228,11 @@ fn audio_loop(
                                 block.track.title()
                             );
                             streams.push(Some(enc.stream_params().clone()));
+                            lock(&handle.audible).push(i64::MIN);
                             outs.push(AudioTrack {
                                 track: block.track.clone(),
                                 enc,
+                                last_sound: Instant::now(),
                                 silent_run: 0,
                                 silence: None,
                             });
@@ -1230,10 +1252,31 @@ fn audio_loop(
                 None => continue,
             };
             match outs[ix].encode(block.pts_ns, &block.samples) {
-                Ok(packets) => packets.into_iter().for_each(|p| handle.buffer.push(p)),
+                Ok(packets) => {
+                    if audible
+                        && let Some(p) = packets.last()
+                        && let Some(t) = lock(&handle.audible).get_mut(p.stream_index)
+                    {
+                        *t = (*t).max(p.pts);
+                    }
+                    packets.into_iter().for_each(|p| handle.buffer.push(p));
+                }
                 Err(e) => err_log.log(|n| log::warn!("audio: encode: {e} (+{n} more)")),
             }
         }
+        // Close the encoders of dynamic tracks that stayed silent too long.
+        outs.retain(|t| {
+            let idle =
+                dynamic && !tracks.contains(&t.track) && t.last_sound.elapsed() >= AUDIO_IDLE_CLOSE;
+            if idle {
+                log::info!(
+                    "audio: closed track '{}' after {} min without sound",
+                    t.track.title(),
+                    AUDIO_IDLE_CLOSE.as_secs() / 60
+                );
+            }
+            !idle
+        });
     }
 }
 
@@ -1342,6 +1385,38 @@ fn synthetic_audio(tracks: &[Track], tx: &SyncSender<AudioChunk>, flags: &Flags)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapshot_leaves_out_silent_dynamic_tracks() {
+        let params = |i| {
+            Some(
+                AudioEncoder::open(128_000, i, "t")
+                    .unwrap()
+                    .stream_params()
+                    .clone(),
+            )
+        };
+        let buffer = Arc::new(ReplayBuffer::new(10, 0));
+        // Video, the fixed track 1, the dynamic tracks 2 (silent) and 3.
+        let h = BufferHandle::new(Arc::clone(&buffer), vec![params(0), params(1)]);
+        lock(&h.streams).extend([params(2), params(3)]);
+        lock(&h.audible).extend([i64::MIN, 1_000]);
+        for (stream_index, pts) in [(0, 0), (1, 0), (2, 0), (3, 1_000)] {
+            buffer.push(EncodedPacket {
+                stream_index,
+                data: Arc::from(vec![0u8; 4]),
+                pts,
+                dts: pts,
+                duration: 20_000,
+                keyframe: true,
+            });
+        }
+        let (snap, streams) = h.snapshot().unwrap();
+        assert_eq!(streams.len(), 3);
+        let mut idx: Vec<_> = snap.packets.iter().map(|p| p.stream_index).collect();
+        idx.sort();
+        assert_eq!(idx, vec![0, 1, 2]);
+    }
 
     #[test]
     fn drop_report_lists_only_new_drops() {
