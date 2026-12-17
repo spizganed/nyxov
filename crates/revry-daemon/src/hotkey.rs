@@ -727,6 +727,25 @@ mod evdev {
     /// Each has its own bit in [`Readers::mods`].
     const MOD_KEYS: [u16; 8] = [29, 97, 56, 100, 42, 54, 125, 126];
 
+    const KEY_A: usize = 30;
+    const KEY_Z: usize = 44;
+
+    /// Whether a sysfs `capabilities/key` bitmask (hex words, most
+    /// significant first, `long` bits each) has bit `bit` set.
+    fn has_key_bit(caps: &str, bit: usize) -> bool {
+        let bits = usize::BITS as usize;
+        caps.split_whitespace()
+            .rev()
+            .nth(bit / bits)
+            .and_then(|w| usize::from_str_radix(w, 16).ok())
+            .is_some_and(|w| w >> (bit % bits) & 1 == 1)
+    }
+
+    /// A keyboard has the letter keys. Mice, pads and buttons do not.
+    pub(super) fn is_keyboard(caps: &str) -> bool {
+        has_key_bit(caps, KEY_A) && has_key_bit(caps, KEY_Z)
+    }
+
     /// State of all device readers.
     #[derive(Default)]
     struct Readers {
@@ -780,11 +799,20 @@ mod evdev {
             return;
         };
         for path in dir.flatten().map(|e| e.path()) {
-            let is_event = path
+            let Some(name) = path
                 .file_name()
                 .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("event"));
-            if !is_event || lock(readers).open.contains(&path) {
+                .filter(|n| n.starts_with("event"))
+            else {
+                continue;
+            };
+            if lock(readers).open.contains(&path) {
+                continue;
+            }
+            // An unreadable mask keeps the device: better to open it than
+            // to lose the hotkey.
+            let caps = format!("/sys/class/input/{name}/device/capabilities/key");
+            if std::fs::read_to_string(caps).is_ok_and(|c| !is_keyboard(&c)) {
                 continue;
             }
             let Ok(file) = std::fs::File::open(&path) else {
@@ -906,6 +934,21 @@ mod tests {
         assert!(!f.press());
         f.release();
         assert!(f.press());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn evdev_keyboard_mask_needs_the_letter_keys() {
+        // The last word holds the lowest keys; A..Z are bits 30 to 44.
+        assert!(evdev::is_keyboard("ffffffffffff"));
+        assert!(evdev::is_keyboard("0 0 0 1f0000 ffffffffffff"));
+        // A mouse: only buttons (bit 272 and up) and no letters.
+        assert!(!evdev::is_keyboard("1f0000 0 0 0 0"));
+        // A letter range cut short, an empty mask and a bad one.
+        assert!(!evdev::is_keyboard("3fffffff"));
+        assert!(!evdev::is_keyboard(""));
+        assert!(!evdev::is_keyboard("zz"));
     }
 
     #[cfg(target_os = "linux")]
