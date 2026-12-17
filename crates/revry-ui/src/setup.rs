@@ -136,8 +136,9 @@ impl Category {
     }
 }
 
-/// Load the recommended values of one category into `config`. Recording
-/// goes back to the values of the GPU profile.
+/// Load the recommended values of one category into `config`: every
+/// value its Settings page shows. Recording goes back to the values of
+/// the GPU profile. Saving keeps the clip folder.
 pub fn reset_recommended(category: Category, config: &mut Config) {
     let d = Config::default();
     match category {
@@ -155,7 +156,9 @@ pub fn reset_recommended(category: Category, config: &mut Config) {
         Category::Saving => {
             config.container = d.container;
             config.save_cue = d.save_cue;
+            config.cue_sound = d.cue_sound;
             config.notify = d.notify;
+            config.organize_by_game = d.organize_by_game;
             config.hotkey = HotkeyConfig::default();
         }
         Category::Appearance | Category::About => {}
@@ -665,6 +668,15 @@ mod tests {
         reset_recommended(Category::Audio, &mut c);
         assert!(c.audio_split && !c.save_cue);
         assert!(is_recommended(Category::Appearance, &c));
+        // Saving covers the whole page but the folder.
+        c.save_dir = "/clips".into();
+        c.organize_by_game = true;
+        c.cue_sound = revry_core::config::CueSound::Retro;
+        assert!(!is_recommended(Category::Saving, &c));
+        reset_recommended(Category::Saving, &mut c);
+        assert!(is_recommended(Category::Saving, &c));
+        assert!(!c.organize_by_game && c.save_cue);
+        assert_eq!(c.save_dir, std::path::Path::new("/clips"));
     }
 
     #[test]

@@ -1978,17 +1978,24 @@ impl Setup {
                             this.start_key_recording(field, window, cx)
                         })),
                 )
-                .when(!save && !key.is_empty(), |el| {
-                    el.child(
-                        Button::new(("clear-key", field as usize))
-                            .small()
-                            .ghost()
-                            .label(t("Clear"))
-                            .tooltip(crate::i18n::t("Remove this key"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                .map(|el| {
+                    let clear = Button::new(("clear-key", field as usize))
+                        .small()
+                        .ghost()
+                        .label(t("Clear"));
+                    if !save && !key.is_empty() {
+                        el.child(clear.tooltip(crate::i18n::t("Remove this key")).on_click(
+                            cx.listener(move |this, _, _, cx| {
                                 this.edit(cx, |c| field.key_mut(&mut c.hotkey).clear())
-                            })),
-                    )
+                            }),
+                        ))
+                    } else if matches!(self.mode, Mode::Settings(_)) {
+                        // An empty slot keeps the Change buttons of the
+                        // Hotkeys card in one column.
+                        el.child(div().invisible().child(clear))
+                    } else {
+                        el
+                    }
                 })
                 .into_any_element()
         };
