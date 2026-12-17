@@ -400,7 +400,8 @@ fn update_cursor(
 }
 
 /// Copies the mapped staging texture into a pooled buffer, draws the
-/// pointer and sends the frame. `false`: the consumer is gone.
+/// pointer and sends the frame. A frame that reaches the channel takes its
+/// slot in `pacer`. `false`: the consumer is gone.
 #[allow(clippy::too_many_arguments)]
 fn send_frame(
     context: &ID3D11DeviceContext,
@@ -408,7 +409,7 @@ fn send_frame(
     (w, h): (u32, u32),
     cursor: &Cursor,
     pool: &mut Vec<Arc<Vec<u8>>>,
-    pts_ns: u64,
+    (pts_ns, pacer): (u64, &mut FramePacer),
     sender: &Sender<CapturedFrame>,
     diag: &Mutex<Diagnostics>,
 ) -> Result<bool, CaptureError> {
@@ -448,6 +449,7 @@ fn send_frame(
 
     match sender.try_send(frame) {
         Ok(()) => {
+            pacer.accept(pts_ns);
             if let Ok(mut d) = diag.lock() {
                 d.frames += 1;
                 d.width = w;
@@ -474,6 +476,11 @@ fn run_loop(
     error: ErrorSlot,
     diag: Arc<Mutex<Diagnostics>>,
 ) {
+    // The consumer's pacer is the authority on which frame fills a slot.
+    // This copy sees the same frames in the same order (every frame that
+    // reaches the channel), and SHM frames never give a slot back, so it
+    // drops exactly the frames that the consumer drops: before the copy, so
+    // a monitor above the target rate costs no copies.
     let mut pacer = FramePacer::new(fps);
     let mut staging: Option<(u32, u32, ID3D11Texture2D)> = None;
     let mut cursor = Cursor::default();
@@ -617,11 +624,13 @@ fn run_loop(
 
         // A frame that the pacer drops stays dirty and goes out in a later
         // slot, so the last desktop image and pointer position are not lost.
+        // No new image (an AcquireNextFrame timeout): nothing goes out, and
+        // the consumer repeats the last frame.
         let Some((w, h, st)) = staging.as_ref().filter(|_| dirty) else {
             continue;
         };
         let pts_ns = monotonic_ns();
-        if pacer.accept(pts_ns).is_none() {
+        if pacer.slot_for(pts_ns).is_none() {
             continue;
         }
         dirty = false;
@@ -631,7 +640,7 @@ fn run_loop(
             (*w, *h),
             &cursor,
             &mut pool,
-            pts_ns,
+            (pts_ns, &mut pacer),
             &sender,
             &diag,
         ) {
