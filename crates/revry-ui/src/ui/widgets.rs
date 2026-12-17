@@ -1,7 +1,6 @@
 //! Small shared pieces. Each reads the active `Look`.
 
 use std::rc::Rc;
-use std::sync::Arc;
 
 use gpui_kit::TestSupportExt;
 use gpui_kit::base::{Spring, spring};
@@ -228,9 +227,9 @@ impl Segment {
 }
 
 /// A segmented control like the format switch of the deck: a hairline
-/// track on the canvas, segments of one width and a thumb in the
-/// `selected` colour that slides to the selected segment (Slide). No
-/// selection hides the thumb (a custom value). `on_pick` gets the index.
+/// track on the canvas and segments, the selected one in the `selected`
+/// colour with a Vermilion edge. No selection marks none (a custom
+/// value). `on_pick` gets the index.
 ///
 /// The segments share `width` × count. A narrow row (a large interface
 /// size) shrinks them down to their labels, so no label is cut.
@@ -251,23 +250,26 @@ pub fn segmented(
             Some(reason) => tf("{0}. {1}", &[&s.tooltip, &reason]).into(),
             None => s.tooltip.clone(),
         };
-        choice(
-            Button::new((id, ix)).small(),
-            selected == Some(ix),
-            disabled,
-            look,
-        )
-        .h_full()
-        .label(s.label)
-        .tooltip(tip)
-        .disabled(disabled)
-        .on_click(move |_, window, cx| on_pick(ix, window, cx))
+        let on = selected == Some(ix);
+        choice(Button::new((id, ix)).small(), on, disabled, look)
+            // The thumb is the selected segment's own fill and edge, so it
+            // always matches the segment, whatever width the grid gave it.
+            .border_1()
+            .border_color(if on {
+                look.c(|p| p.signal_text)
+            } else {
+                transparent_black()
+            })
+            .when(on, |b| b.bg(look.c(|p| p.selected)))
+            .h_full()
+            .label(s.label)
+            .tooltip(tip)
+            .disabled(disabled)
+            .on_click(move |_, window, cx| on_pick(ix, window, cx))
     });
     div()
         .id(id)
         .relative()
-        // Equal columns as wide as the widest segment: the thumb takes
-        // 1 / count of the track.
         .grid()
         .grid_cols_min_content(count as u16)
         .w(rems(width.0 * count as f32))
@@ -278,21 +280,6 @@ pub fn segmented(
         .border_1()
         .border_color(look.c(|p| p.border))
         .rounded(size::RADIUS)
-        .child(
-            // The thumb sits behind the segments, inside the padding.
-            div().absolute().inset(space::XXS).child(SlideMark {
-                id: ElementId::NamedChild(Arc::new(id.into()), "thumb".into()),
-                at: selected.unwrap_or(0),
-                count,
-                mark: div()
-                    .top_0()
-                    .rounded(size::RADIUS)
-                    .bg(look.c(|p| p.selected))
-                    .border_1()
-                    .border_color(look.c(|p| p.signal_text))
-                    .when(selected.is_none(), |el| el.invisible()),
-            }),
-        )
         .children(buttons)
 }
 
