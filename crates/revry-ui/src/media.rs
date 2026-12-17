@@ -661,8 +661,7 @@ fn decode_loop(
             let src = input.in_memory(&f)?;
             Converter::run(&mut conv, src, Pixel::BGRA, max)?
         };
-        let Some(buffer) =
-            image::RgbaImage::from_raw(bgra.width(), bgra.height(), packed(bgra, 4))
+        let Some(buffer) = image::RgbaImage::from_raw(bgra.width(), bgra.height(), packed(bgra, 4))
         else {
             return Err(err("bad frame buffer"));
         };
