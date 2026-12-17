@@ -64,6 +64,48 @@ impl ContainerKind {
     }
 }
 
+/// The built-in save sound. All are synthesized; `Off` plays nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CueSound {
+    /// Two rising bell tones (the sound before presets existed).
+    #[default]
+    Chime,
+    SoftPop,
+    Click,
+    Broadcast,
+    Retro,
+    Off,
+}
+
+impl CueSound {
+    pub const ALL: [Self; 6] = [
+        Self::Chime,
+        Self::SoftPop,
+        Self::Click,
+        Self::Broadcast,
+        Self::Retro,
+        Self::Off,
+    ];
+
+    /// The config value, for example `soft_pop`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Chime => "chime",
+            Self::SoftPop => "soft_pop",
+            Self::Click => "click",
+            Self::Broadcast => "broadcast",
+            Self::Retro => "retro",
+            Self::Off => "off",
+        }
+    }
+
+    /// The sound with the config value `name`.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.name() == name)
+    }
+}
+
 /// Global hotkey settings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -182,8 +224,10 @@ pub struct Config {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub audio_exclude: Vec<String>,
     pub hotkey: HotkeyConfig,
-    /// Play a short chime when a clip is saved.
+    /// Play a short sound when a clip is saved.
     pub save_cue: bool,
+    /// Which sound `save_cue` plays. `off` is the same as `save_cue = false`.
+    pub cue_sound: CueSound,
     /// Show a desktop notification when a clip is saved.
     pub notify: bool,
     /// Profile generation to use (for example `turing`). Empty: probe.
@@ -209,6 +253,7 @@ impl Default for Config {
             audio_exclude: Vec::new(),
             hotkey: HotkeyConfig::default(),
             save_cue: true,
+            cue_sound: CueSound::Chime,
             notify: false,
             profile: None,
             gpu: None,
@@ -384,6 +429,7 @@ fn known_keys(table: &str) -> &'static [&'static str] {
             "audio_exclude",
             "hotkey",
             "save_cue",
+            "cue_sound",
             "notify",
             "profile",
             "gpu",
@@ -596,6 +642,8 @@ mod tests {
         let parsed = crate::hotkey::Hotkey::parse(&c.hotkey.toggle_recording).unwrap();
         assert!(parsed.mods.alt && parsed.key == "F7");
         assert!(c.save_cue && c.audio_split && !c.notify && !c.hotkey.evdev);
+        // An old config with only `save_cue` keeps the old sound.
+        assert_eq!(c.cue_sound, CueSound::Chime);
         assert_eq!(c.container, ContainerKind::Mkv);
         assert_eq!(
             c.capture,
@@ -635,6 +683,7 @@ mod tests {
             container = "mp4"
             audio_split = false
             save_cue = false
+            cue_sound = "soft_pop"
             notify = true
             profile = "turing"
             gpu = "1002:743F"
@@ -657,6 +706,7 @@ mod tests {
         assert_eq!(c.buffer_seconds, Some(30));
         assert_eq!(c.hotkey.save_clip, "Ctrl+Shift+S");
         assert_eq!(c.hotkey.toggle_buffer, "Ctrl+F8");
+        assert_eq!(c.cue_sound, CueSound::SoftPop);
         assert_eq!(c.hotkey.toggle_recording, "");
         assert_eq!(c.gpu.as_deref(), Some("1002:743F"));
         assert!(c.encode.software);
@@ -666,6 +716,17 @@ mod tests {
         // An unknown gpu value still loads; the pick falls back to auto.
         let c = Config::from_toml("gpu = \"fastest\"\n").unwrap();
         assert_eq!(c.validate(), Ok(()));
+    }
+
+    #[test]
+    fn parses_each_cue_sound() {
+        for sound in CueSound::ALL {
+            let c = Config::from_toml(&format!("cue_sound = \"{}\"\n", sound.name())).unwrap();
+            assert_eq!(c.cue_sound, sound);
+            assert_eq!(CueSound::from_name(sound.name()), Some(sound));
+        }
+        assert!(Config::from_toml("cue_sound = \"airhorn\"\n").is_err());
+        assert_eq!(CueSound::from_name("airhorn"), None);
     }
 
     #[test]
@@ -744,6 +805,7 @@ mod tests {
                 evdev: true,
             },
             save_cue: false,
+            cue_sound: CueSound::Retro,
             notify: true,
             profile: Some("turing".into()),
             gpu: Some("igpu".into()),

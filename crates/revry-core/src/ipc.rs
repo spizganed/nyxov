@@ -51,6 +51,9 @@ pub enum Request {
     /// Start, stop or toggle a full recording. The daemon answers
     /// `Response::Status` with the new state.
     Record(RecordAction),
+    /// Play a save sound once (the Settings preview). The daemon answers
+    /// `Ok` at once; the sound plays in the background.
+    PreviewCue(crate::config::CueSound),
 }
 
 /// The editor state that a Shrink job applies before the size target.
@@ -566,6 +569,9 @@ mod tests {
             Request::Record(RecordAction::Start),
             Request::Record(RecordAction::Stop),
             Request::Record(RecordAction::Toggle),
+            Request::PreviewCue(crate::config::CueSound::SoftPop),
+            Request::PreviewCue(crate::config::CueSound::Off),
+            Request::ConfigureShortcuts,
             Request::Shutdown,
             Request::Info,
             Request::Restart,

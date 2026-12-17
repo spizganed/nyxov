@@ -6,40 +6,91 @@ use std::num::{NonZeroU16, NonZeroU32};
 use std::path::Path;
 use std::time::Duration;
 
+use revry_core::CueSound;
+
 /// Sample rate of the chime.
 pub const CHIME_RATE: u32 = 48_000;
 
-/// Synthesize the save chime: two ascending sine tones (E6 for 80 ms, then A6 for 120 ms),
-/// with a fast attack and an exponential decay. Mono F32.
+/// One tone: the pitch glides from `from` to `to` Hz over `ms`, with a
+/// linear attack of `attack` s, an exponential decay of `decay` per s,
+/// and the peak `amp`. `wave` maps the phase (0..1) to -1..1.
+fn tone(
+    from: f32,
+    to: f32,
+    ms: u32,
+    attack: f32,
+    decay: f32,
+    amp: f32,
+    wave: fn(f32) -> f32,
+) -> impl Iterator<Item = f32> {
+    let n = (CHIME_RATE * ms / 1000) as usize;
+    let mut phase = 0.0f32;
+    (0..n).map(move |i| {
+        let t = i as f32 / CHIME_RATE as f32;
+        let freq = from + (to - from) * (i as f32 / n as f32);
+        let s = amp * (t / attack).min(1.0) * (-t * decay).exp() * wave(phase);
+        phase = (phase + freq / CHIME_RATE as f32).fract();
+        s
+    })
+}
+
+fn sine(p: f32) -> f32 {
+    (std::f32::consts::TAU * p).sin()
+}
+
+/// A sine with a soft second harmonic: a brighter bell.
+fn bell(p: f32) -> f32 {
+    (sine(p) + 0.3 * sine(2.0 * p)) / 1.3
+}
+
+/// A square wave with the edges rounded a little.
+fn square(p: f32) -> f32 {
+    (sine(p) * 4.0).clamp(-1.0, 1.0)
+}
+
+/// Synthesize the save sound `sound` (mono F32 at [`CHIME_RATE`]).
+/// `Off` gives no samples.
+pub fn samples(sound: CueSound) -> Vec<f32> {
+    match sound {
+        // Two ascending tones: E6 for 80 ms, then A6 for 120 ms.
+        CueSound::Chime => tone(1318.5, 1318.5, 80, 0.004, 30.0, 0.35, sine)
+            .chain(tone(1760.0, 1760.0, 120, 0.004, 30.0, 0.35, sine))
+            .collect(),
+        // A short falling blip, like a bubble.
+        CueSound::SoftPop => tone(900.0, 280.0, 90, 0.002, 40.0, 0.35, sine).collect(),
+        // A crisp tick.
+        CueSound::Click => tone(2400.0, 1800.0, 30, 0.0005, 220.0, 0.3, sine).collect(),
+        // Three rising bell tones: C6, E6, G6.
+        CueSound::Broadcast => tone(1046.5, 1046.5, 90, 0.003, 18.0, 0.33, bell)
+            .chain(tone(1318.5, 1318.5, 90, 0.003, 18.0, 0.33, bell))
+            .chain(tone(1568.0, 1568.0, 220, 0.003, 12.0, 0.33, bell))
+            .collect(),
+        // An 8-bit arpeggio: C5, G5, C6 on a square wave.
+        CueSound::Retro => tone(523.25, 523.25, 60, 0.002, 6.0, 0.18, square)
+            .chain(tone(783.99, 783.99, 60, 0.002, 6.0, 0.18, square))
+            .chain(tone(1046.5, 1046.5, 130, 0.002, 14.0, 0.18, square))
+            .collect(),
+        CueSound::Off => Vec::new(),
+    }
+}
+
+/// Synthesize the save chime (the `chime` preset).
 pub fn chime_samples() -> Vec<f32> {
-    let tone = |freq: f32, ms: u32| {
-        let n = (CHIME_RATE * ms / 1000) as usize;
-        (0..n).map(move |i| {
-            let t = i as f32 / CHIME_RATE as f32;
-            let attack = (t / 0.004).min(1.0);
-            let decay = (-t * 30.0).exp();
-            0.35 * attack * decay * (2.0 * std::f32::consts::PI * freq * t).sin()
-        })
-    };
-    tone(1318.5, 80).chain(tone(1760.0, 120)).collect()
+    samples(CueSound::Chime)
 }
 
 /// Synthesize the error chime: two descending lower tones (G4 for 90 ms, then D4 for 140 ms).
 /// Distinct from the save chime so a failed clip is obvious without alt-tabbing.
 pub fn error_chime_samples() -> Vec<f32> {
-    let tone = |freq: f32, ms: u32| {
-        let n = (CHIME_RATE * ms / 1000) as usize;
-        (0..n).map(move |i| {
-            let t = i as f32 / CHIME_RATE as f32;
-            let attack = (t / 0.005).min(1.0);
-            let decay = (-t * 22.0).exp();
-            0.35 * attack * decay * (2.0 * std::f32::consts::PI * freq * t).sin()
-        })
-    };
-    tone(392.0, 90).chain(tone(293.7, 140)).collect()
+    tone(392.0, 392.0, 90, 0.005, 22.0, 0.35, sine)
+        .chain(tone(293.7, 293.7, 140, 0.005, 22.0, 0.35, sine))
+        .collect()
 }
 
 fn play_samples(samples: Vec<f32>) {
+    if samples.is_empty() {
+        return;
+    }
     let mut sink = match rodio::DeviceSinkBuilder::open_default_sink() {
         Ok(s) => s,
         Err(e) => {
@@ -59,9 +110,14 @@ fn play_samples(samples: Vec<f32>) {
     std::thread::sleep(len.min(Duration::from_millis(50)));
 }
 
+/// Play the save sound `sound` and block until it ends. Errors are logged.
+pub fn play(sound: CueSound) {
+    play_samples(samples(sound));
+}
+
 /// Play the save chime and block until it ends. Errors are logged.
 pub fn play_chime() {
-    play_samples(chime_samples());
+    play(CueSound::Chime);
 }
 
 /// Play the error chime and block until it ends. Errors are logged.
@@ -138,6 +194,29 @@ mod tests {
         assert!(s.iter().all(|x| x.abs() <= 0.35));
         assert!(s.iter().any(|x| x.abs() > 0.1));
         assert!(s[0].abs() < 1e-3);
+    }
+
+    #[test]
+    fn each_preset_is_short_audible_and_does_not_clip() {
+        for sound in CueSound::ALL {
+            let s = samples(sound);
+            if sound == CueSound::Off {
+                assert!(s.is_empty());
+                continue;
+            }
+            let secs = s.len() as f32 / CHIME_RATE as f32;
+            assert!((0.02..0.5).contains(&secs), "{sound:?}: {secs} s");
+            let peak = s.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+            assert!((0.1..=0.35).contains(&peak), "{sound:?}: peak {peak}");
+            assert!(s.iter().all(|x| x.is_finite()), "{sound:?}");
+            // Starts silent: no click from a jump.
+            assert!(s[0].abs() < 1e-3, "{sound:?}");
+        }
+        // The presets differ.
+        let all: Vec<_> = CueSound::ALL.iter().map(|s| samples(*s)).collect();
+        for (i, a) in all.iter().enumerate() {
+            assert!(all[i + 1..].iter().all(|b| a != b));
+        }
     }
 
     #[test]

@@ -42,6 +42,11 @@ enum Cmd {
         #[arg(long, default_value_t = 10, value_parser = clap::value_parser!(u32).range(1..))]
         target: u32,
     },
+    /// Play a save sound preset once: chime, soft_pop, click, broadcast, retro
+    Chime {
+        #[arg(default_value = "chime")]
+        preset: String,
+    },
     /// Stop the daemon and wait until it is gone
     Quit,
     /// Print a paste-ready system and environment report
@@ -83,6 +88,12 @@ fn run(cmd: Cmd) -> Result<(), String> {
         Cmd::Pause => Request::Pause,
         Cmd::Resume => Request::Resume,
         Cmd::Toggle => Request::Toggle,
+        Cmd::Chime { preset } => {
+            Request::PreviewCue(revry_core::CueSound::from_name(&preset).ok_or_else(|| {
+                let names: Vec<_> = revry_core::CueSound::ALL.map(|s| s.name()).into();
+                format!("unknown sound {preset:?}; pick one of {}", names.join(", "))
+            })?)
+        }
         Cmd::Record { action } => Request::Record(match action {
             RecordArg::Start => RecordAction::Start,
             RecordArg::Stop => RecordAction::Stop,
@@ -274,5 +285,19 @@ mod tests {
             assert_eq!(cli.command, Some(Cmd::Record { action }));
         }
         assert!(Cli::try_parse_from(["revry", "record"]).is_err());
+        let chime = Cli::try_parse_from(["revry", "chime", "retro"]).unwrap();
+        assert_eq!(
+            chime.command,
+            Some(Cmd::Chime {
+                preset: "retro".into()
+            })
+        );
+        assert!(
+            run(Cmd::Chime {
+                preset: "airhorn".into()
+            })
+            .unwrap_err()
+            .contains("soft_pop")
+        );
     }
 }

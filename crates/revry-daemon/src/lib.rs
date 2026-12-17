@@ -29,7 +29,9 @@ use revry_core::ipc::{
     self, DaemonInfo, HotkeyInfo, IpcListener, IpcStream, RecordAction, Request, Response,
     ShrinkEdit, StatusInfo,
 };
-use revry_core::{CaptureMode, Config, ContainerKind, EncodeOverrides, GpuProfile, ProfileSet};
+use revry_core::{
+    CaptureMode, Config, ContainerKind, CueSound, EncodeOverrides, GpuProfile, ProfileSet,
+};
 use revry_encode::{BackendPreference, Container, DEFAULT_AUDIO_BITRATE, Snapshot, StreamParams};
 
 use backoff::Backoff;
@@ -847,9 +849,18 @@ impl Daemon {
         }
     }
 
+    /// The save sound, `Off` when `save_cue` is off.
+    fn cue_sound(&self) -> CueSound {
+        if self.config.save_cue {
+            self.config.cue_sound
+        } else {
+            CueSound::Off
+        }
+    }
+
     fn cue(&self, path: &Path) {
-        let (chime, notify) = (self.config.save_cue, self.config.notify);
-        if !chime && !notify {
+        let (sound, notify) = (self.cue_sound(), self.config.notify);
+        if sound == CueSound::Off && !notify {
             return;
         }
         let path = path.to_path_buf();
@@ -859,14 +870,12 @@ impl Daemon {
                 if notify {
                     cue::notify_saved(&path);
                 }
-                if chime {
-                    cue::play_chime();
-                }
+                cue::play(sound);
             });
     }
 
     pub(crate) fn cue_error(&self, reason: &str) {
-        let chime = self.config.save_cue;
+        let chime = self.cue_sound() != CueSound::Off;
         let reason = reason.to_string();
         let _ = std::thread::Builder::new()
             .name("revry-cue-err".into())
@@ -909,6 +918,16 @@ impl Daemon {
             Request::Resume => {
                 self.set_paused(false);
                 Response::Ok
+            }
+            Request::PreviewCue(sound) => {
+                let sound = *sound;
+                match std::thread::Builder::new()
+                    .name("revry-cue-preview".into())
+                    .spawn(move || cue::play(sound))
+                {
+                    Ok(_) => Response::Ok,
+                    Err(e) => Response::Error(format!("cue thread: {e}")),
+                }
             }
             Request::Toggle => {
                 self.toggle_paused();
@@ -1419,6 +1438,20 @@ mod tests {
             panic!("no info");
         };
         assert_eq!(info.active, info.recommended);
+    }
+
+    #[test]
+    fn cue_preview_answers_at_once_and_save_cue_off_mutes() {
+        let d = synthetic_daemon(Config::default());
+        assert_eq!(d.cue_sound(), CueSound::Chime);
+        let r = d.handle_request(&Request::PreviewCue(CueSound::Off));
+        assert_eq!(r, Response::Ok);
+        let d = synthetic_daemon(Config {
+            save_cue: false,
+            cue_sound: CueSound::Retro,
+            ..Config::default()
+        });
+        assert_eq!(d.cue_sound(), CueSound::Off);
     }
 
     #[test]

@@ -31,9 +31,10 @@ struct Args {
     /// Run one Shrink job for the parent daemon (internal)
     #[arg(long = "shrink-job", hide = true)]
     shrink_job: bool,
-    /// Play the save chime once and exit (internal; the UI cue preview)
-    #[arg(long = "play-cue", hide = true)]
-    play_cue: bool,
+    /// Play a save sound once and exit (internal; the UI cue preview).
+    /// No value: `chime`.
+    #[arg(long = "play-cue", hide = true, num_args = 0..=1, default_missing_value = "chime")]
+    play_cue: Option<String>,
 }
 
 fn main() -> ExitCode {
@@ -45,8 +46,12 @@ fn main() -> ExitCode {
     if args.shrink_job {
         return revry_daemon::shrink_job::run_child();
     }
-    if args.play_cue {
-        revry_daemon::cue::play_chime();
+    if let Some(name) = &args.play_cue {
+        let Some(sound) = revry_core::CueSound::from_name(name) else {
+            log::error!("unknown sound {name}");
+            return ExitCode::FAILURE;
+        };
+        revry_daemon::cue::play(sound);
         return ExitCode::SUCCESS;
     }
     revry_core::logger::to_file("revry-daemon.log");
