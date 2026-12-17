@@ -1551,6 +1551,145 @@ async fn a_new_clip_keeps_the_scroll_position(cx: &mut TestAppContext) {
     .unwrap();
 }
 
+/// A library of `n` clips, newest first: c00 is the newest.
+async fn library_of(
+    n: u64,
+    dir: &Path,
+    cache: &Path,
+    cx: &mut TestAppContext,
+) -> (AnyWindowHandle, Entity<RevryApp>) {
+    for i in 0..n {
+        clip(dir, &format!("c{i:02}.mkv"), 100 + i * 10);
+    }
+    let (handle, app) = open(options(dir, cache), cx).await;
+    cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+        .unwrap();
+    (handle, app)
+}
+
+fn picked_names(app: &Entity<RevryApp>, cx: &mut TestAppContext) -> Vec<String> {
+    cx.update(|cx| {
+        let mut names: Vec<String> = app
+            .read(cx)
+            .picked()
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    })
+}
+
+fn card(dir: &Path, name: &str) -> (&'static str, u64) {
+    ("clip", revry_ui::library::path_hash(&dir.join(name)))
+}
+
+#[gpui_kit::test]
+async fn ctrl_and_shift_click_pick_clips_ctrl_a_picks_all_escape_clears(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let (handle, app) = library_of(6, dir.path(), cache.path(), cx).await;
+    let ctrl = gpui_kit::Modifiers::control();
+    let shift = gpui_kit::Modifiers::shift();
+    cx.update_window(handle, |_, window, cx| {
+        window.click_with_modifiers(card(dir.path(), "c01.mkv"), ctrl, cx);
+        window.click_with_modifiers(card(dir.path(), "c03.mkv"), ctrl, cx);
+        window.click_with_modifiers(card(dir.path(), "c05.mkv"), ctrl, cx);
+        window.render_frame(cx);
+        assert!(window.find("pick-bar").visible());
+    })
+    .unwrap();
+    assert_eq!(picked_names(&app, cx), ["c01.mkv", "c03.mkv", "c05.mkv"]);
+    // Ctrl+click on a picked card drops it.
+    cx.update_window(handle, |_, window, cx| {
+        window.click_with_modifiers(card(dir.path(), "c03.mkv"), ctrl, cx);
+    })
+    .unwrap();
+    assert_eq!(picked_names(&app, cx), ["c01.mkv", "c05.mkv"]);
+    // Shift+click selects from the last clicked card to this one.
+    cx.update_window(handle, |_, window, cx| {
+        window.click_with_modifiers(card(dir.path(), "c02.mkv"), ctrl, cx);
+        window.click_with_modifiers(card(dir.path(), "c04.mkv"), shift, cx);
+    })
+    .unwrap();
+    assert_eq!(picked_names(&app, cx), ["c02.mkv", "c03.mkv", "c04.mkv"]);
+    // Ctrl+A picks every shown clip, Escape clears them.
+    cx.update_window(handle, |_, window, cx| {
+        window.press("ctrl-a", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    assert_eq!(picked_names(&app, cx).len(), 6);
+    cx.update_window(handle, |_, window, cx| {
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("pick-bar").is_none());
+    })
+    .unwrap();
+    assert!(picked_names(&app, cx).is_empty());
+    cx.update_window(handle, |_, window, cx| window.press("ctrl-a", cx))
+        .unwrap();
+    // A plain click opens the clip and drops the multi-selection.
+    cx.update_window(handle, |_, window, cx| {
+        window.click(card(dir.path(), "c02.mkv"), cx);
+    })
+    .unwrap();
+    assert!(picked_names(&app, cx).is_empty());
+    cx.update(|cx| assert_eq!(app.read(cx).page(), ui::Page::Clip));
+}
+
+#[gpui_kit::test]
+async fn batch_delete_asks_once_then_trashes_the_picked_clips(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    // The Trash goes to a temp dir, not the real one.
+    let trash = tempfile::tempdir().unwrap();
+    // SAFETY: only this test moves clips to the Trash, and it sets the
+    // variable before it does.
+    unsafe { std::env::set_var("XDG_DATA_HOME", trash.path()) };
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (handle, app) = library_of(5, dir.path(), cache.path(), cx).await;
+    let ctrl = gpui_kit::Modifiers::control();
+    let exists = |n: &str| dir.path().join(n).exists();
+    cx.update_window(handle, |_, window, cx| {
+        window.click_with_modifiers(card(dir.path(), "c00.mkv"), ctrl, cx);
+        window.click_with_modifiers(card(dir.path(), "c02.mkv"), ctrl, cx);
+        window.click_with_modifiers(card(dir.path(), "c03.mkv"), ctrl, cx);
+        window.render_frame(cx);
+        window.click("pick-delete", cx);
+        window.render_frame(cx);
+        assert!(window.find("delete-dialog").visible());
+        window.click("delete-cancel", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("delete-dialog").is_none());
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(exists("c00.mkv") && exists("c02.mkv") && exists("c03.mkv"));
+    assert_eq!(picked_names(&app, cx).len(), 3);
+    // The Delete key asks too; confirming deletes them all.
+    cx.update_window(handle, |_, window, cx| {
+        window.press("delete", cx);
+        window.render_frame(cx);
+        assert!(window.find("delete-dialog").visible());
+        window.click("delete-confirm", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    for _ in 0..50 {
+        cx.run_until_parked();
+        if !exists("c00.mkv") && !exists("c02.mkv") && !exists("c03.mkv") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    cx.run_until_parked();
+    assert!(!exists("c00.mkv") && !exists("c02.mkv") && !exists("c03.mkv"));
+    assert!(exists("c01.mkv") && exists("c04.mkv"));
+    assert!(picked_names(&app, cx).is_empty());
+    assert_eq!(shown_titles(&app, cx).len(), 2);
+}
+
 #[gpui_kit::test]
 async fn f2_renames_the_clip_on_disk(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();

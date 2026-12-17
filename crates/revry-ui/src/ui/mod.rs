@@ -50,6 +50,8 @@ gpui_kit::actions!(
         RenameClip,
         /// Move the selected clip to the Trash.
         DeleteClip,
+        /// Select every shown clip in the library.
+        SelectAll,
         ThemeOledPitch,
         ThemeStudioCharcoal,
         ThemeDaylightPaper,
@@ -194,6 +196,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-f", ToggleFormat, plain),
         KeyBinding::new("f2", RenameClip, plain),
         KeyBinding::new("delete", DeleteClip, plain),
+        KeyBinding::new("ctrl-a", SelectAll, plain),
         KeyBinding::new("escape", Dismiss, plain),
         KeyBinding::new("ctrl-s", SaveClip, ctx),
         KeyBinding::new("ctrl-shift-s", OpenShrink, ctx),

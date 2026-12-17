@@ -150,6 +150,13 @@ pub struct RevryApp {
     meta: HashMap<PathBuf, ClipMeta>,
     requested: HashSet<PathBuf>,
     selected: Option<PathBuf>,
+    /// The clips of a multi-selection (Ctrl or Shift click, Ctrl+A). Empty
+    /// outside a multi-selection; never holds exactly one clip.
+    picked: HashSet<PathBuf>,
+    /// The card of the last click: Shift+click selects from here.
+    anchor: Option<PathBuf>,
+    /// The dialog that asks to delete the picked clips is open.
+    confirm_delete: bool,
     /// The search field and its text. The list shows the clips whose title
     /// has the text.
     search: Entity<InputState>,
@@ -395,6 +402,9 @@ impl RevryApp {
             meta: HashMap::new(),
             requested: HashSet::new(),
             selected: None,
+            picked: HashSet::new(),
+            anchor: None,
+            confirm_delete: false,
             search,
             query: String::new(),
             starred_only: false,
@@ -507,6 +517,16 @@ impl RevryApp {
         if self.page == Page::Library && !self.is_shown(self.selected.as_deref()) {
             self.selected = None;
         }
+        if !self.picked.is_empty() {
+            let keep: HashSet<PathBuf> = std::mem::take(&mut self.picked)
+                .into_iter()
+                .filter(|p| self.is_shown(Some(p)))
+                .collect();
+            self.set_picked(keep);
+            if self.picked.is_empty() {
+                self.confirm_delete = false;
+            }
+        }
         self.sync_stage_nav(cx);
     }
 
@@ -537,6 +557,70 @@ impl RevryApp {
 
     pub fn selected(&self) -> Option<&Path> {
         self.selected.as_deref()
+    }
+
+    /// The clips of the multi-selection.
+    pub fn picked(&self) -> &HashSet<PathBuf> {
+        &self.picked
+    }
+
+    /// Keep `set` as the multi-selection. One clip is the plain selection.
+    fn set_picked(&mut self, set: HashSet<PathBuf>) {
+        if set.len() < 2 {
+            self.picked.clear();
+            if let Some(only) = set.into_iter().next() {
+                self.selected = Some(only);
+            }
+        } else {
+            self.picked = set;
+        }
+    }
+
+    /// Ctrl+click toggles a card, Shift+click selects the cards from the
+    /// last click to this one, in the order of the grid.
+    fn pick_card(&mut self, path: &Path, range: bool, cx: &mut Context<Self>) {
+        let mut set = if self.picked.is_empty() {
+            self.selected.iter().cloned().collect()
+        } else {
+            std::mem::take(&mut self.picked)
+        };
+        if range {
+            let at = |p: &Path| {
+                self.shown_cache
+                    .iter()
+                    .position(|&ix| self.clips[ix].path == p)
+            };
+            let from = self.anchor.as_deref().or(self.selected.as_deref());
+            if let (Some(a), Some(b)) = (from.and_then(at), at(path)) {
+                set = self.shown_cache[a.min(b)..=a.max(b)]
+                    .iter()
+                    .map(|&ix| self.clips[ix].path.clone())
+                    .collect();
+            }
+        } else {
+            self.anchor = Some(path.to_path_buf());
+            if !set.remove(path) {
+                set.insert(path.to_path_buf());
+            }
+        }
+        self.anchor.get_or_insert_with(|| path.to_path_buf());
+        self.selected = Some(path.to_path_buf());
+        if set.is_empty() {
+            self.selected = None;
+        }
+        self.set_picked(set);
+        cx.notify();
+    }
+
+    /// Ctrl+A in the library: select every shown clip.
+    fn select_all(&mut self, cx: &mut Context<Self>) {
+        let all = self
+            .shown_cache
+            .iter()
+            .map(|&ix| self.clips[ix].path.clone())
+            .collect();
+        self.set_picked(all);
+        cx.notify();
     }
 
     pub fn stage(&self) -> &Entity<Stage> {
@@ -1216,6 +1300,8 @@ impl RevryApp {
         // Enter must not rename the clip that was shown before.
         self.rename = None;
         self.selected = Some(clip.path.clone());
+        self.anchor = self.selected.clone();
+        self.picked.clear();
         let starred = self.prefs.is_starred(&clip.path);
         let muted_tracks = self.prefs.muted_tracks.clone();
         let track_gains = self.prefs.track_gains.clone();
@@ -1277,6 +1363,8 @@ impl RevryApp {
     /// Select the card of `path` and scroll it into view.
     fn select_path(&mut self, path: &Path, cx: &mut Context<Self>) {
         self.selected = Some(path.to_path_buf());
+        self.anchor = self.selected.clone();
+        self.picked.clear();
         self.scroll_to_selected();
         cx.notify();
     }
@@ -2112,6 +2200,189 @@ impl RevryApp {
             })
     }
 
+    /// The bar of a multi-selection. It floats over the bottom of the
+    /// library, like the bar of unsaved changes in Settings.
+    fn render_pick_bar(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let count = self.picked.len();
+        if count < 2 {
+            return None;
+        }
+        let bar = h_flex()
+            .id("pick-bar")
+            .w(size::DIRTY_BAR_W)
+            .max_w_full()
+            .py(space::SM)
+            .pl(space::LG)
+            .pr(space::SM)
+            .gap(space::MD)
+            .bg(look.c(|p| p.panel))
+            .border_1()
+            .border_color(look.c(|p| p.tick))
+            .rounded(size::RADIUS_LG)
+            .shadow(look.card_shadow(1.0))
+            .child(
+                div()
+                    .id("pick-count")
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(text::DETAIL)
+                    .text_color(look.c(|p| p.text))
+                    .child(tf("{0} selected", &[&count]))
+                    .test_support(),
+            )
+            .child(
+                Button::new("pick-clear")
+                    .ghost()
+                    .label(t("Clear selection"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.picked.clear();
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new("pick-delete")
+                    .danger()
+                    .label(t("Delete"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.confirm_delete = true;
+                        cx.notify();
+                    })),
+            )
+            .test_support();
+        Some(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(space::LG)
+                .px(space::XL)
+                .flex()
+                .justify_center()
+                .child(bar)
+                .into_any_element(),
+        )
+    }
+
+    /// Ask once before the picked clips go to the Trash.
+    fn render_delete_dialog(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.confirm_delete {
+            return None;
+        }
+        let card = v_flex()
+            .id("delete-dialog")
+            .w(size::DIALOG_W)
+            .p(space::XL)
+            .gap(space::MD)
+            .bg(look.c(|p| p.panel))
+            .border_1()
+            .border_color(look.c(|p| p.border))
+            .rounded(size::RADIUS_LG)
+            .child(
+                div()
+                    .text_size(text::TITLE)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(look.c(|p| p.text))
+                    .child(tf("Delete {0} clips?", &[&self.picked.len()])),
+            )
+            .child(
+                h_flex()
+                    .gap(space::SM)
+                    .child(
+                        Button::new("delete-confirm")
+                            .danger()
+                            .label(t("Delete"))
+                            .on_click(cx.listener(|this, _, _, cx| this.delete_picked(cx))),
+                    )
+                    .child(
+                        Button::new("delete-cancel")
+                            .outline()
+                            .label(t("Cancel"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.confirm_delete = false;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .test_support();
+        let scrim = div()
+            .id("delete-dialog-overlay")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(gpui_kit::black().opacity(0.6))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(enter(card, "delete-dialog-card", cx.reduce_motion()));
+        Some(super::stage::reveal(scrim, "delete-dialog-in", cx))
+    }
+
+    /// Move the picked clips to the Trash, one by one as a single delete
+    /// does. The list keeps its scroll position.
+    fn delete_picked(&mut self, cx: &mut Context<Self>) {
+        self.confirm_delete = false;
+        let busy = self.stage.read(cx).job_source().map(Path::to_path_buf);
+        let clips: Vec<Clip> = self
+            .clips
+            .iter()
+            .filter(|c| self.picked.contains(&c.path))
+            .cloned()
+            .collect();
+        self.picked.clear();
+        let thumbs_dir = self.opts.thumbs_dir.clone();
+        let task = cx.background_executor().spawn(async move {
+            clips
+                .into_iter()
+                .map(|clip| {
+                    let result = if busy.as_deref() == Some(clip.path.as_path()) {
+                        Err(
+                            t("Wait for the current job to finish before deleting this clip.")
+                                .to_string(),
+                        )
+                    } else {
+                        files::trash_clip(&clip, &thumbs_dir)
+                    };
+                    (clip.path, result)
+                })
+                .collect::<Vec<_>>()
+        });
+        cx.spawn(async move |this, cx| {
+            let done = task.await;
+            let _ = this.update(cx, |this, cx| {
+                let mut failed = 0;
+                for (path, result) in done {
+                    match result {
+                        Ok(()) => {
+                            this.clips.retain(|c| c.path != path);
+                            this.meta.remove(&path);
+                            this.requested.remove(&path);
+                            if this.rename.as_ref().is_some_and(|r| r.path == path) {
+                                this.rename = None;
+                            }
+                        }
+                        Err(e) => {
+                            failed += 1;
+                            log::warn!("cannot delete {}: {e}", path.display());
+                        }
+                    }
+                }
+                this.refresh_shown(cx);
+                if failed > 0 {
+                    this.show_toast(
+                        true,
+                        tf("{0} clips could not be deleted", &[&failed]),
+                        None,
+                        cx,
+                    );
+                }
+                this.rescan(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     /// The Library page: header, then the grid or a message.
     fn render_library(
         &mut self,
@@ -2211,10 +2482,12 @@ impl RevryApp {
         };
         v_flex()
             .id("library")
+            .relative()
             .size_full()
             .child(self.render_library_header(look, cx))
             .children(self.render_game_pills(cx))
             .child(body)
+            .children(self.render_pick_bar(look, cx))
             .into_any_element()
     }
 
@@ -2343,7 +2616,12 @@ impl RevryApp {
             .filter(|(p, _)| *p == clip.path)
             .map(|(_, n)| *n);
         let star_reduce = cx.reduce_motion();
-        let selected = self.selected.as_ref() == Some(&clip.path);
+        let keyed = self.selected.as_ref() == Some(&clip.path);
+        let selected = if self.picked.is_empty() {
+            keyed
+        } else {
+            self.picked.contains(&clip.path)
+        };
         let hovered = self.hover == Some(Hover::Card(id));
         let renaming = self
             .rename
@@ -2372,13 +2650,18 @@ impl RevryApp {
             clip.path.clone(),
             clip.path.clone(),
         );
-        let on_click = cx.listener(move |this, _: &gpui_kit::ClickEvent, window, cx| {
+        let on_click = cx.listener(move |this, ev: &gpui_kit::ClickEvent, window, cx| {
             if this.rename.as_ref().is_some_and(|r| r.path == open_path) {
                 // A click in the title field is not a card click.
                 return;
             }
             this.commit_rename(true, window, cx);
             window.focus(&this.focus, cx);
+            let keys = ev.modifiers();
+            if keys.shift || keys.control {
+                this.pick_card(&open_path, keys.shift, cx);
+                return;
+            }
             this.open_path(&open_path, cx);
         });
         let on_hover = cx.listener(move |this, hovered: &bool, _, cx| {
@@ -2391,7 +2674,7 @@ impl RevryApp {
             Eased::new(("card-lift", id), hovered, move |lift| {
                 let ring = Look::mix(look.c(|p| p.border), look.c(|p| p.signal), pick);
                 let mut shadow: Vec<BoxShadow> = look.card_shadow(lift);
-                if selected && focused {
+                if keyed && focused {
                     // The keyboard focus ring sits outside the selection ring.
                     shadow.push(BoxShadow {
                         color: look.c(|p| p.focus),
@@ -3327,6 +3610,16 @@ impl RevryApp {
             self.hide_close_dialog(cx);
             return;
         }
+        if self.confirm_delete {
+            self.confirm_delete = false;
+            cx.notify();
+            return;
+        }
+        if self.screen == Screen::Main && self.page == Page::Library && !self.picked.is_empty() {
+            self.picked.clear();
+            cx.notify();
+            return;
+        }
         match (self.screen, self.page) {
             (Screen::Main, Page::Clip) if self.stage.read(cx).is_fullscreen() => self
                 .stage
@@ -3530,8 +3823,19 @@ impl Render for RevryApp {
                 }
             }))
             .on_action(cx.listener(|this, _: &DeleteClip, _, cx| {
-                if let Some(path) = this.target_path(cx) {
+                if this.confirm_delete {
+                    return;
+                }
+                if this.picked.len() >= 2 && this.screen == Screen::Main {
+                    this.confirm_delete = true;
+                    cx.notify();
+                } else if let Some(path) = this.target_path(cx) {
                     this.delete_clip(path, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &SelectAll, _, cx| {
+                if this.screen == Screen::Main && this.page == Page::Library {
+                    this.select_all(cx)
                 }
             }))
             .on_action(cx.listener(|this, _: &ThemeOledPitch, w, cx| {
@@ -3562,6 +3866,7 @@ impl Render for RevryApp {
             .on_action(cx.listener(|this, _: &NextClip, _, cx| this.step_clip(true, cx)))
             .child(body)
             .children(self.render_close_dialog(&look, cx))
+            .children(self.render_delete_dialog(&look, cx))
     }
 }
 
