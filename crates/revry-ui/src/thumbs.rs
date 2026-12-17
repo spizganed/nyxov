@@ -66,14 +66,12 @@ pub fn strip_paths(dir: &Path, clip: &Clip, count: usize) -> Vec<PathBuf> {
 
 /// Read the duration and make (or reuse) the thumbnail. It blocks.
 pub fn make_meta(dir: &Path, clip: &Clip) -> ClipMeta {
-    let duration = media::probe_duration(&clip.path);
     let out = cache_path(dir, clip);
-    let thumb = if out.exists() {
-        Ok(out)
+    let (duration, thumb) = if out.exists() {
+        (media::probe_duration(&clip.path), Ok(out))
     } else {
-        media::thumbnail(&clip.path, &out, THUMB_PX)
-            .map(|()| out)
-            .map_err(|e| e.0)
+        let (duration, made) = media::thumbnail(&clip.path, &out, THUMB_PX);
+        (duration, made.map(|()| out).map_err(|e| e.0))
     };
     ClipMeta {
         path: clip.path.clone(),

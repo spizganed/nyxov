@@ -391,22 +391,34 @@ fn packed(f: &frame::Video, bytes_per_pixel: usize) -> Vec<u8> {
 }
 
 /// Write a PNG thumbnail of the frame at 10 % of the clip (at most 2 s in).
-pub fn thumbnail(path: &Path, out: &Path, max: (u32, u32)) -> Result<(), MediaError> {
+/// The same open of the file gives the container duration.
+pub fn thumbnail(
+    path: &Path,
+    out: &Path,
+    max: (u32, u32),
+) -> (Option<Duration>, Result<(), MediaError>) {
     init();
-    let mut input = VideoInput::open(path, 1, &[])?;
-    let at = (input.duration() / 10).min(Duration::from_secs(2));
+    let mut input = match VideoInput::open(path, 1, &[]) {
+        Ok(input) => input,
+        Err(e) => return (probe_duration(path), Err(e)),
+    };
+    let length = input.duration();
+    let duration = (!length.is_zero()).then_some(length);
+    let at = (length / 10).min(Duration::from_secs(2));
     if !at.is_zero() {
         // A failed seek still gives the first frame.
         let _ = input.seek(at);
     }
     let mut f = frame::Video::empty();
     let mut eof = false;
-    if !input.next_frame(&mut f, &mut eof)? {
-        return Err(err(t("the file has no video frames")));
-    }
-    let mut conv = None;
-    let rgb = Converter::run(&mut conv, &f, Pixel::RGB24, max)?;
-    save_png(rgb, out)
+    let saved = (|| {
+        if !input.next_frame(&mut f, &mut eof)? {
+            return Err(err(t("the file has no video frames")));
+        }
+        let mut conv = None;
+        save_png(Converter::run(&mut conv, &f, Pixel::RGB24, max)?, out)
+    })();
+    (duration, saved)
 }
 
 /// Facts about an opened video.
