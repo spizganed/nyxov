@@ -410,6 +410,7 @@
 "Shrinking to {0} MB · {1}% ({2})" = "Pienennetään kokoon {0} MB · {1} % ({2})"
 "Shrunk to {0} MB & copied: {1}" = "Pienennetty kokoon {0} MB ja kopioitu: {1}"
 "Shrunk to {0} MB: {1}" = "Pienennetty {0} MB:iin: {1}"
+"Shrunk to {0} MB: {1}. Not copied: {2}" = "Pienennetty {0} MB:iin: {1}. Ei kopioitu: {2}"
 "Size" = "Koko"
 "Skip setup" = "Ohita käyttöönotto"
 "Small" = "Pieni"

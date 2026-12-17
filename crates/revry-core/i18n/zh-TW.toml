@@ -410,6 +410,7 @@
 "Shrinking to {0} MB · {1}% ({2})" = "正在壓縮到 {0} MB · {1}% ({2})"
 "Shrunk to {0} MB & copied: {1}" = "已壓縮到 {0} MB 並複製：{1}"
 "Shrunk to {0} MB: {1}" = "已壓縮到 {0} MB：{1}"
+"Shrunk to {0} MB: {1}. Not copied: {2}" = "已壓縮到 {0} MB：{1}。未能複製：{2}"
 "Size" = "大小"
 "Skip setup" = "略過設定"
 "Small" = "小檔案"

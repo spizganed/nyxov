@@ -410,6 +410,7 @@
 "Shrinking to {0} MB · {1}% ({2})" = "{0} MB に圧縮中 · {1}% ({2})"
 "Shrunk to {0} MB & copied: {1}" = "{0} MB に圧縮してコピーしました: {1}"
 "Shrunk to {0} MB: {1}" = "{0} MB に圧縮しました: {1}"
+"Shrunk to {0} MB: {1}. Not copied: {2}" = "{0} MB に圧縮しました: {1}。コピーできませんでした: {2}"
 "Size" = "サイズ"
 "Skip setup" = "セットアップをスキップ"
 "Small" = "軽量"

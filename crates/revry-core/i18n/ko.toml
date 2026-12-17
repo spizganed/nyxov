@@ -410,6 +410,7 @@
 "Shrinking to {0} MB · {1}% ({2})" = "{0} MB로 압축 중 · {1}% ({2})"
 "Shrunk to {0} MB & copied: {1}" = "{0} MB로 압축하고 복사함: {1}"
 "Shrunk to {0} MB: {1}" = "{0} MB로 압축됨: {1}"
+"Shrunk to {0} MB: {1}. Not copied: {2}" = "{0} MB로 압축됨: {1}. 복사되지 않음: {2}"
 "Size" = "크기"
 "Skip setup" = "설정 건너뛰기"
 "Small" = "작게"

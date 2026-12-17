@@ -410,6 +410,7 @@
 "Shrinking to {0} MB · {1}% ({2})" = "Comprimiendo a {0} MB · {1} % ({2})"
 "Shrunk to {0} MB & copied: {1}" = "Comprimido a {0} MB y copiado: {1}"
 "Shrunk to {0} MB: {1}" = "Comprimido a {0} MB: {1}"
+"Shrunk to {0} MB: {1}. Not copied: {2}" = "Comprimido a {0} MB: {1}. No se copió: {2}"
 "Size" = "Tamaño"
 "Skip setup" = "Omitir configuración"
 "Small" = "Compacta"

@@ -410,6 +410,7 @@
 "Shrinking to {0} MB · {1}% ({2})" = "Verkleinen tot {0} MB · {1}% ({2})"
 "Shrunk to {0} MB & copied: {1}" = "Verkleind tot {0} MB en gekopieerd: {1}"
 "Shrunk to {0} MB: {1}" = "Verkleind tot {0} MB: {1}"
+"Shrunk to {0} MB: {1}. Not copied: {2}" = "Verkleind tot {0} MB: {1}. Niet gekopieerd: {2}"
 "Size" = "Grootte"
 "Skip setup" = "Setup overslaan"
 "Small" = "Klein"

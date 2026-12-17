@@ -410,6 +410,7 @@
 "Shrinking to {0} MB · {1}% ({2})" = "Zmenšování na {0} MB · {1} % ({2})"
 "Shrunk to {0} MB & copied: {1}" = "Zmenšeno na {0} MB a zkopírováno: {1}"
 "Shrunk to {0} MB: {1}" = "Zmenšeno na {0} MB: {1}"
+"Shrunk to {0} MB: {1}. Not copied: {2}" = "Zmenšeno na {0} MB: {1}. Nezkopírováno: {2}"
 "Size" = "Velikost"
 "Skip setup" = "Přeskočit nastavení"
 "Small" = "Malá"

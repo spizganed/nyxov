@@ -410,6 +410,7 @@
 "Shrinking to {0} MB · {1}% ({2})" = "{0} MB'a küçültülüyor · %{1} ({2})"
 "Shrunk to {0} MB & copied: {1}" = "{0} MB'a küçültüldü ve kopyalandı: {1}"
 "Shrunk to {0} MB: {1}" = "{0} MB'a küçültüldü: {1}"
+"Shrunk to {0} MB: {1}. Not copied: {2}" = "{0} MB'a küçültüldü: {1}. Kopyalanamadı: {2}"
 "Size" = "Boyut"
 "Skip setup" = "Kurulumu atla"
 "Small" = "Küçük"

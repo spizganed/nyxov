@@ -410,6 +410,7 @@
 "Shrinking to {0} MB · {1}% ({2})" = "Komprimerar till {0} MB · {1}% ({2})"
 "Shrunk to {0} MB & copied: {1}" = "Komprimerad till {0} MB och kopierad: {1}"
 "Shrunk to {0} MB: {1}" = "Komprimerad till {0} MB: {1}"
+"Shrunk to {0} MB: {1}. Not copied: {2}" = "Komprimerad till {0} MB: {1}. Inte kopierad: {2}"
 "Size" = "Storlek"
 "Skip setup" = "Hoppa över guiden"
 "Small" = "Liten"

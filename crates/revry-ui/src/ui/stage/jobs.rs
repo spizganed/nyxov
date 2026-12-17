@@ -330,24 +330,35 @@ impl Stage {
         };
         let (error, text) = match result {
             Ok(Response::Shrunk(path)) => {
-                let text = if *copy_on_done {
+                let name = file_name(&path);
+                let text = tf("Shrunk to {0} MB: {1}", &[&target_mb, &name]);
+                let (mb, source) = (*target_mb, job.source.clone());
+                if *copy_on_done {
+                    // Say "copied" only once the copy worked.
                     let p = path.clone();
-                    cx.background_executor()
-                        .spawn(async move {
-                            let _ = crate::files::copy_file_to_clipboard(&p);
-                        })
-                        .detach();
-                    tf(
-                        "Shrunk to {0} MB & copied: {1}",
-                        &[&target_mb, &file_name(&path)],
-                    )
-                } else {
-                    tf("Shrunk to {0} MB: {1}", &[&target_mb, &file_name(&path)])
-                };
-                cx.emit(StageEvent::Created {
-                    path,
-                    source: job.source.clone(),
-                });
+                    cx.spawn(async move |this, cx| {
+                        let copied = cx
+                            .background_executor()
+                            .spawn(async move { crate::files::copy_file_to_clipboard(&p) })
+                            .await;
+                        let _ = this.update(cx, |this, cx| match copied {
+                            Ok(()) => this.show_snack(
+                                false,
+                                tf("Shrunk to {0} MB & copied: {1}", &[&mb, &name]),
+                                cx,
+                            ),
+                            Err(e) => this.show_snack(
+                                true,
+                                tf("Shrunk to {0} MB: {1}. Not copied: {2}", &[&mb, &name, &e]),
+                                cx,
+                            ),
+                        });
+                    })
+                    .detach();
+                    cx.emit(StageEvent::Created { path, source });
+                    return;
+                }
+                cx.emit(StageEvent::Created { path, source });
                 (false, text)
             }
             Ok(Response::Error(e)) => (

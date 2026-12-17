@@ -410,6 +410,7 @@
 "Shrinking to {0} MB · {1}% ({2})" = "Verkleinern auf {0} MB · {1} % ({2})"
 "Shrunk to {0} MB & copied: {1}" = "Auf {0} MB verkleinert und kopiert: {1}"
 "Shrunk to {0} MB: {1}" = "Auf {0} MB verkleinert: {1}"
+"Shrunk to {0} MB: {1}. Not copied: {2}" = "Auf {0} MB verkleinert: {1}. Nicht kopiert: {2}"
 "Size" = "Größe"
 "Skip setup" = "Einrichtung überspringen"
 "Small" = "Klein"
