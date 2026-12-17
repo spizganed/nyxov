@@ -24,6 +24,32 @@ const RESYNC_FRAMES: i64 = BLOCK_FRAMES as i64;
 /// limits memory when a pts is wrong.
 const MAX_AHEAD_FRAMES: i64 = 2 * SAMPLE_RATE as i64;
 
+/// Samples of one block. `Silent` holds nothing and derefs to zeros.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Samples {
+    Silent,
+    Data(Vec<f32>),
+}
+
+static ZEROS: [f32; BLOCK_FRAMES * CHANNELS] = [0.0; BLOCK_FRAMES * CHANNELS];
+
+impl std::ops::Deref for Samples {
+    type Target = [f32];
+    fn deref(&self) -> &[f32] {
+        match self {
+            Samples::Silent => &ZEROS,
+            Samples::Data(v) => v,
+        }
+    }
+}
+
+impl Samples {
+    /// True when the block is known to be all zeros without scanning it.
+    pub fn is_silent(&self) -> bool {
+        matches!(self, Samples::Silent)
+    }
+}
+
 /// One mixed block of one track.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MixedBlock {
@@ -31,7 +57,7 @@ pub struct MixedBlock {
     /// Time of the first frame, on `CLOCK_MONOTONIC`.
     pub pts_ns: i64,
     /// `BLOCK_FRAMES * CHANNELS` interleaved samples in `[-1, 1]`.
-    pub samples: Vec<f32>,
+    pub samples: Samples,
 }
 
 #[derive(Debug)]
@@ -225,12 +251,17 @@ impl Mixer {
                 }
                 let n = BLOCK_FRAMES * CHANNELS;
                 let take = n.min(mix.acc.len());
-                let mut samples: Vec<f32> = mix
-                    .acc
-                    .drain(..take)
-                    .map(revry_core::limit::soft_limit)
-                    .collect();
-                samples.resize(n, 0.0);
+                let samples = if take == 0 {
+                    Samples::Silent
+                } else {
+                    let mut v: Vec<f32> = mix
+                        .acc
+                        .drain(..take)
+                        .map(revry_core::limit::soft_limit)
+                        .collect();
+                    v.resize(n, 0.0);
+                    Samples::Data(v)
+                };
                 out.push(MixedBlock {
                     track: mix.track.clone(),
                     pts_ns: self.origin_ns + mix.next_block * BLOCK_NS,
@@ -367,6 +398,18 @@ mod tests {
         // A track not in the mixer is ignored.
         m.push(9, Track::Mic, ORIGIN, &constant(1.0, BLOCK_FRAMES));
         assert!(m.pop_ready(ORIGIN + 3 * BLOCK_NS).is_empty());
+    }
+
+    #[test]
+    fn silent_block_has_no_data_but_reads_as_zeros() {
+        let mut m = mixer();
+        m.push(1, game(), ORIGIN, &constant(0.1, BLOCK_FRAMES));
+        let b = m.pop_ready(ORIGIN + BLOCK_NS);
+        assert!(!of(&b, game())[0].samples.is_silent());
+        let c = &of(&b, comms())[0].samples;
+        assert!(c.is_silent());
+        assert_eq!(c.len(), BLOCK_FRAMES * CHANNELS);
+        assert!(c.iter().all(|s| *s == 0.0));
     }
 
     #[test]

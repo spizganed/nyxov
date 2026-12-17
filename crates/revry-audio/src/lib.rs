@@ -20,7 +20,7 @@ pub mod win_wasapi;
 #[cfg(target_os = "linux")]
 pub use capture::{AudioCapture, AudioChunk, AudioError};
 pub use graph::{CaptureTarget, Graph, NodeInfo, NodeKind, parse_default_source};
-pub use mixer::{BLOCK_FRAMES, BLOCK_NS, CHANNELS, MixedBlock, Mixer, SAMPLE_RATE};
+pub use mixer::{BLOCK_FRAMES, BLOCK_NS, CHANNELS, MixedBlock, Mixer, SAMPLE_RATE, Samples};
 pub use rules::{AudioConfig, RoutingRules, Track, classify};
 #[cfg(target_os = "windows")]
 pub use win_wasapi::{AudioCapture, AudioChunk, AudioError, default_mic_name, playing_apps};
