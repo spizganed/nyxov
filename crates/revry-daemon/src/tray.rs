@@ -114,8 +114,19 @@ fn open_folder(dir: &Path) {
     }
 }
 
+/// How long the loop waits for a menu event. Windows needs a short wait so
+/// its message pump stays responsive.
+const POLL: Duration = Duration::from_millis(if cfg!(windows) { 10 } else { 50 });
+
+fn ui_mtime() -> Option<std::time::SystemTime> {
+    std::fs::metadata(revry_core::config::ui_path())
+        .and_then(|m| m.modified())
+        .ok()
+}
+
 fn run(daemon: &Arc<Daemon>) {
     set_language(ui_language());
+    let mut ui_stamp = ui_mtime();
     let mut lang = current();
     let ui = MenuItem::new(tf("↗  {0}", &[&t("Open Revry")]), true, None);
     let status = MenuItem::new(t("Starting"), false, None);
@@ -168,7 +179,7 @@ fn run(daemon: &Arc<Daemon>) {
                 spawn_ui();
             }
         }
-        if let Ok(ev) = events.recv_timeout(Duration::from_millis(50)) {
+        if let Ok(ev) = events.recv_timeout(POLL) {
             let id = ev.id();
             if id == save.id() {
                 let d = Arc::clone(daemon);
@@ -196,7 +207,11 @@ fn run(daemon: &Arc<Daemon>) {
         if Instant::now() >= next_update {
             next_update = Instant::now() + Duration::from_secs(1);
             let s = daemon.status();
-            set_language(ui_language());
+            let stamp = ui_mtime();
+            if stamp != ui_stamp {
+                ui_stamp = stamp;
+                set_language(ui_language());
+            }
             if current() != lang {
                 lang = current();
                 ui.set_text(tf("↗  {0}", &[&t("Open Revry")]));
