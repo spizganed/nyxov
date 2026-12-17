@@ -39,10 +39,11 @@ It uses the network only for:
 - **Global save key:** `Alt+F10` by default (`Alt+F9` on GNOME). A short chime and a notification confirm each clip.
 
 **Clips**
-- **Editor:** trim without re-encoding, mix or mute tracks (Revry remembers your levels), full-screen preview.
-- **Library:** search, sort by date, name, size or length, star favorites, rename.
-- **Share fast:** copy a clip to the clipboard and paste it into Discord, or shrink it to fit an upload limit (10, 20, 50, 500 MB or custom).
-- **Upload:** get a link from Litterbox or Catbox with no account.
+- **Built-in editor:** trim the start and end, split the clip and cut out the parts you don't want. Cuts are exact, and Revry only re-encodes when it has to. Full-screen preview.
+- **Audio per track:** mute any track or change its volume, for example turn the game down and your voice chat up. Revry remembers your levels.
+- **Built-in shrink:** one click makes a clip fit Discord's 10 MB, or pick 20, 50, 500 MB or your own size.
+- **Upload for a link:** Litterbox or Catbox, no account. Or copy the clip and paste it into Discord.
+- **Library:** clips grouped by day, search, sort by date, name, size or length, favorites, rename and batch delete.
 
 **App**
 - **Setup wizard** on first launch: language, theme, capture, audio, GPU, save key and startup.
