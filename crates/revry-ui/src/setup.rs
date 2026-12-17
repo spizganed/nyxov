@@ -534,22 +534,10 @@ pub struct Mods {
     pub logo: bool,
 }
 
-impl Mods {
-    fn any(self) -> bool {
-        self.ctrl || self.alt || self.shift || self.logo
-    }
-}
-
 /// The hotkey text (for example `Alt+F10`) of a recorded key. Returns the
 /// reason when the daemon cannot bind it.
 pub fn hotkey_text(mods: Mods, key: &str) -> Result<String, &'static str> {
     let key = daemon_key(key).ok_or(crate::i18n::t("Revry cannot bind this key. Use a letter, a digit, F1 to F24, Space, Print, Pause, Insert, Home or End."))?;
-    let free = key.starts_with('F') && key.len() > 1 || key == "Print" || key == "Pause";
-    if !mods.any() && !free {
-        return Err(crate::i18n::t(
-            "Add Ctrl, Alt, Shift or Super, so the key does not block typing.",
-        ));
-    }
     let mut parts: Vec<&str> = Vec::new();
     for (on, name) in [
         (mods.ctrl, "Ctrl"),
@@ -765,7 +753,7 @@ mod tests {
         };
         assert_eq!(hotkey_text(all, "s").unwrap(), "Ctrl+Alt+Shift+Super+S");
         assert_eq!(hotkey_text(Mods::default(), "f9").unwrap(), "F9");
-        assert!(hotkey_text(Mods::default(), "s").is_err());
+        assert_eq!(hotkey_text(Mods::default(), "home").unwrap(), "Home");
         assert!(hotkey_text(alt, "tab").is_err());
         assert_eq!(hotkey_text(alt, "printscreen").unwrap(), "Alt+Print");
         assert_eq!(parse_hotkey("Alt+F10").unwrap(), ["Alt", "F10"]);

@@ -14,7 +14,6 @@
 "Active" = "Attivo"
 "Active follows the focused window." = "Attivo segue la finestra in primo piano."
 "Add" = "Aggiungi"
-"Add Ctrl, Alt, Shift or Super, so the key does not block typing." = "Aggiungi Ctrl, Alt, Maiusc o Super, così il tasto non blocca la digitazione."
 "Add at least one app, or choose Desktop." = "Aggiungi almeno un'app o scegli Desktop."
 "Add the app to the list (Enter)" = "Aggiungi l'app all'elenco (Invio)"
 "Add to hyprland.conf: bind = {0}, {1}, global, {2}:save-clip" = "Aggiungi a hyprland.conf: bind = {0}, {1}, global, {2}:save-clip"

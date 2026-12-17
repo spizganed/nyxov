@@ -101,8 +101,11 @@ gpui_kit::actions!(
 
 /// Key context of the main view.
 pub const CONTEXT: &str = "RevryApp";
+/// Keys with a modifier work outside the hotkey recorder, which takes
+/// every key itself (Esc cancels it).
+const KEYS: &str = "RevryApp && !KeyRecorder";
 /// Keys without a modifier work only outside a text field.
-const PLAIN: &str = "RevryApp && !Input";
+const PLAIN: &str = "RevryApp && !KeyRecorder && !Input";
 
 /// Seek step of the arrow keys.
 pub const SEEK_STEP: Duration = Duration::from_secs(5);
@@ -176,7 +179,7 @@ impl AppOptions {
 
 /// Register keys. The window content handles the actions.
 pub fn bind_keys(cx: &mut App) {
-    let ctx = Some(CONTEXT);
+    let ctx = Some(KEYS);
     let plain = Some(PLAIN);
     cx.bind_keys([
         KeyBinding::new("space", TogglePlay, plain),

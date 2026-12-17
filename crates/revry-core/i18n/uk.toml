@@ -14,7 +14,6 @@
 "Active" = "Активне"
 "Active follows the focused window." = "«Активне» стежить за вікном у фокусі."
 "Add" = "Додати"
-"Add Ctrl, Alt, Shift or Super, so the key does not block typing." = "Додайте Ctrl, Alt, Shift або Super, щоб клавіша не заважала введенню тексту."
 "Add at least one app, or choose Desktop." = "Додайте принаймні одну програму або виберіть «Робочий стіл»."
 "Add the app to the list (Enter)" = "Додати програму до списку (Enter)"
 "Add to hyprland.conf: bind = {0}, {1}, global, {2}:save-clip" = "Додайте в hyprland.conf: bind = {0}, {1}, global, {2}:save-clip"

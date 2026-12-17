@@ -14,7 +14,6 @@
 "Active" = "Aktiv"
 "Active follows the focused window." = "Aktiv följer det fokuserade fönstret."
 "Add" = "Lägg till"
-"Add Ctrl, Alt, Shift or Super, so the key does not block typing." = "Lägg till Ctrl, Alt, Shift eller Super så att tangenten inte blockerar skrivandet."
 "Add at least one app, or choose Desktop." = "Lägg till minst en app, eller välj Skrivbord."
 "Add the app to the list (Enter)" = "Lägg till appen i listan (Enter)"
 "Add to hyprland.conf: bind = {0}, {1}, global, {2}:save-clip" = "Lägg till i hyprland.conf: bind = {0}, {1}, global, {2}:save-clip"

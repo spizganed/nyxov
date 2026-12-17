@@ -14,7 +14,6 @@
 "Active" = "活动"
 "Active follows the focused window." = "“活动”跟随当前聚焦的窗口。"
 "Add" = "添加"
-"Add Ctrl, Alt, Shift or Super, so the key does not block typing." = "加上 Ctrl、Alt、Shift 或 Super，这样该按键就不会妨碍打字。"
 "Add at least one app, or choose Desktop." = "请至少添加一个应用，或选择桌面。"
 "Add the app to the list (Enter)" = "将应用添加到列表 (Enter)"
 "Add to hyprland.conf: bind = {0}, {1}, global, {2}:save-clip" = "添加到 hyprland.conf：bind = {0}, {1}, global, {2}:save-clip"

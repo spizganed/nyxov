@@ -1166,9 +1166,16 @@ async fn saving_card_phase_3_3_keys_round_trip(cx: &mut TestAppContext) {
         window.render_frame(cx);
         window.click(("cue-sound", 1usize), cx);
         window.render_frame(cx);
+        // Esc cancels the recorder and keeps Settings open.
+        window.click("change-key-record", cx);
+        window.render_frame(cx);
+        window.press("escape", cx);
+        window.render_frame(cx);
+        window.find("change-key-record");
+        // A key without a modifier is a hotkey too.
         window.click("change-key-buffer", cx);
         window.render_frame(cx);
-        window.press("ctrl-shift-f1", cx);
+        window.press("home", cx);
         window.render_frame(cx);
         assert!(window.find("settings-footer").visible());
         window.click("settings-save", cx);
@@ -1179,7 +1186,7 @@ async fn saving_card_phase_3_3_keys_round_trip(cx: &mut TestAppContext) {
     let saved = revry_core::Config::load(&config_path).unwrap();
     assert!(saved.organize_by_game && saved.save_cue);
     assert_eq!(saved.cue_sound, revry_core::CueSound::SoftPop);
-    assert_eq!(saved.hotkey.toggle_buffer, "Ctrl+Shift+F1");
+    assert_eq!(saved.hotkey.toggle_buffer, "Home");
     assert_eq!(saved.hotkey.toggle_recording, "Alt+F7");
     cx.update(|cx| assert!(app.read(cx).config().organize_by_game));
 }

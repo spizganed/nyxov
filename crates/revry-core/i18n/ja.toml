@@ -14,7 +14,6 @@
 "Active" = "アクティブ"
 "Active follows the focused window." = "「アクティブ」はフォーカス中のウィンドウに合わせます。"
 "Add" = "追加"
-"Add Ctrl, Alt, Shift or Super, so the key does not block typing." = "キーが入力の邪魔にならないよう、Ctrl、Alt、Shift、Super のいずれかを加えてください。"
 "Add at least one app, or choose Desktop." = "アプリを1つ以上追加するか、デスクトップを選んでください。"
 "Add the app to the list (Enter)" = "アプリをリストに追加 (Enter)"
 "Add to hyprland.conf: bind = {0}, {1}, global, {2}:save-clip" = "hyprland.conf に追加: bind = {0}, {1}, global, {2}:save-clip"

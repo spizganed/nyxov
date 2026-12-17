@@ -14,7 +14,6 @@
 "Active" = "Etkin"
 "Active follows the focused window." = "Etkin, odaktaki pencereyi izler."
 "Add" = "Ekle"
-"Add Ctrl, Alt, Shift or Super, so the key does not block typing." = "Ctrl, Alt, Shift veya Super ekleyin; böylece tuş yazmayı engellemez."
 "Add at least one app, or choose Desktop." = "En az bir uygulama ekleyin veya Masaüstü'nü seçin."
 "Add the app to the list (Enter)" = "Uygulamayı listeye ekle (Enter)"
 "Add to hyprland.conf: bind = {0}, {1}, global, {2}:save-clip" = "hyprland.conf dosyasına ekleyin: bind = {0}, {1}, global, {2}:save-clip"

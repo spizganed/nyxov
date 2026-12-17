@@ -14,7 +14,6 @@
 "Active" = "활성"
 "Active follows the focused window." = "활성은 포커스된 창을 따릅니다."
 "Add" = "추가"
-"Add Ctrl, Alt, Shift or Super, so the key does not block typing." = "키가 입력을 방해하지 않도록 Ctrl, Alt, Shift 또는 Super를 추가하세요."
 "Add at least one app, or choose Desktop." = "앱을 하나 이상 추가하거나 데스크톱을 선택하세요."
 "Add the app to the list (Enter)" = "목록에 앱 추가 (Enter)"
 "Add to hyprland.conf: bind = {0}, {1}, global, {2}:save-clip" = "hyprland.conf에 추가: bind = {0}, {1}, global, {2}:save-clip"
