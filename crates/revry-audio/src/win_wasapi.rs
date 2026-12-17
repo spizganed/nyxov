@@ -6,7 +6,8 @@
 //!   [`Track::Mic`].
 //! - When `rules.split` is `true` on Windows 10 20348+ / Windows 11, discovers
 //!   audio sessions via `IAudioSessionManager2` / `IAudioSessionEnumerator` +
-//!   Toolhelp process names (no `OpenProcess`, no DLL injection) and captures
+//!   Toolhelp process names and window titles (no `OpenProcess`, no DLL
+//!   injection) and captures
 //!   each routed app with WASAPI Process Loopback
 //!   (`VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK`), dynamically adding new apps
 //!   that start playing mid-clip.
@@ -21,7 +22,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
-use windows::Win32::Foundation::{CloseHandle, HANDLE, S_OK};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, S_OK, TRUE};
 use windows::Win32::Media::Audio::{
     AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR, AUDCLNT_SHAREMODE_SHARED,
     AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_LOOPBACK,
@@ -47,7 +48,12 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows::Win32::System::Variant::VT_BLOB;
-use windows::core::{HRESULT, IUnknown, Interface, PWSTR, Ref, Result as WinResult, implement};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GW_OWNER, GetWindow, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
+};
+use windows::core::{
+    BOOL, HRESULT, IUnknown, Interface, PWSTR, Ref, Result as WinResult, implement,
+};
 
 use crate::graph::{NodeInfo, NodeKind};
 use crate::mixer::{CHANNELS, SAMPLE_RATE};
@@ -667,19 +673,48 @@ impl Drop for ComGuard {
     }
 }
 
-/// The node of an app audio session, as the capture loop routes it.
+/// The title of the first visible top-level window of each pid. Reads
+/// window titles only: no process handle, no injection.
+fn window_titles() -> HashMap<u32, String> {
+    unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        // SAFETY: `lparam` is the map below, alive for the whole `EnumWindows`.
+        let titles = unsafe { &mut *(lparam.0 as *mut HashMap<u32, String>) };
+        let owned = unsafe { GetWindow(hwnd, GW_OWNER) }.is_ok();
+        if !owned && unsafe { IsWindowVisible(hwnd) }.as_bool() {
+            let mut buf = [0u16; 256];
+            let n = unsafe { GetWindowTextW(hwnd, &mut buf) }.max(0) as usize;
+            let title = String::from_utf16_lossy(&buf[..n]).trim().to_string();
+            let mut pid = 0u32;
+            unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+            if !title.is_empty() && pid != 0 {
+                titles.entry(pid).or_insert(title);
+            }
+        }
+        TRUE
+    }
+    let mut titles = HashMap::new();
+    let _ = unsafe { EnumWindows(Some(visit), LPARAM(&mut titles as *mut _ as isize)) };
+    titles
+}
+
+/// The node of an app audio session, as the capture loop routes it. The
+/// app name is the session name, else the window title (but not one that
+/// looks like Revry, e.g. a browser tab about it), else none, so the
+/// track takes the exe name.
 fn app_node(
     pid: u32,
     display_name: Option<String>,
     procs: &HashMap<u32, ProcessEntry>,
+    titles: &HashMap<u32, String>,
 ) -> NodeInfo {
     let exe = procs.get(&pid).map(|p| p.exe.clone());
+    let title = titles.get(&pid).filter(|t| !is_revry_name(t)).cloned();
     NodeInfo {
         id: pid_to_node_id(pid),
         serial: u64::from(pid),
         node_name: exe.clone().unwrap_or_else(|| format!("pid-{pid}")),
         kind: NodeKind::AppOutput,
-        app_name: display_name,
+        app_name: display_name.or(title),
         binary: exe,
     }
 }
@@ -696,9 +731,10 @@ pub fn playing_apps() -> Vec<NodeInfo> {
         return Vec::new();
     };
     let procs = snapshot_processes();
+    let titles = window_titles();
     enumerate_sessions(&enumerator, true)
         .into_iter()
-        .map(|(pid, name)| app_node(pid, name, &procs))
+        .map(|(pid, name)| app_node(pid, name, &procs, &titles))
         .collect()
 }
 
@@ -744,6 +780,7 @@ fn sync_app_streams(
 ) {
     let sessions = enumerate_sessions(enumerator, false);
     let procs = snapshot_processes();
+    let titles = window_titles();
 
     // Revry itself (save chime, clip preview) must never be in a capture,
     // even before it opens a session. Explorer's tree holds every app
@@ -759,7 +796,7 @@ fn sync_app_streams(
     }
     let mut candidates = Vec::with_capacity(sessions.len());
     for (pid, display_name) in sessions {
-        let node = app_node(pid, display_name, &procs);
+        let node = app_node(pid, display_name, &procs, &titles);
         match classify(&node, rules, None) {
             Some(track) => candidates.push((pid, track, node)),
             None => blockers.push(pid),
@@ -768,9 +805,9 @@ fn sync_app_streams(
 
     let parents: HashMap<u32, u32> = procs.iter().map(|(&p, e)| (p, e.parent_pid)).collect();
     let desired = select_roots(candidates, &blockers, &skip, &parents);
-    let desired_map: HashMap<u32, (&Track, &Option<String>)> = desired
+    let desired_map: HashMap<u32, &Option<String>> = desired
         .iter()
-        .map(|(pid, track, node)| (*pid, (track, &node.binary)))
+        .map(|(pid, _, node)| (*pid, &node.binary))
         .collect();
 
     // Update visible node list.
@@ -789,14 +826,11 @@ fn sync_app_streams(
         *guard = list;
     }
 
-    // Remove streams for exited, newly excluded or reused pids.
+    // Remove streams for exited, newly excluded or reused pids. A kept
+    // stream keeps its track, so a window title that changes (a song or
+    // tab title) does not start a new track.
     app_streams.retain(|pid, stream| match desired_map.get(pid) {
-        Some((track, exe)) if stream.exe == **exe => {
-            if stream.track != **track {
-                stream.track = (*track).clone();
-            }
-            true
-        }
+        Some(exe) if stream.exe == **exe => true,
         _ => {
             log::info!(
                 "WASAPI process loopback closed for '{}' (pid={pid})",
