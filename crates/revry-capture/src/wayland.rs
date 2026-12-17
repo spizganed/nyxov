@@ -31,6 +31,7 @@ use crate::frame::{
     AcquirePoint, BufferHold, CapturedFrame, FrameData, monotonic_ns, packed_bytes_per_pixel,
 };
 use crate::pacer::{FramePacer, PaceGate};
+use crate::pool::pool_take;
 use crate::pw_params;
 use crate::syncobj::SyncTimelineDevice;
 use crate::token;
@@ -512,6 +513,8 @@ struct StreamState {
     /// The stream reached `Streaming` once.
     streamed: bool,
     frames: Sender<CapturedFrame>,
+    /// SHM copy buffers that the consumer has released, for reuse.
+    pool: Vec<Arc<Vec<u8>>>,
     diag: Arc<Mutex<Diagnostics>>,
     cmd: pw::channel::Sender<Cmd>,
     mainloop: pw::main_loop::MainLoopRc,
@@ -572,6 +575,7 @@ fn run_stream(
         failure: failure.clone(),
         streamed: false,
         frames,
+        pool: Vec::new(),
         diag: diag.clone(),
         cmd: cmd_tx.clone(),
         mainloop: mainloop.clone(),
@@ -977,10 +981,16 @@ fn on_process(stream: &pw::stream::Stream, st: &mut StreamState) {
                 .unwrap_or(size.width * bpp);
             let range = shm_copy_range(chunk_offset, chunk_size, stride, size.height, raw.maxsize);
             match (range, datas[0].data()) {
-                (Some(r), Some(mem)) => FrameData::Shm {
-                    bytes: Arc::new(mem[r].to_vec()),
-                    stride,
-                },
+                (Some(r), Some(mem)) => {
+                    let i = pool_take(&mut st.pool, r.len());
+                    Arc::get_mut(&mut st.pool[i])
+                        .expect("pool_take returns a free buffer")
+                        .copy_from_slice(&mem[r]);
+                    FrameData::Shm {
+                        bytes: st.pool[i].clone(),
+                        stride,
+                    }
+                }
                 _ => {
                     count_drop(&st.diag, |_| {});
                     return;

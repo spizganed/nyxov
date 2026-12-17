@@ -17,6 +17,7 @@ use x11rb::rust_connection::RustConnection;
 
 use crate::diagnostics::{BackendKind, BufferDataType, CapturePath, Diagnostics, PathDecision};
 use crate::frame::{CapturedFrame, FrameData, drm, monotonic_ns};
+use crate::pool::pool_take;
 use crate::{CaptureError, ErrorSlot, report_error};
 
 /// A screen area in root window coordinates.
@@ -665,6 +666,7 @@ fn capture_loop(
     // The first frame and the first frame of a new segment have no
     // previous frame to repeat.
     let mut changed = true;
+    let mut pool = Vec::new();
     while !stop.load(Ordering::Relaxed) {
         let (sleep, next) = pace(deadline, Instant::now(), interval);
         std::thread::sleep(sleep);
@@ -708,6 +710,11 @@ fn capture_loop(
             session.reattach(conn, screen_num, resolved, diag)?;
             session.grab(conn)?;
         }
+        let src = session.mapping.bytes();
+        let i = pool_take(&mut pool, src.len());
+        Arc::get_mut(&mut pool[i])
+            .expect("pool_take returns a free buffer")
+            .copy_from_slice(src);
         let t = &session.target;
         let frame = CapturedFrame {
             width: u32::from(t.region.width),
@@ -716,7 +723,7 @@ fn capture_loop(
             spa_format: None,
             pts_ns: monotonic_ns(),
             data: FrameData::Shm {
-                bytes: Arc::new(session.mapping.bytes().to_vec()),
+                bytes: pool[i].clone(),
                 stride: t.stride,
             },
         };

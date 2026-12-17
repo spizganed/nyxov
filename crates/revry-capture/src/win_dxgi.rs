@@ -45,9 +45,10 @@ use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 use windows::core::Interface;
 
 use crate::diagnostics::{BackendKind, CapturePath, Diagnostics};
-use crate::dxgi_util::{self, Cursor, PointerShape, is_transient, pool_take};
+use crate::dxgi_util::{self, Cursor, PointerShape, is_transient};
 use crate::frame::{CapturedFrame, FrameData, drm, monotonic_ns};
 use crate::pacer::FramePacer;
+use crate::pool::pool_take;
 use crate::{CaptureError, ErrorSlot, report_error, take_error};
 
 const _: () = {

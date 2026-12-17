@@ -30,6 +30,7 @@ mod dxgi_util;
 pub mod formats;
 pub mod frame;
 pub mod pacer;
+mod pool;
 #[cfg(target_os = "linux")]
 pub mod pw_params;
 #[cfg(target_os = "linux")]
