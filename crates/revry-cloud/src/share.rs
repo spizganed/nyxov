@@ -188,7 +188,7 @@ fn status_hint(status: u16) -> Option<&'static str> {
         413 => Some("The file is too big for this host."),
         429 => Some("Too many uploads. Wait a minute."),
         403 => Some("The host blocked the upload."),
-        500..=599 => Some("The host is down or busy. Try later."),
+        500..=599 => Some("The host is having problems, so wait a bit."),
         _ => None,
     }
 }
@@ -296,6 +296,10 @@ pub fn share(
         Ok(r) => r,
         Err(_) if cancel.load(Ordering::Relaxed) => return Err(CloudError::Cancelled),
         Err(e) => {
+            log::warn!(
+                "upload of {name} to {}: cannot reach host: {e}",
+                host.name()
+            );
             return Err(CloudError::Share(format!(
                 "cannot reach {}: {e}",
                 host.name()
@@ -303,11 +307,19 @@ pub fn share(
         }
     };
     let status = resp.status().as_u16();
-    let text = resp
-        .body_mut()
-        .read_to_string()
-        .map_err(|e| CloudError::Share(format!("no answer from {}: {e}", host.name())))?;
+    let text = resp.body_mut().read_to_string().map_err(|e| {
+        log::warn!(
+            "upload of {name} to {}: HTTP {status}, no answer: {e}",
+            host.name()
+        );
+        CloudError::Share(format!("no answer from {}: {e}", host.name()))
+    })?;
     if !(200..300).contains(&status) {
+        log::warn!(
+            "upload of {name} to {}: HTTP {status}, answer: {:?}",
+            host.name(),
+            text.trim().chars().take(120).collect::<String>()
+        );
         let mut msg = format!("{} refused the file (HTTP {status})", host.name());
         if let Some(hint) = status_hint(status) {
             msg = format!("{msg}. {hint}");
@@ -316,7 +328,9 @@ pub fn share(
         }
         return Err(CloudError::Share(msg));
     }
-    parse_url(&text)
+    parse_url(&text).inspect_err(|e| {
+        log::warn!("upload of {name} to {}: HTTP {status}, {e}", host.name());
+    })
 }
 
 #[cfg(test)]
@@ -385,7 +399,7 @@ mod tests {
     fn statuses_get_a_hint() {
         assert_eq!(
             status_hint(522),
-            Some("The host is down or busy. Try later.")
+            Some("The host is having problems, so wait a bit.")
         );
         assert_eq!(status_hint(413), Some("The file is too big for this host."));
         assert_eq!(status_hint(404), None);

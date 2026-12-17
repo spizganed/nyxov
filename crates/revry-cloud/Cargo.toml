@@ -9,6 +9,7 @@ publish.workspace = true
 description = "Revry anonymous link upload of clips."
 
 [dependencies]
+log.workspace = true
 # The ring provider is already in the tree through rustls; ureq's own
 # `rustls` feature would add aws-lc-rs, a C build.
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }

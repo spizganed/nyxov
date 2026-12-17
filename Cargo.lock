@@ -6622,6 +6622,7 @@ dependencies = [
 name = "revry-cloud"
 version = "0.1.0"
 dependencies = [
+ "log",
  "rustls",
  "tempfile",
  "ureq",
