@@ -603,7 +603,13 @@ fn on_process(stream: &pw::stream::Stream, sh: &mut Arc<Shared>) {
 struct RingSource {
     shared: Arc<Shared>,
     channel: usize,
+    /// Samples taken from the ring in one lock, so the mixer thread does
+    /// not lock per sample.
+    chunk: std::collections::VecDeque<f32>,
 }
+
+#[cfg(target_os = "windows")]
+const RING_CHUNK: usize = 768;
 
 #[cfg(target_os = "windows")]
 impl Iterator for RingSource {
@@ -614,20 +620,22 @@ impl Iterator for RingSource {
             return None;
         }
         if !self.shared.playing.load(Ordering::Relaxed) {
+            self.chunk.clear();
             return Some(0.0);
         }
         let gain = f32::from_bits(self.shared.volume.load(Ordering::Relaxed));
-        let mut ring = self.shared.ring.lock().ok()?;
-        let sample = ring.buf.pop_front().map_or(0.0, |s| {
-            self.channel += 1;
-            if self.channel >= CHANNELS {
-                self.channel = 0;
-                ring.played += 1;
+        if self.chunk.is_empty() {
+            let mut ring = self.shared.ring.lock().ok()?;
+            let take = ring.buf.len().min(RING_CHUNK);
+            self.chunk.extend(ring.buf.drain(..take));
+            let frames = (self.channel + take) / CHANNELS;
+            self.channel = (self.channel + take) % CHANNELS;
+            if frames > 0 {
+                ring.played += frames as u64;
                 self.shared.room.notify_one();
             }
-            s * gain
-        });
-        Some(sample)
+        }
+        Some(self.chunk.pop_front().map_or(0.0, |s| s * gain))
     }
 }
 
@@ -657,6 +665,7 @@ fn rodio_loop(sh: &Arc<Shared>) -> Result<(), String> {
     player.append(RingSource {
         shared: sh.clone(),
         channel: 0,
+        chunk: Default::default(),
     });
     sh.streaming.store(true, Ordering::Relaxed);
     while !sh.stop.load(Ordering::Relaxed) {
