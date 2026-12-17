@@ -602,3 +602,8 @@
 "✕  {0}" = "✕  {0}"
 "Restarted the Revry daemon after the update" = "Revry-tjänsten startades om efter uppdateringen"
 "Cannot restart the outdated daemon: {0}" = "Det går inte att starta om den gamla tjänsten: {0}"
+"Paused" = "Pausad"
+"Offline" = "Offline"
+"Error" = "Fel"
+"Stopped" = "Stoppad"
+"Waiting" = "Väntar"

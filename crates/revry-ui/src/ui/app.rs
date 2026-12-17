@@ -2425,12 +2425,7 @@ impl RevryApp {
             Tone::Error => look.c(|p| p.danger_text),
             _ => look.c(|p| p.text_muted),
         };
-        let short = match &self.daemon {
-            DaemonState::Running(s) if s.buffering && !s.paused && !s.halted => {
-                format!("{}s", s.buffer_seconds)
-            }
-            _ => view.text.clone(),
-        };
+        let short = self.daemon.short();
         let full: SharedString = match &view.hint {
             Some(hint) => format!("{}. {hint}", view.text).into(),
             None => view.text.clone().into(),
@@ -2493,6 +2488,7 @@ impl RevryApp {
                 h_flex()
                     .id("status-text")
                     .max_w_full()
+                    .h(size::TARGET)
                     .items_center()
                     .justify_center()
                     .gap(space::XS)
@@ -2500,7 +2496,8 @@ impl RevryApp {
                     .child(
                         div()
                             .min_w_0()
-                            .text_center()
+                            .whitespace_nowrap()
+                            .overflow_hidden()
                             .text_size(text::DETAIL)
                             .text_color(text_color)
                             .when(matches!(view.tone, Tone::Live | Tone::Warn), |el| {
@@ -2513,7 +2510,14 @@ impl RevryApp {
                     })
                     .test_support(),
             )
-            .child(h_flex().gap(space::XXS).child(record).children(start))
+            .child(
+                h_flex()
+                    .w_full()
+                    .justify_center()
+                    .gap(space::XS)
+                    .child(record)
+                    .children(start),
+            )
     }
 
     pub fn set_crash(

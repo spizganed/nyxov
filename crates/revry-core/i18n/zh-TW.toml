@@ -602,3 +602,8 @@
 "✕  {0}" = "✕  {0}"
 "Restarted the Revry daemon after the update" = "更新後已重新啟動 Revry 背景服務"
 "Cannot restart the outdated daemon: {0}" = "無法重新啟動過時的背景服務：{0}"
+"Paused" = "已暫停"
+"Offline" = "離線"
+"Error" = "錯誤"
+"Stopped" = "已停止"
+"Waiting" = "等待中"

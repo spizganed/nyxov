@@ -602,3 +602,8 @@
 "✕  {0}" = "✕  {0}"
 "Restarted the Revry daemon after the update" = "Služba Revry byla po aktualizaci restartována"
 "Cannot restart the outdated daemon: {0}" = "Zastaralou službu nelze restartovat: {0}"
+"Paused" = "Pozastaveno"
+"Offline" = "Offline"
+"Error" = "Chyba"
+"Stopped" = "Zastaveno"
+"Waiting" = "Čeká"

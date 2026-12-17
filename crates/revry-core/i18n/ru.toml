@@ -602,3 +602,8 @@
 "✕  {0}" = "✕  {0}"
 "Restarted the Revry daemon after the update" = "Служба Revry перезапущена после обновления"
 "Cannot restart the outdated daemon: {0}" = "Не удалось перезапустить устаревшую службу: {0}"
+"Paused" = "Пауза"
+"Offline" = "Не в сети"
+"Error" = "Ошибка"
+"Stopped" = "Остановлено"
+"Waiting" = "Ожидание"

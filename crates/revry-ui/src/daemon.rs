@@ -74,6 +74,20 @@ impl FooterAction {
 }
 
 impl DaemonState {
+    /// One-word status for the narrow rail; the footer text is the tooltip.
+    pub fn short(&self) -> String {
+        use crate::i18n::t;
+        match self {
+            Self::Unknown | Self::Starting => t("Starting").into(),
+            Self::NotRunning => t("Offline").into(),
+            Self::Failed(_) | Self::Outdated(_) => t("Error").into(),
+            Self::Running(s) if s.halted => t("Stopped").into(),
+            Self::Running(s) if s.paused => t("Paused").into(),
+            Self::Running(s) if s.buffering => format!("{}s", s.buffer_seconds),
+            Self::Running(_) => t("Waiting").into(),
+        }
+    }
+
     pub fn footer(&self) -> FooterView {
         let view = |tone, text: &str, hint: Option<&str>, action| FooterView {
             tone,
@@ -501,6 +515,18 @@ mod tests {
         assert_eq!(down.text, "Daemon not running");
         assert_eq!(down.action, Some(FooterAction::StartDaemon));
         assert_eq!(status(false, false, false).footer().tone, Tone::Quiet);
+    }
+
+    #[test]
+    fn rail_labels_are_one_short_word() {
+        assert_eq!(status(true, false, false).short(), "60s");
+        assert_eq!(status(false, true, false).short(), "Paused");
+        assert_eq!(status(false, false, true).short(), "Stopped");
+        assert_eq!(status(false, false, false).short(), "Waiting");
+        assert_eq!(DaemonState::NotRunning.short(), "Offline");
+        assert_eq!(DaemonState::Failed("x".into()).short(), "Error");
+        assert_eq!(DaemonState::Outdated("x".into()).short(), "Error");
+        assert_eq!(DaemonState::Starting.short(), "Starting");
     }
 
     #[test]

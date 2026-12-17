@@ -602,3 +602,8 @@
 "✕  {0}" = "✕  {0}"
 "Restarted the Revry daemon after the update" = "Revry hizmeti güncellemeden sonra yeniden başlatıldı"
 "Cannot restart the outdated daemon: {0}" = "Eski hizmet yeniden başlatılamıyor: {0}"
+"Paused" = "Duraklatıldı"
+"Offline" = "Çevrimdışı"
+"Error" = "Hata"
+"Stopped" = "Durduruldu"
+"Waiting" = "Bekliyor"

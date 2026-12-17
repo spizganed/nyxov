@@ -602,3 +602,8 @@
 "✕  {0}" = "✕  {0}"
 "Restarted the Revry daemon after the update" = "更新後にRevryのサービスを再起動しました"
 "Cannot restart the outdated daemon: {0}" = "古いサービスを再起動できません: {0}"
+"Paused" = "一時停止"
+"Offline" = "オフライン"
+"Error" = "エラー"
+"Stopped" = "停止"
+"Waiting" = "待機中"
