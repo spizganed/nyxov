@@ -130,6 +130,18 @@ pub fn restore_clip(original: &Path) -> Result<(), String> {
         .map_err(|e| crate::i18n::tf("Cannot restore the clip: {0}.", &[&e]))
 }
 
+/// Spawn `cmd` and wait for it on a detached thread, so it never lingers as a
+/// zombie.
+fn spawn_reaped(cmd: &mut std::process::Command) -> std::io::Result<()> {
+    let mut child = cmd.spawn()?;
+    let _ = std::thread::Builder::new()
+        .name("revry-ui-reap".into())
+        .spawn(move || {
+            let _ = child.wait();
+        });
+    Ok(())
+}
+
 /// Show the file in the file manager with the file selected. A file
 /// manager without the D-Bus interface opens the folder.
 #[cfg(target_os = "linux")]
@@ -138,10 +150,7 @@ pub fn show_in_file_manager(path: &Path) -> Result<(), String> {
         return Ok(());
     }
     let dir = path.parent().unwrap_or(path);
-    std::process::Command::new("xdg-open")
-        .arg(dir)
-        .spawn()
-        .map(drop)
+    spawn_reaped(std::process::Command::new("xdg-open").arg(dir))
         .map_err(|e| crate::i18n::tf("Cannot open the folder: {0}.", &[&e]))
 }
 
@@ -150,28 +159,18 @@ pub fn show_in_file_manager(path: &Path) -> Result<(), String> {
 pub fn show_in_file_manager(path: &Path) -> Result<(), String> {
     let mut select = std::ffi::OsString::from("/select,");
     select.push(path.as_os_str());
-    if std::process::Command::new("explorer.exe")
-        .arg(select)
-        .spawn()
-        .is_ok()
-    {
+    if spawn_reaped(std::process::Command::new("explorer.exe").arg(select)).is_ok() {
         return Ok(());
     }
     let dir = path.parent().unwrap_or(path);
-    std::process::Command::new("explorer.exe")
-        .arg(dir)
-        .spawn()
-        .map(drop)
+    spawn_reaped(std::process::Command::new("explorer.exe").arg(dir))
         .map_err(|e| crate::i18n::tf("Cannot open the folder: {0}.", &[&e]))
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
 pub fn show_in_file_manager(path: &Path) -> Result<(), String> {
     let dir = path.parent().unwrap_or(path);
-    std::process::Command::new("open")
-        .arg(dir)
-        .spawn()
-        .map(drop)
+    spawn_reaped(std::process::Command::new("open").arg(dir))
         .map_err(|e| crate::i18n::tf("Cannot open the folder: {0}.", &[&e]))
 }
 
@@ -196,8 +195,7 @@ pub fn open_folder(dir: &Path) -> Result<(), String> {
         c.arg(dir);
         c
     };
-    cmd.spawn()
-        .map(drop)
+    spawn_reaped(&mut cmd)
         .map_err(|e| crate::i18n::tf("Cannot open the folder: {0}.", &[&e]))
 }
 
