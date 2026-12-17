@@ -168,7 +168,10 @@ pub fn pipeline_spec(opts: &Options) -> (Result<PipelineSpec, String>, DaemonInf
         None => {
             let set = ProfileSet::builtin();
             let gpus = revry_core::gpu::probe_system();
-            let gpu = revry_core::gpu::pick_gpu(&gpus);
+            let choice = revry_core::gpu::GpuChoice::parse(opts.config.gpu.as_deref());
+            let gpu = revry_core::gpu::choose_gpu(&gpus, choice);
+            // VA-API import, upload and probe open this GPU.
+            revry_encode::gpu::set_render_gpu(gpu.map(|g| (g.vendor_id, g.device_id)));
             let list: Vec<String> = gpus
                 .iter()
                 .map(|g| match g.vram_bytes {
@@ -185,8 +188,9 @@ pub fn pipeline_spec(opts: &Options) -> (Result<PipelineSpec, String>, DaemonInf
             // recording encoder opens. Both profiles below use this result.
             let caps = gpu.and_then(|g| g.vendor()).and_then(revry_encode::probe);
             let max = caps.as_ref().map(|c| c.max_bframes);
+            let chosen = gpu.map(std::slice::from_ref).unwrap_or_default();
             let resolve = |forced: Option<&str>| {
-                revry_core::gpu::resolve_profile(&set, &gpus, forced, caps.as_ref()).cloned()
+                revry_core::gpu::resolve_profile(&set, chosen, forced, caps.as_ref()).cloned()
             };
             let active = resolve(opts.config.profile.as_deref())
                 .map(|p| finalize_profile(p, &opts.config.encode, max))
@@ -210,7 +214,13 @@ pub fn pipeline_spec(opts: &Options) -> (Result<PipelineSpec, String>, DaemonInf
                 profile_error: active.as_ref().err().cloned(),
                 hotkey: HotkeyInfo::default(),
             };
-            (active, info, BackendPreference::Auto, Source::Capture)
+            // `[encode] software = true`: libx264 for GPUs without an encoder.
+            let preference = if opts.config.encode.software {
+                BackendPreference::Software
+            } else {
+                BackendPreference::Auto
+            };
+            (active, info, preference, Source::Capture)
         }
     };
     let spec = profile.map(|profile| {
@@ -682,6 +692,7 @@ impl Daemon {
             target_mb,
             profile: spec.profile.clone(),
             software: matches!(spec.preference, BackendPreference::Software),
+            gpu: revry_encode::gpu::render_gpu(),
         };
         let (started, in_bytes) = (
             Instant::now(),

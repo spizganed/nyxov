@@ -371,6 +371,8 @@ pub fn generation_label(generation: &str) -> String {
         "rdna3" => "RDNA 3 (RX 7000)".into(),
         "rdna4" => "RDNA 4 (RX 9000)".into(),
         "qsv" => "Quick Sync".into(),
+        "apu" => "Ryzen APU (integrated)".into(),
+        "igpu" => "Intel integrated".into(),
         other => other.to_string(),
     }
 }

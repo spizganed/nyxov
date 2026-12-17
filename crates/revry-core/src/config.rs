@@ -106,6 +106,10 @@ pub struct EncodeOverrides {
     pub b_frames: Option<u32>,
     pub keyframe_interval_sec: Option<u32>,
     pub fps: Option<u32>,
+    /// Record with libx264 instead of the GPU encoder, for GPUs without
+    /// one (RX 6400, RX 6500 XT). Costs CPU time.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub software: bool,
 }
 
 impl EncodeOverrides {
@@ -175,6 +179,9 @@ pub struct Config {
     pub notify: bool,
     /// Profile generation to use (for example `turing`). Empty: probe.
     pub profile: Option<String>,
+    /// The GPU that encodes: `auto` (the default), `igpu`, or a PCI ID
+    /// `vendor:device` such as `8086:9a49`. See `gpu::GpuChoice`.
+    pub gpu: Option<String>,
     /// Replay length in seconds. Empty: the profile value.
     pub buffer_seconds: Option<u32>,
     /// Encoder values that replace the profile values.
@@ -194,6 +201,7 @@ impl Default for Config {
             save_cue: true,
             notify: false,
             profile: None,
+            gpu: None,
             buffer_seconds: None,
             encode: EncodeOverrides::default(),
         }
@@ -363,6 +371,7 @@ fn known_keys(table: &str) -> &'static [&'static str] {
             "save_cue",
             "notify",
             "profile",
+            "gpu",
             "buffer_seconds",
             "encode",
         ],
@@ -377,6 +386,7 @@ fn known_keys(table: &str) -> &'static [&'static str] {
             "b_frames",
             "keyframe_interval_sec",
             "fps",
+            "software",
         ],
         _ => &[],
     }
@@ -601,10 +611,13 @@ mod tests {
             save_cue = false
             notify = true
             profile = "turing"
+            gpu = "1002:743F"
             buffer_seconds = 30
             [hotkey]
             save_clip = "Ctrl+Shift+S"
             evdev = true
+            [encode]
+            software = true
             "#,
         )
         .unwrap();
@@ -614,6 +627,14 @@ mod tests {
         assert_eq!(c.profile.as_deref(), Some("turing"));
         assert_eq!(c.buffer_seconds, Some(30));
         assert_eq!(c.hotkey.save_clip, "Ctrl+Shift+S");
+        assert_eq!(c.gpu.as_deref(), Some("1002:743F"));
+        assert!(c.encode.software);
+        // Defaults: auto GPU, hardware encoder.
+        let d = Config::default();
+        assert_eq!((d.gpu, d.encode.software), (None, false));
+        // An unknown gpu value still loads; the pick falls back to auto.
+        let c = Config::from_toml("gpu = \"fastest\"\n").unwrap();
+        assert_eq!(c.validate(), Ok(()));
     }
 
     #[test]
@@ -691,6 +712,7 @@ mod tests {
             save_cue: false,
             notify: true,
             profile: Some("turing".into()),
+            gpu: Some("igpu".into()),
             buffer_seconds: Some(45),
             encode: EncodeOverrides {
                 codec: Some("hevc".into()),
@@ -701,6 +723,7 @@ mod tests {
                 b_frames: Some(1),
                 keyframe_interval_sec: Some(1),
                 fps: Some(30),
+                software: true,
             },
         }
     }

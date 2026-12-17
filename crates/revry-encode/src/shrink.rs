@@ -1076,9 +1076,10 @@ fn sweep_leftovers(output: &Path) {
     }
 }
 
-/// Keys that set rate control or quality. `with_rate` removes them from a
-/// candidate option set, so the set cannot fight the job rate control.
-const RATE_KEYS: [&str; 16] = [
+/// Keys that set rate control or quality, and the live capture thread cap.
+/// `with_rate` removes them from a candidate option set, so the set cannot
+/// fight the job rate control and Shrink uses every core.
+const RATE_KEYS: [&str; 17] = [
     "rc",
     "rc_mode",
     "qp",
@@ -1095,6 +1096,7 @@ const RATE_KEYS: [&str; 16] = [
     "preset",
     "quality",
     "tune",
+    "threads",
 ];
 
 /// A candidate option set with the Shrink rate control on top. Pure.

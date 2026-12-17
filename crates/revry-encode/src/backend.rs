@@ -346,10 +346,21 @@ pub fn qsv_option_sets(
     Ok(vec![full, minimal])
 }
 
-/// Software options (libx264 / libx265). Fast preset for development.
+/// Most encoder threads for live software capture: the game keeps the
+/// other cores.
+const SOFTWARE_THREADS: usize = 4;
+
+/// Software options (libx264 / libx265) for live capture: the fastest
+/// preset, no frame delay (`zerolatency`), at most 4 threads.
 pub fn software_options(rec: &Recommended, b_frames: u32) -> Result<EncoderOptions, EncodeError> {
     let rc = rate_control(rec)?;
-    let mut o: EncoderOptions = vec![("preset", "ultrafast".into())];
+    let threads = std::thread::available_parallelism()
+        .map_or(SOFTWARE_THREADS, |n| n.get().min(SOFTWARE_THREADS));
+    let mut o: EncoderOptions = vec![
+        ("preset", "ultrafast".into()),
+        ("tune", "zerolatency".into()),
+        ("threads", threads.to_string()),
+    ];
     match rc {
         RateControl::Cqp => o.push(("qp", rec.cqp_value.unwrap_or(DEFAULT_QP).to_string())),
         RateControl::Vbr | RateControl::Cbr => match (rec.target_quality, bitrate(rec)) {
@@ -387,7 +398,12 @@ pub(crate) fn candidates_for_platform(
     };
     let mut out = Vec::new();
     for backend in backends {
-        for codec in codec_order(preferred) {
+        // libx265 is too slow for live capture: libx264 goes first.
+        let codecs = match backend {
+            Backend::Software => vec![Codec::H264, Codec::Hevc],
+            _ => codec_order(preferred),
+        };
+        for codec in codecs {
             let Some(encoder) = encoder_name(backend, codec) else {
                 continue;
             };
@@ -552,7 +568,7 @@ mod tests {
     fn windows_candidates_pick_nvenc_amf_qsv_with_software_fallback() {
         let nv = candidates_for_platform(&turing(), 2, BackendPreference::Auto, true).unwrap();
         let nv_names: Vec<_> = nv.iter().map(|c| c.encoder).collect();
-        assert_eq!(nv_names, ["hevc_nvenc", "h264_nvenc", "libx265", "libx264"]);
+        assert_eq!(nv_names, ["hevc_nvenc", "h264_nvenc", "libx264", "libx265"]);
         assert_eq!(nv[0].backend, Backend::Nvenc);
         assert_eq!(nv[2].backend, Backend::Software);
 
@@ -561,7 +577,7 @@ mod tests {
         let amd_names: Vec<_> = amd.iter().map(|c| c.encoder).collect();
         assert_eq!(
             amd_names,
-            ["av1_amf", "hevc_amf", "h264_amf", "libx265", "libx264"]
+            ["av1_amf", "hevc_amf", "h264_amf", "libx264", "libx265"]
         );
         assert_eq!(amd[0].backend, Backend::Amf);
         assert_eq!(amd[3].backend, Backend::Software);
@@ -573,7 +589,7 @@ mod tests {
         let intel_names: Vec<_> = intel.iter().map(|c| c.encoder).collect();
         assert_eq!(
             intel_names,
-            ["av1_qsv", "hevc_qsv", "h264_qsv", "libx265", "libx264"]
+            ["av1_qsv", "hevc_qsv", "h264_qsv", "libx264", "libx265"]
         );
         assert_eq!(intel[0].backend, Backend::Qsv);
         assert_eq!(intel[3].backend, Backend::Software);
@@ -639,8 +655,12 @@ mod tests {
     fn software_only_when_asked() {
         let c = candidates(&turing(), u32::MAX, BackendPreference::Software).unwrap();
         let names: Vec<_> = c.iter().map(|c| c.encoder).collect();
-        assert_eq!(names, ["libx265", "libx264"]);
-        assert_eq!(get(&c[0].option_sets[0], "qp"), Some("22"));
+        assert_eq!(names, ["libx264", "libx265"]);
+        let o = &c[0].option_sets[0];
+        assert_eq!(get(o, "qp"), Some("22"));
+        assert_eq!(get(o, "tune"), Some("zerolatency"));
+        let threads: usize = get(o, "threads").unwrap().parse().unwrap();
+        assert!((1..=4).contains(&threads), "{threads}");
     }
 
     #[test]

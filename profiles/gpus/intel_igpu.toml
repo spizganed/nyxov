@@ -1,0 +1,18 @@
+# Intel integrated GPU (UHD, Iris Xe, Arc iGPU). VA-API on Linux, QSV on
+# Windows. H.264 at 1080p60 runs on older UHD too. Arc cards use intel_qsv.
+[architecture]
+vendor = "intel"
+generation = "igpu"
+min_release_year = 2015
+pci_id_overrides = []
+
+[recommended]
+codec = "h264"
+rate_control = "cqp"
+cqp_value = 24
+b_frames = 0
+keyframe_interval_sec = 2
+max_resolution = "1080p"
+fps = 60
+buffer_seconds = 60
+buffer_storage = "ram"

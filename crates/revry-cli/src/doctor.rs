@@ -276,7 +276,14 @@ fn summarize_profile(gpu_entries: &[GpuEntry], info: Option<&DaemonInfo>) -> (St
     let pci_gpus: Vec<PciGpu> = gpu_entries.iter().map(|e| e.gpu).collect();
     let config = Config::load(&config::config_path()).unwrap_or_default();
     let set = ProfileSet::builtin();
-    if let Some(prof) = gpu::resolve_profile(&set, &pci_gpus, config.profile.as_deref(), None) {
+    let choice = gpu::GpuChoice::parse(config.gpu.as_deref());
+    let chosen = gpu::choose_gpu(&pci_gpus, choice).map(std::slice::from_ref);
+    if let Some(prof) = gpu::resolve_profile(
+        &set,
+        chosen.unwrap_or_default(),
+        config.profile.as_deref(),
+        None,
+    ) {
         let mut resolved = prof.clone();
         config.encode.apply(&mut resolved.recommended);
         let note = (info.is_none()).then_some("offline");

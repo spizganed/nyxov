@@ -39,6 +39,9 @@ pub struct JobSpec {
     pub target_mb: u32,
     pub profile: GpuProfile,
     pub software: bool,
+    /// PCI `(vendor, device)` of the GPU that encodes.
+    #[serde(default)]
+    pub gpu: Option<(u16, u16)>,
 }
 
 /// One line from the child.
@@ -97,6 +100,7 @@ pub fn run_child() -> ExitCode {
             return ExitCode::FAILURE;
         }
     }
+    revry_encode::gpu::set_render_gpu(spec.gpu);
     let mut opts = ShrinkOptions::new(
         spec.profile,
         ShrinkTarget::SizeMb(f64::from(spec.target_mb)),

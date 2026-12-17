@@ -30,6 +30,7 @@ use std::ffi::CString;
 use std::os::fd::BorrowedFd;
 #[cfg(target_os = "linux")]
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use ffmpeg_next::ffi;
 use ffmpeg_next::frame;
@@ -286,7 +287,8 @@ pub(crate) fn frames_of(f: &frame::Video) -> Option<BufRef> {
     }
 }
 
-/// A VA-API frames context (NV12) on the render node of `vendor`, for the
+/// A VA-API frames context (NV12) on the render node of `vendor` (the GPU
+/// from [`set_render_gpu`] when it is of `vendor`), for the
 /// upload of CPU frames.
 #[cfg(target_os = "linux")]
 pub(crate) fn vaapi_upload_frames(
@@ -360,6 +362,8 @@ pub(crate) struct RenderNode {
     pub(crate) path: PathBuf,
     /// PCI vendor ID.
     pub(crate) vendor: u16,
+    /// PCI device ID, 0 when sysfs does not give it.
+    pub(crate) device_id: u16,
     /// Resolved sysfs path of the PCI device. Two nodes with the same
     /// path belong to one GPU.
     pub(crate) device: PathBuf,
@@ -379,11 +383,14 @@ pub(crate) fn render_nodes(sys: &Path) -> Vec<RenderNode> {
                 return None;
             }
             let dev = e.path().join("device");
-            let vendor = std::fs::read_to_string(dev.join("vendor")).ok()?;
-            let vendor = u16::from_str_radix(vendor.trim().trim_start_matches("0x"), 16).ok()?;
+            let hex = |f: &str| {
+                let t = std::fs::read_to_string(dev.join(f)).ok()?;
+                u16::from_str_radix(t.trim().trim_start_matches("0x"), 16).ok()
+            };
             Some(RenderNode {
                 path: Path::new("/dev/dri").join(name),
-                vendor,
+                vendor: hex("vendor")?,
+                device_id: hex("device").unwrap_or(0),
                 device: std::fs::canonicalize(&dev).unwrap_or(dev),
             })
         })
@@ -416,15 +423,41 @@ pub(crate) fn pick_render_node(
         .map(|n| n.path.clone())
 }
 
-/// The VA-API render node of a vendor. `dev` is the number of the DRM
-/// device of the DMA-BUFs, when known.
+/// PCI `(vendor, device)` of the GPU that encodes (see [`set_render_gpu`]).
+static RENDER_GPU: Mutex<Option<(u16, u16)>> = Mutex::new(None);
+
+/// Set the GPU that encodes, as PCI `(vendor, device)`: the config `gpu`
+/// pick of the daemon. VA-API import, upload and probe then open its
+/// render node, so import and encode run on one GPU. Without it, VA-API
+/// opens the first render node of the vendor.
+pub fn set_render_gpu(gpu: Option<(u16, u16)>) {
+    *RENDER_GPU.lock().unwrap_or_else(PoisonError::into_inner) = gpu;
+}
+
+/// The GPU from [`set_render_gpu`].
+pub fn render_gpu() -> Option<(u16, u16)> {
+    *RENDER_GPU.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The sysfs device of the render node of the PCI GPU `(vendor, device)`.
+#[cfg(target_os = "linux")]
+fn node_device(nodes: &[RenderNode], gpu: (u16, u16)) -> Option<PathBuf> {
+    nodes
+        .iter()
+        .find(|n| (n.vendor, n.device_id) == gpu)
+        .map(|n| n.device.clone())
+}
+
+/// The VA-API render node of a vendor: the node of the GPU from
+/// [`set_render_gpu`], else of `dev` (the number of the DRM device of the
+/// DMA-BUFs, when known), else the first node of the vendor.
 #[cfg(target_os = "linux")]
 fn vaapi_render_node(vendors: &[u16], dev: Option<u64>) -> Option<PathBuf> {
-    pick_render_node(
-        &render_nodes(Path::new("/sys/class/drm")),
-        vendors,
-        dev.and_then(device_of).as_deref(),
-    )
+    let nodes = render_nodes(Path::new("/sys/class/drm"));
+    let device = render_gpu()
+        .and_then(|g| node_device(&nodes, g))
+        .or_else(|| dev.and_then(device_of));
+    pick_render_node(&nodes, vendors, device.as_deref())
 }
 
 /// The PCI vendor IDs of the VA-API GPUs of a vendor.
@@ -459,10 +492,10 @@ impl Importer {
         Self::open_on(vendor, None)
     }
 
-    /// Like `open`. For AMD and Intel, `device` is the number (`dev_t`) of
-    /// the DRM device that makes the DMA-BUFs, when the capture knows it.
-    /// The importer then uses the render node of that GPU. Without it, the
-    /// importer uses the first render node of the vendor.
+    /// Like `open`. For AMD and Intel, the importer uses the render node of
+    /// the GPU from [`set_render_gpu`], else of `device` (the number
+    /// (`dev_t`) of the DRM device that makes the DMA-BUFs, when the
+    /// capture knows it), else the first render node of the vendor.
     pub fn open_on(vendor: Vendor, device: Option<u64>) -> Result<Self, ImportError> {
         crate::init().map_err(|e| ImportError::new(e.to_string()))?;
         let inner = match vendor {
@@ -580,6 +613,7 @@ mod tests {
         RenderNode {
             path: PathBuf::from("/dev/dri").join(name),
             vendor,
+            device_id: 0,
             device: PathBuf::from(device),
         }
     }
@@ -628,17 +662,52 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn chosen_gpu_picks_its_render_node() {
+        // Ryzen APU on renderD128, RX 7900 on renderD129.
+        let apu = RenderNode {
+            device_id: 0x1638,
+            ..node("renderD128", PCI_AMD, "/pci/0")
+        };
+        let rx = RenderNode {
+            device_id: 0x744c,
+            ..node("renderD129", PCI_AMD, "/pci/1")
+        };
+        let nodes = [apu, rx];
+        let pick = |gpu| {
+            let d = node_device(&nodes, gpu);
+            pick_render_node(&nodes, &[PCI_AMD], d.as_deref())
+        };
+        let d129 = Some(PathBuf::from("/dev/dri/renderD129"));
+        let d128 = Some(PathBuf::from("/dev/dri/renderD128"));
+        assert_eq!(pick((PCI_AMD, 0x744c)), d129);
+        assert_eq!(pick((PCI_AMD, 0x1638)), d128);
+        // An unknown GPU: the first node of the vendor.
+        assert_eq!(pick((PCI_AMD, 0x1234)), d128);
+    }
+
+    #[test]
+    fn render_gpu_round_trips() {
+        set_render_gpu(Some((0x1002, 0x744c)));
+        assert_eq!(render_gpu(), Some((0x1002, 0x744c)));
+        set_render_gpu(None);
+        assert_eq!(render_gpu(), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn render_nodes_read_sysfs() {
         let dir = tempfile::tempdir().unwrap();
         for (name, vendor) in [("renderD129", "0x8086\n"), ("card0", "0x10de\n")] {
             let dev = dir.path().join(name).join("device");
             std::fs::create_dir_all(&dev).unwrap();
             std::fs::write(dev.join("vendor"), vendor).unwrap();
+            std::fs::write(dev.join("device"), "0x9a49\n").unwrap();
         }
         let nodes = render_nodes(dir.path());
         assert_eq!(nodes.len(), 1);
         assert_eq!(nodes[0].path, PathBuf::from("/dev/dri/renderD129"));
         assert_eq!(nodes[0].vendor, PCI_INTEL);
+        assert_eq!(nodes[0].device_id, 0x9a49);
         assert_eq!(
             nodes[0].device,
             std::fs::canonicalize(dir.path().join("renderD129/device")).unwrap()
