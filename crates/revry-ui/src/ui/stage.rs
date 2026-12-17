@@ -1,5 +1,6 @@
-//! The stage: the player picture, the transport, the action strip (Save,
-//! Shrink, size estimate) and the editor deck under the picture.
+//! The stage: the player picture, the transport and the panel of the
+//! current step under it. The steps are Edit (the editor deck), Export
+//! (original quality or a target size) and Share.
 //!
 //! The decoder thread runs ahead into a small queue. On each display frame
 //! while the clip plays, `advance` takes the newest frame whose time has
@@ -19,25 +20,24 @@ use std::time::{Duration, Instant, SystemTime};
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::InputState;
-use gpui_kit::component::menu::ContextMenuExt;
+use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, App, AppContext, Bounds, ClickEvent, Context, ElementId,
-    Entity, EventEmitter, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, ObjectFit, ParentElement, Pixels, Render, RenderImage, SharedString, Styled,
-    StyledImage, Subscription, Task, Window, canvas, div, img, relative,
+    Anchor, Animation, AnimationExt, AnyElement, App, AppContext, Bounds, ClickEvent, Context,
+    ElementId, Entity, EventEmitter, InteractiveElement, IntoElement, ObjectFit, ParentElement,
+    Pixels, Render, RenderImage, SharedString, Styled, StyledImage, Subscription, Task, Window,
+    canvas, div, img,
 };
 
 pub use deck::DeckTab;
 use jobs::{Job, Snack};
 
-use super::widgets::{ClipAction, clip_menu, favorite_icon, message, star_pop};
-use crate::assets::{MAXIMIZE, MINIMIZE, PENCIL, TRASH};
-use crate::assets::{VOLUME_ON, VOLUME_X};
-use crate::edit::{self, Format, Handle, MAX_GAIN, SaveBlock, SaveFacts, TrackMix, Trim};
+use super::widgets::{ClipAction, choice, clip_menu, favorite_icon, message, star_pop};
+use crate::assets::{Lucide, VOLUME_ON, VOLUME_X};
+use crate::edit::{self, DragMode, Format, MAX_GAIN, SaveBlock, SaveFacts, TrackMix, Trim};
 use crate::i18n::{t, tf};
 use crate::library::{Clip, format_timecode};
 use crate::media::{self, ClipFacts, Decoder, DecoderEvent, VideoFrame, VideoInfo};
@@ -74,6 +74,14 @@ pub struct StageClip {
     pub detail: SharedString,
     /// File size, for the Shrink presets that the clip already fits.
     pub bytes: u64,
+}
+
+/// The steps of the stage, in order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    Edit,
+    Export,
+    Share,
 }
 
 /// A new clip file from Save or Shrink. The app scans the folder again and
@@ -139,9 +147,12 @@ struct Editor {
     sliders: Vec<Entity<SliderState>>,
     source_format: Format,
     format: Format,
-    drag: Option<Handle>,
-    /// Fraction of the clip from the pointer to the grabbed handle at press.
+    drag: Option<DragMode>,
+    /// Fraction of the clip from the pointer to the grabbed handle or
+    /// segment start at press.
     grab: f32,
+    /// Fraction of the clip under the pointer at press.
+    press: f32,
     /// Stops the loader work.
     cancel: Arc<AtomicBool>,
     _subs: Vec<Subscription>,
@@ -216,8 +227,6 @@ pub struct Stage {
     /// Images to remove from the GPU atlas after they left the screen.
     retired: Vec<(Arc<RenderImage>, u8)>,
     stats: PlayStats,
-    scrub_bounds: Rc<Cell<Bounds<Pixels>>>,
-    scrubbing: bool,
     /// The picture area on screen, and the size last sent to the decoder.
     picture_bounds: Rc<Cell<Bounds<Pixels>>>,
     picture_px: (u32, u32),
@@ -225,13 +234,19 @@ pub struct Stage {
     cache_dir: PathBuf,
     socket: PathBuf,
     editor: Option<Editor>,
+    step: Step,
+    /// The file an export makes: the stage opens it on the Share step.
+    share_next: Option<PathBuf>,
+    /// Shrink with the slower 2-pass (or multipass) encode.
+    two_pass: bool,
     tab: DeckTab,
     strip_bounds: Rc<Cell<Bounds<Pixels>>>,
     /// Trim handle under the pointer (`true` is In).
     handle_hover: Option<bool>,
+    /// Kept segment under the pointer, for its delete button.
+    segment_hover: Option<usize>,
     job: Option<Job>,
     daemon_running: bool,
-    shrink_open: bool,
     shrink_input: Option<Entity<InputState>>,
     shrink_error: Option<String>,
     snack: Option<Snack>,
@@ -289,20 +304,21 @@ impl Stage {
             next: None,
             retired: Vec::new(),
             stats: PlayStats::default(),
-            scrub_bounds: Rc::default(),
-            scrubbing: false,
             picture_bounds: Rc::default(),
             picture_px: (0, 0),
             bench: None,
             cache_dir,
             socket,
             editor: None,
+            step: Step::Edit,
+            share_next: None,
+            two_pass: false,
             tab: DeckTab::Trim,
             strip_bounds: Rc::default(),
             handle_hover: None,
+            segment_hover: None,
             job: None,
             daemon_running: false,
-            shrink_open: false,
             shrink_input: None,
             shrink_error: None,
             snack: None,
@@ -478,17 +494,29 @@ impl Stage {
         self.tab
     }
 
-    pub fn shrink_open(&self) -> bool {
-        self.shrink_open
+    pub fn step(&self) -> Step {
+        self.step
+    }
+
+    /// Go to `step`. A step change closes the upload popover.
+    pub fn set_step(&mut self, step: Step, cx: &mut Context<Self>) {
+        if self.step != step {
+            self.step = step;
+            self.upload_open = false;
+            self.handle_hover = None;
+            self.segment_hover = None;
+            cx.notify();
+        }
+    }
+
+    pub fn two_pass(&self) -> bool {
+        self.two_pass
     }
 
     /// The daemon answers: Shrink can run.
     pub fn set_daemon_running(&mut self, running: bool, cx: &mut Context<Self>) {
         if self.daemon_running != running {
             self.daemon_running = running;
-            if !running {
-                self.shrink_open = false;
-            }
             cx.notify();
         }
     }
@@ -510,7 +538,15 @@ impl Stage {
         }
         self.close_decoder();
         self.handle_hover = None;
+        self.segment_hover = None;
         self.star_pops = 0;
+        // An export opens its new file on Share; any other clip on Edit.
+        self.step = if self.share_next.as_ref() == Some(&clip.path) {
+            Step::Share
+        } else {
+            Step::Edit
+        };
+        self.share_next = None;
         let max = if self.picture_px.0 > 0 {
             self.picture_px
         } else {
@@ -528,7 +564,6 @@ impl Stage {
         self.playing = self.bench.is_some();
         self.position = Duration::ZERO;
         self.stats = PlayStats::default();
-        self.shrink_open = false;
         self.shrink_error = None;
         self.upload_open = false;
         cx.notify();
@@ -599,6 +634,7 @@ impl Stage {
             format,
             drag: None,
             grab: 0.0,
+            press: 0.0,
             cancel,
             _subs: Vec::new(),
             _load: load,
@@ -676,8 +712,8 @@ impl Stage {
         self.editor = None;
         // The strip leaves without a hover-out event.
         self.handle_hover = None;
+        self.segment_hover = None;
         self.phase = Phase::Empty;
-        self.shrink_open = false;
         self.upload_open = false;
         cx.notify();
     }
@@ -923,6 +959,7 @@ impl Stage {
         if let Some(trim) = self.editor.as_mut().and_then(|e| e.trim.as_mut())
             && trim.remove_segment(ix)
         {
+            self.segment_hover = None;
             cx.notify();
         }
     }
@@ -1002,23 +1039,27 @@ impl Stage {
 
     /// Why Shrink cannot run now, or `None`.
     pub fn shrink_block(&self) -> Option<&'static str> {
+        let facts = self.save_facts();
         if self.phase != Phase::Ready {
             Some(t("The clip is still opening."))
         } else if !self.daemon_running {
-            Some(t("The daemon runs Shrink. Start it in the status bar."))
+            Some(t(
+                "The daemon runs Shrink. Start it with the button at the bottom of the sidebar.",
+            ))
         } else if self.job.is_some() {
             Some(t("Wait until the current save, shrink or upload ends."))
+        } else if facts.empty_range {
+            Some(SaveBlock::EmptyRange.reason())
         } else {
             None
         }
     }
 
+    /// Ctrl+Shift+S: the Export step.
     pub fn open_shrink(&mut self, cx: &mut Context<Self>) {
-        if self.shrink_block().is_none() {
-            self.shrink_open = true;
-            self.upload_open = false;
+        if self.clip.is_some() && !matches!(self.phase, Phase::Failed(_)) {
             self.shrink_error = None;
-            cx.notify();
+            self.set_step(Step::Export, cx);
         }
     }
 
@@ -1026,10 +1067,7 @@ impl Stage {
     /// on its Cancel button. False when there was nothing to dismiss, so
     /// the app can leave the clip.
     pub fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
-        let done = if self.shrink_open {
-            self.shrink_open = false;
-            true
-        } else if self.upload_open {
+        let done = if self.upload_open {
             self.upload_open = false;
             true
         } else if self.snack.as_ref().is_some_and(|s| !s.leaving) {
@@ -1204,23 +1242,6 @@ impl Stage {
         cx.quit();
     }
 
-    fn fraction_at(&self, x: Pixels) -> f32 {
-        let b = self.scrub_bounds.get();
-        let w = b.size.width.as_f32();
-        if w <= 0.0 {
-            return 0.0;
-        }
-        ((x - b.origin.x).as_f32() / w).clamp(0.0, 1.0)
-    }
-
-    fn scrub_to(&mut self, x: Pixels, cx: &mut Context<Self>) {
-        let to = self.duration().mul_f32(self.fraction_at(x));
-        // Skip seeks that do not move by one frame at 60 fps.
-        if to.abs_diff(self.position) >= Duration::from_millis(16) || !self.scrubbing {
-            self.seek(to, cx);
-        }
-    }
-
     fn render_picture(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
         let opening_long =
             matches!(self.phase, Phase::Opening { since } if since.elapsed() >= PROGRESS_DELAY);
@@ -1300,11 +1321,6 @@ impl Stage {
         let duration = self.duration();
         let now = self.position;
         let ready = self.phase == Phase::Ready;
-        let fraction = if duration.is_zero() {
-            0.0
-        } else {
-            (now.as_secs_f32() / duration.as_secs_f32()).clamp(0.0, 1.0)
-        };
         let (icon, label) = if self.playing {
             (IconName::Pause, t("Pause (Space)"))
         } else {
@@ -1345,22 +1361,81 @@ impl Stage {
                             .child(format!(" / {}", format_timecode(duration))),
                     ),
             )
-            .child(self.render_scrub(fraction, duration, ready, look, cx))
+            .when(self.step == Step::Edit && !self.fullscreen, |el| {
+                let can_split = self.job.is_none()
+                    && self.trim().is_some_and(|t| t.can_split_at(self.position));
+                el.child(
+                    Button::new("split-trim")
+                        .small()
+                        .ghost()
+                        .icon(Icon::new(Lucide::Scissors))
+                        .label(t("Split"))
+                        .tooltip(if can_split {
+                            t("Split the kept part at the playhead (S)")
+                        } else {
+                            t("Move the playhead inside a kept part to split it")
+                        })
+                        .disabled(!can_split)
+                        .on_click(cx.listener(|this, _, _, cx| this.split_at_playhead(cx))),
+                )
+            })
+            .child(div().flex_1())
             .child(self.render_volume(look, cx))
             .child(self.render_fullscreen_button(cx))
     }
 
+    /// `1. Edit › 2. Export › 3. Share`: the current step is selected; a
+    /// click goes to any step.
+    fn render_stepper(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
+        let failed = matches!(self.phase, Phase::Failed(_));
+        let steps = [
+            (Step::Edit, t("1. Edit")),
+            (Step::Export, t("2. Export")),
+            (Step::Share, t("3. Share")),
+        ];
+        h_flex()
+            .id("stepper")
+            .flex_shrink_0()
+            .gap(space::XXS)
+            .children(
+                steps
+                    .into_iter()
+                    .enumerate()
+                    .flat_map(|(ix, (step, label))| {
+                        let selected = self.step == step;
+                        let chevron = (ix > 0).then(|| {
+                            Icon::new(IconName::ChevronRight)
+                                .small()
+                                .text_color(look.c(|p| p.text_muted))
+                                .into_any_element()
+                        });
+                        let button =
+                            choice(Button::new(("step", ix)).small(), selected, failed, look)
+                                .label(label)
+                                .when(selected, |b| {
+                                    b.border_b_2().border_color(look.c(|p| p.signal))
+                                })
+                                .disabled(failed)
+                                .on_click(
+                                    cx.listener(move |this, _, _, cx| this.set_step(step, cx)),
+                                )
+                                .into_any_element();
+                        chevron.into_iter().chain([button])
+                    }),
+            )
+    }
+
     fn render_fullscreen_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let (icon, tip) = if self.fullscreen {
-            (MINIMIZE, t("Exit full screen (F)"))
+            (IconName::Minimize, t("Exit full screen (F)"))
         } else {
-            (MAXIMIZE, t("Full screen (F)"))
+            (IconName::Maximize, t("Full screen (F)"))
         };
         Button::new("fullscreen")
             .ghost()
             .w(size::TARGET)
             .h(size::TARGET)
-            .child(Icon::empty().path(icon).w(size::ICON).h(size::ICON))
+            .child(Icon::new(icon).w(size::ICON).h(size::ICON))
             .accessibility_label(t("Full screen"))
             .tooltip(tip)
             .on_click(cx.listener(|this, _, window, cx| this.toggle_fullscreen(window, cx)))
@@ -1425,99 +1500,6 @@ impl Stage {
                 )
             })
             .text_color(look.c(|p| p.text_muted))
-    }
-
-    fn render_scrub(
-        &self,
-        fraction: f32,
-        duration: Duration,
-        ready: bool,
-        look: &Look,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let bounds = self.scrub_bounds.clone();
-        let (major, minor) = tick_steps(duration);
-        let secs = duration.as_secs_f32();
-        let ticks: Vec<(f32, bool)> = if secs > 0.0 && minor > 0.0 {
-            let count = (secs / minor).floor() as u32;
-            (0..=count)
-                .map(|n| {
-                    let t = n as f32 * minor;
-                    (t / secs, (t % major).abs() < 1e-3)
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-        div()
-            .id("scrub")
-            .flex_1()
-            .h(size::SCRUB)
-            .relative()
-            .when(ready, |el| {
-                el.on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, ev: &MouseDownEvent, _, cx| {
-                        this.scrubbing = true;
-                        this.scrub_to(ev.position.x, cx);
-                    }),
-                )
-                .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
-                    if this.scrubbing && ev.pressed_button == Some(MouseButton::Left) {
-                        this.scrub_to(ev.position.x, cx);
-                    }
-                }))
-                .on_mouse_up(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, _| this.scrubbing = false),
-                )
-                .on_mouse_up_out(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, _| this.scrubbing = false),
-                )
-            })
-            .child(
-                canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {})
-                    .absolute()
-                    .size_full(),
-            )
-            // The track: one hairline across the middle.
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .top(relative(0.5))
-                    .h(size::HAIRLINE)
-                    .bg(look.c(|p| p.tick)),
-            )
-            .children(ticks.into_iter().map(|(at, is_major)| {
-                div()
-                    .absolute()
-                    .bottom_0()
-                    .left(relative(at))
-                    .w(size::HAIRLINE)
-                    .h(if is_major {
-                        size::TICK_MAJOR
-                    } else {
-                        size::TICK_MINOR
-                    })
-                    .bg(look.c(|p| p.tick))
-            }))
-            // The playhead: Signal Vermilion, like the playhead line on the
-            // thumbnail strip.
-            .when(ready, |el| {
-                el.child(
-                    div()
-                        .id("playhead")
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .left(relative(fraction))
-                        .w(size::PLAYHEAD_W)
-                        .bg(look.c(|p| p.signal)),
-                )
-            })
     }
 }
 
@@ -1731,51 +1713,31 @@ impl Render for Stage {
                                             cx.emit(StageEvent::Clip(ClipAction::CopyFile))
                                         })),
                                 )
-                                .child(
-                                    Button::new("rename-clip")
+                                .child({
+                                    let stage = cx.entity();
+                                    let favorited = self.starred;
+                                    Button::new("clip-more")
                                         .ghost()
                                         .w(size::TARGET)
                                         .h(size::TARGET)
                                         .child(
-                                            Icon::empty().path(PENCIL).w(size::ICON).h(size::ICON),
-                                        )
-                                        .tooltip(t("Rename (F2)"))
-                                        .on_click(cx.listener(|_, _, _, cx| {
-                                            cx.emit(StageEvent::Clip(ClipAction::Rename))
-                                        })),
-                                )
-                                .child(
-                                    Button::new("open-in-files")
-                                        .ghost()
-                                        .w(size::TARGET)
-                                        .h(size::TARGET)
-                                        .child(
-                                            Icon::new(IconName::FolderOpen)
+                                            Icon::new(IconName::Ellipsis)
                                                 .w(size::ICON)
                                                 .h(size::ICON),
                                         )
-                                        .tooltip(t("Show in file manager"))
-                                        .on_click(cx.listener(|_, _, _, cx| {
-                                            cx.emit(StageEvent::Clip(ClipAction::ShowInFileManager))
-                                        })),
-                                )
-                                .child(
-                                    Button::new("delete-clip")
-                                        .ghost()
-                                        .w(size::TARGET)
-                                        .h(size::TARGET)
-                                        .child(
-                                            Icon::empty()
-                                                .path(TRASH)
-                                                .w(size::ICON)
-                                                .h(size::ICON)
-                                                .text_color(look.c(|p| p.danger_text)),
+                                        .tooltip(t("More actions"))
+                                        .dropdown_menu_with_anchor(
+                                            Anchor::TopLeft,
+                                            move |menu, _, _| {
+                                                let stage = stage.clone();
+                                                clip_menu(menu, favorited, move |action, _, cx| {
+                                                    stage.update(cx, |_, cx| {
+                                                        cx.emit(StageEvent::Clip(action))
+                                                    })
+                                                })
+                                            },
                                         )
-                                        .tooltip(t("Delete (Del)"))
-                                        .on_click(cx.listener(|_, _, _, cx| {
-                                            cx.emit(StageEvent::Clip(ClipAction::Delete))
-                                        })),
-                                ),
+                                }),
                         )
                         .child(
                             div()
@@ -1800,14 +1762,17 @@ impl Render for Stage {
             .when_some(title.filter(|_| !fullscreen), |el, title| {
                 let stage = cx.entity();
                 let favorited = self.starred;
-                el.child(title.child(self.render_actions(&look, cx)).context_menu(
-                    move |menu, _, _| {
-                        let stage = stage.clone();
-                        clip_menu(menu, favorited, move |action, _, cx| {
-                            stage.update(cx, |_, cx| cx.emit(StageEvent::Clip(action)))
-                        })
-                    },
-                ))
+                el.child(
+                    title
+                        .children(self.render_actions(&look, cx))
+                        .child(self.render_stepper(&look, cx))
+                        .context_menu(move |menu, _, _| {
+                            let stage = stage.clone();
+                            clip_menu(menu, favorited, move |action, _, cx| {
+                                stage.update(cx, |_, cx| cx.emit(StageEvent::Clip(action)))
+                            })
+                        }),
+                )
             })
             .map(|el| match failed {
                 Some(msg) => el
@@ -1816,10 +1781,20 @@ impl Render for Stage {
                 None if fullscreen => el
                     .child(self.render_picture(&look, cx))
                     .child(self.render_overlay(&look, cx)),
-                None if has_clip => el
-                    .child(self.render_picture(&look, cx))
-                    .child(self.render_transport(&look, cx))
-                    .child(self.render_deck(&look, cx)),
+                None if has_clip => {
+                    let panel = match self.step {
+                        Step::Edit => self.render_deck(&look, cx).into_any_element(),
+                        Step::Export => self.render_export(&look, cx),
+                        Step::Share => self.render_share(&look, cx),
+                    };
+                    el.child(self.render_picture(&look, cx))
+                        .child(self.render_transport(&look, cx))
+                        .child(reveal(
+                            div().flex_shrink_0().child(panel),
+                            ("step-panel", self.step as usize),
+                            cx,
+                        ))
+                }
                 None => el,
             })
     }

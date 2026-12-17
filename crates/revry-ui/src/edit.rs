@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::i18n::{t, tf};
+use revry_core::ipc::ShrinkEdit;
 use revry_encode::{ExportOptions, TrackEdit, TrimSegment};
 
 /// Gain range of the volume slider: 0 to 200 %.
@@ -48,6 +49,17 @@ pub struct Trim {
 pub enum Handle {
     In,
     Out,
+}
+
+/// What a press on the timeline strip drags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DragMode {
+    /// One edge of the active segment.
+    Handle(Handle),
+    /// The whole segment `ix`: its length stays.
+    MoveSegment(usize),
+    /// The playhead.
+    Scrub,
 }
 
 impl Trim {
@@ -191,6 +203,38 @@ impl Trim {
         self.segments.insert(ix + 1, SegmentRange::new(t, orig.end));
         self.active = ix + 1;
         true
+    }
+
+    /// Segment `ix` can slide: it does not fill all the room between its
+    /// neighbours (or the clip ends).
+    pub fn can_move(&self, ix: usize) -> bool {
+        let Some(seg) = self.segments.get(ix) else {
+            return false;
+        };
+        let (lo, hi) = self.room(ix);
+        seg.start > lo || seg.end < hi
+    }
+
+    /// The free span around segment `ix`: from the previous Out (or 0) to
+    /// the next In (or the clip end).
+    fn room(&self, ix: usize) -> (Duration, Duration) {
+        let lo = ix
+            .checked_sub(1)
+            .and_then(|p| self.segments.get(p))
+            .map_or(Duration::ZERO, |s| s.end);
+        let hi = self.segments.get(ix + 1).map_or(self.duration, |s| s.start);
+        (lo, hi)
+    }
+
+    /// Slide segment `ix` so that it starts at `start`. Its length stays;
+    /// it stops at the neighbours and the clip ends. Returns the new start.
+    pub fn move_segment(&mut self, ix: usize, start: Duration) -> Option<Duration> {
+        let (lo, hi) = self.room(ix);
+        let seg = self.segments.get_mut(ix)?;
+        let len = seg.length();
+        let start = start.clamp(lo, hi.saturating_sub(len).max(lo));
+        *seg = SegmentRange::new(start, start + len);
+        Some(start)
     }
 
     /// Remove segment `ix` when 2+ segments exist.
@@ -480,6 +524,31 @@ pub fn export_options(trim: &Trim, tracks: &[(usize, TrackMix)]) -> ExportOption
     }
 }
 
+/// The Shrink job edit for the same cut and mix as `opts` (from
+/// `export_options`): the kept parts in ns and the gains in percent.
+pub fn shrink_edit(opts: &ExportOptions, high_efficiency: bool) -> ShrinkEdit {
+    let segments_ns = if opts.segments.is_empty() {
+        opts.range_ns.into_iter().collect()
+    } else {
+        opts.segments
+            .iter()
+            .map(|s| (s.start_ns, s.end_ns))
+            .collect()
+    };
+    ShrinkEdit {
+        segments_ns,
+        tracks: opts
+            .audio
+            .iter()
+            .map(|t| {
+                let stream = u32::try_from(t.stream).unwrap_or(u32::MAX);
+                (stream, (t.gain * 100.0).round() as u16)
+            })
+            .collect(),
+        high_efficiency,
+    }
+}
+
 /// The bitrate that Save leaves out: the tracks with an output gain of 0.
 /// `tracks` pairs the bitrate of each track (if the file says) with its mix.
 pub fn dropped_bps(tracks: &[(Option<u64>, TrackMix)]) -> u64 {
@@ -490,10 +559,11 @@ pub fn dropped_bps(tracks: &[(Option<u64>, TrackMix)]) -> u64 {
         .sum()
 }
 
-/// Shrink sizes of the popover: the Discord upload limits, in MB. Free
-/// accounts have 20 MB, Nitro Basic 50 MB. Nitro has 500 MB or 1 GB
-/// (sources differ), so 500 MB fits both.
-pub const SHRINK_PRESETS: [(&str, u32); 3] = [("Discord", 20), ("Nitro Basic", 50), ("Nitro", 500)];
+/// Target sizes of Export, in MB: the Discord free limit (10 MB), other
+/// common upload limits, and Nitro (500 MB).
+pub const SHRINK_PRESETS: [u32; 4] = [DISCORD_MB, 25, 50, 500];
+/// The Discord upload limit of a free account, in MB.
+pub const DISCORD_MB: u32 = 10;
 /// Range of the custom Shrink size, in MB.
 pub const SHRINK_MIN_MB: u32 = 1;
 pub const SHRINK_MAX_MB: u32 = 4000;
@@ -797,6 +867,64 @@ mod tests {
         assert!(parse_shrink_mb("0").is_err());
         assert!(parse_shrink_mb("abc").unwrap_err().contains("1 to 4000 MB"));
         assert!(parse_shrink_mb("4001").is_err());
+    }
+
+    #[test]
+    fn move_segment_keeps_its_length_and_stops_at_neighbours() {
+        let mut t = Trim::new(s(30.0));
+        // The whole clip has no room to slide.
+        assert!(!t.can_move(0));
+        assert!(t.split_at(s(10.0)));
+        assert!(t.split_at(s(20.0)));
+        // [0, 10) [10, 20) [20, 30): cut the middle down to [12, 16).
+        t.select_segment(1);
+        t.set_start(s(12.0));
+        t.set_end(s(16.0));
+        assert!(t.can_move(1));
+        assert!(!t.can_move(5));
+        // Right: it stops at the next In (20 - 4).
+        assert_eq!(t.move_segment(1, s(19.0)), Some(s(16.0)));
+        assert_eq!(t.segments()[1], SegmentRange::new(s(16.0), s(20.0)));
+        // Left: it stops at the previous Out.
+        assert_eq!(t.move_segment(1, s(2.0)), Some(s(10.0)));
+        assert_eq!(t.segments()[1], SegmentRange::new(s(10.0), s(14.0)));
+        assert_eq!(t.move_segment(1, s(11.5)), Some(s(11.5)));
+        assert_eq!(t.length(), s(24.0));
+        // The first and last parts stop at the clip ends.
+        t.select_segment(2);
+        t.set_start(s(25.0));
+        assert_eq!(t.move_segment(2, s(29.0)), Some(s(25.0)));
+        assert_eq!(t.move_segment(2, s(14.0)), Some(s(15.5)));
+        assert_eq!(t.move_segment(9, s(1.0)), None);
+    }
+
+    #[test]
+    fn shrink_edit_carries_the_cut_and_the_mix() {
+        let mut t = Trim::new(s(30.0));
+        let muted = TrackMix {
+            muted: true,
+            gain: 1.0,
+        };
+        let loud = TrackMix {
+            muted: false,
+            gain: 1.5,
+        };
+        let whole = shrink_edit(&export_options(&t, &[(1, TrackMix::default())]), false);
+        assert_eq!(whole, ShrinkEdit::default());
+        t.set_start(s(2.0));
+        let one = shrink_edit(&export_options(&t, &[(1, muted), (2, loud)]), true);
+        assert_eq!(one.segments_ns, vec![(2_000_000_000, 30_000_000_000)]);
+        assert_eq!(one.tracks, vec![(1, 0), (2, 150)]);
+        assert!(one.high_efficiency);
+        assert!(t.split_at(s(10.0)));
+        let two = shrink_edit(&export_options(&t, &[]), false);
+        assert_eq!(
+            two.segments_ns,
+            vec![
+                (2_000_000_000, 10_000_000_000),
+                (10_000_000_000, 30_000_000_000)
+            ]
+        );
     }
 
     #[test]

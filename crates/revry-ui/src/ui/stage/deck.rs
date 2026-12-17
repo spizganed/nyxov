@@ -1,6 +1,7 @@
-//! The editor deck under the transport: the tab row, "Video & Trim" (ruler,
-//! thumbnail strip, In and Out handles, output format) and "Audio" (one
-//! lane per track with mute and volume).
+//! The editor deck of the Edit step: the tab row, "Video & Trim" (the
+//! timeline: ruler, thumbnail strip, kept parts, In and Out handles) and
+//! "Audio" (one strip per track with level, mute and volume), and the
+//! footer with the size estimate and the way on to Export.
 
 use std::time::Duration;
 
@@ -16,13 +17,19 @@ use gpui_kit::{
     Styled, StyledImage, canvas, div, img, relative,
 };
 
-use super::{Load, Stage, reveal, tick_steps};
-use crate::assets::{VOLUME_ON, VOLUME_X};
-use crate::edit::{self, Format, Handle};
+use super::{Load, Stage, Step, reveal, tick_steps};
+use crate::assets::{Lucide, VOLUME_ON, VOLUME_X};
+use crate::edit::{self, DISCORD_MB, DragMode, Handle};
 use crate::i18n::{t, tf};
-use crate::library::{format_duration, format_timecode};
+use crate::library::{format_duration, format_size, format_timecode};
+use crate::playback;
 use crate::tokens::{DIM_OUTSIDE, HANDLE_HOVER, Look, size, space, text};
-use crate::ui::widgets::{Eased, SlideMark, choice};
+use crate::ui::widgets::{Eased, SlideMark, choice, dot};
+
+/// Pointer travel in pixels before a press on a kept part slides it.
+const MOVE_SLOP: f32 = 3.0;
+/// RMS level from which a track counts as playing sound.
+const ACTIVE_RMS: f32 = 0.01;
 
 /// The tabs of the deck.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,15 +56,10 @@ impl Stage {
             .child(self.render_tab_row(look, cx))
             .child(
                 div()
-                    .when(self.tab == DeckTab::Trim, |el| {
-                        let multi = self.trim().is_some_and(|t| t.segments().len() >= 2);
-                        if multi {
-                            el.min_h(size::DECK_BODY)
-                        } else {
-                            el.h(size::DECK_BODY)
-                        }
+                    .h(match self.tab {
+                        DeckTab::Trim => size::DECK_BODY,
+                        DeckTab::Audio => size::MIXER_H,
                     })
-                    .when(self.tab == DeckTab::Audio, |el| el.h(size::MIXER_H))
                     .border_t_1()
                     .border_color(look.c(|p| p.border))
                     .child(reveal(
@@ -65,6 +67,63 @@ impl Stage {
                         ("deck-body", self.tab_seq as usize),
                         cx,
                     )),
+            )
+            .child(self.render_edit_footer(look, cx))
+    }
+
+    /// The end of the Edit step: the size estimate, the Discord shortcut
+    /// and the way on to Export.
+    fn render_edit_footer(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
+        let estimate = self
+            .editor
+            .as_ref()
+            .filter(|_| self.is_ready())
+            .and_then(super::Editor::estimate);
+        let discord_tip = match self.shrink_block() {
+            Some(reason) => tf("Discord {0} MB. {1}", &[&DISCORD_MB, &reason]),
+            None => tf(
+                "Shrink the kept parts and the audio mix to {0} MB and copy the file for Discord",
+                &[&DISCORD_MB],
+            ),
+        };
+        h_flex()
+            .id("edit-footer")
+            .flex_shrink_0()
+            .h(size::BAR)
+            .px(space::LG)
+            .gap(space::SM)
+            .border_t_1()
+            .border_color(look.c(|p| p.border))
+            .when_some(estimate, |el, bytes| {
+                el.child(
+                    div()
+                        .id("size-estimate")
+                        .font_family(look.mono_font())
+                        .text_size(text::DETAIL)
+                        .text_color(look.c(|p| p.text_muted))
+                        .child(tf("Original quality ≈ {0}", &[&format_size(bytes)]))
+                        .test_support(),
+                )
+            })
+            .child(div().flex_1())
+            .child(
+                Button::new("discord")
+                    .small()
+                    .outline()
+                    .icon(Icon::new(IconName::Copy))
+                    .label(tf("Discord {0} MB", &[&DISCORD_MB]))
+                    .tooltip(discord_tip)
+                    .disabled(self.shrink_block().is_some())
+                    .on_click(cx.listener(|this, _, _, cx| this.export_for_discord(cx))),
+            )
+            .child(
+                Button::new("continue-export")
+                    .small()
+                    .primary()
+                    .label(t("Continue to Export"))
+                    .icon(Icon::new(Lucide::ArrowRight))
+                    .tooltip(t("Pick the quality or a target size (Ctrl+Shift+S)"))
+                    .on_click(cx.listener(|this, _, _, cx| this.set_step(Step::Export, cx))),
             )
     }
 
@@ -74,7 +133,7 @@ impl Stage {
             DeckTab::Audio => div()
                 .text_size(text::DETAIL)
                 .text_color(look.c(|p| p.text_muted))
-                .child(t("The saved file gets one track that mixes the tracks at these levels. The preview plays the same mix."))
+                .child(t("The export gets one track that mixes the tracks at these levels. The preview plays the same mix."))
                 .into_any_element(),
         };
         let tab = |id: &'static str, label: &'static str, key: &str, which: DeckTab| {
@@ -115,10 +174,9 @@ impl Stage {
             .child(div().min_w_0().child(right))
     }
 
-    /// The trim readout (In, Out, length) and the format switch.
+    /// The trim readout (In, Out, kept length) and Reset.
     fn render_marks(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
         let trim = self.trim();
-        let format = self.editor.as_ref().map(|e| e.format);
         let busy = self.job.is_some() || trim.is_none();
         let pair = |id: &'static str, label: &'static str, value: String| {
             h_flex()
@@ -134,7 +192,8 @@ impl Stage {
         };
         let time =
             |value: Option<Duration>| value.map_or_else(|| "--".to_string(), format_timecode);
-        let readout = h_flex()
+        let can_reset = !busy && trim.as_ref().is_some_and(|t| !t.is_full());
+        h_flex()
             .id("trim-readout")
             .gap(space::MD)
             .text_size(text::DETAIL)
@@ -152,24 +211,7 @@ impl Stage {
                 "mark-length",
                 t("Length"),
                 time(trim.as_ref().map(|t| t.length())),
-            ));
-        let can_split = !busy && trim.as_ref().is_some_and(|t| t.can_split_at(self.position));
-        let can_reset = !busy && trim.as_ref().is_some_and(|t| !t.is_full());
-        let trim_actions = h_flex()
-            .gap(space::XS)
-            .child(
-                Button::new("split-trim")
-                    .xsmall()
-                    .outline()
-                    .label(t("Split at playhead"))
-                    .tooltip(if can_split {
-                        t("Split the kept segment at the current playhead")
-                    } else {
-                        t("Move the playhead inside a kept segment to split it")
-                    })
-                    .disabled(!can_split)
-                    .on_click(cx.listener(|this, _, _, cx| this.split_at_playhead(cx))),
-            )
+            ))
             .when(can_reset, |el| {
                 el.child(
                     Button::new("reset-trim")
@@ -179,52 +221,7 @@ impl Stage {
                         .tooltip(t("Reset trim to the full clip"))
                         .on_click(cx.listener(|this, _, _, cx| this.reset_trim(cx))),
                 )
-            });
-        let segment = |f: Format| {
-            choice(
-                Button::new(("format", f as usize)).xsmall(),
-                format == Some(f),
-                busy,
-                look,
-            )
-            .w(size::SEGMENT_W)
-            .h_full()
-            .label(f.label())
-            .tooltip(tf("Save as {0} (F switches)", &[&f.label()]))
-            .disabled(busy)
-            .on_click(cx.listener(move |this, _, _, cx| this.set_format(f, cx)))
-        };
-        let switch = h_flex()
-            .id("format-switch")
-            .relative()
-            .h(size::SEGMENT_H)
-            .p(space::XXS)
-            .bg(look.c(|p| p.canvas))
-            .border_1()
-            .border_color(look.c(|p| p.border))
-            .rounded(size::RADIUS)
-            .child(
-                // The thumb sits behind the segments, inside the padding.
-                div().absolute().inset(space::XXS).child(SlideMark {
-                    id: "format-thumb".into(),
-                    at: format.map_or(0, |f| f as usize),
-                    count: 2,
-                    mark: div()
-                        .top_0()
-                        .rounded(size::RADIUS)
-                        .bg(look.c(|p| p.selected))
-                        .border_1()
-                        .border_color(look.c(|p| p.tick))
-                        .when(format.is_none(), |el| el.invisible()),
-                }),
-            )
-            .child(segment(Format::Mkv))
-            .child(segment(Format::Mp4));
-        h_flex()
-            .gap(space::LG)
-            .child(readout)
-            .child(trim_actions)
-            .child(switch)
+            })
     }
 
     /// The fraction of the strip under `x`, not clamped.
@@ -237,31 +234,43 @@ impl Stage {
         (x - b.origin.x).as_f32() / w
     }
 
-    /// A press on a handle grabs it where it is: the handle does not move
-    /// until the pointer moves. A press elsewhere seeks.
-    fn strip_press(&mut self, x: Pixels, cx: &mut Context<Self>) {
+    /// A press on a handle grabs it where it is, and a press inside a kept
+    /// part that has room grabs the part: neither moves until the pointer
+    /// moves. Any other press (and the ruler) moves the playhead.
+    fn strip_press(&mut self, x: Pixels, ruler: bool, cx: &mut Context<Self>) {
         let at = self.strip_fraction(x);
         let width = self.strip_bounds.get().size.width.as_f32().max(1.0);
         let tolerance = size::HANDLE_HIT.as_f32() / width;
-        let grabbed = self.trim().and_then(|t| {
-            let handle = edit::pick_handle(&t, at, tolerance)?;
-            let (a, b) = t.fractions();
-            Some((handle, if handle == Handle::In { a } else { b } - at))
-        });
         let duration = self.duration();
+        let clicked = duration.mul_f32(at.clamp(0.0, 1.0));
+        let grabbed = self.trim().filter(|_| !ruler).and_then(|t| {
+            if let Some(handle) = edit::pick_handle(&t, at, tolerance) {
+                let (a, b) = t.fractions();
+                let edge = if handle == Handle::In { a } else { b };
+                return Some((DragMode::Handle(handle), edge - at));
+            }
+            let ix = t.segment_at(clicked)?;
+            t.can_move(ix)
+                .then(|| (DragMode::MoveSegment(ix), t.segment_fractions(ix).0 - at))
+        });
         let Some(ed) = self.editor.as_mut() else {
             return;
         };
+        ed.press = at;
         match grabbed {
-            Some((handle, grab)) => {
-                ed.drag = Some(handle);
+            Some((mode, grab)) => {
+                ed.drag = Some(mode);
                 ed.grab = grab;
+                if let (DragMode::MoveSegment(ix), Some(trim)) = (mode, ed.trim.as_mut()) {
+                    trim.select_segment(ix);
+                    // A click without a drag still moves the playhead.
+                    self.seek(clicked, cx);
+                }
                 // Repaint, so the window starts to follow the pointer.
                 cx.notify();
             }
             None => {
-                ed.drag = None;
-                let clicked = duration.mul_f32(at.clamp(0.0, 1.0));
+                ed.drag = Some(DragMode::Scrub);
                 if let Some(trim) = ed.trim.as_mut()
                     && let Some(ix) = trim.segment_at(clicked)
                 {
@@ -274,18 +283,30 @@ impl Stage {
 
     fn strip_move(&mut self, x: Pixels, cx: &mut Context<Self>) {
         let at = self.strip_fraction(x);
+        let width = self.strip_bounds.get().size.width.as_f32().max(1.0);
         let duration = self.duration();
         let Some(ed) = self.editor.as_mut() else {
             return;
         };
+        let target = duration.mul_f32((at + ed.grab).clamp(0.0, 1.0));
         let to = match (ed.drag, ed.trim.as_mut()) {
-            (Some(Handle::In), Some(trim)) => {
-                trim.set_start(duration.mul_f32((at + ed.grab).clamp(0.0, 1.0)));
+            (Some(DragMode::Handle(Handle::In)), Some(trim)) => {
+                trim.set_start(target);
                 trim.start()
             }
-            (Some(Handle::Out), Some(trim)) => {
-                trim.set_end(duration.mul_f32((at + ed.grab).clamp(0.0, 1.0)));
+            (Some(DragMode::Handle(Handle::Out)), Some(trim)) => {
+                trim.set_end(target);
                 trim.end()
+            }
+            (Some(DragMode::MoveSegment(ix)), Some(trim)) => {
+                // A shaky click does not move the part.
+                if (at - ed.press).abs() * width < MOVE_SLOP {
+                    return;
+                }
+                match trim.move_segment(ix, target) {
+                    Some(start) => start,
+                    None => return,
+                }
             }
             _ => duration.mul_f32(at.clamp(0.0, 1.0)),
         };
@@ -313,17 +334,20 @@ impl Stage {
         let ready = self.is_ready() && ed.trim.is_some();
         let loaded = ed.strip.iter().all(Option::is_some);
         let (a, b) = ed.trim.as_ref().map_or((0.0, 1.0), |t| t.fractions());
-        let seg_fracs: Vec<(f32, f32, bool)> = ed.trim.as_ref().map_or_else(Vec::new, |t| {
+        let busy = self.job.is_some();
+        // (start, end, active, movable) of each kept part.
+        let seg_fracs: Vec<(f32, f32, bool, bool)> = ed.trim.as_ref().map_or_else(Vec::new, |t| {
             (0..t.segments().len())
                 .map(|ix| {
                     let (sa, sb) = t.segment_fractions(ix);
-                    (sa, sb, ix == t.active_index())
+                    (sa, sb, ix == t.active_index(), t.can_move(ix))
                 })
                 .collect()
         });
+        let removable = seg_fracs.len() >= 2 && !busy;
         let mut gaps: Vec<(f32, f32)> = Vec::new();
         let mut cursor = 0.0_f32;
-        for &(sa, sb, _) in &seg_fracs {
+        for &(sa, sb, _, _) in &seg_fracs {
             if sa > cursor {
                 gaps.push((cursor, sa));
             }
@@ -335,6 +359,10 @@ impl Stage {
         let playhead = edit::fraction(self.position, self.duration());
         let bounds = self.strip_bounds.clone();
         let dragging = ed.drag.is_some();
+        let moving = match ed.drag {
+            Some(DragMode::MoveSegment(ix)) => Some(ix),
+            _ => None,
+        };
         let this = cx.entity().downgrade();
         let signal = look.c(|p| p.signal);
         let dim = look.c(|p| p.panel).opacity(DIM_OUTSIDE);
@@ -404,6 +432,62 @@ impl Stage {
                 .w(Pixels::ZERO)
                 .child(block)
         };
+        // A kept part: its edges, the grab cursor when it can slide, and
+        // a delete button on hover.
+        let part = |ix: usize, (sa, sb, active, movable): (f32, f32, bool, bool)| {
+            let edge = if active { signal } else { signal.opacity(0.55) };
+            let hovered = self.segment_hover == Some(ix);
+            let line = || {
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .h(size::RANGE_EDGE)
+                    .bg(edge)
+            };
+            div()
+                .id(("segment", ix))
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(relative(sa))
+                .w(relative((sb - sa).max(0.0)))
+                .when(movable && !busy, |el| {
+                    el.cursor(if moving == Some(ix) {
+                        CursorStyle::ClosedHand
+                    } else {
+                        CursorStyle::OpenHand
+                    })
+                })
+                .on_hover(cx.listener(move |this, on: &bool, _, cx| {
+                    if *on || this.segment_hover == Some(ix) {
+                        this.segment_hover = on.then_some(ix);
+                        cx.notify();
+                    }
+                }))
+                .child(line().top_0())
+                .child(line().bottom_0())
+                .when(hovered && removable, |el| {
+                    el.child(
+                        div()
+                            .absolute()
+                            .top(space::XS)
+                            .right(space::XS)
+                            // The press must not grab the part under it.
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .child(
+                                Button::new(("remove-segment", ix))
+                                    .xsmall()
+                                    .icon(IconName::Close)
+                                    .tooltip(t("Remove this part from the export"))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.remove_trim_segment(ix, cx)
+                                    })),
+                            ),
+                    )
+                })
+                .test_support()
+        };
         let track = div()
             .relative()
             .size_full()
@@ -451,26 +535,7 @@ impl Stage {
                         .w(relative((gb - ga).max(0.0)))
                         .bg(dim)
                 }))
-                .children(seg_fracs.iter().flat_map(|&(sa, sb, active)| {
-                    let edge_color = if active { signal } else { signal.opacity(0.55) };
-                    let width = (sb - sa).max(0.0);
-                    [
-                        div()
-                            .absolute()
-                            .top_0()
-                            .left(relative(sa))
-                            .w(relative(width))
-                            .h(size::RANGE_EDGE)
-                            .bg(edge_color),
-                        div()
-                            .absolute()
-                            .bottom_0()
-                            .left(relative(sa))
-                            .w(relative(width))
-                            .h(size::RANGE_EDGE)
-                            .bg(edge_color),
-                    ]
-                }))
+                .children(seg_fracs.iter().enumerate().map(|(ix, &f)| part(ix, f)))
                 .child(
                     div()
                         .id("strip-playhead")
@@ -493,9 +558,16 @@ impl Stage {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, ev: &MouseDownEvent, _, cx| {
-                            this.strip_press(ev.position.x, cx);
+                            this.strip_press(ev.position.x, false, cx);
                         }),
                     )
+                    .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                        if ev.pressed_button == Some(MouseButton::Left)
+                            && this.editor.as_ref().is_some_and(|e| e.drag.is_some())
+                        {
+                            this.strip_move(ev.position.x, cx);
+                        }
+                    }))
                     .on_mouse_up(
                         MouseButton::Left,
                         cx.listener(|this, _, _, cx| this.strip_release(cx)),
@@ -503,67 +575,6 @@ impl Stage {
             })
             .child(track)
             .test_support();
-        let busy = self.job.is_some();
-        let segment_chips = ed
-            .trim
-            .as_ref()
-            .filter(|t| t.segments().len() >= 2)
-            .map(|trim| {
-                let active_ix = trim.active_index();
-                h_flex()
-                    .id("trim-segments")
-                    .flex_wrap()
-                    .gap(space::XS)
-                    .pt(space::XS)
-                    .px(size::HANDLE_W)
-                    .children(trim.segments().iter().enumerate().map(|(ix, seg)| {
-                        let active = ix == active_ix;
-                        let look = *look;
-                        let select = Button::new(("select-segment", ix))
-                            .ghost()
-                            .xsmall()
-                            .label(tf(
-                                "Part {0} · {1}–{2}",
-                                &[
-                                    &(ix + 1),
-                                    &format_duration(seg.start),
-                                    &format_duration(seg.end),
-                                ],
-                            ))
-                            .tooltip(t("Select this kept segment to edit its In and Out points"))
-                            .disabled(busy)
-                            .on_click(
-                                cx.listener(move |this, _, _, cx| this.select_trim_segment(ix, cx)),
-                            );
-                        let remove = Button::new(("remove-segment", ix))
-                            .ghost()
-                            .xsmall()
-                            .icon(IconName::Close)
-                            .tooltip(t("Remove this segment from the exported clip"))
-                            .disabled(busy)
-                            .on_click(
-                                cx.listener(move |this, _, _, cx| this.remove_trim_segment(ix, cx)),
-                            );
-                        // The active border and fill ease in and out.
-                        Eased::new(("trim-segment-active", ix), active, move |t| {
-                            h_flex()
-                                .id(("trim-segment", ix))
-                                .gap(space::XXS)
-                                .pl(space::XS)
-                                .pr(space::XXS)
-                                .h(size::SEGMENT_H)
-                                .border_1()
-                                .border_color(Look::mix(look.c(|p| p.border), signal, t))
-                                .rounded(size::RADIUS)
-                                .bg(Look::mix(look.c(|p| p.canvas), look.c(|p| p.selected), t))
-                                .child(select)
-                                .child(remove)
-                                .test_support()
-                                .into_any_element()
-                        })
-                        .into_any_element()
-                    }))
-            });
         v_flex()
             .id("trim-body")
             .size_full()
@@ -571,14 +582,20 @@ impl Stage {
             .px(space::LG)
             .py(space::SM)
             .gap(space::XS)
-            .child(self.render_ruler(look))
+            .child(self.render_ruler(playhead, ready, look, cx))
             .child(strip)
-            .children(segment_chips)
             .into_any_element()
     }
 
-    /// Time labels over the strip at each major tick.
-    fn render_ruler(&self, look: &Look) -> impl IntoElement {
+    /// Time labels over the strip at each major tick. The ruler is the
+    /// scrub bar: a press or a drag moves the playhead.
+    fn render_ruler(
+        &self,
+        playhead: f32,
+        ready: bool,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let duration = self.duration();
         let secs = duration.as_secs_f32();
         let (major, _) = tick_steps(duration);
@@ -594,9 +611,30 @@ impl Stage {
             Vec::new()
         };
         div()
+            .id("scrub")
             .h(size::RULER)
             .mx(size::HANDLE_W)
             .relative()
+            .when(ready, |el| {
+                el.cursor_pointer()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                            this.strip_press(ev.position.x, true, cx);
+                        }),
+                    )
+                    .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                        if ev.pressed_button == Some(MouseButton::Left)
+                            && this.editor.as_ref().is_some_and(|e| e.drag.is_some())
+                        {
+                            this.strip_move(ev.position.x, cx);
+                        }
+                    }))
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| this.strip_release(cx)),
+                    )
+            })
             .children(labels.into_iter().map(|(at, label)| {
                 div()
                     .absolute()
@@ -615,6 +653,39 @@ impl Stage {
                             .child(label),
                     )
             }))
+            // The playhead runs on into the strip below.
+            .when(ready, |el| {
+                el.child(
+                    div()
+                        .id("playhead")
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left(relative(playhead))
+                        .w(size::STRIP_PLAYHEAD_W)
+                        .bg(look.c(|p| p.signal)),
+                )
+            })
+    }
+
+    /// The level of each audio track of the editor (in the order of the
+    /// facts) from the preview player; 0 for a track it does not play.
+    fn track_levels(&self) -> Vec<f32> {
+        let (Some(audio), Some(ed)) = (&self.audio, &self.editor) else {
+            return Vec::new();
+        };
+        let Load::Ready(facts) = &ed.facts else {
+            return Vec::new();
+        };
+        let titles: Vec<&str> = facts.audio.iter().map(|t| t.title.as_str()).collect();
+        let levels = audio.levels();
+        let mut out = vec![0.0; facts.audio.len()];
+        for (n, ix) in playback::select_tracks(&titles).into_iter().enumerate() {
+            if let Some(slot) = out.get_mut(ix) {
+                *slot = levels.get(n).copied().unwrap_or(0.0);
+            }
+        }
+        out
     }
 
     fn render_audio(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
@@ -657,8 +728,10 @@ impl Stage {
                 .into_any_element();
         }
         let busy = self.job.is_some();
+        let levels = self.track_levels();
         // A mixer: one vertical strip per track, side by side. From the
-        // top: the level, the fader, mute, the name, Always mute.
+        // top: the activity dot and the level, the fader, mute, the name,
+        // Always mute.
         let strips = facts.audio.iter().enumerate().map(|(ix, track)| {
             let mix = ed.mix.get(ix).copied().unwrap_or_default();
             let alt = (ix < MUTE_KEYS).then_some(ix + 1);
@@ -689,14 +762,28 @@ impl Stage {
                 .when(ix > 0, |el| {
                     el.border_l_1().border_color(look.c(|p| p.border))
                 })
-                .child(
-                    div()
-                        .font_family(look.mono_font())
-                        .text_size(text::DETAIL)
-                        .text_color(look.c(|p| p.text_muted))
-                        .whitespace_nowrap()
-                        .child(readout),
-                )
+                .child({
+                    let live = !mix.muted && levels.get(ix).is_some_and(|l| *l >= ACTIVE_RMS);
+                    h_flex()
+                        .gap(space::XS)
+                        .child(
+                            dot(if live {
+                                look.c(|p| p.signal)
+                            } else {
+                                look.c(|p| p.border)
+                            })
+                            .id(("activity", ix))
+                            .test_support(),
+                        )
+                        .child(
+                            div()
+                                .font_family(look.mono_font())
+                                .text_size(text::DETAIL)
+                                .text_color(look.c(|p| p.text_muted))
+                                .whitespace_nowrap()
+                                .child(readout),
+                        )
+                })
                 .when_some(ed.sliders.get(ix), |el, slider| {
                     el.child(
                         div().flex_1().min_h_0().flex().justify_center().child(

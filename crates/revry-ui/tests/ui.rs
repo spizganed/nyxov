@@ -12,7 +12,7 @@ use revry_ui::daemon::DaemonState;
 use revry_ui::edit::SaveBlock;
 use revry_ui::prefs::Prefs;
 use revry_ui::tokens::{Look, ThemeName};
-use revry_ui::ui::{self, DeckTab, ThemeDaylightPaper};
+use revry_ui::ui::{self, DeckTab, Step, ThemeDaylightPaper};
 use revry_ui::update::{InstallKind, UpdateMode, UpdateState};
 use revry_ui::{AppOptions, RevryApp};
 
@@ -275,9 +275,9 @@ async fn daemon_states_change_the_footer(cx: &mut TestAppContext) {
     });
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert!(window.find("daemon-action").visible());
+        assert_eq!(window.find("daemon-action").disabled(), Some(true));
         // Start with a missing binary reports the error, not a crash.
-        window.click("daemon-action", cx);
+        window.click("daemon-start", cx);
     })
     .unwrap();
 }
@@ -431,15 +431,19 @@ async fn trim_keys_set_in_and_out_and_save_writes_a_new_clip(cx: &mut TestAppCon
     });
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
+        assert!(window.find("strip").visible());
+        // Export lives on its own step.
+        window.press("ctrl-shift-s", cx);
+        window.render_frame(cx);
         let save = window.find("save");
         assert_eq!(save.disabled(), Some(true));
         assert!(save.description().unwrap().contains("Nothing to save yet"));
-        assert!(window.find("strip").visible());
     })
     .unwrap();
 
     // I at 1.2 s and O at 2.5 s stay where the playhead is (no keyframe snap).
     let stage = cx.update(|cx| app.read(cx).stage().clone());
+    cx.update(|cx| stage.update(cx, |s, cx| s.set_step(Step::Edit, cx)));
     cx.update(|cx| stage.update(cx, |s, cx| s.seek(secs(1.2), cx)));
     cx.update_window(handle, |_, window, cx| window.press("i", cx))
         .unwrap();
@@ -460,6 +464,7 @@ async fn trim_keys_set_in_and_out_and_save_writes_a_new_clip(cx: &mut TestAppCon
     // J and L keep seeking; the range stays.
     cx.update_window(handle, |_, window, cx| {
         window.press("j", cx);
+        window.click("continue-export", cx);
         window.render_frame(cx);
         assert_ne!(window.find("save").disabled(), Some(true));
     })
@@ -477,9 +482,13 @@ async fn trim_keys_set_in_and_out_and_save_writes_a_new_clip(cx: &mut TestAppCon
     assert!(source.exists());
     let len = revry_ui::media::probe_duration(&edited).unwrap();
     assert!(len < secs(2.0), "saved length {len:?}");
+    // The new file opens on the Share step.
+    cx.update(|cx| assert_eq!(stage.read(cx).step(), Step::Share));
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.find("snack-text").visible());
+        assert!(window.find("share-panel").visible());
+        assert!(window.find("share-facts").visible());
     })
     .unwrap();
 }
@@ -506,6 +515,7 @@ async fn audio_tab_and_format_override(cx: &mut TestAppContext) {
     cx.update(|cx| assert_eq!(stage.read(cx).save_block(), None));
     cx.update_window(handle, |_, window, cx| {
         window.click("tab-trim", cx);
+        window.click(("step", 1usize), cx);
         window.render_frame(cx);
         assert!(window.find(("format", 1usize)).visible());
     })
@@ -514,25 +524,55 @@ async fn audio_tab_and_format_override(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn shrink_needs_the_daemon_and_opens_a_popover(cx: &mut TestAppContext) {
+async fn shrink_needs_the_daemon_and_runs_from_the_export_step(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     video_clip(&dir.path().join("clip.mkv"), 1);
     let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
     cx.update_window(handle, |_, window, cx| {
+        window.press("ctrl-shift-s", cx);
         window.render_frame(cx);
-        let shrink = window.find("shrink");
+        assert!(window.find("export-panel").visible());
+        let shrink = window.find(("shrink-preset", 10usize));
         assert_eq!(shrink.disabled(), Some(true));
         assert!(
             shrink
                 .description()
                 .unwrap()
-                .contains("Start it in the status bar")
+                .contains("bottom of the sidebar")
         );
     })
     .unwrap();
 
-    let info = revry_core::ipc::StatusInfo {
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.on_daemon(DaemonState::Running(running()), cx)
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(("shrink-preset", 500usize)).is_some());
+        assert_ne!(
+            window.find(("shrink-preset", 10usize)).disabled(),
+            Some(true)
+        );
+        // The socket has no daemon behind it: the job fails and says so.
+        window.click(("shrink-preset", 10usize), cx);
+    })
+    .unwrap();
+    wait_for(cx, handle, &app, "the shrink error", |app, cx| {
+        let stage = app.stage().read(cx);
+        stage.job_source().is_none() && stage.snack_error() == Some(true)
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("snack-text").visible());
+    })
+    .unwrap();
+}
+
+fn running() -> revry_core::ipc::StatusInfo {
+    revry_core::ipc::StatusInfo {
         buffering: true,
         paused: false,
         halted: false,
@@ -540,31 +580,144 @@ async fn shrink_needs_the_daemon_and_opens_a_popover(cx: &mut TestAppContext) {
         retained_seconds: 0,
         drops: 0,
         hotkey_hint: None,
-    };
+    }
+}
+
+#[gpui_kit::test]
+async fn the_stepper_walks_edit_export_share(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    video_clip(&dir.path().join("clip.mkv"), 1);
+    let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
+    let stage = cx.update(|cx| app.read(cx).stage().clone());
+    let step = |cx: &mut TestAppContext| cx.update(|cx| stage.read(cx).step());
+    assert_eq!(step(cx), Step::Edit);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("strip").visible());
+        window.click("continue-export", cx);
+    })
+    .unwrap();
+    assert_eq!(step(cx), Step::Export);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("export-panel").visible());
+        assert!(window.try_find("strip").is_none());
+        window.click(("step", 2usize), cx);
+        window.render_frame(cx);
+        assert!(window.find("share-panel").visible());
+        assert!(window.find("share-copy").visible());
+        assert!(window.find("share-show").visible());
+        window.click("back-to-export", cx);
+        window.render_frame(cx);
+        window.click("back-to-edit", cx);
+    })
+    .unwrap();
+    assert_eq!(step(cx), Step::Edit);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(("step", 2usize), cx);
+        window.render_frame(cx);
+        window.click("share-library", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("clip-grid").visible());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn split_key_slide_and_delete_parts(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    video_clip(&dir.path().join("clip.mkv"), 3);
+    let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
+    let stage = cx.update(|cx| app.read(cx).stage().clone());
+    // S splits at the playhead; then In of the right part moves to 2 s.
+    cx.update(|cx| stage.update(cx, |s, cx| s.seek(secs(1.5), cx)));
+    cx.update_window(handle, |_, window, cx| window.press("s", cx))
+        .unwrap();
     cx.update(|cx| {
-        app.update(cx, |app, cx| app.on_daemon(DaemonState::Running(info), cx));
+        let trim = stage.read(cx).trim().unwrap();
+        assert_eq!(trim.segments().len(), 2);
+        assert!(trim.segments()[1].start.abs_diff(secs(1.5)) < secs(0.05));
+    });
+    cx.update(|cx| stage.update(cx, |s, cx| s.seek(secs(2.0), cx)));
+    cx.update_window(handle, |_, window, cx| window.press("i", cx))
+        .unwrap();
+    // Drag the right part to the left: it slides as a whole and stops at
+    // the Out of the left part.
+    let len = cx.update(|cx| stage.read(cx).trim().unwrap().segments()[1].length());
+    assert!(len < secs(1.4), "{len:?}");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let part = window.find(("segment", 1usize)).bounds();
+        let from = part.center();
+        let to = gpui_kit::point(from.x - px(400.), from.y);
+        window.drag(from, to, cx);
+    })
+    .unwrap();
+    cx.update(|cx| {
+        let trim = stage.read(cx).trim().unwrap();
+        let right = trim.segments()[1];
+        assert!(right.start.abs_diff(secs(1.5)) < secs(0.02), "{right:?}");
+        assert_eq!(right.length(), len);
+    });
+    // The inline x on hover deletes a part.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.hover(("segment", 0usize), cx);
+        window.render_frame(cx);
+        window.click(("remove-segment", 0usize), cx);
+    })
+    .unwrap();
+    cx.update(|cx| {
+        let trim = stage.read(cx).trim().unwrap();
+        assert_eq!(trim.segments().len(), 1);
+        assert!(trim.start().abs_diff(secs(1.5)) < secs(0.02));
+    });
+}
+
+#[gpui_kit::test]
+async fn discord_shortcut_shrinks_the_kept_parts_and_the_mix(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    video_clip(&dir.path().join("clip.mkv"), 3);
+    let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
+    let stage = cx.update(|cx| app.read(cx).stage().clone());
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.on_daemon(DaemonState::Running(running()), cx)
+        })
+    });
+    cx.update(|cx| {
+        stage.update(cx, |s, cx| {
+            s.seek(secs(1.0), cx);
+            s.split_at_playhead(cx);
+            s.set_two_pass(true, cx);
+        })
     });
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert_ne!(window.find("shrink").disabled(), Some(true));
-        window.press("ctrl-shift-s", cx);
-        window.render_frame(cx);
-        assert!(window.find("shrink-content").visible());
-        assert!(window.try_find(("shrink-preset", 50usize)).is_some());
-        // The socket has no daemon behind it: the job fails and says so.
-        window.click(("shrink-preset", 20usize), cx);
+        window.click("discord", cx);
     })
     .unwrap();
-    wait_for(cx, handle, &app, "the shrink error", |app, cx| {
-        let stage = app.stage().read(cx);
-        !stage.shrink_open() && stage.save_block() == Some(SaveBlock::NoChange)
+    // The job result only lands once the executor runs.
+    cx.update(|cx| {
+        let s = stage.read(cx);
+        assert_eq!(s.step(), Step::Export);
+        let (mb, edit) = s.running_shrink().expect("a shrink job");
+        assert_eq!(mb, 10);
+        assert_eq!(edit.segments_ns.len(), 2);
+        assert_eq!(edit.segments_ns[0].0, 0);
+        assert!((edit.segments_ns[0].1 - 1_000_000_000).abs() < 50_000_000);
+        assert!(edit.tracks.is_empty());
+        assert!(edit.high_efficiency);
+        assert_eq!(edit, &s.shrink_edit());
     });
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.try_find("shrink-content").is_none());
-        assert!(window.find("snack-text").visible());
-    })
-    .unwrap();
 }
 
 #[gpui_kit::test]

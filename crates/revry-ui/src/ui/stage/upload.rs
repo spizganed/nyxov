@@ -1,15 +1,16 @@
-//! Upload: the popover in the action strip and the link upload job. A pick
-//! uploads the open clip to a link host, with progress and Cancel in the
-//! strip; the link goes to the clipboard.
+//! The Share step: the file facts, Copy, Upload for a link (popover and
+//! upload job), Show in folder and Back to Library. A link pick uploads the
+//! open clip, with progress and Cancel in the header; the link goes to the
+//! clipboard.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Instant;
 
 use gpui_kit::TestSupportExt;
-use gpui_kit::component::button::Button;
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::popover::Popover;
-use gpui_kit::component::{Disableable, Selectable, Sizable, h_flex, v_flex};
+use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, ClipboardItem, Context, Entity, InteractiveElement, IntoElement,
@@ -17,9 +18,12 @@ use gpui_kit::{
 };
 
 use super::jobs::{Job, JobKind};
-use super::{Phase, Stage};
+use super::{Phase, Stage, StageEvent};
+use crate::assets::Lucide;
 use crate::i18n::{t, tf};
+use crate::library::{format_size, format_timecode};
 use crate::tokens::{Look, size, space, text};
+use crate::ui::widgets::ClipAction;
 use crate::ui::widgets::{Segment, note, segmented};
 use revry_cloud::{CloudError, Expiry, ShareHost};
 
@@ -43,18 +47,114 @@ impl Stage {
         self.share_expiry
     }
 
+    /// Ctrl+U: the Share step with the link popover open.
     pub fn open_upload(&mut self, cx: &mut Context<Self>) {
         if self.upload_block().is_none() {
+            self.set_step(super::Step::Share, cx);
             self.set_upload_open(true, cx);
         }
     }
 
     fn set_upload_open(&mut self, open: bool, cx: &mut Context<Self>) {
         self.upload_open = open;
-        if open {
-            self.shrink_open = false;
-        }
         cx.notify();
+    }
+
+    /// The Share step: what the file is and where it can go.
+    pub(super) fn render_share(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+        let Some(clip) = &self.clip else {
+            return div().into_any_element();
+        };
+        let facts = format!(
+            "{} · {}",
+            format_size(clip.bytes),
+            format_timecode(self.duration())
+        );
+        let action = |id: &'static str, icon: Icon, label: &'static str| {
+            Button::new(id).small().outline().icon(icon).label(label)
+        };
+        v_flex()
+            .id("share-panel")
+            .bg(look.c(|p| p.panel))
+            .border_t_1()
+            .border_color(look.c(|p| p.border))
+            .child(
+                v_flex()
+                    .gap(space::MD)
+                    .p(space::LG)
+                    .child(
+                        h_flex()
+                            .gap(space::MD)
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(text::TITLE)
+                                    .text_color(look.c(|p| p.text))
+                                    .child(super::jobs::file_name(&clip.path)),
+                            )
+                            .child(
+                                div()
+                                    .id("share-facts")
+                                    .flex_shrink_0()
+                                    .font_family(look.mono_font())
+                                    .text_size(text::BODY)
+                                    .text_color(look.c(|p| p.text_muted))
+                                    .child(facts)
+                                    .test_support(),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .flex_wrap()
+                            .gap(space::SM)
+                            .child(
+                                action("share-copy", IconName::Copy.into(), t("Copy clip"))
+                                    .tooltip(t("Copy clip to clipboard"))
+                                    .on_click(cx.listener(|_, _, _, cx| {
+                                        cx.emit(StageEvent::Clip(ClipAction::CopyFile))
+                                    })),
+                            )
+                            .child(self.render_upload(look, cx))
+                            .child(
+                                action(
+                                    "share-show",
+                                    IconName::FolderOpen.into(),
+                                    t("Show in folder"),
+                                )
+                                .tooltip(t("Show in file manager"))
+                                .on_click(cx.listener(
+                                    |_, _, _, cx| {
+                                        cx.emit(StageEvent::Clip(ClipAction::ShowInFileManager))
+                                    },
+                                )),
+                            ),
+                    ),
+            )
+            .child(
+                super::jobs::step_footer(
+                    Button::new("back-to-export")
+                        .small()
+                        .ghost()
+                        .icon(IconName::ArrowLeft)
+                        .label(t("Back to Export"))
+                        .on_click(
+                            cx.listener(|this, _, _, cx| this.set_step(super::Step::Export, cx)),
+                        ),
+                    look,
+                )
+                .child(div().flex_1())
+                .child(
+                    Button::new("share-library")
+                        .small()
+                        .primary()
+                        .label(t("Back to Library"))
+                        .tooltip(t("Back to the library (Esc)"))
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(StageEvent::Back))),
+                ),
+            )
+            .test_support()
+            .into_any_element()
     }
 
     /// Upload the open clip to a link host. The link goes to the clipboard.
@@ -138,7 +238,8 @@ impl Stage {
         let button = Button::new("upload")
             .small()
             .outline()
-            .label(t("Upload"))
+            .icon(Icon::new(Lucide::Link))
+            .label(t("Upload for link"))
             .dropdown_caret(true);
         if let Some(reason) = self.upload_block() {
             return button
@@ -150,7 +251,7 @@ impl Stage {
         let entity = stage.clone();
         let look = *look;
         Popover::new("upload-popover")
-            .anchor(Anchor::TopRight)
+            .anchor(Anchor::BottomLeft)
             .trigger(
                 button
                     .tooltip(tf("Upload (Ctrl+U). {0}", &[&t("Share a link")]))
@@ -172,7 +273,7 @@ impl Stage {
                     .child(share)
                     .when(trimmed, |el| {
                         el.child(note(
-                            t("Upload sends the whole clip, not the In and Out range. Save the trim first, then upload the new clip."),
+                            t("Upload sends the whole file, not the kept parts. Export first; the new file opens here."),
                             &look,
                         ))
                     })

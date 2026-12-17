@@ -1,6 +1,6 @@
-//! Views. `RevryApp` is the window content: the navigation rail, the page
-//! (library grid, or the stage with player, transport, action strip and editor
-//! deck, or settings) and the status bar.
+//! Views. `RevryApp` is the window content: the navigation rail with the
+//! recording status, and the page (library grid, the stage with player,
+//! transport and the Edit, Export and Share steps, or settings).
 
 mod app;
 mod setup;
@@ -21,7 +21,7 @@ use crate::setup::Session;
 
 pub use app::{Page, RevryApp, Screen};
 pub use setup::{Mode, Setup, SetupEvent, SetupOptions};
-pub use stage::{DeckTab, PlayStats, Stage, StageEvent};
+pub use stage::{DeckTab, PlayStats, Stage, StageEvent, Step};
 
 use crate::prefs::{self, Prefs};
 use crate::tokens::{self, Look};
@@ -69,11 +69,13 @@ gpui_kit::actions!(
         SetIn,
         /// Set the Out point at the playhead.
         SetOut,
+        /// Split the kept part at the playhead.
+        SplitAtPlayhead,
         /// Save the edit as a new file.
         SaveClip,
-        /// Open the Shrink popover.
+        /// Go to the Export step.
         OpenShrink,
-        /// Open the Upload popover.
+        /// Go to the Share step and open the link popover.
         OpenUpload,
         /// Open the settings page.
         OpenSettings,
@@ -187,6 +189,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("enter", OpenClip, plain),
         KeyBinding::new("i", SetIn, plain),
         KeyBinding::new("o", SetOut, plain),
+        KeyBinding::new("s", SplitAtPlayhead, plain),
         KeyBinding::new("f", ToggleFullscreen, plain),
         KeyBinding::new("shift-f", ToggleFormat, plain),
         KeyBinding::new("f2", RenameClip, plain),

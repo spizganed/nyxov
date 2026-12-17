@@ -1,5 +1,5 @@
-//! Save and Shrink: the jobs, the action strip at the top right of the
-//! stage, the Shrink popover and the message (snackbar) under the deck.
+//! Export: the Save and Shrink jobs, the Export step panel, the job
+//! progress in the stage header and the message (snackbar).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -10,25 +10,24 @@ use gpui_kit::TestSupportExt;
 use gpui_kit::base::spring;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{InputEvent, InputState, NumberInput};
-use gpui_kit::component::popover::Popover;
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{Disableable, IconName, Selectable, Sizable, h_flex, v_flex};
+use gpui_kit::component::switch::Switch;
+use gpui_kit::component::{Disableable, IconName, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, Animation, AnimationExt, AnyElement, App, AppContext, Context, ElementId, Hsla,
+    Animation, AnimationExt, AnyElement, App, AppContext, Context, ElementId, Hsla,
     InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
     Styled, Window, div,
 };
-use revry_core::ipc::Response;
+use revry_core::ipc::{Response, ShrinkEdit};
 
 use super::{Load, Stage, StageEvent, reveal};
 use crate::daemon::{self, ShrinkCancel};
-use crate::edit::{self, SHRINK_MAX_MB, SHRINK_MIN_MB, SHRINK_PRESETS};
+use crate::edit::{self, DISCORD_MB, Format, SHRINK_MAX_MB, SHRINK_MIN_MB, SHRINK_PRESETS};
 use crate::i18n::{t, tf};
-use crate::library::format_size;
 use crate::tokens::{Look, Motion, PROGRESS_DELAY, PROGRESS_TICK, SNACK_HIDE, size, space, text};
-use crate::ui::widgets::enter;
+use crate::ui::widgets::{Segment, enter, note, segmented};
 
 /// The running Save or Shrink. Only one runs at a time.
 pub(super) struct Job {
@@ -46,6 +45,8 @@ pub(super) enum JobKind {
     },
     Shrink {
         target_mb: u32,
+        /// The cut and mix the daemon applies.
+        edit: ShrinkEdit,
         /// 0.0 to 1.0, as `f32` bits: the shrink reader writes it, render reads it.
         progress: Arc<AtomicU32>,
         copy_on_done: bool,
@@ -232,6 +233,7 @@ impl Stage {
         let name = file_name(output);
         match msg {
             SaveMsg::Done => {
+                self.share_next = Some(output.to_path_buf());
                 self.show_snack(false, tf("Saved as {0}", &[&name]), cx);
                 cx.emit(StageEvent::Created {
                     path: output.to_path_buf(),
@@ -268,6 +270,57 @@ impl Stage {
         self.start_shrink_inner(target_mb, false, cx);
     }
 
+    /// The Discord shortcut: shrink the kept parts and the mix to
+    /// `DISCORD_MB`, then copy the file.
+    pub fn export_for_discord(&mut self, cx: &mut Context<Self>) {
+        if self.shrink_block().is_none() {
+            self.set_step(super::Step::Export, cx);
+            self.start_shrink_inner(DISCORD_MB, true, cx);
+        }
+    }
+
+    /// The target and the edit of the running Shrink job.
+    pub fn running_shrink(&self) -> Option<(u32, &ShrinkEdit)> {
+        match &self.job.as_ref()?.kind {
+            JobKind::Shrink {
+                target_mb, edit, ..
+            } => Some((*target_mb, edit)),
+            _ => None,
+        }
+    }
+
+    /// The Shrink edit for the kept parts and the audio mix of the editor.
+    pub fn shrink_edit(&self) -> ShrinkEdit {
+        let Some(ed) = &self.editor else {
+            return ShrinkEdit::default();
+        };
+        let Some(trim) = ed.trim.as_ref() else {
+            return ShrinkEdit::default();
+        };
+        edit::shrink_edit(
+            &edit::export_options(trim, &self.track_mix()),
+            self.two_pass,
+        )
+    }
+
+    /// Each audio stream of the clip with its mix.
+    fn track_mix(&self) -> Vec<(usize, edit::TrackMix)> {
+        match self.editor.as_ref().map(|e| (&e.facts, &e.mix)) {
+            Some((Load::Ready(f), mix)) => f
+                .audio
+                .iter()
+                .map(|t| t.stream)
+                .zip(mix.iter().copied())
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn set_two_pass(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.two_pass = on;
+        cx.notify();
+    }
+
     fn start_shrink_inner(&mut self, target_mb: u32, copy_on_done: bool, cx: &mut Context<Self>) {
         if self.shrink_block().is_some() {
             return;
@@ -276,24 +329,26 @@ impl Stage {
             return;
         };
         let source = clip.path.clone();
+        let edit = self.shrink_edit();
         let cancel = ShrinkCancel::default();
         let progress = Arc::new(AtomicU32::new(0.0_f32.to_bits()));
         // The call blocks for the whole job on the background executor.
         // Cancel closes its socket, so it returns at once.
         let task = {
-            let (socket, input, cancel, progress) = (
+            let (socket, input, cancel, progress, edit) = (
                 self.socket.clone(),
                 source.clone(),
                 cancel.clone(),
                 Arc::clone(&progress),
+                edit.clone(),
             );
             cx.spawn(async move |this, cx| {
-                let result =
-                    cx.background_executor()
-                        .spawn(async move {
-                            daemon::shrink(&socket, &input, target_mb, &cancel, &progress)
-                        })
-                        .await;
+                let result = cx
+                    .background_executor()
+                    .spawn(async move {
+                        daemon::shrink(&socket, &input, target_mb, edit, &cancel, &progress)
+                    })
+                    .await;
                 let _ = this.update(cx, |this, cx| this.on_shrink(result, cx));
             })
         };
@@ -303,13 +358,13 @@ impl Stage {
             since: Instant::now(),
             kind: JobKind::Shrink {
                 target_mb,
+                edit,
                 progress,
                 copy_on_done,
                 cancel,
             },
             _task: task,
         });
-        self.shrink_open = false;
         self.shrink_error = None;
         Self::tick_while_busy(cx);
         cx.notify();
@@ -330,6 +385,7 @@ impl Stage {
         };
         let (error, text) = match result {
             Ok(Response::Shrunk(path)) => {
+                self.share_next = Some(path.clone());
                 let name = file_name(&path);
                 let text = tf("Shrunk to {0} MB: {1}", &[&target_mb, &name]);
                 let (mb, source) = (*target_mb, job.source.clone());
@@ -375,10 +431,15 @@ impl Stage {
             Err(_) if cancel.is_cancelled() => {
                 (false, t("Shrink cancelled. No file was kept.").to_string())
             }
+            // An older daemon reads another protocol: the error says to
+            // restart it.
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                (true, tf("Shrink failed: {0}.", &[&e]))
+            }
             Err(e) => (
                 true,
                 tf(
-                    "Shrink failed: no answer from the daemon ({0}). Check the daemon status in the status bar, then try again.",
+                    "Shrink failed: no answer from the daemon ({0}). Check the daemon status at the bottom of the sidebar, then try again.",
                     &[&e],
                 ),
             ),
@@ -422,9 +483,8 @@ impl Stage {
         }
     }
 
-    /// The action strip: the size estimate, Save and Shrink, or the
-    /// progress of the running job with Cancel.
-    pub(super) fn render_actions(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+    /// The progress of the running job with Cancel, in the stage header.
+    pub(super) fn render_actions(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
         let strip = h_flex().id("action-strip").flex_shrink_0().gap(space::SM);
         if let Some(job) = &self.job
             && job.since.elapsed() >= PROGRESS_DELAY
@@ -548,203 +608,170 @@ impl Stage {
                     .tooltip(t("Cancel (Esc)"))
                     .on_click(cx.listener(|this, _, _, cx| this.cancel_job(cx))),
             );
-            return reveal(busy, ("actions-busy", self.job_seq as usize), cx);
+            return Some(reveal(busy, ("actions-busy", self.job_seq as usize), cx));
         }
-        let estimate = self
-            .editor
-            .as_ref()
-            .filter(|_| self.is_ready())
-            .and_then(super::Editor::estimate);
+        None
+    }
+
+    /// The Export step: original quality (stream copy where the cuts
+    /// allow) or Shrink to a target size, and the way back to Edit.
+    pub(super) fn render_export(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+        let busy = self.job.is_some();
+        let format = self.editor.as_ref().map(|e| e.format);
         let save_reason = self.save_block().map(edit::SaveBlock::reason);
-        let save_tip: SharedString = match save_reason {
-            Some(reason) => tf("Save (Ctrl+S). {0}", &[&reason]).into(),
-            None => t("Save a new file next to the clip (Ctrl+S)").into(),
-        };
-        let idle = strip
-            .when_some(estimate, |el, bytes| {
-                el.child(
+        let shrink_reason = self.shrink_block();
+        let card = |id: &'static str, title: &'static str, about: &'static str| {
+            v_flex()
+                .id(id)
+                .flex_1()
+                .min_w_0()
+                .gap(space::SM)
+                .p(space::MD)
+                .bg(look.c(|p| p.canvas))
+                .border_1()
+                .border_color(look.c(|p| p.border))
+                .rounded(size::RADIUS_LG)
+                .child(
                     div()
-                        .id("size-estimate")
-                        .font_family(look.mono_font())
+                        .text_size(text::BODY)
+                        .text_color(look.c(|p| p.text))
+                        .child(title),
+                )
+                .child(note(about, look))
+        };
+        let stage = cx.entity();
+        let original = card(
+            "export-original",
+            t("Original quality (Fast)"),
+            t("Keeps the video as it is where the cuts allow (stream copy). A cut between keyframes encodes only the video it needs."),
+        )
+        .child(
+            h_flex()
+                .gap(space::SM)
+                .child(segmented(
+                    "format",
+                    [Format::Mkv, Format::Mp4]
+                        .iter()
+                        .map(|f| {
+                            Segment::new(f.label(), tf("Save as {0} (Shift+F switches)", &[&f.label()]))
+                                .disabled_because(busy.then(|| t("Wait until the current save, shrink or upload ends.")))
+                        })
+                        .collect(),
+                    format.map(|f| f as usize),
+                    size::SEGMENT_W,
+                    look,
+                    move |ix, _, cx| {
+                        let f = if ix == 0 { Format::Mkv } else { Format::Mp4 };
+                        stage.update(cx, |this, cx| this.set_format(f, cx));
+                    },
+                ))
+                .child(div().flex_1())
+                .child(
+                    Button::new("save")
+                        .small()
+                        .primary()
+                        .label(t("Export"))
+                        .tooltip(match save_reason {
+                            Some(reason) => tf("Export (Ctrl+S). {0}", &[&reason]),
+                            None => t("Write a new file next to the clip (Ctrl+S)").to_string(),
+                        })
+                        .disabled(save_reason.is_some())
+                        .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
+                ),
+        );
+        let presets = SHRINK_PRESETS.map(|mb| {
+            Button::new(("shrink-preset", mb as usize))
+                .small()
+                .outline()
+                .label(tf("{0} MB", &[&mb]))
+                .tooltip(match shrink_reason {
+                    Some(reason) => tf("Shrink to {0} MB. {1}", &[&mb, &reason]),
+                    None => tf("Shrink to {0} MB", &[&mb]),
+                })
+                .disabled(shrink_reason.is_some())
+                .on_click(cx.listener(move |this, _, _, cx| this.start_shrink(mb, cx)))
+        });
+        let shrink = card(
+            "export-shrink",
+            t("Shrink to target size"),
+            t("The daemon makes an H.264 MP4 with one mixed audio track. It plays in Discord, browsers and phones."),
+        )
+        .child(h_flex().flex_wrap().gap(space::SM).children(presets))
+        .child(
+            h_flex()
+                .gap(space::SM)
+                .when_some(self.shrink_input.clone(), |el, input| {
+                    el.child(
+                        NumberInput::new(&input)
+                            .small()
+                            .w(size::NUMBER_W)
+                            .accessibility_label(t("Custom size in MB")),
+                    )
+                })
+                .child(
+                    div()
                         .text_size(text::DETAIL)
                         .text_color(look.c(|p| p.text_muted))
-                        .child(format!("≈ {}", format_size(bytes)))
-                        .tooltip(|window, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new(t(
-                                "Estimated size of the saved file",
-                            ))
-                            .build(window, cx)
-                        })
-                        .test_support(),
+                        .child("MB"),
                 )
-            })
-            .child({
-                let save_disabled = save_reason.is_some();
-                Button::new("save")
-                    .small()
-                    .primary()
-                    .label(t("Save"))
-                    .tooltip(save_tip)
-                    .disabled(save_disabled)
-                    .when(save_disabled, |b| {
-                        b.bg(look.c(|p| p.hover))
-                            .border_color(look.c(|p| p.border))
-                            .text_color(look.c(|p| p.text_muted))
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| this.save(cx)))
-            })
-            .child(self.render_shrink(look, cx))
-            .child(self.render_upload(look, cx));
-        reveal(idle, ("actions-idle", self.job_seq as usize), cx)
-    }
-
-    fn render_shrink(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
-        let button = Button::new("shrink")
-            .small()
-            .outline()
-            .label(t("Shrink"))
-            .dropdown_caret(true);
-        if let Some(reason) = self.shrink_block() {
-            return button
-                .tooltip(tf("Shrink (Ctrl+Shift+S). {0}", &[&reason]))
-                .disabled(true)
-                .into_any_element();
-        }
-        let stage = cx.entity();
-        let entity = stage.clone();
-        let look = *look;
-        Popover::new("shrink-popover")
-            .anchor(Anchor::TopRight)
-            .trigger(
-                button
-                    .tooltip(t("Shrink to a target size (Ctrl+Shift+S)"))
-                    .selected(self.shrink_open),
-            )
-            .open(self.shrink_open)
-            .on_open_change(move |open, _, cx| {
-                entity.update(cx, |this, cx| {
-                    this.shrink_open = *open;
-                    if *open {
-                        this.upload_open = false;
-                        this.shrink_error = None;
-                    }
-                    cx.notify();
-                });
-            })
-            .content(move |_, _, cx| {
-                let this = stage.read(cx);
-                let trimmed = this.trim().is_some_and(|t| !t.is_full());
-                let error = this.shrink_error.clone();
-                let input = this.shrink_input.clone();
-                let clip_bytes = this.clip.as_ref().map_or(0, |c| c.bytes);
-                let presets = SHRINK_PRESETS.map(|(tier, mb)| {
-                    let stage = stage.clone();
-                    let tip = if clip_bytes <= u64::from(mb) * 1_000_000 {
-                        tf(
-                            "Shrink to {0} MB, the {1} upload limit. The clip is smaller already. Shrink still makes an H.264 copy with one audio track, which Discord can play.",
-                            &[&mb, &tier],
-                        )
-                    } else {
-                        tf("Shrink to {0} MB, the {1} upload limit", &[&mb, &tier])
-                    };
-                    Button::new(("shrink-preset", mb as usize))
+                .child(
+                    Button::new("shrink-custom")
                         .small()
                         .outline()
-                        .label(format!("{tier} {mb} MB"))
-                        .tooltip(tip)
-                        .on_click(move |_, _, cx| {
-                            stage.update(cx, |this, cx| this.start_shrink(mb, cx));
-                        })
-                });
-                let discord_stage = stage.clone();
-                let custom_stage = stage.clone();
-                v_flex()
-                    .id("shrink-content")
-                    .w(size::POPOVER_W)
-                    .gap(space::SM)
-                    .child(
-                        div()
-                            .text_size(text::BODY)
-                            .text_color(look.c(|p| p.text))
-                            .child(t("Shrink or export")),
-                    )
-                    .child(
-                        Button::new("shrink-discord-copy")
-                            .small()
-                            .primary()
-                            .icon(IconName::Copy)
-                            .label(t("Export for Discord (10 MB + Copy)"))
-                            .tooltip(
-                                t("Shrink to 10 MB and copy the file to your clipboard for Discord"),
-                            )
-                            .on_click(move |_, _, cx| {
-                                discord_stage
-                                    .update(cx, |this, cx| this.start_shrink_inner(10, true, cx));
-                            }),
-                    )
-                    .child(
-                        div()
-                            .text_size(text::DETAIL)
-                            .text_color(look.c(|p| p.text_muted))
-                            .child(
-                                t("The daemon makes a smaller MP4 next to the clip. The clip stays as it is."),
-                            ),
-                    )
-                    .when(trimmed, |el| {
-                        el.child(
-                            div()
-                                .id("shrink-trim-note")
-                                .text_size(text::DETAIL)
-                                .text_color(look.c(|p| p.text_muted))
-                                .child(
-                                    t("Shrink uses the whole clip, not the In and Out range. Save the trim first, then shrink the new clip."),
-                                ),
-                        )
-                    })
-                    .child(h_flex().gap(space::SM).children(presets))
-                    .child(
-                        h_flex()
-                            .gap(space::SM)
-                            .when_some(input, |el, input| {
-                                el.child(
-                                    NumberInput::new(&input)
-                                        .small()
-                                        .w(size::NUMBER_W)
-                                        .accessibility_label(t("Custom size in MB")),
-                                )
-                            })
-                            .child(
-                                div()
-                                    .text_size(text::DETAIL)
-                                    .text_color(look.c(|p| p.text_muted))
-                                    .child("MB"),
-                            )
-                            .child(
-                                Button::new("shrink-custom")
-                                    .small()
-                                    .outline()
-                                    .label(t("Shrink"))
-                                    .tooltip(t("Shrink to the custom size (Enter)"))
-                                    .on_click(move |_, _, cx| {
-                                        custom_stage.update(cx, |this, cx| this.shrink_custom(cx));
-                                    }),
-                            ),
-                    )
-                    .when_some(error, |el, error| {
-                        el.child(
-                            div()
-                                .id("shrink-error")
-                                .text_size(text::DETAIL)
-                                .text_color(look.c(|p| p.danger_text))
-                                .child(error)
-                                .test_support(),
-                        )
-                    })
-                    .test_support()
-            })
+                        .label(t("Shrink"))
+                        .tooltip(shrink_reason.map_or_else(
+                            || t("Shrink to the custom size (Enter)").to_string(),
+                            |reason| tf("Shrink. {0}", &[&reason]),
+                        ))
+                        .disabled(shrink_reason.is_some())
+                        .on_click(cx.listener(|this, _, _, cx| this.shrink_custom(cx))),
+                )
+                .child(div().flex_1())
+                .child(
+                    Switch::new("two-pass")
+                        .checked(self.two_pass)
+                        .label(t("High efficiency (2-pass)"))
+                        .tooltip(t("Slower, sharper at small sizes: 2-pass x264, or the multipass mode of the GPU encoder"))
+                        .disabled(busy)
+                        .on_click(cx.listener(|this, on: &bool, _, cx| this.set_two_pass(*on, cx))),
+                ),
+        )
+        .when_some(shrink_reason.filter(|_| !busy), |el, reason| el.child(note(reason, look)))
+        .when_some(self.shrink_error.clone(), |el, error| {
+            el.child(
+                div()
+                    .id("shrink-error")
+                    .text_size(text::DETAIL)
+                    .text_color(look.c(|p| p.danger_text))
+                    .child(error)
+                    .test_support(),
+            )
+        });
+        v_flex()
+            .id("export-panel")
+            .bg(look.c(|p| p.panel))
+            .border_t_1()
+            .border_color(look.c(|p| p.border))
+            .child(
+                h_flex()
+                    .items_start()
+                    .gap(space::MD)
+                    .p(space::LG)
+                    .child(original)
+                    .child(shrink),
+            )
+            .child(step_footer(
+                Button::new("back-to-edit")
+                    .small()
+                    .ghost()
+                    .icon(IconName::ArrowLeft)
+                    .label(t("Back to Edit"))
+                    .on_click(cx.listener(|this, _, _, cx| this.set_step(super::Step::Edit, cx))),
+                look,
+            ))
+            .test_support()
             .into_any_element()
     }
-
     /// The message at the bottom of the stage.
     pub(super) fn render_snack(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
         let snack = self.snack.as_ref()?;
@@ -841,6 +868,19 @@ impl RenderOnce for GlideProgress {
             .value(value * 100.0)
             .color(self.color)
     }
+}
+
+/// The bottom bar of a step panel, with `back` on the left.
+pub(super) fn step_footer(back: Button, look: &Look) -> gpui_kit::Stateful<gpui_kit::Div> {
+    h_flex()
+        .id("step-footer")
+        .flex_shrink_0()
+        .h(size::BAR)
+        .px(space::LG)
+        .gap(space::SM)
+        .border_t_1()
+        .border_color(look.c(|p| p.border))
+        .child(back)
 }
 
 pub(super) fn file_name(path: &Path) -> String {

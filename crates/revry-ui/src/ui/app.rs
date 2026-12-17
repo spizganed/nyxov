@@ -1,5 +1,5 @@
-//! The window content: the navigation rail, the page (library grid, clip
-//! or settings) and the status bar.
+//! The window content: the navigation rail with the recording status and
+//! the page (library grid, clip or settings).
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime};
 
 use gpui_kit::TestSupportExt;
-use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
 use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu};
 use gpui_kit::component::spinner::Spinner;
@@ -30,6 +30,7 @@ use super::widgets::{
     key_hint, message, note, segmented, star_pop,
 };
 use super::*;
+use crate::assets::Lucide;
 use crate::autostart;
 use crate::daemon::{self, DaemonState, FooterAction, Tone};
 use crate::files;
@@ -150,7 +151,6 @@ pub struct RevryApp {
     toast_id: u64,
     stage: Entity<Stage>,
     daemon: DaemonState,
-    saving_clip: bool,
     start_at: Option<Instant>,
     /// The first daemon poll came in.
     polled: bool,
@@ -385,7 +385,6 @@ impl RevryApp {
             } else {
                 DaemonState::NotRunning
             },
-            saving_clip: false,
             start_at: None,
             polled: false,
             daemon_was_running: false,
@@ -1846,46 +1845,6 @@ impl RevryApp {
         cx.notify();
     }
 
-    fn save_buffer_clip(&mut self, cx: &mut Context<Self>) {
-        if self.saving_clip {
-            return;
-        }
-        self.saving_clip = true;
-        let socket = self.opts.socket.clone();
-        cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { daemon::save_clip(&socket) })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                this.saving_clip = false;
-                match result {
-                    Ok(Response::Clip(path)) => {
-                        let name = path
-                            .file_name()
-                            .map(|n| n.to_string_lossy().into_owned())
-                            .unwrap_or_else(|| t("clip").to_string());
-                        this.rescan(cx);
-                        this.show_toast(false, tf("Saved {0}", &[&name]), None, cx);
-                    }
-                    Ok(Response::Error(msg)) => {
-                        this.show_toast(true, tf("Save failed: {0}", &[&msg]), None, cx);
-                    }
-                    Ok(_) => {
-                        this.rescan(cx);
-                        this.show_toast(false, t("Clip saved"), None, cx);
-                    }
-                    Err(e) => {
-                        this.show_toast(true, tf("Save failed: {0}", &[&e]), None, cx);
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
-    }
-
     /// The header of the library: title, count, search and sort.
     fn render_library_header(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
         let shown = self.shown_cache.len();
@@ -2390,7 +2349,10 @@ impl RevryApp {
             .into_any_element()
     }
 
-    fn render_footer(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The recording status at the bottom of the rail (`● 60s`), with
+    /// Stop/Start recording and, when the daemon is down, Start daemon.
+    /// The tooltip has the full status and the hint.
+    fn render_rail_status(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
         let view = self.daemon.footer();
         let warn_color: gpui_kit::Hsla = gpui_kit::rgb(0xe5a00d).into();
         let mark = match view.tone {
@@ -2407,131 +2369,97 @@ impl RevryApp {
             Tone::Live => look.c(|p| p.signal_text),
             Tone::Warn => warn_color,
             Tone::Error => look.c(|p| p.danger_text),
-            _ => look.c(|p| p.text),
+            _ => look.c(|p| p.text_muted),
         };
-        let pill_border = match view.tone {
-            Tone::Live => look.c(|p| p.signal).opacity(0.35),
-            Tone::Warn => warn_color.opacity(0.45),
-            Tone::Error => look.c(|p| p.danger_text).opacity(0.4),
-            _ => look.c(|p| p.border),
+        let short = match &self.daemon {
+            DaemonState::Running(s) if s.buffering && !s.paused && !s.halted => {
+                format!("{}s", s.buffer_seconds)
+            }
+            _ => view.text.clone(),
         };
-        let can_save_clip = matches!(
-            &self.daemon,
-            DaemonState::Running(s) if s.buffering && !s.paused && !s.halted
-        );
-        let save_clip = can_save_clip.then(|| {
-            let tip = if self.opts.hotkey.is_empty() {
-                t("Save the replay buffer as a clip").to_string()
-            } else {
-                tf(
-                    "Save the replay buffer as a clip ({0})",
-                    &[&self.opts.hotkey],
-                )
-            };
-            Button::new("save-clip")
+        let full: SharedString = match &view.hint {
+            Some(hint) => format!("{}. {hint}", view.text).into(),
+            None => view.text.clone().into(),
+        };
+        let icon_button = |id: &'static str, icon: Icon, tip: &'static str| {
+            Button::new(id)
+                .ghost()
                 .small()
-                .custom(
-                    ButtonCustomVariant::new(cx)
-                        .color(look.c(|p| p.signal))
-                        .foreground(look.c(|p| p.signal_text))
-                        .hover(look.c(|p| p.signal).opacity(0.3))
-                        .hover_foreground(look.c(|p| p.signal_text))
-                        .active(look.c(|p| p.signal).opacity(0.4))
-                        .shadow(false),
-                )
-                .border_1()
-                .border_color(look.c(|p| p.signal).opacity(0.45))
-                .icon(Icon::empty().path(crate::assets::SAVE))
-                .label(t("Save clip"))
+                .w(size::TARGET)
+                .h(size::TARGET)
+                .child(icon.w(size::ICON).h(size::ICON))
                 .tooltip(tip)
-                .disabled(self.saving_clip)
-                .on_click(cx.listener(|this, _, _, cx| this.save_buffer_clip(cx)))
+                .accessibility_label(tip)
+        };
+        let record = match view.action {
+            Some(FooterAction::Pause) => icon_button(
+                "daemon-action",
+                Icon::new(Lucide::CircleStop),
+                t("Stop recording the replay buffer"),
+            )
+            .on_click(
+                cx.listener(|this, _, _, cx| this.run_footer_action(FooterAction::Pause, cx)),
+            ),
+            Some(FooterAction::Resume) => icon_button(
+                "daemon-action",
+                Icon::new(Lucide::CircleDot),
+                t("Start recording the replay buffer"),
+            )
+            .on_click(
+                cx.listener(|this, _, _, cx| this.run_footer_action(FooterAction::Resume, cx)),
+            ),
+            _ => icon_button(
+                "daemon-action",
+                Icon::new(Lucide::CircleDot),
+                t("Start recording the replay buffer"),
+            )
+            .disabled(true),
+        };
+        let start = (view.action == Some(FooterAction::StartDaemon)).then(|| {
+            icon_button(
+                "daemon-start",
+                Icon::new(Lucide::Power),
+                t("Start the replay buffer daemon"),
+            )
+            .on_click(
+                cx.listener(|this, _, _, cx| this.run_footer_action(FooterAction::StartDaemon, cx)),
+            )
         });
-        let action = view.action.map(|action| {
-            let (icon, tip) = match action {
-                FooterAction::StartDaemon => (IconName::Play, t("Start the replay buffer daemon")),
-                FooterAction::Pause => (IconName::Pause, t("Stop recording the replay buffer")),
-                FooterAction::Resume => (IconName::Play, t("Start recording the replay buffer")),
-            };
-            Button::new("daemon-action")
-                .small()
-                .outline()
-                .icon(icon)
-                .label(action.label())
-                .tooltip(tip)
-                .on_click(cx.listener(move |this, _, _, cx| this.run_footer_action(action, cx)))
-        });
-        h_flex()
-            .id("status-footer")
+        v_flex()
+            .id("rail-status")
             .flex_shrink_0()
-            .min_h(size::BAR)
-            .px(space::MD)
+            .w_full()
+            .items_center()
+            .gap(space::XS)
+            .px(space::XS)
             .py(space::SM)
-            .gap(space::SM)
-            .bg(look.c(|p| p.panel))
             .border_t_1()
             .border_color(look.c(|p| p.border))
             .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .items_start()
-                    .gap(px(2.0))
+                h_flex()
+                    .id("status-text")
+                    .max_w_full()
+                    .items_center()
+                    .justify_center()
+                    .gap(space::XS)
+                    .child(mark)
                     .child(
-                        h_flex()
+                        div()
                             .min_w_0()
-                            .items_center()
-                            .gap(space::SM)
-                            .child(
-                                h_flex()
-                                    .min_w_0()
-                                    .items_center()
-                                    .gap(space::SM)
-                                    .px(space::SM)
-                                    .py(px(2.0))
-                                    .rounded_full()
-                                    .bg(look.c(|p| p.canvas))
-                                    .border_1()
-                                    .border_color(pill_border)
-                                    .child(mark)
-                                    .child(
-                                        div()
-                                            .id("status-text")
-                                            .min_w_0()
-                                            .truncate()
-                                            // The full text when a narrow window cuts it.
-                                            .tooltip({
-                                                let full = view.text.clone();
-                                                move |window, cx| {
-                                                    gpui_kit::component::tooltip::Tooltip::new(
-                                                        full.clone(),
-                                                    )
-                                                    .build(window, cx)
-                                                }
-                                            })
-                                            .text_size(text::BODY)
-                                            .text_color(text_color)
-                                            .when(
-                                                matches!(view.tone, Tone::Live | Tone::Warn),
-                                                |el| el.font_family(look.mono_font()),
-                                            )
-                                            .child(view.text)
-                                            .test_support(),
-                                    ),
-                            )
-                            .children(save_clip)
-                            .children(action),
+                            .text_center()
+                            .text_size(text::DETAIL)
+                            .text_color(text_color)
+                            .when(matches!(view.tone, Tone::Live | Tone::Warn), |el| {
+                                el.font_family(look.mono_font())
+                            })
+                            .child(short),
                     )
-                    .when_some(view.hint, |el, hint| {
-                        el.child(
-                            div()
-                                .pl(space::LG)
-                                .text_size(text::DETAIL)
-                                .text_color(look.c(|p| p.text_muted))
-                                .child(hint),
-                        )
-                    }),
+                    .tooltip(move |window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(full.clone()).build(window, cx)
+                    })
+                    .test_support(),
             )
+            .child(h_flex().gap(space::XXS).child(record).children(start))
     }
 
     pub fn set_crash(
@@ -2777,7 +2705,7 @@ impl RevryApp {
         .into_any_element()
     }
 
-    /// The navigation rail: Library and Settings.
+    /// The navigation rail: Library, Settings and the recording status.
     fn render_rail(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
         let main = self.screen == Screen::Main;
         v_flex()
@@ -2813,6 +2741,7 @@ impl RevryApp {
                         cx,
                     )),
             )
+            .child(self.render_rail_status(look, cx))
             .test_support()
     }
 
@@ -3122,7 +3051,7 @@ impl RevryApp {
         }
     }
 
-    /// The rail, the page, the update note and the status bar.
+    /// The rail, the page and the update note.
     fn render_shell(&self, look: &Look, page: AnyElement, cx: &mut Context<Self>) -> AnyElement {
         v_flex()
             .size_full()
@@ -3143,14 +3072,13 @@ impl RevryApp {
             )
             .children(self.render_crash(look, cx))
             .children(self.render_update(look, cx))
-            .child(self.render_footer(look, cx))
             .children(self.render_toast(look, cx))
             .when_some(self.opts.config_error.clone(), |el, err| {
                 el.child(
                     div()
                         .id("config-error")
                         .absolute()
-                        .bottom(size::BAR)
+                        .bottom_0()
                         .right_0()
                         .m(space::LG)
                         .p(space::MD)
@@ -3242,6 +3170,9 @@ impl Render for RevryApp {
             }))
             .on_action(cx.listener(|this, _: &SetOut, _, cx| {
                 this.on_stage(cx, |s, cx| s.mark_out(cx));
+            }))
+            .on_action(cx.listener(|this, _: &SplitAtPlayhead, _, cx| {
+                this.on_stage(cx, |s, cx| s.split_at_playhead(cx));
             }))
             .on_action(cx.listener(
                 |this, _: &SaveClip, _, cx| match (this.screen, &this.setup) {

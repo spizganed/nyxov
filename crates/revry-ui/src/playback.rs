@@ -120,6 +120,9 @@ struct Shared {
     room: Condvar,
     /// Gain of each track, in the order of `Player::open`.
     gains: Mutex<Vec<f32>>,
+    /// RMS of the last mixed chunk of each track (before its gain), in the
+    /// order of `Player::open`. The activity dots read it.
+    levels: Mutex<Vec<f32>>,
     playing: AtomicBool,
     /// Master gain as `f32` bits.
     volume: AtomicU32,
@@ -153,6 +156,7 @@ impl Player {
             }),
             room: Condvar::new(),
             gains: Mutex::new(gains),
+            levels: Mutex::new(Vec::new()),
             playing: AtomicBool::new(false),
             volume: AtomicU32::new(1.0f32.to_bits()),
             streaming: AtomicBool::new(false),
@@ -226,6 +230,15 @@ impl Player {
         ring.played = 0;
         ring.epoch += 1;
         self.shared.room.notify_all();
+    }
+
+    /// RMS level of each track in the order of `open`, from the samples
+    /// the mixer decoded last. Empty while paused.
+    pub fn levels(&self) -> Vec<f32> {
+        if !self.shared.playing.load(Ordering::Relaxed) {
+            return Vec::new();
+        }
+        self.shared.levels.lock().expect("levels lock").clone()
     }
 
     pub fn set_gains(&self, gains: Vec<f32>) {
@@ -479,6 +492,13 @@ fn mix_loop(path: &Path, streams: &[usize], sh: &Shared) {
         }
         fill_all(&mut ictx, &mut inputs, CHUNK);
         let tracks: Vec<Vec<f32>> = inputs.iter_mut().map(|(_, i)| i.take(CHUNK)).collect();
+        {
+            let mut levels = sh.levels.lock().expect("levels lock");
+            levels.resize(streams.len(), 0.0);
+            for ((n, _), track) in inputs.iter().zip(&tracks) {
+                levels[*n] = rms(track);
+            }
+        }
         let gains: Vec<f32> = {
             let all = sh.gains.lock().expect("gains lock");
             inputs
@@ -492,6 +512,14 @@ fn mix_loop(path: &Path, streams: &[usize], sh: &Shared) {
             ring.buf.extend(&out);
         }
     }
+}
+
+/// Root mean square of `samples`, 0 for none.
+pub fn rms(samples: &[f32]) -> f32 {
+    if samples.is_empty() {
+        return 0.0;
+    }
+    (samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32).sqrt()
 }
 
 #[cfg(target_os = "linux")]
