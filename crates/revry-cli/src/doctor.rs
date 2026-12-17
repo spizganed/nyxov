@@ -27,6 +27,10 @@ pub struct FfmpegEncoders {
     pub nvenc: String,
     #[cfg_attr(target_os = "windows", allow(dead_code))]
     pub vaapi: String,
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub amf: String,
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub qsv: String,
     pub software: String,
 }
 
@@ -60,6 +64,8 @@ pub struct DoctorReport {
     pub portal_screencast: Option<String>,
     pub portal_global_shortcuts: Option<String>,
     pub daemon_status: String,
+    /// Linux only: VA-API driver check for Intel/AMD GPUs.
+    pub vaapi_driver: Option<String>,
 }
 
 impl DoctorReport {
@@ -88,8 +94,8 @@ impl DoctorReport {
             #[cfg(target_os = "windows")]
             let _ = writeln!(
                 out,
-                "FFmpeg encoders: nvenc=[{}], software=[{}]",
-                enc.nvenc, enc.software
+                "FFmpeg encoders: nvenc=[{}], amf=[{}], qsv=[{}], software=[{}]",
+                enc.nvenc, enc.amf, enc.qsv, enc.software
             );
             #[cfg(not(target_os = "windows"))]
             let _ = writeln!(
@@ -97,6 +103,9 @@ impl DoctorReport {
                 "FFmpeg encoders: nvenc=[{}], vaapi=[{}], software=[{}]",
                 enc.nvenc, enc.vaapi, enc.software
             );
+        }
+        if let Some(ref v) = self.vaapi_driver {
+            let _ = writeln!(out, "VA-API driver: {v}");
         }
         if let Some(ref pw) = self.pipewire_version {
             let _ = writeln!(out, "PipeWire: {pw}");
@@ -174,6 +183,11 @@ fn collect() -> DoctorReport {
     let ffmpeg = probe_ffmpeg();
 
     #[cfg(target_os = "windows")]
+    let vaapi_driver = None;
+    #[cfg(not(target_os = "windows"))]
+    let vaapi_driver = check_vaapi_driver(&gpu_entries, &vaapi_driver_dirs(&env_nonempty));
+
+    #[cfg(target_os = "windows")]
     let (pipewire_version, portal_screencast, portal_global_shortcuts) = (None, None, None);
     #[cfg(not(target_os = "windows"))]
     let (pipewire_version, portal_screencast, portal_global_shortcuts) = {
@@ -218,6 +232,7 @@ fn collect() -> DoctorReport {
         portal_screencast,
         portal_global_shortcuts,
         daemon_status,
+        vaapi_driver,
     }
 }
 
@@ -373,14 +388,9 @@ fn probe_ffmpeg_cli(program: &Path) -> Option<FfmpegInfo> {
     let version = run_cmd_path(program, &["-hide_banner", "-version"])
         .and_then(|out| parse_ffmpeg_version(&out))?;
     let encoders_out = run_cmd_path(program, &["-hide_banner", "-encoders"]).unwrap_or_default();
-    let (nvenc, vaapi, software) = parse_ffmpeg_encoders(&encoders_out);
     Some(FfmpegInfo {
         version,
-        encoders: Some(FfmpegEncoders {
-            nvenc: join_or_none(&nvenc),
-            vaapi: join_or_none(&vaapi),
-            software: join_or_none(&software),
-        }),
+        encoders: Some(parse_ffmpeg_encoders(&encoders_out)),
     })
 }
 
@@ -748,10 +758,8 @@ fn parse_ffmpeg_version(text: &str) -> Option<String> {
     Some(rest.split_whitespace().next().unwrap_or(rest).to_string())
 }
 
-fn parse_ffmpeg_encoders(text: &str) -> (Vec<&'static str>, Vec<&'static str>, Vec<&'static str>) {
-    let mut nvenc = Vec::new();
-    let mut vaapi = Vec::new();
-    let mut software = Vec::new();
+fn parse_ffmpeg_encoders(text: &str) -> FfmpegEncoders {
+    let [mut nvenc, mut vaapi, mut amf, mut qsv, mut software] = <[Vec<&str>; 5]>::default();
 
     for line in text.lines() {
         let mut parts = line.split_whitespace();
@@ -765,21 +773,88 @@ fn parse_ffmpeg_encoders(text: &str) -> (Vec<&'static str>, Vec<&'static str>, V
             continue;
         };
         let (target, label) = match name {
-            "h264_nvenc" => (&mut nvenc, "h264"),
-            "hevc_nvenc" => (&mut nvenc, "hevc"),
-            "av1_nvenc" => (&mut nvenc, "av1"),
-            "h264_vaapi" => (&mut vaapi, "h264"),
-            "hevc_vaapi" => (&mut vaapi, "hevc"),
-            "av1_vaapi" => (&mut vaapi, "av1"),
             "libx264" => (&mut software, "libx264"),
             "libx265" => (&mut software, "libx265"),
-            _ => continue,
+            _ => {
+                let Some((codec, backend)) = name.split_once('_') else {
+                    continue;
+                };
+                let target = match backend {
+                    "nvenc" => &mut nvenc,
+                    "vaapi" => &mut vaapi,
+                    "amf" => &mut amf,
+                    "qsv" => &mut qsv,
+                    _ => continue,
+                };
+                match codec {
+                    "h264" | "hevc" | "av1" => (target, codec),
+                    _ => continue,
+                }
+            }
         };
         if !target.contains(&label) {
             target.push(label);
         }
     }
-    (nvenc, vaapi, software)
+    FfmpegEncoders {
+        nvenc: join_or_none(&nvenc),
+        vaapi: join_or_none(&vaapi),
+        amf: join_or_none(&amf),
+        qsv: join_or_none(&qsv),
+        software: join_or_none(&software),
+    }
+}
+
+/// Dirs where libva looks for drivers.
+#[cfg(any(not(target_os = "windows"), test))]
+fn vaapi_driver_dirs(env: &dyn Fn(&str) -> Option<String>) -> Vec<PathBuf> {
+    let mut dirs = split_dirs(env("LIBVA_DRIVERS_PATH"), "");
+    dirs.extend(
+        [
+            "/usr/lib/dri",
+            "/usr/lib64/dri",
+            "/usr/lib/x86_64-linux-gnu/dri",
+        ]
+        .map(PathBuf::from),
+    );
+    dirs
+}
+
+/// None when no Intel/AMD GPU is present, else a found/missing line with a fix hint.
+#[cfg(any(not(target_os = "windows"), test))]
+fn check_vaapi_driver(gpus: &[GpuEntry], dirs: &[PathBuf]) -> Option<String> {
+    let has = |files: &[&str]| {
+        files
+            .iter()
+            .any(|f| dirs.iter().any(|d| d.join(f).is_file()))
+    };
+    let mut lines = Vec::new();
+    for (vendor, files, fix) in [
+        (
+            Vendor::Intel,
+            &["iHD_drv_video.so", "i965_drv_video.so"][..],
+            "install intel-media-driver (Arch/Fedora) or intel-media-va-driver (Debian/Ubuntu); older GPUs: i965-va-driver",
+        ),
+        (
+            Vendor::Amd,
+            &["radeonsi_drv_video.so"][..],
+            "install mesa-va-drivers (Debian/Ubuntu), mesa-va-drivers/mesa-va-drivers-freeworld (Fedora) or libva-mesa-driver (Arch)",
+        ),
+    ] {
+        if !gpus.iter().any(|g| g.gpu.vendor() == Some(vendor)) {
+            continue;
+        }
+        let name = vendor_name(vendor);
+        lines.push(if has(files) {
+            format!("{name} ok ({})", files.join(" / "))
+        } else {
+            format!(
+                "{name} MISSING ({} not in the dri dirs; set LIBVA_DRIVERS_PATH if installed elsewhere); fix: {fix}",
+                files.join(" / ")
+            )
+        });
+    }
+    (!lines.is_empty()).then(|| lines.join("; "))
 }
 
 #[cfg(any(not(target_os = "windows"), test))]
@@ -862,12 +937,59 @@ mod tests {
  V....D libx264              libx264 H.264 / AVC
  V..... h264_nvenc           NVIDIA NVENC H.264 encoder
  V..... hevc_vaapi           H.265/HEVC (VAAPI)
+ V..... h264_amf             AMD AMF H.264 Encoder
+ V..... av1_amf              AMD AMF AV1 Encoder
+ V..... h264_qsv             H.264 (Intel Quick Sync Video)
+ V..... hevc_qsv             HEVC (Intel Quick Sync Video)
+ V..... vp9_qsv              VP9 (Intel Quick Sync Video)
  A..... libopus              libopus Opus
 ";
-        let (nvenc, vaapi, sw) = parse_ffmpeg_encoders(enc);
-        assert_eq!(nvenc, vec!["h264"]);
-        assert_eq!(vaapi, vec!["hevc"]);
-        assert_eq!(sw, vec!["libx264"]);
+        let e = parse_ffmpeg_encoders(enc);
+        assert_eq!(e.nvenc, "h264");
+        assert_eq!(e.vaapi, "hevc");
+        assert_eq!(e.amf, "h264, av1");
+        assert_eq!(e.qsv, "h264, hevc");
+        assert_eq!(e.software, "libx264");
+        assert_eq!(parse_ffmpeg_encoders("").amf, "none");
+    }
+
+    fn gpu_entry(vendor_id: u16) -> GpuEntry {
+        GpuEntry {
+            card: "card0".into(),
+            gpu: PciGpu {
+                vendor_id,
+                device_id: 0x1234,
+                vram_bytes: None,
+            },
+            driver: None,
+        }
+    }
+
+    #[test]
+    fn checks_vaapi_driver_per_gpu_vendor() {
+        let dir = tempfile::tempdir().unwrap();
+        let dirs = vec![dir.path().to_path_buf()];
+        let intel = [gpu_entry(0x8086)];
+        let amd = [gpu_entry(0x1002)];
+
+        assert_eq!(check_vaapi_driver(&[gpu_entry(0x10de)], &dirs), None);
+        let missing = check_vaapi_driver(&intel, &dirs).unwrap();
+        assert!(missing.contains("MISSING") && missing.contains("intel-media-driver"));
+        assert!(check_vaapi_driver(&amd, &dirs).unwrap().contains("MISSING"));
+
+        std::fs::write(dir.path().join("i965_drv_video.so"), b"").unwrap();
+        assert!(check_vaapi_driver(&intel, &dirs).unwrap().contains("ok"));
+        assert!(check_vaapi_driver(&amd, &dirs).unwrap().contains("MISSING"));
+        std::fs::write(dir.path().join("radeonsi_drv_video.so"), b"").unwrap();
+        assert!(check_vaapi_driver(&amd, &dirs).unwrap().contains("ok"));
+    }
+
+    #[test]
+    fn vaapi_driver_dirs_include_env_path_first() {
+        let env = |k: &str| (k == "LIBVA_DRIVERS_PATH").then(|| "/opt/dri".to_string());
+        let dirs = vaapi_driver_dirs(&env);
+        assert_eq!(dirs[0], PathBuf::from("/opt/dri"));
+        assert!(dirs.contains(&PathBuf::from("/usr/lib64/dri")));
     }
 
     #[test]
@@ -1048,17 +1170,20 @@ mod tests {
             ffmpeg_encoders: Some(FfmpegEncoders {
                 nvenc: "h264, hevc".into(),
                 vaapi: "none".into(),
+                amf: "none".into(),
+                qsv: "none".into(),
                 software: "libx264, libx265".into(),
             }),
             pipewire_version: Some("1.4.1".into()),
             portal_screencast: Some("available".into()),
             portal_global_shortcuts: Some("available".into()),
             daemon_status: "not running".into(),
+            vaapi_driver: None,
         };
         let text = report.format_paste_ready();
         assert!(text.contains("Revry: 0.1.0"));
         #[cfg(target_os = "windows")]
-        assert!(text.contains("FFmpeg encoders: nvenc=[h264, hevc], software=[libx264, libx265]"));
+        assert!(text.contains("FFmpeg encoders: nvenc=[h264, hevc], amf=[none], qsv=[none], software=[libx264, libx265]"));
         #[cfg(not(target_os = "windows"))]
         assert!(text.contains(
             "FFmpeg encoders: nvenc=[h264, hevc], vaapi=[none], software=[libx264, libx265]"
@@ -1107,6 +1232,7 @@ mod tests {
             portal_screencast: None,
             portal_global_shortcuts: None,
             daemon_status: "not running".into(),
+            vaapi_driver: None,
         };
         let text = report.format_paste_ready();
         assert!(text.contains("Kernel: Microsoft Windows [Version 10.0.22631.4460]\n"));

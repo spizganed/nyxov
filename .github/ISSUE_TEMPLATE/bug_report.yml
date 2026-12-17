@@ -42,7 +42,7 @@ body:
     validations:
       required: true
   - type: textarea
-    id: logs
+    id: output
     attributes:
       label: Logs (optional)
       description: Relevant `revry-daemon` or `revry-ui` output (check for personal paths before pasting).
