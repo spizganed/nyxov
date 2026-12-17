@@ -1,16 +1,15 @@
 //! Windows WASAPI audio capture.
 //!
-//! - When `rules.split` is `false` (or when Windows Process Loopback is
-//!   unavailable), captures all audio but Revry's own process tree via
-//!   process loopback in exclude mode (or, without it, the default render
-//!   endpoint via system WASAPI loopback) as [`Track::Desktop`] plus the
-//!   default microphone as [`Track::Mic`].
-//! - When `rules.split` is `true` on Windows 10 20348+ / Windows 11, discovers
-//!   audio sessions via `IAudioSessionManager2` / `IAudioSessionEnumerator` +
-//!   Toolhelp process names (no `OpenProcess`, no DLL injection) and
-//!   captures each routed app with WASAPI Process Loopback
-//!   (`VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK`), dynamically adding new apps
-//!   that start playing mid-clip.
+//! On Windows 10 20348+ / Windows 11, discovers audio sessions via
+//! `IAudioSessionManager2` / `IAudioSessionEnumerator` + Toolhelp process
+//! names (no `OpenProcess`, no DLL injection) and captures each routed app
+//! with WASAPI Process Loopback (`VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK`),
+//! dynamically adding new apps that start playing mid-clip. With
+//! `rules.split` on each app gets its own track; with it off all apps go to
+//! [`Track::Desktop`]. Revry's own processes and excluded apps are never
+//! captured. Without process loopback, captures the default render
+//! endpoint (Revry included) as [`Track::Desktop`]. The default microphone
+//! is [`Track::Mic`].
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -36,7 +35,6 @@ use windows::Win32::Media::Audio::{
     IAudioSessionEnumerator, IAudioSessionManager2, IAudioSessionNotification,
     IAudioSessionNotification_Impl, IMMDeviceEnumerator, IMMNotificationClient,
     IMMNotificationClient_Impl, MMDeviceEnumerator, PROCESS_LOOPBACK_MODE,
-    PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
     PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE, VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
     WAVEFORMATEX, eCapture, eConsole, eRender,
 };
@@ -60,7 +58,7 @@ use windows::core::{
 use crate::graph::{NodeInfo, NodeKind};
 use crate::mixer::{CHANNELS, SAMPLE_RATE};
 use crate::monotonic_ns;
-use crate::proc_tree::{outermost, select_roots};
+use crate::proc_tree::select_roots;
 use crate::rules::{RoutingRules, Track, classify, clean_label, is_revry_name};
 
 const WAVE_FORMAT_IEEE_FLOAT: u16 = 3;
@@ -655,31 +653,6 @@ fn default_device_id(enumerator: &IMMDeviceEnumerator, flow: EDataFlow) -> Optio
     take_co_string(unsafe { device.GetId() }.ok()?)
 }
 
-/// The Desktop track: all audio but Revry's own process tree (save chime,
-/// clip preview) via process loopback in exclude mode. Without process
-/// loopback (before Windows 10 20348) the whole output, Revry included.
-fn open_desktop(
-    enumerator: &IMMDeviceEnumerator,
-    event: HANDLE,
-) -> Result<WasapiStream, AudioError> {
-    let procs = snapshot_processes();
-    let parents: HashMap<u32, u32> = procs.iter().map(|(&p, e)| (p, e.parent_pid)).collect();
-    let root = outermost(std::process::id(), &parents, |pid| {
-        procs.get(&pid).is_some_and(|p| is_revry_name(&p.exe))
-    });
-    WasapiStream::open_process_loopback(
-        root,
-        DESKTOP_NODE_ID,
-        PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
-        event,
-    )
-    .inspect(|_| log::info!("WASAPI desktop: all audio but Revry (pid={root} tree)"))
-    .or_else(|e| {
-        log::info!("WASAPI desktop: process loopback unavailable ({e}); output loopback");
-        WasapiStream::open_endpoint(enumerator, true, DESKTOP_NODE_ID, event)
-    })
-}
-
 /// Reopens `stream` with `open` when the default device is no longer
 /// `last_id` (the user switched output or input device).
 fn follow_default(
@@ -912,7 +885,7 @@ fn probe_process_loopback(event: HANDLE) -> bool {
     let mode = PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE;
     match WasapiStream::open_process_loopback(pid, pid_to_node_id(pid), mode, event) {
         Ok(_stream) => {
-            log::info!("WASAPI process loopback supported; per-app splitting enabled");
+            log::info!("WASAPI process loopback supported; per-app capture enabled");
             true
         }
         Err(e) => {
@@ -968,9 +941,9 @@ fn sync_app_streams(
 
     let parents: HashMap<u32, u32> = procs.iter().map(|(&p, e)| (p, e.parent_pid)).collect();
     let desired = select_roots(candidates, &blockers, &skip, &parents);
-    let desired_map: HashMap<u32, &Option<String>> = desired
+    let desired_map: HashMap<u32, (&Option<String>, &Track)> = desired
         .iter()
-        .map(|(pid, _, node)| (*pid, &node.binary))
+        .map(|(pid, track, node)| (*pid, (&node.binary, track)))
         .collect();
 
     // Update visible node list.
@@ -989,9 +962,10 @@ fn sync_app_streams(
         *guard = list;
     }
 
-    // Remove streams for exited, newly excluded or reused pids.
+    // Remove streams for exited, newly excluded or reused pids, and those
+    // that go to another track now (split turned on or off).
     app_streams.retain(|pid, stream| match desired_map.get(pid) {
-        Some(exe) if stream.exe == **exe => true,
+        Some((exe, track)) if stream.exe == **exe && stream.track == **track => true,
         _ => {
             log::info!(
                 "WASAPI process loopback closed for '{}' (pid={pid})",
@@ -1075,22 +1049,19 @@ fn run_wasapi(
     let mut current_rules = rules.lock().unwrap_or_else(|p| p.into_inner()).clone();
     rules_dirty.store(false, Ordering::Release);
 
-    let mut split_supported: Option<bool> = None;
-    let mut desktop_loopback: Option<WasapiStream> = None;
-    let mut desktop_id: Option<String> = None;
     let mut app_streams: HashMap<u32, AppStream> = HashMap::new();
     let mut failed_pids: HashMap<u32, Instant> = HashMap::new();
     let mut labels: HashMap<String, Track> = HashMap::new();
 
-    let mut use_split = if current_rules.split {
-        let ok = probe_process_loopback(event);
-        split_supported = Some(ok);
-        ok
-    } else {
-        false
-    };
-
-    if use_split {
+    // Process loopback of each app in both modes; with split off all apps
+    // go to Desktop. Revry's own processes are left out by name, wherever
+    // they sit in the process tree (a UI opened from the Start menu is no
+    // child of an autostarted daemon). Without process loopback (before
+    // Windows 10 20348) Desktop is the whole output, Revry included.
+    let per_app = probe_process_loopback(event);
+    let mut desktop_id = None;
+    let mut desktop_loopback = None;
+    if per_app {
         sync_app_streams(
             &enumerator,
             &current_rules,
@@ -1103,13 +1074,14 @@ fn run_wasapi(
         );
     } else {
         desktop_id = default_device_id(&enumerator, eRender);
-        desktop_loopback = match open_desktop(&enumerator, event) {
-            Ok(s) => Some(s),
-            Err(e) => {
-                log::warn!("WASAPI loopback unavailable: {e}");
-                None
-            }
-        };
+        desktop_loopback =
+            match WasapiStream::open_endpoint(&enumerator, true, DESKTOP_NODE_ID, event) {
+                Ok(s) => Some(s),
+                Err(e) => {
+                    log::warn!("WASAPI loopback unavailable: {e}");
+                    None
+                }
+            };
         if desktop_loopback.is_none() && mic.is_none() {
             return Err(AudioError::Wasapi("no audio endpoints available".into()));
         }
@@ -1121,43 +1093,19 @@ fn run_wasapi(
         let dirty = rules_dirty.swap(false, Ordering::AcqRel);
         if dirty {
             current_rules = rules.lock().unwrap_or_else(|p| p.into_inner()).clone();
-            let want_split = if current_rules.split {
-                *split_supported.get_or_insert_with(|| probe_process_loopback(event))
-            } else {
-                false
-            };
-            if want_split != use_split {
-                use_split = want_split;
-                if use_split {
-                    desktop_loopback = None;
-                } else {
-                    app_streams.clear();
-                    failed_pids.clear();
-                    if let Ok(mut guard) = nodes.lock() {
-                        guard.clear();
-                    }
-                    if desktop_loopback.is_none() {
-                        desktop_id = default_device_id(&enumerator, eRender);
-                        match open_desktop(&enumerator, event) {
-                            Ok(s) => desktop_loopback = Some(s),
-                            Err(e) => log::warn!("WASAPI loopback unavailable: {e}"),
-                        }
-                    }
-                }
-            }
         }
 
         // A device change can also add a render device with sessions.
         let devices_changed = wake.devices.swap(false, Ordering::AcqRel);
         if devices_changed {
             watch.watch_sessions();
-            if !use_split {
+            if !per_app {
                 follow_default(
                     &enumerator,
                     true,
                     &mut desktop_id,
                     &mut desktop_loopback,
-                    || open_desktop(&enumerator, event),
+                    || WasapiStream::open_endpoint(&enumerator, true, DESKTOP_NODE_ID, event),
                 );
             }
             follow_default(&enumerator, false, &mut mic_id, &mut mic, || {
@@ -1166,7 +1114,7 @@ fn run_wasapi(
         }
 
         let sessions_changed = wake.sessions.swap(false, Ordering::AcqRel);
-        if use_split
+        if per_app
             && (dirty
                 || sessions_changed
                 || devices_changed
