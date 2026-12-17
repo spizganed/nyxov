@@ -382,7 +382,11 @@ impl TrackInput {
 
 /// Decode until every live track holds `frames` frames. One demuxer feeds
 /// all decoders.
-fn fill_all(ictx: &mut ff::format::context::Input, inputs: &mut [(usize, TrackInput)], frames: usize) {
+fn fill_all(
+    ictx: &mut ff::format::context::Input,
+    inputs: &mut [(usize, TrackInput)],
+    frames: usize,
+) {
     loop {
         let mut need = false;
         for (_, t) in inputs.iter_mut() {
@@ -397,6 +401,9 @@ fn fill_all(ictx: &mut ff::format::context::Input, inputs: &mut [(usize, TrackIn
             Ok(()) => {
                 if let Some((_, t)) = inputs.iter_mut().find(|(_, t)| t.index == packet.stream()) {
                     let _ = t.decoder.send_packet(&packet);
+                    // Take every frame now, even past `frames`: a decoder
+                    // left holding one refuses the next packet (EAGAIN).
+                    t.drain(usize::MAX / CHANNELS);
                 }
             }
             Err(ff::Error::Eof) => {

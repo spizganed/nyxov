@@ -195,8 +195,7 @@ pub fn open_folder(dir: &Path) -> Result<(), String> {
         c.arg(dir);
         c
     };
-    spawn_reaped(&mut cmd)
-        .map_err(|e| crate::i18n::tf("Cannot open the folder: {0}.", &[&e]))
+    spawn_reaped(&mut cmd).map_err(|e| crate::i18n::tf("Cannot open the folder: {0}.", &[&e]))
 }
 
 #[cfg(target_os = "linux")]
