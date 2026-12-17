@@ -374,7 +374,8 @@ fn start_command(program: &Path, appimage: Option<&OsStr>) -> (PathBuf, Vec<&'st
 }
 
 /// Start the daemon in its own process group, so it stays when the UI
-/// closes. Its output goes to the journal of the session (inherited
+/// closes; an AppImage daemon runs as a user service (`user_service`) when
+/// it can. Its output goes to the journal of the session (inherited
 /// stderr is closed on purpose: the UI has no terminal).
 pub fn start(program: &Path) -> io::Result<()> {
     spawn(program)?;
@@ -386,6 +387,14 @@ fn spawn(program: &Path) -> io::Result<()> {
     let appimage = std::env::var_os("APPIMAGE").filter(|v| !v.is_empty());
     let (program, args) = start_command(program, appimage.as_deref());
     let program = program.as_path();
+    #[cfg(unix)]
+    if appimage.is_some()
+        && user_service(program, &args)
+            .status()
+            .is_ok_and(|s| s.success())
+    {
+        return Ok(());
+    }
     let mut cmd = Command::new(program);
     cmd.args(args)
         .stdin(Stdio::null())
@@ -405,6 +414,33 @@ fn spawn(program: &Path) -> io::Result<()> {
             let _ = child.wait();
         });
     Ok(())
+}
+
+/// `program args` as a transient systemd user service with the UI's
+/// environment. In the UI's app scope a stop of the scope (logout) sends
+/// SIGTERM to the AppImage runtime too, which unmounts the image, and the
+/// daemon dies of SIGBUS. `KillMode=mixed` stops the daemon first.
+#[cfg(unix)]
+fn user_service(program: &Path, args: &[&str]) -> Command {
+    let mut cmd = Command::new("systemd-run");
+    cmd.args(["--user", "--collect", "--quiet", "--service-type=exec"])
+        .args([
+            "-p",
+            "KillMode=mixed",
+            "-p",
+            "PartOf=graphical-session.target",
+        ]);
+    // A name alone takes the value from this process.
+    for (name, _) in std::env::vars_os() {
+        cmd.arg("-E").arg(name);
+    }
+    cmd.arg("--")
+        .arg(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    cmd
 }
 
 /// Restarts allowed in [`RESTART_WINDOW`].
@@ -466,6 +502,15 @@ mod tests {
         );
         let (p, args) = start_command(prog, None);
         assert_eq!((p.as_path(), args), (prog, vec![]));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_appimage_daemon_runs_as_a_user_service() {
+        let cmd = user_service(Path::new("/a/Revry.AppImage"), &["daemon"]);
+        let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy()).collect();
+        assert!(args.iter().any(|a| a == "KillMode=mixed"), "{args:?}");
+        assert!(args.ends_with(&["--".into(), "/a/Revry.AppImage".into(), "daemon".into()]));
     }
 
     fn status(buffering: bool, paused: bool, halted: bool) -> DaemonState {
