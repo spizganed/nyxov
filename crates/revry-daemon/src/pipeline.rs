@@ -96,8 +96,6 @@ pub struct PipelineSpec {
     pub source: Source,
     /// X11 monitor selection from `capture.monitor`. Ignored on Wayland.
     pub monitor: MonitorSelect,
-    /// Allowlist app names from `capture.apps`, used as Wayland focus fallback.
-    pub allowlist_apps: Vec<String>,
 }
 
 /// Why a pipeline did not start.
@@ -175,6 +173,9 @@ pub struct BufferHandle {
     /// Pts of the last audible packet of each stream; `i64::MAX` for the
     /// fixed streams, so only dynamic tracks are left out when silent.
     audible: Arc<Mutex<Vec<i64>>>,
+    /// Recent loudness (mean square, smoothed over about a second) of
+    /// each stream. Only dynamic app tracks update it.
+    levels: Arc<Mutex<Vec<f32>>>,
     /// The last field, so it drops after `buffer`.
     _trim: Arc<TrimOnDrop>,
 }
@@ -215,6 +216,7 @@ impl BufferHandle {
         Self {
             buffer,
             audible: Arc::new(Mutex::new(vec![i64::MAX; streams.len()])),
+            levels: Arc::new(Mutex::new(vec![0.0; streams.len()])),
             streams: Arc::new(Mutex::new(streams)),
             _trim: Arc::new(TrimOnDrop),
         }
@@ -276,6 +278,21 @@ impl BufferHandle {
             p.stream_index = remap[p.stream_index];
         }
         Some((snap, kept))
+    }
+
+    /// The title of the loudest app track that played in about the last
+    /// second, if any. The game fallback when no focused window is known.
+    pub fn loudest_app(&self) -> Option<String> {
+        /// Mean square of about -60 dBFS.
+        const AUDIBLE: f32 = 1e-6;
+        let levels = lock(&self.levels).clone();
+        let streams = lock(&self.streams);
+        levels
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| **l > AUDIBLE)
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .and_then(|(i, _)| streams.get(i)?.as_ref()?.title.clone())
     }
 
     /// Seconds of content in the buffer.
@@ -440,13 +457,9 @@ impl Pipeline {
                 cap.start(frame_tx, cancel)?;
                 log::info!("capture: {:?} backend", cap.kind());
                 p.capture = Some(Arc::new(Mutex::new(cap)));
-                let (routing, apps, f) = (
-                    spec.routing.clone(),
-                    spec.allowlist_apps.clone(),
-                    Arc::clone(&flags),
-                );
+                let (routing, f) = (spec.routing.clone(), Arc::clone(&flags));
                 p.spawn("revry-audio-run", move || {
-                    audio_capture(&routing, &apps, &chunk_tx, &f)
+                    audio_capture(&routing, &chunk_tx, &f)
                 })?;
                 spec.profile.recommended.fps
             }
@@ -1089,39 +1102,20 @@ fn video_loop(
 const AUDIO_PROVEN: Duration = Duration::from_secs(10);
 /// How often the audio thread looks at the stop flag and the capture.
 const AUDIO_POLL: Duration = Duration::from_millis(100);
-/// How often the audio thread checks the focused app.
-const FOCUS_POLL: Duration = Duration::from_millis(500);
 
 /// Runs the PipeWire audio capture until the pipeline stops. A failed
 /// start (PipeWire is not up yet at login) or a capture that stops by
 /// itself starts again after the [`Backoff`] delay. Until then the tracks
 /// stay silent.
-fn audio_capture(
-    routing: &RoutingRules,
-    allowlist_apps: &[String],
-    chunks: &SyncSender<AudioChunk>,
-    flags: &Flags,
-) {
+fn audio_capture(routing: &RoutingRules, chunks: &SyncSender<AudioChunk>, flags: &Flags) {
     let stopped = || flags.stop.load(Ordering::Relaxed);
     let mut backoff = Backoff::default();
-    let mut focus = crate::focus::FocusTracker::new(allowlist_apps.to_vec());
     while !stopped() {
         if backoff.ready(Instant::now()) {
             match AudioCapture::start(routing.clone(), chunks.clone()) {
                 Ok(capture) => {
                     let started = Instant::now();
-                    let _ = focus.poll();
-                    if let Some(app) = focus.current() {
-                        capture.set_focus(Some(app));
-                    }
-                    let mut last_focus = Instant::now();
                     while !stopped() && capture.is_running() {
-                        if last_focus.elapsed() >= FOCUS_POLL {
-                            last_focus = Instant::now();
-                            if let Some(app) = focus.poll() {
-                                capture.set_focus(app);
-                            }
-                        }
                         std::thread::sleep(AUDIO_POLL);
                     }
                     if stopped() {
@@ -1218,6 +1212,7 @@ fn open_dynamic(
     if stream_index == next {
         streams.push(Some(enc.stream_params().clone()));
         lock(&handle.audible).push(i64::MIN);
+        lock(&handle.levels).push(0.0);
         stream_of.insert(track.clone(), stream_index);
     }
     log::info!(
@@ -1291,6 +1286,19 @@ fn audio_loop(
                 }
                 None => continue,
             };
+            if dynamic {
+                let ms = if audible {
+                    block.samples.iter().map(|s| s * s).sum::<f32>() / block.samples.len() as f32
+                } else {
+                    0.0
+                };
+                if let Some(&stream) = stream_of.get(&block.track)
+                    && let Some(l) = lock(&handle.levels).get_mut(stream)
+                {
+                    // 20 ms blocks: about one second to settle.
+                    *l += (ms - *l) / 50.0;
+                }
+            }
             match outs[ix].encode(block.pts_ns, &block.samples) {
                 Ok(packets) => {
                     if audible
@@ -1456,6 +1464,21 @@ mod tests {
         let mut idx: Vec<_> = snap.packets.iter().map(|p| p.stream_index).collect();
         idx.sort();
         assert_eq!(idx, vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn loudest_app_is_the_loudest_recent_app_track() {
+        let h = BufferHandle::new(Arc::new(ReplayBuffer::new(10, 0)), vec![None]);
+        let mut stream_of = HashMap::new();
+        assert_eq!(h.loudest_app(), None);
+        for name in ["Spotify", "Eldenring"] {
+            open_dynamic(&h, &mut stream_of, &Track::App(name.into()), 128_000).unwrap();
+        }
+        // Only quiet noise: no app counts as playing.
+        lock(&h.levels).copy_from_slice(&[0.0, 1e-8, 1e-9]);
+        assert_eq!(h.loudest_app(), None);
+        lock(&h.levels).copy_from_slice(&[0.0, 0.001, 0.02]);
+        assert_eq!(h.loudest_app().as_deref(), Some("Eldenring"));
     }
 
     #[test]

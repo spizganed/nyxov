@@ -165,6 +165,9 @@ pub const KEYFRAME_INTERVAL_SEC: std::ops::RangeInclusive<u32> = 1..=60;
 pub struct Config {
     /// Clip folder. A leading `~/` means the home folder.
     pub save_dir: PathBuf,
+    /// Save each clip and recording into `<save_dir>/<Game>/` (the
+    /// focused game at save time; `Desktop` when none is known).
+    pub organize_by_game: bool,
     pub capture: CaptureMode,
     pub container: ContainerKind,
     /// Split app audio into one track per active application (plus All and Mic).
@@ -193,6 +196,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             save_dir: default_save_dir(),
+            organize_by_game: false,
             capture: CaptureMode::default(),
             container: ContainerKind::default(),
             audio_split: true,
@@ -367,6 +371,7 @@ fn known_keys(table: &str) -> &'static [&'static str] {
     match table {
         "" => &[
             "save_dir",
+            "organize_by_game",
             "capture",
             "container",
             "audio_split",
@@ -614,6 +619,7 @@ mod tests {
         let c = Config::from_toml(
             r#"
             save_dir = "/data/clips"
+            organize_by_game = true
             container = "mp4"
             audio_split = false
             save_cue = false
@@ -630,6 +636,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(c.save_dir, PathBuf::from("/data/clips"));
+        assert!(c.organize_by_game && !Config::default().organize_by_game);
         assert_eq!(c.container, ContainerKind::Mp4);
         assert!(!c.audio_split && !c.save_cue && c.notify && c.hotkey.evdev);
         assert_eq!(c.profile.as_deref(), Some("turing"));
@@ -707,6 +714,7 @@ mod tests {
     fn full_config() -> Config {
         Config {
             save_dir: PathBuf::from("/data/clips"),
+            organize_by_game: true,
             capture: CaptureMode::Allowlist {
                 apps: vec!["cs2".into()],
             },

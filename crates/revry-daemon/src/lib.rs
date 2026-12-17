@@ -229,10 +229,6 @@ pub fn pipeline_spec(opts: &Options) -> (Result<PipelineSpec, String>, DaemonInf
             .or(opts.config.buffer_seconds)
             .unwrap_or(profile.recommended.buffer_seconds)
             .max(1);
-        let allowlist_apps = match &opts.config.capture {
-            CaptureMode::Allowlist { apps } => apps.clone(),
-            _ => Vec::new(),
-        };
         let routing = RoutingRules {
             split: opts.config.audio_split,
             exclude: opts.config.audio_exclude.clone(),
@@ -248,7 +244,6 @@ pub fn pipeline_spec(opts: &Options) -> (Result<PipelineSpec, String>, DaemonInf
                 CaptureMode::Desktop { monitor } => monitor::parse_select(monitor),
                 _ => monitor::MonitorSelect::Active,
             },
-            allowlist_apps,
         }
     });
     (spec, info)
@@ -459,6 +454,30 @@ impl Daemon {
         &self.save_dir
     }
 
+    /// The folder for a new clip or recording: `save_dir`, or with
+    /// `organize_by_game` its game subfolder. The game is the focused
+    /// window's app, else the running allowlist app, else the loudest app
+    /// track of `buffer`, else `Desktop`.
+    fn target_dir(&self, buffer: Option<&BufferHandle>) -> PathBuf {
+        if !self.config.organize_by_game {
+            return self.save_dir.clone();
+        }
+        let game = focus::focused_game()
+            .or_else(|| match &self.config.capture {
+                CaptureMode::Allowlist { apps } => {
+                    let names = allowlist::system_process_names();
+                    focus::running_allowlist_app(apps, names.iter().map(String::as_str))
+                        .as_deref()
+                        .and_then(focus::game_name)
+                }
+                _ => None,
+            })
+            .or_else(|| buffer.and_then(BufferHandle::loudest_app));
+        log::info!("game: {}", game.as_deref().unwrap_or("none"));
+        self.save_dir
+            .join(focus::folder_name(game.as_deref().unwrap_or_default()))
+    }
+
     /// True when the state wants a running pipeline.
     fn should_run(&self) -> bool {
         let g = lock(&self.inner);
@@ -623,7 +642,7 @@ impl Daemon {
         };
         let (snap, streams) =
             first_snapshot(live.as_ref(), retained.as_ref()).ok_or("the replay buffer is empty")?;
-        let dir = self.save_dir.clone();
+        let dir = self.target_dir(live.as_ref().or(retained.as_ref()));
         let container = self.config.container;
         let started = Instant::now();
         let worker = std::thread::Builder::new()

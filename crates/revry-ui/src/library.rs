@@ -77,8 +77,9 @@ impl std::fmt::Display for ScanError {
     }
 }
 
-/// List the clips in `dir`, newest first. Empty files (a save that is in
-/// progress) and hidden files are skipped.
+/// List the clips in `dir` and in its subfolders one level down (the game
+/// folders of `organize_by_game`), newest first. Empty files (a save that
+/// is in progress) and hidden files and folders are skipped.
 pub fn scan(dir: &Path) -> Result<Vec<Clip>, ScanError> {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -87,34 +88,69 @@ pub fn scan(dir: &Path) -> Result<Vec<Clip>, ScanError> {
         }
         Err(e) => return Err(ScanError::Io(dir.to_path_buf(), e)),
     };
-    let mut clips: Vec<Clip> = entries
-        .filter_map(Result::ok)
-        .filter_map(|entry| {
-            let path = entry.path();
-            let name = path.file_name()?.to_str()?;
-            if name.starts_with('.') {
-                return None;
-            }
-            let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-            if !EXTENSIONS.contains(&ext.as_str()) {
-                return None;
-            }
-            let meta = entry.metadata().ok()?;
-            if !meta.is_file() || meta.len() == 0 {
-                return None;
-            }
-            let stem = path.file_stem()?.to_str()?;
-            Some(Clip {
-                title: title_for(stem),
-                bytes: meta.len(),
-                modified: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
-                path,
-            })
-        })
-        .collect();
+    let mut clips = Vec::new();
+    for entry in entries.filter_map(Result::ok) {
+        let hidden = entry.file_name().to_string_lossy().starts_with('.');
+        if !hidden && entry.file_type().is_ok_and(|t| t.is_dir()) {
+            let sub = std::fs::read_dir(entry.path()).into_iter().flatten();
+            clips.extend(sub.filter_map(Result::ok).filter_map(|e| clip_of_entry(&e)));
+        } else if let Some(clip) = clip_of_entry(&entry) {
+            clips.push(clip);
+        }
+    }
     // Same time: the later name first, so daemon names stay in time order.
     clips.sort_by(|a, b| b.modified.cmp(&a.modified).then(b.path.cmp(&a.path)));
     Ok(clips)
+}
+
+/// The newest change time of `dir` and its game subfolders. A new clip in
+/// a game folder changes only that folder, so a rescan trigger that
+/// watches `dir` alone misses it.
+pub fn dir_stamp(dir: &Path) -> Option<SystemTime> {
+    let own = std::fs::metadata(dir).and_then(|m| m.modified()).ok()?;
+    let subs = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| {
+            let e = e.ok()?;
+            let hidden = e.file_name().to_string_lossy().starts_with('.');
+            let meta = e.metadata().ok().filter(|m| m.is_dir() && !hidden)?;
+            meta.modified().ok()
+        });
+    subs.chain([own]).max()
+}
+
+/// The clip of a directory entry, if it is a clip file.
+fn clip_of_entry(entry: &std::fs::DirEntry) -> Option<Clip> {
+    let path = entry.path();
+    let name = path.file_name()?.to_str()?;
+    if name.starts_with('.') {
+        return None;
+    }
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    if !EXTENSIONS.contains(&ext.as_str()) {
+        return None;
+    }
+    let meta = entry.metadata().ok()?;
+    if !meta.is_file() || meta.len() == 0 {
+        return None;
+    }
+    let stem = path.file_stem()?.to_str()?;
+    Some(Clip {
+        title: title_for(stem),
+        bytes: meta.len(),
+        modified: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+        path,
+    })
+}
+
+/// The game of a clip in the clip folder `root`: the name of its game
+/// subfolder, or `None` for a clip directly in `root`.
+pub fn game_of(clip: &Path, root: &Path) -> Option<String> {
+    let parent = clip.parent()?;
+    (parent != root && parent.parent() == Some(root))
+        .then(|| parent.file_name()?.to_str().map(str::to_string))
+        .flatten()
 }
 
 /// How the clip list is ordered.
@@ -522,6 +558,35 @@ mod tests {
             scan(&dir.path().join("nope")),
             Err(ScanError::Missing(_))
         ));
+    }
+
+    #[test]
+    fn scan_finds_clips_in_game_folders_one_level_down() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for (sub, name) in [
+            ("", "top.mkv"),
+            ("ELDEN RING", "boss.mkv"),
+            ("Desktop", "web.mp4"),
+            (".hidden", "secret.mkv"),
+            ("ELDEN RING/deeper", "nested.mkv"),
+        ] {
+            std::fs::create_dir_all(root.join(sub)).unwrap();
+            std::fs::write(root.join(sub).join(name), b"x").unwrap();
+        }
+        let clips = scan(root).unwrap();
+        let mut titles: Vec<_> = clips.iter().map(|c| c.title.as_str()).collect();
+        titles.sort();
+        assert_eq!(titles, ["boss", "top", "web"]);
+        let game = |t: &str| {
+            let c = clips.iter().find(|c| c.title == t).unwrap();
+            game_of(&c.path, root)
+        };
+        assert_eq!(game("boss").as_deref(), Some("ELDEN RING"));
+        assert_eq!(game("web").as_deref(), Some("Desktop"));
+        assert_eq!(game("top"), None);
+        assert_eq!(game_of(&root.join("a/b/c.mkv"), root), None);
+        assert!(dir_stamp(root).is_some() && dir_stamp(&root.join("nope")).is_none());
     }
 
     fn clip_of(title: &str, bytes: u64, age: u64) -> Clip {

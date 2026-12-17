@@ -167,7 +167,9 @@ fn is_generic_app_name(name: &str) -> bool {
     ) || lower.starts_with("alsa plug-in [")
 }
 
-pub(crate) fn clean_label(raw: &str) -> String {
+/// A friendly label for an app or exe name: the base name without `.exe`,
+/// a plain lowercase word title-cased (`spotify` gives `Spotify`).
+pub fn clean_label(raw: &str) -> String {
     let base = raw.trim().rsplit(['/', '\\']).next().unwrap_or(raw).trim();
     let base = base
         .strip_suffix(".exe")
