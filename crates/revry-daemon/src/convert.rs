@@ -226,6 +226,7 @@ mod tests {
                 strides: vec![32; n],
                 modifier: 5,
                 hold: None,
+                acquire: None,
             },
         }
     }

@@ -45,6 +45,8 @@ pub mod x11;
 
 pub use diagnostics::{BackendKind, Diagnostics};
 pub use formats::DmaBufFormats;
+#[cfg(target_os = "linux")]
+pub use frame::AcquirePoint;
 pub use frame::{BufferHold, CapturedFrame, FrameData};
 pub use pacer::FramePacer;
 
@@ -190,8 +192,8 @@ impl Cancel {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CaptureConfig {
     /// Target frame rate. X11 grabs at this rate. The Wayland stream asks
-    /// the compositor for this rate as the maximum (`maxFramerate`) and
-    /// drops the frames above it (see [`FramePacer`]).
+    /// the compositor for this rate as the maximum (`maxFramerate`). The
+    /// consumer drops the frames above it (see [`FramePacer`]).
     pub fps: u32,
 }
 

@@ -27,8 +27,9 @@ use crate::diagnostics::{
     select_path, shm_copy_range, spa_to_drm_fourcc,
 };
 use crate::formats::{DmaBufFormats, Renegotiation, Step};
-use crate::frame::{BufferHold, CapturedFrame, FrameData, monotonic_ns, packed_bytes_per_pixel};
-use crate::pacer::FramePacer;
+use crate::frame::{
+    AcquirePoint, BufferHold, CapturedFrame, FrameData, monotonic_ns, packed_bytes_per_pixel,
+};
 use crate::pw_params;
 use crate::syncobj::SyncTimelineDevice;
 use crate::token;
@@ -495,9 +496,8 @@ struct StreamState {
     live: LiveBuffers,
     reneg: Rc<RefCell<Renegotiation>>,
     next_id: u64,
-    /// Drops the frames above the maximum frame rate, before the copy or
-    /// the buffer hold. The consumer paces again with the same rule.
-    pacer: FramePacer,
+    /// The frame rate Revry asks for. The consumer paces the frames.
+    fps: u32,
     /// The error that ends the stream. `run_stream` returns it.
     failure: ErrorSlot,
     /// The stream reached `Streaming` once.
@@ -557,7 +557,7 @@ fn run_stream(
         live: live.clone(),
         reneg: reneg.clone(),
         next_id: 1,
-        pacer: FramePacer::new(fps),
+        fps,
         failure: failure.clone(),
         streamed: false,
         frames,
@@ -741,7 +741,7 @@ fn on_param_changed(
         rate.denom,
         max.num,
         max.denom,
-        st.pacer.fps()
+        st.fps
     );
     let mut bytes = Vec::with_capacity(4);
     if sync {
@@ -906,9 +906,6 @@ impl Drop for Release {
     }
 }
 
-/// The longest wait for the acquire point of a DMA-BUF, in ms.
-const ACQUIRE_WAIT_MS: u64 = 3;
-
 fn on_process(stream: &pw::stream::Stream, st: &mut StreamState) {
     // SAFETY: `stream` is live. A null result means no buffer.
     let ptr = unsafe { stream.dequeue_raw_buffer() };
@@ -934,12 +931,6 @@ fn on_process(stream: &pw::stream::Stream, st: &mut StreamState) {
     if datas.is_empty() {
         return;
     }
-    // A frame above the target rate goes back to the producer at once.
-    let pacer_before = st.pacer.clone();
-    if st.pacer.accept(pts_ns).is_none() {
-        return;
-    }
-
     let raw = *datas[0].as_raw();
     let chunk = datas[0].chunk();
     let (chunk_size, chunk_offset, chunk_stride) = (chunk.size(), chunk.offset(), chunk.stride());
@@ -983,18 +974,22 @@ fn on_process(stream: &pw::stream::Stream, st: &mut StreamState) {
         }
         CapturePath::DmaBuf => {
             // The producer may still render into the buffer: KWin on
-            // NVIDIA hands most buffers over before the GPU is done. Wait a
-            // little, well below one frame of a fast monitor. A buffer that
-            // is still not ready goes back (and is released) unread, and
-            // gives its slot back, so the next buffer can take it.
-            if let (Some(dev), Some((fd, point))) = (&st.syncobj, acquire)
-                && let Err(e) = dev.wait(fd, point, ACQUIRE_WAIT_MS)
-            {
-                log::debug!("DMA-BUF acquire point not signaled yet: errno {e}");
-                count_drop(&st.diag, |d| d.acquire_timeout += 1);
-                st.pacer = pacer_before;
-                return;
-            }
+            // NVIDIA hands most buffers over before the GPU is done. The
+            // consumer waits for the acquire point before the import, so
+            // this thread never blocks.
+            let acquire = match (&st.syncobj, acquire) {
+                (Some(dev), Some((fd, point))) => {
+                    let Some(timeline) = dup_fd(i64::from(fd)) else {
+                        count_drop(&st.diag, |_| {});
+                        return;
+                    };
+                    let dev = dev.clone();
+                    Some(AcquirePoint::new(move |ms| {
+                        dev.wait(timeline.as_raw_fd(), point, ms)
+                    }))
+                }
+                _ => None,
+            };
             let mut fds = Vec::with_capacity(datas.len());
             let mut offsets = Vec::with_capacity(datas.len());
             let mut strides = Vec::with_capacity(datas.len());
@@ -1026,6 +1021,7 @@ fn on_process(stream: &pw::stream::Stream, st: &mut StreamState) {
                 strides,
                 modifier: st.params.modifier.unwrap_or(crate::frame::drm::MOD_INVALID),
                 hold: Some(BufferHold::new(Box::new(release))),
+                acquire,
             }
         }
     };

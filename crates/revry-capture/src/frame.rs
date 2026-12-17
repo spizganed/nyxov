@@ -92,7 +92,36 @@ pub enum FrameData {
         /// drops. Drop the frame only after the GPU read of the buffer is
         /// complete.
         hold: Option<BufferHold>,
+        /// The acquire point of explicit sync. The producer may still write
+        /// into the buffer until it signals. `None`: no explicit sync.
+        acquire: Option<AcquirePoint>,
     },
+}
+
+/// Waits for the producer to finish its GPU write into a DMA-BUF. The
+/// consumer waits before it reads the buffer, off the capture thread.
+#[cfg(target_os = "linux")]
+pub struct AcquirePoint(Box<dyn Fn(u64) -> Result<(), i32> + Send>);
+
+#[cfg(target_os = "linux")]
+impl AcquirePoint {
+    /// `wait` waits up to its argument in ms and returns the errno on a
+    /// failure (`ETIME` when the point did not signal in time).
+    pub fn new(wait: impl Fn(u64) -> Result<(), i32> + Send + 'static) -> Self {
+        Self(Box::new(wait))
+    }
+
+    /// Waits up to `timeout_ms` for the point to signal.
+    pub fn wait(&self, timeout_ms: u64) -> Result<(), i32> {
+        (self.0)(timeout_ms)
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl std::fmt::Debug for AcquirePoint {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AcquirePoint")
+    }
 }
 
 /// Keeps a producer buffer out of the producer pool. The producer does not

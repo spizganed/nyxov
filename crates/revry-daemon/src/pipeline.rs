@@ -297,6 +297,7 @@ struct Flags {
     share_ended: AtomicBool,
     /// Frames dropped before the encoder, by cause (see [`DROP_CAUSES`]).
     /// The capture backend counts its own drops.
+    acquire_timeout: AtomicU64,
     channel_full: AtomicU64,
     pacer_late: AtomicU64,
     import_fail: AtomicU64,
@@ -320,9 +321,9 @@ const DROP_LOG_PERIOD: Duration = Duration::from_secs(30);
 fn drop_counts(flags: &Flags, capture: Option<&Mutex<CaptureSource>>) -> [u64; 6] {
     let d = capture.map(|c| lock(c).diagnostics()).unwrap_or_default();
     let n = |a: &AtomicU64| a.load(Ordering::Relaxed);
-    let skip = d.dropped.saturating_sub(d.acquire_timeout + d.channel_full);
+    let skip = d.dropped.saturating_sub(d.channel_full);
     [
-        d.acquire_timeout,
+        n(&flags.acquire_timeout),
         n(&flags.pacer_late),
         d.channel_full + n(&flags.channel_full),
         n(&flags.import_fail),
@@ -684,7 +685,10 @@ fn import_dmabuf(
 
 /// A repeat waits this many frame periods after the start of its slot, so
 /// a late new frame can still take the slot.
-const REPEAT_GRACE_SLOTS: u64 = 2;
+const REPEAT_GRACE_SLOTS: u64 = 4;
+/// The longest wait for the acquire point of a DMA-BUF, in ms.
+#[cfg(target_os = "linux")]
+const ACQUIRE_WAIT_MS: u64 = 20;
 /// The most slots that one catch-up fills with repeats, in seconds of
 /// frames. After a longer stall (a suspend) the older slots stay empty.
 const MAX_CATCH_UP_SECONDS: u64 = 1;
@@ -862,12 +866,28 @@ impl VideoLoop<'_> {
 
     /// Takes a new frame. Returns `false` when the pipeline must stop.
     fn on_frame(&mut self, frame: CapturedFrame) -> bool {
+        #[cfg(target_os = "linux")]
+        let pacer_before = self.pacer.clone();
         let Some(slot) = self.pacer.accept(frame.pts_ns) else {
             return true;
         };
         if self.out_slot.is_some_and(|o| slot <= o) {
             // A repeat took the slot: the frame came too late.
             self.flags.pacer_late.fetch_add(1, Ordering::Relaxed);
+            return true;
+        }
+        // The producer may still write into the buffer. A buffer that is
+        // not ready in time goes back (and is released) unread, and gives
+        // its slot back, so the next buffer can take it.
+        #[cfg(target_os = "linux")]
+        if let FrameData::DmaBuf {
+            acquire: Some(a), ..
+        } = &frame.data
+            && let Err(e) = a.wait(ACQUIRE_WAIT_MS)
+        {
+            log::debug!("video: DMA-BUF acquire point not signaled: errno {e}");
+            self.flags.acquire_timeout.fetch_add(1, Ordering::Relaxed);
+            self.pacer = pacer_before;
             return true;
         }
         let (pts, arrived) = (frame.pts_ns, Instant::now());
@@ -1425,6 +1445,126 @@ mod tests {
             drop_report(&[1, 0, 2, 0, 0, 0], &[4, 0, 2, 0, 1, 0]).as_deref(),
             Some("acquire_timeout=3 encoder_err=1")
         );
+    }
+
+    fn test_loop<'a>(handle: &'a BufferHandle, flags: &'a Flags) -> VideoLoop<'a> {
+        VideoLoop {
+            sink: VideoSink {
+                candidates: &[],
+                fps: 60,
+                max_resolution: None,
+                encoder: None,
+                handle,
+                err_log: RateLog::new(Duration::from_secs(5)),
+            },
+            importer: None,
+            flags,
+            capture: None,
+            pacer: FramePacer::new(60),
+            held: None,
+            out_slot: None,
+            clock: None,
+            scratch: Vec::new(),
+            import_streak: 0,
+            err_log: RateLog::new(Duration::from_secs(5)),
+        }
+    }
+
+    fn shm_frame(pts_ns: u64) -> CapturedFrame {
+        CapturedFrame {
+            width: 2,
+            height: 2,
+            format: drm::BGRX8888,
+            spa_format: None,
+            pts_ns,
+            data: FrameData::Shm {
+                bytes: Arc::new(vec![0; 16]),
+                stride: 8,
+            },
+        }
+    }
+
+    #[test]
+    fn a_repeat_waits_the_grace_slots() {
+        let handle = BufferHandle::new(Arc::new(ReplayBuffer::new(3, 0)), Vec::new());
+        let flags = Flags::default();
+        let mut vl = test_loop(&handle, &flags);
+        let period = vl.pacer.period_ns();
+        let out = 600;
+        vl.out_slot = Some(out);
+        vl.held = Some(Held::Cpu(shm_frame(vl.pacer.slot_ns(out))));
+        vl.clock = Some((vl.pacer.slot_ns(out), Instant::now()));
+        // The repeat of slot `out + 1` is due 4 periods after that slot
+        // starts: 5 periods from now (66 ms of grace at 60 fps).
+        let wait = vl.wait().as_nanos() as u64;
+        assert!(
+            wait <= 5 * period && wait > 5 * period - 10_000_000,
+            "{wait}"
+        );
+        // 3 periods into slot `out + 1`, a late frame still finds it free.
+        vl.clock = Some((vl.pacer.slot_ns(out + 1) + 3 * period, Instant::now()));
+        assert!(vl.repeat_due());
+        assert_eq!(vl.out_slot, Some(out));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_acquire_timeout_releases_the_buffer_and_gives_the_slot_back() {
+        use revry_capture::{AcquirePoint, BufferHold};
+        use std::sync::atomic::AtomicU32;
+
+        struct Hold(Arc<AtomicBool>);
+        impl Drop for Hold {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Relaxed);
+            }
+        }
+        let waits = Arc::new(AtomicU32::new(0));
+        let frame = |ready: bool, released: &Arc<AtomicBool>| {
+            let w = Arc::clone(&waits);
+            CapturedFrame {
+                width: 2,
+                height: 2,
+                format: drm::XRGB8888,
+                spa_format: None,
+                pts_ns: 10_000_000_000,
+                data: FrameData::DmaBuf {
+                    fds: Vec::new(),
+                    offsets: Vec::new(),
+                    strides: Vec::new(),
+                    modifier: 0,
+                    hold: Some(BufferHold::new(Box::new(Hold(Arc::clone(released))))),
+                    acquire: Some(AcquirePoint::new(move |ms| {
+                        assert_eq!(ms, ACQUIRE_WAIT_MS);
+                        w.fetch_add(1, Ordering::Relaxed);
+                        if ready { Ok(()) } else { Err(libc::ETIME) }
+                    })),
+                },
+            }
+        };
+        let handle = BufferHandle::new(Arc::new(ReplayBuffer::new(3, 0)), Vec::new());
+        let flags = Flags::default();
+        let mut vl = test_loop(&handle, &flags);
+
+        let released = Arc::new(AtomicBool::new(false));
+        assert!(vl.on_frame(frame(false, &released)));
+        assert!(released.load(Ordering::Relaxed));
+        assert_eq!(flags.acquire_timeout.load(Ordering::Relaxed), 1);
+        assert_eq!(vl.pacer.last_slot(), None);
+
+        // The next buffer of the same slot takes it. It waits and goes to
+        // the import (no importer here: an import failure).
+        let released = Arc::new(AtomicBool::new(false));
+        assert!(vl.on_frame(frame(true, &released)));
+        assert!(released.load(Ordering::Relaxed));
+        assert_eq!(waits.load(Ordering::Relaxed), 2);
+        assert_eq!(flags.acquire_timeout.load(Ordering::Relaxed), 1);
+        assert_eq!(flags.import_fail.load(Ordering::Relaxed), 1);
+        assert_eq!(vl.pacer.last_slot(), Some(600));
+
+        // A frame of a slot that has a frame is dropped before the wait.
+        assert!(vl.on_frame(frame(false, &released)));
+        assert_eq!(waits.load(Ordering::Relaxed), 2);
     }
 
     #[test]
