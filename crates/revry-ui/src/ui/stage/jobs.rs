@@ -18,7 +18,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     Animation, AnimationExt, AnyElement, App, AppContext, Context, ElementId, Hsla,
     InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
-    Styled, Window, div,
+    Styled, Window, div, relative,
 };
 use revry_core::ipc::{Response, ShrinkEdit};
 
@@ -568,22 +568,20 @@ impl Stage {
                     } else {
                         tf("Shrinking to {0} MB", &[&target_mb])
                     };
-                    let bar_w = 80.0_f32;
-                    let fill_w = (bar_w * frac).clamp(0.0, bar_w);
                     h_flex()
                         .items_center()
                         .gap(space::SM)
                         .child(Spinner::new().xsmall().color(look.c(|p| p.text_muted)))
                         .child(
                             div()
-                                .w(gpui_kit::px(bar_w))
-                                .h(gpui_kit::px(6.0))
+                                .w(size::PROGRESS_W)
+                                .h(size::PROGRESS_H)
                                 .rounded_full()
                                 .overflow_hidden()
                                 .bg(look.c(|p| p.border))
                                 .child(
                                     div()
-                                        .w(gpui_kit::px(fill_w))
+                                        .w(relative(frac))
                                         .h_full()
                                         .rounded_full()
                                         .bg(look.c(|p| p.signal)),

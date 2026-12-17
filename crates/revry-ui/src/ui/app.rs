@@ -2428,7 +2428,7 @@ impl RevryApp {
                             h_flex()
                                 .flex_shrink_0()
                                 .items_center()
-                                .gap(px(6.0))
+                                .gap(space::XS)
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .child(
                                     Button::new(("card-favorite", id))
