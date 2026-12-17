@@ -34,7 +34,7 @@ It uses the network only for:
 
 **Recording**
 - **Hardware encoding on any GPU:** NVIDIA (NVENC), AMD and Intel. H.264, HEVC or AV1, with tuned defaults for your GPU.
-- **Native capture:** PipeWire screen capture on Wayland, X11 capture, and DXGI Desktop Duplication on Windows. No DLL injection or hooks, so anti-cheat stays happy.
+- **Native capture:** PipeWire screen capture on Wayland, X11 capture, and Windows Graphics Capture on Windows (DXGI Desktop Duplication as a fallback). No DLL injection or hooks, so anti-cheat stays happy.
 - **Per-app audio tracks:** game, voice chat, mic and background apps each get their own track, on Linux (PipeWire) and Windows 11 (WASAPI process loopback). Exclude any app you never want recorded.
 - **Global save key:** `Alt+F10` by default (`Alt+F9` on GNOME). A short chime and a notification confirm each clip.
 
@@ -51,6 +51,37 @@ It uses the network only for:
 - **3 themes:** Studio Charcoal, OLED Pitch and Daylight Paper.
 - **Tray icon**, start with your desktop session, and signed in-app updates.
 - **CLI** for scripts and compositor keybinds.
+
+## Benchmarks
+
+How much in-game FPS each recorder costs while its replay buffer runs. Every app records 1080p60 with its hardware encoder and keeps its own window open. Lower is better.
+
+Test PC: Ryzen 5 5600X, RTX 2060, 16 GB RAM, 1920x1080 monitor. Each run is 30 to 40 s of shooting bots with uncapped FPS, then a saved clip. CPU is the share of one core, RAM is the app's private memory. Each number is an average of 2 runs unless noted.
+
+**Windows 11, Valorant Practice Range** (no recorder: 470.6 FPS, 1% low 326.6)
+
+| Recorder | FPS cost | 1% low cost | CPU | RAM |
+|---|---|---|---|---|
+| **Revry 0.1.0** | **-7.3%** | **-4.8%** | **7%** | **436 MB** |
+| OBS Studio 33 (in the tray, 1 run) | -8.8% | -7.7% | 14% | 502 MB |
+
+From an earlier round with some background apps still open (no recorder: 463 FPS):
+
+| Recorder | FPS cost | 1% low cost | CPU | RAM |
+|---|---|---|---|---|
+| Medal.tv (HEVC, 25 Mb/s) | -5.9% | -9.5% | 27% | 1525 MB |
+| NVIDIA App (H.264) | -6.7% | -8.9% | 6% | 892 MB |
+| OBS Studio 33 (window open) | -10.9% | -15.7% | 20% | 495 MB |
+| SteelSeries GG Moments (H.264) | -18.2% | -27.7% | 12% | 1897 MB |
+
+**Linux (CachyOS, KDE Plasma 6 Wayland), Deadlock under Proton** (no recorder: 140.2 FPS, 1% low 92.7)
+
+| Recorder | FPS cost | 1% low cost | CPU | RAM |
+|---|---|---|---|---|
+| **Revry 0.1.0** | **-12.2%** | **-12.6%** | **6%** | **351 MB** |
+| OBS Studio 33 (in the tray) | -16.4% | -17.8% | 48% | 520 MB |
+
+Revry and OBS use the same settings: HEVC NVENC, constant QP 22, preset p5, 2 B-frames, Opus audio, MKV. On Linux both capture through the desktop's screen-sharing portal, which accounts for most of the cost there. Game Bar was not measured: its background recording never started with Valorant.
 
 ## Screenshots
 

@@ -53,7 +53,7 @@
 <p class="sub">A ShadowPlay-style replay buffer that runs the same on Linux and Windows, written in Rust.</p>
 <div class="grid">
 <div class="card"><h3>Hardware encoding on any GPU</h3><p>NVIDIA (NVENC), AMD and Intel. H.264, HEVC or AV1, with tuned defaults for your GPU.</p></div>
-<div class="card"><h3>Native capture, no injection</h3><p>PipeWire screen capture on Wayland, X11 capture, and DXGI Desktop Duplication on Windows. No DLL injection or hooks, so anti-cheat stays happy.</p></div>
+<div class="card"><h3>Native capture, no injection</h3><p>PipeWire screen capture on Wayland, X11 capture, and Windows Graphics Capture on Windows (DXGI Desktop Duplication as a fallback). No DLL injection or hooks, so anti-cheat stays happy.</p></div>
 <div class="card"><h3>Per-app audio tracks</h3><p>Game, voice chat, mic and background apps each get their own track, through PipeWire on Linux and WASAPI process loopback on Windows 11. Exclude any app you never want recorded.</p></div>
 <div class="card"><h3>One global save key</h3><p><code>Alt+F10</code> by default (<code>Alt+F9</code> on GNOME). A short chime and a notification confirm each clip.</p></div>
 <div class="card"><h3>Built-in editor</h3><p>Trim the start and end, split the clip and cut out the parts you don't want. Cuts are exact, and Revry only re-encodes when it has to.</p></div>
@@ -87,13 +87,30 @@
 
 <section id="benchmarks"><div class="wrap">
 <h2>Benchmarks</h2>
-<p class="sub">CPU, memory and in-game FPS impact against other recorders.</p>
-<div class="bench">
+<p class="sub">In-game FPS, CPU and memory cost against other recorders.</p>
 <!-- BENCH:START -->
-<p style="margin:0">Numbers coming soon.</p>
-<!-- BENCH:RESULTS -->
+<p style="margin:0 0 12px">In-game FPS cost of each recorder while its replay buffer runs. Every app records 1080p60 with its hardware encoder. Test PC: Ryzen 5 5600X, RTX 2060, 16 GB RAM. 30 to 40 s of shooting bots, uncapped FPS, average of 2 runs. CPU is the share of one core.</p>
+<h3>Windows 11, Valorant Practice Range</h3>
+<div class="tw"><table style="min-width:560px">
+<thead><tr><th>Recorder</th><th>FPS cost</th><th>1% low cost</th><th>CPU</th><th>RAM</th></tr></thead>
+<tbody>
+<tr><td class="me">Revry 0.1.0</td><td class="me">-7.3%</td><td class="me">-4.8%</td><td class="me">7%</td><td class="me">436 MB</td></tr>
+<tr><td>OBS Studio 33 (tray, 1 run)</td><td>-8.8%</td><td>-7.7%</td><td>14%</td><td>502 MB</td></tr>
+<tr><td>Medal.tv*</td><td>-5.9%</td><td>-9.5%</td><td>27%</td><td>1525 MB</td></tr>
+<tr><td>NVIDIA App (H.264)*</td><td>-6.7%</td><td>-8.9%</td><td>6%</td><td>892 MB</td></tr>
+<tr><td>OBS Studio 33 (window open)*</td><td>-10.9%</td><td>-15.7%</td><td>20%</td><td>495 MB</td></tr>
+<tr><td>SteelSeries GG Moments (H.264)*</td><td>-18.2%</td><td>-27.7%</td><td>12%</td><td>1897 MB</td></tr>
+</tbody></table></div>
+<p class="fine">No recorder: 470.6 FPS (1% low 326.6). * Earlier round with some background apps open (no recorder: 463 FPS). Game Bar not measured: its background recording never started with Valorant.</p>
+<h3>Linux (KDE Plasma 6 Wayland), Deadlock under Proton</h3>
+<div class="tw"><table style="min-width:560px">
+<thead><tr><th>Recorder</th><th>FPS cost</th><th>1% low cost</th><th>CPU</th><th>RAM</th></tr></thead>
+<tbody>
+<tr><td class="me">Revry 0.1.0</td><td class="me">-12.2%</td><td class="me">-12.6%</td><td class="me">6%</td><td class="me">351 MB</td></tr>
+<tr><td>OBS Studio 33 (tray)</td><td>-16.4%</td><td>-17.8%</td><td>48%</td><td>520 MB</td></tr>
+</tbody></table></div>
+<p class="fine">No recorder: 140.2 FPS (1% low 92.7). Revry and OBS use the same settings (HEVC NVENC, CQP 22, p5, 2 B-frames, Opus, MKV). On Linux both capture through the screen-sharing portal, which accounts for most of the cost.</p>
 <!-- BENCH:END -->
-</div>
 </div></section>
 
 <section id="install"><div class="wrap">

@@ -37,4 +37,4 @@ Revry is local-first. It sends no data to Revry servers. Clips leave your PC onl
 
 ## How does Revry work on Windows?
 
-Windows 11 is fully supported, from the same codebase and with the same features as Linux. Revry captures with DXGI Desktop Duplication, records per-app audio with WASAPI process loopback plus your mic, and registers the save key with `RegisterHotKey`. It finds running games with a Toolhelp process scan: no DLL injection, no hooks and no `OpenProcess`, so it is anti-cheat safe. The per-user installer (`Revry-<ver>-windows-x64-setup.exe`) bundles the FFmpeg 8 DLLs.
+Windows 11 is fully supported, from the same codebase and with the same features as Linux. Revry captures with Windows Graphics Capture (DXGI Desktop Duplication as a fallback), records per-app audio with WASAPI process loopback plus your mic, and registers the save key with `RegisterHotKey`. It finds running games with a Toolhelp process scan: no DLL injection, no hooks and no `OpenProcess`, so it is anti-cheat safe. The per-user installer (`Revry-<ver>-windows-x64-setup.exe`) bundles the FFmpeg 8 DLLs.
