@@ -109,6 +109,8 @@ jobs:
           for f in target/generate-rpm/*.rpm; do cp "$f" "out/$(basename "$f" | tr '~' .)"; done
           cp target/packager/*.AppImage "out/Revry-$ver-x86_64.AppImage"
       - name: Prepare the AUR revry PKGBUILD checksum
+        # Needs the tag's source tarball; a manual run has no tag yet.
+        if: github.event_name == 'push'
         run: |
           ver="${REF#v}"
           curl -fsSL -o src.tar.gz "https://github.com/${GITHUB_REPOSITORY}/archive/refs/tags/v$ver.tar.gz"
