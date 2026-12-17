@@ -955,7 +955,7 @@ fn source_video_kbps(
 
 /// The GPU profile of this machine, as the daemon picks it.
 fn detect_profile() -> Option<GpuProfile> {
-    let gpus = revry_core::gpu::probe_drm(Path::new("/sys/class/drm"));
+    let gpus = revry_core::gpu::probe_system();
     let vendor = revry_core::gpu::pick_gpu(&gpus).and_then(|g| g.vendor());
     let caps = vendor.and_then(crate::probe);
     let set = revry_core::ProfileSet::builtin();
