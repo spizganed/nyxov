@@ -21,7 +21,7 @@ use gpui_kit::{
 };
 use jiff::civil::Date;
 use revry_core::Config;
-use revry_core::ipc::{DaemonInfo, Request, Response};
+use revry_core::ipc::{DaemonInfo, RecordAction, Request, Response};
 
 use super::setup::{Mode, Setup, SetupEvent, SetupOptions};
 use super::stage::{Stage, StageClip, StageEvent};
@@ -348,8 +348,7 @@ impl RevryApp {
                         .background_executor()
                         .spawn(async move {
                             let state = daemon::poll(&socket);
-                            let stamp =
-                                std::fs::metadata(&save_dir).and_then(|m| m.modified()).ok();
+                            let stamp = library::dir_stamp(&save_dir);
                             (state, stamp)
                         })
                         .await;
@@ -491,12 +490,24 @@ impl RevryApp {
         if let Some(game) = &self.game {
             shown.retain(|&ix| library::game_of(&self.clips[ix].path, root).as_ref() == Some(game));
         }
+        if let Some(file) = self.recording_file() {
+            shown.retain(|&ix| self.clips[ix].path != file);
+        }
         self.shown_cache = shown;
         // A card the filter hides is no target for Delete or F2.
         if self.page == Page::Library && !self.is_shown(self.selected.as_deref()) {
             self.selected = None;
         }
         self.sync_stage_nav(cx);
+    }
+
+    /// The file that a running recording writes. The list hides it until
+    /// the recording ends.
+    fn recording_file(&self) -> Option<&Path> {
+        match &self.daemon {
+            DaemonState::Running(s) if s.recording => s.recording_path.as_deref(),
+            _ => None,
+        }
     }
 
     fn is_shown(&self, path: Option<&Path>) -> bool {
@@ -943,7 +954,15 @@ impl RevryApp {
             if running && !was_running && self.opts.background {
                 self.fetch_info(cx);
             }
+            let recorded = self.recording_file().map(Path::to_path_buf);
             self.daemon = state;
+            if self.recording_file() != recorded.as_deref() {
+                self.refresh_shown(cx);
+                // The finished file has its final size and length now.
+                if recorded.is_some() {
+                    self.rescan(cx);
+                }
+            }
             cx.notify();
         }
     }
@@ -1000,7 +1019,7 @@ impl RevryApp {
             let (stamp, result) = cx
                 .background_executor()
                 .spawn(async move {
-                    let stamp = std::fs::metadata(&dir).and_then(|m| m.modified()).ok();
+                    let stamp = library::dir_stamp(&dir);
                     let result = library::scan(&dir);
                     (stamp, result)
                 })
@@ -1024,6 +1043,11 @@ impl RevryApp {
         // A clip that is new after the first scan fades in.
         let before: Option<HashSet<PathBuf>> = (self.library == Library::Ready)
             .then(|| self.clips.iter().map(|c| c.path.clone()).collect());
+        let old: HashMap<PathBuf, (u64, SystemTime)> = self
+            .clips
+            .iter()
+            .map(|c| (c.path.clone(), (c.bytes, c.modified)))
+            .collect();
         match result {
             Ok(clips) => {
                 if let Some(before) = &before {
@@ -1048,9 +1072,18 @@ impl RevryApp {
         }
         self.refresh_shown(cx);
         // Drop facts of files that changed or left.
-        let known: HashSet<&PathBuf> = self.clips.iter().map(|c| &c.path).collect();
-        self.meta.retain(|p, _| known.contains(p));
-        self.requested.retain(|p| known.contains(p));
+        let known: HashMap<&PathBuf, (u64, SystemTime)> = self
+            .clips
+            .iter()
+            .map(|c| (&c.path, (c.bytes, c.modified)))
+            .collect();
+        let same = |p: &PathBuf| {
+            known
+                .get(p)
+                .is_some_and(|now| old.get(p).is_none_or(|was| was == now))
+        };
+        self.meta.retain(|p, _| same(p));
+        self.requested.retain(|p| same(p));
         for clip in &self.clips {
             if self.requested.insert(clip.path.clone()) {
                 let _ = self.thumbs.try_send(clip.clone());
@@ -1915,46 +1948,38 @@ impl RevryApp {
                 }
             },
             FooterAction::Pause => {
-                let socket = self.opts.socket.clone();
-                cx.spawn(async move |this, cx| {
-                    let result = cx
-                        .background_executor()
-                        .spawn(async move {
-                            daemon::request(&socket, &Request::Pause).map(|_| daemon::poll(&socket))
-                        })
-                        .await;
-                    let _ = this.update(cx, |this, cx| match result {
-                        Ok(state) => this.on_daemon(state, cx),
-                        Err(e) => this.on_daemon(
-                            DaemonState::Failed(tf("Cannot stop recording: {0}", &[&e])),
-                            cx,
-                        ),
-                    });
-                })
-                .detach();
+                self.send_daemon(Request::Pause, t("Cannot stop recording: {0}"), cx)
             }
             FooterAction::Resume => {
-                let socket = self.opts.socket.clone();
-                cx.spawn(async move |this, cx| {
-                    let result = cx
-                        .background_executor()
-                        .spawn(async move {
-                            daemon::request(&socket, &Request::Resume)
-                                .map(|_| daemon::poll(&socket))
-                        })
-                        .await;
-                    let _ = this.update(cx, |this, cx| match result {
-                        Ok(state) => this.on_daemon(state, cx),
-                        Err(e) => this.on_daemon(
-                            DaemonState::Failed(tf("Cannot start recording: {0}", &[&e])),
-                            cx,
-                        ),
-                    });
-                })
-                .detach();
+                self.send_daemon(Request::Resume, t("Cannot start recording: {0}"), cx)
             }
         }
         cx.notify();
+    }
+
+    /// Send `req` to the daemon, then show its new state. `error` is
+    /// translated already and has the reason as `{0}`; `tf` only fills it.
+    fn send_daemon(&mut self, req: Request, error: &'static str, cx: &mut Context<Self>) {
+        let socket = self.opts.socket.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { daemon::request(&socket, &req).map(|_| daemon::poll(&socket)) })
+                .await;
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(state) => this.on_daemon(state, cx),
+                Err(e) => this.on_daemon(DaemonState::Failed(tf(error, &[&e])), cx),
+            });
+        })
+        .detach();
+    }
+
+    /// Start or stop a full recording.
+    fn toggle_recording(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.daemon, DaemonState::Running(_)) {
+            let req = Request::Record(RecordAction::Toggle);
+            self.send_daemon(req, t("Cannot start or stop the recording: {0}"), cx);
+        }
     }
 
     /// The header of the library: title, count, search and sort.
@@ -2515,21 +2540,21 @@ impl RevryApp {
             Some(hint) => format!("{}. {hint}", view.text).into(),
             None => view.text.clone().into(),
         };
-        let icon_button = |id: &'static str, icon: Icon, tip: &'static str| {
+        let icon_button = |id: &'static str, icon: Icon, tip: SharedString| {
             Button::new(id)
                 .ghost()
                 .small()
                 .w(size::TARGET)
                 .h(size::TARGET)
                 .child(icon.w(size::ICON).h(size::ICON))
-                .tooltip(tip)
+                .tooltip(tip.clone())
                 .accessibility_label(tip)
         };
         let record = match view.action {
             Some(FooterAction::Pause) => icon_button(
                 "daemon-action",
                 Icon::new(Lucide::CircleStop),
-                t("Stop recording the replay buffer"),
+                t("Stop recording the replay buffer").into(),
             )
             .on_click(
                 cx.listener(|this, _, _, cx| this.run_footer_action(FooterAction::Pause, cx)),
@@ -2537,7 +2562,7 @@ impl RevryApp {
             Some(FooterAction::Resume) => icon_button(
                 "daemon-action",
                 Icon::new(Lucide::CircleDot),
-                t("Start recording the replay buffer"),
+                t("Start recording the replay buffer").into(),
             )
             .on_click(
                 cx.listener(|this, _, _, cx| this.run_footer_action(FooterAction::Resume, cx)),
@@ -2545,15 +2570,60 @@ impl RevryApp {
             _ => icon_button(
                 "daemon-action",
                 Icon::new(Lucide::CircleDot),
-                t("Start recording the replay buffer"),
+                t("Start recording the replay buffer").into(),
             )
             .disabled(true),
         };
+        // The full recording: a red dot with the time while it runs.
+        let status = match &self.daemon {
+            DaemonState::Running(s) => Some(s),
+            _ => None,
+        };
+        let recording = status.filter(|s| s.recording);
+        let red = look.c(|p| p.danger_text);
+        let record_tip: SharedString = match recording {
+            Some(s) => match &s.recording_path {
+                Some(path) => tf("Recording to {0}. Click to stop.", &[&path.display()]).into(),
+                None => t("Recording. Click to stop.").into(),
+            },
+            None => t("Start a full recording").into(),
+        };
+        let record_full = match recording {
+            Some(_) => icon_button(
+                "record-toggle",
+                Icon::new(Lucide::CircleStop).text_color(red),
+                record_tip.clone(),
+            ),
+            None => icon_button("record-toggle", Icon::new(Lucide::Video), record_tip.clone()),
+        }
+        .disabled(status.is_none())
+        .on_click(cx.listener(|this, _, _, cx| this.toggle_recording(cx)));
+        let record_time = recording.map(|s| {
+            let elapsed = format_duration(std::time::Duration::from_secs(
+                s.recording_seconds.into(),
+            ));
+            h_flex()
+                .id("recording-time")
+                .gap(space::XS)
+                .items_center()
+                .child(dot(red))
+                .child(
+                    div()
+                        .font_family(look.mono_font())
+                        .text_size(text::DETAIL)
+                        .text_color(red)
+                        .child(elapsed),
+                )
+                .tooltip(move |window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new(record_tip.clone()).build(window, cx)
+                })
+                .test_support()
+        });
         let start = (view.action == Some(FooterAction::StartDaemon)).then(|| {
             icon_button(
                 "daemon-start",
                 Icon::new(Lucide::Power),
-                t("Start the replay buffer daemon"),
+                t("Start the replay buffer daemon").into(),
             )
             .on_click(
                 cx.listener(|this, _, _, cx| this.run_footer_action(FooterAction::StartDaemon, cx)),
@@ -2595,14 +2665,16 @@ impl RevryApp {
                     })
                     .test_support(),
             )
+            .children(record_time)
             .child(
                 h_flex()
                     .w_full()
                     .justify_center()
                     .gap(space::XS)
                     .child(record)
-                    .children(start),
+                    .child(record_full),
             )
+            .children(start)
     }
 
     pub fn set_crash(

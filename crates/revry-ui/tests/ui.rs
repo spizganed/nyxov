@@ -286,6 +286,69 @@ async fn daemon_states_change_the_footer(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn record_button_follows_the_recording(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    clip(dir.path(), "old.mkv", 60);
+    clip(dir.path(), "rec.mkv", 5);
+    let rec = dir.path().join("rec.mkv");
+    let (handle, app) = open(options(dir.path(), cache.path()), cx).await;
+    let status = |recording: bool| revry_core::ipc::StatusInfo {
+        buffering: true,
+        paused: false,
+        halted: false,
+        buffer_seconds: 60,
+        retained_seconds: 0,
+        drops: 0,
+        hotkey_hint: None,
+        recording,
+        recording_seconds: if recording { 75 } else { 0 },
+        recording_path: Some(rec.clone()),
+    };
+    // Offline: the button shows, disabled.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("record-toggle").disabled(), Some(true));
+        assert!(window.try_find("recording-time").is_none());
+    })
+    .unwrap();
+    let set = |state: DaemonState, cx: &mut TestAppContext| {
+        cx.update(|cx| app.update(cx, |app, cx| app.on_daemon(state, cx)));
+        cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+    };
+    set(DaemonState::Running(status(false)), cx);
+    cx.update_window(handle, |_, window, _| {
+        assert_ne!(window.find("record-toggle").disabled(), Some(true));
+        assert!(window.try_find("recording-time").is_none());
+    })
+    .unwrap();
+    assert_eq!(shown_titles(&app, cx), ["rec", "old"]);
+    // Recording: the time shows, the tooltip names the file, and the file
+    // that grows stays out of the list.
+    set(DaemonState::Running(status(true)), cx);
+    cx.update_window(handle, |_, window, _| {
+        assert!(window.find("recording-time").visible());
+        let label = window.find("record-toggle").label().unwrap().to_string();
+        assert!(label.contains("rec.mkv"), "{label}");
+    })
+    .unwrap();
+    assert_eq!(shown_titles(&app, cx), ["old"]);
+    // Stopped: the file is back.
+    set(DaemonState::Running(status(false)), cx);
+    assert_eq!(shown_titles(&app, cx), ["rec", "old"]);
+    // A click with no daemon behind the socket reports the error.
+    cx.update_window(handle, |_, window, cx| window.click("record-toggle", cx))
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("record-toggle").disabled(), Some(true));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 async fn theme_action_changes_the_look(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
