@@ -172,7 +172,8 @@ impl Importer {
         // `f.device`. The FFmpeg lock guards the immediate context.
         unsafe {
             let raw = frame.as_mut_ptr();
-            let dst = ID3D11Texture2D::from_raw_borrowed(&(*raw).data[0].cast::<c_void>())
+            let dst_raw = (*raw).data[0].cast::<c_void>();
+            let dst = ID3D11Texture2D::from_raw_borrowed(&dst_raw)
                 .ok_or_else(|| ImportError::new("D3D11 frame without a texture"))?;
             let slice = (*raw).data[1] as usize as u32;
             let hw = &*f.hwctx;

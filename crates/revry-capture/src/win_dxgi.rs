@@ -32,7 +32,8 @@ use windows::Win32::Graphics::Direct3D11::{
     ID3D11Device, ID3D11DeviceContext, ID3D11Multithread, ID3D11Texture2D,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
-    DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
+    DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020, DXGI_FORMAT_B8G8R8A8_UNORM,
+    DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_NOT_CURRENTLY_AVAILABLE,
@@ -65,6 +66,8 @@ const _: () = {
 const RETRY: Duration = Duration::from_millis(500);
 /// How long other open errors may last before the backend stops.
 const FATAL_GRACE: Duration = Duration::from_secs(5);
+/// Poll period for a new image when the desktop is still.
+const POLL_NS: u64 = 4_000_000;
 /// How often "active" checks the monitor of the focused window.
 const MONITOR_CHECK: Duration = Duration::from_secs(1);
 
@@ -311,7 +314,14 @@ fn open_duplication(
     // any failure plain `DuplicateOutput` is tried.
     let dupl1 = output.cast::<IDXGIOutput5>().and_then(|o5| unsafe {
         let prev = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        let r = o5.DuplicateOutput1(device, 0, &[DXGI_FORMAT_B8G8R8A8_UNORM]);
+        // DEBUG bench switch: REVRY_DBG=fp16 offers FP16 too, as OBS does.
+        let fp16 = std::env::var("REVRY_DBG").is_ok_and(|v| v == "fp16");
+        let formats: &[_] = if fp16 {
+            &[DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_B8G8R8A8_UNORM]
+        } else {
+            &[DXGI_FORMAT_B8G8R8A8_UNORM]
+        };
+        let r = o5.DuplicateOutput1(device, 0, formats);
         if !prev.is_invalid() {
             SetThreadDpiAwarenessContext(prev);
         }
@@ -381,7 +391,7 @@ fn create_device(adapter: &IDXGIAdapter, luid: LUID) -> Result<D3d, OpenError> {
     match context.cast::<ID3D11Multithread>() {
         // SAFETY: a plain flag on a live context.
         Ok(mt) => unsafe {
-            let _ = mt.SetMultithreadProtected(true.into());
+            let _ = mt.SetMultithreadProtected(true);
         },
         Err(e) => log::warn!("dxgi: no ID3D11Multithread: {e}"),
     }
@@ -706,6 +716,13 @@ fn run_loop(
     let mut textures = TexturePool::default();
     // The device of a lost duplication, to use again.
     let mut spare: Option<D3d> = None;
+    // DEBUG: presents, images copied, frames sent, full channel, no texture.
+    let mut dbg = [0u64; 5];
+    let mut dbg_at = Instant::now();
+    // No acquire before this time (ns): the last poll found no new image.
+    let mut next_poll = 0u64;
+    // The last slot that found the channel full.
+    let mut full_slot: Option<u64> = None;
     // The staging texture or the pointer changed since the last sent frame.
     let mut dirty = false;
     let mut got_first = false;
@@ -728,6 +745,8 @@ fn run_loop(
                 }
                 Err(OpenError::Transient(_)) => fatal_since = None,
                 Err(OpenError::Fatal(e)) => {
+                    // A removed device (GPU reset) fails here: do not keep it.
+                    spare = None;
                     if fatal_since.get_or_insert_with(Instant::now).elapsed() >= FATAL_GRACE {
                         report_error(&error, e);
                         return;
@@ -770,22 +789,62 @@ fn run_loop(
             }
         }
 
+        // Acquire only when a frame can go out: no free slot yet, or the
+        // consumer is behind. A monitor above the target rate presents more
+        // often than the pacer takes frames, and AcquireNextFrame holds the
+        // device lock while it waits, which blocks the encoder's copy.
+        // DXGI keeps the newest image, so a later acquire gets it.
+        if got_first {
+            let now = monotonic_ns();
+            let at = if sender.is_full() {
+                now + 2_000_000
+            } else if pacer.slot_for(now).is_none() {
+                // The next slot takes a frame from its midpoint on.
+                pacer.last_slot().map_or(now, |l| {
+                    pacer.slot_ns(l + 1).saturating_sub(pacer.period_ns() / 2)
+                })
+            } else {
+                now
+            }
+            .max(next_poll);
+            if at > now {
+                thread::sleep(Duration::from_nanos((at - now).clamp(500_000, 20_000_000)));
+                continue;
+            }
+        }
         let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
         let mut resource = None;
-        let res = unsafe {
-            d.dupl
-                .AcquireNextFrame(timeout_ms, &mut info, &mut resource)
-        };
+        // After the first frame, never wait in AcquireNextFrame: it holds
+        // the device lock while it waits, which blocks the encoder.
+        let wait_ms = if got_first { 0 } else { timeout_ms };
+        let res = unsafe { d.dupl.AcquireNextFrame(wait_ms, &mut info, &mut resource) };
 
+        if dbg_at.elapsed() >= Duration::from_secs(5) {
+            log::info!(
+                "dxgi dbg 5s: presents {} copied {} sent {} full {} nopool {}",
+                dbg[0],
+                dbg[1],
+                dbg[2],
+                dbg[3],
+                dbg[4]
+            );
+            dbg = [0; 5];
+            dbg_at = Instant::now();
+        }
         match res {
             Ok(()) => {
+                if info.LastPresentTime != 0 {
+                    dbg[0] += 1;
+                }
                 if update_cursor(&d.dupl, &info, &mut cursor) {
                     dirty = true;
                 }
                 // `LastPresentTime == 0`: pointer-only update, the desktop
                 // image did not change.
+                // DEBUG bench switch: REVRY_DBG=acquire copies nothing.
+                let acquire_only = std::env::var("REVRY_DBG").is_ok_and(|v| v == "acquire");
                 let acquired = resource
-                    .filter(|_| info.LastPresentTime != 0)
+                    .filter(|_| info.LastPresentTime != 0 && (!acquire_only || !got_first))
                     .and_then(|r| r.cast::<ID3D11Texture2D>().ok());
                 let copied = acquired.map(|tex| {
                     let mut desc = D3D11_TEXTURE2D_DESC::default();
@@ -812,11 +871,18 @@ fn run_loop(
                         report_error(&error, e);
                         return;
                     }
-                    Some(Ok(())) => dirty = true,
+                    Some(Ok(())) => {
+                        dbg[1] += 1;
+                        dirty = true
+                    }
                     None => {}
                 }
             }
             Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => {
+                // No new image: poll again in a few ms, not in a tight loop.
+                if got_first {
+                    next_poll = monotonic_ns() + POLL_NS;
+                }
                 if !got_first {
                     idle_timeouts += 1;
                     if idle_timeouts == 100 {
@@ -855,7 +921,20 @@ fn run_loop(
             continue;
         };
         let pts_ns = monotonic_ns();
-        if pacer.slot_for(pts_ns).is_none() {
+        let Some(slot) = pacer.slot_for(pts_ns) else {
+            continue;
+        };
+        // The consumer is behind: keep the image for a later slot, and
+        // count the slot once, not once per present.
+        if sender.is_full() {
+            dbg[3] += 1;
+            if full_slot != Some(slot) {
+                full_slot = Some(slot);
+                if let Ok(mut d) = diag.lock() {
+                    d.dropped += 1;
+                    d.channel_full += 1;
+                }
+            }
             continue;
         }
         dirty = false;
@@ -866,6 +945,11 @@ fn run_loop(
         };
         match data {
             Ok(data) => {
+                if data.is_none() {
+                    dbg[4] += 1;
+                } else {
+                    dbg[2] += 1;
+                }
                 if !deliver(
                     data,
                     (w, h),

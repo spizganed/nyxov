@@ -204,11 +204,13 @@ pub fn nvenc_options(rec: &Recommended, b_frames: u32) -> Result<EncoderOptions,
             o.push(("multipass", mp.into()));
         }
     }
+    // DEBUG bench switch: REVRY_DBG=noaq turns both AQ modes off.
+    let noaq = std::env::var("REVRY_DBG").is_ok_and(|v| v == "noaq");
     if let Some(v) = rec.spatial_aq {
-        o.push(("spatial-aq", flag(v)));
+        o.push(("spatial-aq", flag(v && !noaq)));
     }
     if let Some(v) = rec.temporal_aq {
-        o.push(("temporal-aq", flag(v)));
+        o.push(("temporal-aq", flag(v && !noaq)));
     }
     o.push(("bf", b_frames.to_string()));
     o.push(("g", gop_frames(rec).to_string()));

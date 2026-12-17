@@ -949,6 +949,26 @@ impl VideoLoop<'_> {
 
     /// Takes a new frame. Returns `false` when the pipeline must stop.
     fn on_frame(&mut self, frame: CapturedFrame) -> bool {
+        // DEBUG bench switch: REVRY_DBG=capture drops every frame here;
+        // REVRY_DBG=copy imports (GPU copy) and then drops it.
+        static DBG: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        let dbg = DBG.get_or_init(|| std::env::var("REVRY_DBG").unwrap_or_default());
+        if dbg == "capture" {
+            return true;
+        }
+        #[cfg(target_os = "windows")]
+        if dbg == "copy" {
+            let _ = import_d3d11(
+                &frame,
+                0,
+                self.importer.as_mut(),
+                self.flags,
+                None,
+                &mut self.err_log,
+                &mut self.import_streak,
+            );
+            return true;
+        }
         // Before the acquire wait: the wait must not move the frame clock.
         let (pts, arrived) = (frame.pts_ns, Instant::now());
         #[cfg(target_os = "linux")]
