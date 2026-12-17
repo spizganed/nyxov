@@ -1,15 +1,22 @@
 name: release
 
-# Runs only on a version tag. It never runs on a push to a branch.
+# Runs on a version tag. A manual run builds the files for testing and
+# publishes nothing. It never runs on a push to a branch.
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to stamp (no tag is made)
+        default: 0.1.0-rc.13
 
 permissions:
   contents: read
 
 env:
   CARGO_TERM_COLOR: always
+  REF: ${{ inputs.version && format('v{0}', inputs.version) || github.ref_name }}
 
 jobs:
   linux:
@@ -40,7 +47,7 @@ jobs:
           save-if: false
       - name: Stamp the tag version
         run: |
-          ver="${GITHUB_REF_NAME#v}"
+          ver="${REF#v}"
           case "$ver" in *[!0-9A-Za-z.+-]*|"") echo "bad tag $ver"; exit 1;; esac
           sed -i "s/^version = \".*\"/version = \"$ver\"/" Cargo.toml packaging/linux/Packager.toml
           cargo update --workspace
@@ -75,13 +82,13 @@ jobs:
       - name: Package rpm
         run: |
           # rpm rejects "-" in a version; "~" also sorts 0.1.0~rc.2 before 0.1.0.
-          ver=$(echo "${GITHUB_REF_NAME#v}" | tr - '~')
+          ver=$(echo "${REF#v}" | tr - '~')
           cargo generate-rpm -p crates/revry-cli \
             --metadata-overwrite packaging/linux/rpm.toml#package.metadata.generate-rpm \
             --set-metadata "version = \"$ver\""
       - name: Package tarball
         run: |
-          ver="${GITHUB_REF_NAME#v}"
+          ver="${REF#v}"
           d="revry-$ver-x86_64-linux"
           mkdir -p "dist/$d"
           cp target/release/revry target/release/revry-daemon target/release/revry-ui "dist/$d/"
@@ -93,7 +100,7 @@ jobs:
       - name: Stage Linux artifacts
         run: |
           # The in-app updater looks up these exact names.
-          ver="${GITHUB_REF_NAME#v}"
+          ver="${REF#v}"
           mkdir -p out
           cp dist/*.tar.gz target/packager/*.deb out/
           # GitHub renames "~" to "." on upload. Do it first, so SHA256SUMS
@@ -102,7 +109,7 @@ jobs:
           cp target/packager/*.AppImage "out/Revry-$ver-x86_64.AppImage"
       - name: Prepare the AUR revry PKGBUILD checksum
         run: |
-          ver="${GITHUB_REF_NAME#v}"
+          ver="${REF#v}"
           curl -fsSL -o src.tar.gz "https://github.com/${GITHUB_REPOSITORY}/archive/refs/tags/v$ver.tar.gz"
           sum=$(sha256sum src.tar.gz | awk '{print $1}')
           # makepkg rejects "-" in pkgver: 0.1.0-rc.2 becomes 0.1.0_rc.2.
@@ -169,7 +176,7 @@ jobs:
       - name: Stamp the tag version
         shell: pwsh
         run: |
-          $ver = $env:GITHUB_REF_NAME -replace '^v', ''
+          $ver = $env:REF -replace '^v', ''
           if ($ver -notmatch '^[0-9A-Za-z.+-]+$') { throw "bad tag $ver" }
           $files = @("Cargo.toml", "packaging\linux\Packager.toml")
           foreach ($f in $files) {
@@ -217,7 +224,7 @@ jobs:
       - name: Package Inno Setup installer
         shell: pwsh
         run: |
-          $ver = $env:GITHUB_REF_NAME -replace '^v', ''
+          $ver = $env:REF -replace '^v', ''
           $stageDir = Join-Path $env:GITHUB_WORKSPACE "dist\windows"
           $outDir = Join-Path $env:GITHUB_WORKSPACE "out"
           New-Item -ItemType Directory -Path $outDir -Force | Out-Null
@@ -243,6 +250,7 @@ jobs:
           if-no-files-found: error
 
   publish:
+    if: github.event_name == 'push'
     needs: [linux, windows]
     runs-on: ubuntu-latest
     permissions:
