@@ -147,13 +147,44 @@ impl DaemonState {
     }
 }
 
-/// Send one request and read the answer.
-pub fn request(socket: &Path, req: &Request) -> io::Result<Response> {
-    let mut stream = IpcStream::connect(socket)?;
+fn open(socket: &Path) -> io::Result<IpcStream> {
+    let stream = IpcStream::connect(socket)?;
     stream.set_read_timeout(Some(IPC_TIMEOUT))?;
     stream.set_write_timeout(Some(IPC_TIMEOUT))?;
-    ipc::write_frame(&mut stream, req)?;
-    ipc::read_frame(&mut stream)
+    Ok(stream)
+}
+
+fn exchange(stream: &mut IpcStream, req: &Request) -> io::Result<Response> {
+    ipc::write_frame(stream, req)?;
+    ipc::read_frame(stream)
+}
+
+/// Send one request and read the answer.
+pub fn request(socket: &Path, req: &Request) -> io::Result<Response> {
+    exchange(&mut open(socket)?, req)
+}
+
+/// The connection that `poll` keeps between calls.
+static STATUS_LINK: Mutex<Option<(PathBuf, IpcStream)>> = Mutex::new(None);
+
+/// `Status` over the kept connection. A dead one is replaced once.
+fn request_status(socket: &Path) -> io::Result<Response> {
+    let mut slot = STATUS_LINK.lock().unwrap_or_else(|e| e.into_inner());
+    let kept = slot.take().filter(|(path, _)| path == socket);
+    let reused = kept.is_some();
+    let mut stream = match kept {
+        Some((_, stream)) => stream,
+        None => open(socket)?,
+    };
+    let mut res = exchange(&mut stream, &Request::Status);
+    if res.is_err() && reused {
+        stream = open(socket)?;
+        res = exchange(&mut stream, &Request::Status);
+    }
+    if res.is_ok() {
+        *slot = Some((socket.to_path_buf(), stream));
+    }
+    res
 }
 
 /// Ask the daemon to flush the replay buffer to a clip file. Uses the longer
@@ -231,7 +262,7 @@ pub fn shrink(
 
 /// Poll once. A missing socket or a refused connection means not running.
 pub fn poll(socket: &Path) -> DaemonState {
-    match request(socket, &Request::Status) {
+    match request_status(socket) {
         Ok(Response::Status(s)) => DaemonState::Running(s),
         Ok(Response::Error(e)) => DaemonState::Failed(e),
         Ok(other) => DaemonState::Failed(crate::i18n::tf(
