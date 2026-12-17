@@ -110,14 +110,16 @@ fn play_samples(samples: Vec<f32>) {
     std::thread::sleep(len.min(Duration::from_millis(50)));
 }
 
-/// Play the save sound `sound` and block until it ends. Errors are logged.
-pub fn play(sound: CueSound) {
-    play_samples(samples(sound));
+/// Play the save sound `sound` at `volume` percent (0-100) and block until it
+/// ends. Errors are logged.
+pub fn play(sound: CueSound, volume: u8) {
+    let gain = f32::from(volume.min(100)) / 100.0;
+    play_samples(samples(sound).into_iter().map(|s| s * gain).collect());
 }
 
 /// Play the save chime and block until it ends. Errors are logged.
 pub fn play_chime() {
-    play(CueSound::Chime);
+    play(CueSound::Chime, 100);
 }
 
 /// Play the error chime and block until it ends. Errors are logged.

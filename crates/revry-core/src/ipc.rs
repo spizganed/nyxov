@@ -54,6 +54,8 @@ pub enum Request {
     /// Play a save sound once (the Settings preview). The daemon answers
     /// `Ok` at once; the sound plays in the background.
     PreviewCue(crate::config::CueSound),
+    /// `PreviewCue` at a volume in percent (0-100), for the unsaved slider.
+    PreviewCueAt(crate::config::CueSound, u8),
 }
 
 /// The editor state that a Shrink job applies before the size target.
@@ -579,6 +581,7 @@ mod tests {
             Request::Record(RecordAction::Toggle),
             Request::PreviewCue(crate::config::CueSound::SoftPop),
             Request::PreviewCue(crate::config::CueSound::Off),
+            Request::PreviewCueAt(crate::config::CueSound::Click, 35),
             Request::ConfigureShortcuts,
             Request::Shutdown,
             Request::Info,

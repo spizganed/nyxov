@@ -158,6 +158,7 @@ pub fn reset_recommended(category: Category, config: &mut Config) {
             config.container = d.container;
             config.save_cue = d.save_cue;
             config.cue_sound = d.cue_sound;
+            config.cue_volume = d.cue_volume;
             config.notify = d.notify;
             config.organize_by_game = d.organize_by_game;
             config.hotkey = HotkeyConfig::default();
@@ -673,6 +674,7 @@ mod tests {
         c.save_dir = "/clips".into();
         c.organize_by_game = true;
         c.cue_sound = revry_core::config::CueSound::Retro;
+        c.cue_volume = 20;
         assert!(!is_recommended(Category::Saving, &c));
         reset_recommended(Category::Saving, &mut c);
         assert!(is_recommended(Category::Saving, &c));

@@ -14,6 +14,7 @@ use gpui_kit::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::popover::Popover;
+use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Disableable, IconName, Selectable, Sizable, h_flex, v_flex};
@@ -284,6 +285,7 @@ struct Inputs {
     app: Option<Entity<InputState>>,
     exclude_app: Option<Entity<InputState>>,
     dir: Option<Entity<InputState>>,
+    cue_volume: Option<Entity<SliderState>>,
     nums: Vec<(Num, NumField)>,
 }
 
@@ -937,6 +939,23 @@ impl Setup {
                 }));
             self.inputs.dir = Some(input);
         }
+        if self.inputs.cue_volume.is_none() {
+            let volume = f32::from(self.draft.cue_volume);
+            let slider = cx.new(|_| {
+                SliderState::new()
+                    .min(0.0)
+                    .max(100.0)
+                    .step(1.0)
+                    .default_value(volume)
+            });
+            self._subs
+                .push(cx.subscribe(&slider, |this, _, ev: &SliderEvent, cx| {
+                    let (SliderEvent::Change(v) | SliderEvent::Release(v)) = ev;
+                    let volume = v.start().round() as u8;
+                    this.edit(cx, |c| c.cue_volume = volume);
+                }));
+            self.inputs.cue_volume = Some(slider);
+        }
         if self.inputs.nums.is_empty() {
             for num in Num::ALL {
                 let value = num
@@ -996,6 +1015,10 @@ impl Setup {
             if let Some(dir) = &self.inputs.dir {
                 let value = self.draft.save_dir.display().to_string();
                 dir.update(cx, |s, cx| s.set_value(value, window, cx));
+            }
+            if let Some(slider) = &self.inputs.cue_volume {
+                let volume = f32::from(self.draft.cue_volume);
+                slider.update(cx, |s, cx| s.set_value(volume, window, cx));
             }
             for (num, field) in &self.inputs.nums {
                 let value = num
@@ -1147,14 +1170,17 @@ impl Setup {
         }
     }
 
-    /// Ask the daemon to play `sound` once.
-    fn preview_cue(&mut self, sound: CueSound, cx: &mut Context<Self>) {
+    /// Ask the daemon to play `sound` once at `volume` percent.
+    fn preview_cue(&mut self, sound: CueSound, volume: u8, cx: &mut Context<Self>) {
         self.cue_error = None;
         cx.spawn(async move |this, cx| {
             let reply = cx
                 .background_executor()
                 .spawn(async move {
-                    crate::daemon::request(&ipc::socket_path(), &ipc::Request::PreviewCue(sound))
+                    crate::daemon::request(
+                        &ipc::socket_path(),
+                        &ipc::Request::PreviewCueAt(sound, volume),
+                    )
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -2085,6 +2111,7 @@ impl Setup {
                 });
             },
         );
+        let volume = self.draft.cue_volume;
         let control = v_flex()
             .max_w_full()
             .items_end()
@@ -2097,9 +2124,29 @@ impl Setup {
                         .label(t("Preview"))
                         .tooltip(crate::i18n::t("Play the save sound now"))
                         .disabled(!self.daemon_running || sound == CueSound::Off)
-                        .on_click(cx.listener(move |this, _, _, cx| this.preview_cue(sound, cx))),
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.preview_cue(sound, volume, cx)),
+                        ),
                 ),
             )
+            .when_some(self.inputs.cue_volume.as_ref(), |el, slider| {
+                el.child(
+                    h_flex()
+                        .id("cue-volume")
+                        .gap(space::MD)
+                        .child(note(t("Volume"), look))
+                        .child(
+                            div().w(crate::tokens::player::VOLUME_W).child(
+                                Slider::new(slider)
+                                    .horizontal()
+                                    .disabled(sound == CueSound::Off)
+                                    .accessibility_label(t("Volume")),
+                            ),
+                        )
+                        .child(note(format!("{volume} %"), look))
+                        .test_support(),
+                )
+            })
             .when_some(self.cue_error.clone(), |el, e| {
                 el.child(error_line("cue-error", e, look))
             });

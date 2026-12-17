@@ -859,8 +859,20 @@ impl Daemon {
         }
     }
 
+    /// Play a save sound once in the background.
+    fn preview_cue(&self, sound: CueSound, volume: u8) -> Response {
+        match std::thread::Builder::new()
+            .name("revry-cue-preview".into())
+            .spawn(move || cue::play(sound, volume))
+        {
+            Ok(_) => Response::Ok,
+            Err(e) => Response::Error(format!("cue thread: {e}")),
+        }
+    }
+
     fn cue(&self, path: &Path) {
-        let (sound, notify) = (self.cue_sound(), self.config.notify);
+        let (sound, notify, volume) =
+            (self.cue_sound(), self.config.notify, self.config.cue_volume);
         if sound == CueSound::Off && !notify {
             return;
         }
@@ -871,7 +883,7 @@ impl Daemon {
                 if notify {
                     cue::notify_saved(&path);
                 }
-                cue::play(sound);
+                cue::play(sound, volume);
             });
     }
 
@@ -920,16 +932,8 @@ impl Daemon {
                 self.set_paused(false);
                 Response::Ok
             }
-            Request::PreviewCue(sound) => {
-                let sound = *sound;
-                match std::thread::Builder::new()
-                    .name("revry-cue-preview".into())
-                    .spawn(move || cue::play(sound))
-                {
-                    Ok(_) => Response::Ok,
-                    Err(e) => Response::Error(format!("cue thread: {e}")),
-                }
-            }
+            Request::PreviewCue(sound) => self.preview_cue(*sound, self.config.cue_volume),
+            Request::PreviewCueAt(sound, volume) => self.preview_cue(*sound, *volume),
             Request::Toggle => {
                 self.toggle_paused();
                 Response::Status(self.status())

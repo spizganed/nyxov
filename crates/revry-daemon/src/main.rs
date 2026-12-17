@@ -51,7 +51,7 @@ fn main() -> ExitCode {
             log::error!("unknown sound {name}");
             return ExitCode::FAILURE;
         };
-        revry_daemon::cue::play(sound);
+        revry_daemon::cue::play(sound, 100);
         return ExitCode::SUCCESS;
     }
     revry_core::logger::to_file("revry-daemon.log");

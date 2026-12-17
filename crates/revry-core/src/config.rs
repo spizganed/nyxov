@@ -230,6 +230,10 @@ pub struct Config {
     pub save_cue: bool,
     /// Which sound `save_cue` plays. `off` is the same as `save_cue = false`.
     pub cue_sound: CueSound,
+    /// Loudness of the save sound in percent. 100 is the full sound; a value
+    /// out of 0-100 is clamped.
+    #[serde(deserialize_with = "clamp_percent")]
+    pub cue_volume: u8,
     /// Show a desktop notification when a clip is saved.
     pub notify: bool,
     /// Profile generation to use (for example `turing`). Empty: probe.
@@ -257,6 +261,7 @@ impl Default for Config {
             hotkey: HotkeyConfig::default(),
             save_cue: true,
             cue_sound: CueSound::Chime,
+            cue_volume: 100,
             notify: false,
             profile: None,
             gpu: None,
@@ -419,6 +424,10 @@ impl Config {
     }
 }
 
+fn clamp_percent<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    Ok(i64::deserialize(d)?.clamp(0, 100) as u8)
+}
+
 /// The keys of each table that Revry writes. `save` removes these when the
 /// config does not set them. `table` is the dotted name; "" is the root.
 fn known_keys(table: &str) -> &'static [&'static str] {
@@ -434,6 +443,7 @@ fn known_keys(table: &str) -> &'static [&'static str] {
             "hotkey",
             "save_cue",
             "cue_sound",
+            "cue_volume",
             "notify",
             "profile",
             "gpu",
@@ -725,6 +735,18 @@ mod tests {
     }
 
     #[test]
+    fn cue_volume_defaults_and_clamps() {
+        assert_eq!(Config::from_toml("").unwrap().cue_volume, 100);
+        let volume =
+            |v: &str| Config::from_toml(&format!("cue_volume = {v}\n")).map(|c| c.cue_volume);
+        assert_eq!(volume("35").unwrap(), 35);
+        assert_eq!(volume("0").unwrap(), 0);
+        assert_eq!(volume("250").unwrap(), 100);
+        assert_eq!(volume("-5").unwrap(), 0);
+        assert!(volume("\"loud\"").is_err());
+    }
+
+    #[test]
     fn parses_each_cue_sound() {
         for sound in CueSound::ALL {
             let c = Config::from_toml(&format!("cue_sound = \"{}\"\n", sound.name())).unwrap();
@@ -813,6 +835,7 @@ mod tests {
             },
             save_cue: false,
             cue_sound: CueSound::Retro,
+            cue_volume: 40,
             notify: true,
             profile: Some("turing".into()),
             gpu: Some("igpu".into()),
