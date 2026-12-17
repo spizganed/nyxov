@@ -1473,7 +1473,6 @@ impl RevryApp {
         let pill =
             |ix: usize, label: SharedString, game: Option<String>, cx: &mut Context<Self>| {
                 toggle(Button::new(("game-pill", ix)), self.game == game, &look)
-                    .small()
                     .flex_shrink_0()
                     .label(label)
                     .on_click(cx.listener(move |this, _, _, cx| this.set_game(game.clone(), cx)))
@@ -2441,7 +2440,6 @@ impl RevryApp {
                                 .child(
                                     Button::new(("card-favorite", id))
                                         .ghost()
-                                        .small()
                                         .child({
                                             let icon = favorite_icon(favorited, &look);
                                             match star_pop_n {
@@ -2478,7 +2476,6 @@ impl RevryApp {
                                 .child(
                                     Button::new(("card-menu", id))
                                         .ghost()
-                                        .small()
                                         .icon(Icon::new(IconName::EllipsisVertical).text_color(
                                             Look::mix(
                                                 look.c(|p| p.text_muted),
