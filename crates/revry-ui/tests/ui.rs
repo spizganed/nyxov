@@ -44,6 +44,17 @@ fn options(save_dir: &Path, cache: &Path) -> AppOptions {
 }
 
 async fn open(opts: AppOptions, cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<RevryApp>) {
+    // Keep the app off the real state dir: a real `last-crash.toml` would
+    // show the crash banner in every test.
+    static STATE: std::sync::Once = std::sync::Once::new();
+    // SAFETY: every test runs this before the app starts; `Once` makes the
+    // other tests wait, and std guards its own env reads with a lock.
+    STATE.call_once(|| unsafe {
+        std::env::set_var(
+            "REVRY_STATE_DIR",
+            Path::new(env!("CARGO_TARGET_TMPDIR")).join("ui-state"),
+        )
+    });
     cx.update(|cx| ui::init(&opts, cx));
     let out = cx
         .update(|cx| {

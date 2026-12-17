@@ -438,8 +438,12 @@ fn merge(old: &mut Table, new: &Table, name: &str) {
 
 /// Folder for Revry state and the daemon log: `%LOCALAPPDATA%\revry` on
 /// Windows, `$XDG_STATE_HOME/revry` (else `$HOME/.local/state/revry`) on
-/// Unix.
+/// Unix. `REVRY_STATE_DIR` overrides it (tests use it to keep off the real
+/// state).
 pub fn state_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("REVRY_STATE_DIR").filter(|d| !d.is_empty()) {
+        return dir.into();
+    }
     #[cfg(windows)]
     let base = std::env::var_os("LOCALAPPDATA")
         .filter(|d| !d.is_empty())
