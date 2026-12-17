@@ -27,13 +27,13 @@ use windows::Win32::Media::Audio::{
     AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_LOOPBACK,
     AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, AUDIOCLIENT_ACTIVATION_PARAMS,
     AUDIOCLIENT_ACTIVATION_PARAMS_0, AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
-    AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS, ActivateAudioInterfaceAsync, AudioSessionStateExpired,
-    DEVICE_STATE_ACTIVE, EDataFlow, IActivateAudioInterfaceAsyncOperation,
-    IActivateAudioInterfaceCompletionHandler, IActivateAudioInterfaceCompletionHandler_Impl,
-    IAudioCaptureClient, IAudioClient, IAudioSessionControl, IAudioSessionControl2,
-    IAudioSessionEnumerator, IAudioSessionManager2, IMMDeviceEnumerator, MMDeviceEnumerator,
-    PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE, VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
-    WAVEFORMATEX, eCapture, eConsole, eRender,
+    AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS, ActivateAudioInterfaceAsync, AudioSessionStateActive,
+    AudioSessionStateExpired, DEVICE_STATE_ACTIVE, EDataFlow,
+    IActivateAudioInterfaceAsyncOperation, IActivateAudioInterfaceCompletionHandler,
+    IActivateAudioInterfaceCompletionHandler_Impl, IAudioCaptureClient, IAudioClient,
+    IAudioSessionControl, IAudioSessionControl2, IAudioSessionEnumerator, IAudioSessionManager2,
+    IMMDeviceEnumerator, MMDeviceEnumerator, PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE,
+    VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, WAVEFORMATEX, eCapture, eConsole, eRender,
 };
 use windows::Win32::System::Com::STGM_READ;
 use windows::Win32::System::Com::StructuredStorage::{
@@ -582,7 +582,11 @@ fn snapshot_processes() -> HashMap<u32, ProcessEntry> {
 }
 
 /// Enumerate non-expired audio sessions on all active render endpoints.
-fn enumerate_sessions(enumerator: &IMMDeviceEnumerator) -> Vec<(u32, Option<String>)> {
+/// `active_only`: only sessions that play now, not idle ones.
+fn enumerate_sessions(
+    enumerator: &IMMDeviceEnumerator,
+    active_only: bool,
+) -> Vec<(u32, Option<String>)> {
     let mut out = Vec::new();
     let Ok(devices) = (unsafe { enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) })
     else {
@@ -616,7 +620,8 @@ fn enumerate_sessions(enumerator: &IMMDeviceEnumerator) -> Vec<(u32, Option<Stri
                 continue;
             };
             if let Ok(state) = unsafe { ctrl.GetState() }
-                && state == AudioSessionStateExpired
+                && (state == AudioSessionStateExpired
+                    || (active_only && state != AudioSessionStateActive))
             {
                 continue;
             }
@@ -683,7 +688,7 @@ fn device_enumerator() -> Option<IMMDeviceEnumerator> {
     unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }.ok()
 }
 
-/// The apps with an audio session now, for the settings list. Works
+/// The apps that play audio now (active sessions), for the settings list. Works
 /// without the daemon.
 pub fn playing_apps() -> Vec<NodeInfo> {
     let _com = ComGuard::init();
@@ -691,7 +696,7 @@ pub fn playing_apps() -> Vec<NodeInfo> {
         return Vec::new();
     };
     let procs = snapshot_processes();
-    enumerate_sessions(&enumerator)
+    enumerate_sessions(&enumerator, true)
         .into_iter()
         .map(|(pid, name)| app_node(pid, name, &procs))
         .collect()
@@ -737,7 +742,7 @@ fn sync_app_streams(
     app_streams: &mut HashMap<u32, AppStream>,
     failed_pids: &mut HashMap<u32, Instant>,
 ) {
-    let sessions = enumerate_sessions(enumerator);
+    let sessions = enumerate_sessions(enumerator, false);
     let procs = snapshot_processes();
 
     // Revry itself (save chime, clip preview) must never be in a capture,
