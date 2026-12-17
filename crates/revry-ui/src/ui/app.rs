@@ -3343,7 +3343,11 @@ impl RevryApp {
                     .setup
                     .as_ref()
                     .is_some_and(|s| s.read(cx).is_recording_key());
-                if !recording {
+                let closed_confirm = self
+                    .setup
+                    .clone()
+                    .is_some_and(|s| s.update(cx, |s, cx| s.dismiss_confirm(cx)));
+                if !recording && !closed_confirm {
                     self.close_setup(window, cx);
                 }
             }

@@ -104,16 +104,22 @@ pub enum Category {
     Audio,
     Saving,
     Appearance,
+    Updates,
+    Help,
+    Setup,
     About,
 }
 
 impl Category {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 9] = [
         Self::Recording,
         Self::Capture,
         Self::Audio,
         Self::Saving,
         Self::Appearance,
+        Self::Updates,
+        Self::Help,
+        Self::Setup,
         Self::About,
     ];
 
@@ -124,15 +130,21 @@ impl Category {
             Self::Audio => crate::i18n::t("Audio"),
             Self::Saving => crate::i18n::t("Saving and keys"),
             Self::Appearance => crate::i18n::t("Appearance"),
+            Self::Updates => crate::i18n::t("Updates"),
+            Self::Help => crate::i18n::t("Help"),
+            Self::Setup => crate::i18n::t("Setup"),
             Self::About => crate::i18n::t("About"),
         }
     }
 
     /// True when the category writes `config.toml` (and so has the
-    /// Recommended reset). Appearance lives in `ui.toml` and About has no
-    /// values to reset.
+    /// Recommended reset). Appearance lives in `ui.toml`; the pages after it
+    /// have no values to reset.
     pub fn in_config(self) -> bool {
-        !matches!(self, Self::Appearance | Self::About)
+        !matches!(
+            self,
+            Self::Appearance | Self::Updates | Self::Help | Self::Setup | Self::About
+        )
     }
 }
 
@@ -163,7 +175,11 @@ pub fn reset_recommended(category: Category, config: &mut Config) {
             config.organize_by_game = d.organize_by_game;
             config.hotkey = HotkeyConfig::default();
         }
-        Category::Appearance | Category::About => {}
+        Category::Appearance
+        | Category::Updates
+        | Category::Help
+        | Category::Setup
+        | Category::About => {}
     }
 }
 

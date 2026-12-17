@@ -35,7 +35,9 @@ gpui_kit::assets::icon_assets!(
         Share2,
         Video,
         Monitor,
-        Save
+        Save,
+        LifeBuoy,
+        Wrench
     ]
 );
 
@@ -45,6 +47,11 @@ pub const VIDEO: &str = "icons/video.svg";
 pub const MONITOR: &str = "icons/monitor.svg";
 /// Floppy disk: the Saving settings.
 pub const SAVE: &str = "icons/save.svg";
+
+/// Life buoy: the Help settings.
+pub const LIFE_BUOY: &str = "icons/life-buoy.svg";
+/// Wrench: the Setup settings.
+pub const WRENCH: &str = "icons/wrench.svg";
 
 /// The asset source of the app: the extra icons, then the gpui-kit icons.
 pub struct Assets;
@@ -70,7 +77,9 @@ mod tests {
 
     #[test]
     fn serves_the_extra_icons_and_the_kit_icons() {
-        for path in [VOLUME_ON, VOLUME_X, PENCIL, TRASH, SAVE, VIDEO, MONITOR] {
+        for path in [
+            VOLUME_ON, VOLUME_X, PENCIL, TRASH, SAVE, VIDEO, MONITOR, LIFE_BUOY, WRENCH,
+        ] {
             let bytes = Assets.load(path).unwrap().unwrap();
             assert!(bytes.starts_with(b"<svg"), "{path}");
         }

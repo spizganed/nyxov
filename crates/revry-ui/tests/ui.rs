@@ -1763,39 +1763,91 @@ async fn running_app_picker_adds_an_app_to_the_allowlist(cx: &mut TestAppContext
     .unwrap();
 }
 
+/// Open the settings page of `category`.
+fn click_category(
+    window: &mut gpui_kit::Window,
+    category: revry_ui::setup::Category,
+    cx: &mut App,
+) {
+    let ix = revry_ui::setup::Category::ALL
+        .iter()
+        .position(|c| *c == category)
+        .unwrap();
+    window.click(("settings-category", ix), cx);
+    window.render_frame(cx);
+}
+
 #[gpui_kit::test]
-async fn about_shows_the_version_and_the_links(cx: &mut TestAppContext) {
+async fn updates_page_checks_for_updates(cx: &mut TestAppContext) {
     use revry_ui::setup::Category;
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     let (handle, _app) = recording_settings(dir.path(), cache.path(), cx).await;
-    let about = Category::ALL
-        .iter()
-        .position(|c| *c == Category::About)
-        .unwrap();
     cx.update_window(handle, |_, window, cx| {
-        window.click(("settings-category", about), cx);
-        window.render_frame(cx);
-        assert!(window.find("about-version").visible());
+        click_category(window, Category::Updates, cx);
         assert!(window.find("check-update").visible());
         assert!(window.find("update-mode").visible());
         // No release API in this test: Check now does nothing.
         window.click("check-update", cx);
         window.render_frame(cx);
         assert!(window.find("update-status").visible());
-        // The links sit below the fold.
-        window.scroll(
-            "settings-content",
-            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-2000.))),
-            cx,
-        );
-        window.render_frame(cx);
-        // GitHub, Releases, Report a bug, Ko-fi.
-        for ix in 0..4usize {
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn help_page_holds_the_diagnostics_and_the_bug_link(cx: &mut TestAppContext) {
+    use revry_ui::setup::Category;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let (handle, _app) = recording_settings(dir.path(), cache.path(), cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        click_category(window, Category::Help, cx);
+        assert!(window.find("open-logs-folder").visible());
+        assert!(window.find(("about-link", 2usize)).visible());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn about_shows_the_version_and_the_links(cx: &mut TestAppContext) {
+    use revry_ui::setup::Category;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let (handle, _app) = recording_settings(dir.path(), cache.path(), cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        click_category(window, Category::About, cx);
+        assert!(window.find("about-version").visible());
+        // Releases and Ko-fi.
+        for ix in [1usize, 3] {
             assert!(window.find(("about-link", ix)).visible(), "link {ix}");
         }
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+async fn setup_page_asks_before_it_opens_the_wizard(cx: &mut TestAppContext) {
+    use revry_ui::setup::Category;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let (handle, app) = recording_settings(dir.path(), cache.path(), cx).await;
+    for (answer, screen) in [
+        ("run-setup-no", ui::Screen::Settings),
+        ("run-setup-yes", ui::Screen::Wizard),
+    ] {
+        cx.update_window(handle, |_, window, cx| {
+            click_category(window, Category::Setup, cx);
+            window.click("run-wizard", cx);
+            window.render_frame(cx);
+            assert!(window.find("run-setup-dialog").visible());
+            window.click(answer, cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update(|cx| assert_eq!(app.read(cx).screen(), screen, "{answer}"));
+    }
 }
 
 fn sha_hex(bytes: &[u8]) -> String {

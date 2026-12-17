@@ -11,25 +11,25 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div,
+    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, div,
 };
 use revry_core::profile::Vendor;
 
 use super::{Diagnostics, HotkeyField, Mode, Num, Setup, SetupEvent, Sources, running_row};
-use crate::assets::{MONITOR, SAVE, VIDEO, VOLUME_ON};
+use crate::assets::{LIFE_BUOY, MONITOR, SAVE, VIDEO, VOLUME_ON, WRENCH};
 use crate::i18n::{Language, t, tf};
 use crate::prefs::CloseAction;
 use crate::setup::{self, BUFFER_CHOICES, Category, FPS_CHOICES, Quality};
 use crate::tokens::{Look, ThemeName, TypePreset, UiScale, size, space, text};
 use crate::ui::stage::reveal;
 use crate::ui::widgets::{
-    Eased, Segment, command_box, error_line, note, recommended_button, section_header, segmented,
-    setting_block, setting_row, settings_card,
+    Eased, Segment, command_box, enter, error_line, note, recommended_button, section_header,
+    segmented, setting_block, setting_row, settings_card,
 };
 use crate::update::{self, UpdateState};
 
-/// The links of the About page: label and address.
+/// The links of the Help and About pages: label and address.
 pub const LINKS: [(&str, &str); 4] = [
     ("GitHub", "https://github.com/spizganed/revry"),
     ("Releases", "https://github.com/spizganed/revry/releases"),
@@ -83,7 +83,10 @@ impl Setup {
             Category::Appearance => {
                 t("Theme, type and size. They change at once and stay on this PC.")
             }
-            Category::About => t("The version, the links and the updates."),
+            Category::Updates => t("The version, and when Revry looks for a new one."),
+            Category::Help => t("Check that Revry works, find its logs, report a bug."),
+            Category::Setup => t("Go through the first-time setup again."),
+            Category::About => t("What Revry is, and where to find it."),
         }
     }
 
@@ -1016,6 +1019,141 @@ impl Setup {
         ]
     }
 
+    fn link_button(ix: usize, label: &'static str, cx: &mut Context<Self>) -> Button {
+        let url = LINKS[ix].1;
+        Button::new(("about-link", ix))
+            .outline()
+            .label(label)
+            .tooltip(url)
+            .on_click(cx.listener(move |_, _, _, cx| cx.open_url(url)))
+    }
+
+    fn updates_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut rows = vec![
+            setting_block(t("Version"), None, self.update_status(look, cx), look)
+                .into_any_element(),
+        ];
+        rows.extend(self.update_mode_rows(look, cx));
+        vec![settings_card("updates-card", None, rows, look)]
+    }
+
+    fn help_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let report = setting_row(
+            t("Found a bug?"),
+            Some(t("Open an issue on GitHub. Paste the diagnostics report into it.").into()),
+            Self::link_button(2, t("Report a bug"), cx),
+            look,
+        )
+        .into_any_element();
+        vec![settings_card(
+            "help-card",
+            None,
+            vec![
+                self.diagnostics_row(look, cx),
+                self.logs_folder_row(look, cx),
+                report,
+            ],
+            look,
+        )]
+    }
+
+    fn setup_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let run = setting_row(
+            t("Run first-time setup again"),
+            Some(t("Open the first-launch setup with your current settings").into()),
+            Button::new("run-wizard")
+                .outline()
+                .icon(IconName::RotateCw)
+                .label(t("Run setup again"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.run_setup_confirm = true;
+                    cx.notify();
+                })),
+            look,
+        )
+        .into_any_element();
+        #[allow(unused_mut)]
+        let mut cards = vec![settings_card("setup-card", None, vec![run], look)];
+        #[cfg(not(target_os = "windows"))]
+        if let update::InstallKind::AppImage(image) = &self.opts.install {
+            cards.push(settings_card(
+                "uninstall-card",
+                None,
+                vec![self.uninstall_row(image, look, cx)],
+                look,
+            ));
+        }
+        cards
+    }
+
+    /// The confirmation over the Setup page.
+    fn run_setup_dialog(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.run_setup_confirm {
+            return None;
+        }
+        let card = v_flex()
+            .id("run-setup-dialog")
+            .w(size::DIALOG_W)
+            .max_w_full()
+            .p(space::XL)
+            .gap(space::MD)
+            .bg(look.c(|p| p.panel))
+            .border_1()
+            .border_color(look.c(|p| p.border))
+            .rounded(size::RADIUS_LG)
+            .child(
+                div()
+                    .text_size(text::TITLE)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(look.c(|p| p.text))
+                    .child(t("Run first-time setup again?")),
+            )
+            .child(
+                div()
+                    .text_size(text::BODY)
+                    .text_color(look.c(|p| p.text_muted))
+                    .child(t(
+                        "Opens the first-time setup. Your clips and current settings stay until \
+                         you change them.",
+                    )),
+            )
+            .child(
+                h_flex()
+                    .gap(space::SM)
+                    .pt(space::XS)
+                    .child(
+                        Button::new("run-setup-yes")
+                            .primary()
+                            .label(t("Yes"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.run_setup_confirm = false;
+                                cx.emit(SetupEvent::RunWizard);
+                            })),
+                    )
+                    .child(
+                        Button::new("run-setup-no")
+                            .outline()
+                            .label(t("No"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.run_setup_confirm = false;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .test_support();
+        let scrim = div()
+            .id("run-setup-overlay")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(gpui_kit::black().opacity(0.6))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(enter(card, "run-setup-card", cx.reduce_motion()));
+        Some(reveal(scrim, "run-setup-in", cx))
+    }
+
     fn about_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let icon = gpui_kit::img(std::sync::Arc::new(gpui_kit::Image::from_bytes(
             gpui_kit::ImageFormat::Png,
@@ -1058,51 +1196,25 @@ impl Setup {
             .id("about-links")
             .flex_wrap()
             .gap(space::SM)
-            .children(LINKS.into_iter().enumerate().map(|(ix, (label, url))| {
-                Button::new(("about-link", ix))
-                    .outline()
-                    .label(match ix {
-                        1 => t("Releases"),
-                        2 => t("Report a bug"),
-                        3 => t("Support on Ko-fi"),
-                        _ => label,
-                    })
-                    .tooltip(url)
-                    .on_click(cx.listener(move |_, _, _, cx| cx.open_url(url)))
-            }));
-        let mut rows = vec![
-            setting_block(t("Version"), None, self.update_status(look, cx), look)
-                .into_any_element(),
-        ];
-        rows.extend(self.update_mode_rows(look, cx));
-        let support = vec![
-            setting_block(
-                t("Links"),
-                Some(t("Built with FFmpeg, PipeWire, GPUI and gpui-kit.").into()),
-                links,
-                look,
-            )
-            .into_any_element(),
-            self.diagnostics_row(look, cx),
-            self.logs_folder_row(look, cx),
-        ];
-        #[allow(unused_mut)]
-        let mut cards = vec![
-            settings_card("about-card", None, vec![identity.into_any_element()], look)
-                .into_any_element(),
-            settings_card("updates-card", Some(t("Updates")), rows, look),
-            settings_card("support-card", Some(t("Support")), support, look),
-        ];
-        #[cfg(not(target_os = "windows"))]
-        if let update::InstallKind::AppImage(image) = &self.opts.install {
-            cards.push(settings_card(
-                "uninstall-card",
+            .child(Self::link_button(1, t("Releases"), cx))
+            .child(Self::link_button(3, t("Support on Ko-fi"), cx));
+        vec![
+            settings_card("about-card", None, vec![identity.into_any_element()], look),
+            settings_card(
+                "links-card",
                 None,
-                vec![self.uninstall_row(image, look, cx)],
+                vec![
+                    setting_block(
+                        t("Links"),
+                        Some(t("Built with FFmpeg, PipeWire, GPUI and gpui-kit.").into()),
+                        links,
+                        look,
+                    )
+                    .into_any_element(),
+                ],
                 look,
-            ));
-        }
-        cards
+            ),
+        ]
     }
 
     /// Remove the AppImage from this PC: a button, then a confirmation.
@@ -1504,6 +1616,9 @@ impl Setup {
             Category::Appearance => {
                 vec![card("look-card", t("Look"), self.appearance_rows(look, cx))]
             }
+            Category::Updates => self.updates_rows(look, cx),
+            Category::Help => self.help_rows(look, cx),
+            Category::Setup => self.setup_rows(look, cx),
             Category::About => self.about_rows(look, cx),
         }
     }
@@ -1574,6 +1689,9 @@ impl Setup {
             Category::Audio => Icon::empty().path(VOLUME_ON),
             Category::Saving => Icon::empty().path(SAVE),
             Category::Appearance => Icon::new(IconName::Palette),
+            Category::Updates => Icon::new(IconName::RefreshCw),
+            Category::Help => Icon::empty().path(LIFE_BUOY),
+            Category::Setup => Icon::empty().path(WRENCH),
             Category::About => Icon::new(IconName::Info),
         }
     }
@@ -1670,31 +1788,14 @@ impl Setup {
                         )
                         .into_any_element()
                 })
-            }))
-            .child(div().flex_1())
-            .child(
-                Button::new("run-wizard")
-                    .ghost()
-                    .w_full()
-                    .h(size::SEGMENT_H)
-                    .text_color(look.c(|p| p.text_muted))
-                    .child(
-                        h_flex()
-                            .flex_1()
-                            .gap(space::SM)
-                            .child(
-                                Icon::new(IconName::RotateCw)
-                                    .small()
-                                    .text_color(look.c(|p| p.text_muted)),
-                            )
-                            .child(t("Run setup again")),
-                    )
-                    .tooltip(t("Open the first-launch setup with your current settings"))
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(SetupEvent::RunWizard))),
-            );
+            }));
         let recommended: Option<AnyElement> = match category {
             // The GPU card of Recording holds its reset.
-            Category::About | Category::Recording => None,
+            Category::Recording
+            | Category::Updates
+            | Category::Help
+            | Category::Setup
+            | Category::About => None,
             Category::Appearance => {
                 let already = self.look == (ThemeName::default(), TypePreset::default())
                     && look.scale == UiScale::default();
@@ -1768,6 +1869,7 @@ impl Setup {
             .test_support();
         v_flex()
             .id("settings")
+            .relative()
             .size_full()
             .bg(look.c(|p| p.canvas))
             .child(header)
@@ -1782,6 +1884,7 @@ impl Setup {
                         .child(self.dirty_bar(look, cx)),
                 ),
             )
+            .children(self.run_setup_dialog(look, cx))
             .test_support()
     }
 

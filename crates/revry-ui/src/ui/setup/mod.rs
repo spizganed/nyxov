@@ -343,6 +343,8 @@ pub struct Setup {
     /// Asking "Remove Revry from this PC?" (AppImage only).
     uninstall_confirm: bool,
     uninstall_error: Option<String>,
+    /// Asking "Run first-time setup again?".
+    run_setup_confirm: bool,
     save_error: Option<String>,
     /// The "Saved" note and its id, so a late timer does not hide a newer
     /// note.
@@ -493,6 +495,7 @@ impl Setup {
             diagnostics_task: None,
             uninstall_confirm: false,
             uninstall_error: None,
+            run_setup_confirm: false,
             save_error: None,
             saved_note: None,
             note_seq: 0,
@@ -519,6 +522,16 @@ impl Setup {
     /// that is not a value yet. Save then shows the error.
     pub fn is_dirty(&self) -> bool {
         self.draft != self.saved || self.inputs.nums.iter().any(|(_, f)| f.error.is_some())
+    }
+
+    /// Escape closes the confirmation of the Setup page first. True when it
+    /// did.
+    pub fn dismiss_confirm(&mut self, cx: &mut Context<Self>) -> bool {
+        let open = std::mem::take(&mut self.run_setup_confirm);
+        if open {
+            cx.notify();
+        }
+        open
     }
 
     pub fn is_recording_key(&self) -> bool {
@@ -723,7 +736,7 @@ impl Setup {
             self.mode = mode;
             self.page_seq += 1;
             self.recording_key = None;
-            if mode == Mode::Settings(Category::About)
+            if mode == Mode::Settings(Category::Help)
                 && self.opts.background
                 && self.diagnostics == Diagnostics::Idle
             {
