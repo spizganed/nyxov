@@ -125,6 +125,7 @@ impl CudaImporter {
         let device = hw_device(
             ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_CUDA,
             Some(&ordinal.to_string()),
+            &[],
         )?;
         // SAFETY: a CUDA device context has an `AVCUDADeviceContext` as its
         // `hwctx`.

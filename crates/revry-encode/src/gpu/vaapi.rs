@@ -253,6 +253,7 @@ impl VaapiImporter {
         let drm = hw_device(
             ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_DRM,
             Some(&node.to_string_lossy()),
+            &[],
         )?;
         Ok(Self {
             va: Va::load()?,

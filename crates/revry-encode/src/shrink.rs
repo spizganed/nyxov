@@ -1138,7 +1138,14 @@ pub(crate) fn open_video(
             // of the new reference and frees it on close.
             unsafe { (*enc.as_mut_ptr()).hw_frames_ctx = r.into_raw() };
         }
-        None => enc.set_format(fmt),
+        None => {
+            enc.set_format(fmt);
+            if let Some(d) = gpu::adapter_device(c.backend) {
+                // SAFETY: the context is valid and not open. It takes
+                // ownership of the reference and frees it on close.
+                unsafe { (*enc.as_mut_ptr()).hw_device_ctx = d.into_raw() };
+            }
+        }
     }
     enc.set_time_base(ENC_TB);
     enc.set_frame_rate(Some(fps));

@@ -156,19 +156,31 @@ pub fn probe_system() -> Vec<PciGpu> {
 
 #[cfg(target_os = "windows")]
 fn probe_dxgi() -> Vec<PciGpu> {
+    let mut out = Vec::new();
+    for (_, gpu) in dxgi_adapters() {
+        if !out.contains(&gpu) {
+            out.push(gpu);
+        }
+    }
+    out
+}
+
+/// The DXGI hardware adapters with their `EnumAdapters` index, in DXGI
+/// order.
+#[cfg(target_os = "windows")]
+fn dxgi_adapters() -> Vec<(u32, PciGpu)> {
     use windows::Win32::Graphics::Dxgi::{
-        CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_ERROR_NOT_FOUND, IDXGIFactory1,
+        CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1,
     };
 
     let Ok(factory) = (unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }) else {
         return Vec::new();
     };
     let mut out = Vec::new();
+    // `EnumAdapters1` fails with `DXGI_ERROR_NOT_FOUND` past the last one.
     for idx in 0.. {
-        let adapter = match unsafe { factory.EnumAdapters1(idx) } {
-            Ok(a) => a,
-            Err(e) if e.code() == DXGI_ERROR_NOT_FOUND => break,
-            Err(_) => break,
+        let Ok(adapter) = (unsafe { factory.EnumAdapters1(idx) }) else {
+            break;
         };
         let Ok(desc) = (unsafe { adapter.GetDesc1() }) else {
             continue;
@@ -176,16 +188,27 @@ fn probe_dxgi() -> Vec<PciGpu> {
         if (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) != 0 {
             continue;
         }
-        let gpu = PciGpu {
-            vendor_id: desc.VendorId as u16,
-            device_id: desc.DeviceId as u16,
-            vram_bytes: Some(desc.DedicatedVideoMemory as u64),
-        };
-        if !out.contains(&gpu) {
-            out.push(gpu);
-        }
+        out.push((
+            idx,
+            PciGpu {
+                vendor_id: desc.VendorId as u16,
+                device_id: desc.DeviceId as u16,
+                vram_bytes: Some(desc.DedicatedVideoMemory as u64),
+            },
+        ));
     }
     out
+}
+
+/// The DXGI adapter index (`EnumAdapters` order, what FFmpeg's D3D11VA and
+/// QSV devices take) of the PCI GPU `(vendor, device)`: the first adapter
+/// with these IDs.
+#[cfg(target_os = "windows")]
+pub fn dxgi_adapter_index(gpu: (u16, u16)) -> Option<u32> {
+    dxgi_adapters()
+        .into_iter()
+        .find(|(_, g)| (g.vendor_id, g.device_id) == gpu)
+        .map(|(idx, _)| idx)
 }
 
 /// What the GPU encoders can do, from the live probe in `revry-encode`.

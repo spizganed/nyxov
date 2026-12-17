@@ -24,7 +24,6 @@ mod egl;
 #[cfg(target_os = "linux")]
 mod vaapi;
 
-#[cfg(target_os = "linux")]
 use std::ffi::CString;
 #[cfg(target_os = "linux")]
 use std::os::fd::BorrowedFd;
@@ -206,24 +205,30 @@ impl Drop for BufRef {
 // time.
 unsafe impl Send for BufRef {}
 
-/// Creates an FFmpeg hardware device context.
-#[cfg(target_os = "linux")]
+/// Creates an FFmpeg hardware device context. `opts` are the device
+/// options of `av_hwdevice_ctx_create`.
 pub(crate) fn hw_device(
     kind: ffi::AVHWDeviceType,
     device: Option<&str>,
+    opts: &[(&str, &str)],
 ) -> Result<BufRef, ImportError> {
     let dev = device
         .map(CString::new)
         .transpose()
         .map_err(|_| ImportError::new("device name has a NUL byte"))?;
+    let mut dict = ffmpeg_next::Dictionary::new();
+    for (k, v) in opts {
+        dict.set(k, v);
+    }
     let mut out = std::ptr::null_mut();
-    // SAFETY: `out` is a valid out pointer. `dev` lives during the call.
+    // SAFETY: `out` is a valid out pointer. `dev` and `dict` live during
+    // the call; FFmpeg only reads the dictionary.
     let ret = unsafe {
         ffi::av_hwdevice_ctx_create(
             &mut out,
             kind,
             dev.as_ref().map_or(std::ptr::null(), |d| d.as_ptr()),
-            std::ptr::null_mut(),
+            dict.as_mut_ptr(),
             0,
         )
     };
@@ -301,6 +306,7 @@ pub(crate) fn vaapi_upload_frames(
     let device = hw_device(
         ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_VAAPI,
         Some(&node.to_string_lossy()),
+        &[],
     )?;
     hw_frames(
         &device,
@@ -429,7 +435,8 @@ static RENDER_GPU: Mutex<Option<(u16, u16)>> = Mutex::new(None);
 /// Set the GPU that encodes, as PCI `(vendor, device)`: the config `gpu`
 /// pick of the daemon. VA-API import, upload and probe then open its
 /// render node, so import and encode run on one GPU. Without it, VA-API
-/// opens the first render node of the vendor.
+/// opens the first render node of the vendor. On Windows, AMF and QSV
+/// open on its DXGI adapter (see [`adapter_device`]).
 pub fn set_render_gpu(gpu: Option<(u16, u16)>) {
     *RENDER_GPU.lock().unwrap_or_else(PoisonError::into_inner) = gpu;
 }
@@ -437,6 +444,50 @@ pub fn set_render_gpu(gpu: Option<(u16, u16)>) {
 /// The GPU from [`set_render_gpu`].
 pub fn render_gpu() -> Option<(u16, u16)> {
     *RENDER_GPU.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The device for a `backend` encoder of CPU frames on the GPU from
+/// [`set_render_gpu`]. Without it, FFmpeg opens AMF and QSV on the default
+/// DXGI adapter. `None` for other backends, a GPU of another vendor, or a
+/// failure (the encoder then opens on the default adapter).
+///
+/// - AMF: a D3D11VA device on the DXGI adapter of the GPU. FFmpeg's AMF
+///   encoder uses it, or derives its AMF device from it.
+/// - QSV: a QSV device whose D3D11VA child device is on that adapter, as
+///   `-qsv_device <index>` of the ffmpeg CLI.
+#[cfg(target_os = "windows")]
+pub(crate) fn adapter_device(backend: Backend) -> Option<BufRef> {
+    let gpu = render_gpu()?;
+    let vendor = revry_core::gpu::vendor_from_pci(gpu.0)?;
+    let index = match backend {
+        Backend::Amf | Backend::Qsv
+            if crate::backend::hw_backend_for_platform(vendor, true) == backend =>
+        {
+            revry_core::gpu::dxgi_adapter_index(gpu)?.to_string()
+        }
+        _ => return None,
+    };
+    let device = if backend == Backend::Amf {
+        hw_device(
+            ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_D3D11VA,
+            Some(&index),
+            &[],
+        )
+    } else {
+        hw_device(
+            ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_QSV,
+            None,
+            &[("child_device_type", "d3d11va"), ("child_device", &index)],
+        )
+    };
+    device
+        .inspect_err(|e| log::warn!("{backend:?} on DXGI adapter {index}: {e}"))
+        .ok()
+}
+
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn adapter_device(_backend: Backend) -> Option<BufRef> {
+    None
 }
 
 /// The sysfs device of the render node of the PCI GPU `(vendor, device)`.
