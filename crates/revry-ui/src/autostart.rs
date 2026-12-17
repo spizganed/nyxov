@@ -19,6 +19,18 @@ use std::path::{Path, PathBuf};
 const FILE_NAME: &str = "dev.revry.Revry.Daemon.desktop";
 
 #[cfg(not(target_os = "windows"))]
+/// Drop-in for the unit that systemd's xdg-autostart-generator makes of the
+/// entry, below `<config home>`.
+const DROP_IN: &str = "systemd/user/app-dev.revry.Revry.Daemon@autostart.service.d/revry.conf";
+
+#[cfg(not(target_os = "windows"))]
+/// A stop sends SIGTERM to the whole unit by default. The AppImage runtime
+/// then unmounts the image, and the daemon dies of SIGBUS on code it has
+/// not read yet. So stop the daemon alone first; the rest goes after it.
+const DROP_IN_TEXT: &str = "# Written by Revry: stop the daemon before the AppImage runtime.\n\
+                            [Service]\nKillMode=mixed\n";
+
+#[cfg(not(target_os = "windows"))]
 /// Quote one argument of an `Exec` key (Desktop Entry spec).
 fn quote(arg: &str) -> String {
     let mut out = String::from("\"");
@@ -68,24 +80,33 @@ fn entry(exec: &str) -> String {
 }
 
 #[cfg(not(target_os = "windows"))]
-/// Make the entry below `config_home` match `enabled`. A file that is
-/// already right stays untouched.
+/// Make the entry and its unit drop-in below `config_home` match `enabled`.
 pub fn reconcile(config_home: &Path, enabled: bool, exec: &str) -> io::Result<()> {
+    let entry = enabled.then(|| entry(exec));
     let path = config_home.join("autostart").join(FILE_NAME);
-    if !enabled {
-        return match std::fs::remove_file(&path) {
+    sync_file(&path, entry.as_deref())?;
+    sync_file(&config_home.join(DROP_IN), enabled.then_some(DROP_IN_TEXT))
+}
+
+#[cfg(not(target_os = "windows"))]
+/// Write `want` to `path`, or remove it for `None`. A file that is already
+/// right stays untouched.
+fn sync_file(path: &Path, want: Option<&str>) -> io::Result<()> {
+    let Some(want) = want else {
+        return match std::fs::remove_file(path) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),
         };
-    }
-    let want = entry(exec);
-    if std::fs::read_to_string(&path).is_ok_and(|have| have == want) {
+    };
+    if std::fs::read_to_string(path).is_ok_and(|have| have == want) {
         return Ok(());
     }
-    std::fs::create_dir_all(path.parent().unwrap_or(config_home))?;
-    let tmp = path.with_extension("desktop.tmp");
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("tmp");
     std::fs::write(&tmp, want)?;
-    std::fs::rename(&tmp, &path)
+    std::fs::rename(&tmp, path)
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -390,8 +411,14 @@ mod tests {
                 .unwrap()
                 .contains("Exec=\"/b\" daemon")
         );
+        let drop_in = dir.path().join(DROP_IN);
+        assert!(
+            std::fs::read_to_string(&drop_in)
+                .unwrap()
+                .contains("[Service]\nKillMode=mixed\n")
+        );
         reconcile(dir.path(), false, "").unwrap();
-        assert!(!file.exists());
+        assert!(!file.exists() && !drop_in.exists());
         // Removing a missing file is fine.
         reconcile(dir.path(), false, "").unwrap();
     }
