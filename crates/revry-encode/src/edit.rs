@@ -955,7 +955,9 @@ fn source_video_kbps(
 
 /// The GPU profile of this machine, as the daemon picks it: the GPU of the
 /// config `gpu` key, which the encoders of this process then open.
-fn detect_profile() -> Option<GpuProfile> {
+/// The export profile and backend from the config, the same way the daemon
+/// picks them: the `gpu` choice, a forced `profile` and `[encode] software`.
+fn detect_profile() -> Option<(GpuProfile, BackendPreference)> {
     let config = revry_core::Config::load(&revry_core::config::config_path())
         .inspect_err(|e| log::warn!("export: {e}; using the default GPU choice"))
         .unwrap_or_default();
@@ -966,7 +968,15 @@ fn detect_profile() -> Option<GpuProfile> {
     let caps = gpu.and_then(|g| g.vendor()).and_then(crate::probe);
     let set = revry_core::ProfileSet::builtin();
     let chosen = gpu.map(std::slice::from_ref).unwrap_or_default();
-    revry_core::gpu::resolve_profile(&set, chosen, None, caps.as_ref()).cloned()
+    let profile =
+        revry_core::gpu::resolve_profile(&set, chosen, config.profile.as_deref(), caps.as_ref())
+            .cloned()?;
+    let backend = if config.encode.software {
+        BackendPreference::Software
+    } else {
+        BackendPreference::Auto
+    };
+    Some((profile, backend))
 }
 
 fn software_fallback_profile() -> GpuProfile {
@@ -1000,8 +1010,16 @@ fn open_video_encoder(
     audio: usize,
     opts: &ExportOptions,
 ) -> Result<OpenedVideo, ExportError> {
-    let (profile, backend) = match opts.profile.clone().or_else(detect_profile) {
-        Some(p) => (p, opts.backend),
+    let detected = match &opts.profile {
+        Some(p) => Some((p.clone(), opts.backend)),
+        // A caller that asks for software keeps it.
+        None => detect_profile().map(|(p, b)| match opts.backend {
+            BackendPreference::Software => (p, BackendPreference::Software),
+            BackendPreference::Auto => (p, b),
+        }),
+    };
+    let (profile, backend) = match detected {
+        Some(p) => p,
         None => (software_fallback_profile(), BackendPreference::Software),
     };
     let mut cands = candidates(&profile, u32::MAX, backend)?;
