@@ -342,16 +342,17 @@ struct Converter {
     /// Source format and size, and the largest output size.
     key: (Pixel, u32, u32, (u32, u32)),
     ctx: scaling::Context,
-    out: (u32, u32),
+    /// Output frame, reused for every run.
+    dst: frame::Video,
 }
 
 impl Converter {
-    fn run(
-        slot: &mut Option<Converter>,
+    fn run<'a>(
+        slot: &'a mut Option<Converter>,
         f: &frame::Video,
         format: Pixel,
         max: (u32, u32),
-    ) -> Result<frame::Video, MediaError> {
+    ) -> Result<&'a frame::Video, MediaError> {
         let key = (f.format(), f.width(), f.height(), max);
         if slot.as_ref().is_none_or(|c| c.key != key) {
             let out = fit((key.1, key.2), max);
@@ -364,12 +365,12 @@ impl Converter {
                 out.1,
                 scaling::Flags::BILINEAR,
             )?;
-            *slot = Some(Converter { key, ctx, out });
+            let dst = frame::Video::new(format, out.0, out.1);
+            *slot = Some(Converter { key, ctx, dst });
         }
         let conv = slot.as_mut().expect("converter set above");
-        let mut dst = frame::Video::new(format, conv.out.0, conv.out.1);
-        conv.ctx.run(f, &mut dst)?;
-        Ok(dst)
+        conv.ctx.run(f, &mut conv.dst)?;
+        Ok(&conv.dst)
     }
 }
 
@@ -405,7 +406,7 @@ pub fn thumbnail(path: &Path, out: &Path, max: (u32, u32)) -> Result<(), MediaEr
     }
     let mut conv = None;
     let rgb = Converter::run(&mut conv, &f, Pixel::RGB24, max)?;
-    save_png(&rgb, out)
+    save_png(rgb, out)
 }
 
 /// Facts about an opened video.
@@ -448,7 +449,7 @@ enum Command {
 }
 
 /// Frames that the decoder can be ahead of the clock.
-const QUEUE: usize = 6;
+const QUEUE: usize = 3;
 
 /// A decoder thread for one clip. It decodes ahead into a small queue and
 /// waits when the queue is full. Drop stops the thread.
@@ -649,7 +650,7 @@ fn decode_loop(
             Converter::run(&mut conv, src, Pixel::BGRA, max)?
         };
         let Some(buffer) =
-            image::RgbaImage::from_raw(bgra.width(), bgra.height(), packed(&bgra, 4))
+            image::RgbaImage::from_raw(bgra.width(), bgra.height(), packed(bgra, 4))
         else {
             return Err(err("bad frame buffer"));
         };
@@ -801,7 +802,7 @@ pub fn strip(
                 return Err(err("no frame"));
             }
             let rgb = Converter::run(&mut conv, &f, Pixel::RGB24, max)?;
-            save_png(&rgb, out)?;
+            save_png(rgb, out)?;
             Ok(out.clone())
         })();
         done(n, result);
