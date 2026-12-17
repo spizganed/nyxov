@@ -1721,7 +1721,7 @@ impl Setup {
                     .items_center()
                     .justify_center()
                     .rounded(size::RADIUS)
-                    .bg(look.c(|p| p.selected))
+                    .bg(look.c(|p| p.hover))
                     .child(
                         gpui_kit::component::Icon::new(IconName::Cpu)
                             .small()

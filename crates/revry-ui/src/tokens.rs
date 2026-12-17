@@ -129,7 +129,8 @@ pub struct Palette {
     pub lift: u32,
     /// Row or control while it is pressed.
     pub pressed: u32,
-    /// Selected row.
+    /// Fill of a selected item (segment, pill, nav item, row): a
+    /// Vermilion tint. Its edge is `signal_text`.
     pub selected: u32,
     /// Signal Vermilion fill: the REC dot, the playhead, trim handles.
     pub signal: u32,
@@ -174,7 +175,7 @@ impl ThemeName {
                 hover: 0x141417,
                 lift: 0x141417,
                 pressed: 0x1A1A1E,
-                selected: 0x1E1E23,
+                selected: 0x371515,
                 signal: SIGNAL_VERMILION,
                 signal_text: SIGNAL_VERMILION,
                 recommended: EMERALD,
@@ -195,7 +196,7 @@ impl ThemeName {
                 hover: 0x282A2E,
                 lift: 0x282A2E,
                 pressed: 0x2E3035,
-                selected: 0x32353B,
+                selected: 0x442828,
                 signal: SIGNAL_VERMILION,
                 signal_text: 0xFF7A70,
                 recommended: EMERALD,
@@ -216,7 +217,7 @@ impl ThemeName {
                 hover: 0xF2F2F3,
                 lift: 0xFFFFFF,
                 pressed: 0xEAEAEC,
-                selected: 0xE9E9EC,
+                selected: 0xFFECEB,
                 signal: SIGNAL_VERMILION,
                 signal_text: 0xC4291F,
                 recommended: EMERALD,
@@ -720,6 +721,8 @@ mod tests {
             assert!(contrast(p.focus, p.panel) >= 3.0, "{theme:?} focus");
             assert!(contrast(p.signal, p.stage) >= 3.0, "{theme:?} handle");
             assert!(contrast(p.signal, p.canvas) >= 3.0, "{theme:?} playhead");
+            let edge = contrast(p.signal_text, p.selected);
+            assert!(edge >= 3.0, "{theme:?} selected edge");
         }
     }
 

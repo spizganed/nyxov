@@ -146,13 +146,14 @@ pub fn key_hint(sentence: &str, key: &str, look: &Look) -> Div {
         })
 }
 
-/// An outline button that is on or off (a filter): on, it takes the fill
-/// and edge of a selected segment and the main text; off, muted text.
+/// An outline button that is on or off (a filter): on, it takes the
+/// Vermilion tint and edge of a selected segment and the main text; off,
+/// muted text.
 pub fn toggle(button: Button, on: bool, look: &Look) -> Button {
     button.outline().selected(on).map(|b| {
         if on {
             b.bg(look.c(|p| p.selected))
-                .border_color(look.c(|p| p.tick))
+                .border_color(look.c(|p| p.signal_text))
                 .text_color(look.c(|p| p.text))
         } else {
             b.text_color(look.c(|p| p.text_muted))
@@ -288,7 +289,7 @@ pub fn segmented(
                     .rounded(size::RADIUS)
                     .bg(look.c(|p| p.selected))
                     .border_1()
-                    .border_color(look.c(|p| p.tick))
+                    .border_color(look.c(|p| p.signal_text))
                     .when(selected.is_none(), |el| el.invisible()),
             }),
         )
