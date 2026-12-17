@@ -81,7 +81,8 @@ fn entry(exec: &str) -> String {
 
 #[cfg(not(target_os = "windows"))]
 /// Make the entry and its unit drop-in below `config_home` match `enabled`.
-pub fn reconcile(config_home: &Path, enabled: bool, exec: &str) -> io::Result<()> {
+/// True when it wrote the drop-in.
+pub fn reconcile(config_home: &Path, enabled: bool, exec: &str) -> io::Result<bool> {
     let entry = enabled.then(|| entry(exec));
     let path = config_home.join("autostart").join(FILE_NAME);
     sync_file(&path, entry.as_deref())?;
@@ -90,23 +91,24 @@ pub fn reconcile(config_home: &Path, enabled: bool, exec: &str) -> io::Result<()
 
 #[cfg(not(target_os = "windows"))]
 /// Write `want` to `path`, or remove it for `None`. A file that is already
-/// right stays untouched.
-fn sync_file(path: &Path, want: Option<&str>) -> io::Result<()> {
+/// right stays untouched. True when it wrote the file.
+fn sync_file(path: &Path, want: Option<&str>) -> io::Result<bool> {
     let Some(want) = want else {
         return match std::fs::remove_file(path) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-            _ => Ok(()),
+            _ => Ok(false),
         };
     };
     if std::fs::read_to_string(path).is_ok_and(|have| have == want) {
-        return Ok(());
+        return Ok(false);
     }
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
     let tmp = path.with_extension("tmp");
     std::fs::write(&tmp, want)?;
-    std::fs::rename(&tmp, path)
+    std::fs::rename(&tmp, path)?;
+    Ok(true)
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -126,8 +128,22 @@ pub fn apply(enabled: bool) {
         .and_then(|exe| exe.parent().map(|dir| dir.join("revry")))
         .filter(|path| path.exists());
     let exec = exec_line(std::env::var_os("APPIMAGE").as_deref(), cli.as_deref());
-    if let Err(e) = reconcile(home, enabled, &exec) {
-        log::warn!("autostart entry: {e}");
+    match reconcile(home, enabled, &exec) {
+        // systemd reads a new drop-in only at a reload (or the next login).
+        Ok(true) if Path::new("/run/systemd/system").exists() => {
+            let _ = std::thread::Builder::new()
+                .name("revry-ui-reload".into())
+                .spawn(|| {
+                    let _ = std::process::Command::new("systemctl")
+                        .args(["--user", "daemon-reload"])
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .status();
+                });
+        }
+        Ok(_) => {}
+        Err(e) => log::warn!("autostart entry: {e}"),
     }
 }
 
@@ -401,11 +417,13 @@ mod tests {
     fn reconcile_writes_rewrites_and_removes() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("autostart").join(FILE_NAME);
-        reconcile(dir.path(), true, "\"/a\" daemon").unwrap();
+        // The first write of the drop-in asks for a reload, a rewrite of
+        // the entry alone does not.
+        assert!(reconcile(dir.path(), true, "\"/a\" daemon").unwrap());
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(text.contains("Exec=\"/a\" daemon\n"), "{text}");
         assert!(text.contains("NoDisplay=true") && text.contains("Icon=revry"));
-        reconcile(dir.path(), true, "\"/b\" daemon").unwrap();
+        assert!(!reconcile(dir.path(), true, "\"/b\" daemon").unwrap());
         assert!(
             std::fs::read_to_string(&file)
                 .unwrap()
@@ -417,10 +435,11 @@ mod tests {
                 .unwrap()
                 .contains("[Service]\nKillMode=mixed\n")
         );
-        reconcile(dir.path(), false, "").unwrap();
+        assert!(!reconcile(dir.path(), false, "").unwrap());
         assert!(!file.exists() && !drop_in.exists());
         // Removing a missing file is fine.
         reconcile(dir.path(), false, "").unwrap();
+        assert!(reconcile(dir.path(), true, "\"/b\" daemon").unwrap());
     }
 
     #[test]
