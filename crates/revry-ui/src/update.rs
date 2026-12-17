@@ -486,13 +486,20 @@ fn agent() -> Agent {
     Agent::new_with_config(config)
 }
 
-fn get(url: &str, limit: u64) -> Result<impl Read, String> {
+fn call(url: &str, limit: u64) -> Result<impl Read, ureq::Error> {
     let resp = agent()
         .get(url)
         .header("Accept", "application/vnd.github+json")
-        .call()
-        .map_err(|e| tf("Cannot reach {0}: {1}", &[&host(url), &e]))?;
+        .call()?;
     Ok(resp.into_body().into_with_config().limit(limit).reader())
+}
+
+fn unreachable(url: &str, e: ureq::Error) -> String {
+    tf("Cannot reach {0}: {1}", &[&host(url), &e])
+}
+
+fn get(url: &str, limit: u64) -> Result<impl Read, String> {
+    call(url, limit).map_err(|e| unreachable(url, e))
 }
 
 fn host(url: &str) -> &str {
@@ -511,8 +518,16 @@ pub fn check(api: &str, current: &str) -> Result<Option<Release>, String> {
         (format!("{api}/releases/latest"), false)
     };
     let mut text = String::new();
-    get(&url, 4 << 20)?
-        .read_to_string(&mut text)
+    let mut body = match call(&url, 4 << 20) {
+        Ok(body) => body,
+        // GitHub answers 404 while no release is published.
+        Err(ureq::Error::StatusCode(404)) => {
+            log::info!("update check: no release published yet");
+            return Ok(None);
+        }
+        Err(e) => return Err(unreachable(&url, e)),
+    };
+    body.read_to_string(&mut text)
         .map_err(|e| tf("Cannot read the release list: {0}", &[&e]))?;
     let bad = |e: serde_json::Error| tf("The release list is not valid: {0}", &[&e]);
     let raw: Vec<RawRelease> = if list {
@@ -1145,7 +1160,9 @@ mod tests {
         assert_eq!(r.notes, "notes");
         assert_eq!(r.assets.len(), 3);
         assert!(check(&base, "0.2.0").unwrap().is_none());
-        assert!(check(&format!("{base}/nope"), "0.1.0").is_err());
+        // A 404 means no release is published yet; a dead host is an error.
+        assert!(check(&format!("{base}/nope"), "0.1.0").unwrap().is_none());
+        assert!(check("http://127.0.0.1:1", "0.1.0").is_err());
     }
 
     /// The test signing key. Its public half replaces `UPDATE_KEY`.
