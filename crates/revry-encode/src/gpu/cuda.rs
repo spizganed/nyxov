@@ -1,7 +1,9 @@
 //! NVIDIA importer: DMA-BUF -> EGLImage -> GL texture -> CUDA frame.
 //!
 //! The CUDA context is the one of the FFmpeg CUDA device, so NVENC uses the
-//! frames with no copy. `libcuda.so.1` loads at run time.
+//! frames with no copy. The copy runs on the stream of the device, so NVENC
+//! (which uses that stream for its input) orders after it. `libcuda.so.1`
+//! loads at run time.
 //!
 //! All unsafe CUDA calls of the importer are in this module.
 
@@ -18,11 +20,13 @@ type CUresult = i32;
 type CUcontext = *mut c_void;
 type CUgraphicsResource = *mut c_void;
 type CUarray = *mut c_void;
+type CUstream = *mut c_void;
 
 const GL_TEXTURE_2D: u32 = 0x0DE1;
 const CU_GRAPHICS_REGISTER_FLAGS_READ_ONLY: u32 = 1;
 const CU_MEMORYTYPE_DEVICE: u32 = 2;
 const CU_MEMORYTYPE_ARRAY: u32 = 3;
+const CU_STREAM_NON_BLOCKING: u32 = 1;
 
 /// `CUDA_MEMCPY2D` (v2) from `cuda.h`.
 #[repr(C)]
@@ -50,13 +54,14 @@ struct Cuda {
     _lib: Library,
     ctx_push: unsafe extern "C" fn(CUcontext) -> CUresult,
     ctx_pop: unsafe extern "C" fn(*mut CUcontext) -> CUresult,
-    ctx_synchronize: unsafe extern "C" fn() -> CUresult,
+    stream_create: unsafe extern "C" fn(*mut CUstream, u32) -> CUresult,
+    stream_synchronize: unsafe extern "C" fn(CUstream) -> CUresult,
     gl_register_image: unsafe extern "C" fn(*mut CUgraphicsResource, u32, u32, u32) -> CUresult,
     unregister: unsafe extern "C" fn(CUgraphicsResource) -> CUresult,
-    map: unsafe extern "C" fn(u32, *mut CUgraphicsResource, *mut c_void) -> CUresult,
-    unmap: unsafe extern "C" fn(u32, *mut CUgraphicsResource, *mut c_void) -> CUresult,
+    map: unsafe extern "C" fn(u32, *mut CUgraphicsResource, CUstream) -> CUresult,
+    unmap: unsafe extern "C" fn(u32, *mut CUgraphicsResource, CUstream) -> CUresult,
     mapped_array: unsafe extern "C" fn(*mut CUarray, CUgraphicsResource, u32, u32) -> CUresult,
-    memcpy_2d: unsafe extern "C" fn(*const Memcpy2D) -> CUresult,
+    memcpy_2d_async: unsafe extern "C" fn(*const Memcpy2D, CUstream) -> CUresult,
 }
 
 macro_rules! sym {
@@ -77,13 +82,14 @@ impl Cuda {
         Ok(Self {
             ctx_push: sym!(lib, "cuCtxPushCurrent_v2"),
             ctx_pop: sym!(lib, "cuCtxPopCurrent_v2"),
-            ctx_synchronize: sym!(lib, "cuCtxSynchronize"),
+            stream_create: sym!(lib, "cuStreamCreate"),
+            stream_synchronize: sym!(lib, "cuStreamSynchronize"),
             gl_register_image: sym!(lib, "cuGraphicsGLRegisterImage"),
             unregister: sym!(lib, "cuGraphicsUnregisterResource"),
             map: sym!(lib, "cuGraphicsMapResources"),
             unmap: sym!(lib, "cuGraphicsUnmapResources"),
             mapped_array: sym!(lib, "cuGraphicsSubResourceGetMappedArray"),
-            memcpy_2d: sym!(lib, "cuMemcpy2D_v2"),
+            memcpy_2d_async: sym!(lib, "cuMemcpy2DAsync_v2"),
             _lib: lib,
         })
     }
@@ -106,6 +112,8 @@ pub struct CudaImporter {
     gl: Gl,
     device: BufRef,
     cuda_ctx: CUcontext,
+    /// The stream of the device context. The context owns it.
+    stream: CUstream,
     /// CUDA frames context (`RGB0`) for the current size.
     frames: Option<(BufRef, u32, u32)>,
 }
@@ -128,12 +136,22 @@ impl CudaImporter {
             &[],
         )?;
         // SAFETY: a CUDA device context has an `AVCUDADeviceContext` as its
-        // `hwctx`.
-        let cuda_ctx = unsafe {
+        // `hwctx`. No encoder uses the device yet, so the stream can be set.
+        // FFmpeg creates its own context (no `primary_ctx` option), and its
+        // destruction frees the stream.
+        let (cuda_ctx, stream) = unsafe {
             let dev = (*device.as_ptr()).data.cast::<ffi::AVHWDeviceContext>();
-            (*(*dev).hwctx.cast::<ffi::AVCUDADeviceContext>())
-                .cuda_ctx
-                .cast()
+            let hwctx = (*dev).hwctx.cast::<ffi::AVCUDADeviceContext>();
+            let cuda_ctx: CUcontext = (*hwctx).cuda_ctx.cast();
+            let mut stream = std::ptr::null_mut();
+            with_cuda_ctx(&cuda, cuda_ctx, || {
+                check(
+                    (cuda.stream_create)(&mut stream, CU_STREAM_NON_BLOCKING),
+                    "cuStreamCreate",
+                )
+            })?;
+            (*hwctx).stream = stream.cast();
+            (cuda_ctx, stream)
         };
         let gl = Gl::new(display)?;
         Ok(Self {
@@ -142,6 +160,7 @@ impl CudaImporter {
             gl,
             device,
             cuda_ctx,
+            stream,
             frames: None,
         })
     }
@@ -213,12 +232,12 @@ impl CudaImporter {
         gl.blit(buf)?;
         with_cuda_ctx(&self.cuda, self.cuda_ctx, || {
             // SAFETY: the resource is registered with the current context.
-            // Map waits for the GL blit. The array is valid until unmap.
-            // `out` is a CUDA frame of size w x h: `data[0]` is a device
-            // pointer with pitch `linesize[0]`.
+            // Work on `stream` after the map waits for the GL blit. The array
+            // is valid until unmap. `out` is a CUDA frame of size w x h:
+            // `data[0]` is a device pointer with pitch `linesize[0]`.
             unsafe {
                 check(
-                    (self.cuda.map)(1, &mut self.resource, std::ptr::null_mut()),
+                    (self.cuda.map)(1, &mut self.resource, self.stream),
                     "cuGraphicsMapResources",
                 )?;
                 let mut array = std::ptr::null_mut();
@@ -243,15 +262,15 @@ impl CudaImporter {
                         width_in_bytes: w as usize * 4,
                         height: h as usize,
                     };
-                    r = (self.cuda.memcpy_2d)(&copy);
-                    // The DMA-BUF must not be in use when the caller gives
-                    // it back to the producer. The copy reads the target,
-                    // which the blit wrote, so its end means both are done.
-                    if r == 0 {
-                        r = (self.cuda.ctx_synchronize)();
-                    }
+                    r = (self.cuda.memcpy_2d_async)(&copy, self.stream);
                 }
-                (self.cuda.unmap)(1, &mut self.resource, std::ptr::null_mut());
+                (self.cuda.unmap)(1, &mut self.resource, self.stream);
+                // The DMA-BUF must not be in use when the caller gives it
+                // back to the producer. The copy reads the target, which
+                // the blit wrote, so its end means both are done.
+                if r == 0 {
+                    r = (self.cuda.stream_synchronize)(self.stream);
+                }
                 check(r, "CUDA copy")
             }
         })?;
