@@ -134,7 +134,6 @@ impl Stage {
             .child(
                 super::jobs::step_footer(
                     Button::new("back-to-export")
-                        .small()
                         .ghost()
                         .icon(IconName::ArrowLeft)
                         .label(t("Back to Export"))
@@ -146,7 +145,6 @@ impl Stage {
                 .child(div().flex_1())
                 .child(
                     Button::new("share-library")
-                        .small()
                         .primary()
                         .label(t("Back to Library"))
                         .tooltip(t("Back to the library (Esc)"))
@@ -236,7 +234,6 @@ impl Stage {
 
     pub(super) fn render_upload(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let button = Button::new("upload")
-            .small()
             .outline()
             .icon(Icon::new(Lucide::Link))
             .label(t("Upload for link"))
@@ -328,7 +325,7 @@ fn share_section(
             )
             .child(
                 Button::new(id)
-                    .xsmall()
+                    .small()
                     .outline()
                     .label(t("Get link"))
                     .tooltip(block.clone().unwrap_or_else(|| {

@@ -108,7 +108,6 @@ impl Stage {
             .child(div().flex_1())
             .child(
                 Button::new("discord")
-                    .small()
                     .outline()
                     .icon(Icon::new(IconName::Copy))
                     .label(tf("Discord {0} MB", &[&DISCORD_MB]))
@@ -118,7 +117,6 @@ impl Stage {
             )
             .child(
                 Button::new("continue-export")
-                    .small()
                     .primary()
                     .label(t("Continue to Export"))
                     .icon(Icon::new(Lucide::ArrowRight))
@@ -138,7 +136,7 @@ impl Stage {
         };
         let tab = |id: &'static str, label: &'static str, key: &str, which: DeckTab| {
             let selected = self.tab == which;
-            choice(Button::new(id).small(), selected, false, look)
+            choice(Button::new(id), selected, false, look)
                 .min_w(size::TAB_W)
                 .label(label)
                 .tooltip(tf("{0} ({1})", &[&label, &key]))
@@ -215,7 +213,7 @@ impl Stage {
             .when(can_reset, |el| {
                 el.child(
                     Button::new("reset-trim")
-                        .xsmall()
+                        .small()
                         .ghost()
                         .label(t("Reset"))
                         .tooltip(t("Reset trim to the full clip"))
@@ -477,7 +475,7 @@ impl Stage {
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .child(
                                 Button::new(("remove-segment", ix))
-                                    .xsmall()
+                                    .small()
                                     .icon(IconName::Close)
                                     .tooltip(t("Remove this part from the export"))
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -827,7 +825,7 @@ impl Stage {
                     let title = track.title.clone();
                     Button::new(("auto-mute", ix))
                         .outline()
-                        .xsmall()
+                        .small()
                         .selected(always)
                         .toggled(always)
                         .when(always, |b| b.bg(look.c(|p| p.selected)))

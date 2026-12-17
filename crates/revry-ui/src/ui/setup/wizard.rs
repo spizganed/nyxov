@@ -4,7 +4,7 @@
 
 use gpui_kit::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::{Disableable, Sizable, h_flex, v_flex};
+use gpui_kit::component::{Disableable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Animation, AnimationExt, AnyElement, App, Context, ElementId, FontWeight, InteractiveElement,
@@ -69,7 +69,6 @@ impl Setup {
             )
             .child(
                 Button::new("wizard-skip")
-                    .small()
                     .ghost()
                     .label(t("Skip setup"))
                     .tooltip(t(
@@ -242,7 +241,6 @@ impl Setup {
             .gap(space::MD)
             .child(
                 Button::new("wizard-back")
-                    .small()
                     .outline()
                     .label(t("Back"))
                     .tooltip(match step.prev() {
@@ -273,7 +271,6 @@ impl Setup {
             )
             .child(
                 Button::new("wizard-next")
-                    .small()
                     .primary()
                     .label(next_label)
                     .tooltip(next_tip)

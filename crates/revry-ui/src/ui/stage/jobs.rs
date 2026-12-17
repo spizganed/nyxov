@@ -600,7 +600,6 @@ impl Stage {
             };
             let busy = strip.child(status).child(
                 Button::new("cancel-job")
-                    .small()
                     .outline()
                     .label(t("Cancel"))
                     .tooltip(t("Cancel (Esc)"))
@@ -666,7 +665,6 @@ impl Stage {
                 .child(div().flex_1())
                 .child(
                     Button::new("save")
-                        .small()
                         .primary()
                         .label(t("Export"))
                         .tooltip(match save_reason {
@@ -679,7 +677,6 @@ impl Stage {
         );
         let presets = SHRINK_PRESETS.map(|mb| {
             Button::new(("shrink-preset", mb as usize))
-                .small()
                 .outline()
                 .label(tf("{0} MB", &[&mb]))
                 .tooltip(match shrink_reason {
@@ -701,7 +698,6 @@ impl Stage {
                 .when_some(self.shrink_input.clone(), |el, input| {
                     el.child(
                         NumberInput::new(&input)
-                            .small()
                             .w(size::NUMBER_W)
                             .accessibility_label(t("Custom size in MB")),
                     )
@@ -714,7 +710,6 @@ impl Stage {
                 )
                 .child(
                     Button::new("shrink-custom")
-                        .small()
                         .outline()
                         .label(t("Shrink"))
                         .tooltip(shrink_reason.map_or_else(
@@ -760,7 +755,6 @@ impl Stage {
             )
             .child(step_footer(
                 Button::new("back-to-edit")
-                    .small()
                     .ghost()
                     .icon(IconName::ArrowLeft)
                     .label(t("Back to Edit"))
@@ -809,7 +803,7 @@ impl Stage {
             .child(
                 Button::new("snack-close")
                     .ghost()
-                    .xsmall()
+                    .small()
                     .icon(IconName::Close)
                     .tooltip(t("Close (Esc)"))
                     .on_click(cx.listener(|this, _, _, cx| this.hide_snack(cx))),

@@ -237,7 +237,7 @@ pub fn segmented(
             None => s.tooltip.clone(),
         };
         choice(
-            Button::new((id, ix)).xsmall(),
+            Button::new((id, ix)).small(),
             selected == Some(ix),
             disabled,
             look,
@@ -292,7 +292,7 @@ pub fn recommended_button(
     cx: &App,
 ) -> Button {
     let tooltip: SharedString = tooltip.into();
-    let button = Button::new(id).small().label(label);
+    let button = Button::new(id).label(label);
     if already {
         return button.outline().disabled(true).tooltip(tf(
             "{0}. These are the recommended values now.",
@@ -451,7 +451,6 @@ pub fn command_box(id: &'static str, command: String, look: &Look) -> Div {
         .child(
             h_flex().child(
                 Button::new(id)
-                    .small()
                     .outline()
                     .label(t("Copy command"))
                     .tooltip(t("Copy the command to the clipboard"))

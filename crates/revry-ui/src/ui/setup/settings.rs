@@ -282,7 +282,6 @@ impl Setup {
                         div().w(size::NUMBER_W).child(
                             Input::new(&field.input)
                                 .id(("num-input", num as usize))
-                                .small()
                                 .disabled(disabled.is_some()),
                         ),
                     )
@@ -577,7 +576,6 @@ impl Setup {
                             && !sources.iter().any(|s| s.is_default));
                     let source_clone = source.clone();
                     Button::new(("mic-source", ix))
-                        .small()
                         .ghost()
                         .w_full()
                         .selected(selected)
@@ -639,7 +637,6 @@ impl Setup {
             .anchor(gpui_kit::Anchor::TopLeft)
             .trigger(
                 Button::new("pick-exclude-app")
-                    .small()
                     .outline()
                     .label(t("Pick a running app"))
                     .dropdown_caret(true)
@@ -689,7 +686,7 @@ impl Setup {
                             let name = app.name.clone();
                             running_row(app, ix, is_added, &look_copy).child(
                                 Button::new(("pick-exclude-running", ix))
-                                    .xsmall()
+                                    .small()
                                     .outline()
                                     .label(if is_added {
                                         t("Excluded")
@@ -742,7 +739,7 @@ impl Setup {
                     .child(
                         Button::new(("remove-exclude-app", ix))
                             .ghost()
-                            .xsmall()
+                            .small()
                             .icon(IconName::Close)
                             .tooltip(tf("Remove {0}", &[app]))
                             .on_click(
@@ -762,12 +759,11 @@ impl Setup {
                         el.child(
                             div()
                                 .w(size::FIELD_W)
-                                .child(Input::new(&input).id("exclude-app-input").small()),
+                                .child(Input::new(&input).id("exclude-app-input")),
                         )
                     })
                     .child(
                         Button::new("add-exclude-app")
-                            .small()
                             .outline()
                             .icon(IconName::Plus)
                             .label(t("Add"))
@@ -856,7 +852,6 @@ impl Setup {
             .anchor(gpui_kit::Anchor::TopLeft)
             .trigger(
                 Button::new("language-picker")
-                    .small()
                     .outline()
                     .label(current_label)
                     .dropdown_caret(true)
@@ -886,7 +881,6 @@ impl Setup {
                             lang.native_name().into()
                         };
                         Button::new(("language-option", ix))
-                            .small()
                             .ghost()
                             .w_full()
                             .selected(selected)
@@ -1037,7 +1031,6 @@ impl Setup {
             .gap(space::SM)
             .children(LINKS.into_iter().enumerate().map(|(ix, (label, url))| {
                 Button::new(("about-link", ix))
-                    .small()
                     .outline()
                     .label(match ix {
                         1 => t("Releases"),
@@ -1093,7 +1086,6 @@ impl Setup {
             .gap(space::SM)
             .child(
                 Button::new("run-diagnostics")
-                    .small()
                     .outline()
                     .label(run_label)
                     .tooltip(t(
@@ -1104,7 +1096,6 @@ impl Setup {
             )
             .child(
                 Button::new("copy-diagnostics")
-                    .small()
                     .outline()
                     .icon(IconName::Copy)
                     .label(copy_label)
@@ -1196,7 +1187,6 @@ impl Setup {
                 )
                 .child(
                     Button::new("open-logs-folder")
-                        .small()
                         .outline()
                         .icon(IconName::FolderOpen)
                         .label(t("Open logs folder"))
@@ -1217,7 +1207,6 @@ impl Setup {
     fn update_status(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let check = |label: &'static str, busy: bool, cx: &mut Context<Self>| {
             Button::new("check-update")
-                .small()
                 .outline()
                 .label(label)
                 .tooltip(t("Ask GitHub for the latest release"))
@@ -1288,7 +1277,6 @@ impl Setup {
                             .when(can, |el| {
                                 el.child(
                                     Button::new("install-update")
-                                        .small()
                                         .primary()
                                         .label(t("Install"))
                                         .tooltip(t("Download, verify and install this version"))
@@ -1300,7 +1288,6 @@ impl Setup {
                             .when(!page.is_empty(), |el| {
                                 el.child(
                                     Button::new("release-page")
-                                        .small()
                                         .outline()
                                         .label(t("Release page"))
                                         .tooltip(page.clone())
@@ -1322,7 +1309,6 @@ impl Setup {
                 )))
                 .child(
                     Button::new("restart-update")
-                        .small()
                         .primary()
                         .label(t("Restart"))
                         .tooltip(t("Close Revry and open the new version"))
@@ -1416,7 +1402,7 @@ impl Setup {
                     .child(div().flex_1().child(section_header(t("Encoder"), look)))
                     .child(
                         Button::new("advanced-toggle")
-                            .xsmall()
+                            .small()
                             .ghost()
                             .icon(if open {
                                 IconName::ChevronDown
@@ -1489,7 +1475,6 @@ impl Setup {
             .border_color(look.c(|p| p.border))
             .child(
                 Button::new("settings-back")
-                    .small()
                     .ghost()
                     .icon(IconName::ArrowLeft)
                     .label(t("Clips"))
@@ -1522,7 +1507,6 @@ impl Setup {
                 let look = *look;
                 let c = *c;
                 let button = Button::new(("settings-category", ix))
-                    .small()
                     .ghost()
                     .w_full()
                     .h(size::SEGMENT_H)
@@ -1570,7 +1554,6 @@ impl Setup {
             .child(div().flex_1())
             .child(
                 Button::new("run-wizard")
-                    .small()
                     .ghost()
                     .w_full()
                     .h(size::SEGMENT_H)
@@ -1722,7 +1705,6 @@ impl Setup {
             .when(dirty, |el| {
                 el.child(
                     Button::new("settings-discard")
-                        .small()
                         .ghost()
                         .label(t("Discard"))
                         .tooltip(t("Drop the unsaved changes"))
@@ -1730,7 +1712,6 @@ impl Setup {
                 )
                 .child(
                     Button::new("settings-save")
-                        .small()
                         .primary()
                         .label(t("Save"))
                         .tooltip(t("Write config.toml (Ctrl+S)"))

@@ -1468,7 +1468,7 @@ impl RevryApp {
         let pill =
             |ix: usize, label: SharedString, game: Option<String>, cx: &mut Context<Self>| {
                 Button::new(("game-pill", ix))
-                    .xsmall()
+                    .small()
                     .outline()
                     .flex_shrink_0()
                     .selected(self.game == game)
@@ -1798,20 +1798,14 @@ impl RevryApp {
                     .test_support(),
             )
             .when_some(undo, |el, path| {
-                el.child(
-                    Button::new("toast-undo")
-                        .ghost()
-                        .small()
-                        .label(t("Undo"))
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| this.undo_delete(path.clone(), cx)),
-                        ),
-                )
+                el.child(Button::new("toast-undo").ghost().label(t("Undo")).on_click(
+                    cx.listener(move |this, _, _, cx| this.undo_delete(path.clone(), cx)),
+                ))
             })
             .child(
                 Button::new("toast-close")
                     .ghost()
-                    .xsmall()
+                    .small()
                     .icon(IconName::Close)
                     .tooltip(t("Close"))
                     .on_click(cx.listener(|this, _, _, cx| this.hide_toast(cx))),
@@ -2094,7 +2088,6 @@ impl RevryApp {
             .child(div().flex_1())
             .when(!self.clips.is_empty(), |el| {
                 let star_btn = Button::new("filter-starred")
-                    .small()
                     .outline()
                     .icon(favorite_icon(self.starred_only, look))
                     .label(t("Favorites"))
@@ -2111,7 +2104,7 @@ impl RevryApp {
                                 this.clear_search(window, cx)
                             }),
                         )
-                        .child(Input::new(&self.search).id("search-input").small()),
+                        .child(Input::new(&self.search).id("search-input")),
                 )
                 .child(star_btn)
                 .child(sort)
@@ -2193,7 +2186,6 @@ impl RevryApp {
                 )))
                 .child(
                     Button::new("search-clear")
-                        .small()
                         .outline()
                         .label(t("Clear search"))
                         .on_click(cx.listener(|this, _, window, cx| this.clear_search(window, cx))),
@@ -2433,9 +2425,9 @@ impl RevryApp {
                                 .child(
                                     Button::new(("card-favorite", id))
                                         .ghost()
-                                        .xsmall()
+                                        .small()
                                         .child({
-                                            let icon = favorite_icon(favorited, &look).xsmall();
+                                            let icon = favorite_icon(favorited, &look);
                                             match star_pop_n {
                                                 Some(n) => star_pop(
                                                     icon,
@@ -2470,7 +2462,7 @@ impl RevryApp {
                                 .child(
                                     Button::new(("card-menu", id))
                                         .ghost()
-                                        .xsmall()
+                                        .small()
                                         .icon(Icon::new(IconName::EllipsisVertical).text_color(
                                             Look::mix(
                                                 look.c(|p| p.text_muted),
@@ -2789,7 +2781,6 @@ impl RevryApp {
                     .gap(space::SM)
                     .child(
                         Button::new("crash-copy")
-                            .small()
                             .outline()
                             .label(t("Copy report"))
                             .on_click(cx.listener(move |_, _, _, cx| {
@@ -2798,7 +2789,6 @@ impl RevryApp {
                     )
                     .child(
                         Button::new("crash-logs")
-                            .small()
                             .ghost()
                             .label(t("Open logs folder"))
                             .on_click(cx.listener(|_, _, _, cx| {
@@ -2818,7 +2808,6 @@ impl RevryApp {
                     )
                     .child(
                         Button::new("crash-dismiss")
-                            .small()
                             .ghost()
                             .label(t("Dismiss"))
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -2854,7 +2843,6 @@ impl RevryApp {
             UpdateState::Available(release) => {
                 let toggle = |id: &'static str, label: &'static str, cx: &mut Context<Self>| {
                     Button::new(id)
-                        .small()
                         .ghost()
                         .label(label)
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -2870,7 +2858,6 @@ impl RevryApp {
                 buttons = if can {
                     buttons.child(
                         Button::new("update-install")
-                            .small()
                             .outline()
                             .label(t("Install"))
                             .tooltip(t("Download, verify and install this version"))
@@ -2930,7 +2917,6 @@ impl RevryApp {
                 )))
                 .child(
                     Button::new("update-restart")
-                        .small()
                         .outline()
                         .label(t("Restart"))
                         .tooltip(t("Close Revry and open the new version"))
@@ -2987,7 +2973,11 @@ impl RevryApp {
                     Look::mix(look.c(|p| p.panel), look.c(|p| p.hover), t)
                 })
                 .text_color(color)
-                .child(gpui_kit::component::Icon::new(icon).text_color(color))
+                .child(
+                    gpui_kit::component::Icon::new(icon)
+                        .text_color(color)
+                        .size(size::ICON),
+                )
                 .on_click(on_click)
                 .on_hover(on_hover)
                 .tooltip(move |window, cx| {

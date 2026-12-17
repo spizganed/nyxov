@@ -1366,7 +1366,6 @@ impl Stage {
                     && self.trim().is_some_and(|t| t.can_split_at(self.position));
                 el.child(
                     Button::new("split-trim")
-                        .small()
                         .ghost()
                         .icon(Icon::new(Lucide::Scissors))
                         .label(t("Split"))
@@ -1409,17 +1408,14 @@ impl Stage {
                                 .text_color(look.c(|p| p.text_muted))
                                 .into_any_element()
                         });
-                        let button =
-                            choice(Button::new(("step", ix)).small(), selected, failed, look)
-                                .label(label)
-                                .when(selected, |b| {
-                                    b.border_b_2().border_color(look.c(|p| p.signal))
-                                })
-                                .disabled(failed)
-                                .on_click(
-                                    cx.listener(move |this, _, _, cx| this.set_step(step, cx)),
-                                )
-                                .into_any_element();
+                        let button = choice(Button::new(("step", ix)), selected, failed, look)
+                            .label(label)
+                            .when(selected, |b| {
+                                b.border_b_2().border_color(look.c(|p| p.signal))
+                            })
+                            .disabled(failed)
+                            .on_click(cx.listener(move |this, _, _, cx| this.set_step(step, cx)))
+                            .into_any_element();
                         chevron.into_iter().chain([button])
                     }),
             )

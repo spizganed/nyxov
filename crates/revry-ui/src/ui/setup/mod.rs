@@ -1372,7 +1372,7 @@ impl Setup {
                 .child(
                     Button::new(("remove-app", ix))
                         .ghost()
-                        .xsmall()
+                        .small()
                         .icon(IconName::Close)
                         .tooltip(crate::i18n::tf("Remove {0}", &[app]))
                         .on_click(cx.listener(move |this, _, _, cx| this.remove_app(ix, cx))),
@@ -1390,12 +1390,11 @@ impl Setup {
                         el.child(
                             div()
                                 .w(size::FIELD_W)
-                                .child(Input::new(&input).id("app-input").small()),
+                                .child(Input::new(&input).id("app-input")),
                         )
                     })
                     .child(
                         Button::new("add-app")
-                            .small()
                             .outline()
                             .icon(IconName::Plus)
                             .label(crate::i18n::t("Add"))
@@ -1439,7 +1438,6 @@ impl Setup {
             .anchor(Anchor::TopLeft)
             .trigger(
                 Button::new("pick-app")
-                    .small()
                     .outline()
                     .label(crate::i18n::t("Pick a running app"))
                     .dropdown_caret(true)
@@ -1478,7 +1476,6 @@ impl Setup {
                         ))
                         .child(
                             Button::new("running-refresh")
-                                .small()
                                 .outline()
                                 .label(crate::i18n::t("Refresh"))
                                 .on_click({
@@ -1507,7 +1504,7 @@ impl Setup {
                             let name = app.name.clone();
                             running_row(app, ix, is_added, &look).child(
                                 Button::new(("pick-running", ix))
-                                    .xsmall()
+                                    .small()
                                     .outline()
                                     .label(if is_added {
                                         crate::i18n::t("Added")
@@ -1829,12 +1826,11 @@ impl Setup {
                 el.child(
                     div()
                         .w(size::FIELD_W)
-                        .child(Input::new(&input).id("folder-input").small()),
+                        .child(Input::new(&input).id("folder-input")),
                 )
             })
             .child(
                 Button::new("browse-folder")
-                    .small()
                     .outline()
                     .icon(IconName::FolderOpen)
                     .label(crate::i18n::t("Browse"))
@@ -1908,7 +1904,6 @@ impl Setup {
                 .when(portal, |el| {
                     el.child(
                         Button::new(("hotkey-configure", field as usize))
-                            .small()
                             .outline()
                             .label(crate::i18n::t("Change shortcut"))
                             .on_click(cx.listener(|_, _, _, cx| {
@@ -1972,7 +1967,6 @@ impl Setup {
                 .child(caps)
                 .child(
                     Button::new(field.change_id())
-                        .small()
                         .outline()
                         .label(t("Change"))
                         .tooltip(if save {
@@ -1986,7 +1980,6 @@ impl Setup {
                 )
                 .map(|el| {
                     let clear = Button::new(("clear-key", field as usize))
-                        .small()
                         .ghost()
                         .label(t("Clear"));
                     if !save && !key.is_empty() {
@@ -2067,7 +2060,6 @@ impl Setup {
             .child(
                 h_flex().gap(space::MD).child(picker).child(
                     Button::new("play-cue")
-                        .small()
                         .ghost()
                         .icon(gpui_kit::component::Icon::empty().path(crate::assets::VOLUME_ON))
                         .label(t("Preview"))
@@ -2142,7 +2134,6 @@ impl Setup {
                         };
                         let detail = if off { tip.clone() } else { detail.to_string() };
                         Button::new(("update-mode", mode as usize))
-                            .small()
                             .ghost()
                             .w_full()
                             .h_auto()

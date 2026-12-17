@@ -131,9 +131,9 @@ async fn arrow_keys_select_enter_opens_and_escape_goes_back(cx: &mut TestAppCont
     cx.update(|cx| {
         let app = app.read(cx);
         assert_eq!(app.clips().len(), 3);
-        // 1280 px minus the rail (88 px) and the padding (60 px) hold 4
-        // cards of 15 rem with 15 px gaps.
-        assert_eq!(app.columns(), 4);
+        // 1280 px minus the rail (99 px) and the padding (67.5 px) hold 3
+        // cards of 16 rem with 17 px gaps (18 px rem).
+        assert_eq!(app.columns(), 3);
         let second = &app.clips()[1];
         assert_eq!(second.title, "Replay 14:03:22");
         assert_eq!(app.selected(), Some(second.path.as_path()));
@@ -1507,7 +1507,7 @@ async fn a_new_clip_keeps_the_scroll_position(cx: &mut TestAppContext) {
         window.scroll("clip-grid", delta, cx);
         window.render_frame(cx);
         assert!(window.try_find(("clip", id("c00.mkv"))).is_none());
-        assert!(window.find(("clip", id("c20.mkv"))).visible());
+        assert!(window.find(("clip", id("c12.mkv"))).visible());
     })
     .unwrap();
     // A new clip comes in at the top: the view stays where it was.
@@ -1518,7 +1518,7 @@ async fn a_new_clip_keeps_the_scroll_position(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert_eq!(cx.update_entity(&app, |a, _| a.clips().len()), 41);
         assert!(window.try_find(("clip", id("new.mkv"))).is_none());
-        assert!(window.find(("clip", id("c20.mkv"))).visible());
+        assert!(window.find(("clip", id("c12.mkv"))).visible());
     })
     .unwrap();
     // A sort starts at the top again.
@@ -1756,16 +1756,23 @@ async fn about_shows_the_version_and_the_links(cx: &mut TestAppContext) {
         window.click(("settings-category", about), cx);
         window.render_frame(cx);
         assert!(window.find("about-version").visible());
-        // GitHub, Releases, Report a bug, Ko-fi.
-        for ix in 0..4usize {
-            assert!(window.find(("about-link", ix)).visible(), "link {ix}");
-        }
         assert!(window.find("check-update").visible());
         assert!(window.find("update-mode").visible());
         // No release API in this test: Check now does nothing.
         window.click("check-update", cx);
         window.render_frame(cx);
         assert!(window.find("update-status").visible());
+        // The links sit below the fold.
+        window.scroll(
+            "settings-content",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-2000.))),
+            cx,
+        );
+        window.render_frame(cx);
+        // GitHub, Releases, Report a bug, Ko-fi.
+        for ix in 0..4usize {
+            assert!(window.find(("about-link", ix)).visible(), "link {ix}");
+        }
     })
     .unwrap();
 }

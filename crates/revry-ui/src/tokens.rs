@@ -207,7 +207,12 @@ pub fn color(value: u32) -> Hsla {
     rgba.into()
 }
 
-/// Spacing scale (3, 5, 10, 15, 20, 30, 40 px at a 16 px rem).
+/// One rem in pixels at the default interface size. Every size below is in
+/// rems, so this one value scales the whole UI; only hairlines, focus rings
+/// and other marks stay in pixels.
+pub const REM_PX: f32 = 18.;
+
+/// Spacing scale (3, 6, 11, 17, 23, 34, 45 px at the 18 px rem).
 pub mod space {
     use super::{Rems, rems};
     pub const XXS: Rems = rems(0.1875);
@@ -246,7 +251,7 @@ pub mod size {
     pub const RAIL_ITEM_H: Rems = rems(3.75);
     /// Smallest width of a clip card. The grid fits as many columns as
     /// the window allows and stretches the cards to fill the row.
-    pub const CARD_MIN_W: Rems = rems(15.);
+    pub const CARD_MIN_W: Rems = rems(16.);
     /// Width of the search field in the library header.
     pub const SEARCH_W: Rems = rems(18.);
     /// A card under the pointer rises by this much.
@@ -255,7 +260,7 @@ pub mod size {
     pub const ENTER_SHIFT: Pixels = px(8.);
     /// How far a wizard step slides in from the side.
     pub const STEP_SHIFT: Pixels = px(24.);
-    /// Smallest pointer target (40 px).
+    /// Smallest pointer target (45 px).
     pub const TARGET: Rems = rems(2.5);
     /// Header, footer and transport bars.
     pub const BAR: Rems = rems(3.5);
@@ -292,7 +297,7 @@ pub mod size {
     pub const WINDOW_MIN_H: Pixels = px(680.);
     pub const WINDOW_W: Pixels = px(1440.);
     pub const WINDOW_H: Pixels = px(880.);
-    /// Thumbnail file size in pixels: 16:9, sharp on a card of up to 24 rem
+    /// Thumbnail file size in pixels: 16:9, sharp on a card of up to 21 rem
     /// at 1x.
     pub const THUMB_PX: (u32, u32) = (384, 216);
     /// Body of the Trim tab of the editor deck.
@@ -602,6 +607,7 @@ impl Look {
             c.caret = color(p.text);
             t.font_family = self.preset.ui_family().into();
             t.mono_font_family = self.preset.mono_family().into();
+            t.font_size = px(REM_PX);
             t.radius = size::RADIUS;
             t.radius_lg = size::RADIUS_LG;
             t.shadow = false;
