@@ -195,8 +195,11 @@ fn write_frame_as<W: Write, T: Serialize>(writer: &mut W, msg: &T, version: u8) 
         .filter(|len| *len <= MAX_FRAME_SIZE)
         .ok_or_else(|| invalid_data("frame too large"))?;
     let header = len | (u32::from(version) << 24);
-    writer.write_all(&header.to_le_bytes())?;
-    writer.write_all(&payload)?;
+    // One write: a peer that closes after reading the header (version
+    // mismatch) must not fail a second write.
+    let mut frame = header.to_le_bytes().to_vec();
+    frame.extend_from_slice(&payload);
+    writer.write_all(&frame)?;
     writer.flush()
 }
 
