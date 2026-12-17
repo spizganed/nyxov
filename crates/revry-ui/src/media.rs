@@ -77,6 +77,8 @@ pub enum HwDecode {
     Cuda,
     /// VA-API (AMD, Intel, and NVIDIA with a VA-API driver).
     Vaapi,
+    /// Direct3D 11 (Windows: AMD, Intel, and NVIDIA when CUDA fails).
+    D3d11va,
 }
 
 impl HwDecode {
@@ -84,6 +86,7 @@ impl HwDecode {
         match self {
             Self::Cuda => "NVDEC",
             Self::Vaapi => "VA-API",
+            Self::D3d11va => "D3D11VA",
         }
     }
 
@@ -91,11 +94,13 @@ impl HwDecode {
         match self {
             Self::Cuda => ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_CUDA,
             Self::Vaapi => ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_VAAPI,
+            Self::D3d11va => ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_D3D11VA,
         }
     }
 
-    /// The APIs to try, in order. `REVRY_HWDEC` = `cuda`, `vaapi` or `none`
-    /// selects one; without it the player tries CUDA, then VA-API.
+    /// The APIs to try, in order. `REVRY_HWDEC` = `cuda`, `vaapi`, `d3d11va`
+    /// or `none` selects one; without it the player tries CUDA, then VA-API
+    /// (D3D11VA on Windows). CUDA fails fast on a GPU that is not NVIDIA.
     fn order() -> Vec<Self> {
         Self::order_for(std::env::var("REVRY_HWDEC").ok().as_deref())
     }
@@ -105,6 +110,8 @@ impl HwDecode {
             Some("none" | "off" | "software") => Vec::new(),
             Some("cuda" | "nvdec") => vec![Self::Cuda],
             Some("vaapi" | "va-api") => vec![Self::Vaapi],
+            Some("d3d11va" | "d3d11") => vec![Self::D3d11va],
+            _ if cfg!(windows) => vec![Self::Cuda, Self::D3d11va],
             _ => vec![Self::Cuda, Self::Vaapi],
         }
     }
@@ -840,9 +847,15 @@ mod tests {
 
     #[test]
     fn hw_order_follows_the_environment_value() {
+        let os = if cfg!(windows) {
+            HwDecode::D3d11va
+        } else {
+            HwDecode::Vaapi
+        };
+        assert_eq!(HwDecode::order_for(None), vec![HwDecode::Cuda, os]);
         assert_eq!(
-            HwDecode::order_for(None),
-            vec![HwDecode::Cuda, HwDecode::Vaapi]
+            HwDecode::order_for(Some("D3D11VA")),
+            vec![HwDecode::D3d11va]
         );
         assert_eq!(HwDecode::order_for(Some("none")), Vec::new());
         assert_eq!(HwDecode::order_for(Some("VAAPI")), vec![HwDecode::Vaapi]);
