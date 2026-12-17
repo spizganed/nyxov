@@ -21,7 +21,7 @@ use crate::assets::{MONITOR, SAVE, VIDEO, VOLUME_ON};
 use crate::i18n::{Language, t, tf};
 use crate::prefs::CloseAction;
 use crate::setup::{self, BUFFER_CHOICES, Category, FPS_CHOICES, Quality};
-use crate::tokens::{Look, ThemeName, TypePreset, size, space, text};
+use crate::tokens::{Look, ThemeName, TypePreset, UiScale, size, space, text};
 use crate::ui::stage::reveal;
 use crate::ui::widgets::{
     Eased, Segment, command_box, error_line, note, recommended_button, section_header, segmented,
@@ -80,7 +80,9 @@ impl Setup {
             Category::Capture => t("What Revry keeps in the replay buffer, and when."),
             Category::Audio => t("How app sound splits into the tracks of a clip."),
             Category::Saving => t("Where clips go, their format, and how you save one."),
-            Category::Appearance => t("Theme and type. They change at once and stay on this PC."),
+            Category::Appearance => {
+                t("Theme, type and size. They change at once and stay on this PC.")
+            }
             Category::About => t("The version, the links and the updates."),
         }
     }
@@ -974,6 +976,24 @@ impl Setup {
                 });
             },
         );
+        let entity = cx.entity();
+        let scales = segmented(
+            "ui-scale",
+            UiScale::ALL
+                .iter()
+                .map(|s| {
+                    let label = format!("{} %", s.percent());
+                    let tip = tf("Show the interface at {0}", &[&label]);
+                    Segment::new(label, tip)
+                })
+                .collect(),
+            UiScale::ALL.iter().position(|s| *s == look.scale),
+            size::SEGMENT_MID_W,
+            look,
+            move |ix, _, cx| {
+                entity.update(cx, |_, cx| cx.emit(SetupEvent::Scale(UiScale::ALL[ix])));
+            },
+        );
         vec![
             self.language_row(look, cx),
             self.theme_row(look, cx),
@@ -981,6 +1001,13 @@ impl Setup {
                 t("Type"),
                 Some(t("The mono face shows every number.").into()),
                 presets,
+                look,
+            )
+            .into_any_element(),
+            setting_row(
+                t("Interface size"),
+                Some(t("All text and controls grow or shrink together.").into()),
+                scales,
                 look,
             )
             .into_any_element(),
@@ -1576,12 +1603,13 @@ impl Setup {
             // The GPU card of Recording holds its reset.
             Category::About | Category::Recording => None,
             Category::Appearance => {
-                let already = self.look == (ThemeName::default(), TypePreset::default());
+                let already = self.look == (ThemeName::default(), TypePreset::default())
+                    && look.scale == UiScale::default();
                 Some(
                     recommended_button(
                         "recommended",
                         t("Recommended"),
-                        t("Studio Charcoal with Ubuntu and Cascadia Mono"),
+                        t("Studio Charcoal with Ubuntu and Cascadia Mono at 100 %"),
                         already,
                         look,
                         cx,
@@ -1620,6 +1648,7 @@ impl Setup {
                     .child(
                         v_flex()
                             .flex_1()
+                            .min_w_0()
                             .gap(space::XXS)
                             .child(
                                 div()

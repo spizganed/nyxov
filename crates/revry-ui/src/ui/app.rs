@@ -664,6 +664,10 @@ impl RevryApp {
             }
             SetupEvent::Close => self.close_setup(window, cx),
             SetupEvent::Look(theme, preset) => self.set_look(theme, preset, window, cx),
+            SetupEvent::Scale(scale) => {
+                self.prefs.ui_scale = scale;
+                self.set_look(None, None, window, cx);
+            }
             SetupEvent::Language(lang) => self.set_language(lang, window, cx),
             SetupEvent::RunWizard => self.open_wizard(window, cx),
             SetupEvent::Updates(mode) => {
@@ -1951,7 +1955,7 @@ impl RevryApp {
     ) {
         self.prefs.theme = theme.unwrap_or(self.prefs.theme);
         self.prefs.preset = preset.unwrap_or(self.prefs.preset);
-        Look::new(self.prefs.theme, self.prefs.preset).apply(Some(window), cx);
+        Look::new(self.prefs.theme, self.prefs.preset, self.prefs.ui_scale).apply(Some(window), cx);
         self.save_prefs();
         cx.notify();
         self.stage.update(cx, |_, cx| cx.notify());

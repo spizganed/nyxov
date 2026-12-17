@@ -2016,3 +2016,44 @@ async fn f_and_escape_toggle_full_screen_and_keep_the_clip(cx: &mut TestAppConte
     .unwrap();
     cx.update(|cx| assert!(stage.read(cx).is_fullscreen()));
 }
+
+#[gpui_kit::test]
+async fn interface_size_scales_the_window_at_once(cx: &mut TestAppContext) {
+    use revry_ui::setup::Category;
+    use revry_ui::tokens::UiScale;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let (handle, app) = recording_settings(dir.path(), cache.path(), cx).await;
+    let appearance = Category::ALL
+        .iter()
+        .position(|c| *c == Category::Appearance)
+        .unwrap();
+    cx.update_window(handle, |_, window, cx| {
+        assert_eq!(window.rem_size(), UiScale::Default.rem());
+        window.click(("settings-category", appearance), cx);
+        window.render_frame(cx);
+        window.click(("ui-scale", 3usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.rem_size(), UiScale::Larger.rem());
+    })
+    .unwrap();
+    cx.update(|cx| {
+        assert_eq!(Look::global(cx).scale, UiScale::Larger);
+        assert_eq!(app.read(cx).prefs().ui_scale, UiScale::Larger);
+    });
+    // Recommended goes back to the default size.
+    cx.update_window(handle, |_, window, cx| {
+        window.click("recommended", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.rem_size(), UiScale::Default.rem());
+    })
+    .unwrap();
+}

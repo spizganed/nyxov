@@ -78,6 +78,37 @@ impl TypePreset {
     }
 }
 
+/// The interface size (Appearance): a share of `REM_PX`, so it scales
+/// every text, control and gap at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum UiScale {
+    Small,
+    #[default]
+    Default,
+    Large,
+    Larger,
+}
+
+impl UiScale {
+    pub const ALL: [Self; 4] = [Self::Small, Self::Default, Self::Large, Self::Larger];
+
+    /// Percent of the default size.
+    pub fn percent(self) -> u16 {
+        match self {
+            Self::Small => 90,
+            Self::Default => 100,
+            Self::Large => 115,
+            Self::Larger => 130,
+        }
+    }
+
+    /// One rem at this size.
+    pub fn rem(self) -> Pixels {
+        px(REM_PX * f32::from(self.percent()) / 100.)
+    }
+}
+
 /// Colour roles of one theme. Values are sRGB `0xRRGGBB`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Palette {
@@ -207,7 +238,7 @@ pub fn color(value: u32) -> Hsla {
     rgba.into()
 }
 
-/// One rem in pixels at the default interface size. Every size below is in
+/// One rem in pixels at the default interface size (`UiScale`). Every size below is in
 /// rems, so this one value scales the whole UI; only hairlines, focus rings
 /// and other marks stay in pixels.
 pub const REM_PX: f32 = 18.;
@@ -494,21 +525,23 @@ pub const STATUS_POLL: Duration = Duration::from_millis(1000);
 /// How long the UI waits for a started daemon before it reports an error.
 pub const DAEMON_START_TIMEOUT: Duration = Duration::from_secs(6);
 
-/// The active look: theme and type preset. A GPUI global.
+/// The active look: theme, type preset and interface size. A GPUI global.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Look {
     pub theme: ThemeName,
     pub preset: TypePreset,
+    pub scale: UiScale,
     pub palette: Palette,
 }
 
 impl Global for Look {}
 
 impl Look {
-    pub fn new(theme: ThemeName, preset: TypePreset) -> Self {
+    pub fn new(theme: ThemeName, preset: TypePreset, scale: UiScale) -> Self {
         Self {
             theme,
             preset,
+            scale,
             palette: theme.palette(),
         }
     }
@@ -607,7 +640,7 @@ impl Look {
             c.caret = color(p.text);
             t.font_family = self.preset.ui_family().into();
             t.mono_font_family = self.preset.mono_family().into();
-            t.font_size = px(REM_PX);
+            t.font_size = self.scale.rem();
             t.radius = size::RADIUS;
             t.radius_lg = size::RADIUS_LG;
             t.shadow = false;

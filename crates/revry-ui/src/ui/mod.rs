@@ -226,7 +226,7 @@ pub fn init(opts: &AppOptions, cx: &mut App) {
     gpui_kit::init(cx);
     crate::fonts::register(cx);
     crate::media::init();
-    Look::new(opts.prefs.theme, opts.prefs.preset).apply(None, cx);
+    Look::new(opts.prefs.theme, opts.prefs.preset, opts.prefs.ui_scale).apply(None, cx);
     bind_keys(cx);
     cx.on_action(|_: &Quit, cx| cx.quit());
 }

@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::i18n::Language;
 use crate::library::SortKey;
-use crate::tokens::{ThemeName, TypePreset};
+use crate::tokens::{ThemeName, TypePreset, UiScale};
 use crate::update::UpdateMode;
 
 /// What happens when the user clicks the window close button (`X`).
@@ -29,6 +29,10 @@ pub struct Prefs {
     pub theme: ThemeName,
     #[serde(rename = "type")]
     pub preset: TypePreset,
+    /// Interface size. An unknown value gives the default size, not a
+    /// reset of the whole file.
+    #[serde(deserialize_with = "lenient")]
+    pub ui_scale: UiScale,
     /// Display language (`"auto"` follows the OS locale).
     #[serde(default, skip_serializing_if = "Language::is_auto")]
     pub language: Language,
@@ -64,6 +68,7 @@ impl Default for Prefs {
         Self {
             theme: ThemeName::default(),
             preset: TypePreset::default(),
+            ui_scale: UiScale::default(),
             language: Language::default(),
             sort: SortKey::default(),
             updates: UpdateMode::default(),
@@ -81,6 +86,16 @@ impl Default for Prefs {
 }
 
 pub use revry_core::config::ui_path as path;
+
+/// `T` from the value, or its default when the value is not a `T`.
+fn lenient<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned + Default,
+{
+    let value = toml::Value::deserialize(d)?;
+    Ok(T::deserialize(value).unwrap_or_default())
+}
 
 impl Prefs {
     pub fn load(path: &Path) -> Self {
@@ -200,6 +215,7 @@ mod tests {
         let prefs = Prefs {
             theme: ThemeName::DaylightPaper,
             preset: TypePreset::B,
+            ui_scale: UiScale::Larger,
             language: Language::Pl,
             sort: SortKey::Size,
             updates: UpdateMode::Auto,
@@ -218,6 +234,7 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("theme = \"daylight-paper\""), "{text}");
         assert!(text.contains("language = \"pl\""), "{text}");
+        assert!(text.contains("ui_scale = \"larger\""), "{text}");
         assert!(text.contains("sort = \"size\""), "{text}");
         assert!(text.contains("updates = \"auto\""), "{text}");
         assert!(
@@ -232,6 +249,16 @@ mod tests {
         // A removed key from an old file still loads.
         std::fs::write(&path, "purge_original_after_trim = true\nvolume = 7").unwrap();
         assert_eq!(Prefs::load(&path).volume, 7);
+        // A bad interface size gives the default size and keeps the rest.
+        std::fs::write(&path, "ui_scale = \"huge\"\nvolume = 7").unwrap();
+        assert_eq!(
+            (Prefs::load(&path).ui_scale, Prefs::load(&path).volume),
+            (UiScale::Default, 7)
+        );
+        std::fs::write(&path, "ui_scale = 3").unwrap();
+        assert_eq!(Prefs::load(&path).ui_scale, UiScale::Default);
+        std::fs::write(&path, "ui_scale = \"small\"").unwrap();
+        assert_eq!(Prefs::load(&path).ui_scale, UiScale::Small);
         std::fs::write(&path, "theme = 5").unwrap();
         assert_eq!(Prefs::load(&path), Prefs::default());
         let bak = std::fs::read_to_string(path.with_extension("toml.bak")).unwrap();

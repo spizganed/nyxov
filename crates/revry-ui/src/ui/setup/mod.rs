@@ -38,7 +38,7 @@ use crate::running::{self, RunningApp, ScanRoots};
 use crate::setup::{
     self, Category, GpuReport, Mods, Session, Step, generation_label, vendor_label,
 };
-use crate::tokens::{Look, SNACK_HIDE, ThemeName, TypePreset, size, space, text};
+use crate::tokens::{Look, SNACK_HIDE, ThemeName, TypePreset, UiScale, size, space, text};
 use crate::update::{InstallKind, UpdateMode, UpdateState};
 
 /// How often the list of apps that play sound refreshes.
@@ -60,6 +60,8 @@ pub enum SetupEvent {
     Close,
     /// Change the look (Appearance). `ui.toml` keeps it.
     Look(Option<ThemeName>, Option<TypePreset>),
+    /// Change the interface size (Appearance). `ui.toml` keeps it.
+    Scale(UiScale),
     /// Change the display language (Appearance). `ui.toml` keeps it.
     Language(Language),
     /// Open the wizard again (from Settings).
@@ -846,6 +848,7 @@ impl Setup {
                 Some(ThemeName::default()),
                 Some(TypePreset::default()),
             ));
+            cx.emit(SetupEvent::Scale(UiScale::default()));
             return;
         }
         setup::reset_recommended(category, &mut self.draft);
