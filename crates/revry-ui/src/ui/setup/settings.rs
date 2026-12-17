@@ -1086,12 +1086,103 @@ impl Setup {
             self.diagnostics_row(look, cx),
             self.logs_folder_row(look, cx),
         ];
-        vec![
+        #[allow(unused_mut)]
+        let mut cards = vec![
             settings_card("about-card", None, vec![identity.into_any_element()], look)
                 .into_any_element(),
             settings_card("updates-card", Some(t("Updates")), rows, look),
             settings_card("support-card", Some(t("Support")), support, look),
-        ]
+        ];
+        #[cfg(not(target_os = "windows"))]
+        if let update::InstallKind::AppImage(image) = &self.opts.install {
+            cards.push(settings_card(
+                "uninstall-card",
+                None,
+                vec![self.uninstall_row(image, look, cx)],
+                look,
+            ));
+        }
+        cards
+    }
+
+    /// Remove the AppImage from this PC: a button, then a confirmation.
+    #[cfg(not(target_os = "windows"))]
+    fn uninstall_row(
+        &self,
+        image: &std::path::Path,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let body = if self.uninstall_confirm {
+            let image = image.to_path_buf();
+            let config = revry_core::config::config_path();
+            let config_dir = config.parent().unwrap_or(&config).display().to_string();
+            v_flex()
+                .w_full()
+                .items_start()
+                .gap(space::SM)
+                .child(
+                    div()
+                        .id("uninstall-confirm-text")
+                        .text_size(text::BODY)
+                        .text_color(look.c(|p| p.text))
+                        .child(tf(
+                            "Revry quits and deletes {0}. Your clips stay in {1}. \
+                             Your settings stay in {2}.",
+                            &[
+                                &image.display(),
+                                &self.draft.resolved_save_dir().display(),
+                                &config_dir,
+                            ],
+                        )),
+                )
+                .child(
+                    h_flex()
+                        .gap(space::SM)
+                        .child(
+                            Button::new("uninstall-confirm")
+                                .danger()
+                                .label(t("Remove Revry"))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.uninstall(image.clone(), cx)
+                                })),
+                        )
+                        .child(
+                            Button::new("uninstall-cancel")
+                                .outline()
+                                .label(t("Cancel"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.uninstall_confirm = false;
+                                    cx.notify();
+                                })),
+                        ),
+                )
+        } else {
+            v_flex().w_full().items_start().gap(space::SM).child(
+                Button::new("uninstall")
+                    .danger()
+                    .label(t("Remove Revry from this PC"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.uninstall_confirm = true;
+                        cx.notify();
+                    })),
+            )
+        };
+        setting_block(
+            t("Remove Revry from this PC"),
+            Some(
+                t(
+                    "Deletes the Revry app file, its app menu entry and its start at login. \
+                   Your clips and settings stay.",
+                )
+                .into(),
+            ),
+            body.when_some(self.uninstall_error.clone(), |el, e| {
+                el.child(error_line("uninstall-error", e, look))
+            }),
+            look,
+        )
+        .into_any_element()
     }
 
     fn diagnostics_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {

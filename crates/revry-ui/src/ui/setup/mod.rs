@@ -338,6 +338,9 @@ pub struct Setup {
     diagnostics_copied: bool,
     diagnostics_error: Option<String>,
     diagnostics_task: Option<Task<()>>,
+    /// Asking "Remove Revry from this PC?" (AppImage only).
+    uninstall_confirm: bool,
+    uninstall_error: Option<String>,
     save_error: Option<String>,
     /// The "Saved" note and its id, so a late timer does not hide a newer
     /// note.
@@ -486,6 +489,8 @@ impl Setup {
             diagnostics_copied: false,
             diagnostics_error: None,
             diagnostics_task: None,
+            uninstall_confirm: false,
+            uninstall_error: None,
             save_error: None,
             saved_note: None,
             note_seq: 0,
@@ -781,6 +786,29 @@ impl Setup {
                     cx.notify();
                 });
             }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Remove the AppImage and what it wrote, then quit. An error stays
+    /// on the page.
+    #[cfg(not(target_os = "windows"))]
+    pub(super) fn uninstall(&mut self, image: PathBuf, cx: &mut Context<Self>) {
+        self.uninstall_confirm = false;
+        self.uninstall_error = None;
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { crate::autostart::uninstall(&image) })
+                .await;
+            let _ = this.update(cx, |this, cx| match res {
+                Ok(()) => cx.quit(),
+                Err(e) => {
+                    this.uninstall_error = Some(tf("Cannot remove Revry: {0}", &[&e]));
+                    cx.notify();
+                }
+            });
         })
         .detach();
         cx.notify();

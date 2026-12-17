@@ -229,6 +229,84 @@ pub fn link_cli(bin_dir: &Path, appimage: &str) -> io::Result<()> {
 }
 
 #[cfg(not(target_os = "windows"))]
+/// `$XDG_DATA_HOME`, else `~/.local/share`.
+fn data_home() -> Option<PathBuf> {
+    std::env::var_os("XDG_DATA_HOME")
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".local/share")))
+}
+
+#[cfg(not(target_os = "windows"))]
+/// Remove a file. A missing file is fine.
+fn remove(path: &Path) -> io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+/// Remove what an AppImage wrote: the autostart entry with its drop-in
+/// (below `config_home`), the launcher and icon (below `data_home`) and
+/// the `revry` link in `bin_dir` when it points at `appimage`. Tries
+/// every file and returns the first error.
+pub fn remove_files(
+    config_home: &Path,
+    data_home: &Path,
+    bin_dir: &Path,
+    appimage: &Path,
+) -> io::Result<()> {
+    let link = bin_dir.join("revry");
+    let ours = std::fs::read_link(&link).is_ok_and(|to| to == appimage);
+    [
+        reconcile(config_home, false, "").map(drop),
+        remove(&data_home.join("applications/dev.revry.Revry.desktop")),
+        remove(&data_home.join("icons/hicolor/256x256/apps/revry.png")),
+        if ours { remove(&link) } else { Ok(()) },
+    ]
+    .into_iter()
+    .collect()
+}
+
+#[cfg(not(target_os = "windows"))]
+/// Uninstall the AppImage at `appimage` with the real environment: stop
+/// the daemon, remove its files and the image itself. Clips and
+/// `config.toml` stay. The caller quits after it.
+pub fn uninstall(appimage: &Path) -> Result<(), String> {
+    use std::process::{Command, Stdio};
+    let config = revry_core::config::config_path();
+    let (Some(config_home), Some(data_home), Some(home)) = (
+        config.parent().and_then(Path::parent),
+        data_home(),
+        std::env::var_os("HOME"),
+    ) else {
+        return Err("no home folder".into());
+    };
+    // A clean exit: systemd restarts neither this nor the transient unit.
+    let _ = crate::daemon::request(
+        &revry_core::ipc::socket_path(),
+        &revry_core::ipc::Request::Shutdown,
+    );
+    let systemctl = |args: &[&str]| {
+        let _ = Command::new("systemctl")
+            .arg("--user")
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    };
+    systemctl(&["stop", "app-dev.revry.Revry.Daemon@autostart.service"]);
+    let bin_dir = Path::new(&home).join(".local/bin");
+    let files = remove_files(config_home, &data_home, &bin_dir, appimage);
+    systemctl(&["daemon-reload"]);
+    files
+        .and_then(|()| remove(appimage))
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(not(target_os = "windows"))]
 /// `install_launcher` and `link_cli` with the real environment, in an
 /// AppImage only. Logs a failure. Call it before the window opens: on
 /// Wayland the compositor takes the window icon from the desktop file of
@@ -238,11 +316,7 @@ pub fn apply_launcher() {
     else {
         return;
     };
-    let Some(data_home) = std::env::var_os("XDG_DATA_HOME")
-        .filter(|d| !d.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".local/share")))
-    else {
+    let Some(data_home) = data_home() else {
         return;
     };
     let image = image.to_string_lossy();
@@ -461,6 +535,43 @@ mod tests {
         assert!(text.contains("TryExec=/a b/Revry.AppImage\n"), "{text}");
         let copied = data.path().join("icons/hicolor/256x256/apps/revry.png");
         assert_eq!(std::fs::read(copied).unwrap(), b"png");
+    }
+
+    #[test]
+    fn remove_files_takes_what_the_appimage_wrote() {
+        let (config, data, bin) = (
+            tempfile::tempdir().unwrap(),
+            tempfile::tempdir().unwrap(),
+            tempfile::tempdir().unwrap(),
+        );
+        let appdir = tempfile::tempdir().unwrap();
+        let icon = "usr/share/icons/hicolor/256x256/apps/revry.png";
+        std::fs::create_dir_all(appdir.path().join(icon).parent().unwrap()).unwrap();
+        std::fs::write(appdir.path().join(icon), b"png").unwrap();
+        let image = Path::new("/a/Revry.AppImage");
+        reconcile(config.path(), true, "\"/a/Revry.AppImage\" daemon").unwrap();
+        install_launcher(data.path(), "/a/Revry.AppImage", appdir.path()).unwrap();
+        link_cli(bin.path(), "/a/Revry.AppImage").unwrap();
+        remove_files(config.path(), data.path(), bin.path(), image).unwrap();
+        assert!(!config.path().join("autostart").join(FILE_NAME).exists());
+        assert!(!config.path().join(DROP_IN).exists());
+        assert!(
+            !data
+                .path()
+                .join("applications/dev.revry.Revry.desktop")
+                .exists()
+        );
+        assert!(
+            !data
+                .path()
+                .join("icons/hicolor/256x256/apps/revry.png")
+                .exists()
+        );
+        assert!(std::fs::symlink_metadata(bin.path().join("revry")).is_err());
+        // Nothing left to remove is fine, and a foreign `revry` stays.
+        std::fs::write(bin.path().join("revry"), b"bin").unwrap();
+        remove_files(config.path(), data.path(), bin.path(), image).unwrap();
+        assert_eq!(std::fs::read(bin.path().join("revry")).unwrap(), b"bin");
     }
 
     #[test]

@@ -81,6 +81,14 @@ Both update themselves from inside the app. The AppImage runs on most distributi
 - **Flatpak:** not on Flathub yet. Build it locally with [docs/INSTALL.md](docs/INSTALL.md#flatpak).
 - **More:** [docs/INSTALL.md](docs/INSTALL.md) covers RPM Fusion on Fedora, the Linux tarball, the save key per desktop and `config.toml`. [docs/BUILD.md](docs/BUILD.md) covers building from source.
 
+## Uninstall
+
+Clips and settings are never deleted: they stay in your clips folder and in `~/.config/revry`.
+
+- **Windows:** Settings, Apps, Revry, Uninstall.
+- **AppImage:** Settings, About, Remove Revry from this PC. By hand: stop Revry, then delete the AppImage and these files: `~/.config/autostart/dev.revry.Revry.Daemon.desktop`, `~/.config/systemd/user/app-dev.revry.Revry.Daemon@autostart.service.d/revry.conf`, `~/.local/share/applications/dev.revry.Revry.desktop`, `~/.local/share/icons/hicolor/256x256/apps/revry.png` and the `~/.local/bin/revry` link.
+- **Arch, Ubuntu / Debian, Fedora:** remove the `revry` package: `sudo pacman -R revry`, `sudo apt remove revry` or `sudo dnf remove revry`.
+
 ## CLI
 
 Clips go to `Videos/Revry` in your home folder. You can also drive Revry from a terminal or PowerShell:
