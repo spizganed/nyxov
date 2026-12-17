@@ -7,9 +7,8 @@
 //!   default microphone as [`Track::Mic`].
 //! - When `rules.split` is `true` on Windows 10 20348+ / Windows 11, discovers
 //!   audio sessions via `IAudioSessionManager2` / `IAudioSessionEnumerator` +
-//!   Toolhelp process names and window titles (no `OpenProcess`, no DLL
-//!   injection) and captures
-//!   each routed app with WASAPI Process Loopback
+//!   Toolhelp process names (no `OpenProcess`, no DLL injection) and
+//!   captures each routed app with WASAPI Process Loopback
 //!   (`VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK`), dynamically adding new apps
 //!   that start playing mid-clip.
 
@@ -23,7 +22,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, PROPERTYKEY, S_OK, TRUE};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, PROPERTYKEY, S_OK};
 use windows::Win32::Media::Audio::{
     AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR, AUDCLNT_SHAREMODE_SHARED,
     AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
@@ -54,18 +53,15 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
 };
 use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject};
 use windows::Win32::System::Variant::VT_BLOB;
-use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GW_OWNER, GetWindow, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
-};
 use windows::core::{
-    BOOL, HRESULT, IUnknown, Interface, PCWSTR, PWSTR, Ref, Result as WinResult, implement,
+    HRESULT, IUnknown, Interface, PCWSTR, PWSTR, Ref, Result as WinResult, implement,
 };
 
 use crate::graph::{NodeInfo, NodeKind};
 use crate::mixer::{CHANNELS, SAMPLE_RATE};
 use crate::monotonic_ns;
 use crate::proc_tree::{outermost, select_roots};
-use crate::rules::{RoutingRules, Track, classify, is_revry_name};
+use crate::rules::{RoutingRules, Track, classify, clean_label, is_revry_name};
 
 const WAVE_FORMAT_IEEE_FLOAT: u16 = 3;
 const DESKTOP_NODE_ID: u32 = 1;
@@ -855,48 +851,22 @@ impl Drop for ComGuard {
     }
 }
 
-/// The title of the first visible top-level window of each pid. Reads
-/// window titles only: no process handle, no injection.
-fn window_titles() -> HashMap<u32, String> {
-    unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> BOOL {
-        // SAFETY: `lparam` is the map below, alive for the whole `EnumWindows`.
-        let titles = unsafe { &mut *(lparam.0 as *mut HashMap<u32, String>) };
-        let owned = unsafe { GetWindow(hwnd, GW_OWNER) }.is_ok();
-        if !owned && unsafe { IsWindowVisible(hwnd) }.as_bool() {
-            let mut buf = [0u16; 256];
-            let n = unsafe { GetWindowTextW(hwnd, &mut buf) }.max(0) as usize;
-            let title = String::from_utf16_lossy(&buf[..n]).trim().to_string();
-            let mut pid = 0u32;
-            unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
-            if !title.is_empty() && pid != 0 {
-                titles.entry(pid).or_insert(title);
-            }
-        }
-        TRUE
-    }
-    let mut titles = HashMap::new();
-    let _ = unsafe { EnumWindows(Some(visit), LPARAM(&mut titles as *mut _ as isize)) };
-    titles
-}
-
 /// The node of an app audio session, as the capture loop routes it. The
-/// app name is the session name, else the window title (but not one that
-/// looks like Revry, e.g. a browser tab about it), else none, so the
-/// track takes the exe name.
+/// app name is a stable label: the session name, else the exe name
+/// (`Spotify.exe` gives `Spotify`). Window titles are not used: they change
+/// with each song or browser tab.
 fn app_node(
     pid: u32,
     display_name: Option<String>,
     procs: &HashMap<u32, ProcessEntry>,
-    titles: &HashMap<u32, String>,
 ) -> NodeInfo {
     let exe = procs.get(&pid).map(|p| p.exe.clone());
-    let title = titles.get(&pid).filter(|t| !is_revry_name(t)).cloned();
     NodeInfo {
         id: pid_to_node_id(pid),
         serial: u64::from(pid),
         node_name: exe.clone().unwrap_or_else(|| format!("pid-{pid}")),
         kind: NodeKind::AppOutput,
-        app_name: display_name.or(title),
+        app_name: display_name.or_else(|| exe.as_deref().map(clean_label)),
         binary: exe,
     }
 }
@@ -913,10 +883,9 @@ pub fn playing_apps() -> Vec<NodeInfo> {
         return Vec::new();
     };
     let procs = snapshot_processes();
-    let titles = window_titles();
     enumerate_sessions(&enumerator, true)
         .into_iter()
-        .map(|(pid, name)| app_node(pid, name, &procs, &titles))
+        .map(|(pid, name)| app_node(pid, name, &procs))
         .collect()
 }
 
@@ -953,6 +922,7 @@ fn probe_process_loopback(event: HANDLE) -> bool {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn sync_app_streams(
     enumerator: &IMMDeviceEnumerator,
     rules: &RoutingRules,
@@ -960,11 +930,11 @@ fn sync_app_streams(
     nodes_out: &Arc<Mutex<Vec<NodeInfo>>>,
     app_streams: &mut HashMap<u32, AppStream>,
     failed_pids: &mut HashMap<u32, Instant>,
+    labels: &mut HashMap<String, Track>,
     event: HANDLE,
 ) {
     let sessions = enumerate_sessions(enumerator, false);
     let procs = snapshot_processes();
-    let titles = window_titles();
 
     // Revry itself (save chime, clip preview) must never be in a capture,
     // even before it opens a session. Explorer's tree holds every app
@@ -980,8 +950,17 @@ fn sync_app_streams(
     }
     let mut candidates = Vec::with_capacity(sessions.len());
     for (pid, display_name) in sessions {
-        let node = app_node(pid, display_name, &procs, &titles);
+        let node = app_node(pid, display_name, &procs);
         match classify(&node, rules, None) {
+            // The first label of an exe stays its track, so an app keeps
+            // one track even if its session name changes.
+            Some(track @ Track::App(_)) => {
+                let track = match &node.binary {
+                    Some(exe) => labels.entry(exe.to_lowercase()).or_insert(track).clone(),
+                    None => track,
+                };
+                candidates.push((pid, track, node));
+            }
             Some(track) => candidates.push((pid, track, node)),
             None => blockers.push(pid),
         }
@@ -1010,9 +989,7 @@ fn sync_app_streams(
         *guard = list;
     }
 
-    // Remove streams for exited, newly excluded or reused pids. A kept
-    // stream keeps its track, so a window title that changes (a song or
-    // tab title) does not start a new track.
+    // Remove streams for exited, newly excluded or reused pids.
     app_streams.retain(|pid, stream| match desired_map.get(pid) {
         Some(exe) if stream.exe == **exe => true,
         _ => {
@@ -1103,6 +1080,7 @@ fn run_wasapi(
     let mut desktop_id: Option<String> = None;
     let mut app_streams: HashMap<u32, AppStream> = HashMap::new();
     let mut failed_pids: HashMap<u32, Instant> = HashMap::new();
+    let mut labels: HashMap<String, Track> = HashMap::new();
 
     let mut use_split = if current_rules.split {
         let ok = probe_process_loopback(event);
@@ -1120,6 +1098,7 @@ fn run_wasapi(
             &nodes,
             &mut app_streams,
             &mut failed_pids,
+            &mut labels,
             event,
         );
     } else {
@@ -1200,6 +1179,7 @@ fn run_wasapi(
                 &nodes,
                 &mut app_streams,
                 &mut failed_pids,
+                &mut labels,
                 event,
             );
             last_scan = Instant::now();

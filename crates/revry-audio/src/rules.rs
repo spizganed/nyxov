@@ -167,7 +167,7 @@ fn is_generic_app_name(name: &str) -> bool {
     ) || lower.starts_with("alsa plug-in [")
 }
 
-fn clean_label(raw: &str) -> String {
+pub(crate) fn clean_label(raw: &str) -> String {
     let base = raw.trim().rsplit(['/', '\\']).next().unwrap_or(raw).trim();
     let base = base
         .strip_suffix(".exe")
