@@ -374,7 +374,17 @@ impl CaptureSource {
 
     pub fn set_dmabuf_formats(&mut self, _formats: DmaBufFormats) {}
 
-    pub fn report_dmabuf_failure(&self, _modifier: Option<u64>) {}
+    /// Send D3D11 textures (see [`win_dxgi::DxgiCapture::set_gpu_frames`]).
+    pub fn set_gpu_frames(&self, on: bool) {
+        match self {
+            Self::Dxgi(c) => c.set_gpu_frames(on),
+        }
+    }
+
+    /// The consumer cannot take the GPU frames: back to CPU frames.
+    pub fn report_dmabuf_failure(&self, _modifier: Option<u64>) {
+        self.set_gpu_frames(false);
+    }
 }
 
 #[cfg(target_os = "windows")]

@@ -64,7 +64,8 @@ impl BufferDataType {
 /// What the backend does with one buffer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CapturePath {
-    /// Pass the DMA-BUF fds to the consumer.
+    /// Pass GPU buffers to the consumer: DMA-BUF fds, or D3D11 textures
+    /// on Windows.
     DmaBuf,
     /// Copy the mapped CPU memory out.
     Shm,

@@ -96,6 +96,16 @@ pub enum FrameData {
         /// into the buffer until it signals. `None`: no explicit sync.
         acquire: Option<AcquirePoint>,
     },
+    /// GPU memory on Windows: a BGRA texture on the D3D11 device of the
+    /// capture. The consumer copies it on the same device.
+    #[cfg(windows)]
+    D3d11 {
+        texture: windows::Win32::Graphics::Direct3D11::ID3D11Texture2D,
+        /// The texture goes back to the capture pool when the frame drops.
+        /// Drop the frame after the copy is queued on the device: the
+        /// capture writes the texture again only through the same device.
+        hold: BufferHold,
+    },
 }
 
 /// Waits for the producer to finish its GPU write into a DMA-BUF. The

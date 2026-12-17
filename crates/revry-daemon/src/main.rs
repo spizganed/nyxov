@@ -56,6 +56,7 @@ fn main() -> ExitCode {
     }
     revry_core::logger::to_file("revry-daemon.log");
     revry_core::crash::install("revry-daemon");
+    raise_priority();
     log::info!("FFmpeg: libavcodec {}", revry_encode::avcodec_version());
     revry_core::i18n::set_language(revry_core::i18n::ui_language());
     let config_path = args.config.unwrap_or_else(revry_core::config::config_path);
@@ -157,6 +158,25 @@ fn main() -> ExitCode {
         }
     }
     ExitCode::SUCCESS
+}
+
+/// Windows: run above normal priority. At normal priority a build or a game
+/// that loads all cores starves the capture and encode threads, and frames
+/// drop. The daemon uses little CPU, so it takes little from others. Child
+/// processes (Shrink jobs) still start at normal priority.
+fn raise_priority() {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Threading::{
+            ABOVE_NORMAL_PRIORITY_CLASS, GetCurrentProcess, SetPriorityClass,
+        };
+        // SAFETY: the pseudo handle of the own process needs no close.
+        if let Err(e) =
+            unsafe { SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS) }
+        {
+            log::warn!("cannot raise the process priority: {e}");
+        }
+    }
 }
 
 /// Set the process name (`comm`) to the base name of `argv[0]`. An exec of

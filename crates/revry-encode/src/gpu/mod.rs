@@ -8,6 +8,8 @@
 //! - AMD and Intel ([`vaapi`]): the DMA-BUF becomes an FFmpeg DRM PRIME
 //!   frame. A filter graph maps it to VA-API (`hwmap`) and converts it to
 //!   NV12 (`scale_vaapi`). Not tested on hardware.
+//! - Windows NVIDIA ([`d3d11`]): D3D11 textures of the DXGI capture are
+//!   copied on the GPU into FFmpeg D3D11 frames for NVENC.
 //!
 //! Both importers load their libraries at run time (`dlopen` through
 //! `libloading`, or FFmpeg), so the binary runs without them. If no
@@ -19,6 +21,8 @@
 
 #[cfg(target_os = "linux")]
 mod cuda;
+#[cfg(target_os = "windows")]
+mod d3d11;
 #[cfg(target_os = "linux")]
 mod egl;
 #[cfg(target_os = "linux")]
@@ -630,11 +634,14 @@ impl std::fmt::Debug for Importer {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "windows")]
+pub use d3d11::Importer;
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
 #[derive(Debug)]
 pub struct Importer;
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
 impl Importer {
     pub fn open(_vendor: Vendor) -> Result<Self, ImportError> {
         err("DMA-BUF importer is only available on Linux")

@@ -100,20 +100,45 @@ impl Cursor {
     /// Draws the pointer onto a BGRA frame of `fw`x`fh` pixels with
     /// `stride` bytes per row. Parts outside the frame are clipped.
     pub(crate) fn blend(&self, frame: &mut [u8], fw: u32, fh: u32, stride: usize) {
+        self.blend_at(frame, (0, 0), fw, fh, stride);
+    }
+
+    /// The part of the pointer inside a `fw`x`fh` frame, as `(x, y, w, h)`.
+    /// `None` when nothing of it is drawn.
+    pub(crate) fn rect(&self, fw: u32, fh: u32) -> Option<(u32, u32, u32, u32)> {
+        let s = self.shape.as_ref().filter(|_| self.visible)?;
+        let x0 = self.x.clamp(0, fw as i32);
+        let y0 = self.y.clamp(0, fh as i32);
+        let x1 = (i64::from(self.x) + s.width as i64).clamp(0, i64::from(fw)) as i32;
+        let y1 = (i64::from(self.y) + s.height as i64).clamp(0, i64::from(fh)) as i32;
+        (x1 > x0 && y1 > y0).then(|| (x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32))
+    }
+
+    /// Like `blend`, for a frame whose top-left pixel is at `origin` in
+    /// output pixels (a part of the output).
+    pub(crate) fn blend_at(
+        &self,
+        frame: &mut [u8],
+        origin: (u32, u32),
+        fw: u32,
+        fh: u32,
+        stride: usize,
+    ) {
         let Some(s) = self.shape.as_ref().filter(|_| self.visible) else {
             return;
         };
+        let (px, py) = (self.x - origin.0 as i32, self.y - origin.1 as i32);
         let clip = |pos: i32, len: usize, max: u32| {
             let start = (-i64::from(pos)).clamp(0, len as i64) as usize;
             let end = (i64::from(max) - i64::from(pos)).clamp(0, len as i64) as usize;
             start..end.max(start)
         };
-        let cols = clip(self.x, s.width, fw);
-        for row in clip(self.y, s.height, fh) {
-            let fy = (self.y + row as i32) as usize;
+        let cols = clip(px, s.width, fw);
+        for row in clip(py, s.height, fh) {
+            let fy = (py + row as i32) as usize;
             let line = &mut frame[fy * stride..];
             for col in cols.clone() {
-                let fx = (self.x + col as i32) as usize;
+                let fx = (px + col as i32) as usize;
                 let d = &mut line[fx * 4..fx * 4 + 3];
                 match s.kind {
                     ShapeKind::Monochrome => {
@@ -184,6 +209,27 @@ mod tests {
             y,
             visible: true,
         }
+    }
+
+    #[test]
+    fn blend_at_a_cut_out_rect_matches_the_full_frame() {
+        // 2x2 colour pointer at (2, 1) on a 5x3 frame, half off the bottom.
+        let data = vec![0, 0, 255, 255, 9, 9, 9, 128, 255, 0, 0, 64, 1, 2, 3, 255];
+        let c = cursor(2, 2, 2, 8, data, 2, 2);
+        assert_eq!(c.rect(5, 3), Some((2, 2, 2, 1)));
+        let mut full = frame(5, 3, [40, 50, 60, 255]);
+        c.blend(&mut full, 5, 3, 20);
+        let (x, y, w, h) = c.rect(5, 3).unwrap();
+        let mut part = frame(w as usize, h as usize, [40, 50, 60, 255]);
+        c.blend_at(&mut part, (x, y), w, h, w as usize * 4);
+        for (r, cc) in [(0, 0), (0, 1)] {
+            assert_eq!(
+                px(&part, w as usize * 4, cc, r),
+                px(&full, 20, x as usize + cc, y as usize + r)
+            );
+        }
+        // Hidden or fully off the frame: nothing to draw.
+        assert_eq!(cursor(2, 2, 2, 8, vec![0; 16], 5, 0).rect(5, 3), None);
     }
 
     #[test]

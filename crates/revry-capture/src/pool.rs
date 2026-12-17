@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 /// Buffers that the pool keeps. The channel holds 3 frames and the
 /// consumer keeps about 2 more.
-const POOL_MAX: usize = 6;
+pub(crate) const POOL_MAX: usize = 6;
 
 /// Returns the index of a pool buffer of `len` bytes that no consumer
 /// holds, so the caller can write it with `Arc::get_mut`. Allocates when

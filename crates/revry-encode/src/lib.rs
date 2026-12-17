@@ -24,7 +24,7 @@ pub use buffer::{ReplayBuffer, Snapshot};
 pub use edit::{ExportError, ExportOptions, TrackEdit, TrimSegment, export};
 pub use encoder::Encoder;
 pub use frame::{EncodedPacket, PixelFormat, Plane, TIME_BASE_DEN, VideoFrame};
-pub use gpu::{GpuFrame, Importer};
+pub use gpu::{GpuFrame, ImportError, Importer};
 pub use mix::{ALL_TITLE, derived_all};
 pub use mux::{
     Container, RemuxOptions, StreamWriter, mute_tracks, remux, save, save_mkv, stream_title, trim,

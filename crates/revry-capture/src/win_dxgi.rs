@@ -4,10 +4,12 @@
 //! multi-monitor setups work). Without a `monitor_index` it captures the
 //! monitor of the focused window and follows it about once a second, as
 //! X11 does; with an index out of range it falls back to the primary
-//! output. Captures via `IDXGIOutputDuplication` into a reusable D3D11
-//! staging texture, copies BGRA pixels into pooled `Arc<Vec<u8>>` buffers,
-//! draws the mouse pointer (Desktop Duplication leaves it out), and sends
-//! `CapturedFrame`s over the bounded channel.
+//! output. Captures via `IDXGIOutputDuplication` and draws the mouse
+//! pointer (Desktop Duplication leaves it out). Two frame kinds:
+//! - CPU (default): a staging texture, copied into pooled `Arc<Vec<u8>>`
+//!   buffers.
+//! - GPU (`set_gpu_frames`): pooled D3D11 textures that the encoder copies
+//!   on the same device. Only the pointer rectangle goes through the CPU.
 //!
 //! Lock screen, UAC prompts, sleep, mode switches and session switches
 //! give `DXGI_ERROR_ACCESS_LOST`, `E_ACCESSDENIED`,
@@ -21,12 +23,13 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Sender, TrySendError};
-use windows::Win32::Foundation::E_ACCESSDENIED;
+use windows::Win32::Foundation::{E_ACCESSDENIED, LUID};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAP_READ,
-    D3D11_MAPPED_SUBRESOURCE, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
-    D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
+    D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_BOX, D3D11_CPU_ACCESS_READ,
+    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_SDK_VERSION,
+    D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING, D3D11CreateDevice,
+    ID3D11Device, ID3D11DeviceContext, ID3D11Multithread, ID3D11Texture2D,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
@@ -46,9 +49,9 @@ use windows::core::Interface;
 
 use crate::diagnostics::{BackendKind, CapturePath, Diagnostics};
 use crate::dxgi_util::{self, Cursor, PointerShape, is_transient};
-use crate::frame::{CapturedFrame, FrameData, drm, monotonic_ns};
+use crate::frame::{BufferHold, CapturedFrame, FrameData, drm, monotonic_ns};
 use crate::pacer::FramePacer;
-use crate::pool::pool_take;
+use crate::pool::{POOL_MAX, pool_take};
 use crate::{CaptureError, ErrorSlot, report_error, take_error};
 
 const _: () = {
@@ -71,6 +74,8 @@ pub struct DxgiCapture {
     /// `None`: the monitor of the focused window.
     monitor_index: Option<u32>,
     stop: Arc<AtomicBool>,
+    /// Send D3D11 textures instead of CPU copies (see `set_gpu_frames`).
+    gpu: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
     error: ErrorSlot,
     diag: Arc<Mutex<Diagnostics>>,
@@ -88,6 +93,7 @@ impl DxgiCapture {
             fps: fps.max(1),
             monitor_index,
             stop: Arc::new(AtomicBool::new(false)),
+            gpu: Arc::new(AtomicBool::new(false)),
             thread: None,
             error: ErrorSlot::default(),
             diag: Arc::new(Mutex::new(diag)),
@@ -100,7 +106,7 @@ impl DxgiCapture {
         }
         // Validate that we can create a D3D11 device + desktop duplication up
         // front. A locked desktop is no failure: the thread waits for it.
-        let dup = match open_duplication(self.monitor_index) {
+        let dup = match open_duplication(self.monitor_index, None) {
             Ok(d) => Some(d),
             Err(OpenError::Transient(why)) => {
                 log::warn!("dxgi: {why}; waiting for the desktop (lock screen or UAC prompt?)");
@@ -112,13 +118,14 @@ impl DxgiCapture {
         let stop = Arc::clone(&self.stop);
         let error = Arc::clone(&self.error);
         let diag = Arc::clone(&self.diag);
+        let gpu = Arc::clone(&self.gpu);
         let fps = self.fps;
         let monitor_index = self.monitor_index;
 
         let handle = thread::Builder::new()
             .name("revry-dxgi".into())
             .spawn(move || {
-                run_loop(dup, monitor_index, fps, sender, stop, error, diag);
+                run_loop(dup, monitor_index, fps, sender, stop, gpu, error, diag);
             })
             .map_err(CaptureError::Io)?;
         self.thread = Some(handle);
@@ -129,6 +136,22 @@ impl DxgiCapture {
         self.stop.store(true, Ordering::SeqCst);
         if let Some(h) = self.thread.take() {
             let _ = h.join();
+        }
+    }
+
+    /// `true`: send frames as D3D11 textures ([`FrameData::D3d11`]) that
+    /// the consumer copies on the GPU. `false`: CPU copies. The running
+    /// capture switches at the next frame.
+    pub fn set_gpu_frames(&self, on: bool) {
+        if self.gpu.swap(on, Ordering::Relaxed) != on {
+            log::info!("dxgi: {} frames", if on { "GPU (D3D11)" } else { "CPU" });
+            if let Ok(mut d) = self.diag.lock() {
+                d.path = Some(if on {
+                    CapturePath::DmaBuf
+                } else {
+                    CapturePath::Shm
+                });
+            }
         }
     }
 
@@ -168,10 +191,17 @@ impl OpenError {
     }
 }
 
-/// An open duplication of one output.
-struct Duplication {
+/// A D3D11 device on one adapter.
+#[derive(Clone)]
+struct D3d {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
+    adapter: LUID,
+}
+
+/// An open duplication of one output.
+struct Duplication {
+    d3d: D3d,
     dupl: IDXGIOutputDuplication,
     /// `HMONITOR` of the output (as an integer, so the struct is `Send`).
     monitor: isize,
@@ -257,31 +287,23 @@ fn find_output(
         })
 }
 
-fn open_duplication(monitor_index: Option<u32>) -> Result<Duplication, OpenError> {
+/// Duplicates an output. `reuse`: a device to keep when the output is on
+/// its adapter. A new device makes the consumer open its encoder again,
+/// which empties the replay buffer (GPU frames).
+fn open_duplication(
+    monitor_index: Option<u32>,
+    reuse: Option<&D3d>,
+) -> Result<Duplication, OpenError> {
     let (adapter, output, monitor) = find_output(monitor_index)?;
-
-    let mut device: Option<ID3D11Device> = None;
-    let mut context: Option<ID3D11DeviceContext> = None;
-    // SAFETY: D3D11 requires `D3D_DRIVER_TYPE_UNKNOWN` when an explicit
-    // `IDXGIAdapter` is passed.
-    unsafe {
-        D3D11CreateDevice(
-            Some(&adapter),
-            D3D_DRIVER_TYPE_UNKNOWN,
-            windows::Win32::Foundation::HMODULE::default(),
-            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-            None,
-            D3D11_SDK_VERSION,
-            Some(&mut device),
-            None,
-            Some(&mut context),
-        )
-    }
-    .map_err(|e| OpenError::win("D3D11CreateDevice", &e))?;
-
+    let luid = unsafe { adapter.GetDesc() }
+        .map_err(|e| OpenError::win("IDXGIAdapter::GetDesc", &e))?
+        .AdapterLuid;
+    let d3d = match reuse.filter(|r| r.adapter == luid) {
+        Some(r) => r.clone(),
+        None => create_device(&adapter, luid)?,
+    };
+    let device = &d3d.device;
     let fatal = |m: &str| OpenError::Fatal(CaptureError::Windows(m.into()));
-    let device = device.ok_or_else(|| fatal("null D3D11 device"))?;
-    let context = context.ok_or_else(|| fatal("null D3D11 context"))?;
 
     // `DuplicateOutput1` with only BGRA8 makes DWM tonemap an HDR desktop
     // to SDR. It needs Windows 10 1703 and per-monitor DPI awareness, which
@@ -289,7 +311,7 @@ fn open_duplication(monitor_index: Option<u32>) -> Result<Duplication, OpenError
     // any failure plain `DuplicateOutput` is tried.
     let dupl1 = output.cast::<IDXGIOutput5>().and_then(|o5| unsafe {
         let prev = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        let r = o5.DuplicateOutput1(&device, 0, &[DXGI_FORMAT_B8G8R8A8_UNORM]);
+        let r = o5.DuplicateOutput1(device, 0, &[DXGI_FORMAT_B8G8R8A8_UNORM]);
         if !prev.is_invalid() {
             SetThreadDpiAwarenessContext(prev);
         }
@@ -302,7 +324,7 @@ fn open_duplication(monitor_index: Option<u32>) -> Result<Duplication, OpenError
             let output1: IDXGIOutput1 = output
                 .cast()
                 .map_err(|e| OpenError::win("IDXGIOutput1 cast", &e))?;
-            unsafe { output1.DuplicateOutput(&device) }
+            unsafe { output1.DuplicateOutput(device) }
                 .map_err(|e| OpenError::win("DuplicateOutput", &e))?
         }
     };
@@ -328,18 +350,55 @@ fn open_duplication(monitor_index: Option<u32>) -> Result<Duplication, OpenError
         );
     }
 
-    Ok(Duplication {
+    Ok(Duplication { d3d, dupl, monitor })
+}
+
+/// A D3D11 device on `adapter`. The capture thread and the encoder use
+/// its immediate context, so D3D11 serializes the calls.
+fn create_device(adapter: &IDXGIAdapter, luid: LUID) -> Result<D3d, OpenError> {
+    let mut device: Option<ID3D11Device> = None;
+    let mut context: Option<ID3D11DeviceContext> = None;
+    // SAFETY: D3D11 requires `D3D_DRIVER_TYPE_UNKNOWN` when an explicit
+    // `IDXGIAdapter` is passed.
+    unsafe {
+        D3D11CreateDevice(
+            Some(adapter),
+            D3D_DRIVER_TYPE_UNKNOWN,
+            windows::Win32::Foundation::HMODULE::default(),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            None,
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            Some(&mut context),
+        )
+    }
+    .map_err(|e| OpenError::win("D3D11CreateDevice", &e))?;
+
+    let fatal = |m: &str| OpenError::Fatal(CaptureError::Windows(m.into()));
+    let device = device.ok_or_else(|| fatal("null D3D11 device"))?;
+    let context = context.ok_or_else(|| fatal("null D3D11 context"))?;
+    match context.cast::<ID3D11Multithread>() {
+        // SAFETY: a plain flag on a live context.
+        Ok(mt) => unsafe {
+            let _ = mt.SetMultithreadProtected(true.into());
+        },
+        Err(e) => log::warn!("dxgi: no ID3D11Multithread: {e}"),
+    }
+    Ok(D3d {
         device,
         context,
-        dupl,
-        monitor,
+        adapter: luid,
     })
 }
 
-fn make_staging(
+/// A BGRA texture: `gpu` a GPU texture that the encoder can take, else a
+/// staging texture that the CPU reads.
+fn make_texture(
     device: &ID3D11Device,
     width: u32,
     height: u32,
+    gpu: bool,
 ) -> Result<ID3D11Texture2D, CaptureError> {
     let desc = D3D11_TEXTURE2D_DESC {
         Width: width,
@@ -351,15 +410,28 @@ fn make_staging(
             Count: 1,
             Quality: 0,
         },
-        Usage: D3D11_USAGE_STAGING,
-        CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+        Usage: if gpu {
+            D3D11_USAGE_DEFAULT
+        } else {
+            D3D11_USAGE_STAGING
+        },
+        BindFlags: if gpu {
+            (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32
+        } else {
+            0
+        },
+        CPUAccessFlags: if gpu {
+            0
+        } else {
+            D3D11_CPU_ACCESS_READ.0 as u32
+        },
         ..Default::default()
     };
 
     let mut tex: Option<ID3D11Texture2D> = None;
     unsafe { device.CreateTexture2D(&desc, None, Some(&mut tex)) }
-        .map_err(|e| CaptureError::Windows(format!("CreateTexture2D staging: {e}")))?;
-    tex.ok_or_else(|| CaptureError::Windows("null staging texture".into()))
+        .map_err(|e| CaptureError::Windows(format!("CreateTexture2D: {e}")))?;
+    tex.ok_or_else(|| CaptureError::Windows("null texture".into()))
 }
 
 /// Takes the pointer position and shape from a frame. Must run before
@@ -400,20 +472,15 @@ fn update_cursor(
     changed && cursor.shape.is_some()
 }
 
-/// Copies the mapped staging texture into a pooled buffer, draws the
-/// pointer and sends the frame. A frame that reaches the channel takes its
-/// slot in `pacer`. `false`: the consumer is gone.
-#[allow(clippy::too_many_arguments)]
-fn send_frame(
+/// Copies the mapped staging texture into a pooled buffer and draws the
+/// pointer.
+fn cpu_frame(
     context: &ID3D11DeviceContext,
     st: &ID3D11Texture2D,
     (w, h): (u32, u32),
     cursor: &Cursor,
     pool: &mut Vec<Arc<Vec<u8>>>,
-    (pts_ns, pacer): (u64, &mut FramePacer),
-    sender: &Sender<CapturedFrame>,
-    diag: &Mutex<Diagnostics>,
-) -> Result<bool, CaptureError> {
+) -> Result<FrameData, CaptureError> {
     let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
     unsafe { context.Map(st, 0, D3D11_MAP_READ, 0, Some(&mut mapped)) }
         .map_err(|e| CaptureError::Windows(format!("Map staging: {e}")))?;
@@ -435,21 +502,166 @@ fn send_frame(
         context.Unmap(st, 0);
     }
     cursor.blend(buf, w, h, row_bytes);
+    Ok(FrameData::Shm {
+        bytes: Arc::clone(&pool[i]),
+        stride: row_bytes as u32,
+    })
+}
 
-    let frame = CapturedFrame {
-        width: w,
-        height: h,
-        format: drm::ARGB8888,
-        spa_format: None,
-        pts_ns,
-        data: FrameData::Shm {
-            bytes: Arc::clone(&pool[i]),
-            stride: row_bytes as u32,
-        },
+/// Textures for GPU frames. A frame holds its texture until the consumer
+/// has queued its copy.
+#[derive(Default)]
+struct TexturePool {
+    size: (u32, u32),
+    textures: Vec<(ID3D11Texture2D, Arc<()>)>,
+    /// Staging texture for the pointer rectangle, and its size.
+    pointer: Option<(u32, u32, ID3D11Texture2D)>,
+    pointer_buf: Vec<u8>,
+}
+
+impl TexturePool {
+    /// A texture that no frame holds. `None`: all are in use.
+    fn take(
+        &mut self,
+        device: &ID3D11Device,
+        (w, h): (u32, u32),
+    ) -> Result<Option<(ID3D11Texture2D, BufferHold)>, CaptureError> {
+        if self.size != (w, h) {
+            self.textures.clear();
+            self.size = (w, h);
+        }
+        let i = match self
+            .textures
+            .iter()
+            .position(|(_, a)| Arc::strong_count(a) == 1)
+        {
+            Some(i) => i,
+            None if self.textures.len() < POOL_MAX => {
+                self.textures
+                    .push((make_texture(device, w, h, true)?, Arc::new(())));
+                self.textures.len() - 1
+            }
+            None => return Ok(None),
+        };
+        let (t, a) = &self.textures[i];
+        Ok(Some((t.clone(), BufferHold::new(Box::new(Arc::clone(a))))))
+    }
+
+    /// Draws the pointer into `tex`. Only the pointer rectangle goes to
+    /// the CPU and back.
+    fn draw_pointer(
+        &mut self,
+        d: &D3d,
+        tex: &ID3D11Texture2D,
+        (w, h): (u32, u32),
+        cursor: &Cursor,
+    ) -> Result<(), CaptureError> {
+        let Some((x, y, rw, rh)) = cursor.rect(w, h) else {
+            return Ok(());
+        };
+        if self
+            .pointer
+            .as_ref()
+            .is_none_or(|(pw, ph, _)| (*pw, *ph) != (rw, rh))
+        {
+            self.pointer = Some((rw, rh, make_texture(&d.device, rw, rh, false)?));
+        }
+        let st = &self.pointer.as_ref().expect("set above").2;
+        let rect = D3D11_BOX {
+            left: x,
+            top: y,
+            front: 0,
+            right: x + rw,
+            bottom: y + rh,
+            back: 1,
+        };
+        let row = rw as usize * 4;
+        self.pointer_buf.resize(row * rh as usize, 0);
+        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+        // SAFETY: both textures are BGRA8 on `d.device`; `rect` lies inside
+        // `tex` (`Cursor::rect` clips it) and has the size of `st`.
+        unsafe {
+            d.context.CopySubresourceRegion(
+                st,
+                0,
+                0,
+                0,
+                0,
+                tex,
+                0,
+                Some(&rect as *const D3D11_BOX),
+            );
+            d.context
+                .Map(st, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+                .map_err(|e| CaptureError::Windows(format!("Map pointer: {e}")))?;
+            let src = mapped.pData as *const u8;
+            for r in 0..rh as usize {
+                std::ptr::copy_nonoverlapping(
+                    src.add(r * mapped.RowPitch as usize),
+                    self.pointer_buf.as_mut_ptr().add(r * row),
+                    row,
+                );
+            }
+            d.context.Unmap(st, 0);
+        }
+        cursor.blend_at(&mut self.pointer_buf, (x, y), rw, rh, row);
+        // SAFETY: `pointer_buf` holds `rh` rows of `row` bytes.
+        unsafe {
+            d.context.UpdateSubresource(
+                tex,
+                0,
+                Some(&rect as *const D3D11_BOX),
+                self.pointer_buf.as_ptr().cast(),
+                row as u32,
+                0,
+            )
+        };
+        Ok(())
+    }
+}
+
+/// Copies the last desktop image into a pool texture and draws the
+/// pointer. `None`: the consumer holds every pool texture.
+fn gpu_frame(
+    d: &D3d,
+    latest: &ID3D11Texture2D,
+    size: (u32, u32),
+    cursor: &Cursor,
+    textures: &mut TexturePool,
+) -> Result<Option<FrameData>, CaptureError> {
+    let Some((texture, hold)) = textures.take(&d.device, size)? else {
+        return Ok(None);
     };
+    // SAFETY: same size and format, both on `d.device`.
+    unsafe { d.context.CopyResource(&texture, latest) };
+    textures.draw_pointer(d, &texture, size, cursor)?;
+    Ok(Some(FrameData::D3d11 { texture, hold }))
+}
 
-    match sender.try_send(frame) {
-        Ok(()) => {
+/// Sends a frame. A frame that reaches the channel takes its slot in
+/// `pacer`. A full channel (`data` is `None`: the pool is used up, which
+/// means the same) sets `dirty` again, so the image goes out in a later
+/// slot. `false`: the consumer is gone.
+fn deliver(
+    data: Option<FrameData>,
+    (w, h): (u32, u32),
+    (pts_ns, pacer): (u64, &mut FramePacer),
+    sender: &Sender<CapturedFrame>,
+    diag: &Mutex<Diagnostics>,
+    dirty: &mut bool,
+) -> bool {
+    let sent = data.map(|data| {
+        sender.try_send(CapturedFrame {
+            width: w,
+            height: h,
+            format: drm::ARGB8888,
+            spa_format: None,
+            pts_ns,
+            data,
+        })
+    });
+    match sent {
+        Some(Ok(())) => {
             pacer.accept(pts_ns);
             if let Ok(mut d) = diag.lock() {
                 d.frames += 1;
@@ -457,35 +669,43 @@ fn send_frame(
                 d.height = h;
             }
         }
-        Err(TrySendError::Full(_)) => {
+        Some(Err(TrySendError::Full(_))) | None => {
+            *dirty = true;
             if let Ok(mut d) = diag.lock() {
                 d.dropped += 1;
                 d.channel_full += 1;
             }
         }
-        Err(TrySendError::Disconnected(_)) => return Ok(false),
+        Some(Err(TrySendError::Disconnected(_))) => return false,
     }
-    Ok(true)
+    true
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_loop(
     mut dup: Option<Duplication>,
     monitor_index: Option<u32>,
     fps: u32,
     sender: Sender<CapturedFrame>,
     stop: Arc<AtomicBool>,
+    gpu: Arc<AtomicBool>,
     error: ErrorSlot,
     diag: Arc<Mutex<Diagnostics>>,
 ) {
     // The consumer's pacer is the authority on which frame fills a slot.
     // This copy sees the same frames in the same order (every frame that
-    // reaches the channel), and SHM frames never give a slot back, so it
+    // reaches the channel), and DXGI frames never give a slot back, so it
     // drops exactly the frames that the consumer drops: before the copy, so
     // a monitor above the target rate costs no copies.
     let mut pacer = FramePacer::new(fps);
-    let mut staging: Option<(u32, u32, ID3D11Texture2D)> = None;
+    // The last desktop image: width, height, GPU texture (else staging),
+    // texture.
+    let mut staging: Option<(u32, u32, bool, ID3D11Texture2D)> = None;
     let mut cursor = Cursor::default();
     let mut pool: Vec<Arc<Vec<u8>>> = Vec::new();
+    let mut textures = TexturePool::default();
+    // The device of a lost duplication, to use again.
+    let mut spare: Option<D3d> = None;
     // The staging texture or the pointer changed since the last sent frame.
     let mut dirty = false;
     let mut got_first = false;
@@ -498,9 +718,10 @@ fn run_loop(
     while !stop.load(Ordering::Relaxed) {
         let Some(d) = dup.as_ref() else {
             // Lost or never had the desktop: try again until it comes back.
-            match open_duplication(monitor_index) {
+            match open_duplication(monitor_index, spare.as_ref()) {
                 Ok(n) => {
                     log::info!("dxgi: desktop duplication resumed");
+                    spare = None;
                     dup = Some(n);
                     fatal_since = None;
                     continue;
@@ -528,7 +749,7 @@ fn run_loop(
                 } else {
                     // `last_fg` moves only once the switch worked, so a
                     // failed one is tried again at the next check.
-                    match open_duplication(None) {
+                    match open_duplication(None, Some(&d.d3d)) {
                         Ok(n) if n.monitor != current => {
                             last_fg = fg;
                             log::info!(
@@ -536,6 +757,7 @@ fn run_loop(
                             );
                             dup = Some(n);
                             staging = None;
+                            textures = TexturePool::default();
                             cursor = Cursor::default();
                             dirty = false;
                             continue;
@@ -573,14 +795,15 @@ fn run_loop(
                         log::info!("dxgi: first frame {}x{} format={:?}", w, h, desc.Format);
                         got_first = true;
                     }
+                    let gpu = gpu.load(Ordering::Relaxed);
                     let need_new = staging
                         .as_ref()
-                        .is_none_or(|(sw, sh, _)| *sw != w || *sh != h);
+                        .is_none_or(|(sw, sh, sg, _)| (*sw, *sh, *sg) != (w, h, gpu));
                     if need_new {
-                        staging = Some((w, h, make_staging(&d.device, w, h)?));
+                        staging = Some((w, h, gpu, make_texture(&d.d3d.device, w, h, gpu)?));
                     }
-                    let st = &staging.as_ref().unwrap().2;
-                    unsafe { d.context.CopyResource(st, &tex) };
+                    let st = &staging.as_ref().unwrap().3;
+                    unsafe { d.d3d.context.CopyResource(st, &tex) };
                     Ok::<(), CaptureError>(())
                 });
                 let _ = unsafe { d.dupl.ReleaseFrame() };
@@ -608,8 +831,9 @@ fn run_loop(
                     "dxgi: desktop duplication lost ({e}); retrying every {} ms",
                     RETRY.as_millis()
                 );
-                dup = None;
+                spare = dup.take().map(|d| d.d3d);
                 staging = None;
+                textures = TexturePool::default();
                 cursor = Cursor::default();
                 dirty = false;
                 continue;
@@ -627,7 +851,7 @@ fn run_loop(
         // slot, so the last desktop image and pointer position are not lost.
         // No new image (an AcquireNextFrame timeout): nothing goes out, and
         // the consumer repeats the last frame.
-        let Some((w, h, st)) = staging.as_ref().filter(|_| dirty) else {
+        let Some(&(w, h, on_gpu, ref st)) = staging.as_ref().filter(|_| dirty) else {
             continue;
         };
         let pts_ns = monotonic_ns();
@@ -635,18 +859,24 @@ fn run_loop(
             continue;
         }
         dirty = false;
-        match send_frame(
-            &d.context,
-            st,
-            (*w, *h),
-            &cursor,
-            &mut pool,
-            (pts_ns, &mut pacer),
-            &sender,
-            &diag,
-        ) {
-            Ok(true) => {}
-            Ok(false) => return,
+        let data = if on_gpu {
+            gpu_frame(&d.d3d, st, (w, h), &cursor, &mut textures)
+        } else {
+            cpu_frame(&d.d3d.context, st, (w, h), &cursor, &mut pool).map(Some)
+        };
+        match data {
+            Ok(data) => {
+                if !deliver(
+                    data,
+                    (w, h),
+                    (pts_ns, &mut pacer),
+                    &sender,
+                    &diag,
+                    &mut dirty,
+                ) {
+                    return;
+                }
+            }
             Err(e) => {
                 report_error(&error, e);
                 return;

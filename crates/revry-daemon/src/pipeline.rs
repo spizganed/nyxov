@@ -570,8 +570,8 @@ impl Drop for Pipeline {
 }
 
 /// Opens the GPU importer of the profile vendor and gives the capture the
-/// DMA-BUF formats that it can import. Without an importer the capture
-/// offers SHM only.
+/// DMA-BUF formats that it can import (Windows: turns on D3D11 frames).
+/// Without an importer the capture offers SHM only.
 fn open_importer(spec: &PipelineSpec, cap: &mut CaptureSource) -> Option<Importer> {
     #[cfg(target_os = "linux")]
     {
@@ -599,10 +599,70 @@ fn open_importer(spec: &PipelineSpec, cap: &mut CaptureSource) -> Option<Importe
         cap.set_dmabuf_formats(formats);
         Some(importer)
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "windows")]
+    {
+        // `REVRY_GPU_FRAMES=0`: CPU frames, to compare the two paths.
+        if spec.preference == BackendPreference::Software
+            || std::env::var("REVRY_GPU_FRAMES").is_ok_and(|v| v == "0")
+        {
+            return None;
+        }
+        let vendor = spec.profile.architecture.vendor;
+        let mut importer = match Importer::open(vendor) {
+            Ok(i) => i,
+            Err(e) => {
+                log::info!("GPU frames are off ({e}); capture copies frames to the CPU");
+                return None;
+            }
+        };
+        importer.set_max_resolution(spec.profile.recommended.max_resolution_bounds());
+        log::info!("GPU frames: {importer:?}");
+        cap.set_gpu_frames(true);
+        Some(importer)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
         let _ = (spec, cap);
         None
+    }
+}
+
+/// Copies a D3D11 frame into an encoder frame with the time `pts_ns`. On a
+/// rejected texture, or after `TRANSIENT_FAILURES` failures in a row, the
+/// capture goes back to CPU frames.
+#[cfg(target_os = "windows")]
+fn import_d3d11(
+    frame: &CapturedFrame,
+    pts_ns: i64,
+    importer: Option<&mut Importer>,
+    flags: &Flags,
+    capture: Option<&Mutex<CaptureSource>>,
+    err_log: &mut RateLog,
+    streak: &mut u32,
+) -> Option<GpuFrame> {
+    let FrameData::D3d11 { texture, .. } = &frame.data else {
+        return None;
+    };
+    let result = match importer {
+        Some(i) => i.import_d3d11(texture, pts_ns),
+        None => Err(revry_encode::ImportError::rejected("no importer")),
+    };
+    match result {
+        Ok(g) => {
+            *streak = 0;
+            Some(g)
+        }
+        Err(e) => {
+            flags.import_fail.fetch_add(1, Ordering::Relaxed);
+            *streak += 1;
+            if import_action(e.rejected, *streak) != ImportAction::Skip
+                && let Some(c) = capture
+            {
+                lock(c).report_dmabuf_failure(None);
+            }
+            err_log.log(|n| log::warn!("video: D3D11 import failed: {e} (+{n} more)"));
+            None
+        }
     }
 }
 
@@ -643,7 +703,7 @@ enum ImportAction {
 
 /// `rejected`: the buffer itself is the cause. `streak`: failures in a row,
 /// this one included.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
 fn import_action(rejected: bool, streak: u32) -> ImportAction {
     if rejected {
         ImportAction::DropModifier
@@ -833,7 +893,7 @@ impl VideoSink<'_> {
 /// The frame that went to the encoder last. A slot with no new frame
 /// encodes it again.
 enum Held {
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
     Gpu(GpuFrame),
     /// An SHM frame.
     Cpu(CapturedFrame),
@@ -849,7 +909,7 @@ enum Held {
 /// packet count, the clip duration and the frame rate in the file agree.
 struct VideoLoop<'a> {
     sink: VideoSink<'a>,
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
     importer: Option<Importer>,
     flags: &'a Flags,
     capture: Option<&'a Mutex<CaptureSource>>,
@@ -863,7 +923,7 @@ struct VideoLoop<'a> {
     /// frame clock to `Instant`.
     clock: Option<(u64, Instant)>,
     scratch: Vec<u8>,
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
     import_streak: u32,
     err_log: RateLog,
     late_log: RateLog,
@@ -947,7 +1007,28 @@ impl VideoLoop<'_> {
         } else {
             Held::Cpu(frame)
         };
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "windows")]
+        let held = if matches!(frame.data, FrameData::D3d11 { .. }) {
+            let slot_pts = i64::try_from(self.pacer.slot_ns(slot)).unwrap_or(i64::MAX);
+            let gpu = import_d3d11(
+                &frame,
+                slot_pts,
+                self.importer.as_mut(),
+                self.flags,
+                self.capture,
+                &mut self.err_log,
+                &mut self.import_streak,
+            );
+            // The copy is queued: the texture goes back to the capture.
+            drop(frame);
+            match gpu {
+                Some(g) => Held::Gpu(g),
+                None => return true,
+            }
+        } else {
+            Held::Cpu(frame)
+        };
+        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
         let held = Held::Cpu(frame);
         // Slots between the last frame and this one repeat the last frame.
         if let Some(out) = self.out_slot {
@@ -1025,6 +1106,8 @@ impl VideoLoop<'_> {
                         FrameData::Shm { bytes, .. } => Some(Arc::clone(bytes)),
                         #[cfg(target_os = "linux")]
                         FrameData::DmaBuf { .. } => None,
+                        #[cfg(windows)]
+                        FrameData::D3d11 { .. } => None,
                     };
                     Input::Cpu(v, owner)
                 }
