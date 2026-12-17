@@ -342,6 +342,7 @@ pub struct Setup {
     diagnostics_task: Option<Task<()>>,
     /// Asking "Remove Revry from this PC?" (AppImage only).
     uninstall_confirm: bool,
+    #[cfg_attr(windows, allow(dead_code))]
     uninstall_error: Option<String>,
     /// Asking "Run first-time setup again?".
     run_setup_confirm: bool,

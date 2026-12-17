@@ -1022,7 +1022,9 @@ async fn settings_change_saves_config_and_recommended_resets(cx: &mut TestAppCon
         window.render_frame(cx);
         assert!(window.find("folder-input").visible());
         window.find("hotkeys-card");
-        window.find("evdev");
+        if !cfg!(windows) {
+            window.find("evdev");
+        }
         window.press("escape", cx);
     })
     .unwrap();
@@ -1492,7 +1494,7 @@ async fn game_pills_filter_with_search_and_favorites(cx: &mut TestAppContext) {
         .unwrap();
     cx.run_until_parked();
     // Favorites works inside the game.
-    let a2 = revry_ui::library::path_hash(&dir.path().join("Alpha/a2.mkv"));
+    let a2 = revry_ui::library::path_hash(&dir.path().join("Alpha").join("a2.mkv"));
     let click = |id: gpui_kit::ElementId, cx: &mut TestAppContext| {
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
