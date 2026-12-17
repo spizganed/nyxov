@@ -122,7 +122,7 @@ pub struct GpuProfile {
 #[derive(Debug)]
 pub enum ProfileError {
     Io(PathBuf, std::io::Error),
-    Parse(PathBuf, toml::de::Error),
+    Parse(PathBuf, Box<toml::de::Error>),
 }
 
 impl fmt::Display for ProfileError {
@@ -189,8 +189,8 @@ impl ProfileSet {
         let mut profiles = Vec::with_capacity(paths.len());
         for path in paths {
             let text = fs::read_to_string(&path).map_err(|e| ProfileError::Io(path.clone(), e))?;
-            let profile =
-                GpuProfile::from_toml(&text).map_err(|e| ProfileError::Parse(path.clone(), e))?;
+            let profile = GpuProfile::from_toml(&text)
+                .map_err(|e| ProfileError::Parse(path.clone(), Box::new(e)))?;
             profiles.push(profile);
         }
         Ok(Self { profiles })

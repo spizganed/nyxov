@@ -212,9 +212,9 @@ impl Default for Config {
 #[derive(Debug)]
 pub enum ConfigError {
     Io(PathBuf, std::io::Error),
-    Parse(PathBuf, toml::de::Error),
+    Parse(PathBuf, Box<toml::de::Error>),
     /// `save` found a file that is not valid TOML. It is not overwritten.
-    Edit(PathBuf, toml_edit::TomlError),
+    Edit(PathBuf, Box<toml_edit::TomlError>),
     Write(PathBuf, std::io::Error),
     /// The file parses, but a value is out of its range.
     Invalid(PathBuf, String),
@@ -248,7 +248,9 @@ impl Config {
     /// range (see [`Config::validate`]) is an error.
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
         let config = match std::fs::read_to_string(path) {
-            Ok(text) => Self::from_toml(&text).map_err(|e| ConfigError::Parse(path.into(), e))?,
+            Ok(text) => {
+                Self::from_toml(&text).map_err(|e| ConfigError::Parse(path.into(), Box::new(e)))?
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
             Err(e) => return Err(ConfigError::Io(path.into(), e)),
         };
@@ -307,7 +309,9 @@ impl Config {
             Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
             Err(e) => return Err(ConfigError::Io(path.into(), e)),
         };
-        let mut doc: DocumentMut = old.parse().map_err(|e| ConfigError::Edit(path.into(), e))?;
+        let mut doc: DocumentMut = old
+            .parse()
+            .map_err(|e| ConfigError::Edit(path.into(), Box::new(e)))?;
         let new_text = toml::to_string(self).map_err(|e| write_err(io::Error::other(e)))?;
         let new: DocumentMut = new_text
             .parse()
