@@ -69,7 +69,7 @@ const FATAL_GRACE: Duration = Duration::from_secs(5);
 /// Poll period for a new image when the desktop is still.
 const POLL_NS: u64 = 4_000_000;
 /// How often "active" checks the monitor of the focused window.
-const MONITOR_CHECK: Duration = Duration::from_secs(1);
+pub(crate) const MONITOR_CHECK: Duration = Duration::from_secs(1);
 
 /// DXGI Desktop Duplication capture for one monitor.
 pub struct DxgiCapture {
@@ -178,7 +178,7 @@ impl Drop for DxgiCapture {
 }
 
 /// Why a duplication could not be opened.
-enum OpenError {
+pub(crate) enum OpenError {
     /// The desktop is locked, behind UAC, asleep or in another session.
     Transient(String),
     Fatal(CaptureError),
@@ -196,9 +196,9 @@ impl OpenError {
 
 /// A D3D11 device on one adapter.
 #[derive(Clone)]
-struct D3d {
-    device: ID3D11Device,
-    context: ID3D11DeviceContext,
+pub(crate) struct D3d {
+    pub(crate) device: ID3D11Device,
+    pub(crate) context: ID3D11DeviceContext,
     adapter: LUID,
 }
 
@@ -212,7 +212,7 @@ struct Duplication {
 
 /// The monitor of the focused window. `None` without a focused window
 /// (for example on the secure desktop).
-fn foreground_monitor() -> Option<isize> {
+pub(crate) fn foreground_monitor() -> Option<isize> {
     // SAFETY: plain user32 queries without pointers.
     let hwnd = unsafe { GetForegroundWindow() };
     if hwnd.is_invalid() {
@@ -224,7 +224,7 @@ fn foreground_monitor() -> Option<isize> {
 /// Enumerate outputs across all DXGI adapters (handling hybrid iGPU/dGPU and
 /// multi-monitor setups). `Some(i)` picks the `i`-th output; `None` picks
 /// the output of the focused window. Both fall back to the primary output.
-fn find_output(
+pub(crate) fn find_output(
     monitor_index: Option<u32>,
 ) -> Result<(IDXGIAdapter, IDXGIOutput, isize), OpenError> {
     // SAFETY: standard DXGI 1.1 factory creation.
@@ -298,13 +298,7 @@ fn open_duplication(
     reuse: Option<&D3d>,
 ) -> Result<Duplication, OpenError> {
     let (adapter, output, monitor) = find_output(monitor_index)?;
-    let luid = unsafe { adapter.GetDesc() }
-        .map_err(|e| OpenError::win("IDXGIAdapter::GetDesc", &e))?
-        .AdapterLuid;
-    let d3d = match reuse.filter(|r| r.adapter == luid) {
-        Some(r) => r.clone(),
-        None => create_device(&adapter, luid)?,
-    };
+    let d3d = device_for(&adapter, reuse)?;
     let device = &d3d.device;
     let fatal = |m: &str| OpenError::Fatal(CaptureError::Windows(m.into()));
 
@@ -363,6 +357,17 @@ fn open_duplication(
     Ok(Duplication { d3d, dupl, monitor })
 }
 
+/// `reuse` when it is on `adapter`, else a new device.
+pub(crate) fn device_for(adapter: &IDXGIAdapter, reuse: Option<&D3d>) -> Result<D3d, OpenError> {
+    let luid = unsafe { adapter.GetDesc() }
+        .map_err(|e| OpenError::win("IDXGIAdapter::GetDesc", &e))?
+        .AdapterLuid;
+    match reuse.filter(|r| r.adapter == luid) {
+        Some(r) => Ok(r.clone()),
+        None => create_device(adapter, luid),
+    }
+}
+
 /// A D3D11 device on `adapter`. The capture thread and the encoder use
 /// its immediate context, so D3D11 serializes the calls.
 fn create_device(adapter: &IDXGIAdapter, luid: LUID) -> Result<D3d, OpenError> {
@@ -404,7 +409,7 @@ fn create_device(adapter: &IDXGIAdapter, luid: LUID) -> Result<D3d, OpenError> {
 
 /// A BGRA texture: `gpu` a GPU texture that the encoder can take, else a
 /// staging texture that the CPU reads.
-fn make_texture(
+pub(crate) fn make_texture(
     device: &ID3D11Device,
     width: u32,
     height: u32,
@@ -484,7 +489,7 @@ fn update_cursor(
 
 /// Copies the mapped staging texture into a pooled buffer and draws the
 /// pointer.
-fn cpu_frame(
+pub(crate) fn cpu_frame(
     context: &ID3D11DeviceContext,
     st: &ID3D11Texture2D,
     (w, h): (u32, u32),
@@ -521,7 +526,7 @@ fn cpu_frame(
 /// Textures for GPU frames. A frame holds its texture until the consumer
 /// has queued its copy.
 #[derive(Default)]
-struct TexturePool {
+pub(crate) struct TexturePool {
     size: (u32, u32),
     textures: Vec<(ID3D11Texture2D, Arc<()>)>,
     /// Staging texture for the pointer rectangle, and its size.
@@ -531,7 +536,7 @@ struct TexturePool {
 
 impl TexturePool {
     /// A texture that no frame holds. `None`: all are in use.
-    fn take(
+    pub(crate) fn take(
         &mut self,
         device: &ID3D11Device,
         (w, h): (u32, u32),
@@ -652,7 +657,7 @@ fn gpu_frame(
 /// `pacer`. A full channel (`data` is `None`: the pool is used up, which
 /// means the same) sets `dirty` again, so the image goes out in a later
 /// slot. `false`: the consumer is gone.
-fn deliver(
+pub(crate) fn deliver(
     data: Option<FrameData>,
     (w, h): (u32, u32),
     (pts_ns, pacer): (u64, &mut FramePacer),

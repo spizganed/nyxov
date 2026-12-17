@@ -454,10 +454,7 @@ impl Pipeline {
                 }
                 #[cfg(target_os = "windows")]
                 if let MonitorSelect::Index(idx) = spec.monitor {
-                    cap = CaptureSource::Dxgi(revry_capture::win_dxgi::DxgiCapture::new(
-                        fps,
-                        u32::try_from(idx).ok(),
-                    ));
+                    cap = CaptureSource::for_monitor(fps, u32::try_from(idx).ok());
                 }
                 importer = open_importer(spec, &mut cap);
                 cap.start(frame_tx, cancel)?;

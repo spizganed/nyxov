@@ -8,8 +8,11 @@
 //!   negotiates again without it. See [`diagnostics::select_path`].
 //! - X11: MIT-SHM `ShmGetImage` of the root window.
 //!
-//! Windows backend:
-//! - DXGI Desktop Duplication (`win_dxgi::DxgiCapture`): enumerates outputs
+//! Windows backends:
+//! - Windows Graphics Capture (`win_wgc::WgcCapture`), the default. It
+//!   costs a game much less GPU time than DXGI. Windows draws the pointer.
+//! - DXGI Desktop Duplication, where Windows has no WGC, when WGC fails to
+//!   start, or with `REVRY_CAPTURE=dxgi` (`win_dxgi::DxgiCapture`): enumerates outputs
 //!   across all DXGI adapters (hybrid GPU and multi-monitor safe). Without
 //!   an index it follows the monitor of the focused window; an index out of
 //!   range falls back to the primary output. Draws the mouse pointer, and
@@ -41,6 +44,8 @@ pub mod token;
 pub mod wayland;
 #[cfg(target_os = "windows")]
 pub mod win_dxgi;
+#[cfg(target_os = "windows")]
+pub mod win_wgc;
 #[cfg(target_os = "linux")]
 pub mod x11;
 
@@ -222,8 +227,8 @@ impl CaptureSource {
         Ok(match backend::choose_backend(wayland, portal, x11)? {
             BackendKind::Wayland => Self::Wayland(wayland::WaylandCapture::new(config.fps)),
             BackendKind::X11 => Self::X11(x11::X11Capture::new(config.fps, None)),
-            BackendKind::Dxgi | BackendKind::None => {
-                unreachable!("choose_backend never returns Dxgi/None")
+            BackendKind::Dxgi | BackendKind::Wgc | BackendKind::None => {
+                unreachable!("choose_backend returns only Wayland or X11")
             }
         })
     }
@@ -320,54 +325,83 @@ impl Drop for CaptureSource {
 
 #[cfg(target_os = "windows")]
 pub enum CaptureSource {
+    Wgc(win_wgc::WgcCapture),
     Dxgi(win_dxgi::DxgiCapture),
 }
 
 #[cfg(target_os = "windows")]
 impl CaptureSource {
     pub fn detect(config: CaptureConfig) -> Result<Self, CaptureError> {
-        Ok(Self::Dxgi(win_dxgi::DxgiCapture::new(config.fps, None)))
+        Ok(Self::for_monitor(config.fps, None))
+    }
+
+    /// WGC, else DXGI (see the crate docs). `monitor`: an output index;
+    /// `None` follows the focused window.
+    pub fn for_monitor(fps: u32, monitor: Option<u32>) -> Self {
+        if std::env::var("REVRY_CAPTURE").is_ok_and(|v| v == "dxgi") || !win_wgc::supported() {
+            Self::Dxgi(win_dxgi::DxgiCapture::new(fps, monitor))
+        } else {
+            Self::Wgc(win_wgc::WgcCapture::new(fps, monitor))
+        }
     }
 
     pub fn kind(&self) -> BackendKind {
-        BackendKind::Dxgi
+        match self {
+            Self::Wgc(_) => BackendKind::Wgc,
+            Self::Dxgi(_) => BackendKind::Dxgi,
+        }
     }
 
+    /// A WGC start that fails falls back to DXGI.
     pub fn start(
         &mut self,
         sender: crossbeam_channel::Sender<CapturedFrame>,
         _cancel: &Cancel,
     ) -> Result<(), CaptureError> {
         match self {
+            Self::Wgc(c) => match c.start(sender.clone()) {
+                Ok(()) => Ok(()),
+                Err(e) => {
+                    log::warn!("wgc: {e}; capturing with DXGI");
+                    let mut d = c.to_dxgi();
+                    let r = d.start(sender);
+                    *self = Self::Dxgi(d);
+                    r
+                }
+            },
             Self::Dxgi(c) => c.start(sender),
         }
     }
 
     pub fn stop(&mut self) {
         match self {
+            Self::Wgc(c) => c.stop(),
             Self::Dxgi(c) => c.stop(),
         }
     }
 
     pub fn is_running(&self) -> bool {
         match self {
+            Self::Wgc(c) => c.is_running(),
             Self::Dxgi(c) => c.is_running(),
         }
     }
 
     pub fn take_error(&self) -> Option<CaptureError> {
         match self {
+            Self::Wgc(c) => c.take_error(),
             Self::Dxgi(c) => c.take_error(),
         }
     }
 
     pub fn diagnostics(&self) -> Diagnostics {
         match self {
+            Self::Wgc(c) => c.diagnostics(),
             Self::Dxgi(c) => c.diagnostics(),
         }
     }
 
-    /// DXGI keeps an exact copy of the consumer's pacer (see `win_dxgi`).
+    /// Both backends keep an exact copy of the consumer's pacer.
     pub fn pace_gate(&self) -> Option<PaceGate> {
         None
     }
@@ -377,6 +411,7 @@ impl CaptureSource {
     /// Send D3D11 textures (see [`win_dxgi::DxgiCapture::set_gpu_frames`]).
     pub fn set_gpu_frames(&self, on: bool) {
         match self {
+            Self::Wgc(c) => c.set_gpu_frames(on),
             Self::Dxgi(c) => c.set_gpu_frames(on),
         }
     }

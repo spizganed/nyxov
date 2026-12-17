@@ -182,6 +182,8 @@ pub enum BackendKind {
     X11,
     /// Windows DXGI Desktop Duplication.
     Dxgi,
+    /// Windows Graphics Capture.
+    Wgc,
 }
 
 /// Runtime capture diagnostics.
