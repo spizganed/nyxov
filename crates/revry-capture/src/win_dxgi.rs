@@ -32,8 +32,7 @@ use windows::Win32::Graphics::Direct3D11::{
     ID3D11Device, ID3D11DeviceContext, ID3D11Multithread, ID3D11Texture2D,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
-    DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020, DXGI_FORMAT_B8G8R8A8_UNORM,
-    DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_SAMPLE_DESC,
+    DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_NOT_CURRENTLY_AVAILABLE,
@@ -308,14 +307,7 @@ fn open_duplication(
     // any failure plain `DuplicateOutput` is tried.
     let dupl1 = output.cast::<IDXGIOutput5>().and_then(|o5| unsafe {
         let prev = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        // DEBUG bench switch: REVRY_DBG=fp16 offers FP16 too, as OBS does.
-        let fp16 = std::env::var("REVRY_DBG").is_ok_and(|v| v == "fp16");
-        let formats: &[_] = if fp16 {
-            &[DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_B8G8R8A8_UNORM]
-        } else {
-            &[DXGI_FORMAT_B8G8R8A8_UNORM]
-        };
-        let r = o5.DuplicateOutput1(device, 0, formats);
+        let r = o5.DuplicateOutput1(device, 0, &[DXGI_FORMAT_B8G8R8A8_UNORM]);
         if !prev.is_invalid() {
             SetThreadDpiAwarenessContext(prev);
         }
@@ -721,9 +713,6 @@ fn run_loop(
     let mut textures = TexturePool::default();
     // The device of a lost duplication, to use again.
     let mut spare: Option<D3d> = None;
-    // DEBUG: presents, images copied, frames sent, full channel, no texture.
-    let mut dbg = [0u64; 5];
-    let mut dbg_at = Instant::now();
     // No acquire before this time (ns): the last poll found no new image.
     let mut next_poll = 0u64;
     // The last slot that found the channel full.
@@ -823,33 +812,15 @@ fn run_loop(
         // the device lock while it waits, which blocks the encoder.
         let wait_ms = if got_first { 0 } else { timeout_ms };
         let res = unsafe { d.dupl.AcquireNextFrame(wait_ms, &mut info, &mut resource) };
-
-        if dbg_at.elapsed() >= Duration::from_secs(5) {
-            log::info!(
-                "dxgi dbg 5s: presents {} copied {} sent {} full {} nopool {}",
-                dbg[0],
-                dbg[1],
-                dbg[2],
-                dbg[3],
-                dbg[4]
-            );
-            dbg = [0; 5];
-            dbg_at = Instant::now();
-        }
         match res {
             Ok(()) => {
-                if info.LastPresentTime != 0 {
-                    dbg[0] += 1;
-                }
                 if update_cursor(&d.dupl, &info, &mut cursor) {
                     dirty = true;
                 }
                 // `LastPresentTime == 0`: pointer-only update, the desktop
                 // image did not change.
-                // DEBUG bench switch: REVRY_DBG=acquire copies nothing.
-                let acquire_only = std::env::var("REVRY_DBG").is_ok_and(|v| v == "acquire");
                 let acquired = resource
-                    .filter(|_| info.LastPresentTime != 0 && (!acquire_only || !got_first))
+                    .filter(|_| info.LastPresentTime != 0)
                     .and_then(|r| r.cast::<ID3D11Texture2D>().ok());
                 let copied = acquired.map(|tex| {
                     let mut desc = D3D11_TEXTURE2D_DESC::default();
@@ -876,10 +847,7 @@ fn run_loop(
                         report_error(&error, e);
                         return;
                     }
-                    Some(Ok(())) => {
-                        dbg[1] += 1;
-                        dirty = true
-                    }
+                    Some(Ok(())) => dirty = true,
                     None => {}
                 }
             }
@@ -932,7 +900,6 @@ fn run_loop(
         // The consumer is behind: keep the image for a later slot, and
         // count the slot once, not once per present.
         if sender.is_full() {
-            dbg[3] += 1;
             if full_slot != Some(slot) {
                 full_slot = Some(slot);
                 if let Ok(mut d) = diag.lock() {
@@ -950,11 +917,6 @@ fn run_loop(
         };
         match data {
             Ok(data) => {
-                if data.is_none() {
-                    dbg[4] += 1;
-                } else {
-                    dbg[2] += 1;
-                }
                 if !deliver(
                     data,
                     (w, h),

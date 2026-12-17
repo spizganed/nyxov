@@ -887,11 +887,6 @@ fn pid_to_node_id(pid: u32) -> u32 {
 }
 
 fn probe_process_loopback(event: HANDLE) -> bool {
-    // DEBUG bench switch: REVRY_DBG=nopl records the output device only.
-    if std::env::var("REVRY_DBG").is_ok_and(|v| v == "nopl") {
-        log::info!("WASAPI process loopback off (REVRY_DBG=nopl)");
-        return false;
-    }
     let pid = std::process::id();
     let mode = PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE;
     match WasapiStream::open_process_loopback(pid, pid_to_node_id(pid), mode, event) {

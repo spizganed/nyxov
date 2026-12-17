@@ -130,8 +130,7 @@ impl WgcCapture {
                         return;
                     }
                 };
-                if let Err(e) = run_loop(session, monitor_index, fps, &sender, &stop, &gpu, &diag)
-                {
+                if let Err(e) = run_loop(session, monitor_index, fps, &sender, &stop, &gpu, &diag) {
                     report_error(&error, e);
                 }
             })
@@ -206,7 +205,11 @@ struct Session {
 }
 
 impl Session {
-    fn open(monitor_index: Option<u32>, reuse: Option<&D3d>, fps: u32) -> Result<Self, CaptureError> {
+    fn open(
+        monitor_index: Option<u32>,
+        reuse: Option<&D3d>,
+        fps: u32,
+    ) -> Result<Self, CaptureError> {
         let (adapter, _, monitor) = find_output(monitor_index).map_err(open_err)?;
         let d3d = device_for(&adapter, reuse).map_err(open_err)?;
         let dxgi: IDXGIDevice = d3d.device.cast().map_err(win("IDXGIDevice cast"))?;
@@ -214,9 +217,8 @@ impl Session {
         let device: IDirect3DDevice = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi) }
             .and_then(|i| i.cast())
             .map_err(win("CreateDirect3D11DeviceFromDXGIDevice"))?;
-        let interop =
-            windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()
-                .map_err(win("IGraphicsCaptureItemInterop"))?;
+        let interop = windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()
+            .map_err(win("IGraphicsCaptureItemInterop"))?;
         // SAFETY: `monitor` comes from DXGI for a live output.
         let item: GraphicsCaptureItem =
             unsafe { interop.CreateForMonitor(HMONITOR(monitor as *mut _)) }
