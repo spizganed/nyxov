@@ -251,9 +251,9 @@ impl Drop for Player {
     }
 }
 
-/// One audio stream: demuxer, decoder and resampler.
+/// One audio stream: decoder and resampler. The demuxer is shared, see
+/// [`fill_all`].
 struct TrackInput {
-    ictx: ff::format::context::Input,
     index: usize,
     decoder: decoder::Audio,
     time_base: Rational,
@@ -271,8 +271,7 @@ struct TrackInput {
 }
 
 impl TrackInput {
-    fn open(path: &Path, stream: usize) -> Result<Self, ff::Error> {
-        let ictx = ff::format::input(path)?;
+    fn open(ictx: &ff::format::context::Input, stream: usize) -> Result<Self, ff::Error> {
         let (decoder, time_base, start) = {
             let s = ictx.stream(stream).ok_or(ff::Error::StreamNotFound)?;
             if s.parameters().medium() != media::Type::Audio {
@@ -284,7 +283,6 @@ impl TrackInput {
             (dec, s.time_base(), s.start_time().max(0))
         };
         Ok(Self {
-            ictx,
             index: stream,
             decoder,
             time_base,
@@ -298,15 +296,9 @@ impl TrackInput {
         })
     }
 
-    fn seek(&mut self, to: Duration) {
-        let start_us = if self.time_base.denominator() > 0 {
-            ff::Rescale::rescale(&self.start, self.time_base, ff::Rational(1, 1_000_000)).max(0)
-        } else {
-            0
-        };
-        let off = i64::try_from(to.as_micros()).unwrap_or(i64::MAX);
-        let ts = start_us.saturating_add(off);
-        self.done = self.ictx.seek(ts, ..ts).is_err();
+    /// Reset after the demuxer seeked to `to`. `failed` is the seek result.
+    fn seek(&mut self, to: Duration, failed: bool) {
+        self.done = failed;
         self.decoder.flush();
         self.rs = None;
         self.buf.clear();
@@ -315,8 +307,9 @@ impl TrackInput {
         self.eof_sent = false;
     }
 
-    /// Decode until `buf` holds `frames` frames or the stream ends.
-    fn fill(&mut self, frames: usize) {
+    /// Take the decoded frames until `buf` holds `frames` frames or the
+    /// decoder wants a packet.
+    fn drain(&mut self, frames: usize) {
         let mut f = frame::Audio::empty();
         while self.buf.len() < frames * CHANNELS && !self.done {
             match self.decoder.receive_frame(&mut f) {
@@ -324,36 +317,10 @@ impl TrackInput {
                     if self.push(&mut f).is_err() {
                         self.done = true;
                     }
-                    continue;
-                }
-                Err(ff::Error::Eof) => {
-                    self.done = true;
-                    break;
                 }
                 Err(ff::Error::Other { errno }) if errno == ff::util::error::EAGAIN => {
-                    if self.eof_sent {
-                        self.done = true;
-                        break;
-                    }
-                }
-                Err(_) => {
-                    self.done = true;
+                    self.done = self.eof_sent;
                     break;
-                }
-            }
-            if self.eof_sent {
-                continue;
-            }
-            let mut packet = ff::Packet::empty();
-            match packet.read(&mut self.ictx) {
-                Ok(()) => {
-                    if packet.stream() == self.index {
-                        let _ = self.decoder.send_packet(&packet);
-                    }
-                }
-                Err(ff::Error::Eof) => {
-                    let _ = self.decoder.send_eof();
-                    self.eof_sent = true;
                 }
                 Err(_) => self.done = true,
             }
@@ -413,11 +380,49 @@ impl TrackInput {
     }
 }
 
+/// Decode until every live track holds `frames` frames. One demuxer feeds
+/// all decoders.
+fn fill_all(ictx: &mut ff::format::context::Input, inputs: &mut [(usize, TrackInput)], frames: usize) {
+    loop {
+        let mut need = false;
+        for (_, t) in inputs.iter_mut() {
+            t.drain(frames);
+            need |= !t.done && t.buf.len() < frames * CHANNELS;
+        }
+        if !need {
+            return;
+        }
+        let mut packet = ff::Packet::empty();
+        match packet.read(ictx) {
+            Ok(()) => {
+                if let Some((_, t)) = inputs.iter_mut().find(|(_, t)| t.index == packet.stream()) {
+                    let _ = t.decoder.send_packet(&packet);
+                }
+            }
+            Err(ff::Error::Eof) => {
+                for (_, t) in inputs.iter_mut() {
+                    let _ = t.decoder.send_eof();
+                    t.eof_sent = true;
+                }
+            }
+            Err(_) => inputs.iter_mut().for_each(|(_, t)| t.done = true),
+        }
+    }
+}
+
 fn mix_loop(path: &Path, streams: &[usize], sh: &Shared) {
     crate::media::init();
+    let mut ictx = match ff::format::input(path) {
+        Ok(ictx) => ictx,
+        Err(e) => {
+            log::warn!("preview audio: {e}");
+            sh.dead.store(true, Ordering::Relaxed);
+            return;
+        }
+    };
     let mut inputs: Vec<(usize, TrackInput)> = Vec::new();
     for (n, &stream) in streams.iter().enumerate() {
-        match TrackInput::open(path, stream) {
+        match TrackInput::open(&ictx, stream) {
             Ok(input) => inputs.push((n, input)),
             Err(e) => log::warn!("preview audio: stream {stream} not played: {e}"),
         }
@@ -452,15 +457,21 @@ fn mix_loop(path: &Path, streams: &[usize], sh: &Shared) {
             }
         };
         if let Some(base) = base {
+            let (time_base, start) = (inputs[0].1.time_base, inputs[0].1.start);
+            let start_us = if time_base.denominator() > 0 {
+                ff::Rescale::rescale(&start, time_base, ff::Rational(1, 1_000_000)).max(0)
+            } else {
+                0
+            };
+            let off = i64::try_from(base.as_micros()).unwrap_or(i64::MAX);
+            let ts = start_us.saturating_add(off);
+            let failed = ictx.seek(ts, ..ts).is_err();
             for (_, input) in &mut inputs {
-                input.seek(base);
+                input.seek(base, failed);
             }
         }
-        let mut tracks = Vec::with_capacity(inputs.len());
-        for (_, input) in &mut inputs {
-            input.fill(CHUNK);
-            tracks.push(input.take(CHUNK));
-        }
+        fill_all(&mut ictx, &mut inputs, CHUNK);
+        let tracks: Vec<Vec<f32>> = inputs.iter_mut().map(|(_, i)| i.take(CHUNK)).collect();
         let gains: Vec<f32> = {
             let all = sh.gains.lock().expect("gains lock");
             inputs
