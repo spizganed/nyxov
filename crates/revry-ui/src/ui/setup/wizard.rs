@@ -11,7 +11,7 @@ use gpui_kit::{
     IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px,
 };
 
-use super::{Mode, Setup};
+use super::{HotkeyField, Mode, Setup};
 use crate::i18n::{t, tf};
 use crate::setup::{self, Step};
 use crate::tokens::{Look, Motion, size, space, text};
@@ -159,7 +159,7 @@ impl Setup {
                 )
             }
             Step::Keys => {
-                let mut keys = vec![self.key_row(look, cx)];
+                let mut keys = vec![self.key_row(HotkeyField::Save, look, cx)];
                 // Without a shortcut portal the key needs /dev/input:
                 // say what that means for anti-cheat before it is on.
                 if self.opts.session == setup::Session::Wayland && !cfg!(windows) {

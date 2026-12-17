@@ -16,7 +16,7 @@ use gpui_kit::{
 };
 use revry_core::profile::Vendor;
 
-use super::{Diagnostics, Mode, Num, Setup, SetupEvent, Sources, running_row};
+use super::{Diagnostics, HotkeyField, Mode, Num, Setup, SetupEvent, Sources, running_row};
 use crate::assets::{MONITOR, SAVE, VIDEO, VOLUME_ON};
 use crate::i18n::{Language, t, tf};
 use crate::prefs::CloseAction;
@@ -803,6 +803,24 @@ impl Setup {
         .into_any_element()
     }
 
+    fn organize_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.draft.organize_by_game;
+        setting_row(
+            t("Sort clips into game folders"),
+            Some(t("Each clip goes into a subfolder named after the game.").into()),
+            Switch::new("organize-by-game")
+                .checked(on)
+                .label(if on { t("On") } else { t("Off") })
+                .tooltip(t("Save clips in a folder per game"))
+                .on_click(cx.listener(|this, on: &bool, _, cx| {
+                    let on = *on;
+                    this.edit(cx, |c| c.organize_by_game = on);
+                })),
+            look,
+        )
+        .into_any_element()
+    }
+
     pub(super) fn language_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let setup = cx.entity();
         let entity = setup.clone();
@@ -1332,7 +1350,11 @@ impl Setup {
                 ]
             }
             Category::Saving => {
-                let mut keys = vec![self.key_row(look, cx)];
+                let mut keys = vec![
+                    self.key_row(HotkeyField::Save, look, cx),
+                    self.key_row(HotkeyField::ToggleBuffer, look, cx),
+                    self.key_row(HotkeyField::ToggleRecording, look, cx),
+                ];
                 if !cfg!(windows) {
                     keys.push(self.evdev_row(look, cx));
                 }
@@ -1344,6 +1366,7 @@ impl Setup {
                             self.folder_row(look, cx),
                             self.container_row(look, cx),
                             self.notify_row(look, cx),
+                            self.organize_row(look, cx),
                         ],
                     ),
                     card("hotkeys-card", t("Hotkeys"), keys),
@@ -1614,7 +1637,8 @@ impl Setup {
             .pt(space::XL)
             // Room for the unsaved-changes bar over the last card.
             .pb(size::DIRTY_BAR_ROOM)
-            .child(reveal(page, ("settings-reveal", self.page_seq), cx));
+            .child(reveal(page, ("settings-reveal", self.page_seq), cx))
+            .test_support();
         v_flex()
             .id("settings")
             .size_full()

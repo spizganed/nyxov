@@ -994,6 +994,49 @@ async fn recording_settings(
 }
 
 #[gpui_kit::test]
+async fn saving_card_phase_3_3_keys_round_trip(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let (handle, app) = recording_settings(dir.path(), cache.path(), cx).await;
+    let config_path = cache.path().join("config/revry/config.toml");
+    cx.update_window(handle, |_, window, cx| {
+        window.click(("settings-category", 3usize), cx);
+        window.render_frame(cx);
+        window.find("change-key-buffer");
+        window.find("change-key-record");
+        // No daemon behind the socket: Preview is off.
+        assert_eq!(window.find("play-cue").disabled(), Some(true));
+        assert!(window.try_find("settings-footer").is_none());
+        window.click("organize-by-game", cx);
+        window.render_frame(cx);
+        // The Sounds card sits below the fold. The Soft pop segment.
+        window.scroll(
+            "settings-content",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-2000.))),
+            cx,
+        );
+        window.render_frame(cx);
+        window.click(("cue-sound", 1usize), cx);
+        window.render_frame(cx);
+        window.click("change-key-buffer", cx);
+        window.render_frame(cx);
+        window.press("ctrl-shift-f1", cx);
+        window.render_frame(cx);
+        assert!(window.find("settings-footer").visible());
+        window.click("settings-save", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let saved = revry_core::Config::load(&config_path).unwrap();
+    assert!(saved.organize_by_game && saved.save_cue);
+    assert_eq!(saved.cue_sound, revry_core::CueSound::SoftPop);
+    assert_eq!(saved.hotkey.toggle_buffer, "Ctrl+Shift+F1");
+    assert_eq!(saved.hotkey.toggle_recording, "Alt+F7");
+    cx.update(|cx| assert!(app.read(cx).config().organize_by_game));
+}
+
+#[gpui_kit::test]
 async fn the_save_bar_shows_only_with_unsaved_changes(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();

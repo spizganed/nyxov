@@ -25,13 +25,13 @@ use gpui_kit::{
     StyledImage, Subscription, Task, Window, WindowAppearance, div, img,
 };
 use revry_core::gpu::PciGpu;
-use revry_core::ipc::{DaemonInfo, HotkeyBackend, HotkeyInfo};
-use revry_core::{CaptureMode, Config, ContainerKind};
+use revry_core::ipc::{self, DaemonInfo, HotkeyBackend, HotkeyInfo};
+use revry_core::{CaptureMode, Config, ContainerKind, CueSound};
 
 use super::widgets::{
     Segment, error_line, keycap, note, recommended_button, segmented, setting_block, setting_row,
 };
-use crate::i18n::{Language, t};
+use crate::i18n::{Language, t, tf};
 use crate::prefs::CloseAction;
 use crate::pwapps::{self, AudioApp, AudioSource};
 use crate::running::{self, RunningApp, ScanRoots};
@@ -104,6 +104,40 @@ pub struct SetupOptions {
     pub mic_device: Option<String>,
     /// Display language preference.
     pub language: Language,
+}
+
+/// The hotkey a row edits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum HotkeyField {
+    Save,
+    ToggleBuffer,
+    ToggleRecording,
+}
+
+impl HotkeyField {
+    fn key_mut(self, h: &mut revry_core::config::HotkeyConfig) -> &mut String {
+        match self {
+            Self::Save => &mut h.save_clip,
+            Self::ToggleBuffer => &mut h.toggle_buffer,
+            Self::ToggleRecording => &mut h.toggle_recording,
+        }
+    }
+
+    fn key(self, h: &revry_core::config::HotkeyConfig) -> &String {
+        match self {
+            Self::Save => &h.save_clip,
+            Self::ToggleBuffer => &h.toggle_buffer,
+            Self::ToggleRecording => &h.toggle_recording,
+        }
+    }
+
+    fn change_id(self) -> &'static str {
+        match self {
+            Self::Save => "change-key",
+            Self::ToggleBuffer => "change-key-buffer",
+            Self::ToggleRecording => "change-key-record",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -294,7 +328,7 @@ pub struct Setup {
     /// Empty the exclude app field after an Add.
     clear_exclude_input: bool,
     exclude_error: Option<&'static str>,
-    recording_key: bool,
+    recording_key: Option<HotkeyField>,
     key_error: Option<&'static str>,
     key_focus: FocusHandle,
     cue_error: Option<String>,
@@ -442,7 +476,7 @@ impl Setup {
             app_error: None,
             clear_exclude_input: false,
             exclude_error: None,
-            recording_key: false,
+            recording_key: None,
             key_error: None,
             key_focus: cx.focus_handle(),
             cue_error: None,
@@ -479,7 +513,7 @@ impl Setup {
     }
 
     pub fn is_recording_key(&self) -> bool {
-        self.recording_key
+        self.recording_key.is_some()
     }
 
     /// Facts from the daemon (`Info`). They replace the UI probe.
@@ -679,7 +713,7 @@ impl Setup {
             );
             self.mode = mode;
             self.page_seq += 1;
-            self.recording_key = false;
+            self.recording_key = None;
             if mode == Mode::Settings(Category::About)
                 && self.opts.background
                 && self.diagnostics == Diagnostics::Idle
@@ -1035,24 +1069,29 @@ impl Setup {
         .detach();
     }
 
-    fn start_key_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.recording_key = true;
+    fn start_key_recording(
+        &mut self,
+        field: HotkeyField,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.recording_key = Some(field);
         self.key_error = None;
         window.focus(&self.key_focus, cx);
         cx.notify();
     }
 
     fn stop_key_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.recording_key = false;
+        self.recording_key = None;
         self.key_error = None;
         window.focus(&self.focus, cx);
         cx.notify();
     }
 
     fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.recording_key {
+        let Some(field) = self.recording_key else {
             return;
-        }
+        };
         cx.stop_propagation();
         let k = &ev.keystroke;
         if k.key == "escape" && !k.modifiers.modified() {
@@ -1067,7 +1106,7 @@ impl Setup {
         };
         match setup::hotkey_text(mods, &k.key) {
             Ok(text) => {
-                self.draft.hotkey.save_clip = text;
+                *field.key_mut(&mut self.draft.hotkey) = text;
                 self.stop_key_recording(window, cx);
             }
             Err(e) => {
@@ -1077,25 +1116,26 @@ impl Setup {
         }
     }
 
-    fn play_cue(&mut self, cx: &mut Context<Self>) {
-        self.cue_error = std::process::Command::new(&self.opts.daemon_program)
-            .arg("--play-cue")
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .map(|mut child| {
-                // Reap it off the UI thread.
-                std::thread::spawn(move || child.wait());
-            })
-            .err()
-            .map(|e| {
-                crate::i18n::tf(
-                    "Cannot play the sound: {0} ({1}). Install revry-daemon.",
-                    &[&self.opts.daemon_program.display(), &e],
-                )
+    /// Ask the daemon to play `sound` once.
+    fn preview_cue(&mut self, sound: CueSound, cx: &mut Context<Self>) {
+        self.cue_error = None;
+        cx.spawn(async move |this, cx| {
+            let reply = cx
+                .background_executor()
+                .spawn(async move {
+                    crate::daemon::request(&ipc::socket_path(), &ipc::Request::PreviewCue(sound))
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.cue_error = match reply {
+                    Ok(ipc::Response::Error(e)) => Some(e),
+                    Err(e) => Some(e.to_string()),
+                    _ => None,
+                };
+                cx.notify();
             });
-        cx.notify();
+        })
+        .detach();
     }
 
     /// Check every field. Returns false and shows the errors when a field
@@ -1813,15 +1853,23 @@ impl Setup {
         .into_any_element()
     }
 
-    pub(super) fn key_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
-        let key = &self.draft.hotkey.save_clip;
+    pub(super) fn key_row(
+        &self,
+        field: HotkeyField,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let key = field.key(&self.draft.hotkey);
         let caps = h_flex().gap(space::XS).children(
             setup::parse_hotkey(key)
                 .unwrap_or_else(|_| vec![key.clone()])
                 .into_iter()
+                .filter(|part| !part.is_empty())
                 .map(|part| keycap(part, look)),
         );
-        let control: AnyElement = if self.opts.session == Session::Wayland {
+        let save = field == HotkeyField::Save;
+        let wayland = save && self.opts.session == Session::Wayland;
+        let control: AnyElement = if wayland {
             let bound = self.info.as_ref().map(|i| &i.hotkey);
             let can_configure = matches!(
                 bound,
@@ -1879,7 +1927,7 @@ impl Setup {
                 ))
                 .test_support()
                 .into_any_element()
-        } else if self.recording_key {
+        } else if self.recording_key == Some(field) {
             v_flex()
                 .gap(space::SM)
                 .child(
@@ -1917,53 +1965,103 @@ impl Setup {
                 .gap(space::MD)
                 .child(caps)
                 .child(
-                    Button::new("change-key")
+                    Button::new(field.change_id())
                         .small()
                         .outline()
                         .label(t("Change"))
-                        .tooltip(crate::i18n::t("Record a new save key"))
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.start_key_recording(window, cx)),
-                        ),
+                        .tooltip(if save {
+                            crate::i18n::t("Record a new save key")
+                        } else {
+                            crate::i18n::t("Record a new key")
+                        })
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.start_key_recording(field, window, cx)
+                        })),
                 )
+                .when(!save && !key.is_empty(), |el| {
+                    el.child(
+                        Button::new(("clear-key", field as usize))
+                            .small()
+                            .ghost()
+                            .label(t("Clear"))
+                            .tooltip(crate::i18n::t("Remove this key"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.edit(cx, |c| field.key_mut(&mut c.hotkey).clear())
+                            })),
+                    )
+                })
                 .into_any_element()
         };
-        let desc = Some(crate::i18n::t("Press it in a game to save the last moments.").into());
-        if self.opts.session == Session::Wayland {
-            setting_block(t("Save key"), desc, control, look).into_any_element()
+        let (title, desc) = match field {
+            HotkeyField::Save => (
+                t("Save key"),
+                t("Press it in a game to save the last moments."),
+            ),
+            HotkeyField::ToggleBuffer => (
+                t("Pause key"),
+                t("Pauses or resumes the replay buffer. Empty: no key."),
+            ),
+            HotkeyField::ToggleRecording => (
+                t("Recording key"),
+                t("Starts or stops a full recording. Empty: no key."),
+            ),
+        };
+        if wayland {
+            setting_block(title, Some(desc.into()), control, look).into_any_element()
         } else {
-            setting_row(t("Save key"), desc, control, look).into_any_element()
+            setting_row(title, Some(desc.into()), control, look).into_any_element()
         }
     }
 
     /// The save sound. The Sounds card of Settings holds it.
     pub(super) fn sound_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
-        let cue = self.draft.save_cue;
-        let sound = v_flex()
+        let entity = cx.entity();
+        // `save_cue = false` (an old config) is the same as Off.
+        let sound = if self.draft.save_cue {
+            self.draft.cue_sound
+        } else {
+            CueSound::Off
+        };
+        let names = [
+            t("Chime"),
+            t("Soft pop"),
+            t("Click"),
+            t("Broadcast"),
+            t("Retro"),
+            t("Off"),
+        ];
+        let picker = segmented(
+            "cue-sound",
+            names
+                .into_iter()
+                .map(|name| Segment::new(name, tf("Use the {0} sound", &[&name])))
+                .collect(),
+            CueSound::ALL.iter().position(|s| *s == sound),
+            size::SEGMENT_W,
+            look,
+            move |ix, _, cx| {
+                entity.update(cx, |this, cx| {
+                    this.edit(cx, |c| {
+                        c.save_cue = true;
+                        c.cue_sound = CueSound::ALL[ix];
+                    })
+                });
+            },
+        );
+        let control = v_flex()
             .items_end()
             .gap(space::SM)
             .child(
-                h_flex()
-                    .gap(space::MD)
-                    .child(
-                        Switch::new("save-cue")
-                            .checked(cue)
-                            .label(if cue { t("On") } else { t("Off") })
-                            .tooltip(crate::i18n::t("Play a short chime when a clip is saved"))
-                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                                let on = *checked;
-                                this.edit(cx, |c| c.save_cue = on);
-                            })),
-                    )
-                    .child(
-                        Button::new("play-cue")
-                            .small()
-                            .ghost()
-                            .icon(gpui_kit::component::Icon::empty().path(crate::assets::VOLUME_ON))
-                            .label(t("Play"))
-                            .tooltip(crate::i18n::t("Play the save sound now"))
-                            .on_click(cx.listener(|this, _, _, cx| this.play_cue(cx))),
-                    ),
+                h_flex().gap(space::MD).child(picker).child(
+                    Button::new("play-cue")
+                        .small()
+                        .ghost()
+                        .icon(gpui_kit::component::Icon::empty().path(crate::assets::VOLUME_ON))
+                        .label(t("Preview"))
+                        .tooltip(crate::i18n::t("Play the save sound now"))
+                        .disabled(!self.daemon_running || sound == CueSound::Off)
+                        .on_click(cx.listener(move |this, _, _, cx| this.preview_cue(sound, cx))),
+                ),
             )
             .when_some(self.cue_error.clone(), |el, e| {
                 el.child(error_line("cue-error", e, look))
@@ -1974,7 +2072,7 @@ impl Setup {
                 crate::i18n::t("No overlay in games: the sound tells you the clip is saved.")
                     .into(),
             ),
-            sound,
+            control,
             look,
         )
         .into_any_element()
