@@ -864,6 +864,7 @@ struct VideoLoop<'a> {
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     import_streak: u32,
     err_log: RateLog,
+    late_log: RateLog,
 }
 
 impl VideoLoop<'_> {
@@ -893,9 +894,17 @@ impl VideoLoop<'_> {
         let Some(slot) = self.pacer.accept(frame.pts_ns) else {
             return true;
         };
-        if self.out_slot.is_some_and(|o| slot <= o) {
+        if let Some(out) = self.out_slot.filter(|&o| slot <= o) {
             // A repeat took the slot: the frame came too late.
             self.flags.pacer_late.fetch_add(1, Ordering::Relaxed);
+            let late = self.frame_clock_now().unwrap_or(pts);
+            let late_ms = late.saturating_sub(self.pacer.slot_ns(slot)) / 1_000_000;
+            self.late_log.log(|n| {
+                log::debug!(
+                    "video: late frame: slot {slot} arrived {late_ms} ms after its start, \
+                     slot {out} is encoded (+{n} more)"
+                )
+            });
             return true;
         }
         // The producer may still write into the buffer. A buffer that is
@@ -947,6 +956,26 @@ impl VideoLoop<'_> {
         self.clock = Some((pts, arrived));
         self.held = Some(held);
         self.emit(slot)
+    }
+
+    /// Takes the next frame, or encodes the repeats that are due. Returns
+    /// `None` when the capture closed the channel, `Some(false)` when the
+    /// pipeline must stop.
+    fn step(&mut self, rx: &FrameRx<CapturedFrame>) -> Option<bool> {
+        match rx.recv_timeout(self.wait()) {
+            Ok(f) => {
+                if !self.on_frame(f) {
+                    return Some(false);
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return None,
+        }
+        // A frame in the channel arrived before its repeat was due: a slow
+        // frame (the first import and the encoder open take ~100 ms) held
+        // it up. It takes its slot first, else the repeat takes the slot
+        // and the frame comes too late.
+        Some(!rx.is_empty() || self.repeat_due())
     }
 
     fn max_catch_up(&self) -> u64 {
@@ -1058,6 +1087,7 @@ fn video_loop(
         scratch: Vec::new(),
         import_streak: 0,
         err_log: RateLog::new(Duration::from_secs(5)),
+        late_log: RateLog::new(Duration::from_secs(5)),
     };
     let mut last_trim = Instant::now();
     let (mut logged_drops, mut last_drop_log) = ([0; 6], Instant::now());
@@ -1076,14 +1106,10 @@ fn video_loop(
             }
             (logged_drops, last_drop_log) = (now, Instant::now());
         }
-        match rx.recv_timeout(vl.wait()) {
-            Ok(f) => {
-                if !vl.on_frame(f) {
-                    return;
-                }
-            }
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => {
+        match vl.step(rx) {
+            Some(true) => {}
+            Some(false) => return,
+            None => {
                 if !flags.stop.load(Ordering::Relaxed) {
                     let cause = capture.and_then(|c| lock(c).take_error());
                     if matches!(cause, Some(CaptureError::ShareEnded)) {
@@ -1096,9 +1122,6 @@ fn video_loop(
                 }
                 return;
             }
-        }
-        if !vl.repeat_due() {
-            return;
         }
     }
 }
@@ -1540,6 +1563,7 @@ mod tests {
             scratch: Vec::new(),
             import_streak: 0,
             err_log: RateLog::new(Duration::from_secs(5)),
+            late_log: RateLog::new(Duration::from_secs(5)),
         }
     }
 
@@ -1555,6 +1579,34 @@ mod tests {
                 stride: 8,
             },
         }
+    }
+
+    #[test]
+    fn a_queued_frame_takes_its_slot_before_a_due_repeat() {
+        let handle = BufferHandle::new(Arc::new(ReplayBuffer::new(3, 0)), Vec::new());
+        let flags = Flags::default();
+        let mut vl = test_loop(&handle, &flags);
+        let period = vl.pacer.period_ns();
+        let out = 600;
+        assert_eq!(vl.pacer.accept(vl.pacer.slot_ns(out)), Some(out));
+        vl.out_slot = Some(out);
+        vl.held = Some(Held::Cpu(shm_frame(vl.pacer.slot_ns(out))));
+        // The last frame took ~100 ms: the repeat of slot `out + 1` is due.
+        vl.clock = Some((vl.pacer.slot_ns(out + 1) + 5 * period, Instant::now()));
+        let (tx, rx) = crossbeam_channel::bounded(3);
+        // A second frame of slot `out` (the pacer drops it), then the frame
+        // of slot `out + 1`, which came in time.
+        tx.send(shm_frame(vl.pacer.slot_ns(out) + 1_000_000))
+            .unwrap();
+        tx.send(shm_frame(vl.pacer.slot_ns(out + 1))).unwrap();
+        assert_eq!(vl.step(&rx), Some(true));
+        assert_eq!(vl.out_slot, Some(out), "no repeat while a frame waits");
+        // The frame takes its slot (no encoder here: the encode is fatal).
+        assert_eq!(vl.step(&rx), Some(false));
+        assert_eq!(vl.out_slot, Some(out + 1));
+        assert_eq!(flags.pacer_late.load(Ordering::Relaxed), 0);
+        drop(tx);
+        assert_eq!(vl.step(&rx), None);
     }
 
     #[test]
