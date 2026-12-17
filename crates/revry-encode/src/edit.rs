@@ -953,13 +953,20 @@ fn source_video_kbps(
     u32::try_from(kbps).unwrap_or(0).max(MIN_VIDEO_KBPS)
 }
 
-/// The GPU profile of this machine, as the daemon picks it.
+/// The GPU profile of this machine, as the daemon picks it: the GPU of the
+/// config `gpu` key, which the encoders of this process then open.
 fn detect_profile() -> Option<GpuProfile> {
+    let config = revry_core::Config::load(&revry_core::config::config_path())
+        .inspect_err(|e| log::warn!("export: {e}; using the default GPU choice"))
+        .unwrap_or_default();
     let gpus = revry_core::gpu::probe_system();
-    let vendor = revry_core::gpu::pick_gpu(&gpus).and_then(|g| g.vendor());
-    let caps = vendor.and_then(crate::probe);
+    let choice = revry_core::gpu::GpuChoice::parse(config.gpu.as_deref());
+    let gpu = revry_core::gpu::choose_gpu(&gpus, choice);
+    crate::gpu::set_render_gpu(gpu.map(|g| (g.vendor_id, g.device_id)));
+    let caps = gpu.and_then(|g| g.vendor()).and_then(crate::probe);
     let set = revry_core::ProfileSet::builtin();
-    revry_core::gpu::resolve_profile(&set, &gpus, None, caps.as_ref()).cloned()
+    let chosen = gpu.map(std::slice::from_ref).unwrap_or_default();
+    revry_core::gpu::resolve_profile(&set, chosen, None, caps.as_ref()).cloned()
 }
 
 fn software_fallback_profile() -> GpuProfile {
