@@ -1280,7 +1280,6 @@ impl RevryApp {
 
     fn set_sort(&mut self, sort: SortKey, cx: &mut Context<Self>) {
         self.prefs.sort = sort;
-        self.save_prefs();
         self.refresh_shown(cx);
         self.save_prefs();
         cx.notify();
@@ -2071,11 +2070,6 @@ impl RevryApp {
         let cols = grid_columns(avail, f32::from(size::CARD_MIN_W.to_pixels(rem)), gap);
         self.columns = cols;
         let width = card_width(avail, cols, gap).floor();
-        let shown: Vec<Clip> = self
-            .shown_cache
-            .iter()
-            .map(|&ix| self.clips[ix].clone())
-            .collect();
         let lines = grid_lines(&self.groups(), cols);
         let focused = self.focus.is_focused(window);
         let lines: Vec<AnyElement> = lines
@@ -2099,7 +2093,10 @@ impl RevryApp {
                     .items_start()
                     .children(
                         range
-                            .map(|i| self.render_card(&shown[i], width, focused, look, window, cx))
+                            .map(|i| {
+                                let clip = &self.clips[self.shown_cache[i]];
+                                self.render_card(clip, width, focused, look, window, cx)
+                            })
                             .collect::<Vec<_>>(),
                     )
                     .test_support()
