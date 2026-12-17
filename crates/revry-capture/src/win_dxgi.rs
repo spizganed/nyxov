@@ -35,9 +35,12 @@ use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_NOT_CURRENTLY_AVAILABLE,
     DXGI_ERROR_NOT_FOUND, DXGI_ERROR_SESSION_DISCONNECTED, DXGI_ERROR_WAIT_TIMEOUT,
     DXGI_OUTDUPL_FRAME_INFO, DXGI_OUTDUPL_POINTER_SHAPE_INFO, IDXGIAdapter, IDXGIFactory1,
-    IDXGIOutput, IDXGIOutput1, IDXGIOutput6, IDXGIOutputDuplication,
+    IDXGIOutput, IDXGIOutput1, IDXGIOutput5, IDXGIOutput6, IDXGIOutputDuplication,
 };
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTOPRIMARY, MonitorFromWindow};
+use windows::Win32::UI::HiDpi::{
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
+};
 use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 use windows::core::Interface;
 
@@ -279,13 +282,39 @@ fn open_duplication(monitor_index: Option<u32>) -> Result<Duplication, OpenError
     let device = device.ok_or_else(|| fatal("null D3D11 device"))?;
     let context = context.ok_or_else(|| fatal("null D3D11 context"))?;
 
-    let output1: IDXGIOutput1 = output
-        .cast()
-        .map_err(|e| OpenError::win("IDXGIOutput1 cast", &e))?;
-    let dupl = unsafe { output1.DuplicateOutput(&device) }
-        .map_err(|e| OpenError::win("DuplicateOutput", &e))?;
-    // Desktop Duplication gives 8-bit BGRA also on an HDR or 10-bit
-    // output, so colors can look washed out there.
+    // `DuplicateOutput1` with only BGRA8 makes DWM tonemap an HDR desktop
+    // to SDR. It needs Windows 10 1703 and per-monitor DPI awareness, which
+    // the daemon has no manifest for, so it is set for this call only. On
+    // any failure plain `DuplicateOutput` is tried.
+    let dupl1 = output.cast::<IDXGIOutput5>().and_then(|o5| unsafe {
+        let prev = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let r = o5.DuplicateOutput1(&device, 0, &[DXGI_FORMAT_B8G8R8A8_UNORM]);
+        if !prev.is_invalid() {
+            SetThreadDpiAwarenessContext(prev);
+        }
+        r
+    });
+    let dupl = match dupl1 {
+        Ok(d) => d,
+        Err(e1) => {
+            log::debug!("dxgi: DuplicateOutput1: {e1}; trying DuplicateOutput");
+            let output1: IDXGIOutput1 = output
+                .cast()
+                .map_err(|e| OpenError::win("IDXGIOutput1 cast", &e))?;
+            unsafe { output1.DuplicateOutput(&device) }
+                .map_err(|e| OpenError::win("DuplicateOutput", &e))?
+        }
+    };
+    // The staging copy is BGRA8; another format (FP16 on an HDR desktop
+    // via plain `DuplicateOutput`) would only give black frames.
+    let format = unsafe { dupl.GetDesc() }.ModeDesc.Format;
+    if format != DXGI_FORMAT_B8G8R8A8_UNORM {
+        return Err(fatal(&format!(
+            "desktop duplication format {} is not BGRA8 (HDR desktop without \
+             DuplicateOutput1?); turn off HDR for this monitor or update Windows",
+            format.0
+        )));
+    }
     if let Ok(o6) = output.cast::<IDXGIOutput6>()
         && let Ok(desc) = unsafe { o6.GetDesc1() }
     {
