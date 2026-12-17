@@ -21,6 +21,7 @@
 //! (an error or a panic) marks the pipeline as failed, and the daemon
 //! starts a new one.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
@@ -1152,7 +1153,7 @@ fn audio_capture(
 const SILENCE_SETTLE_BLOCKS: u32 = 5;
 
 /// Time without sound after which a dynamic track's encoder closes. The
-/// track opens again (as a new stream) when the app plays again.
+/// track opens again on its old stream when the app plays again.
 const AUDIO_IDLE_CLOSE: Duration = Duration::from_secs(5 * 60);
 
 /// One audio track and its encoder.
@@ -1202,6 +1203,30 @@ impl AudioTrack {
     }
 }
 
+/// Opens the encoder of a dynamic track on its first sound. A track that
+/// closed before continues its old stream, so a clip has one stream per app.
+fn open_dynamic(
+    handle: &BufferHandle,
+    stream_of: &mut HashMap<Track, usize>,
+    track: &Track,
+    bitrate: u32,
+) -> Result<AudioEncoder, revry_encode::EncodeError> {
+    let mut streams = lock(&handle.streams);
+    let next = streams.len();
+    let stream_index = *stream_of.get(track).unwrap_or(&next);
+    let enc = AudioEncoder::open(bitrate, stream_index, track.title())?;
+    if stream_index == next {
+        streams.push(Some(enc.stream_params().clone()));
+        lock(&handle.audible).push(i64::MIN);
+        stream_of.insert(track.clone(), stream_index);
+    }
+    log::info!(
+        "audio: opened track '{}' (stream {stream_index})",
+        track.title()
+    );
+    Ok(enc)
+}
+
 fn audio_loop(
     rx: &Receiver<AudioChunk>,
     tracks: &[Track],
@@ -1223,6 +1248,8 @@ fn audio_loop(
             silence: None,
         })
         .collect();
+    // The stream of each dynamic track opened so far.
+    let mut stream_of = HashMap::new();
     let mut err_log = RateLog::new(Duration::from_secs(5));
     while !flags.stop.load(Ordering::Relaxed) {
         // Sleep until the next block is ready, then take all chunks that
@@ -1240,16 +1267,8 @@ fn audio_loop(
                 Some(ix) => ix,
                 // A dynamic track opens on its first sound.
                 None if dynamic && audible => {
-                    let mut streams = lock(&handle.streams);
-                    let stream_index = streams.len();
-                    match AudioEncoder::open(bitrate, stream_index, block.track.title()) {
+                    match open_dynamic(handle, &mut stream_of, &block.track, bitrate) {
                         Ok(enc) => {
-                            log::info!(
-                                "audio: added track '{}' (stream {stream_index})",
-                                block.track.title()
-                            );
-                            streams.push(Some(enc.stream_params().clone()));
-                            lock(&handle.audible).push(i64::MIN);
                             outs.push(AudioTrack {
                                 track: block.track.clone(),
                                 enc,
@@ -1437,6 +1456,30 @@ mod tests {
         let mut idx: Vec<_> = snap.packets.iter().map(|p| p.stream_index).collect();
         idx.sort();
         assert_eq!(idx, vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn reopened_dynamic_track_continues_its_stream() {
+        let buffer = Arc::new(ReplayBuffer::new(10, 0));
+        let h = BufferHandle::new(buffer, vec![None]);
+        let mut stream_of = HashMap::new();
+        let spotify = Track::App("Spotify".into());
+        let discord = Track::App("Discord".into());
+        let first = open_dynamic(&h, &mut stream_of, &spotify, 128_000).unwrap();
+        let mut other = open_dynamic(&h, &mut stream_of, &discord, 128_000).unwrap();
+        // Spotify's encoder closed after a silence; it plays again.
+        drop(first);
+        let mut again = open_dynamic(&h, &mut stream_of, &spotify, 128_000).unwrap();
+        assert_eq!(lock(&h.streams).len(), 3);
+        assert_eq!(lock(&h.audible).len(), 3);
+        let indices = |enc: &mut AudioEncoder| {
+            (0..5)
+                .flat_map(|i| enc.encode(i * 20_000_000, &[0.1; 1920]).unwrap())
+                .map(|p| p.stream_index)
+                .collect::<std::collections::HashSet<_>>()
+        };
+        assert_eq!(indices(&mut again), [1].into());
+        assert_eq!(indices(&mut other), [2].into());
     }
 
     #[test]
