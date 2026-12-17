@@ -1418,6 +1418,19 @@ async fn sort_and_search_change_the_list(cx: &mut TestAppContext) {
     })
     .unwrap();
     assert_eq!(shown_titles(&app, cx), ["bravo", "Charlie", "alpha"]);
+    // Favorites with no starred clip: no empty quotes, a way back.
+    cx.update_window(handle, |_, window, cx| window.click("filter-starred", cx))
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("library-no-match").visible());
+        assert!(window.try_find("search-clear").is_none());
+        window.click("show-all", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(shown_titles(&app, cx), ["bravo", "Charlie", "alpha"]);
     // Right walks the sorted list.
     cx.update_window(handle, |_, window, cx| {
         window.press("right", cx);

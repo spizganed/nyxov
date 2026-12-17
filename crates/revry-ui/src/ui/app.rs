@@ -11,7 +11,7 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
 use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu};
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
+use gpui_kit::component::{Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, Animation, AnimationExt, AnyElement, AppContext, BoxShadow, ClipboardItem, Context,
@@ -27,7 +27,7 @@ use super::setup::{Mode, Setup, SetupEvent, SetupOptions};
 use super::stage::{Stage, StageClip, StageEvent};
 use super::widgets::{
     ClipAction, Eased, Segment, clip_menu, command_box, dot, enter, error_line, favorite_icon,
-    key_hint, message, note, segmented, star_pop,
+    key_hint, message, note, segmented, star_pop, toggle,
 };
 use super::*;
 use crate::assets::Lucide;
@@ -1469,13 +1469,12 @@ impl RevryApp {
         if self.games.is_empty() {
             return None;
         }
+        let look = *Look::global(cx);
         let pill =
             |ix: usize, label: SharedString, game: Option<String>, cx: &mut Context<Self>| {
-                Button::new(("game-pill", ix))
+                toggle(Button::new(("game-pill", ix)), self.game == game, &look)
                     .small()
-                    .outline()
                     .flex_shrink_0()
-                    .selected(self.game == game)
                     .label(label)
                     .on_click(cx.listener(move |this, _, _, cx| this.set_game(game.clone(), cx)))
             };
@@ -2091,8 +2090,7 @@ impl RevryApp {
             })
             .child(div().flex_1())
             .when(!self.clips.is_empty(), |el| {
-                let star_btn = Button::new("filter-starred")
-                    .outline()
+                let star_btn = toggle(Button::new("filter-starred"), self.starred_only, look)
                     .icon(favorite_icon(self.starred_only, look))
                     .label(t("Favorites"))
                     .tooltip(t("Show favorite clips only"))
@@ -2184,16 +2182,30 @@ impl RevryApp {
                 .items_start()
                 .text_size(text::BODY)
                 .text_color(look.c(|p| p.text_muted))
-                .child(div().text_color(look.c(|p| p.text)).child(tf(
-                    "No clip matches \u{201c}{0}\u{201d}.",
-                    &[&self.query.trim()],
-                )))
-                .child(
+                .child(div().text_color(look.c(|p| p.text)).child(
+                    // No match without a query: Favorites hides them all.
+                    match (self.query.trim(), &self.game) {
+                        ("", Some(game)) => tf("No favorite clips in {0}.", &[game]),
+                        ("", None) => {
+                            t("No favorite clips yet. Star a clip to find it here.").into()
+                        }
+                        (query, _) => tf("No clip matches \u{201c}{0}\u{201d}.", &[&query]),
+                    },
+                ))
+                .child(if self.query.trim().is_empty() {
+                    Button::new("show-all")
+                        .outline()
+                        .label(t("Show all clips"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.starred_only = false;
+                            this.set_game(None, cx);
+                        }))
+                } else {
                     Button::new("search-clear")
                         .outline()
                         .label(t("Clear search"))
-                        .on_click(cx.listener(|this, _, window, cx| this.clear_search(window, cx))),
-                )
+                        .on_click(cx.listener(|this, _, window, cx| this.clear_search(window, cx)))
+                })
                 .test_support()
                 .into_any_element(),
             _ => self.render_grid(look, window, cx),
@@ -2591,8 +2603,10 @@ impl RevryApp {
     fn render_rail_status(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
         let view = self.daemon.footer();
         let warn_color: gpui_kit::Hsla = gpui_kit::rgb(0xe5a00d).into();
+        // The buffer runs in the main text colour: red is for the full
+        // recording below, so the two do not read as one state.
         let mark = match view.tone {
-            Tone::Live => dot(look.c(|p| p.signal)).into_any_element(),
+            Tone::Live => dot(look.c(|p| p.text)).into_any_element(),
             Tone::Warn => dot(warn_color).into_any_element(),
             Tone::Busy => Spinner::new()
                 .xsmall()
@@ -2602,7 +2616,7 @@ impl RevryApp {
             Tone::Quiet => dot(look.c(|p| p.text_muted)).into_any_element(),
         };
         let text_color = match view.tone {
-            Tone::Live => look.c(|p| p.signal_text),
+            Tone::Live => look.c(|p| p.text),
             Tone::Warn => warn_color,
             Tone::Error => look.c(|p| p.danger_text),
             _ => look.c(|p| p.text_muted),

@@ -146,6 +146,20 @@ pub fn key_hint(sentence: &str, key: &str, look: &Look) -> Div {
         })
 }
 
+/// An outline button that is on or off (a filter): on, it takes the fill
+/// and edge of a selected segment and the main text; off, muted text.
+pub fn toggle(button: Button, on: bool, look: &Look) -> Button {
+    button.outline().selected(on).map(|b| {
+        if on {
+            b.bg(look.c(|p| p.selected))
+                .border_color(look.c(|p| p.tick))
+                .text_color(look.c(|p| p.text))
+        } else {
+            b.text_color(look.c(|p| p.text_muted))
+        }
+    })
+}
+
 /// Style a button as one choice of a set (a deck tab, a segment): no fill
 /// of its own, main text when selected, muted text otherwise. The set
 /// draws its selection mark (`SlideMark`) behind or under it. A disabled
