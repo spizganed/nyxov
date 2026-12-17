@@ -88,13 +88,17 @@ fn redact(line: &str, home: Option<&str>) -> String {
 fn redact_folded(line: &str, home: &str) -> String {
     let fold = |c: char| if c == '/' { '\\' } else { c };
     let same = |a: char, b: char| fold(a).to_lowercase().eq(fold(b).to_lowercase());
-    // The byte length of the match of `home` at the start of `s`.
+    // The byte length of the match of `home` at the start of `s`. A `\\`
+    // (a path printed with `{:?}`) counts as one separator.
     let match_len = |s: &str| {
-        let mut chars = s.char_indices();
+        let mut chars = s.char_indices().peekable();
         for h in home.chars() {
             let (_, c) = chars.next()?;
             if !same(c, h) {
                 return None;
+            }
+            if c == '\\' && chars.peek().is_some_and(|&(_, n)| n == '\\') {
+                chars.next();
             }
         }
         Some(chars.next().map_or(s.len(), |(i, _)| i))
@@ -264,5 +268,15 @@ mod tests {
             "ünïcödé İ no home"
         );
         assert_eq!(redact_folded(r"C:\Users\İre", home), r"C:\Users\İre");
+    }
+
+    #[test]
+    fn a_debug_printed_windows_home_is_redacted() {
+        let path = std::path::PathBuf::from(r"C:\Users\Ann\Videos\Revry");
+        let line = format!("config: Config {{ save_dir: {path:?} }}");
+        assert_eq!(
+            redact_folded(&line, r"C:\Users\Ann"),
+            r#"config: Config { save_dir: "~\\Videos\\Revry" }"#
+        );
     }
 }
