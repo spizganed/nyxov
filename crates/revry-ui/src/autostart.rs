@@ -26,9 +26,11 @@ const DROP_IN: &str = "systemd/user/app-dev.revry.Revry.Daemon@autostart.service
 #[cfg(not(target_os = "windows"))]
 /// A stop sends SIGTERM to the whole unit by default. The AppImage runtime
 /// then unmounts the image, and the daemon dies of SIGBUS on code it has
-/// not read yet. So stop the daemon alone first; the rest goes after it.
+/// not read yet. So stop the daemon alone; the runtime then unmounts the
+/// image and exits by itself (`mixed` would SIGKILL it and leave a dead
+/// mount).
 const DROP_IN_TEXT: &str = "# Written by Revry: stop the daemon before the AppImage runtime.\n\
-                            [Service]\nKillMode=mixed\n";
+                            [Service]\nKillMode=process\n";
 
 #[cfg(not(target_os = "windows"))]
 /// Quote one argument of an `Exec` key (Desktop Entry spec).
@@ -433,7 +435,7 @@ mod tests {
         assert!(
             std::fs::read_to_string(&drop_in)
                 .unwrap()
-                .contains("[Service]\nKillMode=mixed\n")
+                .contains("[Service]\nKillMode=process\n")
         );
         assert!(!reconcile(dir.path(), false, "").unwrap());
         assert!(!file.exists() && !drop_in.exists());

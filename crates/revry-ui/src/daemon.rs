@@ -419,14 +419,15 @@ fn spawn(program: &Path) -> io::Result<()> {
 /// `program args` as a transient systemd user service with the UI's
 /// environment. In the UI's app scope a stop of the scope (logout) sends
 /// SIGTERM to the AppImage runtime too, which unmounts the image, and the
-/// daemon dies of SIGBUS. `KillMode=mixed` stops the daemon first.
+/// daemon dies of SIGBUS. `KillMode=process` stops the daemon alone; the
+/// runtime then unmounts the image and exits by itself.
 #[cfg(unix)]
 fn user_service(program: &Path, args: &[&str]) -> Command {
     let mut cmd = Command::new("systemd-run");
     cmd.args(["--user", "--collect", "--quiet", "--service-type=exec"])
         .args([
             "-p",
-            "KillMode=mixed",
+            "KillMode=process",
             "-p",
             "PartOf=graphical-session.target",
         ]);
@@ -509,7 +510,7 @@ mod tests {
     fn an_appimage_daemon_runs_as_a_user_service() {
         let cmd = user_service(Path::new("/a/Revry.AppImage"), &["daemon"]);
         let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy()).collect();
-        assert!(args.iter().any(|a| a == "KillMode=mixed"), "{args:?}");
+        assert!(args.iter().any(|a| a == "KillMode=process"), "{args:?}");
         assert!(args.ends_with(&["--".into(), "/a/Revry.AppImage".into(), "daemon".into()]));
     }
 
