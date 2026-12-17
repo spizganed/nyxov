@@ -14,8 +14,8 @@ use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, Animation, AnimationExt, AnyElement, AppContext, BoxShadow, Context, Entity,
-    FocusHandle, FontWeight, InteractiveElement, IntoElement, MouseButton, ObjectFit,
+    Anchor, Animation, AnimationExt, AnyElement, AppContext, BoxShadow, ClipboardItem, Context,
+    Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement, MouseButton, ObjectFit,
     ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
     StyledImage, Task, Window, div, img, point, px,
 };
@@ -181,6 +181,8 @@ pub struct RevryApp {
     /// The update banner shows the release notes.
     update_open: bool,
     update_task: Option<Task<()>>,
+    /// The report of the last unclean exit, until the user dismisses it.
+    crash: Option<revry_core::crash::CrashReport>,
     _setup_events: Option<gpui_kit::Subscription>,
     _tasks: Vec<Task<()>>,
     _stage_events: gpui_kit::Subscription,
@@ -401,6 +403,7 @@ impl RevryApp {
             update: UpdateState::Idle,
             update_open: false,
             update_task: None,
+            crash: revry_core::crash::last_crash(),
             _setup_events: None,
             _tasks: tasks,
             _stage_events: stage_events,
@@ -2534,6 +2537,80 @@ impl RevryApp {
             )
     }
 
+    pub fn set_crash(
+        &mut self,
+        report: Option<revry_core::crash::CrashReport>,
+        cx: &mut Context<Self>,
+    ) {
+        self.crash = report;
+        cx.notify();
+    }
+
+    /// A note above the update banner after an unexpected exit.
+    fn render_crash(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let report = self.crash.as_ref()?;
+        let text = report.text();
+        let column = v_flex()
+            .id("crash-banner")
+            .flex_shrink_0()
+            .gap(space::XS)
+            .px(space::MD)
+            .py(space::SM)
+            .border_t_1()
+            .border_color(look.c(|p| p.border))
+            .test_support()
+            .child(
+                div()
+                    .text_size(text::BODY)
+                    .text_color(look.c(|p| p.text))
+                    .child(t("Revry closed unexpectedly last time.")),
+            )
+            .child(
+                h_flex()
+                    .gap(space::SM)
+                    .child(
+                        Button::new("crash-copy")
+                            .small()
+                            .outline()
+                            .label(t("Copy report"))
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                            })),
+                    )
+                    .child(
+                        Button::new("crash-logs")
+                            .small()
+                            .ghost()
+                            .label(t("Open logs folder"))
+                            .on_click(cx.listener(|_, _, _, cx| {
+                                let dir = revry_core::config::state_dir();
+                                let task = cx
+                                    .background_executor()
+                                    .spawn(async move { files::open_folder(&dir) });
+                                cx.spawn(async move |this, cx| {
+                                    if let Err(e) = task.await {
+                                        let _ = this.update(cx, |this, cx| {
+                                            this.show_toast(true, e, None, cx)
+                                        });
+                                    }
+                                })
+                                .detach();
+                            })),
+                    )
+                    .child(
+                        Button::new("crash-dismiss")
+                            .small()
+                            .ghost()
+                            .label(t("Dismiss"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                revry_core::crash::dismiss_last_crash();
+                                this.set_crash(None, cx);
+                            })),
+                    ),
+            );
+        Some(enter(column, "crash-banner-in", cx.reduce_motion()))
+    }
+
     /// A quiet note above the status footer when a release is out.
     fn render_update(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
         let can = self.opts.install.can_self_update();
@@ -3067,6 +3144,7 @@ impl RevryApp {
                             .child(page),
                     ),
             )
+            .children(self.render_crash(look, cx))
             .children(self.render_update(look, cx))
             .child(self.render_footer(look, cx))
             .children(self.render_toast(look, cx))

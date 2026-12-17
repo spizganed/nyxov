@@ -1278,6 +1278,40 @@ fn fake_github(image: &[u8]) -> String {
 }
 
 #[gpui_kit::test]
+async fn a_crash_report_shows_a_note_that_dismisses(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let (handle, app) = open(options(dir.path(), cache.path()), cx).await;
+    let report = revry_core::crash::CrashReport {
+        app: "revry-ui".into(),
+        time: 0,
+        line: None,
+        version: "1.0.0".into(),
+        os: "test".into(),
+        log_tail: String::new(),
+    };
+    cx.update(|cx| app.update(cx, |app, cx| app.set_crash(Some(report), cx)));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.find("crash-banner");
+        window.find("crash-copy");
+        window.find("crash-logs");
+        window.click("crash-copy", cx);
+        assert!(
+            cx.read_from_clipboard()
+                .unwrap()
+                .text()
+                .unwrap()
+                .contains("closed unexpectedly")
+        );
+        window.click("crash-dismiss", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("crash-banner").is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 async fn a_new_release_shows_a_note_that_explains_how_to_update(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
