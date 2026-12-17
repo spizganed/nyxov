@@ -139,9 +139,9 @@ async fn arrow_keys_select_enter_opens_and_escape_goes_back(cx: &mut TestAppCont
     cx.update(|cx| {
         let app = app.read(cx);
         assert_eq!(app.clips().len(), 3);
-        // 1280 px minus the rail (99 px) and the padding (67.5 px) hold 3
-        // cards of 16 rem with 17 px gaps (18 px rem).
-        assert_eq!(app.columns(), 3);
+        // 1280 px minus the rail (79 px) and the padding (54 px) hold 4
+        // cards of 16 rem with 14 px gaps (14.4 px rem).
+        assert_eq!(app.columns(), 4);
         let second = &app.clips()[1];
         assert_eq!(second.title, "Replay 14:03:22");
         assert_eq!(app.selected(), Some(second.path.as_path()));

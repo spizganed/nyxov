@@ -242,9 +242,9 @@ pub fn color(value: u32) -> Hsla {
 /// One rem in pixels at the default interface size (`UiScale`). Every size below is in
 /// rems, so this one value scales the whole UI; only hairlines, focus rings
 /// and other marks stay in pixels.
-pub const REM_PX: f32 = 18.;
+pub const REM_PX: f32 = 14.4;
 
-/// Spacing scale (3, 6, 11, 17, 23, 34, 45 px at the 18 px rem).
+/// Spacing scale (3, 5, 9, 14, 18, 27, 36 px at the 14.4 px rem).
 pub mod space {
     use super::{Rems, rems};
     pub const XXS: Rems = rems(0.1875);
@@ -292,7 +292,7 @@ pub mod size {
     pub const ENTER_SHIFT: Pixels = px(8.);
     /// How far a wizard step slides in from the side.
     pub const STEP_SHIFT: Pixels = px(24.);
-    /// Smallest pointer target (45 px).
+    /// Smallest pointer target (36 px).
     pub const TARGET: Rems = rems(2.5);
     /// Header, footer and transport bars.
     pub const BAR: Rems = rems(3.5);
