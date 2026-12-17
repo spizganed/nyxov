@@ -579,6 +579,7 @@
 "Yesterday" = "Gisteren"
 "You pick the monitor in the screen share dialog when recording starts." = "Je kiest de monitor in het schermdelingsvenster als de opname start."
 "Your desktop binds it as {0}." = "Je bureaublad koppelt hem als {0}."
+"Your desktop has no key for it yet." = "Je bureaublad heeft er nog geen toets voor."
 "cannot read pw-dump: {0}" = "kan pw-dump niet lezen: {0}"
 "cannot read the daemon status: {0}" = "kan de status van de service niet lezen: {0}"
 "cannot read {0}: {1}" = "kan {0} niet lezen: {1}"

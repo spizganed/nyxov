@@ -579,6 +579,7 @@
 "Yesterday" = "昨日"
 "You pick the monitor in the screen share dialog when recording starts." = "録画開始時の画面共有ダイアログでモニターを選びます。"
 "Your desktop binds it as {0}." = "デスクトップは {0} として割り当てます。"
+"Your desktop has no key for it yet." = "デスクトップにはまだこのキーがありません。"
 "cannot read pw-dump: {0}" = "pw-dump を読み取れません: {0}"
 "cannot read the daemon status: {0}" = "サービスの状態を読み取れません: {0}"
 "cannot read {0}: {1}" = "{0} を読み取れません: {1}"

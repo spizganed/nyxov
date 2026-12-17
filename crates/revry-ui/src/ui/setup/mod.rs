@@ -25,7 +25,7 @@ use gpui_kit::{
     StyledImage, Subscription, Task, Window, WindowAppearance, div, img,
 };
 use revry_core::gpu::PciGpu;
-use revry_core::ipc::{self, DaemonInfo, HotkeyBackend, HotkeyInfo};
+use revry_core::ipc::{self, DaemonInfo, HotkeyBackend};
 use revry_core::{CaptureMode, Config, ContainerKind, CueSound};
 
 use super::widgets::{
@@ -1860,71 +1860,77 @@ impl Setup {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let key = field.key(&self.draft.hotkey);
+        let save = field == HotkeyField::Save;
+        let bound = self.info.as_ref().map(|i| &i.hotkey);
+        let portal = bound.is_some_and(|b| b.backend == HotkeyBackend::Portal);
+        // On Wayland the desktop owns the save key. Once the portal binds
+        // the other keys it owns them too: a recorded key only applies
+        // to a key the portal does not know yet.
+        let wayland =
+            self.opts.session == Session::Wayland && (save || (portal && !key.is_empty()));
+        let trigger = bound.and_then(|b| match field {
+            HotkeyField::Save => b.trigger.as_ref(),
+            HotkeyField::ToggleBuffer => b.buffer_trigger.as_ref(),
+            HotkeyField::ToggleRecording => b.recording_trigger.as_ref(),
+        });
+        let shown = trigger.filter(|_| wayland).unwrap_or(key);
         let caps = h_flex().gap(space::XS).children(
-            setup::parse_hotkey(key)
-                .unwrap_or_else(|_| vec![key.clone()])
+            setup::parse_hotkey(shown)
+                .unwrap_or_else(|_| vec![shown.clone()])
                 .into_iter()
                 .filter(|part| !part.is_empty())
                 .map(|part| keycap(part, look)),
         );
-        let save = field == HotkeyField::Save;
-        let wayland = save && self.opts.session == Session::Wayland;
         let control: AnyElement = if wayland {
-            let bound = self.info.as_ref().map(|i| &i.hotkey);
-            let can_configure = matches!(
-                bound,
-                Some(HotkeyInfo {
-                    backend: HotkeyBackend::Portal,
-                    ..
-                })
-            );
-            let status: SharedString = match bound {
-                Some(HotkeyInfo {
-                    backend: HotkeyBackend::Portal,
-                    trigger: Some(t),
-                    ..
-                }) => crate::i18n::tf("Your desktop binds it as {0}.", &[t]).into(),
-                Some(HotkeyInfo {
-                    backend: HotkeyBackend::Evdev,
-                    trigger: Some(t),
-                    ..
-                }) => crate::i18n::tf("Revry reads it from the input devices as {0}.", &[t]).into(),
-                Some(_) => crate::i18n::t(
+            let status: SharedString = match (bound.map(|b| b.backend), trigger) {
+                (Some(HotkeyBackend::Portal), Some(t)) => {
+                    crate::i18n::tf("Your desktop binds it as {0}.", &[t]).into()
+                }
+                (Some(HotkeyBackend::Evdev), Some(t)) if save => {
+                    crate::i18n::tf("Revry reads it from the input devices as {0}.", &[t]).into()
+                }
+                (Some(_), _) if !save => {
+                    crate::i18n::t("Your desktop has no key for it yet.").into()
+                }
+                (Some(_), _) => crate::i18n::t(
                     "No backend bound the key. Bind `revry clip` in your compositor.",
                 )
                 .into(),
-                None => crate::i18n::t("The daemon asks your desktop for this key when it starts.")
-                    .into(),
+                (None, _) => {
+                    crate::i18n::t("The daemon asks your desktop for this key when it starts.")
+                        .into()
+                }
             };
-            let caps_row =
-                h_flex()
-                    .gap(space::SM)
-                    .items_center()
-                    .child(caps)
-                    .when(can_configure, |el| {
-                        el.child(
-                            Button::new("hotkey-configure")
-                                .small()
-                                .outline()
-                                .label(crate::i18n::t("Change shortcut"))
-                                .on_click(cx.listener(|_, _, _, cx| {
-                                    cx.emit(SetupEvent::ConfigureShortcuts);
-                                })),
-                        )
-                    });
+            let caps_row = h_flex()
+                .gap(space::SM)
+                .items_center()
+                .child(caps)
+                .when(portal, |el| {
+                    el.child(
+                        Button::new(("hotkey-configure", field as usize))
+                            .small()
+                            .outline()
+                            .label(crate::i18n::t("Change shortcut"))
+                            .on_click(cx.listener(|_, _, _, cx| {
+                                cx.emit(SetupEvent::ConfigureShortcuts);
+                            })),
+                    )
+                });
             v_flex()
-                .id("hotkey-wayland")
+                .id(("hotkey-wayland", field as usize))
                 .gap(space::SM)
                 .child(caps_row)
                 .child(note(status, look))
-                .child(note(
-                    if can_configure {
-                        crate::i18n::t("Click Change shortcut to pick a new key in your desktop's shortcut dialog.")
-                    } else {
-                        crate::i18n::t("On Wayland your desktop owns global keys, so Revry cannot record one. Change it in the shortcut settings of your desktop (Revry, Save a Revry clip), or bind `revry clip` in Sway, Hyprland or COSMIC.")
-                    },
-                    look,
-                ))
+                .when(save, |el| {
+                    el.child(note(
+                        if portal {
+                            crate::i18n::t("Click Change shortcut to pick a new key in your desktop's shortcut dialog.")
+                        } else {
+                            crate::i18n::t("On Wayland your desktop owns global keys, so Revry cannot record one. Change it in the shortcut settings of your desktop (Revry, Save a Revry clip), or bind `revry clip` in Sway, Hyprland or COSMIC.")
+                        },
+                        look,
+                    ))
+                })
                 .test_support()
                 .into_any_element()
         } else if self.recording_key == Some(field) {

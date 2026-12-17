@@ -579,6 +579,7 @@
 "Yesterday" = "Вчера"
 "You pick the monitor in the screen share dialog when recording starts." = "Монитор выбирается в диалоге трансляции экрана при начале записи."
 "Your desktop binds it as {0}." = "Рабочий стол назначил её как {0}."
+"Your desktop has no key for it yet." = "У вашего рабочего стола пока нет клавиши для этого."
 "cannot read pw-dump: {0}" = "не удалось прочитать pw-dump: {0}"
 "cannot read the daemon status: {0}" = "не удалось прочитать состояние службы: {0}"
 "cannot read {0}: {1}" = "не удалось прочитать {0}: {1}"

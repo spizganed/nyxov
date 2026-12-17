@@ -132,6 +132,11 @@ pub struct HotkeyInfo {
     pub trigger: Option<String>,
     /// See `StatusInfo::hotkey_hint`.
     pub hint: Option<String>,
+    /// The keys of `toggle-buffer` and `toggle-recording` as the portal
+    /// describes them. `None` when the portal did not bind that key or
+    /// another backend runs; the config key then applies.
+    pub buffer_trigger: Option<String>,
+    pub recording_trigger: Option<String>,
 }
 
 /// What `Request::Info` reports.
@@ -624,6 +629,8 @@ mod tests {
                 backend: HotkeyBackend::Portal,
                 trigger: Some("Alt+F10".into()),
                 hint: None,
+                buffer_trigger: Some("Alt+F8".into()),
+                recording_trigger: None,
             },
         });
         buf.clear();

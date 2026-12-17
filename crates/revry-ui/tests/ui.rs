@@ -1057,6 +1057,57 @@ async fn recording_settings(
 }
 
 #[gpui_kit::test]
+async fn wayland_portal_owns_the_keys_it_bound(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let mut opts = options(dir.path(), cache.path());
+    opts.session = revry_ui::setup::Session::Wayland;
+    opts.config.hotkey.toggle_recording = String::new();
+    let (handle, app) = open(opts, cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-,", cx);
+        window.render_frame(cx);
+        window.click(("settings-category", 3usize), cx);
+        window.render_frame(cx);
+        // No daemon facts yet: the save key waits for the desktop, the
+        // other keys record a preferred key.
+        window.find(("hotkey-wayland", 0usize));
+        window.find("change-key-buffer");
+        window.find("change-key-record");
+    })
+    .unwrap();
+    let info = revry_core::ipc::DaemonInfo {
+        gpu: None,
+        vendor: None,
+        recommended: None,
+        active: None,
+        profile_error: None,
+        hotkey: revry_core::ipc::HotkeyInfo {
+            backend: revry_core::ipc::HotkeyBackend::Portal,
+            trigger: Some("Alt+F10".into()),
+            hint: None,
+            buffer_trigger: Some("Ctrl+F8".into()),
+            recording_trigger: None,
+        },
+    };
+    cx.update(|cx| app.update(cx, |app, cx| app.set_info(Some(info), cx)));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        // The portal bound the pause key: its block offers the desktop
+        // dialog, not the recorder.
+        window.find(("hotkey-wayland", 1usize));
+        window.find(("hotkey-configure", 1usize));
+        assert!(window.try_find("change-key-buffer").is_none());
+        // An empty key is not in the portal yet: it still records.
+        window.find("change-key-record");
+        assert!(window.try_find(("hotkey-wayland", 2usize)).is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 async fn saving_card_phase_3_3_keys_round_trip(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();

@@ -41,11 +41,8 @@ fn set_info(info: &SharedInfo, backend: HotkeyBackend, trigger: Option<String>, 
     if let Some(h) = &hint {
         log::warn!("hotkey: {h}");
     }
-    *info.lock().unwrap_or_else(|e| e.into_inner()) = HotkeyInfo {
-        backend,
-        trigger,
-        hint,
-    };
+    let mut info = info.lock().unwrap_or_else(|e| e.into_inner());
+    (info.backend, info.trigger, info.hint) = (backend, trigger, hint);
 }
 
 /// The warning for a save key that the GNOME binding `by` (`schema key`)
@@ -65,11 +62,9 @@ fn clash_hint(key: &str, by: &str) -> String {
 fn set_unbound(info: &SharedInfo, backend: HotkeyBackend, hotkey: &Hotkey) {
     let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
     let hint = bind_hint(&desktop, hotkey, portal_app_id());
-    *info.lock().unwrap_or_else(|e| e.into_inner()) = HotkeyInfo {
-        backend,
-        trigger: None,
-        hint: Some(tf("Save key not bound. {0}", &[&hint])),
-    };
+    let mut info = info.lock().unwrap_or_else(|e| e.into_inner());
+    (info.backend, info.trigger) = (backend, None);
+    info.hint = Some(tf("Save key not bound. {0}", &[&hint]));
 }
 
 #[cfg(target_os = "linux")]
@@ -137,7 +132,7 @@ pub fn bind_hint(desktop: &str, hotkey: &Hotkey, app_id: &str) -> String {
 pub type Trigger = Arc<dyn Fn() + Send + Sync>;
 
 /// The portal id of the save key. The hotkey state ([`HotkeyInfo`])
-/// describes this key only.
+/// describes this key; of the other two it has the portal triggers only.
 pub const SAVE_CLIP: &str = "save-clip";
 pub const TOGGLE_BUFFER: &str = "toggle-buffer";
 pub const TOGGLE_RECORDING: &str = "toggle-recording";
@@ -217,6 +212,7 @@ pub fn start(
                     "Save key not bound ({0}). Pick another key in Revry setup.",
                     &[&e],
                 )),
+                ..Default::default()
             };
             return;
         }
@@ -365,6 +361,7 @@ mod win {
                 backend: HotkeyBackend::None,
                 trigger: None,
                 hint: Some(tf("Save key not bound: unsupported key {0}", &[&save.key])),
+                ..Default::default()
             };
         }
         let (tx, rx) = mpsc::sync_channel::<Result<u32, String>>(1);
@@ -412,6 +409,7 @@ mod win {
                                         "Save key not bound ({0}). Pick another key in Revry setup.",
                                         &[&msg],
                                     )),
+                                    ..Default::default()
                                 };
                             }
                         }
@@ -472,8 +470,8 @@ mod portal {
     use futures_util::future::{Either, select};
 
     use super::{
-        Binding, FALLBACK_HINT, Fallback, Hotkey, SAVE_CLIP, SharedInfo, description, set_info,
-        set_unbound,
+        Binding, FALLBACK_HINT, Fallback, Hotkey, SAVE_CLIP, SharedInfo, TOGGLE_BUFFER,
+        TOGGLE_RECORDING, description, set_info, set_unbound,
     };
     use revry_core::ipc::HotkeyBackend;
 
@@ -612,6 +610,13 @@ mod portal {
                     s.id(),
                     s.trigger_description()
                 );
+                let trigger = portal_bound_trigger(s.trigger_description());
+                let mut info = info.lock().unwrap_or_else(|e| e.into_inner());
+                match s.id() {
+                    TOGGLE_BUFFER => info.buffer_trigger = trigger,
+                    TOGGLE_RECORDING => info.recording_trigger = trigger,
+                    _ => {}
+                }
             }
         }
     }

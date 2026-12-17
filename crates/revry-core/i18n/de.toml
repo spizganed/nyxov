@@ -579,6 +579,7 @@
 "Yesterday" = "Gestern"
 "You pick the monitor in the screen share dialog when recording starts." = "Du wählst den Monitor im Dialog zur Bildschirmfreigabe, wenn die Aufnahme startet."
 "Your desktop binds it as {0}." = "Dein Desktop bindet sie als {0}."
+"Your desktop has no key for it yet." = "Dein Desktop hat dafür noch keine Taste."
 "cannot read pw-dump: {0}" = "pw-dump kann nicht gelesen werden: {0}"
 "cannot read the daemon status: {0}" = "Der Dienststatus kann nicht gelesen werden: {0}"
 "cannot read {0}: {1}" = "{0} kann nicht gelesen werden: {1}"

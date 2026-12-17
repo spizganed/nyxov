@@ -579,6 +579,7 @@
 "Yesterday" = "昨天"
 "You pick the monitor in the screen share dialog when recording starts." = "录制开始时，你在屏幕共享对话框中选择显示器。"
 "Your desktop binds it as {0}." = "你的桌面将其绑定为 {0}。"
+"Your desktop has no key for it yet." = "你的桌面还没有为它设置按键。"
 "cannot read pw-dump: {0}" = "无法读取 pw-dump：{0}"
 "cannot read the daemon status: {0}" = "无法读取后台服务状态：{0}"
 "cannot read {0}: {1}" = "无法读取 {0}：{1}"

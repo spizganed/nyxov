@@ -579,6 +579,7 @@
 "Yesterday" = "Igår"
 "You pick the monitor in the screen share dialog when recording starts." = "Du väljer skärm i skärmdelningsdialogen när inspelningen startar."
 "Your desktop binds it as {0}." = "Ditt skrivbord kopplar den som {0}."
+"Your desktop has no key for it yet." = "Ditt skrivbord har ingen tangent för det ännu."
 "cannot read pw-dump: {0}" = "kan inte läsa pw-dump: {0}"
 "cannot read the daemon status: {0}" = "kan inte läsa tjänstens status: {0}"
 "cannot read {0}: {1}" = "kan inte läsa {0}: {1}"
