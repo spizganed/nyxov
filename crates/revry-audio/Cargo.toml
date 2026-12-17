@@ -12,8 +12,10 @@ description = "Revry audio: PipeWire per-app capture, track routing and the trac
 serde = { workspace = true }
 serde_json = "1"
 log = "0.4"
-libc.workspace = true
 revry-core = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 pipewire = { version = "0.10", features = ["v0_3_65"] }
