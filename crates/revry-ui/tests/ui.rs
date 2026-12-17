@@ -1421,6 +1421,45 @@ async fn game_pills_filter_with_search_and_favorites(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn a_new_clip_keeps_the_scroll_position(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    for i in 0..40 {
+        clip(dir.path(), &format!("c{i:02}.mkv"), 100 + i);
+    }
+    let (handle, app) = open(options(dir.path(), cache.path()), cx).await;
+    let id = |name: &str| revry_ui::library::path_hash(&dir.path().join(name));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find(("clip", id("c00.mkv"))).visible());
+        let delta = gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-900.)));
+        window.scroll("clip-grid", delta, cx);
+        window.render_frame(cx);
+        assert!(window.try_find(("clip", id("c00.mkv"))).is_none());
+        assert!(window.find(("clip", id("c20.mkv"))).visible());
+    })
+    .unwrap();
+    // A new clip comes in at the top: the view stays where it was.
+    clip(dir.path(), "new.mkv", 1);
+    cx.update(|cx| app.update(cx, |app, cx| app.rescan(cx)));
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(cx.update_entity(&app, |a, _| a.clips().len()), 41);
+        assert!(window.try_find(("clip", id("new.mkv"))).is_none());
+        assert!(window.find(("clip", id("c20.mkv"))).visible());
+    })
+    .unwrap();
+    // A sort starts at the top again.
+    cx.update_window(handle, |_, window, cx| {
+        window.click(("sort", 1usize), cx);
+        window.render_frame(cx);
+        assert!(window.find(("clip", id("c00.mkv"))).visible());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 async fn f2_renames_the_clip_on_disk(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();

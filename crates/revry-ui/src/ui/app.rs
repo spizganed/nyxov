@@ -15,9 +15,9 @@ use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_fl
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, Animation, AnimationExt, AnyElement, AppContext, BoxShadow, ClipboardItem, Context,
-    Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement, ListAlignment, ListState,
-    MouseButton, ObjectFit, ParentElement, Render, SharedString, StatefulInteractiveElement,
-    Styled, StyledImage, Task, Window, div, img, list, point, px,
+    Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement, ListAlignment, ListOffset,
+    ListState, MouseButton, ObjectFit, ParentElement, Pixels, Render, SharedString,
+    StatefulInteractiveElement, Styled, StyledImage, Task, Window, div, img, list, point, px,
 };
 use jiff::civil::Date;
 use revry_core::Config;
@@ -125,8 +125,15 @@ pub struct RevryApp {
     page: Page,
     /// The grid list: only the lines in view render.
     grid_list: ListState,
-    /// The grid lines and card width of the last frame.
+    /// The grid lines and card width of the last frame, and the id of the
+    /// first clip of each line (0 for a day header).
     grid_lines: Vec<GridLine>,
+    grid_heads: Vec<u64>,
+    /// The next frame rebuilds the grid at the top, not at the clip that
+    /// was first in view.
+    grid_top: bool,
+    /// The next frame scrolls the selected card into view.
+    reveal: bool,
     card_w: f32,
     /// Columns of the grid in the last frame, for the arrow keys.
     columns: usize,
@@ -267,8 +274,7 @@ impl RevryApp {
             |this, input, ev: &InputEvent, window, cx| match ev {
                 InputEvent::Change => {
                     this.query = input.read(cx).value().to_string();
-                    this.refresh_shown(cx);
-                    cx.notify();
+                    this.refilter(cx);
                 }
                 InputEvent::PressEnter { .. } => this.open_first_match(window, cx),
                 _ => {}
@@ -376,6 +382,9 @@ impl RevryApp {
             page: Page::Library,
             grid_list: ListState::new(0, ListAlignment::Top, px(400.)),
             grid_lines: Vec::new(),
+            grid_heads: Vec::new(),
+            grid_top: false,
+            reveal: false,
             card_w: 0.0,
             columns: 3,
             hover: None,
@@ -508,6 +517,14 @@ impl RevryApp {
             DaemonState::Running(s) if s.recording => s.recording_path.as_deref(),
             _ => None,
         }
+    }
+
+    /// The search, a filter or the sort changed: the list starts at the
+    /// top again.
+    fn refilter(&mut self, cx: &mut Context<Self>) {
+        self.grid_top = true;
+        self.refresh_shown(cx);
+        cx.notify();
     }
 
     fn is_shown(&self, path: Option<&Path>) -> bool {
@@ -1298,7 +1315,13 @@ impl RevryApp {
             .collect()
     }
 
-    fn scroll_to_selected(&self) {
+    /// Scroll the selected card into view in the next frame, when the grid
+    /// has its new lines.
+    fn scroll_to_selected(&mut self) {
+        self.reveal = true;
+    }
+
+    fn reveal_selected(&self) {
         let Some(sel) = &self.selected else {
             return;
         };
@@ -1309,12 +1332,52 @@ impl RevryApp {
         else {
             return;
         };
-        let line = grid_lines(&self.groups(), self.columns)
+        let line = self
+            .grid_lines
             .iter()
             .position(|l| matches!(l, GridLine::Row(r) if r.contains(&at)));
         if let Some(line) = line {
             self.grid_list.scroll_to_reveal_item(line);
         }
+    }
+
+    /// The first clip in view and how far its line is scrolled, unless the
+    /// grid is at the top. From the lines of the last frame.
+    fn grid_anchor(&self) -> Option<(u64, Pixels)> {
+        let top = self.grid_list.logical_scroll_top();
+        if top.item_ix == 0 && top.offset_in_item <= px(0.) {
+            return None;
+        }
+        let at = top.item_ix;
+        let line = (at..self.grid_heads.len()).find(|&l| self.grid_heads[l] != 0)?;
+        let offset = if line == at {
+            top.offset_in_item
+        } else {
+            px(0.)
+        };
+        Some((self.grid_heads[line], offset))
+    }
+
+    /// Scroll the new lines so that the clip `id` is first in view again.
+    fn restore_anchor(&self, (id, offset): (u64, Pixels)) {
+        let Some(at) = self
+            .shown_cache
+            .iter()
+            .position(|&ix| self.clips[ix].id() == id)
+        else {
+            return;
+        };
+        let Some(line) = self
+            .grid_lines
+            .iter()
+            .position(|l| matches!(l, GridLine::Row(r) if r.contains(&at)))
+        else {
+            return;
+        };
+        self.grid_list.scroll_to(ListOffset {
+            item_ix: line,
+            offset_in_item: offset,
+        });
     }
 
     /// An arrow key in the grid moves the selection.
@@ -1379,23 +1442,20 @@ impl RevryApp {
     fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search.update(cx, |s, cx| s.set_value("", window, cx));
         self.query.clear();
-        self.refresh_shown(cx);
+        self.refilter(cx);
         window.focus(&self.focus, cx);
-        cx.notify();
     }
 
     fn set_sort(&mut self, sort: SortKey, cx: &mut Context<Self>) {
         self.prefs.sort = sort;
-        self.refresh_shown(cx);
+        self.refilter(cx);
         self.save_prefs();
-        cx.notify();
     }
 
     /// Show the clips of one game folder, or all clips (`None`).
     fn set_game(&mut self, game: Option<String>, cx: &mut Context<Self>) {
         self.game = game;
-        self.refresh_shown(cx);
-        cx.notify();
+        self.refilter(cx);
     }
 
     /// The game filter under the library header: All, then one pill per
@@ -2041,8 +2101,7 @@ impl RevryApp {
                     .tooltip(t("Show favorite clips only"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.starred_only = !this.starred_only;
-                        this.refresh_shown(cx);
-                        cx.notify();
+                        this.refilter(cx);
                     }));
                 el.child(
                     div()
@@ -2168,13 +2227,30 @@ impl RevryApp {
         self.columns = cols;
         let width = card_width(avail, cols, gap).floor();
         let lines = grid_lines(&self.groups(), cols);
+        let to_top = std::mem::take(&mut self.grid_top);
         if lines != self.grid_lines {
+            // A new clip or another column count keeps the first clip in
+            // view; a new search, filter or sort starts at the top.
+            let anchor = (!to_top).then(|| self.grid_anchor()).flatten();
             self.grid_list.reset(lines.len());
             self.grid_lines = lines;
-            self.scroll_to_selected();
+            if let Some(anchor) = anchor {
+                self.restore_anchor(anchor);
+            }
         } else if width != self.card_w {
             self.grid_list.remeasure();
         }
+        if std::mem::take(&mut self.reveal) {
+            self.reveal_selected();
+        }
+        self.grid_heads = self
+            .grid_lines
+            .iter()
+            .map(|l| match l {
+                GridLine::Row(r) => self.clips[self.shown_cache[r.start]].id(),
+                GridLine::Header(_) => 0,
+            })
+            .collect();
         self.card_w = width;
         let look = *look;
         div()
@@ -2594,14 +2670,17 @@ impl RevryApp {
                 Icon::new(Lucide::CircleStop).text_color(red),
                 record_tip.clone(),
             ),
-            None => icon_button("record-toggle", Icon::new(Lucide::Video), record_tip.clone()),
+            None => icon_button(
+                "record-toggle",
+                Icon::new(Lucide::Video),
+                record_tip.clone(),
+            ),
         }
         .disabled(status.is_none())
         .on_click(cx.listener(|this, _, _, cx| this.toggle_recording(cx)));
         let record_time = recording.map(|s| {
-            let elapsed = format_duration(std::time::Duration::from_secs(
-                s.recording_seconds.into(),
-            ));
+            let elapsed =
+                format_duration(std::time::Duration::from_secs(s.recording_seconds.into()));
             h_flex()
                 .id("recording-time")
                 .gap(space::XS)
