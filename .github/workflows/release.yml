@@ -1,15 +1,16 @@
 name: release
 
-# Runs on a version tag. A manual run builds the files for testing and
-# publishes nothing. It never runs on a push to a branch.
+# Runs on a version tag. A manual run builds the same files into a draft
+# release; GitHub makes its tag only when the draft is published. It never
+# runs on a push to a branch.
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
     inputs:
       version:
-        description: Version to stamp (no tag is made)
-        default: 0.1.0-rc.13
+        description: Version to stamp (draft release, no tag until published)
+        default: 0.1.0-rc.14
 
 permissions:
   contents: read
@@ -250,7 +251,6 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: github.event_name == 'push'
     needs: [linux, windows]
     runs-on: ubuntu-latest
     permissions:
@@ -288,5 +288,7 @@ jobs:
       - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           files: out/*
+          tag_name: ${{ env.REF }}
+          target_commitish: ${{ github.sha }}
           draft: true
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          prerelease: ${{ contains(env.REF, '-') }}
