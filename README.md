@@ -6,6 +6,8 @@
 
 <p align="center">Fast, lightweight instant-replay clip recorder for Linux and Windows.</p>
 
+<p align="center"><a href="https://spizganed.github.io/revry/"><b>Website</b></a> · <a href="https://github.com/spizganed/revry/releases/latest"><b>Download</b></a></p>
+
 <p align="center">
   <a href="https://github.com/spizganed/revry/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/spizganed/revry"></a>
   <a href="https://github.com/spizganed/revry/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/spizganed/revry/actions/workflows/ci.yml/badge.svg"></a>
@@ -86,7 +88,7 @@ Both update themselves from inside the app. The AppImage runs on most distributi
 Clips and settings are never deleted: they stay in your clips folder and in `~/.config/revry`.
 
 - **Windows:** Settings, Apps, Revry, Uninstall.
-- **AppImage:** Settings, About, Remove Revry from this PC. By hand: stop Revry, then delete the AppImage and these files: `~/.config/autostart/dev.revry.Revry.Daemon.desktop`, `~/.config/systemd/user/app-dev.revry.Revry.Daemon@autostart.service.d/revry.conf`, `~/.local/share/applications/dev.revry.Revry.desktop`, `~/.local/share/icons/hicolor/256x256/apps/revry.png` and the `~/.local/bin/revry` link.
+- **AppImage:** Settings, Setup, Remove Revry from this PC. By hand: stop Revry, then delete the AppImage and these files: `~/.config/autostart/dev.revry.Revry.Daemon.desktop`, `~/.config/systemd/user/app-dev.revry.Revry.Daemon@autostart.service.d/revry.conf`, `~/.local/share/applications/dev.revry.Revry.desktop`, `~/.local/share/icons/hicolor/256x256/apps/revry.png` and the `~/.local/bin/revry` link.
 - **Arch, Ubuntu / Debian, Fedora:** remove the `revry` package: `sudo pacman -R revry`, `sudo apt remove revry` or `sudo dnf remove revry`.
 
 ## CLI
