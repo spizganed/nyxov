@@ -71,6 +71,7 @@ fn run(cmd: Cmd) -> Result<(), String> {
             // The daemon has its own working directory.
             input: std::path::absolute(&file).map_err(|e| format!("{}: {e}", file.display()))?,
             target_mb: target,
+            edit: Default::default(),
         },
     };
     match send(&req)? {

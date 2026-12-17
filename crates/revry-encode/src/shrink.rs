@@ -14,7 +14,12 @@
 //!   video bitrate would starve native resolution.
 //!
 //! The output is H.264 (it plays in Discord, browsers and phones) and one
-//! Opus audio track "All" that adds all input tracks (`mix.rs`). The encoder
+//! Opus audio track "All" that adds all input tracks (`mix.rs`).
+//!
+//! Kept parts and track gains (`segments`, `audio`) go through the editor
+//! export first (`edit::export`: stream copy where the cuts allow) into a
+//! hidden file next to the output. The size target then applies to that
+//! file, so the plan and the 2-pass stats see only the kept video. The encoder
 //! candidates come from `candidates`, limited to H.264. Each option set of a
 //! candidate gets the job rate control on top (`with_rate`). Fast `Auto`
 //! never falls back to software; high-efficiency `Auto` prefers software
@@ -35,6 +40,7 @@ use ffmpeg_next as ff;
 use revry_core::GpuProfile;
 
 use crate::backend::{Backend, BackendPreference, Candidate, Codec, EncoderOptions, candidates};
+use crate::edit::{ExportError, ExportOptions, TrackEdit, TrimSegment};
 use crate::frame::{EncodedPacket, TIME_BASE_DEN};
 use crate::gpu::{self, BufRef};
 use crate::mix::{ALL_TITLE, Mixer, derived_streams};
@@ -505,6 +511,11 @@ pub struct ShrinkOptions {
     /// Slower, higher-quality mode: prefers real 2-pass software (`slow`
     /// preset) in `Auto`, falling back to NVENC `fullres`/p7 if unavailable.
     pub high_efficiency: bool,
+    /// Kept parts of the input, as in `ExportOptions::segments`. Empty:
+    /// the whole clip.
+    pub segments: Vec<TrimSegment>,
+    /// Track gains, as in `ExportOptions::audio`.
+    pub audio: Vec<TrackEdit>,
 }
 
 impl ShrinkOptions {
@@ -515,9 +526,15 @@ impl ShrinkOptions {
             profile,
             backend: BackendPreference::Auto,
             high_efficiency: false,
+            segments: Vec::new(),
+            audio: Vec::new(),
         }
     }
 }
+
+/// Share of the progress that the editor export takes when the job has
+/// kept parts or track gains.
+const EDIT_SPAN: f32 = 0.2;
 
 /// What a finished job did.
 #[derive(Debug, Clone, PartialEq)]
@@ -1422,7 +1439,7 @@ pub fn shrink(
     // Write to a temporary file next to `output`. An existing `output` stays
     // until the job succeeds, and the rename replaces it in one step.
     let tmp = temp_output(output)?;
-    let r = shrink_inner(input, &tmp, opts, progress, cancel).and_then(|report| {
+    let r = shrink_edited(input, output, &tmp, opts, progress, cancel).and_then(|report| {
         std::fs::rename(&tmp, output)
             .map_err(|e| ShrinkError::BadInput(format!("rename to {}: {e}", output.display())))?;
         Ok(report)
@@ -1430,6 +1447,56 @@ pub fn shrink(
     if r.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
+    r
+}
+
+/// Run the editor export of `opts` into a hidden file next to `output`
+/// when it has kept parts or track gains, then shrink into `tmp`.
+fn shrink_edited(
+    input: &Path,
+    output: &Path,
+    tmp: &Path,
+    opts: &ShrinkOptions,
+    progress: &mut dyn FnMut(f32),
+    cancel: &AtomicBool,
+) -> Result<ShrinkReport, ShrinkError> {
+    if opts.segments.is_empty() && opts.audio.is_empty() {
+        return shrink_inner(input, tmp, opts, progress, cancel);
+    }
+    // `export` makes its own file and refuses an existing one: take a free
+    // name, then drop the empty file. The `.part` end lets the sweep find it.
+    let edited = temp_output(output)?;
+    let _ = std::fs::remove_file(&edited);
+    let edited = edited.with_extension("edit.part");
+    let export = ExportOptions {
+        segments: opts.segments.clone(),
+        audio: opts.audio.clone(),
+        profile: Some(opts.profile.clone()),
+        backend: opts.backend,
+        ..ExportOptions::default()
+    };
+    let r = crate::edit::export(
+        input,
+        &edited,
+        &export,
+        &mut |f| progress(EDIT_SPAN * f as f32),
+        cancel,
+    )
+    .map_err(|e| match e {
+        ExportError::Cancelled => ShrinkError::Cancelled,
+        ExportError::Encode(e) => ShrinkError::Encode(e),
+        e @ ExportError::Io { .. } => ShrinkError::BadInput(e.to_string()),
+    })
+    .and_then(|()| {
+        shrink_inner(
+            &edited,
+            tmp,
+            opts,
+            &mut |p| progress(EDIT_SPAN + (1.0 - EDIT_SPAN) * p),
+            cancel,
+        )
+    });
+    let _ = std::fs::remove_file(&edited);
     r
 }
 

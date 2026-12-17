@@ -9,7 +9,7 @@ use common::*;
 use revry_encode::{
     AUDIO_CHANNELS, AUDIO_FRAME, AUDIO_RATE, AudioEncoder, BackendPreference, Container,
     PixelFormat, Plane, ReplayBuffer, ShrinkError, ShrinkOptions, ShrinkTarget, StreamParams,
-    VideoFrame, save_mkv, shrink,
+    TrackEdit, TrimSegment, VideoFrame, save_mkv, shrink,
 };
 
 const SECONDS: u32 = 6;
@@ -131,6 +131,49 @@ fn shrink_to_one_mb() {
     assert!(seen.windows(2).all(|w| w[0] <= w[1]), "not monotonic");
     assert_eq!(seen.last(), Some(&1.0));
     assert!(seen.len() > 10);
+}
+
+/// Kept parts and a muted track: the output holds only the parts, and no
+/// edit file stays next to it.
+#[test]
+fn shrink_keeps_only_the_segments_and_the_mix() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src.mkv");
+    make_source(&src);
+    let out = dir.path().join("out.mp4");
+    let mut o = options(ShrinkTarget::SizeMb(1.0));
+    o.segments = vec![
+        TrimSegment::from_secs(0.5, 2.0),
+        TrimSegment::from_secs(3.0, 5.0),
+    ];
+    // Stream 2 is "Mic".
+    o.audio = vec![TrackEdit {
+        stream: 2,
+        gain: 0.0,
+    }];
+    let mut seen = Vec::new();
+    let r = shrink(
+        &src,
+        &out,
+        &o,
+        &mut |p| seen.push(p),
+        &AtomicBool::new(false),
+    )
+    .expect("shrink");
+    let size = std::fs::metadata(&out).unwrap().len();
+    assert!(size <= 1_000_000, "output {size} bytes");
+    assert_eq!(r.output_bytes, size);
+    let (dur, codecs) = probe(&out);
+    assert!((dur - 3.5).abs() <= 0.25, "duration {dur}");
+    assert_eq!(codecs, ["h264", "opus"]);
+    assert_eq!(audio_titles(&out), [Some("All".into())]);
+    assert!(seen.windows(2).all(|w| w[0] <= w[1]), "not monotonic");
+    assert_eq!(seen.last(), Some(&1.0));
+    let names: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(names.len(), 2, "{names:?}");
 }
 
 #[test]

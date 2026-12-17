@@ -226,6 +226,7 @@ fn shrink_rejects_bad_requests() {
     let missing = Request::Shrink {
         input: tmp.path().join("none.mkv"),
         target_mb: 10,
+        edit: Default::default(),
     };
     assert!(matches!(
         daemon.handle_request(&missing),
@@ -234,6 +235,7 @@ fn shrink_rejects_bad_requests() {
     let zero = Request::Shrink {
         input: tmp.path().to_path_buf(),
         target_mb: 0,
+        edit: Default::default(),
     };
     assert!(matches!(daemon.handle_request(&zero), Response::Error(_)));
 }
@@ -280,12 +282,46 @@ fn shrink_runs_in_a_child_process() {
     let Response::Shrunk(out) = daemon.handle_request(&Request::Shrink {
         input: input.clone(),
         target_mb: 1,
+        edit: Default::default(),
     }) else {
         panic!("shrink failed");
     };
     assert_eq!(out.file_name().unwrap(), "in_1mb.mp4");
     assert!(std::fs::metadata(&out).unwrap().len() <= 1_000_000);
     assert_eq!(dir_names(tmp.path()), ["in.mp4", "in_1mb.mp4"]);
+    // The edit reaches the child: only the kept part is in the output.
+    let Response::Shrunk(cut) = daemon.handle_request(&Request::Shrink {
+        input: input.clone(),
+        target_mb: 1,
+        edit: revry_core::ipc::ShrinkEdit {
+            segments_ns: vec![(500_000_000, 1_500_000_000)],
+            tracks: Vec::new(),
+            high_efficiency: true,
+        },
+    }) else {
+        panic!("shrink with an edit failed");
+    };
+    let probe = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(&cut)
+        .output()
+        .expect("ffprobe runs");
+    let secs: f64 = String::from_utf8_lossy(&probe.stdout)
+        .trim()
+        .parse()
+        .unwrap();
+    assert!((secs - 1.0).abs() < 0.2, "duration {secs}");
+    assert_eq!(
+        dir_names(tmp.path()),
+        ["in.mp4", "in_1mb.mp4", "in_1mb_2.mp4"]
+    );
     daemon.shutdown();
 }
 

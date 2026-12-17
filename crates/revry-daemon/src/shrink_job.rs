@@ -19,8 +19,9 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use revry_core::GpuProfile;
-use revry_encode::BackendPreference;
+use revry_core::ipc::ShrinkEdit;
 use revry_encode::shrink::{ShrinkOptions, ShrinkTarget};
+use revry_encode::{BackendPreference, TrackEdit, TrimSegment};
 use serde::{Deserialize, Serialize};
 
 /// The argument that starts the daemon binary as a Shrink job.
@@ -37,6 +38,9 @@ pub struct JobSpec {
     pub input: PathBuf,
     pub output: PathBuf,
     pub target_mb: u32,
+    /// Kept parts, track gains and the 2-pass choice.
+    #[serde(default)]
+    pub edit: ShrinkEdit,
     pub profile: GpuProfile,
     pub software: bool,
     /// PCI `(vendor, device)` of the GPU that encodes.
@@ -110,6 +114,23 @@ pub fn run_child() -> ExitCode {
     } else {
         BackendPreference::Auto
     };
+    opts.high_efficiency = spec.edit.high_efficiency;
+    opts.segments = spec
+        .edit
+        .segments_ns
+        .iter()
+        .map(|&(a, b)| TrimSegment::from_ns(a, b))
+        .collect();
+    // The editor caps a track at 200 %.
+    opts.audio = spec
+        .edit
+        .tracks
+        .iter()
+        .map(|&(stream, pct)| TrackEdit {
+            stream: stream as usize,
+            gain: f32::from(pct.min(200)) / 100.0,
+        })
+        .collect();
     let mut last = -1.0f32;
     let mut progress = |p: f32| {
         if p - last >= 0.01 || p >= 1.0 {

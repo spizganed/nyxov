@@ -19,7 +19,7 @@ pub const MAX_FRAME_SIZE: u32 = 1024 * 1024;
 /// The frame format version. `postcard` is not self-describing, so bump
 /// this when `Request` or `Response` change. A peer with another version
 /// gets a clear error, not a garbled message.
-pub const PROTOCOL_VERSION: u8 = 1;
+pub const PROTOCOL_VERSION: u8 = 2;
 
 /// A command from a client to the daemon.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,9 +40,24 @@ pub enum Request {
     Shrink {
         input: PathBuf,
         target_mb: u32,
+        edit: ShrinkEdit,
     },
     /// Open the desktop GlobalShortcuts portal configuration UI (Wayland).
     ConfigureShortcuts,
+}
+
+/// The editor state that a Shrink job applies before the size target.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShrinkEdit {
+    /// Kept parts `[start, end)` in ns, sorted and apart. Empty: the whole
+    /// clip.
+    pub segments_ns: Vec<(i64, i64)>,
+    /// `(audio stream index, gain in percent)`. 0 leaves the stream out;
+    /// a stream not listed keeps 100.
+    pub tracks: Vec<(u32, u16)>,
+    /// Slower encode with more quality per bit: 2-pass software, or the
+    /// multipass mode of the GPU encoder.
+    pub high_efficiency: bool,
 }
 
 /// The daemon state that `Request::Status` reports.
@@ -468,6 +483,16 @@ mod tests {
             Request::Shrink {
                 input: PathBuf::from("/tmp/a.mkv"),
                 target_mb: 10,
+                edit: ShrinkEdit::default(),
+            },
+            Request::Shrink {
+                input: PathBuf::from("/tmp/b.mkv"),
+                target_mb: 25,
+                edit: ShrinkEdit {
+                    segments_ns: vec![(0, 1_500_000_000), (3_000_000_000, 9_000_000_000)],
+                    tracks: vec![(1, 0), (2, 150)],
+                    high_efficiency: true,
+                },
             },
         ] {
             buf.clear();

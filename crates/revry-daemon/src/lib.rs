@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 
 use revry_audio::RoutingRules;
 use revry_core::ipc::{
-    self, DaemonInfo, HotkeyInfo, IpcListener, IpcStream, Request, Response, StatusInfo,
+    self, DaemonInfo, HotkeyInfo, IpcListener, IpcStream, Request, Response, ShrinkEdit, StatusInfo,
 };
 use revry_core::{CaptureMode, Config, ContainerKind, EncodeOverrides, GpuProfile, ProfileSet};
 use revry_encode::{BackendPreference, Container, DEFAULT_AUDIO_BITRATE, Snapshot, StreamParams};
@@ -664,14 +664,16 @@ impl Daemon {
         target_mb: u32,
         gone: &dyn Fn() -> bool,
     ) -> Result<PathBuf, String> {
-        self.shrink_with_progress(input, target_mb, gone, &mut |_| {})
+        self.shrink_with_progress(input, target_mb, &ShrinkEdit::default(), gone, &mut |_| {})
     }
 
-    /// Like [`Self::shrink`], forwarding `0.0..=1.0` progress updates to `on_progress`.
+    /// Like [`Self::shrink`] with the kept parts and track gains of `edit`,
+    /// forwarding `0.0..=1.0` progress updates to `on_progress`.
     pub fn shrink_with_progress(
         &self,
         input: &Path,
         target_mb: u32,
+        edit: &ShrinkEdit,
         gone: &dyn Fn() -> bool,
         on_progress: &mut dyn FnMut(f32),
     ) -> Result<PathBuf, String> {
@@ -690,6 +692,7 @@ impl Daemon {
             input: input.to_path_buf(),
             output: output.clone(),
             target_mb,
+            edit: edit.clone(),
             profile: spec.profile.clone(),
             software: matches!(spec.preference, BackendPreference::Software),
             gpu: revry_encode::gpu::render_gpu(),
@@ -814,7 +817,11 @@ impl Daemon {
                 self.request_stop();
                 Response::Ok
             }
-            Request::Shrink { input, target_mb } => match self.shrink(input, *target_mb, gone) {
+            Request::Shrink {
+                input,
+                target_mb,
+                edit,
+            } => match self.shrink_with_progress(input, *target_mb, edit, gone, &mut |_| {}) {
                 Ok(p) => Response::Shrunk(p),
                 Err(e) => Response::Error(e),
             },
@@ -1040,7 +1047,12 @@ fn serve_client(mut stream: IpcStream, daemon: &Daemon, idle: Duration) -> io::R
             daemon.request_stop();
             return res;
         }
-        if let Request::Shrink { input, target_mb } = &req {
+        if let Request::Shrink {
+            input,
+            target_mb,
+            edit,
+        } = &req
+        {
             let gone_stream = stream.try_clone()?;
             let write_broken = std::cell::Cell::new(false);
             let mut on_progress = |p: f32| {
@@ -1055,6 +1067,7 @@ fn serve_client(mut stream: IpcStream, daemon: &Daemon, idle: Duration) -> io::R
             let resp = match daemon.shrink_with_progress(
                 input,
                 *target_mb,
+                edit,
                 &|| write_broken.get() || client_gone(&gone_stream),
                 &mut on_progress,
             ) {

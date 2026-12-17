@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use revry_core::ipc::{self, IpcStream, Request, Response, StatusInfo};
+use revry_core::ipc::{self, IpcStream, Request, Response, ShrinkEdit, StatusInfo};
 
 /// IPC read and write timeout. The daemon answers `Status` at once.
 const IPC_TIMEOUT: Duration = Duration::from_secs(2);
@@ -233,6 +233,7 @@ pub fn shrink(
     socket: &Path,
     input: &Path,
     target_mb: u32,
+    edit: ShrinkEdit,
     cancel: &ShrinkCancel,
     progress: &std::sync::atomic::AtomicU32,
 ) -> io::Result<Response> {
@@ -247,6 +248,7 @@ pub fn shrink(
     let req = Request::Shrink {
         input: input.to_path_buf(),
         target_mb,
+        edit,
     };
     ipc::write_frame(&mut stream, &req)?;
     loop {
@@ -533,7 +535,8 @@ mod tests {
                 req,
                 Request::Shrink {
                     input: "/c/a.mkv".into(),
-                    target_mb: 25
+                    target_mb: 25,
+                    edit: ShrinkEdit::default(),
                 }
             );
             ipc::write_frame(&mut s, &Response::Progress(500)).unwrap();
@@ -546,7 +549,15 @@ mod tests {
         });
         let cancel = ShrinkCancel::default();
         let progress = std::sync::atomic::AtomicU32::new(0);
-        let res = shrink(&sock, Path::new("/c/a.mkv"), 25, &cancel, &progress).unwrap();
+        let res = shrink(
+            &sock,
+            Path::new("/c/a.mkv"),
+            25,
+            ShrinkEdit::default(),
+            &cancel,
+            &progress,
+        )
+        .unwrap();
         assert_eq!(res, Response::Shrunk("/c/a_25mb.mp4".into()));
         assert!((f32::from_bits(progress.load(Ordering::Relaxed)) - 0.5).abs() < 0.01);
         let cancel = ShrinkCancel::default();
@@ -554,7 +565,14 @@ mod tests {
         let sock2 = sock.clone();
         let client = std::thread::spawn(move || {
             let p = std::sync::atomic::AtomicU32::new(0);
-            shrink(&sock2, Path::new("/c/a.mkv"), 10, &c2, &p)
+            shrink(
+                &sock2,
+                Path::new("/c/a.mkv"),
+                10,
+                ShrinkEdit::default(),
+                &c2,
+                &p,
+            )
         });
         // Cancel only after the client holds the socket.
         while cancel.stream.lock().unwrap().is_none() {
