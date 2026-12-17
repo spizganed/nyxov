@@ -4,39 +4,32 @@
 
 use std::path::Path;
 
+use revry_core::gpu::{GpuChoice, PciGpu};
 use revry_core::ipc::DaemonInfo;
 use revry_core::profile::{GpuProfile, Vendor};
 use revry_core::{CaptureMode, Config, ContainerKind, HotkeyConfig};
 
-/// The cards of the first-launch wizard (spec section 3.4).
+/// The cards of the first-launch wizard. The language and the theme
+/// follow the system, so no card asks for them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
+    /// What to record, and the detected GPU.
     Welcome,
-    Capture,
     Audio,
-    Gpu,
+    /// Clip folder, format, save key and sound.
     Keys,
     Updates,
 }
 
 impl Step {
-    pub const ALL: [Self; 6] = [
-        Self::Welcome,
-        Self::Capture,
-        Self::Audio,
-        Self::Gpu,
-        Self::Keys,
-        Self::Updates,
-    ];
+    pub const ALL: [Self; 4] = [Self::Welcome, Self::Audio, Self::Keys, Self::Updates];
 
     pub fn title(self) -> &'static str {
         use crate::i18n::t;
         match self {
-            Self::Welcome => t("Language and look"),
-            Self::Capture => t("Capture"),
+            Self::Welcome => t("What to record"),
             Self::Audio => t("Audio tracks"),
-            Self::Gpu => t("GPU and clip folder"),
-            Self::Keys => t("Save key and sound"),
+            Self::Keys => t("Saving clips"),
             Self::Updates => t("Startup and updates"),
         }
     }
@@ -62,13 +55,13 @@ impl Step {
 /// tooltip of the disabled Next button.
 pub fn step_block(step: Step, config: &Config) -> Option<&'static str> {
     match step {
-        Step::Capture => match &config.capture {
+        Step::Welcome => match &config.capture {
             CaptureMode::Allowlist { apps } if apps.is_empty() => {
                 Some(crate::i18n::t("Add at least one app, or choose Desktop."))
             }
             _ => None,
         },
-        Step::Gpu if config.save_dir.as_os_str().is_empty() => {
+        Step::Keys if config.save_dir.as_os_str().is_empty() => {
             Some(crate::i18n::t("Choose a folder for your clips."))
         }
         Step::Keys if parse_hotkey(&config.hotkey.save_clip).is_err() => {
@@ -150,6 +143,7 @@ pub fn reset_recommended(category: Category, config: &mut Config) {
     match category {
         Category::Recording => {
             config.profile = None;
+            config.gpu = None;
             config.buffer_seconds = None;
             config.encode = Default::default();
         }
@@ -359,6 +353,71 @@ pub fn vendor_label(vendor: Vendor) -> &'static str {
     }
 }
 
+/// The encoder that records: `NVENC`, `VA-API`, or the CPU encoder.
+pub fn encoder_label(vendor: Option<Vendor>, software: bool) -> &'static str {
+    match vendor {
+        _ if software => "libx264 (CPU)",
+        Some(Vendor::Nvidia) => "NVENC",
+        Some(Vendor::Amd) if cfg!(windows) => "AMF",
+        Some(Vendor::Intel) if cfg!(windows) => "Quick Sync",
+        Some(_) => "VA-API",
+        None => "",
+    }
+}
+
+/// A detected GPU in one line: `NVIDIA 10de:2684`, with a mark for an
+/// integrated GPU.
+pub fn gpu_label(gpu: &PciGpu) -> String {
+    let vendor = gpu.vendor().map_or("GPU", vendor_label);
+    if gpu.is_discrete() {
+        format!("{vendor} {}", gpu.pci_id())
+    } else {
+        crate::i18n::tf("{0} {1} (integrated)", &[&vendor, &gpu.pci_id()])
+    }
+}
+
+/// The choices of the GPU selector: the config `gpu` value and the label.
+/// Auto first; iGPU when an integrated GPU with an encoder sits next to
+/// another GPU, or the config says so; then each GPU by PCI id. A PCI id
+/// in the config that no GPU has stays a choice, so it shows.
+pub fn gpu_choices(gpus: &[PciGpu], current: Option<&str>) -> Vec<(Option<String>, String)> {
+    let known: Vec<&PciGpu> = gpus.iter().filter(|g| g.vendor().is_some()).collect();
+    let choice = GpuChoice::parse(current);
+    let mut out = vec![(None, crate::i18n::t("Auto").to_string())];
+    let igpu = known.len() > 1 && known.iter().any(|g| !g.is_discrete() && g.has_encoder());
+    if igpu || choice == GpuChoice::Igpu {
+        out.push((Some("igpu".into()), "iGPU".into()));
+    }
+    for g in &known {
+        let twins = known.iter().filter(|o| o.vendor() == g.vendor()).count() > 1;
+        let label = match g.vendor() {
+            Some(v) if !twins => vendor_label(v).to_string(),
+            _ => g.pci_id(),
+        };
+        out.push((Some(g.pci_id()), label));
+    }
+    if let (GpuChoice::Pci(..), Some(v)) = (choice, current)
+        && gpu_choice_index(&out, current).is_none()
+    {
+        out.push((
+            Some(v.trim().to_ascii_lowercase()),
+            v.trim().to_ascii_lowercase(),
+        ));
+    }
+    out
+}
+
+/// The choice of `gpu_choices` that the config `gpu` value selects.
+pub fn gpu_choice_index(
+    choices: &[(Option<String>, String)],
+    current: Option<&str>,
+) -> Option<usize> {
+    let want = GpuChoice::parse(current);
+    choices
+        .iter()
+        .position(|(v, _)| GpuChoice::parse(v.as_deref()) == want)
+}
+
 /// A readable name of a profile generation.
 pub fn generation_label(generation: &str) -> String {
     match generation {
@@ -533,9 +592,10 @@ mod tests {
 
     #[test]
     fn steps_walk_in_order() {
+        assert_eq!(Step::ALL.len(), 4);
         assert_eq!(Step::Welcome.prev(), None);
-        assert_eq!(Step::Welcome.next(), Some(Step::Capture));
-        assert_eq!(Step::Capture.next(), Some(Step::Audio));
+        assert_eq!(Step::Welcome.next(), Some(Step::Audio));
+        assert_eq!(Step::Audio.next(), Some(Step::Keys));
         assert_eq!(Step::Keys.next(), Some(Step::Updates));
         assert_eq!(Step::Updates.next(), None);
         assert!(Step::Updates.is_last());
@@ -547,15 +607,17 @@ mod tests {
     #[test]
     fn step_rules_block_until_fixed() {
         let mut c = Config::default();
-        assert_eq!(step_block(Step::Capture, &c), None);
+        assert_eq!(step_block(Step::Welcome, &c), None);
         c.capture = CaptureMode::Allowlist { apps: Vec::new() };
-        assert!(step_block(Step::Capture, &c).is_some());
+        assert!(step_block(Step::Welcome, &c).is_some());
         if let CaptureMode::Allowlist { apps } = &mut c.capture {
             add_app(apps, "cs2").unwrap();
         }
-        assert_eq!(step_block(Step::Capture, &c), None);
+        assert_eq!(step_block(Step::Welcome, &c), None);
+        assert_eq!(step_block(Step::Keys, &c), None);
         c.save_dir = PathBuf::new();
-        assert!(step_block(Step::Gpu, &c).is_some());
+        assert!(step_block(Step::Keys, &c).is_some());
+        c.save_dir = PathBuf::from("/tmp/clips");
         c.hotkey.save_clip = "Alt+".into();
         assert!(step_block(Step::Keys, &c).is_some());
         assert_eq!(step_block(Step::Audio, &c), None);
@@ -587,6 +649,7 @@ mod tests {
         let mut c = Config {
             buffer_seconds: Some(30),
             profile: Some("ada".into()),
+            gpu: Some("igpu".into()),
             audio_split: false,
             save_cue: false,
             ..Config::default()
@@ -596,6 +659,7 @@ mod tests {
         reset_recommended(Category::Recording, &mut c);
         assert!(is_recommended(Category::Recording, &c));
         assert_eq!(c.encode, Default::default());
+        assert_eq!(c.gpu, None);
         // Other categories keep their values.
         assert!(!c.audio_split && !c.save_cue);
         reset_recommended(Category::Audio, &mut c);
@@ -680,6 +744,38 @@ mod tests {
         );
         assert!(parse_hotkey("Hyper+F1").is_err());
         assert!(parse_hotkey("Alt+").is_err());
+    }
+
+    #[test]
+    fn gpu_choices_list_auto_igpu_and_each_gpu() {
+        let uhd = PciGpu {
+            vendor_id: 0x8086,
+            device_id: 0x9bc5,
+            vram_bytes: None,
+        };
+        let rtx = PciGpu {
+            vendor_id: 0x10de,
+            device_id: 0x2684,
+            vram_bytes: None,
+        };
+        let c = gpu_choices(&[uhd, rtx], None);
+        let values: Vec<Option<&str>> = c.iter().map(|(v, _)| v.as_deref()).collect();
+        assert_eq!(
+            values,
+            [None, Some("igpu"), Some("8086:9bc5"), Some("10de:2684")]
+        );
+        assert_eq!(c[3].1, "NVIDIA");
+        assert_eq!(gpu_choice_index(&c, None), Some(0));
+        assert_eq!(gpu_choice_index(&c, Some("IGPU")), Some(1));
+        assert_eq!(gpu_choice_index(&c, Some("10DE:2684")), Some(3));
+        // One GPU: no iGPU choice.
+        assert_eq!(gpu_choices(&[rtx], None).len(), 2);
+        // A GPU that is gone stays a choice.
+        let c = gpu_choices(&[rtx], Some("1002:73bf"));
+        assert_eq!(gpu_choice_index(&c, Some("1002:73bf")), Some(2));
+        assert_eq!(gpu_label(&uhd), "Intel 8086:9bc5 (integrated)");
+        assert_eq!(encoder_label(Some(Vendor::Nvidia), false), "NVENC");
+        assert_eq!(encoder_label(Some(Vendor::Nvidia), true), "libx264 (CPU)");
     }
 
     #[test]

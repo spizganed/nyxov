@@ -32,9 +32,19 @@ gpui_kit::assets::icon_assets!(
         Link,
         ArrowRight,
         Clapperboard,
-        Share2
+        Share2,
+        Video,
+        Monitor,
+        Save
     ]
 );
+
+/// Video camera: the Recording settings.
+pub const VIDEO: &str = "icons/video.svg";
+/// Screen: the Capture settings.
+pub const MONITOR: &str = "icons/monitor.svg";
+/// Floppy disk: the Saving settings.
+pub const SAVE: &str = "icons/save.svg";
 
 /// The asset source of the app: the extra icons, then the gpui-kit icons.
 pub struct Assets;
@@ -60,7 +70,7 @@ mod tests {
 
     #[test]
     fn serves_the_extra_icons_and_the_kit_icons() {
-        for path in [VOLUME_ON, VOLUME_X, PENCIL, TRASH] {
+        for path in [VOLUME_ON, VOLUME_X, PENCIL, TRASH, SAVE, VIDEO, MONITOR] {
             let bytes = Assets.load(path).unwrap().unwrap();
             assert!(bytes.starts_with(b"<svg"), "{path}");
         }

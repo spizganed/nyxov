@@ -346,13 +346,19 @@ pub mod size {
     pub const SETUP_W: Rems = rems(52.);
     /// Least height of the wizard card body, so Back and Next move little
     /// between steps. A longer page makes the card taller.
-    pub const SETUP_BODY_H: Rems = rems(29.);
+    pub const SETUP_BODY_H: Rems = rems(32.);
     /// Category list of the settings page.
     pub const SETTINGS_NAV: Rems = rems(17.);
     /// Widest settings content column.
     pub const SETTINGS_W: Rems = rems(56.);
-    /// Label column of a settings row.
-    pub const LABEL_W: Rems = rems(13.5);
+    /// The Signal Vermilion bar at the left of the selected settings
+    /// category.
+    pub const NAV_ACCENT: Pixels = px(3.);
+    /// Width of the floating unsaved-changes bar of Settings.
+    pub const DIRTY_BAR_W: Rems = rems(34.);
+    /// Space under the last settings card, so the unsaved-changes bar
+    /// does not cover it.
+    pub const DIRTY_BAR_ROOM: Rems = rems(6.);
     /// Text field of a settings row (folder, host, app name).
     pub const FIELD_W: Rems = rems(24.);
     /// A segment with a longer label (durations, quality).

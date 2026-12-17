@@ -8,23 +8,24 @@ use gpui_kit::component::collapsible::Collapsible;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{Disableable, IconName, Selectable, Sizable, h_flex, v_flex};
+use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div,
 };
-use revry_audio::RoutingRules;
 use revry_core::profile::Vendor;
 
 use super::{Diagnostics, Mode, Num, Setup, SetupEvent, Sources, running_row};
+use crate::assets::{MONITOR, SAVE, VIDEO, VOLUME_ON};
 use crate::i18n::{Language, t, tf};
 use crate::prefs::CloseAction;
 use crate::setup::{self, BUFFER_CHOICES, Category, FPS_CHOICES, Quality};
 use crate::tokens::{Look, ThemeName, TypePreset, size, space, text};
 use crate::ui::stage::reveal;
 use crate::ui::widgets::{
-    Eased, Segment, command_box, error_line, field_row, note, recommended_button, segmented,
+    Eased, Segment, command_box, error_line, note, recommended_button, section_header, segmented,
+    setting_block, setting_row, settings_card,
 };
 use crate::update::{self, UpdateState};
 
@@ -191,10 +192,11 @@ impl Setup {
             .into(),
         };
         vec![
-            field_row(
+            setting_row(
                 t("Replay length"),
                 Some(buffer_hint),
                 v_flex()
+                    .items_end()
                     .gap(space::SM)
                     .child(buffer_control)
                     .when(buffer_custom, |el| {
@@ -203,10 +205,11 @@ impl Setup {
                 look,
             )
             .into_any_element(),
-            field_row(
+            setting_row(
                 t("Frame rate"),
                 Some(t("Match your game or monitor.").into()),
                 v_flex()
+                    .items_end()
                     .gap(space::SM)
                     .child(fps_control)
                     .when(fps_custom, |el| {
@@ -215,10 +218,7 @@ impl Setup {
                 look,
             )
             .into_any_element(),
-            field_row(t("Quality"), Some(quality_hint), quality_control, look).into_any_element(),
-            self.start_with_system_row(t("Start with system"), look, cx),
-            self.close_action_row(look, cx),
-            field_row(t("GPU"), None, self.gpu_panel(look), look).into_any_element(),
+            setting_row(t("Quality"), Some(quality_hint), quality_control, look).into_any_element(),
         ]
     }
 
@@ -252,7 +252,7 @@ impl Setup {
                 });
             },
         );
-        field_row(
+        setting_row(
             t("When closing window"),
             Some(t("Choose whether clicking X keeps recording in the tray or quits Revry.").into()),
             close_control,
@@ -273,6 +273,7 @@ impl Setup {
             return div().into_any_element();
         };
         v_flex()
+            .items_end()
             .gap(space::XS)
             .child(
                 h_flex()
@@ -312,7 +313,7 @@ impl Setup {
             None => hint,
         };
         let control = self.num_input(num, unit, disabled, look);
-        field_row(title, Some(hint.into()), control, look).into_any_element()
+        setting_row(title, Some(hint.into()), control, look).into_any_element()
     }
 
     fn recording_advanced(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -426,14 +427,20 @@ impl Setup {
         let profile_value = |v: Option<u32>| v.map_or(t("no value").to_string(), |v| v.to_string());
         let r = profile.as_ref();
         vec![
-            field_row(
+            setting_row(
                 t("Codec"),
                 Some(t("HEVC is the safe default.").into()),
                 codec_control,
                 look,
             )
             .into_any_element(),
-            field_row(t("Rate control"), None, rc_control, look).into_any_element(),
+            setting_row(
+                t("Rate control"),
+                Some(t("CQP keeps the quality; VBR and CBR keep the size.").into()),
+                rc_control,
+                look,
+            )
+            .into_any_element(),
             self.num_row(
                 Num::Quality,
                 t("Quality value"),
@@ -461,7 +468,7 @@ impl Setup {
                     .then_some(t("CQP does not use it.")),
                 look,
             ),
-            field_row(
+            setting_row(
                 t("NVENC preset"),
                 Some(if nvenc {
                     t("p1 is the fastest, p7 the best.").into()
@@ -494,11 +501,6 @@ impl Setup {
                 None,
                 look,
             ),
-            note(
-                t("An empty field uses the profile value. The replay buffer always lives in RAM."),
-                look,
-            )
-            .into_any_element(),
         ]
     }
 
@@ -509,7 +511,7 @@ impl Setup {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let on = self.start_with_system;
-        field_row(
+        setting_row(
             title,
             Some(t("Record from login, with no window open.").into()),
             Switch::new("start-with-system")
@@ -597,7 +599,7 @@ impl Setup {
                 .test_support()
                 .into_any_element(),
         };
-        field_row(
+        setting_block(
             t("Microphone"),
             // Windows has no public way to switch the default microphone.
             Some(if cfg!(windows) {
@@ -774,7 +776,7 @@ impl Setup {
                     )
                 }
             });
-        field_row(
+        setting_block(
             t("Excluded apps"),
             Some(t("Apps whose audio is never recorded.").into()),
             editor,
@@ -783,63 +785,22 @@ impl Setup {
         .into_any_element()
     }
 
-    fn audio_advanced(&self, look: &Look) -> Vec<AnyElement> {
-        let _ = RoutingRules::default();
-        vec![
-            field_row(
-                t("Per-app tracks"),
-                Some(t("Automatic").into()),
-                note(
-                    t("Each app that plays audio gets its own track named after the app, plus All (mixed) and Mic."),
-                    look,
-                ),
-                look,
-            )
-            .into_any_element(),
-            note(
-                t("Turn Split tracks off to put every app into one Desktop track (plus Mic)."),
-                look,
-            )
-            .into_any_element(),
-        ]
-    }
-
-    fn saving_advanced(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn notify_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let notify = self.draft.notify;
-        let evdev = self.draft.hotkey.evdev;
-        vec![
-            field_row(
-                t("Notification"),
-                Some(t("A desktop notification with the file name.").into()),
-                Switch::new("notify")
-                    .checked(notify)
-                    .label(if notify { t("On") } else { t("Off") })
-                    .tooltip(t("Show a notification when a clip is saved"))
-                    .on_click(cx.listener(|this, on: &bool, _, cx| {
-                        let on = *on;
-                        this.edit(cx, |c| c.notify = on);
-                    })),
-                look,
-            )
-            .into_any_element(),
-            field_row(
-                t("Input devices"),
-                Some(
-                    t("Read the key from /dev/input when your desktop has no shortcut portal (requires input group). Leave off for anti-cheat games.")
-                        .into(),
-                ),
-                Switch::new("evdev")
-                    .checked(evdev)
-                    .label(if evdev { t("On") } else { t("Off") })
-                    .tooltip(t("Read the save key from the input devices"))
-                    .on_click(cx.listener(|this, on: &bool, _, cx| {
-                        let on = *on;
-                        this.edit(cx, |c| c.hotkey.evdev = on);
-                    })),
-                look,
-            )
-            .into_any_element(),
-        ]
+        setting_row(
+            t("Notification"),
+            Some(t("A desktop notification with the file name.").into()),
+            Switch::new("notify")
+                .checked(notify)
+                .label(if notify { t("On") } else { t("Off") })
+                .tooltip(t("Show a notification when a clip is saved"))
+                .on_click(cx.listener(|this, on: &bool, _, cx| {
+                    let on = *on;
+                    this.edit(cx, |c| c.notify = on);
+                })),
+            look,
+        )
+        .into_any_element()
     }
 
     pub(super) fn language_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
@@ -929,7 +890,7 @@ impl Setup {
                     }))
                     .test_support()
             });
-        field_row(
+        setting_row(
             t("Language"),
             Some(t("Display language. Changes take effect immediately.").into()),
             picker,
@@ -956,7 +917,7 @@ impl Setup {
                 });
             },
         );
-        field_row(
+        setting_row(
             t("Theme"),
             Some(t("OLED Pitch is pure black for OLED screens.").into()),
             themes,
@@ -986,7 +947,7 @@ impl Setup {
         vec![
             self.language_row(look, cx),
             self.theme_row(look, cx),
-            field_row(
+            setting_row(
                 t("Type"),
                 Some(t("The mono face shows every number.").into()),
                 presets,
@@ -1052,23 +1013,27 @@ impl Setup {
                     .on_click(cx.listener(move |_, _, _, cx| cx.open_url(url)))
             }));
         let mut rows = vec![
-            identity.into_any_element(),
-            field_row(t("Links"), None, links, look).into_any_element(),
-            field_row(t("Version"), None, self.update_status(look, cx), look).into_any_element(),
+            setting_block(t("Version"), None, self.update_status(look, cx), look)
+                .into_any_element(),
         ];
         rows.extend(self.update_mode_rows(look, cx));
-        rows.push(self.diagnostics_row(look, cx));
-        rows.push(self.logs_folder_row(look, cx));
-        rows.push(
-            field_row(
-                t("Credits"),
-                None,
-                note(t("Built with FFmpeg, PipeWire, GPUI and gpui-kit."), look),
+        let support = vec![
+            setting_block(
+                t("Links"),
+                Some(t("Built with FFmpeg, PipeWire, GPUI and gpui-kit.").into()),
+                links,
                 look,
             )
             .into_any_element(),
-        );
-        rows
+            self.diagnostics_row(look, cx),
+            self.logs_folder_row(look, cx),
+        ];
+        vec![
+            settings_card("about-card", None, vec![identity.into_any_element()], look)
+                .into_any_element(),
+            settings_card("updates-card", Some(t("Updates")), rows, look),
+            settings_card("support-card", Some(t("Support")), support, look),
+        ]
     }
 
     fn diagnostics_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
@@ -1162,7 +1127,7 @@ impl Setup {
                     .into_any_element()
             }
         };
-        field_row(
+        setting_block(
             t("Diagnostics"),
             Some(t("Run revry doctor and copy the output for bug reports.").into()),
             v_flex()
@@ -1178,7 +1143,7 @@ impl Setup {
 
     fn logs_folder_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let dir = revry_core::config::state_dir().display().to_string();
-        field_row(
+        setting_block(
             t("Logs & state"),
             Some(t("Local Revry state, socket and log files.").into()),
             v_flex()
@@ -1334,6 +1299,134 @@ impl Setup {
         .into_any_element()
     }
 
+    /// The cards of `category`, top to bottom.
+    fn sections(&self, category: Category, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let card = |id: &'static str, header: &'static str, rows: Vec<AnyElement>| {
+            settings_card(id, Some(header), rows, look)
+        };
+        match category {
+            Category::Recording => vec![
+                card("gpu-card", t("GPU"), self.gpu_rows(look, cx)),
+                card("replay-card", t("Replay"), self.recording_rows(look, cx)),
+                self.advanced_card(look, cx),
+                card(
+                    "startup-card",
+                    t("Startup"),
+                    vec![
+                        self.start_with_system_row(t("Start with system"), look, cx),
+                        self.close_action_row(look, cx),
+                    ],
+                ),
+            ],
+            Category::Capture => vec![card(
+                "source-card",
+                t("Source"),
+                self.capture_rows(false, look, cx),
+            )],
+            Category::Audio => {
+                let mut tracks = self.audio_rows(look, cx);
+                tracks.push(self.exclude_apps_row(look, cx));
+                vec![
+                    card("tracks-card", t("Tracks"), tracks),
+                    card("input-card", t("Input"), vec![self.mic_row(look, cx)]),
+                ]
+            }
+            Category::Saving => {
+                let mut keys = vec![self.key_row(look, cx)];
+                if !cfg!(windows) {
+                    keys.push(self.evdev_row(look, cx));
+                }
+                vec![
+                    card(
+                        "clips-card",
+                        t("Clips"),
+                        vec![
+                            self.folder_row(look, cx),
+                            self.container_row(look, cx),
+                            self.notify_row(look, cx),
+                        ],
+                    ),
+                    card("hotkeys-card", t("Hotkeys"), keys),
+                    card("sounds-card", t("Sounds"), vec![self.sound_row(look, cx)]),
+                ]
+            }
+            Category::Appearance => {
+                vec![card("look-card", t("Look"), self.appearance_rows(look, cx))]
+            }
+            Category::About => self.about_rows(look, cx),
+        }
+    }
+
+    /// The encoder values behind a toggle: most users never need them.
+    fn advanced_card(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+        let category = Category::Recording;
+        let open = self.advanced[category as usize];
+        v_flex()
+            .id("advanced")
+            .w_full()
+            .child(
+                h_flex()
+                    .w_full()
+                    .pb(space::SM)
+                    .child(div().flex_1().child(section_header(t("Encoder"), look)))
+                    .child(
+                        Button::new("advanced-toggle")
+                            .xsmall()
+                            .ghost()
+                            .icon(if open {
+                                IconName::ChevronDown
+                            } else {
+                                IconName::ChevronRight
+                            })
+                            .label(if open { t("Hide") } else { t("Show") })
+                            .tooltip(if open {
+                                t("Hide the advanced controls")
+                            } else {
+                                t("Show the advanced controls")
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.advanced[category as usize] = !open;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(
+                Collapsible::new()
+                    .motion_id(("advanced-drawer", category as usize))
+                    .open(open)
+                    .content(
+                        div().id("advanced-body").w_full().child(settings_card(
+                            "encoder-card",
+                            None,
+                            self.recording_advanced(look, cx),
+                            look,
+                        ))
+                        .test_support(),
+                    ),
+            )
+            .when(!open, |el| {
+                el.child(
+                    note(
+                        t("Codec, rate control and keyframes. An empty field uses the profile value."),
+                        look,
+                    )
+                    .px(space::XS),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn nav_icon(category: Category) -> Icon {
+        match category {
+            Category::Recording => Icon::empty().path(VIDEO),
+            Category::Capture => Icon::empty().path(MONITOR),
+            Category::Audio => Icon::empty().path(VOLUME_ON),
+            Category::Saving => Icon::empty().path(SAVE),
+            Category::Appearance => Icon::new(IconName::Palette),
+            Category::About => Icon::new(IconName::Info),
+        }
+    }
+
     pub(super) fn render_settings(
         &mut self,
         category: Category,
@@ -1375,7 +1468,7 @@ impl Setup {
             .w(size::SETTINGS_NAV)
             .h_full()
             .p(space::SM)
-            .gap(space::XXS)
+            .gap(space::XS)
             .bg(look.c(|p| p.panel))
             .border_r_1()
             .border_color(look.c(|p| p.border))
@@ -1387,19 +1480,45 @@ impl Setup {
                     .small()
                     .ghost()
                     .w_full()
-                    // The Button centres its label. A child that fills the
-                    // button keeps the nav text at the leading edge.
-                    .child(div().flex_1().child(c.label()))
+                    .h(size::SEGMENT_H)
                     .tooltip(Self::category_lead(c))
                     .selected(selected)
                     .on_click(
                         cx.listener(move |this, _, _, cx| this.set_mode(Mode::Settings(c), cx)),
                     );
-                // The highlight and text colour ease between categories.
+                // The highlight, the text colour and the Vermilion bar ease
+                // between categories.
                 Eased::new(("settings-category-ease", ix), selected, move |t| {
-                    button
-                        .bg(Look::mix(look.c(|p| p.panel), look.c(|p| p.selected), t))
-                        .text_color(Look::mix(look.c(|p| p.text_muted), look.c(|p| p.text), t))
+                    let fg = Look::mix(look.c(|p| p.text_muted), look.c(|p| p.text), t);
+                    div()
+                        .relative()
+                        .w_full()
+                        .child(
+                            button
+                                .bg(Look::mix(look.c(|p| p.panel), look.c(|p| p.selected), t))
+                                .text_color(fg)
+                                // The Button centres its label. A child that
+                                // fills the button keeps the text at the
+                                // leading edge.
+                                .child(
+                                    h_flex()
+                                        .flex_1()
+                                        .gap(space::SM)
+                                        .child(Self::nav_icon(c).small().text_color(fg))
+                                        .child(c.label()),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .top(space::XS)
+                                .bottom(space::XS)
+                                .w(size::NAV_ACCENT)
+                                .rounded_full()
+                                .bg(look.c(|p| p.signal))
+                                .opacity(t),
+                        )
                         .into_any_element()
                 })
             }))
@@ -1409,12 +1528,25 @@ impl Setup {
                     .small()
                     .ghost()
                     .w_full()
-                    .child(div().flex_1().child(t("Run setup again")))
+                    .h(size::SEGMENT_H)
+                    .text_color(look.c(|p| p.text_muted))
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .gap(space::SM)
+                            .child(
+                                Icon::new(IconName::RotateCw)
+                                    .small()
+                                    .text_color(look.c(|p| p.text_muted)),
+                            )
+                            .child(t("Run setup again")),
+                    )
                     .tooltip(t("Open the first-launch setup with your current settings"))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(SetupEvent::RunWizard))),
             );
         let recommended: Option<AnyElement> = match category {
-            Category::About => None,
+            // The GPU card of Recording holds its reset.
+            Category::About | Category::Recording => None,
             Category::Appearance => {
                 let already = self.look == (ThemeName::default(), TypePreset::default());
                 Some(
@@ -1434,98 +1566,37 @@ impl Setup {
             }
             c => {
                 let already = setup::is_recommended(c, &self.draft);
-                let tip = if c == Category::Recording {
-                    t("Load the defaults of this GPU profile")
-                } else {
-                    t("Load the recommended values of this category")
-                };
                 Some(
-                    recommended_button("recommended", t("Recommended"), tip, already, look, cx)
-                        .on_click(cx.listener(move |this, _, _, cx| this.reset_recommended(c, cx)))
-                        .into_any_element(),
+                    recommended_button(
+                        "recommended",
+                        t("Recommended"),
+                        t("Load the recommended values of this category"),
+                        already,
+                        look,
+                        cx,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| this.reset_recommended(c, cx)))
+                    .into_any_element(),
                 )
             }
         };
-        let (rows, advanced): (Vec<AnyElement>, Vec<AnyElement>) = match category {
-            Category::Recording => (
-                self.recording_rows(look, cx),
-                self.recording_advanced(look, cx),
-            ),
-            Category::Capture => (self.capture_rows(false, look, cx), Vec::new()),
-            Category::Audio => {
-                let mut rows = self.audio_rows(look, cx);
-                rows.push(self.mic_row(look, cx));
-                rows.push(self.exclude_apps_row(look, cx));
-                (rows, self.audio_advanced(look))
-            }
-            Category::Saving => {
-                let mut rows = vec![self.folder_row(look, cx), self.container_row(look, cx)];
-                rows.extend(self.key_rows(look, cx));
-                (rows, self.saving_advanced(look, cx))
-            }
-            Category::Appearance => (self.appearance_rows(look, cx), Vec::new()),
-            Category::About => (self.about_rows(look, cx), Vec::new()),
-        };
-        let open = self.advanced[category as usize];
-        let drawer = (!advanced.is_empty()).then(|| {
-            v_flex()
-                .id("advanced")
-                .pt(space::MD)
-                .mt(space::SM)
-                .border_t_1()
-                .border_color(look.c(|p| p.border))
-                .child(
-                    Button::new("advanced-toggle")
-                        .small()
-                        .ghost()
-                        .icon(if open {
-                            IconName::ChevronDown
-                        } else {
-                            IconName::ChevronRight
-                        })
-                        .label(t("Advanced"))
-                        .tooltip(if open {
-                            t("Hide the advanced controls")
-                        } else {
-                            t("Show the advanced controls")
-                        })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.advanced[category as usize] = !open;
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    Collapsible::new()
-                        .motion_id(("advanced-drawer", category as usize))
-                        .open(open)
-                        .content(
-                            v_flex()
-                                .id("advanced-body")
-                                .pl(space::LG)
-                                .children(advanced)
-                                .test_support(),
-                        ),
-                )
-        });
         let page = v_flex()
             .id(("settings-page", category as usize))
             .w_full()
             .max_w(size::SETTINGS_W)
+            .gap(space::XL)
             .child(
                 h_flex()
-                    .items_start()
+                    .items_end()
                     .gap(space::LG)
-                    .pb(space::MD)
-                    .mb(space::SM)
-                    .border_b_1()
-                    .border_color(look.c(|p| p.border))
                     .child(
                         v_flex()
                             .flex_1()
                             .gap(space::XXS)
                             .child(
                                 div()
-                                    .text_size(text::TITLE)
+                                    .text_size(text::READOUT)
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(look.c(|p| p.text))
                                     .child(category.label()),
                             )
@@ -1533,19 +1604,42 @@ impl Setup {
                     )
                     .children(recommended),
             )
-            .children(rows)
-            .children(drawer)
+            .children(self.sections(category, look, cx))
             .test_support();
         let content = div()
             .id("settings-content")
-            .flex_1()
-            .min_w_0()
-            .h_full()
+            .size_full()
             .overflow_y_scroll()
             .px(space::XXL)
-            .py(space::XL)
+            .pt(space::XL)
+            // Room for the unsaved-changes bar over the last card.
+            .pb(size::DIRTY_BAR_ROOM)
             .child(reveal(page, ("settings-reveal", self.page_seq), cx));
+        v_flex()
+            .id("settings")
+            .size_full()
+            .bg(look.c(|p| p.canvas))
+            .child(header)
+            .child(
+                h_flex().flex_1().min_h_0().items_start().child(nav).child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .child(content)
+                        .child(self.dirty_bar(look, cx)),
+                ),
+            )
+            .test_support()
+    }
+
+    /// The bar of unsaved changes. It floats over the bottom of the page
+    /// and rises in while the draft differs from the file, a save failed,
+    /// or the Saved note shows. Reduced motion keeps a fade.
+    fn dirty_bar(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let dirty = self.is_dirty();
+        let show = dirty || self.save_error.is_some() || self.saved_note.is_some();
         let (status, status_color): (SharedString, _) = match (&self.save_error, &self.saved_note) {
             (Some(e), _) => (e.clone().into(), look.c(|p| p.danger_text)),
             (None, _) if dirty && self.daemon_running => (
@@ -1554,19 +1648,21 @@ impl Setup {
             ),
             (None, _) if dirty => (t("Unsaved changes.").into(), look.c(|p| p.text)),
             (None, Some((_, note))) => (note.clone(), look.c(|p| p.text)),
-            (None, None) => (t("No unsaved changes.").into(), look.c(|p| p.text_muted)),
+            (None, None) => (t("Unsaved changes.").into(), look.c(|p| p.text)),
         };
-        let footer = h_flex()
+        let bar = h_flex()
             .id("settings-footer")
-            .flex_shrink_0()
-            // Grows when a long status (a save error) wraps.
-            .min_h(size::BAR)
-            .py(space::XS)
-            .px(space::LG)
+            .w(size::DIRTY_BAR_W)
+            .max_w_full()
+            .py(space::SM)
+            .pl(space::LG)
+            .pr(space::SM)
             .gap(space::MD)
             .bg(look.c(|p| p.panel))
-            .border_t_1()
-            .border_color(look.c(|p| p.border))
+            .border_1()
+            .border_color(look.c(|p| p.tick))
+            .rounded(size::RADIUS_LG)
+            .shadow(look.card_shadow(1.0))
             .child(
                 div()
                     .id("settings-status")
@@ -1577,47 +1673,50 @@ impl Setup {
                     .child(status)
                     .test_support(),
             )
+            .when(dirty, |el| {
+                el.child(
+                    Button::new("settings-discard")
+                        .small()
+                        .ghost()
+                        .label(t("Discard"))
+                        .tooltip(t("Drop the unsaved changes"))
+                        .on_click(cx.listener(|this, _, _, cx| this.discard(cx))),
+                )
+                .child(
+                    Button::new("settings-save")
+                        .small()
+                        .primary()
+                        .label(t("Save"))
+                        .tooltip(t("Write config.toml (Ctrl+S)"))
+                        .on_click(cx.listener(|this, _, _, cx| this.save(false, cx))),
+                )
+            })
+            .test_support();
+        let shift = size::ENTER_SHIFT * 2.;
+        let reduce = cx.reduce_motion();
+        div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom(space::LG)
+            .px(space::XL)
+            .flex()
+            .justify_center()
             .child(
-                Button::new("settings-discard")
-                    .small()
-                    .outline()
-                    .label(t("Discard"))
-                    .tooltip(if dirty {
-                        t("Drop the unsaved changes")
+                Eased::new("dirty-bar", show, move |t| {
+                    if t <= 0.001 {
+                        return div().into_any_element();
+                    }
+                    let rise = if reduce {
+                        gpui_kit::px(0.)
                     } else {
-                        t("Discard. Nothing changed.")
-                    })
-                    .disabled(!dirty)
-                    .on_click(cx.listener(|this, _, _, cx| this.discard(cx))),
+                        shift * (1.0 - t)
+                    };
+                    bar.relative().top(rise).opacity(t).into_any_element()
+                })
+                .spring(crate::tokens::Motion::slide_spring()),
             )
-            .child(
-                Button::new("settings-save")
-                    .small()
-                    .primary()
-                    .label(t("Save"))
-                    .tooltip(if dirty {
-                        t("Write config.toml (Ctrl+S)")
-                    } else {
-                        t("Save (Ctrl+S). Nothing changed.")
-                    })
-                    .disabled(!dirty)
-                    .on_click(cx.listener(|this, _, _, cx| this.save(false, cx))),
-            );
-        v_flex()
-            .id("settings")
-            .size_full()
-            .bg(look.c(|p| p.canvas))
-            .child(header)
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .items_start()
-                    .child(nav)
-                    .child(content),
-            )
-            .child(footer)
-            .test_support()
+            .into_any_element()
     }
 }
 

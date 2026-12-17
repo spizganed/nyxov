@@ -20,14 +20,17 @@ use gpui_kit::component::{Disableable, IconName, Selectable, Sizable, h_flex, v_
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, AppContext, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle,
-    InteractiveElement, IntoElement, KeyDownEvent, ObjectFit, ParentElement, PathPromptOptions,
-    Render, SharedString, Stateful, StatefulInteractiveElement, Styled, StyledImage, Subscription,
-    Task, Window, div, img,
+    FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ObjectFit, ParentElement,
+    PathPromptOptions, Render, SharedString, Stateful, StatefulInteractiveElement, Styled,
+    StyledImage, Subscription, Task, Window, WindowAppearance, div, img,
 };
+use revry_core::gpu::PciGpu;
 use revry_core::ipc::{DaemonInfo, HotkeyBackend, HotkeyInfo};
 use revry_core::{CaptureMode, Config, ContainerKind};
 
-use super::widgets::{Segment, error_line, field_row, keycap, note, segmented};
+use super::widgets::{
+    Segment, error_line, keycap, note, recommended_button, segmented, setting_block, setting_row,
+};
 use crate::i18n::{Language, t};
 use crate::prefs::CloseAction;
 use crate::pwapps::{self, AudioApp, AudioSource};
@@ -263,6 +266,8 @@ pub struct Setup {
     close_action: Option<CloseAction>,
     mic_device: Option<String>,
     gpu: Gpu,
+    /// The GPUs of this PC, for the GPU selector.
+    gpus: Vec<PciGpu>,
     info: Option<DaemonInfo>,
     daemon_running: bool,
     apps: Apps,
@@ -307,6 +312,9 @@ pub struct Setup {
     page_seq: usize,
     /// The wizard went to an earlier step: its card slides in from the left.
     page_back: bool,
+    /// First launch: the next render picks the theme from the system
+    /// light or dark mode.
+    detect_look: bool,
     focus: FocusHandle,
     _subs: Vec<Subscription>,
     _tasks: Vec<Task<()>>,
@@ -347,6 +355,17 @@ impl Setup {
             None => Gpu::Unknown,
         };
         if opts.background {
+            // Reads sysfs (DXGI on Windows): no encoder opens.
+            tasks.push(cx.spawn(async move |this, cx| {
+                let gpus = cx
+                    .background_executor()
+                    .spawn(async move { revry_core::gpu::probe_system() })
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    this.gpus = gpus;
+                    cx.notify();
+                });
+            }));
             tasks.push(cx.spawn(async move |this, cx| {
                 loop {
                     let Ok(split) = this.read_with(cx, |this, _| this.draft.audio_split) else {
@@ -381,6 +400,9 @@ impl Setup {
                 }
             }));
         }
+        let detect_look = opts.background
+            && matches!(mode, Mode::Wizard(_))
+            && setup::is_first_launch(&opts.config_path);
         Self {
             mode,
             saved: config.clone(),
@@ -394,6 +416,7 @@ impl Setup {
             close_action: opts.close_action,
             mic_device: opts.mic_device.clone(),
             gpu,
+            gpus: Vec::new(),
             info,
             daemon_running,
             apps: if opts.background {
@@ -433,6 +456,7 @@ impl Setup {
             advanced: [false; Category::ALL.len()],
             page_seq: 0,
             page_back: false,
+            detect_look,
             focus: cx.focus_handle(),
             _subs: Vec::new(),
             _tasks: tasks,
@@ -470,6 +494,12 @@ impl Setup {
     /// Set the GPU facts directly (tests and screenshots).
     pub fn set_gpu(&mut self, report: GpuReport, cx: &mut Context<Self>) {
         self.gpu = Gpu::Ready(Box::new(report));
+        cx.notify();
+    }
+
+    /// Set the GPUs of the selector (tests and screenshots).
+    pub fn set_gpus(&mut self, gpus: Vec<PciGpu>, cx: &mut Context<Self>) {
+        self.gpus = gpus;
         cx.notify();
     }
 
@@ -1210,7 +1240,7 @@ impl Setup {
             ),
         };
         let mut rows = vec![
-            field_row(crate::i18n::t("Mode"), Some(hint.into()), mode, look).into_any_element(),
+            setting_row(crate::i18n::t("Mode"), Some(hint.into()), mode, look).into_any_element(),
         ];
         match &self.draft.capture {
             CaptureMode::Desktop { monitor } => {
@@ -1272,7 +1302,7 @@ impl Setup {
         } else {
             crate::i18n::t("Active follows the focused window.").into()
         };
-        field_row(crate::i18n::t("Monitor"), Some(hint), picker, look)
+        setting_row(crate::i18n::t("Monitor"), Some(hint), picker, look)
     }
 
     fn allowlist_row(
@@ -1352,7 +1382,7 @@ impl Setup {
                     )
                 }
             });
-        field_row(
+        setting_block(
             crate::i18n::t("Apps"),
             Some(crate::i18n::t("Case does not matter; .exe is ignored.").into()),
             editor,
@@ -1482,11 +1512,11 @@ impl Setup {
                 let on = *checked;
                 this.edit(cx, |c| c.audio_split = on);
             }));
-        let split_row = field_row(
+        let split_row = setting_row(
             crate::i18n::t("Split tracks"),
             Some(
                 crate::i18n::t(
-                    "Game, Comms, Mic and Background each get a track, so you can mute one later.",
+                    "Each app that plays sound gets its own track, plus All and Mic, so you can mute one later.",
                 )
                 .into(),
             ),
@@ -1516,6 +1546,7 @@ impl Setup {
             .into_any_element(),
             Apps::Ready(apps) => v_flex()
                 .id("apps-list")
+                .w_full()
                 .border_1()
                 .border_color(look.c(|p| p.border))
                 .rounded(size::RADIUS)
@@ -1553,40 +1584,51 @@ impl Setup {
                 .test_support()
                 .into_any_element(),
         };
-        let playing = field_row(
+        let playing = setting_block(
             crate::i18n::t("Playing now"),
-            Some(crate::i18n::t("Your default microphone goes to Mic.").into()),
+            Some(if split {
+                crate::i18n::t("The track each app goes to in the next clip.").into()
+            } else {
+                crate::i18n::t("Split tracks is off: every app goes to one Desktop track.").into()
+            }),
             list,
             look,
         );
         vec![split_row.into_any_element(), playing.into_any_element()]
     }
 
-    /// The detected GPU and the values it recommends.
-    pub(super) fn gpu_panel(&self, look: &Look) -> AnyElement {
-        let panel = v_flex()
-            .id("gpu-panel")
-            .gap(space::XS)
-            .p(space::MD)
-            .border_1()
-            .border_color(look.c(|p| p.border))
-            .rounded(size::RADIUS)
-            .bg(look.c(|p| p.canvas));
-        match &self.gpu {
-            Gpu::Unknown => panel
-                .child(note(
-                    crate::i18n::t("Start the daemon to see the GPU profile. Recommended still resets the values to the GPU defaults."),
-                    look,
-                ))
-                .into_any_element(),
-            Gpu::Probing => panel
+    /// The detected GPU: its name, the encoder and the profile in use. The
+    /// wizard shows only this summary; Settings adds `reset` at the right.
+    pub(super) fn gpu_summary(&self, reset: Option<AnyElement>, look: &Look) -> AnyElement {
+        let mono = |id: &'static str, text: String| {
+            div()
+                .id(id)
+                .font_family(look.mono_font())
+                .text_size(text::DETAIL)
+                .text_color(look.c(|p| p.text_muted))
+                .child(text)
+                .test_support()
+        };
+        let details = v_flex().flex_1().min_w_0().gap(space::XXS);
+        let details = match &self.gpu {
+            Gpu::Unknown => details
                 .child(
-                    h_flex()
-                        .gap(space::SM)
-                        .child(Spinner::new().xsmall().color(look.c(|p| p.text_muted)))
-                        .child(note(crate::i18n::t("Checking the GPU encoder"), look)),
+                    self.gpu_title(
+                        revry_core::gpu::pick_gpu(&self.gpus)
+                            .map_or_else(|| t("GPU").into(), |g| setup::gpu_label(g).into()),
+                        look,
+                    ),
                 )
-                .into_any_element(),
+                .child(note(
+                    crate::i18n::t("Start the daemon to see the encoder and the profile in use."),
+                    look,
+                )),
+            Gpu::Probing => details.child(
+                h_flex()
+                    .gap(space::SM)
+                    .child(Spinner::new().xsmall().color(look.c(|p| p.text_muted)))
+                    .child(note(crate::i18n::t("Checking the GPU encoder"), look)),
+            ),
             Gpu::Ready(report) => {
                 let title = match (&report.recommended, report.vendor) {
                     (Some(p), Some(v)) => format!(
@@ -1598,44 +1640,146 @@ impl Setup {
                     (None, Some(v)) => crate::i18n::tf("{0} GPU", &[&vendor_label(v)]),
                     (None, None) => crate::i18n::t("No GPU found").into(),
                 };
-                panel
-                    .child(
-                        h_flex()
-                            .gap(space::SM)
-                            .child(
-                                div()
-                                    .id("gpu-name")
-                                    .text_size(text::TITLE)
-                                    .text_color(look.c(|p| p.text))
-                                    .child(title)
-                                    .test_support(),
-                            )
-                            .when_some(report.gpu.clone(), |el, pci| {
-                                el.child(
-                                    div()
-                                        .font_family(look.mono_font())
-                                        .text_size(text::DETAIL)
-                                        .text_color(look.c(|p| p.text_muted))
-                                        .child(pci),
-                                )
-                            }),
-                    )
-                    .when_some(report.recommended.as_ref(), |el, p| {
-                        el.child(
-                            div()
-                                .id("gpu-summary")
-                                .font_family(look.mono_font())
-                                .text_size(text::DETAIL)
-                                .text_color(look.c(|p| p.text_muted))
-                                .child(setup::profile_summary(p)),
-                        )
-                    })
+                // The daemon reports the profile with the config applied.
+                let active = self
+                    .info
+                    .as_ref()
+                    .and_then(|i| i.active.as_ref())
+                    .or(report.recommended.as_ref());
+                let encoder = setup::encoder_label(report.vendor, self.draft.encode.software);
+                let line = [encoder, report.gpu.as_deref().unwrap_or_default()]
+                    .into_iter()
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                details
+                    .child(self.gpu_title(title.into(), look))
+                    .child(mono("gpu-encoder", line))
+                    .children(active.map(|p| mono("gpu-summary", setup::profile_summary(p))))
                     .when_some(report.error.clone(), |el, e| {
                         el.child(error_line("gpu-error", e, look))
                     })
-                    .into_any_element()
             }
-        }
+        };
+        let details = details.when(self.gpus.len() > 1, |el| {
+            let list: Vec<String> = self.gpus.iter().map(setup::gpu_label).collect();
+            el.child(note(
+                crate::i18n::tf("Detected: {0}", &[&list.join(", ")]),
+                look,
+            ))
+        });
+        h_flex()
+            .id("gpu-panel")
+            .w_full()
+            .items_start()
+            .gap(space::MD)
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .size(size::TARGET)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(size::RADIUS)
+                    .bg(look.c(|p| p.selected))
+                    .child(
+                        gpui_kit::component::Icon::new(IconName::Cpu)
+                            .small()
+                            .text_color(look.c(|p| p.text)),
+                    ),
+            )
+            .child(details)
+            .children(reset)
+            .test_support()
+            .into_any_element()
+    }
+
+    fn gpu_title(&self, title: SharedString, look: &Look) -> impl IntoElement {
+        div()
+            .id("gpu-name")
+            .text_size(text::BODY)
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(look.c(|p| p.text))
+            .child(title)
+            .test_support()
+    }
+
+    /// The rows of the GPU card of Settings: the summary with the
+    /// Recommended reset, the GPU selector and software encoding.
+    pub(super) fn gpu_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let already = setup::is_recommended(Category::Recording, &self.draft);
+        let reset = recommended_button(
+            "recommended",
+            t("Reset to recommended"),
+            t("Load the defaults of this GPU profile"),
+            already,
+            look,
+            cx,
+        )
+        .on_click(cx.listener(|this, _, _, cx| this.reset_recommended(Category::Recording, cx)))
+        .into_any_element();
+        let current = self.draft.gpu.clone();
+        let choices = setup::gpu_choices(&self.gpus, current.as_deref());
+        let selected = setup::gpu_choice_index(&choices, current.as_deref());
+        let values: Vec<Option<String>> = choices.iter().map(|(v, _)| v.clone()).collect();
+        let entity = cx.entity();
+        let selector = segmented(
+            "gpu-choice",
+            choices
+                .into_iter()
+                .map(|(value, label)| {
+                    let tip = match value.as_deref() {
+                        None => t("Revry picks the GPU: a discrete GPU with an encoder first"),
+                        Some("igpu") => {
+                            t("Encode on the integrated GPU and keep the other GPU free")
+                        }
+                        Some(_) => "",
+                    };
+                    let tip: SharedString = match value {
+                        Some(pci) if tip.is_empty() => {
+                            crate::i18n::tf("Encode on the GPU {0}", &[&pci]).into()
+                        }
+                        _ => tip.into(),
+                    };
+                    Segment::new(label, tip)
+                })
+                .collect(),
+            selected,
+            size::SEGMENT_W,
+            look,
+            move |ix, _, cx| {
+                let value = values[ix].clone();
+                entity.update(cx, |this, cx| this.edit(cx, |c| c.gpu = value));
+            },
+        );
+        let software = self.draft.encode.software;
+        vec![
+            self.gpu_summary(Some(reset), look),
+            setting_row(
+                t("Encoding GPU"),
+                Some(t("Auto uses the discrete GPU. Pick one to keep another free.").into()),
+                selector,
+                look,
+            )
+            .into_any_element(),
+            setting_row(
+                t("Software encoding"),
+                Some(
+                    t("For GPUs without a hardware encoder. Records on the CPU with libx264.")
+                        .into(),
+                ),
+                Switch::new("encode-software")
+                    .checked(software)
+                    .label(if software { t("On") } else { t("Off") })
+                    .tooltip(t("Encode on the CPU instead of the GPU"))
+                    .on_click(cx.listener(|this, on: &bool, _, cx| {
+                        let on = *on;
+                        this.edit(cx, |c| c.encode.software = on);
+                    })),
+                look,
+            )
+            .into_any_element(),
+        ]
     }
 
     pub(super) fn folder_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
@@ -1657,7 +1801,7 @@ impl Setup {
                     .tooltip(crate::i18n::t("Choose the folder for your clips"))
                     .on_click(cx.listener(|this, _, _, cx| this.pick_folder(cx))),
             );
-        field_row(
+        setting_row(
             crate::i18n::t("Clip folder"),
             Some(
                 crate::i18n::t("~ means your home folder. Revry makes the folder when it saves.")
@@ -1669,7 +1813,7 @@ impl Setup {
         .into_any_element()
     }
 
-    pub(super) fn key_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn key_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let key = &self.draft.hotkey.save_clip;
         let caps = h_flex().gap(space::XS).children(
             setup::parse_hotkey(key)
@@ -1784,14 +1928,19 @@ impl Setup {
                 )
                 .into_any_element()
         };
-        let key_row = field_row(
-            t("Save key"),
-            Some(crate::i18n::t("Press it in a game to save the last moments.").into()),
-            control,
-            look,
-        );
+        let desc = Some(crate::i18n::t("Press it in a game to save the last moments.").into());
+        if self.opts.session == Session::Wayland {
+            setting_block(t("Save key"), desc, control, look).into_any_element()
+        } else {
+            setting_row(t("Save key"), desc, control, look).into_any_element()
+        }
+    }
+
+    /// The save sound. The Sounds card of Settings holds it.
+    pub(super) fn sound_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let cue = self.draft.save_cue;
         let sound = v_flex()
+            .items_end()
             .gap(space::SM)
             .child(
                 h_flex()
@@ -1819,7 +1968,7 @@ impl Setup {
             .when_some(self.cue_error.clone(), |el, e| {
                 el.child(error_line("cue-error", e, look))
             });
-        let sound_row = field_row(
+        setting_row(
             t("Save sound"),
             Some(
                 crate::i18n::t("No overlay in games: the sound tells you the clip is saved.")
@@ -1827,8 +1976,30 @@ impl Setup {
             ),
             sound,
             look,
-        );
-        vec![key_row.into_any_element(), sound_row.into_any_element()]
+        )
+        .into_any_element()
+    }
+
+    /// Read the save key from `/dev/input`. Linux only.
+    pub(super) fn evdev_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+        let evdev = self.draft.hotkey.evdev;
+        setting_row(
+            t("Input devices"),
+            Some(
+                t("Read the key from /dev/input when your desktop has no shortcut portal (requires input group). Leave off for anti-cheat games.")
+                    .into(),
+            ),
+            Switch::new("evdev")
+                .checked(evdev)
+                .label(if evdev { t("On") } else { t("Off") })
+                .tooltip(t("Read the save key from the input devices"))
+                .on_click(cx.listener(|this, on: &bool, _, cx| {
+                    let on = *on;
+                    this.edit(cx, |c| c.hotkey.evdev = on);
+                })),
+            look,
+        )
+        .into_any_element()
     }
 
     /// The three choices of the update mode. The wizard and About share
@@ -1917,7 +2088,15 @@ impl Setup {
                     }),
             )
             .test_support();
-        vec![field_row(t("Updates"), None, choices.w_full(), look).into_any_element()]
+        vec![
+            setting_block(
+                t("Update mode"),
+                Some(t("How Revry gets new releases.").into()),
+                choices.w_full(),
+                look,
+            )
+            .into_any_element(),
+        ]
     }
 
     pub(super) fn container_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
@@ -1947,7 +2126,7 @@ impl Setup {
                 entity.update(cx, |this, cx| this.edit(cx, |c| c.container = kind));
             },
         );
-        field_row(
+        setting_row(
             crate::i18n::t("Format"),
             Some(crate::i18n::t("MKV keeps every audio track and survives a crash.").into()),
             control,
@@ -1960,6 +2139,17 @@ impl Setup {
 impl Render for Setup {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_inputs(window, cx);
+        if std::mem::take(&mut self.detect_look) {
+            let theme = match window.appearance() {
+                WindowAppearance::Light | WindowAppearance::VibrantLight => {
+                    ThemeName::DaylightPaper
+                }
+                WindowAppearance::Dark | WindowAppearance::VibrantDark => ThemeName::default(),
+            };
+            if theme != self.look.0 {
+                cx.emit(SetupEvent::Look(Some(theme), None));
+            }
+        }
         let look = *Look::global(cx);
         let page = match self.mode {
             Mode::Wizard(step) => self

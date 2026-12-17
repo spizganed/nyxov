@@ -3,15 +3,17 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui_kit::base::spring;
+use gpui_kit::TestSupportExt;
+use gpui_kit::base::{Spring, spring};
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{Animation, AnimationExt, AnyElement};
 use gpui_kit::{
-    App, ClipboardItem, Div, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, Rems,
-    RenderOnce, SharedString, Stateful, Styled, Window, div, relative, transparent_black,
+    App, ClipboardItem, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement,
+    ParentElement, Rems, RenderOnce, SharedString, Stateful, Styled, Window, div, relative,
+    transparent_black,
 };
 
 use crate::assets::{PENCIL, TRASH};
@@ -45,6 +47,7 @@ where
 pub struct Eased {
     id: ElementId,
     on: bool,
+    spring: Spring,
     build: Box<dyn FnOnce(f32) -> AnyElement>,
 }
 
@@ -57,15 +60,22 @@ impl Eased {
         Self {
             id: id.into(),
             on,
+            spring: Motion::press_spring(),
             build: Box::new(build),
         }
+    }
+
+    /// Ease with `spring` instead of the Press spring.
+    pub fn spring(mut self, spring: Spring) -> Self {
+        self.spring = spring;
+        self
     }
 }
 
 impl RenderOnce for Eased {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let target = if self.on { 1.0f32 } else { 0.0 };
-        let t = spring(self.id, target, Motion::press_spring(), window, cx);
+        let t = spring(self.id, target, self.spring, window, cx);
         (self.build)(t.clamp(0.0, 1.0))
     }
 }
@@ -305,50 +315,111 @@ pub fn recommended_button(
         .tooltip(tooltip)
 }
 
-/// A settings row: a label column (title and an optional hint) and the
-/// control.
-pub fn field_row(
+/// A settings row: a medium title and a muted description on the left,
+/// the control at the right edge.
+pub fn setting_row(
     title: impl Into<SharedString>,
-    hint: Option<SharedString>,
+    desc: Option<SharedString>,
     control: impl IntoElement,
     look: &Look,
 ) -> Div {
     h_flex()
         .w_full()
-        .items_start()
         .gap(space::LG)
-        .py(space::SM)
+        .child(setting_label(title, desc, look).flex_1())
         .child(
             gpui_kit::component::v_flex()
-                .w(size::LABEL_W)
                 .flex_shrink_0()
-                .pt(space::XS)
-                .gap(space::XXS)
-                .child(
-                    div()
-                        .text_size(text::BODY)
-                        .text_color(look.c(|p| p.text))
-                        .child(title.into()),
-                )
-                .when_some(hint, |el, hint| {
-                    el.child(
-                        div()
-                            .text_size(text::DETAIL)
-                            .text_color(look.c(|p| p.text_muted))
-                            .child(hint),
-                    )
-                }),
-        )
-        // Controls keep their own width: a segment track or a button does
-        // not stretch to the row. A control that fills the row sets
-        // `w_full` itself.
-        .child(
-            gpui_kit::component::v_flex()
-                .flex_1()
-                .min_w_0()
-                .items_start()
+                .max_w(relative(0.68))
+                .items_end()
                 .child(control),
         )
+}
+
+/// A settings row with a wide body (a list, an editor): the title and the
+/// description, then the body below them.
+pub fn setting_block(
+    title: impl Into<SharedString>,
+    desc: Option<SharedString>,
+    body: impl IntoElement,
+    look: &Look,
+) -> Div {
+    gpui_kit::component::v_flex()
+        .w_full()
+        .gap(space::SM)
+        .child(setting_label(title, desc, look))
+        .child(
+            gpui_kit::component::v_flex()
+                .w_full()
+                .items_start()
+                .child(body),
+        )
+}
+
+fn setting_label(title: impl Into<SharedString>, desc: Option<SharedString>, look: &Look) -> Div {
+    gpui_kit::component::v_flex()
+        .min_w_0()
+        .gap(space::XXS)
+        .child(
+            div()
+                .text_size(text::BODY)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(look.c(|p| p.text))
+                .child(title.into()),
+        )
+        .when_some(desc, |el, desc| {
+            el.child(
+                div()
+                    .text_size(text::DETAIL)
+                    .text_color(look.c(|p| p.text_muted))
+                    .child(desc),
+            )
+        })
+}
+
+/// A group of settings: a muted upper-case header over a panel card with
+/// a hairline border. Hairlines split the rows.
+pub fn settings_card(
+    id: impl Into<ElementId>,
+    header: Option<&str>,
+    rows: Vec<AnyElement>,
+    look: &Look,
+) -> AnyElement {
+    gpui_kit::component::v_flex()
+        .id(id)
+        .w_full()
+        .gap(space::SM)
+        .when_some(header, |el, header| el.child(section_header(header, look)))
+        .child(
+            gpui_kit::component::v_flex()
+                .w_full()
+                .bg(look.c(|p| p.panel))
+                .border_1()
+                .border_color(look.c(|p| p.border))
+                .rounded(size::RADIUS_LG)
+                .children(rows.into_iter().enumerate().map(|(ix, row)| {
+                    div()
+                        .w_full()
+                        .px(space::LG)
+                        .py(space::MD)
+                        .when(ix > 0, |el| {
+                            el.border_t_1().border_color(look.c(|p| p.border))
+                        })
+                        .child(row)
+                })),
+        )
+        .test_support()
+        .into_any_element()
+}
+
+/// The muted upper-case title of a settings group.
+pub fn section_header(title: &str, look: &Look) -> Div {
+    div()
+        .px(space::XS)
+        .text_size(text::DETAIL)
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(look.c(|p| p.text_muted))
+        .child(title.to_uppercase())
 }
 
 /// A muted note line.

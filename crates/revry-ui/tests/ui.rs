@@ -760,7 +760,7 @@ fn setup_of(app: &Entity<RevryApp>, cx: &mut TestAppContext) -> Entity<revry_ui:
 }
 
 #[gpui_kit::test]
-async fn wizard_first_card_has_language_and_theme(cx: &mut TestAppContext) {
+async fn wizard_first_card_detects_language_and_theme(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     cx.update(|cx| cx.set_reduce_motion(true));
@@ -769,8 +769,13 @@ async fn wizard_first_card_has_language_and_theme(cx: &mut TestAppContext) {
     let (handle, _app) = open(opts, cx).await;
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert!(window.find("language-picker").visible());
-        assert!(window.find(("theme", 0usize)).visible());
+        // The system gives the language and the theme: no card asks.
+        assert!(window.try_find("language-picker").is_none());
+        assert!(window.try_find(("theme", 0usize)).is_none());
+        // The first card asks what to record and shows the GPU.
+        assert!(window.find(("capture-mode", 0usize)).visible());
+        assert!(window.find("gpu-panel").visible());
+        assert!(window.find("wizard-count").visible());
     })
     .unwrap();
 }
@@ -793,10 +798,7 @@ async fn wizard_opens_on_first_launch_and_walks_the_steps(cx: &mut TestAppContex
         assert!(window.find("wizard").visible());
         assert!(window.try_find("rail").is_none(), "no library behind it");
         assert_eq!(window.find("wizard-back").disabled(), Some(true));
-        // Card 1 is language and look: go on to Capture.
-        window.click("wizard-next", cx);
-        window.render_frame(cx);
-        // Specific apps without an app blocks Next and says why.
+        // Card 1 asks what to record. Specific apps without an app blocks Next and says why.
         window.click(("capture-mode", 1usize), cx);
         window.render_frame(cx);
         let next = window.find("wizard-next");
@@ -816,7 +818,9 @@ async fn wizard_opens_on_first_launch_and_walks_the_steps(cx: &mut TestAppContex
         assert!(window.find(("app-chip", 0usize)).visible());
     })
     .unwrap();
-    for step in [Step::Audio, Step::Gpu, Step::Keys] {
+    // Four cards: Welcome, Audio, Keys, Updates.
+    assert_eq!(Step::ALL.len(), 4);
+    for step in [Step::Audio, Step::Keys] {
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
             window.click("wizard-next", cx);
@@ -830,7 +834,7 @@ async fn wizard_opens_on_first_launch_and_walks_the_steps(cx: &mut TestAppContex
         window.click("wizard-back", cx);
     })
     .unwrap();
-    cx.update(|cx| assert_eq!(setup.read(cx).mode(), Mode::Wizard(Step::Gpu)));
+    cx.update(|cx| assert_eq!(setup.read(cx).mode(), Mode::Wizard(Step::Audio)));
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         window.click("wizard-next", cx);
@@ -843,6 +847,7 @@ async fn wizard_opens_on_first_launch_and_walks_the_steps(cx: &mut TestAppContex
             window.find("change-key").visible(),
             "X11 has the key recorder"
         );
+        assert!(window.find("folder-input").visible());
         window.click("wizard-next", cx);
         window.render_frame(cx);
         assert!(window.find("update-mode").visible());
@@ -896,15 +901,14 @@ async fn settings_change_saves_config_and_recommended_resets(cx: &mut TestAppCon
         window.press("ctrl-,", cx);
         window.render_frame(cx);
         assert!(window.find("settings").visible());
-        let save = window.find("settings-save");
-        assert_eq!(save.disabled(), Some(true));
-        assert!(save.description().unwrap().contains("Nothing changed"));
+        // No changes: no save bar.
+        assert!(window.try_find("settings-save").is_none());
         // Recommended is disabled: the values are the defaults.
         assert_eq!(window.find("recommended").disabled(), Some(true));
         // 30 s replay length.
         window.click(("buffer", 1usize), cx);
         window.render_frame(cx);
-        assert_ne!(window.find("settings-save").disabled(), Some(true));
+        assert!(window.find("settings-save").visible());
         assert_ne!(window.find("recommended").disabled(), Some(true));
         window.click("settings-save", cx);
         window.render_frame(cx);
@@ -929,14 +933,15 @@ async fn settings_change_saves_config_and_recommended_resets(cx: &mut TestAppCon
         window.render_frame(cx);
         window.click("recommended", cx);
         window.render_frame(cx);
-        // Another category, then the Advanced drawer.
+        // The encoder drawer opens on its toggle.
+        window.click("advanced-toggle", cx);
+        window.render_frame(cx);
+        window.find(("num-input", 0usize));
+        // Another category: the Hotkeys card holds the input devices switch.
         window.click(("settings-category", 3usize), cx);
         window.render_frame(cx);
         assert!(window.find("folder-input").visible());
-        window.click("advanced-toggle", cx);
-        window.render_frame(cx);
-        // The status bar takes height from the page, so the switch can sit
-        // below the fold: it exists once the drawer is open.
+        window.find("hotkeys-card");
         window.find("evdev");
         window.press("escape", cx);
     })
@@ -977,6 +982,72 @@ async fn recording_settings(
     })
     .unwrap();
     (handle, app)
+}
+
+#[gpui_kit::test]
+async fn the_save_bar_shows_only_with_unsaved_changes(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let (handle, app) = recording_settings(dir.path(), cache.path(), cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        assert!(window.try_find("settings-footer").is_none());
+        window.click(("fps", 0usize), cx);
+        window.render_frame(cx);
+        assert!(window.find("settings-footer").visible());
+        assert!(window.find("settings-discard").visible());
+        // Discard drops the change and the bar.
+        window.click("settings-discard", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("settings-footer").is_none());
+    })
+    .unwrap();
+    let setup = setup_of(&app, cx);
+    cx.update(|cx| assert!(!setup.read(cx).is_dirty()));
+}
+
+#[gpui_kit::test]
+async fn the_gpu_selector_writes_the_gpu_key(cx: &mut TestAppContext) {
+    use revry_core::gpu::PciGpu;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let config_path = cache.path().join("config/revry/config.toml");
+    let (handle, app) = recording_settings(dir.path(), cache.path(), cx).await;
+    let setup = setup_of(&app, cx);
+    let uhd = PciGpu {
+        vendor_id: 0x8086,
+        device_id: 0x9bc5,
+        vram_bytes: None,
+    };
+    let rtx = PciGpu {
+        vendor_id: 0x10de,
+        device_id: 0x2684,
+        vram_bytes: None,
+    };
+    cx.update(|cx| setup.update(cx, |s, cx| s.set_gpus(vec![uhd, rtx], cx)));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        // Auto, iGPU, Intel, NVIDIA.
+        window.click(("gpu-choice", 3usize), cx);
+        window.render_frame(cx);
+        window.click("encode-software", cx);
+        window.render_frame(cx);
+        window.click("settings-save", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let saved = revry_core::Config::load(&config_path).unwrap();
+    assert_eq!(saved.gpu.as_deref(), Some("10de:2684"));
+    assert!(saved.encode.software);
+    // Reset to recommended goes back to Auto.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("recommended", cx);
+    })
+    .unwrap();
+    cx.update(|cx| {
+        assert_eq!(setup.read(cx).draft().gpu, None);
+        assert!(!setup.read(cx).draft().encode.software);
+    });
 }
 
 #[gpui_kit::test]
@@ -1333,9 +1404,6 @@ async fn running_app_picker_adds_an_app_to_the_allowlist(cx: &mut TestAppContext
         sound: false,
     };
     cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        // Past the Language and look card.
-        window.click("wizard-next", cx);
         window.render_frame(cx);
         window.click(("capture-mode", 1usize), cx);
         window.render_frame(cx);

@@ -1,6 +1,6 @@
-//! The first-launch wizard: six cards (spec section 3.4). It fills the
-//! window on the first start only (no `config.toml` yet). Settings can
-//! open it again.
+//! The first-launch wizard: four cards. It fills the window on the first
+//! start only (no `config.toml` yet). The language and the theme follow
+//! the system, so it does not ask for them. Settings can open it again.
 
 use gpui_kit::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -13,9 +13,9 @@ use gpui_kit::{
 
 use super::{Mode, Setup};
 use crate::i18n::{t, tf};
-use crate::setup::{self, Category, Step};
+use crate::setup::{self, Step};
 use crate::tokens::{Look, Motion, size, space, text};
-use crate::ui::widgets::{Eased, field_row, note, recommended_button};
+use crate::ui::widgets::{Eased, note, settings_card};
 
 impl Setup {
     /// Go to the next card, or finish on the last one.
@@ -122,109 +122,103 @@ impl Setup {
                     .into_any_element()
                 })
             }));
-        let (lead, rows): (&str, Vec<AnyElement>) = match step {
-            Step::Welcome => (
-                t("Pick your language and theme. You can change both later in Settings."),
-                vec![self.language_row(look, cx), self.theme_row(look, cx)],
-            ),
-            Step::Capture => (
-                t(
-                    "Choose what Revry keeps in the replay buffer. You can change it later in Settings.",
-                ),
-                self.capture_rows(true, look, cx),
-            ),
+        let card = |id: &'static str, header: Option<&'static str>, rows: Vec<AnyElement>| {
+            settings_card(id, header, rows, look)
+        };
+        let (lead, cards): (&str, Vec<AnyElement>) = match step {
+            Step::Welcome => {
+                let detected = tf(
+                    "Language: {0}. Theme: {1}. Change them any time in Settings.",
+                    &[&self.language.resolve().native_name(), &self.look.0.label()],
+                );
+                (
+                    t(
+                        "Revry keeps the last moments of your screen in memory. Press the save key and they become a clip.",
+                    ),
+                    vec![
+                        card(
+                            "capture-card",
+                            Some(t("Capture")),
+                            self.capture_rows(true, look, cx),
+                        ),
+                        card(
+                            "gpu-card",
+                            Some(t("GPU")),
+                            vec![self.gpu_summary(None, look)],
+                        ),
+                        note(detected, look).px(space::XS).into_any_element(),
+                    ],
+                )
+            }
             Step::Audio => {
                 let mut rows = self.audio_rows(look, cx);
                 rows.push(self.mic_row(look, cx));
                 (
-                    t(
-                        "Revry can keep each kind of sound on its own track, so a loud call does not ruin a clip.",
-                    ),
-                    rows,
+                    t("Each app gets its own track, so a loud call does not ruin a clip."),
+                    vec![card("audio-card", None, rows)],
                 )
             }
-            Step::Gpu => {
-                let in_use = setup::is_recommended(Category::Recording, &self.draft);
-                let button = recommended_button(
-                    "use-recommended",
-                    t("Use recommended"),
-                    t("Record with the tuned defaults for this GPU"),
-                    false,
-                    look,
-                    cx,
-                )
-                .on_click(
-                    cx.listener(|this, _, _, cx| this.reset_recommended(Category::Recording, cx)),
-                );
-                let control = h_flex().gap(space::MD).child(button).child(note(
-                    if in_use {
-                        t("In use: the defaults for this GPU.")
-                    } else {
-                        t("You changed the recording values.")
-                    },
-                    look,
-                ));
+            Step::Keys => {
+                let mut keys = vec![self.key_row(look, cx)];
+                // Without a shortcut portal the key needs /dev/input:
+                // say what that means for anti-cheat before it is on.
+                if self.opts.session == setup::Session::Wayland && !cfg!(windows) {
+                    keys.push(self.evdev_row(look, cx));
+                }
+                keys.push(self.sound_row(look, cx));
                 (
-                    t(
-                        "Revry has tuned defaults for each GPU family: codec, quality, frame rate and buffer length.",
-                    ),
+                    t("Where clips go, and the key that saves one."),
                     vec![
-                        field_row(t("Detected GPU"), None, self.gpu_panel(look), look)
-                            .into_any_element(),
-                        field_row(t("Profile"), None, control, look).into_any_element(),
-                        self.folder_row(look, cx),
-                        self.container_row(look, cx),
+                        card(
+                            "clips-card",
+                            Some(t("Clips")),
+                            vec![self.folder_row(look, cx), self.container_row(look, cx)],
+                        ),
+                        card("hotkeys-card", Some(t("Hotkeys")), keys),
                     ],
                 )
             }
-            Step::Keys => (
-                t(
-                    "Press the save key in a game to keep the last moments. A short sound tells you the clip is saved.",
-                ),
-                self.key_rows(look, cx),
-            ),
             Step::Updates => {
-                let mut rows = vec![self.start_with_system_row(t("Launch on startup"), look, cx)];
+                let mut rows = vec![
+                    self.start_with_system_row(t("Launch on startup"), look, cx),
+                    self.close_action_row(look, cx),
+                ];
                 rows.extend(self.update_mode_rows(look, cx));
-                rows.push(self.close_action_row(look, cx));
                 (
-                    t(
-                        "Choose whether Revry starts when you log in, how it checks for updates, and what closing the window does.",
-                    ),
-                    rows,
+                    t("Last step: when Revry runs, and how it updates."),
+                    vec![card("startup-card", None, rows)],
                 )
             }
         };
         let body = v_flex()
             .id(("wizard-card", step.index()))
             .w_full()
-            .gap(space::SM)
+            .gap(space::LG)
             .child(
-                div()
-                    .text_size(text::TITLE)
-                    .text_color(look.c(|p| p.text))
-                    .child(step.title()),
+                v_flex()
+                    .gap(space::XXS)
+                    .child(
+                        div()
+                            .text_size(text::READOUT)
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(look.c(|p| p.text))
+                            .child(step.title()),
+                    )
+                    .child(
+                        div()
+                            .text_size(text::BODY)
+                            .text_color(look.c(|p| p.text_muted))
+                            .child(lead),
+                    ),
             )
-            .child(
-                div()
-                    .pb(space::SM)
-                    .text_size(text::BODY)
-                    .text_color(look.c(|p| p.text_muted))
-                    .child(lead),
-            )
-            .children(rows)
+            .children(cards)
             .test_support();
         let card = div()
             .id("wizard-body")
             .w(size::SETUP_W)
-            // Grows with the page, so no text is cut. The wizard scrolls
-            // when the window is too short.
+            // Keeps Back and Next in place between short steps. A longer
+            // step grows; the wizard scrolls when the window is too short.
             .min_h(size::SETUP_BODY_H)
-            .p(space::XL)
-            .bg(look.c(|p| p.panel))
-            .border_1()
-            .border_color(look.c(|p| p.border))
-            .rounded(size::RADIUS_LG)
             .child(step_in(
                 body,
                 ("wizard-page", self.page_seq),
