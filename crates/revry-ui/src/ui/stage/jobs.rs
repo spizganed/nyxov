@@ -250,6 +250,19 @@ impl Stage {
         cx.notify();
     }
 
+    /// Stop the running job. Its result handler shows the message.
+    fn cancel_job(&mut self, cx: &mut Context<Self>) {
+        if let Some(job) = &self.job {
+            job.cancel();
+            cx.notify();
+        }
+    }
+
+    /// Whether the message under the deck is an error. None without one.
+    pub fn snack_error(&self) -> Option<bool> {
+        self.snack.as_ref().map(|s| s.error)
+    }
+
     /// Send a Shrink job for the open clip to the daemon.
     pub fn start_shrink(&mut self, target_mb: u32, cx: &mut Context<Self>) {
         self.start_shrink_inner(target_mb, false, cx);
@@ -522,9 +535,7 @@ impl Stage {
                     .outline()
                     .label(t("Cancel"))
                     .tooltip(t("Cancel (Esc)"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.dismiss(cx);
-                    })),
+                    .on_click(cx.listener(|this, _, _, cx| this.cancel_job(cx))),
             );
             return reveal(busy, ("actions-busy", self.job_seq as usize), cx);
         }

@@ -556,6 +556,41 @@ async fn shrink_needs_the_daemon_and_opens_a_popover(cx: &mut TestAppContext) {
     .unwrap();
 }
 
+#[gpui_kit::test]
+async fn cancel_button_cancels_the_running_job(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    video_clip(&dir.path().join("clip.mkv"), 1);
+    let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
+    let stage = cx.update(|cx| app.read(cx).stage().clone());
+    let info = revry_core::ipc::StatusInfo {
+        buffering: true,
+        paused: false,
+        halted: false,
+        buffer_seconds: 60,
+        retained_seconds: 0,
+        drops: 0,
+        hotkey_hint: None,
+    };
+    cx.update(|cx| app.update(cx, |app, cx| app.on_daemon(DaemonState::Running(info), cx)));
+    // The job result only lands once the executor runs, so Cancel comes first.
+    cx.update(|cx| stage.update(cx, |s, cx| s.start_shrink(20, cx)));
+    cx.update(|cx| assert!(stage.read(cx).job_source().is_some()));
+    // Cancel shows after the progress delay.
+    std::thread::sleep(Duration::from_millis(350));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("cancel-job", cx);
+    })
+    .unwrap();
+    wait_for(cx, handle, &app, "the cancel message", |app, cx| {
+        app.stage().read(cx).snack_error().is_some()
+    });
+    // A cancel is no error; the unreachable daemon alone would be one.
+    cx.update(|cx| assert_eq!(stage.read(cx).snack_error(), Some(false)));
+}
+
 fn setup_of(app: &Entity<RevryApp>, cx: &mut TestAppContext) -> Entity<revry_ui::ui::Setup> {
     cx.update(|cx| app.read(cx).setup().cloned().expect("a setup page"))
 }
