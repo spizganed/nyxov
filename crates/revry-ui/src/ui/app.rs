@@ -15,9 +15,9 @@ use gpui_kit::component::{Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, Animation, AnimationExt, AnyElement, AppContext, BoxShadow, ClipboardItem, Context,
-    Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement, MouseButton, ObjectFit,
-    ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
-    StyledImage, Task, Window, div, img, point, px,
+    Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement, ListAlignment, ListState,
+    MouseButton, ObjectFit, ParentElement, Render, SharedString, StatefulInteractiveElement,
+    Styled, StyledImage, Task, Window, div, img, list, point, px,
 };
 use jiff::civil::Date;
 use revry_core::Config;
@@ -123,7 +123,11 @@ pub struct RevryApp {
     /// Filtered and sorted indices into `clips`, refreshed on state changes.
     shown_cache: Vec<usize>,
     page: Page,
-    grid_scroll: ScrollHandle,
+    /// The grid list: only the lines in view render.
+    grid_list: ListState,
+    /// The grid lines and card width of the last frame.
+    grid_lines: Vec<GridLine>,
+    card_w: f32,
     /// Columns of the grid in the last frame, for the arrow keys.
     columns: usize,
     hover: Option<Hover>,
@@ -367,7 +371,9 @@ impl RevryApp {
             clips: Vec::new(),
             shown_cache: Vec::new(),
             page: Page::Library,
-            grid_scroll: ScrollHandle::new(),
+            grid_list: ListState::new(0, ListAlignment::Top, px(400.)),
+            grid_lines: Vec::new(),
+            card_w: 0.0,
             columns: 3,
             hover: None,
             star_pop: None,
@@ -1260,7 +1266,7 @@ impl RevryApp {
             .iter()
             .position(|l| matches!(l, GridLine::Row(r) if r.contains(&at)));
         if let Some(line) = line {
-            self.grid_scroll.scroll_to_item(line);
+            self.grid_list.scroll_to_reveal_item(line);
         }
     }
 
@@ -2068,8 +2074,8 @@ impl RevryApp {
             .into_any_element()
     }
 
-    /// The grid: day headers and rows of cards in one scroll area. Each
-    /// line is a direct child, so `grid_scroll` can scroll to a row.
+    /// The grid: day headers and rows of cards in one list. Only the lines
+    /// in view render; `grid_list` scrolls to a line.
     fn render_grid(
         &mut self,
         look: &Look,
@@ -2084,50 +2090,76 @@ impl RevryApp {
         self.columns = cols;
         let width = card_width(avail, cols, gap).floor();
         let lines = grid_lines(&self.groups(), cols);
-        let focused = self.focus.is_focused(window);
-        let lines: Vec<AnyElement> = lines
-            .into_iter()
-            .enumerate()
-            .map(|(ix, line)| match line {
-                GridLine::Header(label) => div()
-                    .id(("day", ix))
-                    .pt(space::LG)
-                    .pb(space::SM)
-                    .text_size(text::BODY)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(look.c(|p| p.text))
-                    .child(label)
-                    .test_support()
-                    .into_any_element(),
-                GridLine::Row(range) => h_flex()
+        if lines != self.grid_lines {
+            self.grid_list.reset(lines.len());
+            self.grid_lines = lines;
+            self.scroll_to_selected();
+        } else if width != self.card_w {
+            self.grid_list.remeasure();
+        }
+        self.card_w = width;
+        let look = *look;
+        div()
+            .id("clip-grid")
+            .flex_1()
+            .min_h_0()
+            .child(
+                list(
+                    self.grid_list.clone(),
+                    cx.processor(move |this, ix, window, cx| {
+                        this.render_grid_line(ix, gap, &look, window, cx)
+                    }),
+                )
+                .size_full()
+                .px(pad)
+                .pt(space::XXS)
+                .pb(space::XL),
+            )
+            .test_support()
+            .into_any_element()
+    }
+
+    /// Line `ix` of the grid: a day header or a row of cards.
+    fn render_grid_line(
+        &self,
+        ix: usize,
+        gap: f32,
+        look: &Look,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        match self.grid_lines.get(ix) {
+            Some(GridLine::Header(label)) => div()
+                .id(("day", ix))
+                .pt(space::LG)
+                .pb(space::SM)
+                .text_size(text::BODY)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(look.c(|p| p.text))
+                .child(label.clone())
+                .test_support()
+                .into_any_element(),
+            Some(GridLine::Row(range)) => {
+                let focused = self.focus.is_focused(window);
+                h_flex()
                     .id(("row", ix))
                     .gap(px(gap))
                     .pb(px(gap))
                     .items_start()
                     .children(
                         range
+                            .clone()
                             .map(|i| {
                                 let clip = &self.clips[self.shown_cache[i]];
-                                self.render_card(clip, width, focused, look, window, cx)
+                                self.render_card(clip, self.card_w, focused, look, window, cx)
                             })
                             .collect::<Vec<_>>(),
                     )
                     .test_support()
-                    .into_any_element(),
-            })
-            .collect();
-        v_flex()
-            .id("clip-grid")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.grid_scroll)
-            .px(pad)
-            .pt(space::XXS)
-            .pb(space::XL)
-            .children(lines)
-            .test_support()
-            .into_any_element()
+                    .into_any_element()
+            }
+            None => div().into_any_element(),
+        }
     }
 
     /// One card: thumbnail with the length, then title, size and date. It
