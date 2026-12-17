@@ -10,10 +10,10 @@
 //!
 //! Windows backend:
 //! - DXGI Desktop Duplication (`win_dxgi::DxgiCapture`): enumerates outputs
-//!   across all DXGI adapters (hybrid GPU and multi-monitor safe, falling back
-//!   to the primary output if the requested index is out of range) and
-//!   automatically recovers from `DXGI_ERROR_ACCESS_LOST` and
-//!   `DXGI_ERROR_NOT_CURRENTLY_AVAILABLE`.
+//!   across all DXGI adapters (hybrid GPU and multi-monitor safe). Without
+//!   an index it follows the monitor of the focused window; an index out of
+//!   range falls back to the primary output. Draws the mouse pointer, and
+//!   waits out the lock screen, UAC prompts and sleep without an error.
 //!
 //! Frames go to the consumer over a `crossbeam_channel` sender. Use a
 //! bounded channel: when it is full, the backend drops the frame and does
@@ -25,6 +25,8 @@
 
 pub mod backend;
 pub mod diagnostics;
+#[cfg(any(target_os = "windows", test))]
+mod dxgi_util;
 pub mod formats;
 pub mod frame;
 pub mod pacer;

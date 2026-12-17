@@ -45,7 +45,9 @@ jobs:
       FFMPEG_ZIP: ffmpeg-n8.1.4-24-ge1b5b997de-win64-gpl-shared-8.1.zip
       FFMPEG_SHA256: 10952B81BB45C69772EAE396F747CC707619A1009734E041F05F17D572EFE473
       LIBCLANG_PATH: C:\Program Files\LLVM\bin
-      RUSTFLAGS: -C link-arg=/STACK:16777216
+      # The C runtime is linked in: a fresh Windows without the VC++
+      # redistributable still starts Revry.
+      RUSTFLAGS: -C link-arg=/STACK:16777216 -C target-feature=+crt-static
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Cache FFmpeg 8.1

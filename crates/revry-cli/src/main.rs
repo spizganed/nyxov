@@ -35,6 +35,8 @@ enum Cmd {
         #[arg(long, default_value_t = 10, value_parser = clap::value_parser!(u32).range(1..))]
         target: u32,
     },
+    /// Stop the daemon and wait until it is gone
+    Quit,
     /// Print a paste-ready system and environment report
     Doctor,
     /// Run the daemon in this process (replaces `revry`)
@@ -60,6 +62,7 @@ fn run(cmd: Cmd) -> Result<(), String> {
         Cmd::Ui => return spawn_ui(),
         Cmd::Daemon => return exec_daemon(),
         Cmd::Doctor => return doctor::run(),
+        Cmd::Quit => return quit(&ipc::socket_path()),
         Cmd::Clip => Request::Clip,
         Cmd::Status => Request::Status,
         Cmd::Pause => Request::Pause,
@@ -122,6 +125,28 @@ fn send_to(path: &Path, req: &Request, timeout: Option<Duration>) -> Result<Resp
             return Ok(resp);
         }
     }
+}
+
+/// Ask the daemon to stop and wait up to 10 s until it no longer answers.
+/// No daemon running is success.
+fn quit(path: &Path) -> Result<(), String> {
+    if IpcStream::connect(path).is_err() {
+        return Ok(());
+    }
+    // The daemon may close the socket before it answers: only an error
+    // answer fails.
+    if let Ok(Response::Error(e)) = send_to(path, &Request::Shutdown, Some(Duration::from_secs(10)))
+    {
+        return Err(format!("daemon error: {e}"));
+    }
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while IpcStream::connect(path).is_ok() {
+        if std::time::Instant::now() >= until {
+            return Err("the daemon did not stop in 10 s".into());
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    Ok(())
 }
 
 /// Replace this process with `revry-daemon`: the one next to this binary,

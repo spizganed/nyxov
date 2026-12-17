@@ -269,7 +269,8 @@ fn upload_reports_progress() {
     assert_eq!(seen[0].eta_secs, Some(2));
     assert_eq!(seen[1].percent(), 100);
     assert_eq!(seen[1].eta_secs, None);
-    assert!(calls(&d).contains("copyto revry_dropbox:Revry/clip.mkv"));
+    // The leading `/` stays (the root on cloud backends, absolute on SFTP).
+    assert!(calls(&d).contains("copyto revry_dropbox:/Revry/clip.mkv"));
 }
 
 #[test]

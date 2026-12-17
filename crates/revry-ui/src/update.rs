@@ -600,6 +600,7 @@ pub fn install(kind: &InstallKind, release: &Release, key: &[u8]) -> Result<(), 
         _ => None,
     }
     .ok_or(t("This install cannot update itself."))?;
+    remove_old_stages(&dir);
     let stage = create_stage_dir(&dir)?;
     let result = stage_and_swap(kind, file, &expected, &dir, &stage);
     // Keep the staging dir when launching the Windows installer detached so we
@@ -608,6 +609,22 @@ pub fn install(kind: &InstallKind, release: &Release, key: &[u8]) -> Result<(), 
         let _ = fs::remove_dir_all(&stage);
     }
     result
+}
+
+/// Drop the staging dirs (with a full installer) earlier updates left.
+fn remove_old_stages(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        if e.file_name()
+            .to_string_lossy()
+            .starts_with(".revry-update-")
+            && let Err(err) = fs::remove_dir_all(e.path())
+        {
+            log::warn!("update: cannot remove {}: {err}", e.path().display());
+        }
+    }
 }
 
 fn create_stage_dir(dir: &Path) -> Result<PathBuf, String> {

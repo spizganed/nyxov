@@ -42,8 +42,48 @@ fn main() -> ExitCode {
         eprintln!("revry-ui: --bench needs --open <clip>");
         return ExitCode::FAILURE;
     }
+    #[cfg(target_os = "windows")]
+    if opts.bench.is_none() && focus_running_instance() {
+        return ExitCode::SUCCESS;
+    }
     revry_ui::run(opts);
     ExitCode::SUCCESS
+}
+
+/// When another revry-ui of this user runs and shows its window, bring it
+/// to the front and return true: this process should quit. `--open` is not
+/// forwarded.
+#[cfg(target_os = "windows")]
+fn focus_running_instance() -> bool {
+    use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+    use windows::Win32::System::Threading::CreateMutexW;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow,
+    };
+    use windows::core::w;
+    // SAFETY: plain Win32 calls with static wide strings. The mutex handle
+    // stays open until the process ends.
+    unsafe {
+        if CreateMutexW(None, false, w!("Local\\dev.revry.Revry.ui")).is_err()
+            || GetLastError() != ERROR_ALREADY_EXISTS
+        {
+            return false;
+        }
+        // The other instance may still be opening its window.
+        for _ in 0..30 {
+            if let Ok(hwnd) = FindWindowW(w!("GpuiFast::Window"), w!("Revry")) {
+                if IsIconic(hwnd).as_bool() {
+                    let _ = ShowWindow(hwnd, SW_RESTORE);
+                }
+                let _ = SetForegroundWindow(hwnd);
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    // No window showed up (the other one hangs or is closing): open ours
+    // rather than leave the user with nothing.
+    false
 }
 
 fn usage() -> ExitCode {

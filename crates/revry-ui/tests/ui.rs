@@ -1415,7 +1415,8 @@ async fn a_new_release_shows_a_note_that_explains_how_to_update(cx: &mut TestApp
     cx.update(|cx| assert!(app.read(cx).prefs().last_update_check > 0));
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert!(window.find("update-banner").visible());
+        // The banner rises in: it exists at once and fades to full view.
+        window.find("update-banner");
         // A package install cannot install: it shows How to update.
         assert!(window.try_find("update-install").is_none());
         window.click("update-how", cx);

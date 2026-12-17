@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::error::CloudError;
+use crate::error::{CloudError, short_answer};
 use crate::rclone::{Rclone, read_lossy_lines, validate_remote_name};
 
 /// Ask rclone to stop (SIGTERM on Unix) so it can clean up, then kill it
@@ -67,7 +67,7 @@ pub fn parse_progress_line(line: &str) -> Option<Progress> {
 fn parse_error_line(line: &str) -> Option<String> {
     let v: Value = serde_json::from_str(line).ok()?;
     if v.get("level")?.as_str()? == "error" {
-        return v.get("msg")?.as_str().map(str::to_string);
+        return short_answer(v.get("msg")?.as_str()?);
     }
     None
 }
@@ -96,7 +96,8 @@ impl Rclone {
             .file_name()
             .and_then(|n| n.to_str())
             .ok_or_else(|| CloudError::Parse("local file has no name".into()))?;
-        let folder = folder.trim_matches('/');
+        // A leading `/` stays: an absolute SFTP path.
+        let folder = folder.trim_end_matches('/');
         let dest = if folder.is_empty() {
             format!("{remote}:{name}")
         } else {

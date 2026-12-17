@@ -208,21 +208,28 @@ pub fn rename_target(path: &Path, name: &str) -> Result<PathBuf, String> {
         return Err(crate::i18n::t("That name is too long.").into());
     }
     let target = path.with_file_name(file);
-    if target != path && target.symlink_metadata().is_ok() {
+    // On Windows "Clip" names the file "clip": a case-only rename is fine.
+    let same_file = || {
+        path.canonicalize()
+            .is_ok_and(|p| target.canonicalize().is_ok_and(|t| t == p))
+    };
+    if target != path && target.symlink_metadata().is_ok() && !same_file() {
         return Err(crate::i18n::t("A file with that name exists. Pick another name.").into());
     }
     Ok(target)
 }
 
-/// Windows cannot make a file named like a device (`CON`, `com1.mkv`) or
-/// ending in a dot.
+/// Windows cannot make a file named like a device (`CON`, `com1.mkv`),
+/// ending in a dot, or with `< > " | ? *` or a control character.
 fn windows_forbids(name: &str) -> bool {
     const DEVICES: [&str; 22] = [
         "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
         "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
     ];
     let stem = name.split('.').next().unwrap_or(name).trim_end();
-    name.ends_with('.') || DEVICES.iter().any(|d| d.eq_ignore_ascii_case(stem))
+    name.ends_with('.')
+        || name.contains(|c: char| "<>\"|?*".contains(c) || c < ' ')
+        || DEVICES.iter().any(|d| d.eq_ignore_ascii_case(stem))
 }
 
 /// The display title of a clip file stem. A daemon name becomes
@@ -548,7 +555,20 @@ mod tests {
 
     #[test]
     fn windows_forbids_device_names_and_a_trailing_dot() {
-        for bad in ["CON", "nul", "Com1", "lpt9.part", "AUX ", "clip."] {
+        for bad in [
+            "CON",
+            "nul",
+            "Com1",
+            "lpt9.part",
+            "AUX ",
+            "clip.",
+            "a*b",
+            "a?",
+            "\"a\"",
+            "<a>",
+            "a|b",
+            "a\tb",
+        ] {
             assert!(super::windows_forbids(bad), "{bad}");
         }
         for ok in ["Console", "COM10", "my con", "clip"] {

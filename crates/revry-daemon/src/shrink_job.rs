@@ -128,14 +128,27 @@ pub fn run_child() -> ExitCode {
     }
 }
 
-/// Where `revry_encode::shrink::shrink` of process `pid` writes before the
-/// rename: `.<name>.<pid>.part` next to `output`.
-fn part_path(output: &Path, pid: u32) -> PathBuf {
+/// Remove the files `revry_encode::shrink::shrink` of process `pid` writes
+/// before the rename: `.<name>.<pid>.<seq>.part` next to `output`.
+fn remove_part_files(output: &Path, pid: u32) {
     let name = output.file_name().map_or_else(
         || "shrink".to_string(),
         |n| n.to_string_lossy().into_owned(),
     );
-    output.with_file_name(format!(".{name}.{pid}.part"))
+    let prefix = format!(".{name}.{pid}.");
+    let dir = output
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let n = e.file_name().to_string_lossy().into_owned();
+        if n.starts_with(&prefix) && n.ends_with(".part") {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
 }
 
 /// The parent side. Run the job in a child process. On stop or `gone`
@@ -231,7 +244,7 @@ pub fn run_in_child(
     }
     let status = child.wait();
     if killed {
-        let _ = std::fs::remove_file(part_path(&spec.output, pid));
+        remove_part_files(&spec.output, pid);
     }
     match result {
         Some(JobMsg::Done { bytes, encoder }) => Ok((bytes, encoder)),

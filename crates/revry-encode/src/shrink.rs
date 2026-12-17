@@ -1007,7 +1007,72 @@ impl TempDir {
 
 impl Drop for TempDir {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        if let Err(e) = std::fs::remove_dir_all(&self.0) {
+            log::warn!("shrink: cannot remove {}: {e}", self.0.display());
+        }
+    }
+}
+
+/// Is process `pid` gone? Where that cannot be told, a file untouched for a
+/// day counts as left behind.
+fn leftover(pid: Option<u32>, path: &Path) -> bool {
+    #[cfg(unix)]
+    if let Some(pid) = pid.and_then(|p| libc::pid_t::try_from(p).ok()) {
+        // SAFETY: signal 0 only checks that the process exists.
+        let alive = unsafe { libc::kill(pid, 0) } == 0
+            || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH);
+        return !alive;
+    }
+    let _ = pid;
+    std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|age| age > std::time::Duration::from_secs(24 * 3600))
+}
+
+/// Remove `revry-shrink-*` temp dirs and `.<name>.*.part` files next to
+/// `output` that a killed job left behind.
+fn sweep_leftovers(output: &Path) {
+    let pid_of = |s: &str| s.split('.').next().and_then(|p| p.parse::<u32>().ok());
+    let mut stale: Vec<PathBuf> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) {
+        for e in entries.flatten() {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if let Some(rest) = n.strip_prefix("revry-shrink-")
+                && leftover(
+                    rest.split('-').next().and_then(|p| p.parse().ok()),
+                    &e.path(),
+                )
+                && e.path().is_dir()
+            {
+                stale.push(e.path());
+            }
+        }
+    }
+    let name = output.file_name().map(|n| n.to_string_lossy().into_owned());
+    let dir = output.parent().filter(|d| !d.as_os_str().is_empty());
+    if let (Some(name), Ok(entries)) = (name, std::fs::read_dir(dir.unwrap_or(Path::new(".")))) {
+        let prefix = format!(".{name}.");
+        for e in entries.flatten() {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if let Some(rest) = n.strip_prefix(&prefix)
+                && n.ends_with(".part")
+                && leftover(pid_of(rest), &e.path())
+            {
+                stale.push(e.path());
+            }
+        }
+    }
+    for p in stale {
+        let r = if p.is_dir() {
+            std::fs::remove_dir_all(&p)
+        } else {
+            std::fs::remove_file(&p)
+        };
+        if let Err(e) = r {
+            log::warn!("shrink: cannot remove {}: {e}", p.display());
+        }
     }
 }
 
@@ -1344,6 +1409,7 @@ pub fn shrink(
     // Fail before any file is made when no encoder can run.
     init()?;
     usable_for(&opts.profile, opts.backend, opts.high_efficiency)?;
+    sweep_leftovers(output);
     // Write to a temporary file next to `output`. An existing `output` stays
     // until the job succeeds, and the rename replaces it in one step.
     let tmp = temp_output(output)?;

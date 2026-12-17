@@ -122,7 +122,7 @@ fn is_revry_token(token: &str) -> bool {
             .is_some_and(|c| !c.is_alphanumeric())
 }
 
-fn is_revry_name(raw: &str) -> bool {
+pub(crate) fn is_revry_name(raw: &str) -> bool {
     let lower = raw.trim().to_lowercase();
     if lower.is_empty() {
         return false;

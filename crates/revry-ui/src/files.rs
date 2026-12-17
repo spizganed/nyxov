@@ -14,8 +14,19 @@ use crate::thumbs;
 /// Move the clip file to the Trash and delete its cached thumbnails (they
 /// are made again when the clip comes back).
 pub fn trash_clip(clip: &Clip, thumbs_dir: &Path) -> Result<(), String> {
-    trash::delete(&clip.path)
-        .map_err(|e| crate::i18n::tf("Cannot move the clip to the Trash: {0}.", &[&e]))?;
+    #[cfg(target_os = "windows")]
+    let r = retry_in_use(
+        || trash::delete(&clip.path),
+        // HRESULTs of a sharing violation or access denied, plain and
+        // from the shell's copy engine (source side).
+        |e| {
+            matches!(e, trash::Error::Os { code, .. }
+                if matches!(*code as u32, 0x8007_0020 | 0x8007_0005 | 0x8027_0027 | 0x8027_0021))
+        },
+    );
+    #[cfg(not(target_os = "windows"))]
+    let r = trash::delete(&clip.path);
+    r.map_err(|e| crate::i18n::tf("Cannot move the clip to the Trash: {0}.", &[&e]))?;
     let strip = thumbs::strip_paths(thumbs_dir, clip, crate::tokens::size::STRIP_COUNT);
     for cache in std::iter::once(thumbs::cache_path(thumbs_dir, clip)).chain(strip) {
         let _ = std::fs::remove_file(cache);
@@ -57,17 +68,42 @@ pub fn rename_noreplace(from: &Path, to: &Path) -> Result<(), String> {
 pub fn rename_noreplace(from: &Path, to: &Path) -> Result<(), String> {
     use windows::Win32::Storage::FileSystem::{MOVE_FILE_FLAGS, MoveFileExW};
     use windows::core::HSTRING;
-    // SAFETY: both HSTRINGs are valid NUL-terminated wide strings that live
-    // across the call.
-    let r = unsafe { MoveFileExW(&HSTRING::from(from), &HSTRING::from(to), MOVE_FILE_FLAGS(0)) };
-    // The error is an HRESULT that wraps the Win32 code in its low 16 bits.
-    match r.map_err(|e| std::io::Error::from_raw_os_error(e.code().0 & 0xFFFF)) {
+    let (from, to) = (HSTRING::from(from), HSTRING::from(to));
+    let r = retry_in_use(
+        || {
+            // SAFETY: both HSTRINGs are valid NUL-terminated wide strings
+            // that live across the call.
+            unsafe { MoveFileExW(&from, &to, MOVE_FILE_FLAGS(0)) }
+                // The HRESULT wraps the Win32 code in its low 16 bits.
+                .map_err(|e| std::io::Error::from_raw_os_error(e.code().0 & 0xFFFF))
+        },
+        // ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION
+        |e| matches!(e.raw_os_error(), Some(5 | 32)),
+    );
+    match r {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             Err(crate::i18n::t("A file with that name exists. Pick another name.").into())
         }
         Err(e) => Err(crate::i18n::tf("Cannot rename the file: {0}.", &[&e])),
     }
+}
+
+/// Run `op` again for about a second while `in_use` says another handle
+/// holds the file: the player threads close the clip a moment after the
+/// stage closes.
+#[cfg(target_os = "windows")]
+fn retry_in_use<T, E>(
+    mut op: impl FnMut() -> Result<T, E>,
+    in_use: impl Fn(&E) -> bool,
+) -> Result<T, E> {
+    for _ in 0..10 {
+        match op() {
+            Err(e) if in_use(&e) => std::thread::sleep(std::time::Duration::from_millis(100)),
+            r => return r,
+        }
+    }
+    op()
 }
 
 /// Rename `from` to `to`, failing if `to` already exists.
@@ -258,7 +294,69 @@ pub fn copy_file_to_clipboard(path: &Path) -> Result<(), String> {
     )
 }
 
-#[cfg(not(target_os = "linux"))]
+/// Put the file on the clipboard as `CF_HDROP`, so Explorer and Discord
+/// paste the file.
+#[cfg(target_os = "windows")]
+pub fn copy_file_to_clipboard(path: &Path) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::Foundation::{GlobalFree, HANDLE};
+    use windows::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+    };
+    use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
+    use windows::Win32::System::Ole::CF_HDROP;
+    use windows::Win32::UI::Shell::DROPFILES;
+
+    let fail = |e: &dyn std::fmt::Display| {
+        crate::i18n::tf("Cannot copy the clip to the clipboard: {0}.", &[e])
+    };
+    let abs = std::path::absolute(path).map_err(|e| fail(&e))?;
+    // The file list: one wide path, then an empty one.
+    let mut list: Vec<u16> = abs.as_os_str().encode_wide().collect();
+    list.extend([0, 0]);
+    let header = std::mem::size_of::<DROPFILES>();
+    // SAFETY: the block holds the header and the list. After a successful
+    // SetClipboardData the system owns it; else it is freed here.
+    unsafe {
+        let mem = GlobalAlloc(GMEM_MOVEABLE, header + list.len() * 2).map_err(|e| fail(&e))?;
+        let ptr = GlobalLock(mem).cast::<u8>();
+        if ptr.is_null() {
+            let _ = GlobalFree(Some(mem));
+            return Err(fail(&std::io::Error::last_os_error()));
+        }
+        ptr.cast::<DROPFILES>().write_unaligned(DROPFILES {
+            pFiles: header as u32,
+            fWide: true.into(),
+            ..Default::default()
+        });
+        std::ptr::copy_nonoverlapping(list.as_ptr().cast::<u8>(), ptr.add(header), list.len() * 2);
+        let _ = GlobalUnlock(mem);
+        // Another app may hold the clipboard for a moment.
+        let mut open = OpenClipboard(None);
+        for _ in 0..10 {
+            if open.is_ok() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            open = OpenClipboard(None);
+        }
+        let set = open
+            .and_then(|()| {
+                let set = EmptyClipboard()
+                    .and_then(|()| SetClipboardData(u32::from(CF_HDROP.0), Some(HANDLE(mem.0))));
+                let _ = CloseClipboard();
+                set
+            })
+            .map(drop);
+        if let Err(e) = set {
+            let _ = GlobalFree(Some(mem));
+            return Err(fail(&e));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
 pub fn copy_file_to_clipboard(_path: &Path) -> Result<(), String> {
     Err(crate::i18n::t("File clipboard copy is only supported on Linux.").to_string())
 }

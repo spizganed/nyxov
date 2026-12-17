@@ -155,14 +155,17 @@ pub fn connect(
             } else {
                 NasSecret::Password(password.clone())
             };
-            let remote = rc.add_nas(&NasForm {
+            // Test and upload use the same normalised path.
+            let form = NasForm {
                 kind: *kind,
                 host: host.trim().to_string(),
                 user: user.trim().to_string(),
                 secret,
                 path: path.trim().to_string(),
-            })?;
-            if let Err(e) = rc.test_connection(&remote, path.trim(), TEST_TIMEOUT) {
+            }
+            .normalized();
+            let remote = rc.add_nas(&form)?;
+            if let Err(e) = rc.test_connection(&remote, &form.path, TEST_TIMEOUT) {
                 let _ = rc.remove_remote(&remote);
                 return Err(e);
             }
@@ -171,10 +174,12 @@ pub fn connect(
     }
 }
 
-/// Expand a leading `~/` to `$HOME/`.
+/// Expand a leading `~/` to the home folder (`HOME`, or `USERPROFILE` on Windows).
 fn expand_tilde(path: &str) -> String {
     if let Some(rest) = path.strip_prefix("~/")
         && let Some(home) = std::env::var_os("HOME")
+            .filter(|v| !v.is_empty())
+            .or_else(|| std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()))
     {
         return PathBuf::from(home)
             .join(rest)
@@ -189,7 +194,7 @@ pub fn disconnect(paths: &CloudPaths, name: &str) -> Result<(), CloudError> {
     paths.rclone()?.remove_remote(name)
 }
 
-/// Upload a clip into [`UPLOAD_FOLDER`] of `remote`.
+/// Upload a clip into [`UPLOAD_FOLDER`] of `remote`, below the folder the user chose for it.
 pub fn upload(
     paths: &CloudPaths,
     clip: &Path,
@@ -197,9 +202,14 @@ pub fn upload(
     on_progress: &mut dyn FnMut(Progress),
     cancel: &AtomicBool,
 ) -> Result<(), CloudError> {
-    paths
-        .rclone()?
-        .upload(clip, remote, UPLOAD_FOLDER, on_progress, cancel)
+    let rc = paths.rclone()?;
+    let base = rc.remote_path(remote);
+    let folder = if base.is_empty() {
+        UPLOAD_FOLDER.to_string()
+    } else {
+        format!("{base}/{UPLOAD_FOLDER}")
+    };
+    rc.upload(clip, remote, &folder, on_progress, cancel)
 }
 
 /// Upload a clip to a link host and return the link.
@@ -217,8 +227,7 @@ pub fn share(
 pub fn error_text(e: &CloudError) -> String {
     match e {
         CloudError::RcloneNotFound => {
-            crate::i18n::t("rclone is not installed. Install the rclone package, then try again.")
-                .into()
+            crate::i18n::t("rclone is missing. Reinstall Revry or install rclone.").into()
         }
         CloudError::DriveCredentialsRequired => crate::i18n::tf("{0}.", &[e]),
         CloudError::Timeout(what) => crate::i18n::tf(
@@ -231,10 +240,14 @@ pub fn error_text(e: &CloudError) -> String {
         ),
         CloudError::Share(m) => {
             let m = m.trim_end_matches('.');
-            crate::i18n::tf(
-                "{0}. Check the network, then try again or pick the other host.",
-                &[&m],
-            )
+            if e.is_network() {
+                crate::i18n::tf(
+                    "{0}. Check the network, then try again or pick the other host.",
+                    &[&m],
+                )
+            } else {
+                crate::i18n::tf("{0}. Try again or pick the other host.", &[&m])
+            }
         }
         CloudError::Cancelled => {
             crate::i18n::t("Upload cancelled. Part of the file may remain on the remote.").into()
@@ -398,6 +411,6 @@ mod tests {
 
     #[test]
     fn missing_rclone_says_what_to_do() {
-        assert!(error_text(&CloudError::RcloneNotFound).contains("Install"));
+        assert!(error_text(&CloudError::RcloneNotFound).contains("install rclone"));
     }
 }

@@ -185,7 +185,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            save_dir: PathBuf::from("~/Videos/Revry"),
+            save_dir: default_save_dir(),
             capture: CaptureMode::default(),
             container: ContainerKind::default(),
             audio_split: true,
@@ -440,6 +440,31 @@ pub fn state_dir() -> PathBuf {
     base.join("revry")
 }
 
+/// The default clip folder: `Revry` in the Videos folder. On Windows that
+/// is the Videos known folder, which OneDrive may move.
+fn default_save_dir() -> PathBuf {
+    #[cfg(windows)]
+    if let Some(videos) = videos_dir() {
+        return videos.join("Revry");
+    }
+    PathBuf::from("~/Videos/Revry")
+}
+
+#[cfg(windows)]
+fn videos_dir() -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{FOLDERID_Videos, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
+    // SAFETY: on success the call gives a NUL-terminated wide string, which
+    // is copied and then freed once.
+    unsafe {
+        let p = SHGetKnownFolderPath(&FOLDERID_Videos, KF_FLAG_DEFAULT, None).ok()?;
+        let dir = PathBuf::from(std::ffi::OsString::from_wide(p.as_wide()));
+        CoTaskMemFree(Some(p.0 as *const _));
+        Some(dir).filter(|d| d.is_absolute())
+    }
+}
+
 fn home_dir() -> Option<PathBuf> {
     #[cfg(windows)]
     {
@@ -639,7 +664,10 @@ mod tests {
 
     #[test]
     fn home_expands() {
-        let c = Config::default();
+        let c = Config {
+            save_dir: PathBuf::from("~/Videos/Revry"),
+            ..Config::default()
+        };
         assert_eq!(
             c.save_dir_in(Some(Path::new("/home/u"))),
             PathBuf::from("/home/u/Videos/Revry")

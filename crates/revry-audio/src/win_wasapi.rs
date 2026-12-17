@@ -52,7 +52,8 @@ use windows::core::{HRESULT, IUnknown, Interface, PWSTR, Ref, Result as WinResul
 use crate::graph::{NodeInfo, NodeKind};
 use crate::mixer::{CHANNELS, SAMPLE_RATE};
 use crate::monotonic_ns;
-use crate::rules::{RoutingRules, Track, classify};
+use crate::proc_tree::select_roots;
+use crate::rules::{RoutingRules, Track, classify, is_revry_name};
 
 const WAVE_FORMAT_IEEE_FLOAT: u16 = 3;
 const DESKTOP_NODE_ID: u32 = 1;
@@ -528,6 +529,8 @@ impl Drop for WasapiStream {
 struct AppStream {
     stream: WasapiStream,
     track: Track,
+    /// The exe at open time; another exe on the same pid is a reused pid.
+    exe: Option<String>,
 }
 
 struct ProcessEntry {
@@ -641,46 +644,6 @@ fn enumerate_sessions(enumerator: &IMMDeviceEnumerator) -> Vec<(u32, Option<Stri
     out
 }
 
-/// Picks the candidates to capture. Process loopback captures a whole
-/// process tree, so:
-/// - a candidate with an excluded descendant is dropped (the exclusion
-///   wins; its own children can still be captured),
-/// - a candidate with a captured ancestor is dropped on any track, as its
-///   audio is already in the ancestor's capture.
-fn dedupe_trees(
-    candidates: Vec<(u32, Track, NodeInfo)>,
-    excluded: &[u32],
-    procs: &HashMap<u32, ProcessEntry>,
-) -> Vec<(u32, Track, NodeInfo)> {
-    let blocked: HashSet<u32> = excluded
-        .iter()
-        .flat_map(|&pid| ancestors(pid, procs))
-        .collect();
-    let kept: Vec<_> = candidates
-        .into_iter()
-        .filter(|(pid, _, _)| !blocked.contains(pid))
-        .collect();
-    let kept_pids: HashSet<u32> = kept.iter().map(|(pid, _, _)| *pid).collect();
-    kept.into_iter()
-        .filter(|(pid, _, _)| !ancestors(*pid, procs).any(|a| kept_pids.contains(&a)))
-        .collect()
-}
-
-/// The ancestors of `pid`, nearest first (at most 64, stops at a loop back to `pid`).
-fn ancestors(pid: u32, procs: &HashMap<u32, ProcessEntry>) -> impl Iterator<Item = u32> + '_ {
-    let mut cur = pid;
-    std::iter::from_fn(move || {
-        let parent = procs.get(&cur)?.parent_pid;
-        // Stale parent pids (pid reuse) can form a loop.
-        if parent == 0 || parent == cur || parent == pid {
-            return None;
-        }
-        cur = parent;
-        Some(parent)
-    })
-    .take(64)
-}
-
 /// COM for this thread (multithreaded), released on drop. A thread that
 /// already runs COM in another mode keeps it.
 struct ComGuard(bool);
@@ -777,20 +740,32 @@ fn sync_app_streams(
     let sessions = enumerate_sessions(enumerator);
     let procs = snapshot_processes();
 
+    // Revry itself (save chime, clip preview) must never be in a capture,
+    // even before it opens a session. Explorer's tree holds every app
+    // started from the desktop, so it is never a capture root.
+    let mut blockers = vec![std::process::id()];
+    let mut skip = HashSet::new();
+    for (&pid, p) in &procs {
+        if is_revry_name(&p.exe) {
+            blockers.push(pid);
+        } else if p.exe.eq_ignore_ascii_case("explorer.exe") {
+            skip.insert(pid);
+        }
+    }
     let mut candidates = Vec::with_capacity(sessions.len());
-    let mut excluded = Vec::new();
     for (pid, display_name) in sessions {
         let node = app_node(pid, display_name, &procs);
         match classify(&node, rules, None) {
             Some(track) => candidates.push((pid, track, node)),
-            None => excluded.push(pid),
+            None => blockers.push(pid),
         }
     }
 
-    let desired = dedupe_trees(candidates, &excluded, &procs);
-    let desired_map: HashMap<u32, Track> = desired
+    let parents: HashMap<u32, u32> = procs.iter().map(|(&p, e)| (p, e.parent_pid)).collect();
+    let desired = select_roots(candidates, &blockers, &skip, &parents);
+    let desired_map: HashMap<u32, (&Track, &Option<String>)> = desired
         .iter()
-        .map(|(pid, track, _)| (*pid, track.clone()))
+        .map(|(pid, track, node)| (*pid, (track, &node.binary)))
         .collect();
 
     // Update visible node list.
@@ -809,20 +784,20 @@ fn sync_app_streams(
         *guard = list;
     }
 
-    // Remove streams for exited or newly excluded processes.
+    // Remove streams for exited, newly excluded or reused pids.
     app_streams.retain(|pid, stream| match desired_map.get(pid) {
-        Some(track) => {
-            if &stream.track != track {
-                stream.track = track.clone();
+        Some((track, exe)) if stream.exe == **exe => {
+            if stream.track != **track {
+                stream.track = (*track).clone();
             }
             true
         }
-        None => false,
+        _ => false,
     });
     failed_pids.retain(|pid, _| desired_map.contains_key(pid));
 
     // Open process loopback streams for newly appearing apps.
-    for (pid, track, _) in desired {
+    for (pid, track, node) in desired {
         if app_streams.contains_key(&pid)
             || failed_pids.get(&pid).is_some_and(|t| Instant::now() < *t)
         {
@@ -835,14 +810,31 @@ fn sync_app_streams(
                     track.title()
                 );
                 failed_pids.remove(&pid);
-                app_streams.insert(pid, AppStream { stream, track });
+                app_streams.insert(
+                    pid,
+                    AppStream {
+                        stream,
+                        track,
+                        exe: node.binary,
+                    },
+                );
             }
             Err(e) => {
-                log::warn!(
-                    "WASAPI process loopback failed for '{}' (pid={pid}): {e}",
-                    track.title()
+                // Warn once per pid; retries log at debug.
+                let retry = failed_pids
+                    .insert(pid, Instant::now() + ACTIVATION_RETRY)
+                    .is_some();
+                let level = if retry {
+                    log::Level::Debug
+                } else {
+                    log::Level::Warn
+                };
+                log::log!(
+                    level,
+                    "WASAPI process loopback failed for '{}' (pid={pid}), retrying in {}s: {e}",
+                    track.title(),
+                    ACTIVATION_RETRY.as_secs()
                 );
-                failed_pids.insert(pid, Instant::now() + ACTIVATION_RETRY);
             }
         }
     }
@@ -1017,73 +1009,6 @@ fn run_wasapi(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn procs(edges: &[(u32, u32)]) -> HashMap<u32, ProcessEntry> {
-        edges
-            .iter()
-            .map(|&(pid, parent_pid)| {
-                (
-                    pid,
-                    ProcessEntry {
-                        exe: format!("p{pid}.exe"),
-                        parent_pid,
-                    },
-                )
-            })
-            .collect()
-    }
-
-    fn cand(pid: u32, app: &str) -> (u32, Track, NodeInfo) {
-        let node = NodeInfo {
-            id: pid_to_node_id(pid),
-            serial: u64::from(pid),
-            node_name: app.into(),
-            kind: NodeKind::AppOutput,
-            app_name: None,
-            binary: None,
-        };
-        (pid, Track::App(app.into()), node)
-    }
-
-    fn pids(v: &[(u32, Track, NodeInfo)]) -> Vec<u32> {
-        let mut p: Vec<u32> = v.iter().map(|(pid, _, _)| *pid).collect();
-        p.sort();
-        p
-    }
-
-    #[test]
-    fn child_of_captured_parent_is_dropped_on_any_track() {
-        // Steam (10) launched a game (20) that launched a helper (30).
-        let procs = procs(&[(10, 1), (20, 10), (30, 20)]);
-        let out = dedupe_trees(
-            vec![cand(10, "Steam"), cand(20, "Game"), cand(30, "Game")],
-            &[],
-            &procs,
-        );
-        assert_eq!(pids(&out), vec![10]);
-    }
-
-    #[test]
-    fn excluded_child_blocks_its_ancestors() {
-        // Parent 10 has an excluded child 20 and a routed child 30.
-        let procs = procs(&[(10, 1), (20, 10), (30, 10)]);
-        let out = dedupe_trees(vec![cand(10, "Launcher"), cand(30, "Game")], &[20], &procs);
-        assert_eq!(pids(&out), vec![30]);
-    }
-
-    #[test]
-    fn unrelated_apps_are_kept() {
-        let procs = procs(&[(10, 1), (20, 1)]);
-        let out = dedupe_trees(vec![cand(10, "A"), cand(20, "B")], &[], &procs);
-        assert_eq!(pids(&out), vec![10, 20]);
-    }
-
-    #[test]
-    fn parent_loop_terminates() {
-        let procs = procs(&[(10, 20), (20, 10)]);
-        let out = dedupe_trees(vec![cand(10, "A")], &[], &procs);
-        assert_eq!(pids(&out), vec![10]);
-    }
 
     #[test]
     fn packet_pts_uses_qpc_position() {

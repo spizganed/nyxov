@@ -12,7 +12,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 use ureq::{Agent, SendBody};
 
-use crate::error::CloudError;
+use crate::error::{CloudError, short_answer};
 use crate::upload::Progress;
 
 const MIB: u64 = 1024 * 1024;
@@ -160,8 +160,21 @@ fn parse_url(body: &str) -> Result<String, CloudError> {
     if t.starts_with("https://") && !t.contains(char::is_whitespace) {
         return Ok(t.to_string());
     }
-    let shown: String = t.chars().take(120).collect();
-    Err(CloudError::Share(format!("the host answered: {shown}")))
+    Err(CloudError::Share(match short_answer(t) {
+        Some(answer) => format!("the host answered: {answer}"),
+        None => "the host sent no link".into(),
+    }))
+}
+
+/// A short hint for the HTTP status of a refused upload.
+fn status_hint(status: u16) -> Option<&'static str> {
+    match status {
+        413 => Some("The file is too big for this host."),
+        429 => Some("Too many uploads. Wait a minute."),
+        403 => Some("The host blocked the upload."),
+        500..=599 => Some("The host is down or busy. Try later."),
+        _ => None,
+    }
 }
 
 /// Counts the bytes of the file, reports them and stops on cancel.
@@ -284,11 +297,13 @@ pub fn share(
         .read_to_string()
         .map_err(|e| CloudError::Share(format!("no answer from {}: {e}", host.name())))?;
     if !(200..300).contains(&status) {
-        let shown: String = text.trim().chars().take(120).collect();
-        return Err(CloudError::Share(format!(
-            "{} refused the file (HTTP {status}): {shown}",
-            host.name()
-        )));
+        let mut msg = format!("{} refused the file (HTTP {status})", host.name());
+        if let Some(hint) = status_hint(status) {
+            msg = format!("{msg}. {hint}");
+        } else if let Some(answer) = short_answer(&text) {
+            msg = format!("{msg}: {answer}");
+        }
+        return Err(CloudError::Share(msg));
     }
     parse_url(&text)
 }
@@ -353,5 +368,31 @@ mod tests {
         ] {
             assert!(matches!(parse_url(bad), Err(CloudError::Share(_))), "{bad}");
         }
+    }
+
+    #[test]
+    fn statuses_get_a_hint() {
+        assert_eq!(
+            status_hint(522),
+            Some("The host is down or busy. Try later.")
+        );
+        assert_eq!(status_hint(413), Some("The file is too big for this host."));
+        assert_eq!(status_hint(404), None);
+    }
+
+    #[test]
+    fn a_web_page_answer_is_not_shown() {
+        let page = "<!DOCTYPE html>\n<html><head><title>502</title></head></html>";
+        assert_eq!(short_answer(page), None);
+        assert_eq!(short_answer("  <html>x</html>"), None);
+        assert_eq!(short_answer(""), None);
+        assert_eq!(
+            short_answer("File too large.\nmore"),
+            Some("File too large.".into())
+        );
+        let Err(CloudError::Share(msg)) = parse_url(page) else {
+            panic!("a page is no link");
+        };
+        assert!(!msg.contains('<'), "{msg}");
     }
 }

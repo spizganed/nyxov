@@ -57,6 +57,8 @@ Source: "{#StageDir}\*.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\FFmpeg-LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\ffmpeg.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\FFmpeg-SOURCE.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StageDir}\rclone.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StageDir}\rclone-COPYING.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion
 
 [Icons]
@@ -166,11 +168,14 @@ begin
   RevryExe := ExpandConstant('{app}\revry.exe');
   if FileExists(RevryExe) then
   begin
-    Exec(RevryExe, 'quit', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-    Sleep(300);
+    { `revry quit` waits up to 10 s until the daemon is gone. A revry.exe
+      older than rc.14 has no `quit`: give a clip save time to finish
+      before the forced stop below. }
+    if not Exec(RevryExe, 'quit', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
+      Sleep(1500);
   end;
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM revry-daemon.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM revry-ui.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM revry-daemon.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM revry-ui.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Sleep(200);
 end;
 

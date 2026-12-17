@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::error::CloudError;
+use crate::error::{CloudError, short_answer};
 use crate::nas::NasKind;
 use crate::oauth::OAuthProvider;
 
@@ -50,7 +50,7 @@ const RCLONE_BIN: &str = "rclone.exe";
 #[cfg(not(windows))]
 const RCLONE_BIN: &str = "rclone";
 
-/// Find `rclone`: first in `PATH`, then next to the running binary.
+/// Find `rclone`: the bundled copy next to the running binary first, then `PATH`.
 pub fn locate_rclone() -> Result<PathBuf, CloudError> {
     let exe_dir = std::env::current_exe()
         .ok()
@@ -59,16 +59,13 @@ pub fn locate_rclone() -> Result<PathBuf, CloudError> {
 }
 
 pub(crate) fn locate_in(path_var: Option<OsString>, exe_dir: Option<&Path>) -> Option<PathBuf> {
-    let mut candidates: Vec<PathBuf> = path_var
-        .map(|p| {
-            std::env::split_paths(&p)
-                .map(|d| d.join(RCLONE_BIN))
-                .collect()
-        })
-        .unwrap_or_default();
+    let mut candidates: Vec<PathBuf> = Vec::new();
     if let Some(dir) = exe_dir {
         candidates.push(dir.join(RCLONE_BIN));
         candidates.push(dir.join("../libexec/revry").join(RCLONE_BIN));
+    }
+    if let Some(p) = path_var {
+        candidates.extend(std::env::split_paths(&p).map(|d| d.join(RCLONE_BIN)));
     }
     candidates.into_iter().find(|c| is_executable(c))
 }
@@ -144,6 +141,12 @@ impl Rclone {
         let mut c = Command::new(bin);
         c.arg("--config").arg(config);
         c.stdin(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            // CREATE_NO_WINDOW: no console flash, and no console to close.
+            c.creation_flags(0x0800_0000);
+        }
         c
     }
 
@@ -259,10 +262,9 @@ pub(crate) fn rclone_error(o: &Output) -> CloudError {
         .stderr
         .lines()
         .rev()
-        .find(|l| !l.trim().is_empty())
-        .unwrap_or("no message")
-        .trim()
-        .to_string();
+        .filter(|l| !l.trim().is_empty())
+        .find_map(short_answer)
+        .unwrap_or_else(|| "no message".into());
     CloudError::Rclone {
         code: o.code,
         message,
@@ -528,7 +530,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn locate_prefers_path_then_bundled() {
+    fn locate_prefers_bundled_then_path() {
         let a = tempfile::tempdir().unwrap();
         let b = tempfile::tempdir().unwrap();
         let mk = |d: &Path| {
@@ -541,8 +543,38 @@ mod tests {
         let pa = mk(a.path());
         let pb = mk(b.path());
         let path = std::env::join_paths([a.path()]).unwrap();
-        assert_eq!(locate_in(Some(path), Some(b.path())), Some(pa));
+        assert_eq!(
+            locate_in(Some(path.clone()), Some(b.path())),
+            Some(pb.clone())
+        );
+        assert_eq!(locate_in(Some(path), None), Some(pa));
         assert_eq!(locate_in(None, Some(b.path())), Some(pb));
         assert_eq!(locate_in(None, None), None);
+    }
+}
+
+#[cfg(test)]
+mod error_tests {
+    use super::*;
+
+    #[test]
+    fn rclone_error_drops_log_prefix_and_pages() {
+        let o = Output {
+            stdout: String::new(),
+            stderr: "x\n2026/12/17 01:02:03 CRITICAL: Failed to create file system\n".into(),
+            code: Some(1),
+        };
+        let CloudError::Rclone { message, .. } = rclone_error(&o) else {
+            panic!()
+        };
+        assert_eq!(message, "Failed to create file system");
+        let o = Output {
+            stderr: "<html>bad gateway</html>".into(),
+            ..o
+        };
+        let CloudError::Rclone { message, .. } = rclone_error(&o) else {
+            panic!()
+        };
+        assert_eq!(message, "no message");
     }
 }

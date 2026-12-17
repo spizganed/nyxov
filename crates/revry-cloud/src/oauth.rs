@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use serde::Deserialize;
 
-use crate::error::CloudError;
+use crate::error::{CloudError, short_answer};
 use crate::rclone::{
     Rclone, TempConfig, rclone_error, read_ini_section, read_lossy_lines, restrict_config,
     upsert_ini_section, validate_ini_value, wait_deadline,
@@ -179,12 +179,16 @@ impl Rclone {
             remote.clone(),
             provider.rclone_type().into(),
             "--non-interactive".into(),
+            // The UI opens the URL itself.
+            "--auth-no-open-browser".into(),
         ];
         let mut q = self.turn(&staging.path, &args, &envs, on_url)?;
 
         for _ in 0..MAX_TURNS {
             if !q.error.is_empty() {
-                return Err(CloudError::OAuth(q.error));
+                return Err(CloudError::OAuth(
+                    short_answer(&q.error).unwrap_or_else(|| "no message".into()),
+                ));
             }
             if q.is_done() {
                 let mut pairs = read_ini_section(&staging.path, &remote)?;
@@ -212,6 +216,7 @@ impl Rclone {
                 "--result",
                 &result,
                 "--non-interactive",
+                "--auth-no-open-browser",
             ]
             .map(String::from)
             .to_vec();
