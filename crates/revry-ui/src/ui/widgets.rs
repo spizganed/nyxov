@@ -12,7 +12,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Animation, AnimationExt, AnyElement};
 use gpui_kit::{
     App, ClipboardItem, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement,
-    ParentElement, Rems, RenderOnce, SharedString, Stateful, Styled, Window, div, relative,
+    ParentElement, Rems, RenderOnce, SharedString, Stateful, Styled, Window, div, relative, rems,
     transparent_black,
 };
 
@@ -232,8 +232,8 @@ impl Segment {
 /// `selected` colour that slides to the selected segment (Slide). No
 /// selection hides the thumb (a custom value). `on_pick` gets the index.
 ///
-/// Each segment is at least `width` wide. A longer label (a translation)
-/// makes every segment as wide as it, so no label is cut.
+/// The segments share `width` × count. A narrow row (a large interface
+/// size) shrinks them down to their labels, so no label is cut.
 pub fn segmented(
     id: &'static str,
     segments: Vec<Segment>,
@@ -257,7 +257,6 @@ pub fn segmented(
             disabled,
             look,
         )
-        .min_w(width)
         .h_full()
         .label(s.label)
         .tooltip(tip)
@@ -271,7 +270,8 @@ pub fn segmented(
         // 1 / count of the track.
         .grid()
         .grid_cols_min_content(count as u16)
-        .flex_shrink_0()
+        .w(rems(width.0 * count as f32))
+        .max_w_full()
         .h(size::SEGMENT_H)
         .p(space::XXS)
         .bg(look.c(|p| p.canvas))
@@ -338,14 +338,24 @@ pub fn setting_row(
     control: impl IntoElement,
     look: &Look,
 ) -> Div {
+    // A control too wide for the row (a large interface size, a long
+    // translation) wraps under the label instead of covering it.
     h_flex()
         .w_full()
+        .flex_wrap()
         .gap(space::LG)
-        .child(setting_label(title, desc, look).flex_1())
         .child(
+            setting_label(title, desc, look)
+                .flex_1()
+                .min_w(size::LABEL_MIN_W),
+        )
+        .child(
+            // Shrinks on a line of its own, so a segmented control
+            // inside fits the row.
             gpui_kit::component::v_flex()
-                .flex_shrink_0()
-                .max_w(relative(0.68))
+                .min_w_0()
+                .ml_auto()
+                .max_w_full()
                 .items_end()
                 .child(control),
         )

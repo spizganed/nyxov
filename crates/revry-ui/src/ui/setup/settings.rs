@@ -198,6 +198,7 @@ impl Setup {
                 t("Replay length"),
                 Some(buffer_hint),
                 v_flex()
+                    .max_w_full()
                     .items_end()
                     .gap(space::SM)
                     .child(buffer_control)
@@ -211,6 +212,7 @@ impl Setup {
                 t("Frame rate"),
                 Some(t("Match your game or monitor.").into()),
                 v_flex()
+                    .max_w_full()
                     .items_end()
                     .gap(space::SM)
                     .child(fps_control)

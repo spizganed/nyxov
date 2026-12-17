@@ -396,6 +396,9 @@ pub mod size {
     /// Space under the last settings card, so the unsaved-changes bar
     /// does not cover it.
     pub const DIRTY_BAR_ROOM: Rems = rems(6.);
+    /// Least width of the label of a settings row. A wider control wraps
+    /// under the label.
+    pub const LABEL_MIN_W: Rems = rems(12.);
     /// Text field of a settings row (folder, host, app name).
     pub const FIELD_W: Rems = rems(24.);
     /// A segment with a longer label (durations, quality).

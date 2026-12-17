@@ -2058,10 +2058,11 @@ impl Setup {
             },
         );
         let control = v_flex()
+            .max_w_full()
             .items_end()
             .gap(space::SM)
             .child(
-                h_flex().gap(space::MD).child(picker).child(
+                h_flex().max_w_full().gap(space::MD).child(picker).child(
                     Button::new("play-cue")
                         .ghost()
                         .icon(gpui_kit::component::Icon::empty().path(crate::assets::VOLUME_ON))
