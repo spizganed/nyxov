@@ -873,7 +873,8 @@ impl Daemon {
     fn cue(&self, path: &Path) {
         let (sound, notify, volume) =
             (self.cue_sound(), self.config.notify, self.config.cue_volume);
-        if sound == CueSound::Off && !notify {
+        // Unit tests save clips: no real sound or desktop notification from them.
+        if cfg!(test) || (sound == CueSound::Off && !notify) {
             return;
         }
         let path = path.to_path_buf();
@@ -888,6 +889,9 @@ impl Daemon {
     }
 
     pub(crate) fn cue_error(&self, reason: &str) {
+        if cfg!(test) {
+            return;
+        }
         let chime = self.cue_sound() != CueSound::Off;
         let reason = reason.to_string();
         let _ = std::thread::Builder::new()
