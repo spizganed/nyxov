@@ -19,9 +19,10 @@ pub const MAX_FRAME_SIZE: u32 = 1024 * 1024;
 /// The frame format version. `postcard` is not self-describing, so bump
 /// this when `Request` or `Response` change. A peer with another version
 /// gets a clear error, not a garbled message.
-pub const PROTOCOL_VERSION: u8 = 2;
+pub const PROTOCOL_VERSION: u8 = 3;
 
-/// A command from a client to the daemon.
+/// A command from a client to the daemon. Add new variants at the end:
+/// `stop_outdated` relies on `Shutdown` keeping its index.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Request {
     Clip,
@@ -44,6 +45,9 @@ pub enum Request {
     },
     /// Open the desktop GlobalShortcuts portal configuration UI (Wayland).
     ConfigureShortcuts,
+    /// Pause a running buffer, resume a paused one. The daemon answers
+    /// `Response::Status` with the new state.
+    Toggle,
 }
 
 /// The editor state that a Shrink job applies before the size target.
@@ -539,6 +543,7 @@ mod tests {
             Request::Status,
             Request::Pause,
             Request::Resume,
+            Request::Toggle,
             Request::Shutdown,
             Request::Info,
             Request::Restart,

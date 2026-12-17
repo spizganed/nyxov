@@ -191,9 +191,7 @@ fn run(daemon: &Arc<Daemon>) {
                 });
             } else if id == pause.id() {
                 let d = Arc::clone(daemon);
-                let s = d.status();
-                let resume = s.paused || s.halted;
-                std::thread::spawn(move || d.set_paused(!resume));
+                std::thread::spawn(move || d.toggle_paused());
                 next_update = Instant::now();
             } else if id == ui.id() {
                 spawn_ui();

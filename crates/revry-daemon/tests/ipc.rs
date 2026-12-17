@@ -120,6 +120,17 @@ fn synthetic_clip_round_trip() {
     };
     assert!(!s.paused && s.buffering, "{s:?}");
 
+    // Toggle pauses a running buffer and answers with the new state, then
+    // resumes it.
+    let Response::Status(s) = call(&mut c, &Request::Toggle) else {
+        panic!("no status");
+    };
+    assert!(s.paused && !s.buffering, "{s:?}");
+    let Response::Status(s) = call(&mut c, &Request::Toggle) else {
+        panic!("no status");
+    };
+    assert!(!s.paused, "{s:?}");
+
     assert_eq!(call(&mut c, &Request::Shutdown), Response::Ok);
     server.join().unwrap();
 }

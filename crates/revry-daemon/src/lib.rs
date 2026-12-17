@@ -609,6 +609,12 @@ impl Daemon {
         }
     }
 
+    /// Pause a running (or waiting) buffer; resume a paused or halted one.
+    pub fn toggle_paused(&self) {
+        let s = self.status();
+        self.set_paused(!(s.paused || s.halted));
+    }
+
     pub fn status(&self) -> StatusInfo {
         let g = lock(&self.inner);
         let cap = self.spec.as_ref().map_or(u32::MAX, |s| s.buffer_seconds);
@@ -825,6 +831,10 @@ impl Daemon {
             Request::Resume => {
                 self.set_paused(false);
                 Response::Ok
+            }
+            Request::Toggle => {
+                self.toggle_paused();
+                Response::Status(self.status())
             }
             Request::Shutdown => {
                 self.request_stop();
@@ -1115,23 +1125,34 @@ pub fn run(listener: &IpcListener, daemon: &Arc<Daemon>, desktop: bool) {
         }
     };
     if desktop {
-        let d = Arc::clone(daemon);
-        let trigger: hotkey::Trigger = Arc::new(move || {
-            let d = Arc::clone(&d);
-            // Save off the hotkey thread so the next press is not lost.
-            let _ = std::thread::Builder::new()
-                .name("revry-hotkey-clip".into())
-                .spawn(move || {
-                    if let Err(e) = d.clip() {
-                        log::warn!("hotkey clip: {e}");
-                        d.cue_error(&e);
-                    }
-                });
+        // Each action runs off the hotkey thread so the next press is not lost.
+        let action = |name: &'static str, f: fn(&Daemon)| -> hotkey::Trigger {
+            let d = Arc::clone(daemon);
+            Arc::new(move || {
+                let d = Arc::clone(&d);
+                let _ = std::thread::Builder::new()
+                    .name(name.into())
+                    .spawn(move || f(&d));
+            })
+        };
+        let save = action("revry-hotkey-clip", |d| {
+            if let Err(e) = d.clip() {
+                log::warn!("hotkey clip: {e}");
+                d.cue_error(&e);
+            }
         });
+        let toggle_buffer = action("revry-hotkey-buffer", Daemon::toggle_paused);
+        let keys = &daemon.config.hotkey;
         hotkey::start(
-            &daemon.config.hotkey.save_clip,
-            daemon.config.hotkey.evdev,
-            trigger,
+            vec![
+                (hotkey::SAVE_CLIP, keys.save_clip.clone(), save),
+                (
+                    hotkey::TOGGLE_BUFFER,
+                    keys.toggle_buffer.clone(),
+                    toggle_buffer,
+                ),
+            ],
+            keys.evdev,
             Arc::clone(&daemon.hotkey),
             daemon.hotkey_configure.clone(),
         );

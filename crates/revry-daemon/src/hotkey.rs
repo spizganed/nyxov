@@ -1,8 +1,10 @@
-//! Global hotkeys.
+//! Global hotkeys: save a clip, pause or resume the buffer, start or stop
+//! a full recording.
 //!
-//! One backend runs for a session:
-//! - Wayland: the `GlobalShortcuts` portal binds `save-clip` with the
-//!   configured key as the preferred trigger.
+//! One backend runs for a session and binds all keys:
+//! - Wayland: the `GlobalShortcuts` portal binds `save-clip`,
+//!   `toggle-buffer` and `toggle-recording` with the configured keys as
+//!   the preferred triggers.
 //! - X11: `XGrabKey` on the root window.
 //! - evdev (opt-in, `hotkey.evdev = true`): reads `/dev/input/event*`.
 //!   The user must be in the `input` group. It starts only when the
@@ -134,6 +136,30 @@ pub fn bind_hint(desktop: &str, hotkey: &Hotkey, app_id: &str) -> String {
 /// The callback a backend calls on a key press.
 pub type Trigger = Arc<dyn Fn() + Send + Sync>;
 
+/// The portal id of the save key. The hotkey state ([`HotkeyInfo`])
+/// describes this key only.
+pub const SAVE_CLIP: &str = "save-clip";
+pub const TOGGLE_BUFFER: &str = "toggle-buffer";
+pub const TOGGLE_RECORDING: &str = "toggle-recording";
+
+/// One bound key: its portal id, the key, and what it does.
+#[derive(Clone)]
+pub struct Binding {
+    pub id: &'static str,
+    pub hotkey: Hotkey,
+    pub trigger: Trigger,
+}
+
+/// The shortcut description that the desktop shows for `id`.
+#[cfg(target_os = "linux")]
+fn description(id: &str) -> &'static str {
+    match id {
+        TOGGLE_BUFFER => t("Pause or resume the Revry replay buffer"),
+        TOGGLE_RECORDING => t("Start or stop a Revry full recording"),
+        _ => t("Save a Revry clip"),
+    }
+}
+
 /// Called when a backend ends without a working hotkey.
 #[cfg(target_os = "linux")]
 type Fallback = Box<dyn FnOnce() + Send>;
@@ -166,15 +192,21 @@ impl ConfigureHandle {
 }
 
 /// Start the hotkey backends for this session. Returns at once; each
-/// backend runs on its own thread.
+/// backend runs on its own thread. `keys` holds the portal id, the
+/// configured key and the action of each binding; the first is the save
+/// key. An empty key leaves its binding out. A bad save key binds
+/// nothing; another bad key is left out with a log line.
 pub fn start(
-    spec: &str,
+    keys: Vec<(&'static str, String, Trigger)>,
     evdev: bool,
-    trigger: Trigger,
     info: SharedInfo,
     configure: ConfigureHandle,
 ) {
-    let hotkey = match Hotkey::parse(spec) {
+    let mut keys = keys.into_iter();
+    let Some((_, spec, trigger)) = keys.next() else {
+        return;
+    };
+    let hotkey = match Hotkey::parse(&spec) {
         Ok(h) => h,
         Err(e) => {
             log::warn!("hotkey: {e}; {FALLBACK_HINT}");
@@ -189,33 +221,54 @@ pub fn start(
             return;
         }
     };
+    let mut binds = vec![Binding {
+        id: SAVE_CLIP,
+        hotkey,
+        trigger,
+    }];
+    for (id, spec, trigger) in keys.filter(|(_, spec, _)| !spec.trim().is_empty()) {
+        match Hotkey::parse(&spec) {
+            Ok(hotkey) if binds.iter().any(|b| b.hotkey == hotkey) => {
+                log::warn!(
+                    "hotkey: {id}: {} is already bound; left out",
+                    hotkey.label()
+                );
+            }
+            Ok(hotkey) => binds.push(Binding {
+                id,
+                hotkey,
+                trigger,
+            }),
+            Err(e) => log::warn!("hotkey: {id}: {e}; left out"),
+        }
+    }
     #[cfg(target_os = "linux")]
     {
         let env = |n: &str| std::env::var_os(n).is_some_and(|v| !v.is_empty());
         let fallback: Fallback = if evdev {
-            let (h, t, i) = (hotkey.clone(), Arc::clone(&trigger), Arc::clone(&info));
-            Box::new(move || evdev::spawn(h, t, i))
+            let (b, i) = (binds.clone(), Arc::clone(&info));
+            Box::new(move || evdev::spawn(b, i))
         } else {
             Box::new(|| {})
         };
         if env("WAYLAND_DISPLAY") {
-            portal::spawn(hotkey, trigger, info, configure.portal, fallback);
+            portal::spawn(binds, info, configure.portal, fallback);
         } else if env("DISPLAY") {
-            x11::spawn(hotkey, trigger, info, fallback);
+            x11::spawn(binds, info, fallback);
         } else {
             log::info!("hotkey: no Wayland or X11 session; {FALLBACK_HINT}");
-            set_unbound(&info, HotkeyBackend::None, &hotkey);
+            set_unbound(&info, HotkeyBackend::None, &binds[0].hotkey);
             fallback();
         }
     }
     #[cfg(target_os = "windows")]
     {
         let _ = evdev;
-        win::spawn(hotkey, trigger, info, configure.win);
+        win::spawn(binds, info, configure.win);
     }
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
-        let _ = (hotkey, evdev, trigger, info, configure);
+        let _ = (binds, evdev, info, configure);
         log::info!("hotkey: no backend on this platform; {FALLBACK_HINT}");
     }
 }
@@ -236,9 +289,8 @@ mod win {
         GetMessageW, MSG, PostThreadMessageW, WM_HOTKEY, WM_QUIT,
     };
 
-    use super::{Hotkey, Mods, SharedInfo, Trigger, set_info};
+    use super::{Binding, Mods, SharedInfo, set_info};
 
-    const HOTKEY_ID: i32 = 1;
     /// Retries while another process holds the key: 3 s in total.
     const REGISTER_TRIES: u32 = 12;
     const REGISTER_RETRY: std::time::Duration = std::time::Duration::from_millis(250);
@@ -300,25 +352,21 @@ mod win {
         }
     }
 
+    /// The hotkey id of `binds[i]` is `i + 1`. `binds[0]` is the save key.
     pub(super) fn spawn(
-        hotkey: Hotkey,
-        trigger: Trigger,
+        binds: Vec<Binding>,
         info: SharedInfo,
         slot: Arc<Mutex<Option<WinHotkey>>>,
     ) {
-        let Some(vk) = win32_vk(&hotkey.key) else {
-            log::warn!("hotkey: unsupported Windows key {}", hotkey.key);
+        let save = binds[0].hotkey.clone();
+        if win32_vk(&save.key).is_none() {
+            log::warn!("hotkey: unsupported Windows key {}", save.key);
             *info.lock().unwrap_or_else(|e| e.into_inner()) = HotkeyInfo {
                 backend: HotkeyBackend::None,
                 trigger: None,
-                hint: Some(tf(
-                    "Save key not bound: unsupported key {0}",
-                    &[&hotkey.key],
-                )),
+                hint: Some(tf("Save key not bound: unsupported key {0}", &[&save.key])),
             };
-            return;
-        };
-        let mods = win32_mods(hotkey.mods);
+        }
         let (tx, rx) = mpsc::sync_channel::<Result<u32, String>>(1);
 
         let Ok(handle) = std::thread::Builder::new()
@@ -326,32 +374,53 @@ mod win {
             .spawn(move || {
                 // On a restart the old daemon may hold the key a moment longer.
                 let busy = windows::core::HRESULT::from_win32(ERROR_HOTKEY_ALREADY_REGISTERED.0);
-                let mut tries = 0;
-                let registered = loop {
-                    // SAFETY: registering a hotkey on this dedicated thread's message queue.
-                    match unsafe { RegisterHotKey(None, HOTKEY_ID, mods, vk) } {
-                        Err(e) if e.code() == busy && tries < REGISTER_TRIES => {
-                            tries += 1;
-                            std::thread::sleep(REGISTER_RETRY);
+                let mut ids = Vec::new();
+                for (i, b) in binds.iter().enumerate() {
+                    let Some(vk) = win32_vk(&b.hotkey.key) else {
+                        if i > 0 {
+                            log::warn!("hotkey: {}: unsupported Windows key", b.id);
                         }
-                        r => break r,
-                    }
-                };
-                if let Err(e) = registered {
-                    let msg = format!("RegisterHotKey({}) failed: {e}", hotkey.label());
-                    log::warn!("hotkey: {msg}");
-                    *info.lock().unwrap_or_else(|e| e.into_inner()) = HotkeyInfo {
-                        backend: HotkeyBackend::None,
-                        trigger: None,
-                        hint: Some(tf(
-                            "Save key not bound ({0}). Pick another key in Revry setup.",
-                            &[&msg],
-                        )),
+                        continue;
                     };
-                    let _ = tx.send(Err(msg));
+                    let id = i as i32 + 1;
+                    let mut tries = 0;
+                    let registered = loop {
+                        // SAFETY: registering a hotkey on this dedicated thread's message queue.
+                        match unsafe { RegisterHotKey(None, id, win32_mods(b.hotkey.mods), vk) } {
+                            Err(e) if e.code() == busy && tries < REGISTER_TRIES => {
+                                tries += 1;
+                                std::thread::sleep(REGISTER_RETRY);
+                            }
+                            r => break r,
+                        }
+                    };
+                    match registered {
+                        Ok(()) => {
+                            ids.push(id);
+                            if i == 0 {
+                                set_info(&info, HotkeyBackend::Windows, Some(save.label()), &save);
+                            }
+                        }
+                        Err(e) => {
+                            let msg = format!("RegisterHotKey({}) failed: {e}", b.hotkey.label());
+                            log::warn!("hotkey: {msg}");
+                            if i == 0 {
+                                *info.lock().unwrap_or_else(|e| e.into_inner()) = HotkeyInfo {
+                                    backend: HotkeyBackend::None,
+                                    trigger: None,
+                                    hint: Some(tf(
+                                        "Save key not bound ({0}). Pick another key in Revry setup.",
+                                        &[&msg],
+                                    )),
+                                };
+                            }
+                        }
+                    }
+                }
+                if ids.is_empty() {
+                    let _ = tx.send(Err("no key registered".into()));
                     return;
                 }
-                set_info(&info, HotkeyBackend::Windows, Some(hotkey.label()), &hotkey);
                 // SAFETY: GetCurrentThreadId has no preconditions.
                 let tid = unsafe { GetCurrentThreadId() };
                 let _ = tx.send(Ok(tid));
@@ -363,13 +432,17 @@ mod win {
                     if ret.0 <= 0 {
                         break;
                     }
-                    if msg.message == WM_HOTKEY && msg.wParam.0 == HOTKEY_ID as usize {
-                        trigger();
+                    if msg.message == WM_HOTKEY
+                        && let Some(b) = msg.wParam.0.checked_sub(1).and_then(|i| binds.get(i))
+                    {
+                        (b.trigger)();
                     }
                 }
-                // SAFETY: unregistering the hotkey registered on this thread.
-                unsafe {
-                    let _ = UnregisterHotKey(None, HOTKEY_ID);
+                for id in ids {
+                    // SAFETY: unregistering a hotkey registered on this thread.
+                    unsafe {
+                        let _ = UnregisterHotKey(None, id);
+                    }
                 }
             })
         else {
@@ -398,8 +471,10 @@ mod portal {
     use futures_util::StreamExt;
     use futures_util::future::{Either, select};
 
-    use super::{FALLBACK_HINT, Fallback, Hotkey, SharedInfo, Trigger, set_info, set_unbound};
-    use revry_core::i18n::t;
+    use super::{
+        Binding, FALLBACK_HINT, Fallback, Hotkey, SAVE_CLIP, SharedInfo, description, set_info,
+        set_unbound,
+    };
     use revry_core::ipc::HotkeyBackend;
 
     pub(super) struct PortalSession {
@@ -452,13 +527,8 @@ mod portal {
         Some(delay)
     }
 
-    pub fn spawn(
-        hotkey: Hotkey,
-        trigger: Trigger,
-        info: SharedInfo,
-        slot: SessionSlot,
-        fallback: Fallback,
-    ) {
+    pub fn spawn(binds: Vec<Binding>, info: SharedInfo, slot: SessionSlot, fallback: Fallback) {
+        let hotkey = binds[0].hotkey.clone();
         let r = std::thread::Builder::new()
             .name("revry-hotkey-portal".into())
             .spawn(move || {
@@ -478,7 +548,7 @@ mod portal {
                 let mut backoff = Duration::from_secs(2);
                 loop {
                     let mut connected = false;
-                    let result = rt.block_on(run(&hotkey, &trigger, &info, &slot, &mut connected));
+                    let result = rt.block_on(run(&binds, &info, &slot, &mut connected));
                     *slot.lock().unwrap_or_else(|e| e.into_inner()) = None;
                     set_unbound(&info, HotkeyBackend::None, &hotkey);
                     if connected {
@@ -528,7 +598,7 @@ mod portal {
 
     fn apply_shortcuts(shortcuts: &[Shortcut], hotkey: &Hotkey, info: &SharedInfo) {
         for s in shortcuts {
-            if s.id() == "save-clip" {
+            if s.id() == SAVE_CLIP {
                 if let Some(t) = portal_bound_trigger(s.trigger_description()) {
                     log::info!("hotkey portal: {} bound to {t}", s.id());
                     set_info(info, HotkeyBackend::Portal, Some(t), hotkey);
@@ -547,21 +617,25 @@ mod portal {
     }
 
     async fn run(
-        hotkey: &Hotkey,
-        trigger: &Trigger,
+        binds: &[Binding],
         info: &SharedInfo,
         slot: &SessionSlot,
         connected: &mut bool,
     ) -> ashpd::Result<()> {
+        let hotkey = &binds[0].hotkey;
         let portal = GlobalShortcuts::new().await?;
         let session = portal
             .create_session(CreateSessionOptions::default())
             .await?;
-        let wanted = hotkey.portal_trigger();
-        let shortcut = NewShortcut::new("save-clip", t("Save a Revry clip"))
-            .preferred_trigger(wanted.as_str());
+        let shortcuts: Vec<NewShortcut> = binds
+            .iter()
+            .map(|b| {
+                NewShortcut::new(b.id, description(b.id))
+                    .preferred_trigger(b.hotkey.portal_trigger().as_str())
+            })
+            .collect();
         let bound = portal
-            .bind_shortcuts(&session, &[shortcut], None, BindShortcutsOptions::default())
+            .bind_shortcuts(&session, &shortcuts, None, BindShortcutsOptions::default())
             .await?
             .response()?;
         *connected = true;
@@ -573,8 +647,8 @@ mod portal {
         loop {
             match select(activated.next(), changed.next()).await {
                 Either::Left((Some(a), _)) => {
-                    if a.shortcut_id() == "save-clip" {
-                        trigger();
+                    if let Some(b) = binds.iter().find(|b| b.id == a.shortcut_id()) {
+                        (b.trigger)();
                     }
                 }
                 Either::Left((None, _)) => break,
@@ -595,7 +669,7 @@ mod x11 {
     use x11rb::protocol::xkb::{self, ConnectionExt as _};
     use x11rb::protocol::xproto::{ConnectionExt, GrabMode, ModMask};
 
-    use super::{FALLBACK_HINT, Fallback, Hotkey, SharedInfo, Trigger, set_info, set_unbound};
+    use super::{Binding, FALLBACK_HINT, Fallback, SharedInfo, set_info, set_unbound};
     use revry_core::ipc::HotkeyBackend;
 
     /// Turns the key events into one trigger for each physical press.
@@ -616,14 +690,14 @@ mod x11 {
         }
     }
 
-    pub fn spawn(hotkey: Hotkey, trigger: Trigger, info: SharedInfo, fallback: Fallback) {
+    pub fn spawn(binds: Vec<Binding>, info: SharedInfo, fallback: Fallback) {
         let r = std::thread::Builder::new()
             .name("revry-hotkey-x11".into())
             .spawn(move || {
-                if let Err(e) = run(&hotkey, &trigger, &info) {
+                if let Err(e) = run(&binds, &info) {
                     log::warn!("hotkey x11: {e}; {FALLBACK_HINT}");
                 }
-                set_unbound(&info, HotkeyBackend::None, &hotkey);
+                set_unbound(&info, HotkeyBackend::None, &binds[0].hotkey);
                 fallback();
             });
         if let Err(e) = r {
@@ -631,11 +705,23 @@ mod x11 {
         }
     }
 
-    fn run(
-        hotkey: &Hotkey,
-        trigger: &Trigger,
-        info: &SharedInfo,
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    /// The modifier mask of the hotkey modifiers.
+    fn mod_mask(m: super::Mods) -> ModMask {
+        let mut mods = ModMask::from(0u16);
+        for (on, bit) in [
+            (m.ctrl, ModMask::CONTROL),
+            (m.alt, ModMask::M1),
+            (m.shift, ModMask::SHIFT),
+            (m.logo, ModMask::M4),
+        ] {
+            if on {
+                mods |= bit;
+            }
+        }
+        mods
+    }
+
+    fn run(binds: &[Binding], info: &SharedInfo) -> Result<(), Box<dyn std::error::Error>> {
         let (conn, screen) = x11rb::connect(None)?;
         // Without this, the server sends a KeyRelease and a KeyPress for
         // each auto-repeat, and a held key would save many clips.
@@ -659,48 +745,80 @@ mod x11 {
         let (min, max) = (conn.setup().min_keycode, conn.setup().max_keycode);
         let map = conn.get_keyboard_mapping(min, max - min + 1)?.reply()?;
         let per = usize::from(map.keysyms_per_keycode).max(1);
-        let sym = hotkey.x11_keysym();
-        let index = map
-            .keysyms
-            .chunks(per)
-            .position(|syms| syms.contains(&sym))
-            .ok_or("the key has no keycode in this keymap")?;
-        let keycode = min + index as u8;
-        let mut mods = ModMask::from(0u16);
-        for (on, m) in [
-            (hotkey.mods.ctrl, ModMask::CONTROL),
-            (hotkey.mods.alt, ModMask::M1),
-            (hotkey.mods.shift, ModMask::SHIFT),
-            (hotkey.mods.logo, ModMask::M4),
-        ] {
-            if on {
-                mods |= m;
+        // The keycode and modifiers of each binding that grabs.
+        let mut grabbed: Vec<(u8, ModMask, &Binding)> = Vec::new();
+        for (i, b) in binds.iter().enumerate() {
+            let sym = b.hotkey.x11_keysym();
+            let grab = map
+                .keysyms
+                .chunks(per)
+                .position(|syms| syms.contains(&sym))
+                .ok_or_else(|| "the key has no keycode in this keymap".to_string())
+                .and_then(|index| {
+                    let keycode = min + index as u8;
+                    let mods = mod_mask(b.hotkey.mods);
+                    // Grab with and without Num Lock (M2) and Caps Lock.
+                    for extra in [
+                        ModMask::from(0u16),
+                        ModMask::M2,
+                        ModMask::LOCK,
+                        ModMask::M2 | ModMask::LOCK,
+                    ] {
+                        conn.grab_key(
+                            false,
+                            root,
+                            mods | extra,
+                            keycode,
+                            GrabMode::ASYNC,
+                            GrabMode::ASYNC,
+                        )
+                        .map_err(|e| e.to_string())?
+                        .check()
+                        .map_err(|e| e.to_string())?;
+                    }
+                    Ok((keycode, mods))
+                });
+            match grab {
+                Ok((keycode, mods)) => {
+                    log::info!(
+                        "hotkey x11: grabbed {} ({})",
+                        b.hotkey.portal_trigger(),
+                        b.id
+                    );
+                    grabbed.push((keycode, mods, b));
+                }
+                // The save key must bind; another key is left out.
+                Err(e) if i == 0 => return Err(e.into()),
+                Err(e) => log::warn!("hotkey x11: {}: {e}; left out", b.id),
             }
         }
-        // Grab with and without Num Lock (M2) and Caps Lock.
-        for extra in [
-            ModMask::from(0u16),
-            ModMask::M2,
-            ModMask::LOCK,
-            ModMask::M2 | ModMask::LOCK,
-        ] {
-            conn.grab_key(
-                false,
-                root,
-                mods | extra,
-                keycode,
-                GrabMode::ASYNC,
-                GrabMode::ASYNC,
-            )?
-            .check()?;
-        }
-        log::info!("hotkey x11: grabbed {}", hotkey.portal_trigger());
-        set_info(info, HotkeyBackend::X11, Some(hotkey.label()), hotkey);
-        let mut filter = PressFilter::default();
+        let save = &binds[0].hotkey;
+        set_info(info, HotkeyBackend::X11, Some(save.label()), save);
+        let wanted = mod_mask(super::Mods {
+            ctrl: true,
+            alt: true,
+            shift: true,
+            logo: true,
+        });
+        let mut filters: Vec<PressFilter> =
+            grabbed.iter().map(|_| PressFilter::default()).collect();
         loop {
             match conn.wait_for_event()? {
-                Event::KeyPress(_) if filter.press() => trigger(),
-                Event::KeyRelease(_) => filter.release(),
+                Event::KeyPress(e) => {
+                    let state = ModMask::from(u16::from(e.state)) & wanted;
+                    for ((keycode, mods, b), f) in grabbed.iter().zip(&mut filters) {
+                        if *keycode == e.detail && *mods == state && f.press() {
+                            (b.trigger)();
+                        }
+                    }
+                }
+                Event::KeyRelease(e) => {
+                    for ((keycode, ..), f) in grabbed.iter().zip(&mut filters) {
+                        if *keycode == e.detail {
+                            f.release();
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -715,8 +833,11 @@ mod evdev {
     use std::sync::{Arc, Mutex, MutexGuard};
     use std::time::Duration;
 
-    use super::{FALLBACK_HINT, Hotkey, Mods, SharedInfo, Trigger, set_info, set_unbound};
+    use super::{Binding, FALLBACK_HINT, Mods, SharedInfo, Trigger, set_info, set_unbound};
     use revry_core::ipc::HotkeyBackend;
+
+    /// The key code, modifiers and action of each binding.
+    type Keys = Arc<Vec<(u16, Mods, Trigger)>>;
 
     const EV_KEY: u16 = 1;
     /// `struct input_event`: timeval, then type, code, value.
@@ -760,18 +881,31 @@ mod evdev {
         r.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub fn spawn(hotkey: Hotkey, trigger: Trigger, info: SharedInfo) {
-        let Some(code) = hotkey.evdev_code() else {
+    pub fn spawn(binds: Vec<Binding>, info: SharedInfo) {
+        let hotkey = binds[0].hotkey.clone();
+        if hotkey.evdev_code().is_none() {
             log::warn!("hotkey evdev: no key code for {}", hotkey.key);
             return;
-        };
+        }
+        let keys: Keys = Arc::new(
+            binds
+                .iter()
+                .filter_map(|b| {
+                    let code = b.hotkey.evdev_code();
+                    if code.is_none() {
+                        log::warn!("hotkey evdev: {}: no key code; left out", b.id);
+                    }
+                    Some((code?, b.hotkey.mods, Arc::clone(&b.trigger)))
+                })
+                .collect(),
+        );
         let r = std::thread::Builder::new()
             .name("revry-hotkey-evdev-scan".into())
             .spawn(move || {
                 let readers = Arc::new(Mutex::new(Readers::default()));
                 let mut bound = None;
                 loop {
-                    scan(&readers, code, hotkey.mods, &trigger);
+                    scan(&readers, &keys);
                     let n = lock(&readers).open.len();
                     if bound != Some(n > 0) {
                         bound = Some(n > 0);
@@ -794,7 +928,7 @@ mod evdev {
     }
 
     /// Start a reader for each `/dev/input/event*` device that has none.
-    fn scan(readers: &Arc<Mutex<Readers>>, code: u16, want: Mods, trigger: &Trigger) {
+    fn scan(readers: &Arc<Mutex<Readers>>, keys: &Keys) {
         let Ok(dir) = std::fs::read_dir("/dev/input") else {
             return;
         };
@@ -819,11 +953,11 @@ mod evdev {
                 continue;
             };
             lock(readers).open.insert(path.clone());
-            let (r, t, p) = (Arc::clone(readers), Arc::clone(trigger), path.clone());
+            let (r, k, p) = (Arc::clone(readers), Arc::clone(keys), path.clone());
             let spawned = std::thread::Builder::new()
                 .name("revry-hotkey-evdev".into())
                 .spawn(move || {
-                    read_loop(file, code, want, &t, &r);
+                    read_loop(file, &k, &r);
                     log::debug!("hotkey evdev: {} closed", p.display());
                     forget(&r, &p);
                 });
@@ -842,21 +976,26 @@ mod evdev {
     }
 
     /// Read key events until the device fails (unplug).
-    fn read_loop(
-        mut file: std::fs::File,
-        code: u16,
-        want: Mods,
-        trigger: &Trigger,
-        readers: &Mutex<Readers>,
-    ) {
+    fn read_loop(mut file: std::fs::File, keys: &Keys, readers: &Mutex<Readers>) {
         let mut buf = [0u8; EVENT_SIZE];
         while file.read_exact(&mut buf).is_ok() {
             let t = EVENT_SIZE - 8;
             let ty = u16::from_ne_bytes([buf[t], buf[t + 1]]);
             let c = u16::from_ne_bytes([buf[t + 2], buf[t + 3]]);
             let value = i32::from_ne_bytes([buf[t + 4], buf[t + 5], buf[t + 6], buf[t + 7]]);
-            if ty == EV_KEY && on_key(&mut lock(readers).mods, c, value, code, want) {
-                trigger();
+            if ty != EV_KEY {
+                continue;
+            }
+            // `on_key` changes only the modifier bits, the same for each
+            // binding, so it can run once per binding.
+            let hit = {
+                let mods = &mut lock(readers).mods;
+                keys.iter()
+                    .find(|(code, want, _)| on_key(mods, c, value, *code, *want))
+                    .map(|(.., t)| Arc::clone(t))
+            };
+            if let Some(t) = hit {
+                t();
             }
         }
     }
@@ -895,6 +1034,56 @@ mod tests {
         assert_eq!(h.portal_trigger(), "ALT+F10");
         assert_eq!(h.x11_keysym(), 0xffc7);
         assert_eq!(h.evdev_code(), Some(68));
+    }
+
+    #[test]
+    fn parses_the_toggle_defaults() {
+        let buffer = Hotkey::parse("Alt+F8").unwrap();
+        assert_eq!(
+            (
+                buffer.portal_trigger(),
+                buffer.x11_keysym(),
+                buffer.evdev_code()
+            ),
+            ("ALT+F8".to_string(), 0xffc5, Some(66))
+        );
+        let recording = Hotkey::parse("Alt+F7").unwrap();
+        assert_eq!(
+            (
+                recording.portal_trigger(),
+                recording.x11_keysym(),
+                recording.evdev_code()
+            ),
+            ("ALT+F7".to_string(), 0xffc4, Some(65))
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn evdev_tells_bindings_apart_by_key() {
+        let save = Hotkey::parse("Alt+F10").unwrap();
+        let buffer = Hotkey::parse("Alt+F8").unwrap();
+        let mut m = 0;
+        let alt = 56;
+        // A modifier event updates the bits the same way for each binding.
+        for h in [&save, &buffer] {
+            assert!(!evdev::on_key(
+                &mut m,
+                alt,
+                1,
+                h.evdev_code().unwrap(),
+                h.mods
+            ));
+        }
+        let f8 = buffer.evdev_code().unwrap();
+        assert!(!evdev::on_key(
+            &mut m,
+            f8,
+            1,
+            save.evdev_code().unwrap(),
+            save.mods
+        ));
+        assert!(evdev::on_key(&mut m, f8, 1, f8, buffer.mods));
     }
 
     #[test]

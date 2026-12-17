@@ -27,6 +27,8 @@ enum Cmd {
     Pause,
     /// Resume the replay buffer
     Resume,
+    /// Pause the replay buffer if it runs, else resume it
+    Toggle,
     /// Shrink a clip file to a target size (the daemon runs the job)
     Shrink {
         /// The clip to shrink
@@ -67,6 +69,7 @@ fn run(cmd: Cmd) -> Result<(), String> {
         Cmd::Status => Request::Status,
         Cmd::Pause => Request::Pause,
         Cmd::Resume => Request::Resume,
+        Cmd::Toggle => Request::Toggle,
         Cmd::Shrink { file, target } => Request::Shrink {
             // The daemon has its own working directory.
             input: std::path::absolute(&file).map_err(|e| format!("{}: {e}", file.display()))?,
@@ -235,5 +238,7 @@ mod tests {
         assert_eq!(doctor.command, Some(Cmd::Doctor));
         let daemon = Cli::try_parse_from(["revry", "daemon"]).unwrap();
         assert_eq!(daemon.command, Some(Cmd::Daemon));
+        let toggle = Cli::try_parse_from(["revry", "toggle"]).unwrap();
+        assert_eq!(toggle.command, Some(Cmd::Toggle));
     }
 }

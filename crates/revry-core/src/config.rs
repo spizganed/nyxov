@@ -71,6 +71,8 @@ pub struct HotkeyConfig {
     /// Save-clip key, for example `Alt+F10`. The default is Alt+F9 on
     /// GNOME (see `gnome::default_save_key`), else Alt+F10.
     pub save_clip: String,
+    /// Pause or resume the replay buffer. Empty: no key.
+    pub toggle_buffer: String,
     /// Read keys from `/dev/input/event*`. The user must be in the
     /// `input` group. Off by default.
     pub evdev: bool,
@@ -83,6 +85,7 @@ impl Default for HotkeyConfig {
                 &std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default(),
             )
             .into(),
+            toggle_buffer: "Alt+F8".into(),
             evdev: false,
         }
     }
@@ -385,7 +388,7 @@ fn known_keys(table: &str) -> &'static [&'static str] {
             "encode",
         ],
         "capture" => &["mode", "monitor", "apps"],
-        "hotkey" => &["save_clip", "evdev"],
+        "hotkey" => &["save_clip", "toggle_buffer", "evdev"],
         "encode" => &[
             "codec",
             "rate_control",
@@ -583,6 +586,9 @@ mod tests {
         assert_eq!(c, Config::default());
         let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
         assert_eq!(c.hotkey.save_clip, crate::gnome::default_save_key(&desktop));
+        assert_eq!(c.hotkey.toggle_buffer, "Alt+F8");
+        let parsed = crate::hotkey::Hotkey::parse(&c.hotkey.toggle_buffer).unwrap();
+        assert!(parsed.mods.alt && parsed.key == "F8");
         assert!(c.save_cue && c.audio_split && !c.notify && !c.hotkey.evdev);
         assert_eq!(c.container, ContainerKind::Mkv);
         assert_eq!(
@@ -629,6 +635,7 @@ mod tests {
             buffer_seconds = 30
             [hotkey]
             save_clip = "Ctrl+Shift+S"
+            toggle_buffer = "Ctrl+F8"
             evdev = true
             [encode]
             software = true
@@ -642,6 +649,7 @@ mod tests {
         assert_eq!(c.profile.as_deref(), Some("turing"));
         assert_eq!(c.buffer_seconds, Some(30));
         assert_eq!(c.hotkey.save_clip, "Ctrl+Shift+S");
+        assert_eq!(c.hotkey.toggle_buffer, "Ctrl+F8");
         assert_eq!(c.gpu.as_deref(), Some("1002:743F"));
         assert!(c.encode.software);
         // Defaults: auto GPU, hardware encoder.
@@ -723,6 +731,7 @@ mod tests {
             audio_exclude: vec!["spotify".into()],
             hotkey: HotkeyConfig {
                 save_clip: "Ctrl+Shift+S".into(),
+                toggle_buffer: String::new(),
                 evdev: true,
             },
             save_cue: false,
