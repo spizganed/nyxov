@@ -430,19 +430,15 @@ impl Stage {
                 .w(Pixels::ZERO)
                 .child(block)
         };
-        // A kept part: its edges, the grab cursor when it can slide, and
+        // A kept part: its four edges (every part shows where it starts
+        // and ends), the grab cursor when it can slide, and
         // a delete button on hover.
         let part = |ix: usize, (sa, sb, active, movable): (f32, f32, bool, bool)| {
-            let edge = if active { signal } else { signal.opacity(0.55) };
+            let edge = if active { signal } else { signal.opacity(0.8) };
             let hovered = self.segment_hover == Some(ix);
-            let line = || {
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .h(size::RANGE_EDGE)
-                    .bg(edge)
-            };
+            let line = || div().absolute().bg(edge);
+            let across = || line().left_0().right_0().h(size::RANGE_EDGE);
+            let down = || line().top_0().bottom_0().w(size::RANGE_EDGE);
             div()
                 .id(("segment", ix))
                 .absolute()
@@ -463,8 +459,10 @@ impl Stage {
                         cx.notify();
                     }
                 }))
-                .child(line().top_0())
-                .child(line().bottom_0())
+                .child(across().top_0())
+                .child(across().bottom_0())
+                .child(down().left_0())
+                .child(down().right_0())
                 .when(hovered && removable, |el| {
                     el.child(
                         div()

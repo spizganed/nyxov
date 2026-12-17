@@ -342,8 +342,8 @@ pub mod size {
     pub const HANDLE_W: Rems = rems(1.);
     /// Grip line inside a trim handle.
     pub const GRIP_H: Rems = rems(1.5);
-    /// Top and bottom edge of the selected range.
-    pub const RANGE_EDGE: Pixels = px(2.);
+    /// Edges of every kept part of the trim.
+    pub const RANGE_EDGE: Pixels = px(3.);
     /// Pointer distance that grabs a trim handle.
     pub const HANDLE_HIT: Pixels = px(18.);
     /// Frames made for the timeline strip and their file size in pixels.
