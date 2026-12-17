@@ -1,45 +1,31 @@
-//! Upload: the popover in the action strip and the upload job. The
-//! popover lists the connected remotes; a pick uploads the open clip into
-//! the `revry` folder of the remote, with progress and Cancel in the strip.
+//! Upload: the popover in the action strip and the link upload job. A pick
+//! uploads the open clip to a link host, with progress and Cancel in the
+//! strip; the link goes to the clipboard.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Instant;
 
 use gpui_kit::TestSupportExt;
-use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::button::Button;
 use gpui_kit::component::popover::Popover;
-use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{Disableable, IconName, Selectable, Sizable, h_flex, v_flex};
+use gpui_kit::component::{Disableable, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, ClipboardItem, Context, Entity, InteractiveElement, IntoElement,
     ParentElement, Styled, div,
 };
 
-use super::jobs::{Job, JobKind, file_name};
-use super::{Phase, Stage, StageEvent};
-use crate::cloud::{self, Remote};
+use super::jobs::{Job, JobKind};
+use super::{Phase, Stage};
 use crate::i18n::{t, tf};
 use crate::tokens::{Look, size, space, text};
-use crate::ui::widgets::{Segment, error_line, note, segmented};
-use revry_cloud::{Expiry, ShareHost};
-
-/// The remote list of the popover.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum UploadRemotes {
-    Loading,
-    Ready(Vec<Remote>),
-    Failed(String),
-}
+use crate::ui::widgets::{Segment, note, segmented};
+use revry_cloud::{CloudError, Expiry, ShareHost};
 
 impl Stage {
     pub fn upload_open(&self) -> bool {
         self.upload_open
-    }
-
-    pub fn upload_remotes(&self) -> &UploadRemotes {
-        &self.remotes
     }
 
     /// Why Upload cannot run now, or `None`.
@@ -67,116 +53,8 @@ impl Stage {
         self.upload_open = open;
         if open {
             self.shrink_open = false;
-            self.load_remotes(cx);
         }
         cx.notify();
-    }
-
-    /// Read the remote list. Each open of the popover reads it again, so a
-    /// provider connected in Settings shows at once.
-    fn load_remotes(&mut self, cx: &mut Context<Self>) {
-        self.remotes = UploadRemotes::Loading;
-        let paths = self.cloud.clone();
-        cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { cloud::list(&paths) })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                this.remotes = match result {
-                    Ok(list) => UploadRemotes::Ready(list),
-                    Err(e) => UploadRemotes::Failed(cloud::error_text(&e)),
-                };
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    /// Upload the open clip to `remote`.
-    pub fn start_upload(&mut self, remote: Remote, cx: &mut Context<Self>) {
-        if self.upload_block().is_some() {
-            return;
-        }
-        let Some(clip) = &self.clip else {
-            return;
-        };
-        let source = clip.path.clone();
-        let progress = Arc::new(AtomicU32::new(0));
-        let cancel = Arc::new(AtomicBool::new(false));
-        let task = {
-            let (paths, input) = (self.cloud.clone(), source.clone());
-            let (progress, cancel) = (progress.clone(), cancel.clone());
-            let remote = remote.clone();
-            cx.spawn(async move |this, cx| {
-                let name = remote.name.clone();
-                let result = cx
-                    .background_executor()
-                    .spawn(async move {
-                        cloud::upload(
-                            &paths,
-                            &input,
-                            &name,
-                            &mut |p| {
-                                let f = p.percent() as f32 / 100.0;
-                                progress.store(f.to_bits(), Ordering::Relaxed);
-                            },
-                            &cancel,
-                        )
-                    })
-                    .await;
-                let _ = this.update(cx, |this, cx| this.on_upload(result, &remote, cx));
-            })
-        };
-        self.job_seq += 1;
-        self.job = Some(Job {
-            source,
-            since: Instant::now(),
-            kind: JobKind::Upload {
-                label: remote.label.clone(),
-                progress,
-                cancel,
-            },
-            _task: task,
-        });
-        self.upload_open = false;
-        Self::tick_while_busy(cx);
-        cx.notify();
-    }
-
-    fn on_upload(
-        &mut self,
-        result: Result<(), revry_cloud::CloudError>,
-        remote: &Remote,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(job) = self.job.take() else {
-            return;
-        };
-        let name = file_name(&job.source);
-        match result {
-            Ok(()) => self.show_snack(
-                false,
-                tf(
-                    "Uploaded to {0}: {1}/{2}",
-                    &[&remote.label, &cloud::UPLOAD_FOLDER, &name],
-                ),
-                cx,
-            ),
-            Err(revry_cloud::CloudError::Cancelled) => self.show_snack(
-                false,
-                t("Upload cancelled. A partial copy may remain on the remote.").into(),
-                cx,
-            ),
-            Err(e) => self.show_snack(
-                true,
-                tf(
-                    "Upload to {0} failed. {1}",
-                    &[&remote.label, &cloud::error_text(&e)],
-                ),
-                cx,
-            ),
-        }
     }
 
     /// Upload the open clip to a link host. The link goes to the clipboard.
@@ -191,16 +69,16 @@ impl Stage {
         let progress = Arc::new(AtomicU32::new(0));
         let cancel = Arc::new(AtomicBool::new(false));
         let task = {
-            let (paths, input) = (self.cloud.clone(), source.clone());
+            let (hosts, input) = (self.share_hosts.clone(), source.clone());
             let (progress, cancel) = (progress.clone(), cancel.clone());
             cx.spawn(async move |this, cx| {
                 let result = cx
                     .background_executor()
                     .spawn(async move {
-                        cloud::share(
-                            &paths,
-                            &input,
+                        revry_cloud::share(
+                            &hosts,
                             host,
+                            &input,
                             &mut |p| {
                                 let f = p.percent() as f32 / 100.0;
                                 progress.store(f.to_bits(), Ordering::Relaxed);
@@ -230,7 +108,7 @@ impl Stage {
 
     fn on_share(
         &mut self,
-        result: Result<String, revry_cloud::CloudError>,
+        result: Result<String, CloudError>,
         host: ShareHost,
         cx: &mut Context<Self>,
     ) {
@@ -242,14 +120,14 @@ impl Stage {
                 cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
                 self.show_snack(false, tf("Link copied: {0}", &[&url]), cx);
             }
-            Err(revry_cloud::CloudError::Cancelled) => {
+            Err(CloudError::Cancelled) => {
                 self.show_snack(false, t("Upload cancelled. No link was made.").into(), cx)
             }
             Err(e) => self.show_snack(
                 true,
                 tf(
                     "Link upload to {0} failed. {1}",
-                    &[&host.name(), &cloud::error_text(&e)],
+                    &[&host.name(), &error_text(&e)],
                 ),
                 cx,
             ),
@@ -275,7 +153,7 @@ impl Stage {
             .anchor(Anchor::TopRight)
             .trigger(
                 button
-                    .tooltip(t("Upload to your cloud or NAS (Ctrl+U)"))
+                    .tooltip(tf("Upload (Ctrl+U). {0}", &[&t("Share a link")]))
                     .selected(self.upload_open),
             )
             .open(self.upload_open)
@@ -286,114 +164,39 @@ impl Stage {
                 let this = stage.read(cx);
                 let clip_bytes = this.clip.as_ref().map_or(0, |c| c.bytes);
                 let trimmed = this.trim().is_some_and(|t| !t.is_full());
-                let list: AnyElement = match &this.remotes {
-                    UploadRemotes::Loading => h_flex()
-                        .id("upload-loading")
-                        .gap(space::SM)
-                        .child(Spinner::new().xsmall().color(look.c(|p| p.text_muted)))
-                        .child(note(t("Reading the connected providers"), &look))
-                        .test_support()
-                        .into_any_element(),
-                    UploadRemotes::Failed(e) => error_line("upload-error", e.clone(), &look)
-                        .test_support()
-                        .into_any_element(),
-                    UploadRemotes::Ready(list) if list.is_empty() => note(
-                        t("No provider connected yet. Connect your cloud drive or NAS first."),
-                        &look,
-                    )
-                    .id("upload-empty")
-                    .test_support()
-                    .into_any_element(),
-                    UploadRemotes::Ready(list) => v_flex()
-                        .id("upload-remotes")
-                        .border_1()
-                        .border_color(look.c(|p| p.border))
-                        .rounded(size::RADIUS)
-                        .children(list.iter().enumerate().map(|(ix, remote)| {
-                            let stage = stage.clone();
-                            let r = remote.clone();
-                            h_flex()
-                                .h(size::LANE)
-                                .px(space::SM)
-                                .gap(space::SM)
-                                .when(ix > 0, |el| {
-                                    el.border_t_1().border_color(look.c(|p| p.border))
-                                })
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_size(text::BODY)
-                                        .text_color(look.c(|p| p.text))
-                                        .child(remote.label.clone()),
-                                )
-                                .child(
-                                    Button::new(("upload-to", ix))
-                                        .xsmall()
-                                        .outline()
-                                        .label(t("Upload"))
-                                        .tooltip(tf(
-                                            "Upload the clip to the {0} folder of {1}",
-                                            &[&cloud::UPLOAD_FOLDER, &remote.label],
-                                        ))
-                                        .on_click(move |_, _, cx| {
-                                            stage.update(cx, |this, cx| {
-                                                this.start_upload(r.clone(), cx)
-                                            });
-                                        }),
-                                )
-                        }))
-                        .test_support()
-                        .into_any_element(),
-                };
                 let share = share_section(&stage, this.share_expiry, clip_bytes, &look);
-                let open_settings = stage.clone();
                 v_flex()
                     .id("upload-content")
                     .w(size::POPOVER_W)
                     .gap(space::SM)
-                    .child(
-                        div()
-                            .text_size(text::BODY)
-                            .text_color(look.c(|p| p.text))
-                            .child(t("Upload to your cloud")),
-                    )
-                    .child(note(
-                        tf(
-                            "Revry copies the clip into the {0} folder. The clip stays here too.",
-                            &[&cloud::UPLOAD_FOLDER],
-                        ),
-                        &look,
-                    ))
+                    .child(share)
                     .when(trimmed, |el| {
                         el.child(note(
                             t("Upload sends the whole clip, not the In and Out range. Save the trim first, then upload the new clip."),
                             &look,
                         ))
                     })
-                    .child(list)
-                    .child(
-                        h_flex().child(
-                            Button::new("connect-provider-link")
-                                .xsmall()
-                                .ghost()
-                                .icon(IconName::Settings)
-                                .label(t("Connect a provider"))
-                                .tooltip(t("Open Settings, Cloud and NAS"))
-                                .on_click(move |_, _, cx| {
-                                    open_settings.update(cx, |this, cx| {
-                                        this.upload_open = false;
-                                        cx.emit(StageEvent::OpenCloud);
-                                        cx.notify();
-                                    });
-                                }),
-                        ),
-                    )
-                    .child(share)
                     .test_support()
             })
             .into_any_element()
+    }
+}
+
+/// The text for a link upload error: what failed and what to do.
+fn error_text(e: &CloudError) -> String {
+    match e {
+        CloudError::Share(m) => {
+            let m = m.trim_end_matches('.');
+            if e.is_network() {
+                tf(
+                    "{0}. Check the network, then try again or pick the other host.",
+                    &[&m],
+                )
+            } else {
+                tf("{0}. Try again or pick the other host.", &[&m])
+            }
+        }
+        other => tf("{0}. Try again.", &[other]),
     }
 }
 
@@ -439,9 +242,6 @@ fn share_section(
     v_flex()
         .id("share-section")
         .gap(space::SM)
-        .pt(space::SM)
-        .border_t_1()
-        .border_color(look.c(|p| p.border))
         .child(
             div()
                 .text_size(text::BODY)

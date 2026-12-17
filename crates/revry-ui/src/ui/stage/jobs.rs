@@ -51,11 +51,8 @@ pub(super) enum JobKind {
         copy_on_done: bool,
         cancel: ShrinkCancel,
     },
-    Gif {
-        cancel: Arc<AtomicBool>,
-    },
     Upload {
-        /// The provider name, for the status text.
+        /// The host name, for the status text.
         label: String,
         /// 0.0 to 1.0, as `f32` bits: the upload writes it, render reads it.
         progress: Arc<AtomicU32>,
@@ -66,9 +63,9 @@ pub(super) enum JobKind {
 impl Job {
     pub(super) fn cancel(&self) {
         match &self.kind {
-            JobKind::Save { cancel, .. }
-            | JobKind::Upload { cancel, .. }
-            | JobKind::Gif { cancel } => cancel.store(true, Ordering::Relaxed),
+            JobKind::Save { cancel, .. } | JobKind::Upload { cancel, .. } => {
+                cancel.store(true, Ordering::Relaxed)
+            }
             JobKind::Shrink { cancel, .. } => cancel.cancel(),
         }
     }
@@ -250,68 +247,6 @@ impl Stage {
                 self.show_snack(true, tf("Save failed. {0}", &[&text]), cx);
             }
         }
-        cx.notify();
-    }
-
-    /// Export the clip (or its trimmed range) as a loopable GIF and copy it.
-    pub fn start_gif(&mut self, cx: &mut Context<Self>) {
-        if self.job.is_some() {
-            return;
-        }
-        let Some(clip) = &self.clip else {
-            return;
-        };
-        let source = clip.path.clone();
-        let range = self
-            .trim()
-            .filter(|t| !t.is_full())
-            .map(|t| (t.start(), t.end()));
-        let input = source.clone();
-        let cancel = Arc::new(AtomicBool::new(false));
-        let cancel_bg = Arc::clone(&cancel);
-        let task = cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { crate::files::export_gif(&input, range, &cancel_bg) })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                let Some(job) = this.job.take() else {
-                    return;
-                };
-                let cancelled =
-                    matches!(&job.kind, JobKind::Gif { cancel } if cancel.load(Ordering::Relaxed));
-                let (error, text) = match result {
-                    Ok((path, copied)) => {
-                        let msg = if copied {
-                            tf("Exported GIF & copied: {0}", &[&file_name(&path)])
-                        } else {
-                            tf("Exported GIF: {0}", &[&file_name(&path)])
-                        };
-                        cx.emit(StageEvent::Created {
-                            path,
-                            source: job.source.clone(),
-                        });
-                        (false, msg)
-                    }
-                    Err(_) if cancelled => (
-                        false,
-                        t("GIF export cancelled. No file was kept.").to_string(),
-                    ),
-                    Err(e) => (true, e),
-                };
-                this.show_snack(error, text, cx);
-            });
-        });
-        self.job_seq += 1;
-        self.job = Some(Job {
-            source,
-            since: Instant::now(),
-            kind: JobKind::Gif { cancel },
-            _task: task,
-        });
-        self.shrink_open = false;
-        self.shrink_error = None;
-        Self::tick_while_busy(cx);
         cx.notify();
     }
 
@@ -580,18 +515,6 @@ impl Stage {
                                 .test_support(),
                         )
                 }
-                JobKind::Gif { .. } => h_flex()
-                    .items_center()
-                    .gap(space::SM)
-                    .child(Spinner::new().xsmall().color(look.c(|p| p.text_muted)))
-                    .child(
-                        div()
-                            .id("job-status")
-                            .text_size(text::DETAIL)
-                            .text_color(look.c(|p| p.text))
-                            .child(t("Exporting GIF..."))
-                            .test_support(),
-                    ),
             };
             let busy = strip.child(status).child(
                 Button::new("cancel-job")
@@ -712,7 +635,6 @@ impl Stage {
                         })
                 });
                 let discord_stage = stage.clone();
-                let gif_stage = stage.clone();
                 let custom_stage = stage.clone();
                 v_flex()
                     .id("shrink-content")
@@ -736,18 +658,6 @@ impl Stage {
                             .on_click(move |_, _, cx| {
                                 discord_stage
                                     .update(cx, |this, cx| this.start_shrink_inner(10, true, cx));
-                            }),
-                    )
-                    .child(
-                        Button::new("export-gif")
-                            .small()
-                            .outline()
-                            .label(t("Export GIF (15 fps + Copy)"))
-                            .tooltip(
-                                t("Export the clip (or trimmed range) as a loopable GIF and copy it"),
-                            )
-                            .on_click(move |_, _, cx| {
-                                gif_stage.update(cx, |this, cx| this.start_gif(cx));
                             }),
                     )
                     .child(

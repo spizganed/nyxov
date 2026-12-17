@@ -16,18 +16,16 @@ pub enum Step {
     Audio,
     Gpu,
     Keys,
-    Cloud,
     Updates,
 }
 
 impl Step {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 6] = [
         Self::Welcome,
         Self::Capture,
         Self::Audio,
         Self::Gpu,
         Self::Keys,
-        Self::Cloud,
         Self::Updates,
     ];
 
@@ -39,7 +37,6 @@ impl Step {
             Self::Audio => t("Audio tracks"),
             Self::Gpu => t("GPU and clip folder"),
             Self::Keys => t("Save key and sound"),
-            Self::Cloud => t("Cloud and NAS"),
             Self::Updates => t("Startup and updates"),
         }
     }
@@ -113,18 +110,16 @@ pub enum Category {
     Capture,
     Audio,
     Saving,
-    Cloud,
     Appearance,
     About,
 }
 
 impl Category {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 6] = [
         Self::Recording,
         Self::Capture,
         Self::Audio,
         Self::Saving,
-        Self::Cloud,
         Self::Appearance,
         Self::About,
     ];
@@ -135,17 +130,16 @@ impl Category {
             Self::Capture => crate::i18n::t("Capture"),
             Self::Audio => crate::i18n::t("Audio"),
             Self::Saving => crate::i18n::t("Saving and keys"),
-            Self::Cloud => crate::i18n::t("Cloud and NAS"),
             Self::Appearance => crate::i18n::t("Appearance"),
             Self::About => crate::i18n::t("About"),
         }
     }
 
     /// True when the category writes `config.toml` (and so has the
-    /// Recommended reset). Cloud lives in `rclone.conf`, Appearance in
-    /// `ui.toml` and About has no values to reset.
+    /// Recommended reset). Appearance lives in `ui.toml` and About has no
+    /// values to reset.
     pub fn in_config(self) -> bool {
-        !matches!(self, Self::Cloud | Self::Appearance | Self::About)
+        !matches!(self, Self::Appearance | Self::About)
     }
 }
 
@@ -170,7 +164,7 @@ pub fn reset_recommended(category: Category, config: &mut Config) {
             config.notify = d.notify;
             config.hotkey = HotkeyConfig::default();
         }
-        Category::Cloud | Category::Appearance | Category::About => {}
+        Category::Appearance | Category::About => {}
     }
 }
 
@@ -540,10 +534,10 @@ mod tests {
         assert_eq!(Step::Welcome.prev(), None);
         assert_eq!(Step::Welcome.next(), Some(Step::Capture));
         assert_eq!(Step::Capture.next(), Some(Step::Audio));
-        assert_eq!(Step::Cloud.next(), Some(Step::Updates));
+        assert_eq!(Step::Keys.next(), Some(Step::Updates));
         assert_eq!(Step::Updates.next(), None);
         assert!(Step::Updates.is_last());
-        assert_eq!(Step::Updates.prev(), Some(Step::Cloud));
+        assert_eq!(Step::Updates.prev(), Some(Step::Keys));
         let walked: Vec<Step> = std::iter::successors(Some(Step::Welcome), |s| s.next()).collect();
         assert_eq!(walked, Step::ALL);
     }
@@ -563,7 +557,6 @@ mod tests {
         c.hotkey.save_clip = "Alt+".into();
         assert!(step_block(Step::Keys, &c).is_some());
         assert_eq!(step_block(Step::Audio, &c), None);
-        assert_eq!(step_block(Step::Cloud, &c), None);
     }
 
     #[test]
@@ -605,7 +598,7 @@ mod tests {
         assert!(!c.audio_split && !c.save_cue);
         reset_recommended(Category::Audio, &mut c);
         assert!(c.audio_split && !c.save_cue);
-        assert!(is_recommended(Category::Cloud, &c));
+        assert!(is_recommended(Category::Appearance, &c));
     }
 
     #[test]

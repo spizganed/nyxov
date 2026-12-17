@@ -55,10 +55,7 @@ Source: "{#StageDir}\revry-daemon.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\revry.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\*.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\FFmpeg-LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#StageDir}\ffmpeg.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\FFmpeg-SOURCE.txt"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#StageDir}\rclone.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#StageDir}\rclone-COPYING.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion
 
 [Icons]
@@ -196,7 +193,34 @@ begin
     AddToUserPath(ExpandConstant('{app}'));
 end;
 
+// Delete the cache (thumbnails, daemon.sock, ...) in Dir. Keep the logs
+// (*.log, *.log.old), crashes\ and last-crash.* for bug reports.
+procedure ClearRuntimeCache(Dir: String);
+var
+  Rec: TFindRec;
+  Name: String;
+begin
+  if FindFirst(Dir + '\*', Rec) then
+  try
+    repeat
+      Name := Rec.Name;
+      if (Name = '.') or (Name = '..') or (Name = 'crashes') then
+        Continue;
+      if (Rec.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
+        DelTree(Dir + '\' + Name, True, True, True)
+      else if (CompareText(ExtractFileExt(Name), '.log') <> 0)
+          and (CompareText(Copy(Name, Length(Name) - 7, 8), '.log.old') <> 0)
+          and (CompareText(Copy(Name, 1, 11), 'last-crash.') <> 0) then
+        DeleteFile(Dir + '\' + Name);
+    until not FindNext(Rec);
+  finally
+    FindClose(Rec);
+  end;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  DeleteAll: Boolean;
 begin
   if CurUninstallStep = usUninstall then
     StopRevryProcesses;
@@ -205,10 +229,16 @@ begin
   begin
     RemoveFromUserPath(ExpandConstant('{app}'));
     RemoveDir(ExpandConstant('{app}'));
-    // Always clear the runtime cache (thumbnails and daemon.sock).
-    DelTree(ExpandConstant('{localappdata}\revry'), True, True, True);
+    // Ask first: Yes removes everything, No keeps the logs and crash data.
+    DeleteAll := False;
     if not UninstallSilent then
-      if SuppressibleMsgBox(CustomMessage('DeleteSettings'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES then
-        DelTree(ExpandConstant('{userappdata}\revry'), True, True, True);
+      DeleteAll := SuppressibleMsgBox(CustomMessage('DeleteSettings'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES;
+    if DeleteAll then
+    begin
+      DelTree(ExpandConstant('{localappdata}\revry'), True, True, True);
+      DelTree(ExpandConstant('{userappdata}\revry'), True, True, True);
+    end
+    else
+      ClearRuntimeCache(ExpandConstant('{localappdata}\revry'));
   end;
 end;

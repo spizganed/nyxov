@@ -14,7 +14,6 @@ pkgbase = revry
 	depends = libxkbcommon
 	depends = libxkbcommon-x11
 	depends = xdg-desktop-portal
-	optdepends = rclone: upload to cloud or NAS
 	conflicts = revry-git
 	options = !lto
 	source = revry-0.1.0.tar.gz::https://github.com/spizganed/revry/archive/refs/tags/v0.1.0.tar.gz

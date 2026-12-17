@@ -195,7 +195,7 @@ impl RevryApp {
             let mut stage = Stage::new(
                 opts.thumbs_dir.clone(),
                 opts.socket.clone(),
-                opts.cloud.clone(),
+                opts.share_hosts.clone(),
             );
             stage.init_volume(opts.prefs.volume, opts.prefs.muted, cx);
             stage
@@ -205,7 +205,6 @@ impl RevryApp {
             window,
             |this, _, ev: &StageEvent, window, cx| match ev {
                 StageEvent::Created { path, source } => this.on_created(path, source, cx),
-                StageEvent::OpenCloud => this.open_settings(Category::Cloud, window, cx),
                 StageEvent::Volume { volume, muted } => {
                     this.prefs.volume = *volume;
                     this.prefs.muted = *muted;
@@ -520,7 +519,6 @@ impl RevryApp {
     fn setup_options(&self) -> SetupOptions {
         SetupOptions {
             config_path: self.opts.config_path.clone(),
-            cloud: self.opts.cloud.clone(),
             daemon_program: self.opts.daemon_program.clone(),
             session: self.opts.session,
             background: self.opts.background,
@@ -575,12 +573,6 @@ impl RevryApp {
             self.new_setup(Mode::Settings(category), window, cx);
         } else if let Some(setup) = &self.setup {
             setup.update(cx, |s, cx| s.set_mode(Mode::Settings(category), cx));
-        }
-        if category == Category::Cloud
-            && let Some(setup) = &self.setup
-        {
-            let panel = setup.read(cx).cloud().clone();
-            panel.update(cx, |p, cx| p.refresh(cx));
         }
         self.screen = Screen::Settings;
         self.focus_setup(window, cx);

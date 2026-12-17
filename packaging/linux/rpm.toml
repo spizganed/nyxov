@@ -35,8 +35,6 @@ assets = [
 # FFmpeg 8 sonames: Fedora 45+ has FFmpeg 9, which this build cannot use.
 # Require ffmpeg-libs (RPM Fusion free) so dnf does not pick Fedora's stripped libavcodec-free.
 ffmpeg-libs = "*"
-# GIF export runs the ffmpeg program (RPM Fusion free).
-ffmpeg = "*"
 "libavcodec.so.62()(64bit)" = "*"
 "libavformat.so.62()(64bit)" = "*"
 "libavfilter.so.11()(64bit)" = "*"

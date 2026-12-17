@@ -17,12 +17,11 @@ use gpui_kit::{
 };
 use revry_core::config::{Config, config_path};
 
-use crate::cloud::CloudPaths;
 use crate::setup::Session;
 
 pub use app::{Page, RevryApp, Screen};
-pub use setup::{CloudPanel, Mode, Setup, SetupEvent, SetupOptions};
-pub use stage::{DeckTab, PlayStats, Stage, StageEvent, UploadRemotes};
+pub use setup::{Mode, Setup, SetupEvent, SetupOptions};
+pub use stage::{DeckTab, PlayStats, Stage, StageEvent};
 
 use crate::prefs::{self, Prefs};
 use crate::tokens::{self, Look};
@@ -113,7 +112,8 @@ pub struct AppOptions {
     pub config: Config,
     /// No `config.toml` yet: show the first-launch wizard.
     pub first_launch: bool,
-    pub cloud: CloudPaths,
+    /// The link hosts of Upload. Tests point them at a local server.
+    pub share_hosts: revry_cloud::ShareHosts,
     pub session: Session,
     pub save_dir: PathBuf,
     /// Error text if `config.toml` could not be read.
@@ -149,7 +149,7 @@ impl AppOptions {
         Self {
             first_launch: crate::setup::is_first_launch(&path),
             config_path: path,
-            cloud: CloudPaths::from_env(),
+            share_hosts: revry_cloud::ShareHosts::default(),
             session: Session::detect(),
             save_dir: config.resolved_save_dir(),
             config_error,

@@ -79,7 +79,6 @@ impl Setup {
             Category::Capture => t("What Revry keeps in the replay buffer, and when."),
             Category::Audio => t("How app sound splits into the tracks of a clip."),
             Category::Saving => t("Where clips go, their format, and how you save one."),
-            Category::Cloud => t("Upload clips to your own cloud drive or home NAS."),
             Category::Appearance => t("Theme and type. They change at once and stay on this PC."),
             Category::About => t("The version, the links and the updates."),
         }
@@ -1064,10 +1063,7 @@ impl Setup {
             field_row(
                 t("Credits"),
                 None,
-                note(
-                    t("Built with FFmpeg, PipeWire, GPUI and gpui-kit. Cloud upload uses rclone."),
-                    look,
-                ),
+                note(t("Built with FFmpeg, PipeWire, GPUI and gpui-kit."), look),
                 look,
             )
             .into_any_element(),
@@ -1418,7 +1414,7 @@ impl Setup {
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(SetupEvent::RunWizard))),
             );
         let recommended: Option<AnyElement> = match category {
-            Category::Cloud | Category::About => None,
+            Category::About => None,
             Category::Appearance => {
                 let already = self.look == (ThemeName::default(), TypePreset::default());
                 Some(
@@ -1467,7 +1463,6 @@ impl Setup {
                 rows.extend(self.key_rows(look, cx));
                 (rows, self.saving_advanced(look, cx))
             }
-            Category::Cloud => (vec![self.cloud.clone().into_any_element()], Vec::new()),
             Category::Appearance => (self.appearance_rows(look, cx), Vec::new()),
             Category::About => (self.about_rows(look, cx), Vec::new()),
         };

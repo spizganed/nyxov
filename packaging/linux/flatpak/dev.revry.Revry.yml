@@ -30,8 +30,6 @@ finish-args:
   - --talk-name=org.kde.StatusNotifierWatcher   # tray
   - --talk-name=org.freedesktop.Notifications
 modules:
-  # rclone is not bundled in this Flatpak, so cloud/NAS upload is unavailable
-  # inside the sandbox; Litterbox/Catbox HTTP sharing still works.
   - name: revry
     buildsystem: simple
     build-options:

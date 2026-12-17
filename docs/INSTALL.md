@@ -19,7 +19,7 @@ sha256sum -c --ignore-missing SHA256SUMS
 Download `Revry-<ver>-windows-x64-setup.exe` and run it.
 
 - Per-user Inno Setup installer (no admin rights required).
-- Bundles `revry.exe`, `revry-daemon.exe`, `revry-ui.exe`, FFmpeg 8 DLLs and `ffmpeg.exe` (for GIF export), so it needs no extra dependencies.
+- Bundles `revry.exe`, `revry-daemon.exe`, `revry-ui.exe`, and FFmpeg 8 DLLs, so it needs no extra dependencies.
 
 ### AppImage (Universal Linux)
 
@@ -31,7 +31,6 @@ chmod +x Revry-<ver>-x86_64.AppImage
 ```
 
 - Bundles FFmpeg 8 and core runtime libraries, so it works on distros shipping newer or older FFmpeg versions (including Arch and Fedora 45+).
-- GIF export runs the `ffmpeg` program of your system. Install `ffmpeg` with your package manager if `ffmpeg -version` fails.
 - Built on Ubuntu 26.04: it needs that glibc or newer, so it does not start on Ubuntu 24.04 or Debian 13.
 - Opening the app starts the background daemon automatically.
 - The setup wizard asks whether the daemon starts at login. You can change it later under **Settings → Recording → Start with system**.
@@ -94,8 +93,6 @@ A Flatpak manifest lives in `packaging/linux/flatpak/dev.revry.Revry.yml`. To bu
    ```
 
 **Flatpak sandbox notes:**
-- `rclone` is not bundled inside the Flatpak sandbox (Litterbox and Catbox HTTP sharing still work).
-- GIF export runs an `ffmpeg` program, which the sandbox does not have, so it fails in the Flatpak. Use the AppImage or a distro package for GIFs.
 - `save_dir` defaults to `~/Videos/Revry`. To save clips elsewhere, grant access with:
   ```sh
   flatpak override --user --filesystem=/path/to/folder dev.revry.Revry
@@ -119,9 +116,9 @@ You do **not** need to install these manually when using the Windows installer, 
 
 Revry links against FFmpeg 8 (`libavcodec` 62) in prebuilt Linux binaries:
 
-- **Ubuntu 26.04:** `libavcodec62`, `libavformat62`, `libavfilter11`, `libavutil60`, `libswscale9`, `libswresample6`, `libpipewire-0.3-0t64`, `libasound2t64`, `libxkbcommon0`, `libxkbcommon-x11-0`, `libxcb1`, `libva2`, `libdrm2`, `libfontconfig1`, `libfreetype6`, `libwayland-client0`, `xdg-desktop-portal`. Optional: `rclone` for cloud/NAS upload.
-- **Fedora 43–44:** `ffmpeg-libs` (RPM Fusion free), `pipewire-libs`, `alsa-lib`, `libva`, `libdrm`, `libxkbcommon`, `libxkbcommon-x11`, `libxcb`, `libwayland-client`, `fontconfig`, `freetype`, `xdg-desktop-portal`. Optional: `rclone`.
-- **Arch / CachyOS / EndeavourOS:** `ffmpeg` (8 or newer), `pipewire`, `libva`, `libxkbcommon`, `libxkbcommon-x11`, `xdg-desktop-portal`. Optional: `rclone`.
+- **Ubuntu 26.04:** `libavcodec62`, `libavformat62`, `libavfilter11`, `libavutil60`, `libswscale9`, `libswresample6`, `libpipewire-0.3-0t64`, `libasound2t64`, `libxkbcommon0`, `libxkbcommon-x11-0`, `libxcb1`, `libva2`, `libdrm2`, `libfontconfig1`, `libfreetype6`, `libwayland-client0`, `xdg-desktop-portal`.
+- **Fedora 43–44:** `ffmpeg-libs` (RPM Fusion free), `pipewire-libs`, `alsa-lib`, `libva`, `libdrm`, `libxkbcommon`, `libxkbcommon-x11`, `libxcb`, `libwayland-client`, `fontconfig`, `freetype`, `xdg-desktop-portal`.
+- **Arch / CachyOS / EndeavourOS:** `ffmpeg` (8 or newer), `pipewire`, `libva`, `libxkbcommon`, `libxkbcommon-x11`, `xdg-desktop-portal`.
 
 ---
 

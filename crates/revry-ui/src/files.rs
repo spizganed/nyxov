@@ -175,21 +175,6 @@ pub fn show_in_file_manager(path: &Path) -> Result<(), String> {
         .map_err(|e| crate::i18n::tf("Cannot open the folder: {0}.", &[&e]))
 }
 
-/// The `ffmpeg` program for GIF export: the copy next to Revry (the
-/// Windows installer ships one), else `ffmpeg` from `PATH`.
-fn ffmpeg_program() -> std::path::PathBuf {
-    let name = if cfg!(windows) {
-        "ffmpeg.exe"
-    } else {
-        "ffmpeg"
-    };
-    std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join(name)))
-        .filter(|path| path.is_file())
-        .unwrap_or_else(|| name.into())
-}
-
 /// Open `dir` in the system file manager, creating it first if missing.
 pub fn open_folder(dir: &Path) -> Result<(), String> {
     let _ = std::fs::create_dir_all(dir);
@@ -359,98 +344,6 @@ pub fn copy_file_to_clipboard(path: &Path) -> Result<(), String> {
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
 pub fn copy_file_to_clipboard(_path: &Path) -> Result<(), String> {
     Err(crate::i18n::t("File clipboard copy is only supported on Linux.").to_string())
-}
-
-/// Export a clip (or its trimmed range) as a high-quality loopable GIF next to
-/// `input` (15 fps, max width 640 px, two-pass palette) and try to copy it to
-/// the clipboard. Returns `(output_path, copied)`.
-pub fn export_gif(
-    input: &Path,
-    range: Option<(std::time::Duration, std::time::Duration)>,
-    cancel: &std::sync::atomic::AtomicBool,
-) -> Result<(std::path::PathBuf, bool), String> {
-    use std::process::{Command, Stdio};
-    use std::sync::atomic::Ordering;
-    use std::time::Duration;
-
-    let abs_in = std::path::absolute(input).unwrap_or_else(|_| input.to_path_buf());
-    let parent = abs_in.parent().unwrap_or_else(|| Path::new("."));
-    let stem = abs_in
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("clip");
-    // Reserve the name with `create_new`, so ffmpeg's `-y` only replaces
-    // our own empty file and never a file that appeared after the check.
-    let out = (1..=999)
-        .map(|n| match n {
-            1 => parent.join(format!("{stem}.gif")),
-            n => parent.join(format!("{stem}_{n}.gif")),
-        })
-        .find_map(|p| {
-            std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&p)
-                .ok()
-                .map(|_| p)
-        })
-        .ok_or_else(|| {
-            crate::i18n::t("Cannot create the GIF file next to the clip.").to_string()
-        })?;
-    let mut cmd = Command::new(ffmpeg_program());
-    cmd.arg("-y")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    // ffmpeg.exe is a console program: no window may flash.
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    if let Some((start, end)) = range {
-        let dur = end.saturating_sub(start);
-        if dur.as_secs_f64() > 0.05 {
-            cmd.args(["-ss", &format!("{:.3}", start.as_secs_f64())]);
-            cmd.args(["-t", &format!("{:.3}", dur.as_secs_f64())]);
-        }
-    }
-    cmd.arg("-i").arg(&abs_in).args([
-        "-vf",
-        "fps=15,scale='min(640,iw)':-1:flags=lanczos,split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=3",
-        "-loop",
-        "0",
-    ])
-    .arg(&out);
-    let mut child = cmd.spawn().map_err(|e| {
-        let _ = std::fs::remove_file(&out);
-        crate::i18n::tf("Cannot run ffmpeg for GIF export: {0}.", &[&e])
-    })?;
-    let status = loop {
-        if cancel.load(Ordering::Relaxed) {
-            let _ = child.kill();
-            let _ = child.wait();
-            let _ = std::fs::remove_file(&out);
-            return Err(crate::i18n::t("GIF export cancelled.").to_string());
-        }
-        match child.try_wait() {
-            Ok(Some(s)) => break s,
-            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
-            Err(e) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = std::fs::remove_file(&out);
-                return Err(crate::i18n::tf("GIF export failed: {0}.", &[&e]));
-            }
-        }
-    };
-    if !status.success() {
-        let _ = std::fs::remove_file(&out);
-        return Err(crate::i18n::t("ffmpeg failed while exporting the GIF.").to_string());
-    }
-    let copied = copy_file_to_clipboard(&out).is_ok();
-    Ok((out, copied))
 }
 
 #[cfg(test)]

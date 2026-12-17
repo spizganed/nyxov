@@ -11,7 +11,6 @@ makedepends=('git' 'rust' 'clang' 'pkgconf')
 # makepkg's LTO flags turn the C shim of the libspa crate into GCC bitcode,
 # which rust-lld cannot link.
 options=('!lto')
-optdepends=('rclone: upload to cloud or NAS')
 provides=('revry')
 conflicts=('revry')
 source=("$pkgname::git+$url.git")

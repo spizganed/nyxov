@@ -9,10 +9,7 @@
 *.key
 *.p12
 *.pfx
-rclone.conf
 **/client_secret*.json
 credentials*.json
 /.mtty/
 /packaging/linux/.Packager-appimage.toml
-# rclone binary fetched by the release workflow
-/packaging/linux/rclone

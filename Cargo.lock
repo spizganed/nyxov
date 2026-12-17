@@ -6623,8 +6623,6 @@ name = "revry-cloud"
 version = "0.1.0"
 dependencies = [
  "rustls",
- "serde",
- "serde_json",
  "tempfile",
  "ureq",
 ]

@@ -16,11 +16,6 @@ use revry_ui::ui::{self, DeckTab, ThemeDaylightPaper};
 use revry_ui::update::{InstallKind, UpdateMode, UpdateState};
 use revry_ui::{AppOptions, RevryApp};
 
-/// The fake rclone of the `revry-cloud` tests.
-fn fake_rclone() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../revry-cloud/tests/fixtures/fake-rclone.sh")
-}
-
 fn options(save_dir: &Path, cache: &Path) -> AppOptions {
     AppOptions {
         config_path: cache.join("config/revry/config.toml"),
@@ -29,11 +24,7 @@ fn options(save_dir: &Path, cache: &Path) -> AppOptions {
             ..Default::default()
         },
         first_launch: false,
-        cloud: revry_ui::cloud::CloudPaths {
-            bin: Some(fake_rclone()),
-            config: cache.join("config/revry/rclone.conf"),
-            share: Default::default(),
-        },
+        share_hosts: Default::default(),
         session: revry_ui::setup::Session::X11,
         save_dir: save_dir.to_path_buf(),
         config_error: None,
@@ -626,7 +617,7 @@ async fn wizard_opens_on_first_launch_and_walks_the_steps(cx: &mut TestAppContex
         assert!(window.find(("app-chip", 0usize)).visible());
     })
     .unwrap();
-    for step in [Step::Audio, Step::Gpu, Step::Keys, Step::Cloud] {
+    for step in [Step::Audio, Step::Gpu, Step::Keys] {
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
             window.click("wizard-next", cx);
@@ -637,8 +628,13 @@ async fn wizard_opens_on_first_launch_and_walks_the_steps(cx: &mut TestAppContex
     }
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert!(window.find("cloud-panel").visible());
         window.click("wizard-back", cx);
+    })
+    .unwrap();
+    cx.update(|cx| assert_eq!(setup.read(cx).mode(), Mode::Wizard(Step::Gpu)));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("wizard-next", cx);
     })
     .unwrap();
     cx.update(|cx| assert_eq!(setup.read(cx).mode(), Mode::Wizard(Step::Keys)));
@@ -648,8 +644,6 @@ async fn wizard_opens_on_first_launch_and_walks_the_steps(cx: &mut TestAppContex
             window.find("change-key").visible(),
             "X11 has the key recorder"
         );
-        window.click("wizard-next", cx);
-        window.render_frame(cx);
         window.click("wizard-next", cx);
         window.render_frame(cx);
         assert!(window.find("update-mode").visible());
@@ -753,121 +747,6 @@ async fn settings_change_saves_config_and_recommended_resets(cx: &mut TestAppCon
         assert!(setup.read(cx).is_dirty(), "the reset waits for Save");
         assert_eq!(app.read(cx).screen(), ui::Screen::Main);
     });
-}
-
-#[cfg(unix)]
-#[gpui_kit::test]
-async fn upload_popover_lists_remotes_and_uploads(cx: &mut TestAppContext) {
-    use revry_ui::ui::UploadRemotes;
-    let dir = tempfile::tempdir().unwrap();
-    let cache = tempfile::tempdir().unwrap();
-    video_clip(&dir.path().join("clip.mkv"), 1);
-    let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
-    let stage = cx.update(|cx| app.read(cx).stage().clone());
-    // Empty: no provider yet.
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        window.press("ctrl-u", cx);
-    })
-    .unwrap();
-    wait_for(cx, handle, &app, "the remote list", |app, cx| {
-        matches!(
-            app.stage().read(cx).upload_remotes(),
-            UploadRemotes::Ready(_)
-        )
-    });
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.find("upload-empty").visible());
-        window.press("escape", cx);
-    })
-    .unwrap();
-    // A remote: the list shows it and an upload runs to the end.
-    std::fs::write(
-        cache.path().join("config/revry/rclone.conf"),
-        "[revry_dropbox]\ntype = dropbox\n",
-    )
-    .unwrap();
-    cx.update(|cx| stage.update(cx, |s, cx| s.open_upload(cx)));
-    wait_for(
-        cx,
-        handle,
-        &app,
-        "the remote",
-        |app, cx| matches!(app.stage().read(cx).upload_remotes(), UploadRemotes::Ready(l) if !l.is_empty()),
-    );
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.find("upload-remotes").visible());
-        window.click(("upload-to", 0usize), cx);
-    })
-    .unwrap();
-    wait_for(cx, handle, &app, "the upload result", |app, cx| {
-        app.stage().read(cx).upload_block().is_none() && !app.stage().read(cx).upload_open()
-    });
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.find("snack-text").visible());
-        // "Connect a provider" opens Settings at Cloud.
-        window.press("ctrl-u", cx);
-    })
-    .unwrap();
-    wait_for(cx, handle, &app, "the popover", |app, cx| {
-        matches!(
-            app.stage().read(cx).upload_remotes(),
-            UploadRemotes::Ready(_)
-        )
-    });
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        window.click("connect-provider-link", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.find("cloud-panel").visible());
-    })
-    .unwrap();
-    cx.update(|cx| assert_eq!(app.read(cx).screen(), ui::Screen::Settings));
-}
-
-#[gpui_kit::test]
-async fn upload_without_rclone_says_what_to_do(cx: &mut TestAppContext) {
-    use revry_ui::ui::UploadRemotes;
-    let dir = tempfile::tempdir().unwrap();
-    let cache = tempfile::tempdir().unwrap();
-    video_clip(&dir.path().join("clip.mkv"), 1);
-    let mut opts = options(dir.path(), cache.path());
-    opts.cloud.bin = Some("/nonexistent/rclone".into());
-    let (handle, app) = open(opts, cx).await;
-    // The opening state ends at a time the test does not control, so the
-    // test checks only the state after the first frame.
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        window.press("right", cx);
-        window.press("enter", cx);
-    })
-    .unwrap();
-    wait_for(cx, handle, &app, "the first frame", |app, cx| {
-        app.stage().read(cx).is_ready()
-    });
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        window.click("upload", cx);
-    })
-    .unwrap();
-    wait_for(cx, handle, &app, "the error", |app, cx| {
-        matches!(
-            app.stage().read(cx).upload_remotes(),
-            UploadRemotes::Failed(_)
-        )
-    });
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.find("upload-error").visible());
-    })
-    .unwrap();
 }
 
 /// Focus the input `id`, replace its text and let the events arrive.
@@ -1196,7 +1075,7 @@ async fn share_section_uploads_to_a_host_and_copies_the_link(cx: &mut TestAppCon
     video_clip(&dir.path().join("clip.mkv"), 1);
     let (url, server) = fake_host(200, "https://litter.catbox.moe/fake1.mkv\n");
     let mut opts = options(dir.path(), cache.path());
-    opts.cloud.share.litterbox = url;
+    opts.share_hosts.litterbox = url;
     let (handle, app) = open_clip_with(opts, cx).await;
     let stage = cx.update(|cx| app.read(cx).stage().clone());
     cx.update_window(handle, |_, window, cx| {
@@ -1500,40 +1379,6 @@ async fn window_options_uses_desktop_app_id(cx: &mut TestAppContext) {
         let opts = ui::window_options(cx);
         assert_eq!(opts.app_id.as_deref(), Some("dev.revry.Revry"));
     });
-}
-
-#[cfg(unix)]
-#[gpui_kit::test]
-async fn sftp_form_shows_key_file_field_only_for_sftp(cx: &mut TestAppContext) {
-    use revry_ui::setup::Category;
-    let dir = tempfile::tempdir().unwrap();
-    let cache = tempfile::tempdir().unwrap();
-    let (handle, app) = open(options(dir.path(), cache.path()), cx).await;
-    cx.update_window(handle, |_, window, cx| {
-        app.update(cx, |a, cx| a.open_settings(Category::Cloud, window, cx));
-    })
-    .unwrap();
-    cx.run_until_parked();
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.find("cloud-panel").visible());
-        assert!(window.try_find("sftp-key-file").is_none());
-        window.click(("provider-nas", 0usize), cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.find("sftp-key-file").visible());
-        window.click(("provider-nas", 1usize), cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.try_find("sftp-key-file").is_none());
-    })
-    .unwrap();
 }
 
 #[gpui_kit::test]

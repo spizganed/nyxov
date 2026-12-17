@@ -31,9 +31,9 @@ Per-GPU defaults live in `profiles/gpus/`. Pull requests are welcome. See `CONTR
 
 MKV survives a crash during a buffer flush. It also holds many Opus audio tracks. Trim and track mute use stream copy, so they do not re-encode. Use Shrink to make a small MP4 or MKV file for sharing.
 
-## Privacy and cloud
+## Privacy and uploads
 
-Revry is local-first. It sends no data to Revry servers. Clips leave your PC only when you upload one: to a public link host (Litterbox or Catbox, no account), or through `rclone` to your own Google Drive, Dropbox, OneDrive or home NAS. Revry keeps its own `rclone` config file and never reads your global one. The update check asks GitHub for the latest release; you can turn it off in Settings.
+Revry is local-first. It sends no data to Revry servers. Clips leave your PC only when you upload one to a public link host (Litterbox or Catbox, no account). The update check asks GitHub for the latest release; you can turn it off in Settings.
 
 ## How does Revry work on Windows?
 

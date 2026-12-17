@@ -6,7 +6,7 @@
 - `revry-capture`: capture traits. Linux uses the Wayland portal with PipeWire (DMA-BUF with modifiers that the encoder GPU can import, and shared memory) and an X11 path.
 - `revry-audio`: per-app audio capture from PipeWire nodes, track routing and the track mixer.
 - `revry-encode`: hardware encoders (NVENC, VA-API), the ring buffer, and the MKV and MP4 remuxer.
-- `revry-cloud`: managed `rclone` bridge for opt-in upload.
+- `revry-cloud`: opt-in link upload to Litterbox or Catbox.
 - `revry-daemon`: headless process. It owns capture, the buffer, hotkeys, the tray and the IPC server.
 - `revry-cli`: the `revry` command. It sends commands to the daemon over IPC.
 - `revry-ui`: GUI on `gpui-kit` 0.13 (GPUI Fast). It starts on demand and exits when the window closes.
@@ -140,12 +140,10 @@ Flows:
 - DMA-BUF import exists because some compositors (sway with the GLES renderer and `xdg-desktop-portal-wlr`) offer no shared memory buffers, and a CPU copy of each frame costs time. `libEGL` and `libcuda` load with `dlopen`, so the binary runs without NVIDIA.
 - The UI uses `gpui-kit` with the GPUI Fast engine, because its retained mode redraws only the views that changed. The player redraws the stage at the video frame rate and the rest of the window must cost no CPU then. `gpui-fast` needs Rust 1.100, so `rust-toolchain.toml` pins it.
 - GPU profiles are TOML data in `profiles/gpus/`, so the community can fix a default in a pull request. The profile match uses vendor and generation. PCI IDs are for overrides only.
-- The deb, rpm, tarball and PKGBUILD link the system FFmpeg 8, PipeWire and libva dynamically and bundle no FFmpeg. The AppImage and the Windows installer bundle GPL FFmpeg builds with their licence and a note on where the source is (`FFmpeg-SOURCE.txt`). The Flatpak takes FFmpeg from the `org.freedesktop.Platform.ffmpeg-full` extension. GIF export runs the `ffmpeg` program: the Windows installer ships `ffmpeg.exe`, the deb and rpm depend on `ffmpeg`, and the AppImage and tarball use the one on `PATH`.
+- The deb, rpm, tarball and PKGBUILD link the system FFmpeg 8, PipeWire and libva dynamically and bundle no FFmpeg. The AppImage and the Windows installer bundle GPL FFmpeg builds with their licence and a note on where the source is (`FFmpeg-SOURCE.txt`). The Flatpak takes FFmpeg from the `org.freedesktop.Platform.ffmpeg-full` extension.
 
-## Cloud and packaging
+## Upload and packaging
 
-`revry-cloud` runs `rclone` as a child process with a Revry-owned config file and stdin set to null. It connects OAuth providers by the `config create` and `config update --continue` state machine, and it gives the auth URL to the caller. It adds NAS remotes (SFTP, WebDAV, SMB, S3) with obscured passwords, tests a connection, and uploads a clip with progress. Google Drive needs user-supplied OAuth credentials.
-
-The `share` module sends a clip to Litterbox (temporary) or Catbox (permanent) with one blocking HTTPS POST (`ureq` 3, rustls with the ring provider, no async runtime). The body is multipart, built by a pure function and streamed from the file, so a reader wrapper counts the bytes for progress and stops on cancel. The host answers with the link as plain text. The parser accepts only one `https://` link. A file over the host limit (1 GB, 200 MB) is refused before the request. The Upload popover runs it as the upload job and copies the link to the clipboard. `CloudPaths.share` holds the two API addresses, so tests use a local server.
+The `share` module of `revry-cloud` sends a clip to Litterbox (temporary) or Catbox (permanent) with one blocking HTTPS POST (`ureq` 3, rustls with the ring provider, no async runtime). The body is multipart, built by a pure function and streamed from the file, so a reader wrapper counts the bytes for progress and stops on cancel. The host answers with the link as plain text. The parser accepts only one `https://` link. A file over the host limit (1 GB, 200 MB) is refused before the request. The Upload popover runs it as the upload job and copies the link to the clipboard. `AppOptions.share_hosts` holds the two API addresses, so tests use a local server.
 
 Linux releases come from `.github/workflows/release.yml` on tags `v*`. They build on Ubuntu 26.04 and link the system FFmpeg 8 dynamically. Files are in `packaging/linux`: cargo-packager (AppImage, deb), rpm metadata, AUR, Flatpak, systemd user unit. The AppImage bundles FFmpeg and the other libraries, but not `libpipewire-0.3`, `libva*` and `libvulkan` (`excluded-libraries` in `Packager.toml`): these load plugins or drivers from a path set at build time, so the AppImage uses the copies of the host. `tools/build-appimage.sh` builds the same AppImage on a developer machine in a podman container with Ubuntu 26.04.

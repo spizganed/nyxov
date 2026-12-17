@@ -316,7 +316,7 @@ pub mod size {
     pub const MIXER_H: Rems = rems(16.);
     /// Least width of one mixer strip.
     pub const STRIP_W: Rems = rems(7.5);
-    /// A row of a list (devices, remotes, upload hosts).
+    /// A row of a list (devices).
     pub const LANE: Rems = rems(2.5);
     /// Volume slider and its readout.
     pub const SLIDER_W: Rems = rems(16.);
@@ -355,12 +355,11 @@ pub mod size {
     pub const LABEL_W: Rems = rems(13.5);
     /// Text field of a settings row (folder, host, app name).
     pub const FIELD_W: Rems = rems(24.);
-    /// A segment with a longer label (durations, quality, providers).
+    /// A segment with a longer label (durations, quality).
     pub const SEGMENT_WIDE_W: Rems = rems(6.75);
     /// A segment of the clip sort control in the library header.
     pub const SORT_W: Rems = rems(5.25);
-    /// A segment of the replay length, frame rate and cloud provider
-    /// controls ("Custom", "WebDAV").
+    /// A segment of the replay length and frame rate controls ("Custom").
     pub const SEGMENT_MID_W: Rems = rems(5.5);
     /// A segment of the capture mode control ("Specific apps").
     pub const PROVIDER_W: Rems = rems(8.);
@@ -368,8 +367,6 @@ pub mod size {
     pub const THEME_W: Rems = rems(11.);
     /// A type preset segment of Appearance ("Ubuntu + Cascadia Mono").
     pub const PRESET_W: Rems = rems(15.5);
-    /// Label column inside the cloud panel.
-    pub const NAS_LABEL_W: Rems = rems(7.5);
     /// Height of the step progress marks of the wizard.
     pub const STEP_LINE: Pixels = px(2.);
     /// Largest decoded picture. The decoder scales to the picture size on

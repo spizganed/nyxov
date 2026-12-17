@@ -1,15 +1,14 @@
 //! The first-launch wizard and the settings page. Both edit one draft of
 //! `config.toml`, so one entity holds the draft, the inputs and the shared
-//! sections (capture, audio, GPU, keys, cloud). `wizard.rs` and
-//! `settings.rs` lay the sections out; `cloud.rs` is the provider panel.
+//! sections (capture, audio, GPU, keys). `wizard.rs` and `settings.rs` lay
+//! the sections out.
 //! The rules are pure functions in `crate::setup`.
 
-mod cloud;
 mod settings;
 mod wizard;
 
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui_kit::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -28,10 +27,7 @@ use gpui_kit::{
 use revry_core::ipc::{DaemonInfo, HotkeyBackend, HotkeyInfo};
 use revry_core::{CaptureMode, Config, ContainerKind};
 
-pub use cloud::CloudPanel;
-
 use super::widgets::{Segment, error_line, field_row, keycap, note, segmented};
-use crate::cloud::CloudPaths;
 use crate::i18n::{Language, t};
 use crate::prefs::CloseAction;
 use crate::pwapps::{self, AudioApp, AudioSource};
@@ -39,7 +35,7 @@ use crate::running::{self, RunningApp, ScanRoots};
 use crate::setup::{
     self, Category, GpuReport, Mods, Session, Step, generation_label, vendor_label,
 };
-use crate::tokens::{Look, PROGRESS_DELAY, SNACK_HIDE, ThemeName, TypePreset, size, space, text};
+use crate::tokens::{Look, SNACK_HIDE, ThemeName, TypePreset, size, space, text};
 use crate::update::{InstallKind, UpdateMode, UpdateState};
 
 /// How often the list of apps that play sound refreshes.
@@ -87,7 +83,6 @@ pub enum SetupEvent {
 #[derive(Debug, Clone)]
 pub struct SetupOptions {
     pub config_path: PathBuf,
-    pub cloud: CloudPaths,
     /// `revry-daemon`, for the save sound preview (`--play-cue`).
     pub daemon_program: PathBuf,
     pub session: Session,
@@ -312,7 +307,6 @@ pub struct Setup {
     page_seq: usize,
     /// The wizard went to an earlier step: its card slides in from the left.
     page_back: bool,
-    cloud: Entity<CloudPanel>,
     focus: FocusHandle,
     _subs: Vec<Subscription>,
     _tasks: Vec<Task<()>>,
@@ -330,7 +324,6 @@ impl Setup {
         daemon_running: bool,
         cx: &mut Context<Self>,
     ) -> Self {
-        let cloud = cx.new(|cx| CloudPanel::new(opts.cloud.clone(), cx));
         let mut tasks = Vec::new();
         let gpu = match &info {
             Some(i) => Gpu::Ready(Box::new(GpuReport::from(i))),
@@ -440,7 +433,6 @@ impl Setup {
             advanced: [false; Category::ALL.len()],
             page_seq: 0,
             page_back: false,
-            cloud,
             focus: cx.focus_handle(),
             _subs: Vec::new(),
             _tasks: tasks,
@@ -464,10 +456,6 @@ impl Setup {
 
     pub fn is_recording_key(&self) -> bool {
         self.recording_key
-    }
-
-    pub fn cloud(&self) -> &Entity<CloudPanel> {
-        &self.cloud
     }
 
     /// Facts from the daemon (`Info`). They replace the UI probe.
@@ -632,8 +620,6 @@ impl Setup {
                 )
             });
         }
-        self.cloud
-            .update(cx, |c, cx| c.refresh_placeholders(window, cx));
         cx.notify();
     }
 
@@ -1969,30 +1955,6 @@ impl Setup {
         )
         .into_any_element()
     }
-}
-
-/// A short progress line: a spinner after `PROGRESS_DELAY`, then the text.
-pub(super) fn busy_line(
-    id: &'static str,
-    since: Instant,
-    text_: impl Into<SharedString>,
-    look: &Look,
-    cx: &gpui_kit::App,
-) -> AnyElement {
-    let late = since.elapsed() >= PROGRESS_DELAY;
-    h_flex()
-        .id(id)
-        .gap(space::SM)
-        .when(late, |el| {
-            el.child(crate::ui::stage::reveal(
-                div().child(Spinner::new().xsmall().color(look.c(|p| p.text_muted))),
-                (id, 1usize),
-                cx,
-            ))
-        })
-        .child(note(text_, look))
-        .test_support()
-        .into_any_element()
 }
 
 impl Render for Setup {

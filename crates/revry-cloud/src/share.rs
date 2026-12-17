@@ -13,9 +13,25 @@ use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 use ureq::{Agent, SendBody};
 
 use crate::error::{CloudError, short_answer};
-use crate::upload::Progress;
 
 const MIB: u64 = 1024 * 1024;
+
+/// One progress report of an upload.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Progress {
+    pub bytes: u64,
+    pub total_bytes: u64,
+}
+
+impl Progress {
+    /// Percent done, 0 to 100.
+    pub fn percent(&self) -> u8 {
+        if self.total_bytes == 0 {
+            return 0;
+        }
+        (self.bytes.saturating_mul(100) / self.total_bytes).min(100) as u8
+    }
+}
 
 /// How long Litterbox keeps the file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -182,7 +198,6 @@ struct Counting<'a, R> {
     inner: R,
     sent: u64,
     total: u64,
-    start: std::time::Instant,
     on_progress: &'a mut dyn FnMut(Progress),
     cancel: &'a AtomicBool,
 }
@@ -194,12 +209,9 @@ impl<R: Read> Read for Counting<'_, R> {
         }
         let n = self.inner.read(buf)?;
         self.sent += n as u64;
-        let secs = self.start.elapsed().as_secs_f64().max(0.001);
         (self.on_progress)(Progress {
             bytes: self.sent,
             total_bytes: self.total,
-            speed: self.sent as f64 / secs,
-            eta_secs: None,
         });
         Ok(n)
     }
@@ -264,7 +276,6 @@ pub fn share(
             inner: f.take(bytes),
             sent: 0,
             total: bytes,
-            start: std::time::Instant::now(),
             on_progress,
             cancel,
         })

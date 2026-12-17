@@ -1,4 +1,4 @@
-//! The first-launch wizard: seven cards (spec section 3.4). It fills the
+//! The first-launch wizard: six cards (spec section 3.4). It fills the
 //! window on the first start only (no `config.toml` yet). Settings can
 //! open it again.
 
@@ -182,12 +182,6 @@ impl Setup {
                     "Press the save key in a game to keep the last moments. A short sound tells you the clip is saved.",
                 ),
                 self.key_rows(look, cx),
-            ),
-            Step::Cloud => (
-                t(
-                    "Optional. Upload clips to your own cloud drive or home NAS. Clips always stay on this PC too.",
-                ),
-                vec![self.cloud.clone().into_any_element()],
             ),
             Step::Updates => {
                 let mut rows = vec![self.start_with_system_row(t("Launch on startup"), look, cx)];

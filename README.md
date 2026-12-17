@@ -26,7 +26,7 @@ Revry works fully offline. It has no account, no telemetry and no ads, and your 
 
 It uses the network only for:
 - **Update checks:** one request a day to the GitHub API. Pick **Never check** in Settings to turn them off.
-- **Uploads you start:** a Litterbox or Catbox link, or `rclone` to your own cloud drive or NAS.
+- **Uploads you start:** a Litterbox or Catbox link.
 
 ## Features
 
@@ -39,11 +39,11 @@ It uses the network only for:
 **Clips**
 - **Editor:** trim without re-encoding, mix or mute tracks (Revry remembers your levels), full-screen preview.
 - **Library:** search, sort by date, name, size or length, star favorites, rename.
-- **Share fast:** copy a clip to the clipboard and paste it into Discord, shrink to fit an upload limit (10, 20, 50, 500 MB or custom), or export a GIF.
-- **Upload:** get a link from Litterbox or Catbox with no account, or send clips to your own Google Drive, Dropbox, OneDrive or NAS through `rclone`.
+- **Share fast:** copy a clip to the clipboard and paste it into Discord, or shrink it to fit an upload limit (10, 20, 50, 500 MB or custom).
+- **Upload:** get a link from Litterbox or Catbox with no account.
 
 **App**
-- **Setup wizard** on first launch: language, theme, capture, audio, GPU, save key, cloud and startup.
+- **Setup wizard** on first launch: language, theme, capture, audio, GPU, save key and startup.
 - **18 languages**, picked from your system language or by hand.
 - **3 themes:** Studio Charcoal, OLED Pitch and Daylight Paper.
 - **Tray icon**, start with your desktop session, and signed in-app updates.

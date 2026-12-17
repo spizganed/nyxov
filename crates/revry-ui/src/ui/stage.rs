@@ -33,12 +33,10 @@ use gpui_kit::{
 
 pub use deck::DeckTab;
 use jobs::{Job, Snack};
-pub use upload::UploadRemotes;
 
 use super::widgets::{ClipAction, clip_menu, favorite_icon, message, star_pop};
 use crate::assets::{MAXIMIZE, MINIMIZE, PENCIL, TRASH};
 use crate::assets::{VOLUME_ON, VOLUME_X};
-use crate::cloud::CloudPaths;
 use crate::edit::{self, Format, Handle, MAX_GAIN, SaveBlock, SaveFacts, TrackMix, Trim};
 use crate::i18n::{t, tf};
 use crate::library::{Clip, format_timecode};
@@ -86,8 +84,6 @@ pub enum StageEvent {
         path: PathBuf,
         source: PathBuf,
     },
-    /// "Connect a provider" in the Upload popover: open Settings, Cloud.
-    OpenCloud,
     /// The user changed the player volume (percent) or mute. The app saves
     /// it.
     Volume {
@@ -240,9 +236,8 @@ pub struct Stage {
     shrink_error: Option<String>,
     snack: Option<Snack>,
     snack_id: u64,
-    cloud: CloudPaths,
+    share_hosts: revry_cloud::ShareHosts,
     upload_open: bool,
-    remotes: UploadRemotes,
     share_expiry: revry_cloud::Expiry,
     /// Counters that key the reveal animations: each new editor, tab
     /// change and job replays its fade.
@@ -265,8 +260,8 @@ impl EventEmitter<StageEvent> for Stage {}
 
 impl Stage {
     /// `cache_dir` holds the strip frames; `socket` is the daemon socket
-    /// for Shrink; `cloud` finds rclone for Upload.
-    pub fn new(cache_dir: PathBuf, socket: PathBuf, cloud: CloudPaths) -> Self {
+    /// for Shrink; `share_hosts` are the link hosts of Upload.
+    pub fn new(cache_dir: PathBuf, socket: PathBuf, share_hosts: revry_cloud::ShareHosts) -> Self {
         Self {
             clip: None,
             starred: false,
@@ -312,9 +307,8 @@ impl Stage {
             shrink_error: None,
             snack: None,
             snack_id: 0,
-            cloud,
+            share_hosts,
             upload_open: false,
-            remotes: UploadRemotes::Loading,
             share_expiry: revry_cloud::Expiry::Hours24,
             editor_seq: 0,
             tab_seq: 0,
