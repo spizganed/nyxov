@@ -1,9 +1,10 @@
 //! Windows WASAPI audio capture.
 //!
 //! - When `rules.split` is `false` (or when Windows Process Loopback is
-//!   unavailable), captures the default render endpoint via system WASAPI
-//!   loopback as [`Track::Desktop`] plus the default microphone as
-//!   [`Track::Mic`].
+//!   unavailable), captures all audio but Revry's own process tree via
+//!   process loopback in exclude mode (or, without it, the default render
+//!   endpoint via system WASAPI loopback) as [`Track::Desktop`] plus the
+//!   default microphone as [`Track::Mic`].
 //! - When `rules.split` is `true` on Windows 10 20348+ / Windows 11, discovers
 //!   audio sessions via `IAudioSessionManager2` / `IAudioSessionEnumerator` +
 //!   Toolhelp process names and window titles (no `OpenProcess`, no DLL
@@ -33,8 +34,10 @@ use windows::Win32::Media::Audio::{
     IActivateAudioInterfaceAsyncOperation, IActivateAudioInterfaceCompletionHandler,
     IActivateAudioInterfaceCompletionHandler_Impl, IAudioCaptureClient, IAudioClient,
     IAudioSessionControl, IAudioSessionControl2, IAudioSessionEnumerator, IAudioSessionManager2,
-    IMMDeviceEnumerator, MMDeviceEnumerator, PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE,
-    VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, WAVEFORMATEX, eCapture, eConsole, eRender,
+    IMMDeviceEnumerator, MMDeviceEnumerator, PROCESS_LOOPBACK_MODE,
+    PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
+    PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE, VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
+    WAVEFORMATEX, eCapture, eConsole, eRender,
 };
 use windows::Win32::System::Com::STGM_READ;
 use windows::Win32::System::Com::StructuredStorage::{
@@ -58,7 +61,7 @@ use windows::core::{
 use crate::graph::{NodeInfo, NodeKind};
 use crate::mixer::{CHANNELS, SAMPLE_RATE};
 use crate::monotonic_ns;
-use crate::proc_tree::select_roots;
+use crate::proc_tree::{outermost, select_roots};
 use crate::rules::{RoutingRules, Track, classify, is_revry_name};
 
 const WAVE_FORMAT_IEEE_FLOAT: u16 = 3;
@@ -213,7 +216,10 @@ fn stereo_f32_format() -> WAVEFORMATEX {
     }
 }
 
-fn activate_process_loopback_client(pid: u32) -> Result<IAudioClient, AudioError> {
+fn activate_process_loopback_client(
+    pid: u32,
+    mode: PROCESS_LOOPBACK_MODE,
+) -> Result<IAudioClient, AudioError> {
     // On the heap: after a timeout the async activation may still read
     // `params` and `prop`, so they are leaked then instead of freed.
     let params = Box::new(AUDIOCLIENT_ACTIVATION_PARAMS {
@@ -221,7 +227,7 @@ fn activate_process_loopback_client(pid: u32) -> Result<IAudioClient, AudioError
         Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
             ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
                 TargetProcessId: pid,
-                ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE,
+                ProcessLoopbackMode: mode,
             },
         },
     });
@@ -325,8 +331,14 @@ impl WasapiStream {
         Self::init_client(client, flags, node_id)
     }
 
-    fn open_process_loopback(pid: u32, node_id: u32) -> Result<Self, AudioError> {
-        let client = activate_process_loopback_client(pid)?;
+    /// Process loopback of the tree of `pid` (include mode) or of all audio
+    /// but that tree (exclude mode).
+    fn open_process_loopback(
+        pid: u32,
+        node_id: u32,
+        mode: PROCESS_LOOPBACK_MODE,
+    ) -> Result<Self, AudioError> {
+        let client = activate_process_loopback_client(pid, mode)?;
         let fmt = stereo_f32_format();
         let buffer_duration_100ns = 1_000_000i64;
         // Virtual process loopback accepts the requested format directly on
@@ -504,14 +516,35 @@ fn default_device_id(enumerator: &IMMDeviceEnumerator, flow: EDataFlow) -> Optio
     take_co_string(unsafe { device.GetId() }.ok()?)
 }
 
-/// Reopens `stream` on the default endpoint when the default device is no
-/// longer `last_id` (the user switched output or input device).
+/// The Desktop track: all audio but Revry's own process tree (save chime,
+/// clip preview) via process loopback in exclude mode. Without process
+/// loopback (before Windows 10 20348) the whole output, Revry included.
+fn open_desktop(enumerator: &IMMDeviceEnumerator) -> Result<WasapiStream, AudioError> {
+    let procs = snapshot_processes();
+    let parents: HashMap<u32, u32> = procs.iter().map(|(&p, e)| (p, e.parent_pid)).collect();
+    let root = outermost(std::process::id(), &parents, |pid| {
+        procs.get(&pid).is_some_and(|p| is_revry_name(&p.exe))
+    });
+    WasapiStream::open_process_loopback(
+        root,
+        DESKTOP_NODE_ID,
+        PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
+    )
+    .inspect(|_| log::info!("WASAPI desktop: all audio but Revry (pid={root} tree)"))
+    .or_else(|e| {
+        log::info!("WASAPI desktop: process loopback unavailable ({e}); output loopback");
+        WasapiStream::open_endpoint(enumerator, true, DESKTOP_NODE_ID)
+    })
+}
+
+/// Reopens `stream` with `open` when the default device is no longer
+/// `last_id` (the user switched output or input device).
 fn follow_default(
     enumerator: &IMMDeviceEnumerator,
     loopback: bool,
-    node_id: u32,
     last_id: &mut Option<String>,
     stream: &mut Option<WasapiStream>,
+    open: impl FnOnce() -> Result<WasapiStream, AudioError>,
 ) {
     let id = default_device_id(enumerator, if loopback { eRender } else { eCapture });
     if id == *last_id {
@@ -521,7 +554,7 @@ fn follow_default(
     log::info!("WASAPI default {what} device changed; reopening");
     *last_id = id;
     *stream = None;
-    *stream = WasapiStream::open_endpoint(enumerator, loopback, node_id)
+    *stream = open()
         .map_err(|e| log::warn!("WASAPI {what} reopen failed: {e}"))
         .ok();
 }
@@ -758,7 +791,8 @@ fn pid_to_node_id(pid: u32) -> u32 {
 
 fn probe_process_loopback() -> bool {
     let pid = std::process::id();
-    match WasapiStream::open_process_loopback(pid, pid_to_node_id(pid)) {
+    let mode = PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE;
+    match WasapiStream::open_process_loopback(pid, pid_to_node_id(pid), mode) {
         Ok(_stream) => {
             log::info!("WASAPI process loopback supported; per-app splitting enabled");
             true
@@ -848,7 +882,8 @@ fn sync_app_streams(
         {
             continue;
         }
-        match WasapiStream::open_process_loopback(pid, pid_to_node_id(pid)) {
+        let mode = PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE;
+        match WasapiStream::open_process_loopback(pid, pid_to_node_id(pid), mode) {
             Ok(stream) => {
                 log::info!(
                     "WASAPI process loopback opened for '{}' (pid={pid})",
@@ -934,7 +969,7 @@ fn run_wasapi(
         );
     } else {
         desktop_id = default_device_id(&enumerator, eRender);
-        desktop_loopback = match WasapiStream::open_endpoint(&enumerator, true, DESKTOP_NODE_ID) {
+        desktop_loopback = match open_desktop(&enumerator) {
             Ok(s) => Some(s),
             Err(e) => {
                 log::warn!("WASAPI loopback unavailable: {e}");
@@ -970,7 +1005,7 @@ fn run_wasapi(
                     }
                     if desktop_loopback.is_none() {
                         desktop_id = default_device_id(&enumerator, eRender);
-                        match WasapiStream::open_endpoint(&enumerator, true, DESKTOP_NODE_ID) {
+                        match open_desktop(&enumerator) {
                             Ok(s) => desktop_loopback = Some(s),
                             Err(e) => log::warn!("WASAPI loopback unavailable: {e}"),
                         }
@@ -997,12 +1032,14 @@ fn run_wasapi(
                 follow_default(
                     &enumerator,
                     true,
-                    DESKTOP_NODE_ID,
                     &mut desktop_id,
                     &mut desktop_loopback,
+                    || open_desktop(&enumerator),
                 );
             }
-            follow_default(&enumerator, false, MIC_NODE_ID, &mut mic_id, &mut mic);
+            follow_default(&enumerator, false, &mut mic_id, &mut mic, || {
+                WasapiStream::open_endpoint(&enumerator, false, MIC_NODE_ID)
+            });
         }
 
         // A failed desktop or mic stream ends the thread, so `is_running`

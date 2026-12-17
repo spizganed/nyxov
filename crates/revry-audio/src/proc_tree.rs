@@ -53,6 +53,16 @@ pub(crate) fn select_roots<N>(
         .collect()
 }
 
+/// The farthest ancestor of `pid` reached through ancestors that all pass
+/// `keep`, or `pid` itself. Gives the root of Revry's own process tree
+/// (the UI that started the daemon) to leave out of the Desktop track.
+pub(crate) fn outermost(pid: u32, parents: &HashMap<u32, u32>, keep: impl Fn(u32) -> bool) -> u32 {
+    ancestors(pid, parents)
+        .take_while(|&a| keep(a))
+        .last()
+        .unwrap_or(pid)
+}
+
 /// The ancestors of `pid`, nearest first (at most 64). `parents` holds every
 /// running process, so the walk stops at a parent that has exited: its pid
 /// may already belong to another process. It also stops at a loop back to
@@ -186,6 +196,14 @@ mod tests {
             Vec::<u32>::new()
         );
         assert_eq!(run(&[(10, "A")], &[], &[], &edges), vec![10]);
+    }
+
+    #[test]
+    fn outermost_climbs_only_through_kept_ancestors() {
+        // Explorer (1) -> revry-ui (10) -> revry-daemon (20).
+        let p = parents(&[(20, 10), (10, 1), (1, 0)]);
+        assert_eq!(outermost(20, &p, |pid| pid == 10), 10);
+        assert_eq!(outermost(20, &p, |_| false), 20);
     }
 
     #[test]
