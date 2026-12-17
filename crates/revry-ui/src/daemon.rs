@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use revry_core::ipc::{self, IpcStream, Request, Response, StatusInfo};
 
@@ -325,6 +325,12 @@ fn start_command(program: &Path, appimage: Option<&OsStr>) -> (PathBuf, Vec<&'st
 /// closes. Its output goes to the journal of the session (inherited
 /// stderr is closed on purpose: the UI has no terminal).
 pub fn start(program: &Path) -> io::Result<()> {
+    spawn(program)?;
+    watch(program);
+    Ok(())
+}
+
+fn spawn(program: &Path) -> io::Result<()> {
     let appimage = std::env::var_os("APPIMAGE").filter(|v| !v.is_empty());
     let (program, args) = start_command(program, appimage.as_deref());
     let program = program.as_path();
@@ -347,6 +353,51 @@ pub fn start(program: &Path) -> io::Result<()> {
             let _ = child.wait();
         });
     Ok(())
+}
+
+/// Restarts allowed in [`RESTART_WINDOW`].
+const MAX_RESTARTS: usize = 3;
+const RESTART_WINDOW: Duration = Duration::from_secs(600);
+
+/// Once the UI started a daemon: restart it when it dies without a clean
+/// exit (its `revry-daemon.running` marker stays behind with a dead pid).
+/// A Quit or Stop removes the marker, so it is not restarted. After
+/// [`MAX_RESTARTS`] in [`RESTART_WINDOW`] it gives up and logs it.
+fn watch(program: &Path) {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    let program = program.to_path_buf();
+    STARTED.call_once(|| {
+        let _ = std::thread::Builder::new()
+            .name("revry-ui-watchdog".into())
+            .spawn(move || {
+                // A marker from before this start is not ours to restart.
+                let mut handled = revry_core::crash::marker_pid("revry-daemon");
+                let mut restarts: Vec<Instant> = Vec::new();
+                loop {
+                    std::thread::sleep(Duration::from_secs(5));
+                    let Some(pid) = revry_core::crash::stale_pid("revry-daemon") else {
+                        continue;
+                    };
+                    if handled == Some(pid) {
+                        continue;
+                    }
+                    handled = Some(pid);
+                    restarts.retain(|t| t.elapsed() < RESTART_WINDOW);
+                    if restarts.len() >= MAX_RESTARTS {
+                        log::error!(
+                            "daemon died again ({MAX_RESTARTS} restarts in {} min); not restarting",
+                            RESTART_WINDOW.as_secs() / 60
+                        );
+                        return;
+                    }
+                    restarts.push(Instant::now());
+                    log::warn!("daemon (pid {pid}) died unexpectedly; restarting");
+                    if let Err(e) = spawn(&program) {
+                        log::error!("daemon restart: {e}");
+                    }
+                }
+            });
+    });
 }
 
 #[cfg(test)]

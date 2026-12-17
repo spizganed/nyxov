@@ -50,6 +50,7 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     revry_core::logger::to_file("revry-daemon.log");
+    revry_core::crash::install("revry-daemon");
     log::info!("FFmpeg: libavcodec {}", revry_encode::avcodec_version());
     revry_core::i18n::set_language(revry_core::i18n::ui_language());
     let config_path = args.config.unwrap_or_else(revry_core::config::config_path);
@@ -75,6 +76,8 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // Held to the end; dropped before a restart so the new process owns the marker.
+    let crash_marker = revry_core::crash::begin("revry-daemon");
     let stop = Arc::new(AtomicBool::new(false));
     #[cfg(unix)]
     for sig in [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM] {
@@ -101,6 +104,7 @@ fn main() -> ExitCode {
     let _ = std::fs::remove_file(&path);
     log::info!("stopped");
     drop(instance);
+    drop(crash_marker);
     if daemon.restart_requested() {
         #[cfg(unix)]
         {

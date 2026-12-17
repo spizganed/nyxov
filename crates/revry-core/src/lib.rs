@@ -3,6 +3,7 @@
 
 pub mod appimage;
 pub mod config;
+pub mod crash;
 pub mod gnome;
 pub mod gpu;
 pub mod hotkey;

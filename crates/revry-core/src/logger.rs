@@ -122,6 +122,7 @@ pub fn init(prefix: &'static str) {
             "panic: {info}\n{}",
             std::backtrace::Backtrace::force_capture()
         );
+        crate::crash::note_panic();
         default(info);
     }));
 }
@@ -156,7 +157,12 @@ pub fn to_file(name: &str) {
 }
 
 /// The OS, the session and the package kind, for the first log line.
-fn system() -> String {
+pub(crate) fn system() -> &'static str {
+    static LINE: OnceLock<String> = OnceLock::new();
+    LINE.get_or_init(system_line)
+}
+
+fn system_line() -> String {
     let package = if std::env::var_os("APPIMAGE").is_some() {
         "AppImage"
     } else if std::env::var_os("FLATPAK_ID").is_some() {
