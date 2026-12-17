@@ -27,6 +27,8 @@ pub enum DaemonState {
     /// The UI started the daemon and waits for its socket.
     Starting,
     Running(StatusInfo),
+    /// The daemon runs another protocol version (e.g. before an update).
+    Outdated(String),
     /// The daemon answered with an error, or the start failed.
     Failed(String),
 }
@@ -98,7 +100,7 @@ impl DaemonState {
                 None,
                 None,
             ),
-            Self::Failed(msg) => FooterView {
+            Self::Failed(msg) | Self::Outdated(msg) => FooterView {
                 tone: Tone::Error,
                 text: crate::i18n::t("Daemon error").into(),
                 hint: Some(msg.clone()),
@@ -278,6 +280,9 @@ pub fn poll(socket: &Path) -> DaemonState {
             ) =>
         {
             DaemonState::NotRunning
+        }
+        Err(e) if ipc::peer_version(&e).is_some_and(|v| v < ipc::PROTOCOL_VERSION) => {
+            DaemonState::Outdated(e.to_string())
         }
         Err(e) => DaemonState::Failed(crate::i18n::tf("cannot read the daemon status: {0}", &[&e])),
     }
@@ -515,6 +520,36 @@ mod tests {
                 .starts_with("The replay buffer is off. Save key not bound.")
         );
         assert_eq!(status(true, false, false).footer().hint, None);
+    }
+
+    #[test]
+    fn only_an_older_daemon_is_outdated() {
+        for (version, outdated) in [
+            (ipc::PROTOCOL_VERSION - 1, true),
+            (ipc::PROTOCOL_VERSION + 1, false),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let sock = dir.path().join("d.sock");
+            let listener = revry_core::ipc::IpcListener::bind(&sock).unwrap();
+            let server = std::thread::spawn(move || {
+                let mut s = listener.accept().unwrap();
+                let mut req = [0u8; 5];
+                std::io::Read::read_exact(&mut s, &mut req).unwrap();
+                let len = 5u32 | (u32::from(version) << 24);
+                std::io::Write::write_all(&mut s, &len.to_le_bytes()).unwrap();
+            });
+            let state = poll(&sock);
+            server.join().unwrap();
+            assert_eq!(
+                matches!(state, DaemonState::Outdated(_)),
+                outdated,
+                "{state:?}"
+            );
+            assert!(matches!(
+                state,
+                DaemonState::Outdated(_) | DaemonState::Failed(_)
+            ));
+        }
     }
 
     #[test]

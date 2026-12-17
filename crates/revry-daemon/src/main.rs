@@ -66,7 +66,23 @@ fn main() -> ExitCode {
     log::info!("config: {config:?}");
     let path = args.socket.unwrap_or_else(revry_core::ipc::socket_path);
     // The lock lives until exit (or the restart below).
-    let bound = lock_instance(&path).and_then(|lock| bind(&path).map(|l| (lock, l)));
+    let mut bound = lock_instance(&path).and_then(|lock| bind(&path).map(|l| (lock, l)));
+    // An older daemon (another protocol version) is stopped; the same
+    // version is a second starter and stays alone.
+    if bound
+        .as_ref()
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::AddrInUse)
+        && revry_core::ipc::stop_outdated(&path).unwrap_or(false)
+    {
+        log::info!("stopped an outdated daemon");
+        for _ in 0..20 {
+            bound = lock_instance(&path).and_then(|lock| bind(&path).map(|l| (lock, l)));
+            if bound.is_ok() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
     let (instance, listener) = match bound {
         Ok(v) => v,
         // A second starter (systemd unit and autostart entry) is no error.

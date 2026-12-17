@@ -600,3 +600,5 @@
 "▶  {0}" = "▶  {0}"
 "●  {0}" = "●  {0}"
 "✕  {0}" = "✕  {0}"
+"Restarted the Revry daemon after the update" = "Revry-service na de update opnieuw gestart"
+"Cannot restart the outdated daemon: {0}" = "Kan de verouderde service niet herstarten: {0}"

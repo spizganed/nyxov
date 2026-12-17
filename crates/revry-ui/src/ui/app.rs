@@ -157,6 +157,11 @@ pub struct RevryApp {
     /// True once the daemon was observed running in this session, so a clean
     /// shutdown (e.g. Quit from the tray) is never auto-respawned.
     daemon_was_running: bool,
+    /// An outdated daemon (older protocol): `None` untouched, `Some(true)`
+    /// being replaced, `Some(false)` replaced once; no second try.
+    replacing_daemon: Option<bool>,
+    /// Toast when the new daemon answers.
+    toast_when_up: bool,
     /// Show the one-time window close confirmation dialog.
     close_dialog: bool,
     /// The close dialog fades out before it goes.
@@ -388,6 +393,8 @@ impl RevryApp {
             start_at: None,
             polled: false,
             daemon_was_running: false,
+            replacing_daemon: None,
+            toast_when_up: false,
             close_dialog: false,
             close_leaving: false,
             force_close: false,
@@ -857,8 +864,23 @@ impl RevryApp {
 
     /// Set the daemon state (the poller and tests call it).
     pub fn on_daemon(&mut self, state: DaemonState, cx: &mut Context<Self>) {
+        if matches!(state, DaemonState::Outdated(_)) {
+            match self.replacing_daemon {
+                None => return self.replace_outdated_daemon(cx),
+                Some(true) => return,
+                Some(false) => {}
+            }
+        }
         if matches!(state, DaemonState::Running(_)) {
             self.daemon_was_running = true;
+            if std::mem::take(&mut self.toast_when_up) {
+                self.show_toast(
+                    false,
+                    t("Restarted the Revry daemon after the update"),
+                    None,
+                    cx,
+                );
+            }
         }
         // The first poll starts a daemon that is not running. If the daemon
         // was already running and cleanly exited (e.g. Quit from the tray),
@@ -904,6 +926,38 @@ impl RevryApp {
             self.daemon = state;
             cx.notify();
         }
+    }
+
+    /// After an update the old daemon still runs with the old protocol:
+    /// stop it and start this version, once. A failure shows as an error.
+    fn replace_outdated_daemon(&mut self, cx: &mut Context<Self>) {
+        let socket = self.opts.socket.clone();
+        self.replacing_daemon = Some(true);
+        self.start_at = Some(Instant::now());
+        self.daemon = DaemonState::Starting;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let stopped = cx
+                .background_executor()
+                .spawn(async move { revry_core::ipc::stop_outdated(&socket) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.replacing_daemon = Some(false);
+                let failed = match stopped {
+                    Ok(true) => daemon::start(&this.opts.daemon_program)
+                        .map(|()| this.toast_when_up = true)
+                        .err(),
+                    Ok(false) => None,
+                    Err(e) => Some(e),
+                };
+                if let Some(e) = failed {
+                    this.start_at = None;
+                    let msg = tf("Cannot restart the outdated daemon: {0}", &[&e]);
+                    this.on_daemon(DaemonState::Failed(msg), cx);
+                }
+            });
+        })
+        .detach();
     }
 
     /// Save or Shrink made a new clip: show it, and select it if the stage

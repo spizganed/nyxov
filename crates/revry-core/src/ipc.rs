@@ -159,12 +159,16 @@ pub fn reply_timeout(req: &Request) -> Option<Duration> {
 
 /// Write one frame.
 pub fn write_frame<W: Write, T: Serialize>(writer: &mut W, msg: &T) -> io::Result<()> {
+    write_frame_as(writer, msg, PROTOCOL_VERSION)
+}
+
+fn write_frame_as<W: Write, T: Serialize>(writer: &mut W, msg: &T, version: u8) -> io::Result<()> {
     let payload = postcard::to_stdvec(msg).map_err(invalid_data)?;
     let len = u32::try_from(payload.len())
         .ok()
         .filter(|len| *len <= MAX_FRAME_SIZE)
         .ok_or_else(|| invalid_data("frame too large"))?;
-    let header = len | (u32::from(PROTOCOL_VERSION) << 24);
+    let header = len | (u32::from(version) << 24);
     writer.write_all(&header.to_le_bytes())?;
     writer.write_all(&payload)?;
     writer.flush()
@@ -178,10 +182,10 @@ pub fn read_frame<R: Read, T: DeserializeOwned>(reader: &mut R) -> io::Result<T>
     let header = u32::from_le_bytes(header);
     let version = (header >> 24) as u8;
     if version != PROTOCOL_VERSION {
-        return Err(invalid_data(format!(
-            "the Revry daemon and this app are different versions \
-             (protocol {version}, expected {PROTOCOL_VERSION}); restart the daemon"
-        )));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            VersionMismatch(version),
+        ));
     }
     let len = header & 0x00ff_ffff;
     if len > MAX_FRAME_SIZE {
@@ -190,6 +194,64 @@ pub fn read_frame<R: Read, T: DeserializeOwned>(reader: &mut R) -> io::Result<T>
     let mut payload = vec![0u8; len as usize];
     reader.read_exact(&mut payload)?;
     postcard::from_bytes(&payload).map_err(invalid_data)
+}
+
+/// The error of [`read_frame`] for a peer with another protocol version.
+#[derive(Debug)]
+pub struct VersionMismatch(pub u8);
+
+impl std::fmt::Display for VersionMismatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "the Revry daemon and this app are different versions \
+             (protocol {}, expected {PROTOCOL_VERSION}); restart the daemon",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for VersionMismatch {}
+
+/// The peer's protocol version, when `err` is a [`VersionMismatch`].
+pub fn peer_version(err: &io::Error) -> Option<u8> {
+    err.get_ref()?
+        .downcast_ref::<VersionMismatch>()
+        .map(|m| m.0)
+}
+
+/// Stop a daemon that speaks another protocol version. `Request::Shutdown`
+/// is variant 4 since protocol 1, so a frame with the peer's version byte
+/// stops it. `Ok(true)` once its socket is gone, `Ok(false)` when the
+/// daemon has our version or a newer one (left alone).
+pub fn stop_outdated(socket: &Path) -> io::Result<bool> {
+    let timeout = Some(Duration::from_secs(2));
+    let mut stream = IpcStream::connect(socket)?;
+    stream.set_read_timeout(timeout)?;
+    stream.set_write_timeout(timeout)?;
+    write_frame(&mut stream, &Request::Status)?;
+    let version = match read_frame::<_, Response>(&mut stream) {
+        Ok(_) => return Ok(false),
+        Err(e) => peer_version(&e).ok_or(e)?,
+    };
+    // A newer daemon than this app is never stopped.
+    if version > PROTOCOL_VERSION {
+        return Ok(false);
+    }
+    // The old daemon may close after its error, so use a new connection.
+    let mut stream = IpcStream::connect(socket)?;
+    stream.set_write_timeout(timeout)?;
+    write_frame_as(&mut stream, &Request::Shutdown, version)?;
+    for _ in 0..50 {
+        if IpcStream::connect(socket).is_err() {
+            return Ok(true);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Err(io::Error::new(
+        io::ErrorKind::TimedOut,
+        "the old daemon did not stop",
+    ))
 }
 
 fn invalid_data<E: ToString>(err: E) -> io::Error {
@@ -569,6 +631,59 @@ mod tests {
         buf[3] = 0;
         let err = read_frame::<_, Request>(&mut Cursor::new(&buf)).unwrap_err();
         assert!(err.to_string().contains("different versions"), "{err}");
+    }
+
+    #[test]
+    fn shutdown_is_variant_4_in_every_version() {
+        let mut buf = Vec::new();
+        write_frame_as(&mut buf, &Request::Shutdown, 1).unwrap();
+        assert_eq!(buf, [1, 0, 0, 1, 4]);
+    }
+
+    #[test]
+    fn stop_outdated_sends_shutdown_in_the_old_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("d.sock");
+        let listener = IpcListener::bind(&sock).unwrap();
+        let old = std::thread::spawn(move || {
+            // The old daemon answers with its own version, then closes.
+            let mut s = listener.accept().unwrap();
+            write_frame_as(&mut s, &Response::Error("bad".into()), 1).unwrap();
+            drop(s);
+            let mut s = listener.accept().unwrap();
+            let mut got = [0u8; 5];
+            s.read_exact(&mut got).unwrap();
+            // Dropping the listener stops it.
+            drop(listener);
+            got
+        });
+        assert!(stop_outdated(&sock).unwrap());
+        assert_eq!(old.join().unwrap(), [1, 0, 0, 1, 4]);
+    }
+
+    #[test]
+    fn stop_outdated_leaves_a_newer_daemon_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("d.sock");
+        let listener = IpcListener::bind(&sock).unwrap();
+        let newer = std::thread::spawn(move || {
+            let mut s = listener.accept().unwrap();
+            write_frame_as(&mut s, &Response::Ok, PROTOCOL_VERSION + 1).unwrap();
+            // No second connection comes.
+            listener.set_nonblocking(true).unwrap();
+            std::thread::sleep(Duration::from_millis(200));
+            listener.accept().is_err()
+        });
+        assert!(!stop_outdated(&sock).unwrap());
+        assert!(newer.join().unwrap());
+    }
+
+    #[test]
+    fn mismatch_error_carries_the_peer_version() {
+        let mut buf = Vec::new();
+        write_frame_as(&mut buf, &Request::Status, 1).unwrap();
+        let err = read_frame::<_, Request>(&mut Cursor::new(&buf)).unwrap_err();
+        assert_eq!(peer_version(&err), Some(1));
     }
 
     #[test]
