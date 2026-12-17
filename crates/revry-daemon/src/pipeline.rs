@@ -866,6 +866,8 @@ impl VideoLoop<'_> {
 
     /// Takes a new frame. Returns `false` when the pipeline must stop.
     fn on_frame(&mut self, frame: CapturedFrame) -> bool {
+        // Before the acquire wait: the wait must not move the frame clock.
+        let (pts, arrived) = (frame.pts_ns, Instant::now());
         #[cfg(target_os = "linux")]
         let pacer_before = self.pacer.clone();
         let Some(slot) = self.pacer.accept(frame.pts_ns) else {
@@ -890,7 +892,6 @@ impl VideoLoop<'_> {
             self.pacer = pacer_before;
             return true;
         }
-        let (pts, arrived) = (frame.pts_ns, Instant::now());
         #[cfg(target_os = "linux")]
         let held = if matches!(frame.data, FrameData::DmaBuf { .. }) {
             let slot_pts = i64::try_from(self.pacer.slot_ns(slot)).unwrap_or(i64::MAX);
