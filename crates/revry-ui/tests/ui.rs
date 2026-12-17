@@ -10,6 +10,7 @@ use gpui_kit::{
 };
 use revry_ui::daemon::DaemonState;
 use revry_ui::edit::SaveBlock;
+use revry_ui::library::SortKey;
 use revry_ui::prefs::Prefs;
 use revry_ui::tokens::{Look, ThemeName};
 use revry_ui::ui::{self, DeckTab, Step, ThemeDaylightPaper};
@@ -143,7 +144,7 @@ async fn arrow_keys_select_enter_opens_and_escape_goes_back(cx: &mut TestAppCont
         // cards of 16 rem with 14 px gaps (14.4 px rem).
         assert_eq!(app.columns(), 4);
         let second = &app.clips()[1];
-        assert_eq!(second.title, "Replay 14:03:22");
+        assert_eq!(second.title, "14:03:22");
         assert_eq!(app.selected(), Some(second.path.as_path()));
         // The arrows select. Only Enter opens.
         assert_eq!(app.page(), ui::Page::Library);
@@ -178,7 +179,7 @@ async fn arrow_keys_select_enter_opens_and_escape_goes_back(cx: &mut TestAppCont
         assert_eq!(app.page(), ui::Page::Clip);
         assert_eq!(
             app.stage().read(cx).clip().map(|c| c.title.as_ref()),
-            Some("Replay 14:05:00")
+            Some("14:05:00")
         );
     });
     // Escape leaves the clip. The selection stays.
@@ -241,13 +242,14 @@ async fn cards_group_by_day_and_other_sorts_do_not(cx: &mut TestAppContext) {
     let cache = tempfile::tempdir().unwrap();
     sized_clip(dir.path(), "today.mkv", 10, 10);
     sized_clip(dir.path(), "old.mkv", 20, 40 * 86_400);
-    let (handle, _app) = open(options(dir.path(), cache.path()), cx).await;
+    let (handle, app) = open(options(dir.path(), cache.path()), cx).await;
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
+        assert!(window.find("sort").visible());
         // Two days: a header and a row for each.
         assert!(window.try_find(("day", 0usize)).is_some());
         assert!(window.try_find(("day", 2usize)).is_some());
-        window.click(("sort", 1usize), cx);
+        app.update(cx, |a, cx| a.set_sort(SortKey::Name, cx));
         window.render_frame(cx);
         assert!(window.try_find(("day", 0usize)).is_none());
         assert!(window.try_find(("row", 0usize)).is_some());
@@ -482,6 +484,28 @@ async fn open_clip_with(
         stage.is_ready() && stage.trim().is_some()
     });
     (handle, app)
+}
+
+#[gpui_kit::test]
+async fn the_editor_bar_shows_every_clip_action(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    video_clip(&dir.path().join("Revry_2026-12-09_14-03-22.mkv"), 3);
+    let (handle, _app) = open_clip(dir.path(), cache.path(), cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        for id in [
+            "star-clip",
+            "copy-clip",
+            "rename-clip",
+            "show-clip",
+            "delete-clip",
+        ] {
+            assert!(window.find(id).visible(), "{id}");
+        }
+        assert!(window.try_find("clip-more").is_none());
+    })
+    .unwrap();
 }
 
 fn secs(s: f64) -> Duration {
@@ -1382,21 +1406,18 @@ async fn sort_and_search_change_the_list(cx: &mut TestAppContext) {
     .unwrap();
     // Name (A to Z, any case), then Size (largest first).
     cx.update_window(handle, |_, window, cx| {
-        window.click(("sort", 1usize), cx);
+        app.update(cx, |a, cx| a.set_sort(SortKey::Name, cx));
         window.render_frame(cx);
     })
     .unwrap();
     assert_eq!(shown_titles(&app, cx), ["alpha", "bravo", "Charlie"]);
     cx.update_window(handle, |_, window, cx| {
-        window.click(("sort", 2usize), cx);
+        app.update(cx, |a, cx| a.set_sort(SortKey::Size, cx));
         window.render_frame(cx);
     })
     .unwrap();
     assert_eq!(shown_titles(&app, cx), ["bravo", "Charlie", "alpha"]);
-    assert_eq!(
-        Prefs::load(&prefs_path).sort,
-        revry_ui::library::SortKey::Size
-    );
+    assert_eq!(Prefs::load(&prefs_path).sort, SortKey::Size);
     // Search keeps the sort and ignores the case.
     cx.update_window(handle, |_, window, cx| {
         window.click("search-input", cx);
@@ -1546,7 +1567,7 @@ async fn a_new_clip_keeps_the_scroll_position(cx: &mut TestAppContext) {
     .unwrap();
     // A sort starts at the top again.
     cx.update_window(handle, |_, window, cx| {
-        window.click(("sort", 1usize), cx);
+        app.update(cx, |a, cx| a.set_sort(SortKey::Name, cx));
         window.render_frame(cx);
         assert!(window.find(("clip", id("c00.mkv"))).visible());
     })

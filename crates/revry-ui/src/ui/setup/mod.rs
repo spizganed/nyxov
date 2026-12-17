@@ -341,6 +341,7 @@ pub struct Setup {
     diagnostics_error: Option<String>,
     diagnostics_task: Option<Task<()>>,
     /// Asking "Remove Revry from this PC?" (AppImage only).
+    #[cfg_attr(windows, allow(dead_code))]
     uninstall_confirm: bool,
     #[cfg_attr(windows, allow(dead_code))]
     uninstall_error: Option<String>,

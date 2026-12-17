@@ -17,6 +17,7 @@ use gpui_kit::{
 
 use crate::assets::{PENCIL, TRASH};
 use crate::i18n::{t, tf};
+use crate::library::SortKey;
 use crate::tokens::{Look, Motion, size, space, text};
 
 /// Fade `el` in and let it rise from `Motion::Enter.shift` to its place
@@ -525,6 +526,44 @@ pub fn star_pop(icon: Icon, id: impl Into<ElementId>, starred: bool, reduce: boo
         icon.transform(gpui_kit::Transformation::scale(gpui_kit::size(s, s)))
     })
     .into_any_element()
+}
+
+/// The menu of the library sort: one row per key with its order, a check
+/// on the current one. `run` gets the chosen key.
+pub fn sort_menu(
+    menu: PopupMenu,
+    current: SortKey,
+    run: impl Fn(SortKey, &mut Window, &mut App) + Clone + 'static,
+) -> PopupMenu {
+    SortKey::ALL.iter().fold(menu, |menu, &key| {
+        let run = run.clone();
+        menu.item(
+            PopupMenuItem::element(move |_, cx| {
+                let look = *Look::global(cx);
+                h_flex()
+                    .gap(space::SM)
+                    .py(space::XS)
+                    .text_size(text::BODY)
+                    .text_color(look.c(|p| p.text))
+                    .child(
+                        div()
+                            .w(size::ICON)
+                            .flex_shrink_0()
+                            .when(key == current, |el| {
+                                el.child(Icon::new(IconName::Check).small())
+                            }),
+                    )
+                    .child(key.label())
+                    .child(
+                        div()
+                            .text_color(look.c(|p| p.text_muted))
+                            .child(key.tooltip()),
+                    )
+            })
+            .accessibility_label(tf("Sort by {0}: {1}", &[&key.label(), &key.tooltip()]))
+            .on_click(move |_, window, cx| run(key, window, cx)),
+        )
+    })
 }
 
 /// What the user can do with a clip from a menu or a button.

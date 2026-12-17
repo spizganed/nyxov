@@ -403,8 +403,6 @@ pub mod size {
     pub const FIELD_W: Rems = rems(24.);
     /// A segment with a longer label (durations, quality).
     pub const SEGMENT_WIDE_W: Rems = rems(6.75);
-    /// A segment of the clip sort control in the library header.
-    pub const SORT_W: Rems = rems(5.25);
     /// A segment of the replay length and frame rate controls ("Custom").
     pub const SEGMENT_MID_W: Rems = rems(5.5);
     /// A segment of the capture mode control ("Specific apps").

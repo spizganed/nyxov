@@ -14,12 +14,15 @@ pub const VOLUME_ON: &str = "icons/volume-2.svg";
 pub const VOLUME_X: &str = "icons/volume-x.svg";
 /// Pencil: rename.
 pub const PENCIL: &str = "icons/pencil.svg";
+/// Up and down arrows: the sort of the library.
+pub const ARROW_UP_DOWN: &str = "icons/arrow-up-down.svg";
 /// Bin: move to the Trash.
 pub const TRASH: &str = "icons/trash.svg";
 
 gpui_kit::assets::icon_assets!(
     Extra,
     [
+        ArrowUpDown,
         Volume2,
         VolumeX,
         Pencil,
@@ -78,7 +81,16 @@ mod tests {
     #[test]
     fn serves_the_extra_icons_and_the_kit_icons() {
         for path in [
-            VOLUME_ON, VOLUME_X, PENCIL, TRASH, SAVE, VIDEO, MONITOR, LIFE_BUOY, WRENCH,
+            VOLUME_ON,
+            VOLUME_X,
+            PENCIL,
+            TRASH,
+            ARROW_UP_DOWN,
+            SAVE,
+            VIDEO,
+            MONITOR,
+            LIFE_BUOY,
+            WRENCH,
         ] {
             let bytes = Assets.load(path).unwrap().unwrap();
             assert!(bytes.starts_with(b"<svg"), "{path}");

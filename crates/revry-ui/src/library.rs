@@ -280,7 +280,7 @@ fn windows_forbids(name: &str) -> bool {
 }
 
 /// The display title of a clip file stem. A daemon name becomes
-/// "Replay HH:MM:SS"; the date is in the detail line. Other names stay.
+/// "HH:MM:SS"; the date is in the detail line. Other names stay.
 pub fn title_for(stem: &str) -> String {
     let Some(rest) = stem.strip_prefix("Revry_") else {
         return stem.to_string();
@@ -294,7 +294,7 @@ pub fn title_for(stem: &str) -> String {
     if date.len() != 10 || !time_ok {
         return stem.to_string();
     }
-    let mut title = crate::i18n::tf("Replay {0}", &[&time.replace('-', ":")]);
+    let mut title = time.replace('-', ":");
     for part in parts {
         if let Some(mb) = part.strip_suffix("mb").filter(|n| n.parse::<u32>().is_ok()) {
             title.push_str(&crate::i18n::tf(", shrunk to {0} MB", &[&mb]));
@@ -507,18 +507,15 @@ mod tests {
 
     #[test]
     fn titles() {
-        assert_eq!(title_for("Revry_2026-12-09_14-03-22"), "Replay 14:03:22");
-        assert_eq!(
-            title_for("Revry_2026-12-09_14-03-22_2"),
-            "Replay 14:03:22 (2)"
-        );
+        assert_eq!(title_for("Revry_2026-12-09_14-03-22"), "14:03:22");
+        assert_eq!(title_for("Revry_2026-12-09_14-03-22_2"), "14:03:22 (2)");
         assert_eq!(
             title_for("Revry_2026-12-09_14-03-22_10mb"),
-            "Replay 14:03:22, shrunk to 10 MB"
+            "14:03:22, shrunk to 10 MB"
         );
         assert_eq!(
             title_for("Revry_2026-12-09_14-03-22_edit_2"),
-            "Replay 14:03:22, edited (2)"
+            "14:03:22, edited (2)"
         );
         assert_eq!(title_for("my boss fight"), "my boss fight");
         assert_eq!(title_for("Revry_notes"), "Revry_notes");
@@ -564,7 +561,7 @@ mod tests {
         write("notes.txt", b"x", 1);
         let clips = scan(dir.path()).unwrap();
         let titles: Vec<_> = clips.iter().map(|c| c.title.as_str()).collect();
-        assert_eq!(titles, ["Replay 14:05:00", "other", "Replay 14:03:22"]);
+        assert_eq!(titles, ["14:05:00", "other", "14:03:22"]);
         assert!(matches!(
             scan(&dir.path().join("nope")),
             Err(ScanError::Missing(_))

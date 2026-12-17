@@ -234,6 +234,7 @@ impl Stage {
 
     pub(super) fn render_upload(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let button = Button::new("upload")
+            .small()
             .outline()
             .icon(Icon::new(Lucide::Link))
             .label(t("Upload for link"))

@@ -20,23 +20,23 @@ use std::time::{Duration, Instant, SystemTime};
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::InputState;
-use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu};
+use gpui_kit::component::menu::ContextMenuExt;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, Animation, AnimationExt, AnyElement, App, AppContext, Bounds, ClickEvent, Context,
-    ElementId, Entity, EventEmitter, InteractiveElement, IntoElement, ObjectFit, ParentElement,
-    Pixels, Render, RenderImage, SharedString, Styled, StyledImage, Subscription, Task, Window,
-    canvas, div, img,
+    Animation, AnimationExt, AnyElement, App, AppContext, Bounds, ClickEvent, Context, ElementId,
+    Entity, EventEmitter, InteractiveElement, IntoElement, ObjectFit, ParentElement, Pixels,
+    Render, RenderImage, SharedString, Styled, StyledImage, Subscription, Task, Window, canvas,
+    div, img,
 };
 
 pub use deck::DeckTab;
 use jobs::{Job, Snack};
 
 use super::widgets::{ClipAction, choice, clip_menu, favorite_icon, message, star_pop};
-use crate::assets::{Lucide, VOLUME_ON, VOLUME_X};
+use crate::assets::{Lucide, PENCIL, TRASH, VOLUME_ON, VOLUME_X};
 use crate::edit::{self, DragMode, Format, MAX_GAIN, SaveBlock, SaveFacts, TrackMix, Trim};
 use crate::i18n::{t, tf};
 use crate::library::{Clip, format_timecode};
@@ -1709,31 +1709,51 @@ impl Render for Stage {
                                             cx.emit(StageEvent::Clip(ClipAction::CopyFile))
                                         })),
                                 )
-                                .child({
-                                    let stage = cx.entity();
-                                    let favorited = self.starred;
-                                    Button::new("clip-more")
+                                .child(
+                                    Button::new("rename-clip")
                                         .ghost()
                                         .w(size::TARGET)
                                         .h(size::TARGET)
                                         .child(
-                                            Icon::new(IconName::Ellipsis)
+                                            Icon::empty().path(PENCIL).w(size::ICON).h(size::ICON),
+                                        )
+                                        .tooltip(t("Rename"))
+                                        .on_click(cx.listener(|_, _, _, cx| {
+                                            cx.emit(StageEvent::Clip(ClipAction::Rename))
+                                        })),
+                                )
+                                .child(
+                                    Button::new("show-clip")
+                                        .ghost()
+                                        .w(size::TARGET)
+                                        .h(size::TARGET)
+                                        .child(
+                                            Icon::new(IconName::FolderOpen)
                                                 .w(size::ICON)
                                                 .h(size::ICON),
                                         )
-                                        .tooltip(t("More actions"))
-                                        .dropdown_menu_with_anchor(
-                                            Anchor::TopLeft,
-                                            move |menu, _, _| {
-                                                let stage = stage.clone();
-                                                clip_menu(menu, favorited, move |action, _, cx| {
-                                                    stage.update(cx, |_, cx| {
-                                                        cx.emit(StageEvent::Clip(action))
-                                                    })
-                                                })
-                                            },
+                                        .tooltip(t("Show in file manager"))
+                                        .on_click(cx.listener(|_, _, _, cx| {
+                                            cx.emit(StageEvent::Clip(ClipAction::ShowInFileManager))
+                                        })),
+                                )
+                                .child(
+                                    Button::new("delete-clip")
+                                        .ghost()
+                                        .w(size::TARGET)
+                                        .h(size::TARGET)
+                                        .child(
+                                            Icon::empty()
+                                                .path(TRASH)
+                                                .w(size::ICON)
+                                                .h(size::ICON)
+                                                .text_color(look.c(|p| p.danger_text)),
                                         )
-                                }),
+                                        .tooltip(t("Delete"))
+                                        .on_click(cx.listener(|_, _, _, cx| {
+                                            cx.emit(StageEvent::Clip(ClipAction::Delete))
+                                        })),
+                                ),
                         )
                         .child(
                             div()

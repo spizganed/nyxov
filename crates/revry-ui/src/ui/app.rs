@@ -26,11 +26,11 @@ use revry_core::ipc::{DaemonInfo, RecordAction, Request, Response};
 use super::setup::{Mode, Setup, SetupEvent, SetupOptions};
 use super::stage::{Stage, StageClip, StageEvent};
 use super::widgets::{
-    ClipAction, Eased, Segment, clip_menu, command_box, dot, enter, error_line, favorite_icon,
-    key_hint, message, note, segmented, star_pop, toggle,
+    ClipAction, Eased, clip_menu, command_box, dot, enter, error_line, favorite_icon, key_hint,
+    message, note, sort_menu, star_pop, toggle,
 };
 use super::*;
-use crate::assets::Lucide;
+use crate::assets::{ARROW_UP_DOWN, Lucide};
 use crate::autostart;
 use crate::daemon::{self, DaemonState, FooterAction, Tone};
 use crate::files;
@@ -1538,7 +1538,7 @@ impl RevryApp {
         window.focus(&self.focus, cx);
     }
 
-    fn set_sort(&mut self, sort: SortKey, cx: &mut Context<Self>) {
+    pub fn set_sort(&mut self, sort: SortKey, cx: &mut Context<Self>) {
         self.prefs.sort = sort;
         self.refilter(cx);
         self.save_prefs();
@@ -2135,22 +2135,22 @@ impl RevryApp {
             tf("{0} of {1}", &[&shown, &self.clips.len()])
         };
         let entity = cx.entity();
-        let sort = segmented(
-            "sort",
-            SortKey::ALL
-                .iter()
-                .map(|k| {
-                    Segment::new(
-                        k.label(),
-                        tf("Sort by {0}: {1}", &[&k.label(), &k.tooltip()]),
-                    )
+        let current = self.prefs.sort;
+        let sort = Button::new("sort")
+            .outline()
+            .icon(Icon::empty().path(ARROW_UP_DOWN))
+            .label(current.label())
+            .text_color(look.c(|p| p.text_muted))
+            .tooltip(tf(
+                "Sort by {0}: {1}",
+                &[&current.label(), &current.tooltip()],
+            ))
+            .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
+                let entity = entity.clone();
+                sort_menu(menu, current, move |key, _, cx| {
+                    entity.update(cx, |this, cx| this.set_sort(key, cx))
                 })
-                .collect(),
-            SortKey::ALL.iter().position(|k| *k == self.prefs.sort),
-            size::SORT_W,
-            look,
-            move |ix, _, cx| entity.update(cx, |this, cx| this.set_sort(SortKey::ALL[ix], cx)),
-        );
+            });
         h_flex()
             .id("library-header")
             .flex_shrink_0()
