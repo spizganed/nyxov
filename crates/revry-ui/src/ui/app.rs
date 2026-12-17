@@ -11,7 +11,7 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
 use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu};
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{Disableable, Icon, IconName, Sizable, h_flex, v_flex};
+use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, Animation, AnimationExt, AnyElement, AppContext, BoxShadow, ClipboardItem, Context,
@@ -148,6 +148,10 @@ pub struct RevryApp {
     search: Entity<InputState>,
     query: String,
     starred_only: bool,
+    /// The game folders that hold clips, and the one the list shows
+    /// (`None`: all clips).
+    games: Vec<String>,
+    game: Option<String>,
     /// The title field of the clip that is being renamed.
     rename_input: Entity<InputState>,
     rename: Option<Rename>,
@@ -386,6 +390,8 @@ impl RevryApp {
             search,
             query: String::new(),
             starred_only: false,
+            games: Vec::new(),
+            game: None,
             rename_input,
             rename: None,
             toast: None,
@@ -476,6 +482,14 @@ impl RevryApp {
         });
         if self.starred_only {
             shown.retain(|&ix| self.prefs.is_starred(&self.clips[ix].path));
+        }
+        let root = &self.opts.save_dir;
+        self.games = library::games(&self.clips, root);
+        if self.game.as_ref().is_some_and(|g| !self.games.contains(g)) {
+            self.game = None;
+        }
+        if let Some(game) = &self.game {
+            shown.retain(|&ix| library::game_of(&self.clips[ix].path, root).as_ref() == Some(game));
         }
         self.shown_cache = shown;
         // A card the filter hides is no target for Delete or F2.
@@ -1344,6 +1358,44 @@ impl RevryApp {
         cx.notify();
     }
 
+    /// Show the clips of one game folder, or all clips (`None`).
+    fn set_game(&mut self, game: Option<String>, cx: &mut Context<Self>) {
+        self.game = game;
+        self.refresh_shown(cx);
+        cx.notify();
+    }
+
+    /// The game filter under the library header: All, then one pill per
+    /// game folder. Only when clips sit in game folders. Many games
+    /// scroll sideways.
+    fn render_game_pills(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        if self.games.is_empty() {
+            return None;
+        }
+        let pill =
+            |ix: usize, label: SharedString, game: Option<String>, cx: &mut Context<Self>| {
+                Button::new(("game-pill", ix))
+                    .xsmall()
+                    .outline()
+                    .flex_shrink_0()
+                    .selected(self.game == game)
+                    .label(label)
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_game(game.clone(), cx)))
+            };
+        let mut row = h_flex()
+            .id("game-pills")
+            .flex_shrink_0()
+            .px(space::XL)
+            .pb(space::SM)
+            .gap(space::XS)
+            .overflow_x_scroll()
+            .child(pill(0, t("All").into(), None, cx));
+        for (ix, game) in self.games.iter().enumerate() {
+            row = row.child(pill(ix + 1, game.clone().into(), Some(game.clone()), cx));
+        }
+        Some(row.test_support())
+    }
+
     /// Make the title of `path` a text field with the file stem.
     fn start_rename(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         if self.screen != Screen::Main || self.stage.read(cx).job_source() == Some(path.as_path()) {
@@ -1908,8 +1960,8 @@ impl RevryApp {
     /// The header of the library: title, count, search and sort.
     fn render_library_header(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
         let shown = self.shown_cache.len();
-        let count = if self.query.trim().is_empty() {
-            self.clips.len().to_string()
+        let count = if shown == self.clips.len() {
+            shown.to_string()
         } else {
             tf("{0} of {1}", &[&shown, &self.clips.len()])
         };
@@ -2070,6 +2122,7 @@ impl RevryApp {
             .id("library")
             .size_full()
             .child(self.render_library_header(look, cx))
+            .children(self.render_game_pills(cx))
             .child(body)
             .into_any_element()
     }

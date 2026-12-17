@@ -1231,6 +1231,11 @@ async fn sort_and_search_change_the_list(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| window.render_frame(cx))
         .unwrap();
     assert_eq!(shown_titles(&app, cx), ["bravo", "alpha", "Charlie"]);
+    // No game folders: no game pills.
+    cx.update_window(handle, |_, window, _| {
+        assert!(window.try_find("game-pills").is_none())
+    })
+    .unwrap();
     // Name (A to Z, any case), then Size (largest first).
     cx.update_window(handle, |_, window, cx| {
         window.click(("sort", 1usize), cx);
@@ -1289,6 +1294,67 @@ async fn sort_and_search_change_the_list(cx: &mut TestAppContext) {
         let app = app.read(cx);
         assert_eq!(app.selected(), Some(app.shown()[1].path.as_path()));
     });
+}
+
+#[gpui_kit::test]
+async fn game_pills_filter_with_search_and_favorites(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    for game in ["Alpha", "beta"] {
+        std::fs::create_dir(dir.path().join(game)).unwrap();
+    }
+    clip(dir.path(), "top.mkv", 10);
+    clip(&dir.path().join("Alpha"), "a1.mkv", 40);
+    clip(&dir.path().join("Alpha"), "a2.mkv", 30);
+    clip(&dir.path().join("beta"), "b1.mkv", 20);
+    let (handle, app) = open(options(dir.path(), cache.path()), cx).await;
+    let pick = |ix: usize, cx: &mut TestAppContext| {
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(("game-pill", ix), cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+    };
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("game-pills").visible());
+    })
+    .unwrap();
+    assert_eq!(shown_titles(&app, cx), ["top", "b1", "a2", "a1"]);
+    // Pills: All, then the games A to Z.
+    pick(1, cx);
+    assert_eq!(shown_titles(&app, cx), ["a2", "a1"]);
+    // The search works inside the game.
+    cx.update_window(handle, |_, window, cx| {
+        window.click("search-input", cx);
+        window.input("1", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(shown_titles(&app, cx), ["a1"]);
+    cx.update_window(handle, |_, window, cx| window.press("escape", cx))
+        .unwrap();
+    cx.run_until_parked();
+    // Favorites works inside the game.
+    let a2 = revry_ui::library::path_hash(&dir.path().join("Alpha/a2.mkv"));
+    let click = |id: gpui_kit::ElementId, cx: &mut TestAppContext| {
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(id, cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+    };
+    click(("card-favorite", a2).into(), cx);
+    click("filter-starred".into(), cx);
+    assert_eq!(shown_titles(&app, cx), ["a2"]);
+    pick(2, cx);
+    assert!(shown_titles(&app, cx).is_empty());
+    click("filter-starred".into(), cx);
+    assert_eq!(shown_titles(&app, cx), ["b1"]);
+    pick(0, cx);
+    assert_eq!(shown_titles(&app, cx), ["top", "b1", "a2", "a1"]);
 }
 
 #[gpui_kit::test]

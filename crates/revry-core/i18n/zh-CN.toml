@@ -22,6 +22,7 @@
 "Add {0} to the list" = "将 {0} 添加到列表"
 "Added" = "已添加"
 "Added to favorites" = "已加入收藏"
+"All" = "全部"
 "Always mute" = "始终静音"
 "Always mute {0} by default when opening clips" = "打开片段时默认始终静音 {0}"
 "Always mute {0} on new clips" = "在新片段中始终静音 {0}"

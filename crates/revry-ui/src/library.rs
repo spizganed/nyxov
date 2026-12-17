@@ -153,6 +153,17 @@ pub fn game_of(clip: &Path, root: &Path) -> Option<String> {
         .flatten()
 }
 
+/// The game folders that hold clips, A to Z.
+pub fn games(clips: &[Clip], root: &Path) -> Vec<String> {
+    let mut games: Vec<String> = clips
+        .iter()
+        .filter_map(|c| game_of(&c.path, root))
+        .collect();
+    games.sort_by_cached_key(|g| (g.to_lowercase(), g.clone()));
+    games.dedup();
+    games
+}
+
 /// How the clip list is ordered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -585,6 +596,7 @@ mod tests {
         assert_eq!(game("boss").as_deref(), Some("ELDEN RING"));
         assert_eq!(game("web").as_deref(), Some("Desktop"));
         assert_eq!(game("top"), None);
+        assert_eq!(games(&clips, root), ["Desktop", "ELDEN RING"]);
         assert_eq!(game_of(&root.join("a/b/c.mkv"), root), None);
         assert!(dir_stamp(root).is_some() && dir_stamp(&root.join("nope")).is_none());
     }
