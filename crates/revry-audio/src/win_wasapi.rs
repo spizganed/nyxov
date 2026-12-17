@@ -23,18 +23,20 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, S_OK, TRUE};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, PROPERTYKEY, S_OK, TRUE};
 use windows::Win32::Media::Audio::{
     AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR, AUDCLNT_SHAREMODE_SHARED,
-    AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_LOOPBACK,
-    AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, AUDIOCLIENT_ACTIVATION_PARAMS,
-    AUDIOCLIENT_ACTIVATION_PARAMS_0, AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
-    AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS, ActivateAudioInterfaceAsync, AudioSessionStateActive,
-    AudioSessionStateExpired, DEVICE_STATE_ACTIVE, EDataFlow,
-    IActivateAudioInterfaceAsyncOperation, IActivateAudioInterfaceCompletionHandler,
-    IActivateAudioInterfaceCompletionHandler_Impl, IAudioCaptureClient, IAudioClient,
-    IAudioSessionControl, IAudioSessionControl2, IAudioSessionEnumerator, IAudioSessionManager2,
-    IMMDeviceEnumerator, MMDeviceEnumerator, PROCESS_LOOPBACK_MODE,
+    AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+    AUDCLNT_STREAMFLAGS_LOOPBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+    AUDIOCLIENT_ACTIVATION_PARAMS, AUDIOCLIENT_ACTIVATION_PARAMS_0,
+    AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK, AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS,
+    ActivateAudioInterfaceAsync, AudioSessionStateActive, AudioSessionStateExpired, DEVICE_STATE,
+    DEVICE_STATE_ACTIVE, EDataFlow, ERole, IActivateAudioInterfaceAsyncOperation,
+    IActivateAudioInterfaceCompletionHandler, IActivateAudioInterfaceCompletionHandler_Impl,
+    IAudioCaptureClient, IAudioClient, IAudioSessionControl, IAudioSessionControl2,
+    IAudioSessionEnumerator, IAudioSessionManager2, IAudioSessionNotification,
+    IAudioSessionNotification_Impl, IMMDeviceEnumerator, IMMNotificationClient,
+    IMMNotificationClient_Impl, MMDeviceEnumerator, PROCESS_LOOPBACK_MODE,
     PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
     PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE, VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
     WAVEFORMATEX, eCapture, eConsole, eRender,
@@ -50,12 +52,13 @@ use windows::Win32::System::Com::{
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
+use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject};
 use windows::Win32::System::Variant::VT_BLOB;
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GW_OWNER, GetWindow, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
 };
 use windows::core::{
-    BOOL, HRESULT, IUnknown, Interface, PWSTR, Ref, Result as WinResult, implement,
+    BOOL, HRESULT, IUnknown, Interface, PCWSTR, PWSTR, Ref, Result as WinResult, implement,
 };
 
 use crate::graph::{NodeInfo, NodeKind};
@@ -67,11 +70,13 @@ use crate::rules::{RoutingRules, Track, classify, is_revry_name};
 const WAVE_FORMAT_IEEE_FLOAT: u16 = 3;
 const DESKTOP_NODE_ID: u32 = 1;
 const MIC_NODE_ID: u32 = 2;
-/// Interval between `IAudioSessionEnumerator` rescans to pick up apps that
-/// start playing audio mid-clip.
-const SESSION_RESCAN_INTERVAL: Duration = Duration::from_millis(500);
-/// Interval between checks of the default render and capture devices.
-const DEVICE_CHECK_INTERVAL: Duration = Duration::from_secs(1);
+/// Interval between safety rescans of the audio sessions. Session
+/// notifications pick up new apps at once; the rescan closes the streams
+/// of apps that exited.
+const SESSION_RESCAN_INTERVAL: Duration = Duration::from_secs(5);
+/// Longest wait for a stream event. Bounds the time to see a stop, and
+/// drains a stream whose events do not come before its 100 ms buffer fills.
+const WAIT_MS: u32 = 50;
 /// Delay before a pid whose process loopback failed is tried again.
 const ACTIVATION_RETRY: Duration = Duration::from_secs(10);
 /// Amplitude threshold below which a per-app packet is treated as silence.
@@ -201,6 +206,138 @@ impl IActivateAudioInterfaceCompletionHandler_Impl for ActivationHandler_Impl {
     }
 }
 
+/// Wakes the capture loop. The streams signal `event` when they have data;
+/// the callbacks set a flag and signal it when sessions or devices change.
+struct Wake {
+    event: HANDLE,
+    sessions: AtomicBool,
+    devices: AtomicBool,
+}
+
+// SAFETY: an event handle works from any thread.
+unsafe impl Send for Wake {}
+unsafe impl Sync for Wake {}
+
+impl Wake {
+    fn new() -> Result<Arc<Self>, AudioError> {
+        let event = unsafe { CreateEventW(None, false, false, PCWSTR::null()) }
+            .map_err(|e| AudioError::Wasapi(format!("CreateEventW: {e}")))?;
+        Ok(Arc::new(Self {
+            event,
+            sessions: AtomicBool::new(false),
+            devices: AtomicBool::new(false),
+        }))
+    }
+
+    fn set(&self, flag: &AtomicBool) {
+        flag.store(true, Ordering::Release);
+        let _ = unsafe { SetEvent(self.event) };
+    }
+}
+
+impl Drop for Wake {
+    fn drop(&mut self) {
+        let _ = unsafe { CloseHandle(self.event) };
+    }
+}
+
+/// Device and session callbacks. They run on audio service threads and
+/// only set a flag. They hold the `Wake`, so a late callback never
+/// signals a closed handle.
+#[implement(IMMNotificationClient, IAudioSessionNotification)]
+struct Notifier(Arc<Wake>);
+
+impl IMMNotificationClient_Impl for Notifier_Impl {
+    fn OnDeviceStateChanged(&self, _id: &PCWSTR, _state: DEVICE_STATE) -> WinResult<()> {
+        self.0.set(&self.0.devices);
+        Ok(())
+    }
+
+    fn OnDeviceAdded(&self, _id: &PCWSTR) -> WinResult<()> {
+        Ok(())
+    }
+
+    fn OnDeviceRemoved(&self, _id: &PCWSTR) -> WinResult<()> {
+        Ok(())
+    }
+
+    fn OnDefaultDeviceChanged(&self, _flow: EDataFlow, role: ERole, _id: &PCWSTR) -> WinResult<()> {
+        if role == eConsole {
+            self.0.set(&self.0.devices);
+        }
+        Ok(())
+    }
+
+    fn OnPropertyValueChanged(&self, _id: &PCWSTR, _key: &PROPERTYKEY) -> WinResult<()> {
+        Ok(())
+    }
+}
+
+impl IAudioSessionNotification_Impl for Notifier_Impl {
+    fn OnSessionCreated(&self, _session: Ref<'_, IAudioSessionControl>) -> WinResult<()> {
+        self.0.set(&self.0.sessions);
+        Ok(())
+    }
+}
+
+/// The callback registrations, undone on drop (on the capture thread,
+/// before COM is released).
+struct Watch {
+    enumerator: IMMDeviceEnumerator,
+    client: IMMNotificationClient,
+    session: IAudioSessionNotification,
+    managers: Vec<IAudioSessionManager2>,
+}
+
+impl Watch {
+    fn new(enumerator: &IMMDeviceEnumerator, wake: &Arc<Wake>) -> Result<Self, AudioError> {
+        let client: IMMNotificationClient = Notifier(Arc::clone(wake)).into();
+        let session = client
+            .cast()
+            .map_err(|e| AudioError::Wasapi(format!("IAudioSessionNotification: {e}")))?;
+        if let Err(e) = unsafe { enumerator.RegisterEndpointNotificationCallback(&client) } {
+            log::warn!("WASAPI device notifications unavailable: {e}");
+        }
+        let mut watch = Self {
+            enumerator: enumerator.clone(),
+            client,
+            session,
+            managers: Vec::new(),
+        };
+        watch.watch_sessions();
+        Ok(watch)
+    }
+
+    /// Registers for new sessions on every active render device again.
+    fn watch_sessions(&mut self) {
+        self.unwatch_sessions();
+        for mgr in session_managers(&self.enumerator) {
+            // New sessions are only reported after a `GetSessionEnumerator`.
+            let _ = unsafe { mgr.GetSessionEnumerator() };
+            match unsafe { mgr.RegisterSessionNotification(&self.session) } {
+                Ok(()) => self.managers.push(mgr),
+                Err(e) => log::warn!("WASAPI session notifications unavailable: {e}"),
+            }
+        }
+    }
+
+    fn unwatch_sessions(&mut self) {
+        for mgr in self.managers.drain(..) {
+            let _ = unsafe { mgr.UnregisterSessionNotification(&self.session) };
+        }
+    }
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        self.unwatch_sessions();
+        let _ = unsafe {
+            self.enumerator
+                .UnregisterEndpointNotificationCallback(&self.client)
+        };
+    }
+}
+
 fn stereo_f32_format() -> WAVEFORMATEX {
     let channels = CHANNELS as u16;
     let bits = 32u16;
@@ -298,8 +435,7 @@ fn activate_process_loopback_client(
 
 #[derive(Clone, PartialEq, Eq)]
 enum DrainStatus {
-    Idle,
-    Active,
+    Ok,
     Disconnected,
     /// The stream is broken (e.g. `AUDCLNT_E_DEVICE_INVALIDATED`).
     Failed(String),
@@ -316,6 +452,7 @@ impl WasapiStream {
         enumerator: &IMMDeviceEnumerator,
         loopback: bool,
         node_id: u32,
+        event: HANDLE,
     ) -> Result<Self, AudioError> {
         let flow = if loopback { eRender } else { eCapture };
         let device = unsafe { enumerator.GetDefaultAudioEndpoint(flow, eConsole) }
@@ -323,12 +460,13 @@ impl WasapiStream {
         let client: IAudioClient = unsafe { device.Activate(CLSCTX_ALL, None) }
             .map_err(|e| AudioError::Wasapi(format!("Activate IAudioClient: {e}")))?;
 
-        let mut flags =
-            AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+        let mut flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
+            | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY
+            | AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
         if loopback {
             flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;
         }
-        Self::init_client(client, flags, node_id)
+        Self::init_client(client, flags, node_id, event)
     }
 
     /// Process loopback of the tree of `pid` (include mode) or of all audio
@@ -337,6 +475,7 @@ impl WasapiStream {
         pid: u32,
         node_id: u32,
         mode: PROCESS_LOOPBACK_MODE,
+        event: HANDLE,
     ) -> Result<Self, AudioError> {
         let client = activate_process_loopback_client(pid, mode)?;
         let fmt = stereo_f32_format();
@@ -346,7 +485,7 @@ impl WasapiStream {
         let init_res = unsafe {
             client.Initialize(
                 AUDCLNT_SHAREMODE_SHARED,
-                AUDCLNT_STREAMFLAGS_LOOPBACK,
+                AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
                 buffer_duration_100ns,
                 0,
                 &fmt,
@@ -355,6 +494,7 @@ impl WasapiStream {
         };
         if let Err(first_err) = init_res {
             let fallback_flags = AUDCLNT_STREAMFLAGS_LOOPBACK
+                | AUDCLNT_STREAMFLAGS_EVENTCALLBACK
                 | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
                 | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
             unsafe {
@@ -373,10 +513,15 @@ impl WasapiStream {
                 ))
             })?;
         }
-        Self::start_client(client, node_id)
+        Self::start_client(client, node_id, event)
     }
 
-    fn init_client(client: IAudioClient, flags: u32, node_id: u32) -> Result<Self, AudioError> {
+    fn init_client(
+        client: IAudioClient,
+        flags: u32,
+        node_id: u32,
+        event: HANDLE,
+    ) -> Result<Self, AudioError> {
         let fmt = stereo_f32_format();
         // 100 ms buffer in 100-nanosecond units.
         let buffer_duration_100ns = 1_000_000i64;
@@ -391,10 +536,14 @@ impl WasapiStream {
             )
         }
         .map_err(|e| AudioError::Wasapi(format!("IAudioClient::Initialize: {e}")))?;
-        Self::start_client(client, node_id)
+        Self::start_client(client, node_id, event)
     }
 
-    fn start_client(client: IAudioClient, node_id: u32) -> Result<Self, AudioError> {
+    /// Starts a client initialized with `AUDCLNT_STREAMFLAGS_EVENTCALLBACK`:
+    /// it signals `event` when a packet is ready.
+    fn start_client(client: IAudioClient, node_id: u32, event: HANDLE) -> Result<Self, AudioError> {
+        unsafe { client.SetEventHandle(event) }
+            .map_err(|e| AudioError::Wasapi(format!("IAudioClient::SetEventHandle: {e}")))?;
         let capture: IAudioCaptureClient = unsafe { client.GetService() }
             .map_err(|e| AudioError::Wasapi(format!("GetService IAudioCaptureClient: {e}")))?;
         unsafe { client.Start() }
@@ -413,7 +562,6 @@ impl WasapiStream {
         chunks: &SyncSender<AudioChunk>,
         skip_silence: bool,
     ) -> DrainStatus {
-        let mut got_any = false;
         loop {
             match unsafe { self.capture.GetNextPacketSize() } {
                 Ok(0) => break,
@@ -466,7 +614,6 @@ impl WasapiStream {
             if let Some(samples) = samples
                 && !samples.is_empty()
             {
-                got_any = true;
                 match chunks.try_send(AudioChunk {
                     node_id: self.node_id,
                     track: track.clone(),
@@ -478,11 +625,7 @@ impl WasapiStream {
                 }
             }
         }
-        if got_any {
-            DrainStatus::Active
-        } else {
-            DrainStatus::Idle
-        }
+        DrainStatus::Ok
     }
 }
 
@@ -519,7 +662,10 @@ fn default_device_id(enumerator: &IMMDeviceEnumerator, flow: EDataFlow) -> Optio
 /// The Desktop track: all audio but Revry's own process tree (save chime,
 /// clip preview) via process loopback in exclude mode. Without process
 /// loopback (before Windows 10 20348) the whole output, Revry included.
-fn open_desktop(enumerator: &IMMDeviceEnumerator) -> Result<WasapiStream, AudioError> {
+fn open_desktop(
+    enumerator: &IMMDeviceEnumerator,
+    event: HANDLE,
+) -> Result<WasapiStream, AudioError> {
     let procs = snapshot_processes();
     let parents: HashMap<u32, u32> = procs.iter().map(|(&p, e)| (p, e.parent_pid)).collect();
     let root = outermost(std::process::id(), &parents, |pid| {
@@ -529,11 +675,12 @@ fn open_desktop(enumerator: &IMMDeviceEnumerator) -> Result<WasapiStream, AudioE
         root,
         DESKTOP_NODE_ID,
         PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
+        event,
     )
     .inspect(|_| log::info!("WASAPI desktop: all audio but Revry (pid={root} tree)"))
     .or_else(|e| {
         log::info!("WASAPI desktop: process loopback unavailable ({e}); output loopback");
-        WasapiStream::open_endpoint(enumerator, true, DESKTOP_NODE_ID)
+        WasapiStream::open_endpoint(enumerator, true, DESKTOP_NODE_ID, event)
     })
 }
 
@@ -620,6 +767,21 @@ fn snapshot_processes() -> HashMap<u32, ProcessEntry> {
     map
 }
 
+/// The session managers of all active render endpoints.
+fn session_managers(enumerator: &IMMDeviceEnumerator) -> Vec<IAudioSessionManager2> {
+    let Ok(devices) = (unsafe { enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) })
+    else {
+        return Vec::new();
+    };
+    let count = unsafe { devices.GetCount() }.unwrap_or(0);
+    (0..count)
+        .filter_map(|d| {
+            let device = unsafe { devices.Item(d) }.ok()?;
+            unsafe { device.Activate(CLSCTX_ALL, None) }.ok()
+        })
+        .collect()
+}
+
 /// Enumerate non-expired audio sessions on all active render endpoints.
 /// `active_only`: only sessions that play now, not idle ones.
 fn enumerate_sessions(
@@ -627,23 +789,10 @@ fn enumerate_sessions(
     active_only: bool,
 ) -> Vec<(u32, Option<String>)> {
     let mut out = Vec::new();
-    let Ok(devices) = (unsafe { enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) })
-    else {
-        return out;
-    };
-    let device_count = unsafe { devices.GetCount() }.unwrap_or(0);
     let self_pid = std::process::id();
     let mut seen_pids = HashSet::new();
 
-    for d in 0..device_count {
-        let Ok(device) = (unsafe { devices.Item(d) }) else {
-            continue;
-        };
-        let Ok(mgr): Result<IAudioSessionManager2, _> =
-            (unsafe { device.Activate(CLSCTX_ALL, None) })
-        else {
-            continue;
-        };
+    for mgr in session_managers(enumerator) {
         let Ok(sessions): Result<IAudioSessionEnumerator, _> =
             (unsafe { mgr.GetSessionEnumerator() })
         else {
@@ -789,10 +938,10 @@ fn pid_to_node_id(pid: u32) -> u32 {
     pid | 0x8000_0000
 }
 
-fn probe_process_loopback() -> bool {
+fn probe_process_loopback(event: HANDLE) -> bool {
     let pid = std::process::id();
     let mode = PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE;
-    match WasapiStream::open_process_loopback(pid, pid_to_node_id(pid), mode) {
+    match WasapiStream::open_process_loopback(pid, pid_to_node_id(pid), mode, event) {
         Ok(_stream) => {
             log::info!("WASAPI process loopback supported; per-app splitting enabled");
             true
@@ -811,6 +960,7 @@ fn sync_app_streams(
     nodes_out: &Arc<Mutex<Vec<NodeInfo>>>,
     app_streams: &mut HashMap<u32, AppStream>,
     failed_pids: &mut HashMap<u32, Instant>,
+    event: HANDLE,
 ) {
     let sessions = enumerate_sessions(enumerator, false);
     let procs = snapshot_processes();
@@ -883,7 +1033,7 @@ fn sync_app_streams(
             continue;
         }
         let mode = PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE;
-        match WasapiStream::open_process_loopback(pid, pid_to_node_id(pid), mode) {
+        match WasapiStream::open_process_loopback(pid, pid_to_node_id(pid), mode, event) {
             Ok(stream) => {
                 log::info!(
                     "WASAPI process loopback opened for '{}' (pid={pid})",
@@ -931,9 +1081,13 @@ fn run_wasapi(
     let enumerator: IMMDeviceEnumerator =
         unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
             .map_err(|e| AudioError::Wasapi(format!("CoCreateInstance MMDeviceEnumerator: {e}")))?;
+    // Declared before the streams and the registrations, so it drops after them.
+    let wake = Wake::new()?;
+    let event = wake.event;
+    let mut watch = Watch::new(&enumerator, &wake)?;
 
     let mut mic_id = default_device_id(&enumerator, eCapture);
-    let mut mic = match WasapiStream::open_endpoint(&enumerator, false, MIC_NODE_ID) {
+    let mut mic = match WasapiStream::open_endpoint(&enumerator, false, MIC_NODE_ID, event) {
         Ok(s) => Some(s),
         Err(e) => {
             log::info!("WASAPI microphone unavailable: {e}");
@@ -951,7 +1105,7 @@ fn run_wasapi(
     let mut failed_pids: HashMap<u32, Instant> = HashMap::new();
 
     let mut use_split = if current_rules.split {
-        let ok = probe_process_loopback();
+        let ok = probe_process_loopback(event);
         split_supported = Some(ok);
         ok
     } else {
@@ -966,10 +1120,11 @@ fn run_wasapi(
             &nodes,
             &mut app_streams,
             &mut failed_pids,
+            event,
         );
     } else {
         desktop_id = default_device_id(&enumerator, eRender);
-        desktop_loopback = match open_desktop(&enumerator) {
+        desktop_loopback = match open_desktop(&enumerator, event) {
             Ok(s) => Some(s),
             Err(e) => {
                 log::warn!("WASAPI loopback unavailable: {e}");
@@ -982,14 +1137,13 @@ fn run_wasapi(
     }
 
     let mut last_scan = Instant::now();
-    let mut last_device_check = Instant::now();
 
     while !stop.load(Ordering::Relaxed) {
         let dirty = rules_dirty.swap(false, Ordering::AcqRel);
         if dirty {
             current_rules = rules.lock().unwrap_or_else(|p| p.into_inner()).clone();
             let want_split = if current_rules.split {
-                *split_supported.get_or_insert_with(probe_process_loopback)
+                *split_supported.get_or_insert_with(|| probe_process_loopback(event))
             } else {
                 false
             };
@@ -1005,7 +1159,7 @@ fn run_wasapi(
                     }
                     if desktop_loopback.is_none() {
                         desktop_id = default_device_id(&enumerator, eRender);
-                        match open_desktop(&enumerator) {
+                        match open_desktop(&enumerator, event) {
                             Ok(s) => desktop_loopback = Some(s),
                             Err(e) => log::warn!("WASAPI loopback unavailable: {e}"),
                         }
@@ -1014,7 +1168,31 @@ fn run_wasapi(
             }
         }
 
-        if use_split && (dirty || last_scan.elapsed() >= SESSION_RESCAN_INTERVAL) {
+        // A device change can also add a render device with sessions.
+        let devices_changed = wake.devices.swap(false, Ordering::AcqRel);
+        if devices_changed {
+            watch.watch_sessions();
+            if !use_split {
+                follow_default(
+                    &enumerator,
+                    true,
+                    &mut desktop_id,
+                    &mut desktop_loopback,
+                    || open_desktop(&enumerator, event),
+                );
+            }
+            follow_default(&enumerator, false, &mut mic_id, &mut mic, || {
+                WasapiStream::open_endpoint(&enumerator, false, MIC_NODE_ID, event)
+            });
+        }
+
+        let sessions_changed = wake.sessions.swap(false, Ordering::AcqRel);
+        if use_split
+            && (dirty
+                || sessions_changed
+                || devices_changed
+                || last_scan.elapsed() >= SESSION_RESCAN_INTERVAL)
+        {
             sync_app_streams(
                 &enumerator,
                 &current_rules,
@@ -1022,33 +1200,16 @@ fn run_wasapi(
                 &nodes,
                 &mut app_streams,
                 &mut failed_pids,
+                event,
             );
             last_scan = Instant::now();
         }
 
-        if last_device_check.elapsed() >= DEVICE_CHECK_INTERVAL {
-            last_device_check = Instant::now();
-            if !use_split {
-                follow_default(
-                    &enumerator,
-                    true,
-                    &mut desktop_id,
-                    &mut desktop_loopback,
-                    || open_desktop(&enumerator),
-                );
-            }
-            follow_default(&enumerator, false, &mut mic_id, &mut mic, || {
-                WasapiStream::open_endpoint(&enumerator, false, MIC_NODE_ID)
-            });
-        }
-
         // A failed desktop or mic stream ends the thread, so `is_running`
         // turns false and the caller starts the capture again.
-        let mut active = false;
         if let Some(ref lb) = desktop_loopback {
             match lb.drain(&Track::Desktop, &chunks, false) {
-                DrainStatus::Active => active = true,
-                DrainStatus::Idle => {}
+                DrainStatus::Ok => {}
                 DrainStatus::Disconnected => break,
                 DrainStatus::Failed(e) => {
                     return Err(AudioError::Wasapi(format!("desktop loopback: {e}")));
@@ -1058,8 +1219,7 @@ fn run_wasapi(
         let mut failed_apps = Vec::new();
         for (pid, app) in &app_streams {
             match app.stream.drain(&app.track, &chunks, true) {
-                DrainStatus::Active => active = true,
-                DrainStatus::Idle => {}
+                DrainStatus::Ok => {}
                 DrainStatus::Disconnected => return Ok(()),
                 DrainStatus::Failed(e) => {
                     log::warn!("WASAPI process loopback failed (pid={pid}): {e}");
@@ -1073,17 +1233,14 @@ fn run_wasapi(
         }
         if let Some(ref m) = mic {
             match m.drain(&Track::Mic, &chunks, false) {
-                DrainStatus::Active => active = true,
-                DrainStatus::Idle => {}
+                DrainStatus::Ok => {}
                 DrainStatus::Disconnected => break,
                 DrainStatus::Failed(e) => {
                     return Err(AudioError::Wasapi(format!("microphone: {e}")));
                 }
             }
         }
-        if !active {
-            thread::sleep(Duration::from_millis(5));
-        }
+        unsafe { WaitForSingleObject(event, WAIT_MS) };
     }
     Ok(())
 }
