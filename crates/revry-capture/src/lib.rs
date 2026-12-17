@@ -48,7 +48,7 @@ pub use formats::DmaBufFormats;
 #[cfg(target_os = "linux")]
 pub use frame::AcquirePoint;
 pub use frame::{BufferHold, CapturedFrame, FrameData};
-pub use pacer::FramePacer;
+pub use pacer::{FramePacer, PaceGate};
 
 use std::fmt;
 use std::sync::{Arc, Mutex};
@@ -280,6 +280,16 @@ impl CaptureSource {
         }
     }
 
+    /// The gate that drops, in the capture thread, the frames that the
+    /// consumer's pacer drops. The consumer commits its pacer to it. Only
+    /// the Wayland stream has one.
+    pub fn pace_gate(&self) -> Option<PaceGate> {
+        match self {
+            Self::Wayland(c) => Some(c.pace_gate()),
+            Self::X11(_) => None,
+        }
+    }
+
     /// Sets the DMA-BUF formats and modifiers that the consumer can import.
     /// Call before `start`. Without it the Wayland stream is SHM only. X11
     /// ignores it.
@@ -354,6 +364,11 @@ impl CaptureSource {
         match self {
             Self::Dxgi(c) => c.diagnostics(),
         }
+    }
+
+    /// DXGI keeps an exact copy of the consumer's pacer (see `win_dxgi`).
+    pub fn pace_gate(&self) -> Option<PaceGate> {
+        None
     }
 
     pub fn set_dmabuf_formats(&mut self, _formats: DmaBufFormats) {}

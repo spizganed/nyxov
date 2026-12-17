@@ -37,7 +37,7 @@ use revry_capture::frame::{drm, monotonic_ns};
 #[cfg(target_os = "linux")]
 use revry_capture::x11::X11Capture;
 use revry_capture::{
-    CaptureConfig, CaptureError, CaptureSource, CapturedFrame, FrameData, FramePacer,
+    CaptureConfig, CaptureError, CaptureSource, CapturedFrame, FrameData, FramePacer, PaceGate,
 };
 use revry_core::GpuProfile;
 use revry_encode::{
@@ -854,6 +854,8 @@ struct VideoLoop<'a> {
     flags: &'a Flags,
     capture: Option<&'a Mutex<CaptureSource>>,
     pacer: FramePacer,
+    /// Gets the pacer once a frame keeps its slot for good.
+    gate: Option<PaceGate>,
     held: Option<Held>,
     /// Slot of the last encoded frame, new or repeated.
     out_slot: Option<u64>,
@@ -920,6 +922,9 @@ impl VideoLoop<'_> {
             self.flags.acquire_timeout.fetch_add(1, Ordering::Relaxed);
             self.pacer = pacer_before;
             return true;
+        }
+        if let Some(g) = &self.gate {
+            g.commit(&self.pacer);
         }
         #[cfg(target_os = "linux")]
         let held = if matches!(frame.data, FrameData::DmaBuf { .. }) {
@@ -1081,6 +1086,7 @@ fn video_loop(
         flags,
         capture,
         pacer: FramePacer::new(fps),
+        gate: capture.and_then(|c| lock(c).pace_gate()),
         held: None,
         out_slot: None,
         clock: None,
@@ -1089,6 +1095,10 @@ fn video_loop(
         err_log: RateLog::new(Duration::from_secs(5)),
         late_log: RateLog::new(Duration::from_secs(5)),
     };
+    // A gate of an earlier consumer must not drop frames for this one.
+    if let Some(g) = &vl.gate {
+        g.commit(&vl.pacer);
+    }
     let mut last_trim = Instant::now();
     let (mut logged_drops, mut last_drop_log) = ([0; 6], Instant::now());
     while !flags.stop.load(Ordering::Relaxed) {
@@ -1557,6 +1567,7 @@ mod tests {
             flags,
             capture: None,
             pacer: FramePacer::new(60),
+            gate: None,
             held: None,
             out_slot: None,
             clock: None,

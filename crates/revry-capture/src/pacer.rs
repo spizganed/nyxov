@@ -13,6 +13,8 @@
 //! after the nearest slot, so the output does not drift away from the
 //! frame clock.
 
+use std::sync::{Arc, Mutex};
+
 const NS_PER_S: u128 = 1_000_000_000;
 
 /// Gives frames slots of a constant frame rate. See the module text.
@@ -63,24 +65,30 @@ impl FramePacer {
         self.last.map(|(s, _)| s)
     }
 
-    /// The slot for a frame at `pts_ns`, or `None` when the frame must be
-    /// dropped (its slot has a frame). A frame that gets a slot becomes the
-    /// last frame.
-    pub fn accept(&mut self, pts_ns: u64) -> Option<u64> {
+    /// The slot that [`FramePacer::accept`] gives a frame at `pts_ns`, or
+    /// `None` when it drops the frame. Changes nothing.
+    pub fn slot_for(&self, pts_ns: u64) -> Option<u64> {
         let nearest = self.nearest_slot(pts_ns);
-        let slot = match self.last {
-            None => nearest,
-            Some((last, _)) if nearest > last => nearest,
+        match self.last {
+            None => Some(nearest),
+            Some((last, _)) if nearest > last => Some(nearest),
             // 4 * gap * fps >= 3 * 1 s: the gap is 3/4 of a period or more.
             Some((last, last_pts))
                 if nearest == last
                     && u128::from(pts_ns.saturating_sub(last_pts)) * u128::from(self.fps) * 4
                         >= 3 * NS_PER_S =>
             {
-                last + 1
+                Some(last + 1)
             }
-            Some(_) => return None,
-        };
+            Some(_) => None,
+        }
+    }
+
+    /// The slot for a frame at `pts_ns`, or `None` when the frame must be
+    /// dropped (its slot has a frame). A frame that gets a slot becomes the
+    /// last frame.
+    pub fn accept(&mut self, pts_ns: u64) -> Option<u64> {
+        let slot = self.slot_for(pts_ns)?;
         self.last = Some((slot, pts_ns));
         Some(slot)
     }
@@ -88,6 +96,42 @@ impl FramePacer {
     /// Forget the last frame. The next frame gets its nearest slot.
     pub fn reset(&mut self) {
         self.last = None;
+    }
+}
+
+/// The consumer's pacer as of its last frame that kept its slot for good
+/// (after the DMA-BUF acquire wait). The capture thread drops the frames
+/// that this pacer drops before it copies or holds them, so a monitor
+/// above the target rate does not fill the channel.
+///
+/// The consumer stays the only authority: its pacer only moves forward
+/// from a committed state (a slot given back after an acquire timeout was
+/// never committed), and a pacer that is further ahead drops every frame
+/// that this one drops. So the gate drops only frames that the consumer
+/// would drop for sure.
+#[derive(Debug, Clone)]
+pub struct PaceGate(Arc<Mutex<FramePacer>>);
+
+impl PaceGate {
+    pub fn new(fps: u32) -> Self {
+        Self(Arc::new(Mutex::new(FramePacer::new(fps))))
+    }
+
+    pub fn fps(&self) -> u32 {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).fps()
+    }
+
+    /// The consumer: `pacer` keeps its last slot for good.
+    pub fn commit(&self, pacer: &FramePacer) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = pacer.clone();
+    }
+
+    /// `true` when the consumer drops a frame at `pts_ns` for sure. Never
+    /// waits: while the consumer commits, the frame passes.
+    pub fn drops(&self, pts_ns: u64) -> bool {
+        self.0
+            .try_lock()
+            .is_ok_and(|p| p.slot_for(pts_ns).is_none())
     }
 }
 
@@ -165,6 +209,56 @@ mod tests {
     fn slow_producer_keeps_all_frames() {
         assert_eq!(kept(60, 30.0, 1_000_000_000, 10.0).len(), 300);
         assert_eq!(kept(60, 59.0, 1_000_000_000, 10.0).len(), 590);
+    }
+
+    /// A consumer `lag` frames behind the capture. Frame `i` with
+    /// `i % 7 == 3` times out (the slot goes back). Returns the slots it
+    /// fills and the frames that reach it.
+    fn consume(hz: f64, lag: usize, gate: Option<&PaceGate>) -> (Vec<u64>, usize) {
+        let mut pacer = FramePacer::new(60);
+        let (mut queue, mut slots, mut passed) = (std::collections::VecDeque::new(), vec![], 0);
+        let n = (hz * 10.0) as usize;
+        for i in 0..n + lag {
+            if i < n {
+                let t = 5_000_000_000 + (i as f64 * 1e9 / hz) as u64;
+                if !gate.is_some_and(|g| g.drops(t)) {
+                    queue.push_back((i, t));
+                    passed += 1;
+                }
+            }
+            while queue.len() > lag || (i >= n && !queue.is_empty()) {
+                let (j, t) = queue.pop_front().unwrap();
+                let before = pacer.clone();
+                let Some(slot) = pacer.accept(t) else {
+                    continue;
+                };
+                if j % 7 == 3 {
+                    pacer = before;
+                    continue;
+                }
+                gate.inspect(|g| g.commit(&pacer));
+                slots.push(slot);
+            }
+        }
+        (slots, passed)
+    }
+
+    #[test]
+    fn gate_drops_only_frames_the_consumer_drops() {
+        for hz in [144.0, 240.0] {
+            for lag in [0, 1, 2] {
+                let (all, _) = consume(hz, lag, None);
+                let gate = PaceGate::new(60);
+                let (gated, passed) = consume(hz, lag, Some(&gate));
+                assert_eq!(gated, all, "{hz} Hz, lag {lag}");
+                // Without a lag, about the frames that fill a slot pass
+                // (600, plus the timeouts and their next frame). A consumer
+                // that lags commits later, so fewer frames are gated.
+                if lag == 0 {
+                    assert!(passed < 900, "{hz} Hz: {passed}");
+                }
+            }
+        }
     }
 
     #[test]

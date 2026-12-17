@@ -30,6 +30,7 @@ use crate::formats::{DmaBufFormats, Renegotiation, Step};
 use crate::frame::{
     AcquirePoint, BufferHold, CapturedFrame, FrameData, monotonic_ns, packed_bytes_per_pixel,
 };
+use crate::pacer::{FramePacer, PaceGate};
 use crate::pw_params;
 use crate::syncobj::SyncTimelineDevice;
 use crate::token;
@@ -277,8 +278,8 @@ async fn select_and_start(
 
 /// Wayland capture backend.
 pub struct WaylandCapture {
-    /// Maximum frame rate. Faster frames are dropped before a copy.
-    fps: u32,
+    /// Drops the frames above the maximum frame rate before a copy.
+    gate: PaceGate,
     diagnostics: Arc<Mutex<Diagnostics>>,
     dmabuf: DmaBufFormats,
     error: ErrorSlot,
@@ -295,7 +296,7 @@ impl WaylandCapture {
             ..Default::default()
         };
         Self {
-            fps: fps.max(1),
+            gate: PaceGate::new(fps),
             diagnostics: Arc::new(Mutex::new(diag)),
             dmabuf: DmaBufFormats::default(),
             error: ErrorSlot::default(),
@@ -337,6 +338,11 @@ impl WaylandCapture {
         crate::take_error(&self.error)
     }
 
+    /// The consumer commits its pacer here (see [`PaceGate`]).
+    pub fn pace_gate(&self) -> PaceGate {
+        self.gate.clone()
+    }
+
     /// Opens the portal (the user may see a dialog) and starts the stream.
     /// Blocks until the stream connects, the portal fails, or `cancel`
     /// comes ([`CaptureError::Aborted`]). The capture thread is joined
@@ -358,7 +364,7 @@ impl WaylandCapture {
         let dmabuf = self.dmabuf.clone();
         let error = self.error.clone();
         let token_path = self.token_path.clone();
-        let fps = self.fps;
+        let gate = self.gate.clone();
         let cancel = cancel.clone();
         let thread = std::thread::Builder::new()
             .name("revry-capture-wayland".into())
@@ -368,7 +374,7 @@ impl WaylandCapture {
                     cancel,
                     ready: ready_tx,
                 };
-                capture_thread(start, fps, frames, diag, dmabuf, error);
+                capture_thread(start, gate, frames, diag, dmabuf, error);
             })
             .map_err(CaptureError::Io)?;
         match ready_rx.recv() {
@@ -415,7 +421,7 @@ struct Start {
 
 fn capture_thread(
     start: Start,
-    fps: u32,
+    gate: PaceGate,
     frames: Sender<CapturedFrame>,
     diag: Arc<Mutex<Diagnostics>>,
     dmabuf: DmaBufFormats,
@@ -468,7 +474,7 @@ fn capture_thread(
     // the closed channel at once. Keep one sender until the error is stored,
     // so the consumer finds the cause (`ShareEnded`).
     let keep_open = frames.clone();
-    if let Err(e) = run_stream((fd, node_id), fps, frames, diag, dmabuf, channel, &ready) {
+    if let Err(e) = run_stream((fd, node_id), gate, frames, diag, dmabuf, channel, &ready) {
         // Before connect, `start` waits for the error. After connect, the
         // receiver is gone: store the error for the owner.
         if let Err(mpsc::SendError(Err(e))) = ready.send(Err(e)) {
@@ -496,8 +502,11 @@ struct StreamState {
     live: LiveBuffers,
     reneg: Rc<RefCell<Renegotiation>>,
     next_id: u64,
-    /// The frame rate Revry asks for. The consumer paces the frames.
-    fps: u32,
+    /// Drops the frames that the consumer's pacer drops for sure.
+    gate: PaceGate,
+    /// The frames in the channel, paced: tells whether a frame that finds
+    /// the channel full is lost, or would be dropped anyway.
+    sent: FramePacer,
     /// The error that ends the stream. `run_stream` returns it.
     failure: ErrorSlot,
     /// The stream reached `Streaming` once.
@@ -522,13 +531,14 @@ fn pods(bytes: &[Vec<u8>]) -> Vec<&Pod> {
 /// the node ID) until stop or failure.
 fn run_stream(
     (fd, node_id): (OwnedFd, u32),
-    fps: u32,
+    gate: PaceGate,
     frames: Sender<CapturedFrame>,
     diag: Arc<Mutex<Diagnostics>>,
     dmabuf: DmaBufFormats,
     (cmd_tx, cmd_rx): (pw::channel::Sender<Cmd>, pw::channel::Receiver<Cmd>),
     ready: &Ready,
 ) -> Result<(), CaptureError> {
+    let fps = gate.fps();
     pw::init();
     let mainloop = pw::main_loop::MainLoopRc::new(None)?;
     let context = pw::context::ContextRc::new(&mainloop, None)?;
@@ -557,7 +567,8 @@ fn run_stream(
         live: live.clone(),
         reneg: reneg.clone(),
         next_id: 1,
-        fps,
+        sent: FramePacer::new(fps),
+        gate,
         failure: failure.clone(),
         streamed: false,
         frames,
@@ -741,7 +752,7 @@ fn on_param_changed(
         rate.denom,
         max.num,
         max.denom,
-        st.fps
+        st.sent.fps()
     );
     let mut bytes = Vec::with_capacity(4);
     if sync {
@@ -931,6 +942,10 @@ fn on_process(stream: &pw::stream::Stream, st: &mut StreamState) {
     if datas.is_empty() {
         return;
     }
+    // Above the target rate: the buffer goes back before any copy or hold.
+    if st.gate.drops(pts_ns) {
+        return;
+    }
     let raw = *datas[0].as_raw();
     let chunk = datas[0].chunk();
     let (chunk_size, chunk_offset, chunk_stride) = (chunk.size(), chunk.offset(), chunk.stride());
@@ -1035,10 +1050,15 @@ fn on_process(stream: &pw::stream::Stream, st: &mut StreamState) {
     };
     match st.frames.try_send(frame) {
         Ok(()) => {
+            st.sent.accept(pts_ns);
             if let Ok(mut d) = st.diag.lock() {
                 d.frames += 1;
             }
         }
+        // While the consumer waits for an acquire point, frames of a slot
+        // that a queued frame takes fill the channel. The consumer would
+        // drop them anyway: no loss.
+        Err(TrySendError::Full(_)) if st.sent.slot_for(pts_ns).is_none() => {}
         Err(TrySendError::Full(_)) => count_drop(&st.diag, |d| d.channel_full += 1),
         Err(TrySendError::Disconnected(_)) => st.mainloop.quit(),
     }
