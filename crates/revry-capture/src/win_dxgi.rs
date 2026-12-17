@@ -28,12 +28,14 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_MAPPED_SUBRESOURCE, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
     D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
 };
-use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
+use windows::Win32::Graphics::Dxgi::Common::{
+    DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
+};
 use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_NOT_CURRENTLY_AVAILABLE,
     DXGI_ERROR_NOT_FOUND, DXGI_ERROR_SESSION_DISCONNECTED, DXGI_ERROR_WAIT_TIMEOUT,
     DXGI_OUTDUPL_FRAME_INFO, DXGI_OUTDUPL_POINTER_SHAPE_INFO, IDXGIAdapter, IDXGIFactory1,
-    IDXGIOutput, IDXGIOutput1, IDXGIOutputDuplication,
+    IDXGIOutput, IDXGIOutput1, IDXGIOutput6, IDXGIOutputDuplication,
 };
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTOPRIMARY, MonitorFromWindow};
 use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
@@ -282,6 +284,19 @@ fn open_duplication(monitor_index: Option<u32>) -> Result<Duplication, OpenError
         .map_err(|e| OpenError::win("IDXGIOutput1 cast", &e))?;
     let dupl = unsafe { output1.DuplicateOutput(&device) }
         .map_err(|e| OpenError::win("DuplicateOutput", &e))?;
+    // Desktop Duplication gives 8-bit BGRA also on an HDR or 10-bit
+    // output, so colors can look washed out there.
+    if let Ok(o6) = output.cast::<IDXGIOutput6>()
+        && let Ok(desc) = unsafe { o6.GetDesc1() }
+    {
+        let hdr = desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+        log::info!(
+            "dxgi: output {}-bit, color space {}{}",
+            desc.BitsPerColor,
+            desc.ColorSpace.0,
+            if hdr { " (HDR)" } else { "" }
+        );
+    }
 
     Ok(Duplication {
         device,
@@ -413,6 +428,7 @@ fn send_frame(
         Err(TrySendError::Full(_)) => {
             if let Ok(mut d) = diag.lock() {
                 d.dropped += 1;
+                d.channel_full += 1;
             }
         }
         Err(TrySendError::Disconnected(_)) => return Ok(false),

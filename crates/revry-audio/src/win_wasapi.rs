@@ -792,7 +792,13 @@ fn sync_app_streams(
             }
             true
         }
-        _ => false,
+        _ => {
+            log::info!(
+                "WASAPI process loopback closed for '{}' (pid={pid})",
+                stream.track.title()
+            );
+            false
+        }
     });
     failed_pids.retain(|pid, _| desired_map.contains_key(pid));
 

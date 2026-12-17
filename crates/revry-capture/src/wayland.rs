@@ -731,18 +731,18 @@ fn on_param_changed(
     // producer does not support the property and sends at its own rate.
     let max = st.info.max_framerate();
     let rate = st.info.framerate();
+    // Mutter on NVIDIA gives DMA-BUF buffers only with explicit sync. The
+    // sync Buffers param comes first, so a producer that offers both uses
+    // it. Other producers take the plain DMA-BUF param.
+    let sync = has_modifier && st.syncobj.is_some();
     log::info!(
-        "negotiated frame rate: {}/{} (max {}/{}), Revry asks for {} fps",
+        "negotiated frame rate: {}/{} (max {}/{}), Revry asks for {} fps; explicit sync offered: {sync}",
         rate.num,
         rate.denom,
         max.num,
         max.denom,
         st.pacer.fps()
     );
-    // Mutter on NVIDIA gives DMA-BUF buffers only with explicit sync. The
-    // sync Buffers param comes first, so a producer that offers both uses
-    // it. Other producers take the plain DMA-BUF param.
-    let sync = has_modifier && st.syncobj.is_some();
     let mut bytes = Vec::with_capacity(4);
     if sync {
         bytes.push(pw_params::serialize(
@@ -976,7 +976,7 @@ fn on_process(stream: &pw::stream::Stream, st: &mut StreamState) {
                     stride,
                 },
                 _ => {
-                    count_drop(&st.diag);
+                    count_drop(&st.diag, |_| {});
                     return;
                 }
             }
@@ -991,7 +991,7 @@ fn on_process(stream: &pw::stream::Stream, st: &mut StreamState) {
                 && let Err(e) = dev.wait(fd, point, ACQUIRE_WAIT_MS)
             {
                 log::debug!("DMA-BUF acquire point not signaled yet: errno {e}");
-                count_drop(&st.diag);
+                count_drop(&st.diag, |d| d.acquire_timeout += 1);
                 st.pacer = pacer_before;
                 return;
             }
@@ -1000,7 +1000,7 @@ fn on_process(stream: &pw::stream::Stream, st: &mut StreamState) {
             let mut strides = Vec::with_capacity(datas.len());
             for d in datas.iter() {
                 let Some(fd) = dup_fd(d.as_raw().fd) else {
-                    count_drop(&st.diag);
+                    count_drop(&st.diag, |_| {});
                     return;
                 };
                 fds.push(fd);
@@ -1008,7 +1008,7 @@ fn on_process(stream: &pw::stream::Stream, st: &mut StreamState) {
                 strides.push(d.chunk().stride().max(0) as u32);
             }
             let Some(&id) = st.live.borrow().get(&(ptr as usize)) else {
-                count_drop(&st.diag);
+                count_drop(&st.diag, |_| {});
                 return;
             };
             // The consumer reads the buffer on the GPU after this callback.
@@ -1043,14 +1043,16 @@ fn on_process(stream: &pw::stream::Stream, st: &mut StreamState) {
                 d.frames += 1;
             }
         }
-        Err(TrySendError::Full(_)) => count_drop(&st.diag),
+        Err(TrySendError::Full(_)) => count_drop(&st.diag, |d| d.channel_full += 1),
         Err(TrySendError::Disconnected(_)) => st.mainloop.quit(),
     }
 }
 
-fn count_drop(diag: &Mutex<Diagnostics>) {
+/// Counts a dropped buffer, and its cause with `cause`.
+fn count_drop(diag: &Mutex<Diagnostics>, cause: impl FnOnce(&mut Diagnostics)) {
     if let Ok(mut d) = diag.lock() {
         d.dropped += 1;
+        cause(&mut d);
     }
 }
 

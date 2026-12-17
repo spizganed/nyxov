@@ -194,7 +194,12 @@ impl State {
     fn reconcile(&mut self) {
         let plan = self.graph.plan(&self.rules, self.focus.as_deref());
         self.captures.retain(|id, c| {
-            !c.dead.load(Ordering::Relaxed) && plan.iter().any(|t| t.id == *id && *t == c.target)
+            let keep = !c.dead.load(Ordering::Relaxed)
+                && plan.iter().any(|t| t.id == *id && *t == c.target);
+            if !keep {
+                log::info!("audio: closed node {id} ({:?})", c.target.track);
+            }
+            keep
         });
         for t in plan {
             if self.captures.contains_key(&t.id) {

@@ -190,6 +190,7 @@ pub fn export(
     progress: &mut dyn FnMut(f64),
     cancel: &AtomicBool,
 ) -> Result<(), ExportError> {
+    let started = std::time::Instant::now();
     init()?;
     if cancel.load(Ordering::Relaxed) {
         return Err(ExportError::Cancelled);
@@ -217,10 +218,23 @@ pub fn export(
         run(input, &part, container, range_ns, opts, progress, cancel)
     }
     .and_then(|()| publish_no_overwrite(&part, output));
-    if result.is_err() {
-        let _ = std::fs::remove_file(&part);
-    } else {
-        progress(1.0);
+    let size = |p: &Path| std::fs::metadata(p).map_or(0, |m| m.len());
+    let ms = started.elapsed().as_millis();
+    match &result {
+        Ok(()) => {
+            progress(1.0);
+            log::info!(
+                "export: {} -> {} ({} -> {} bytes, {ms} ms)",
+                input.display(),
+                output.display(),
+                size(input),
+                size(output)
+            );
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(&part);
+            log::warn!("export: {} ended after {ms} ms: {e}", input.display());
+        }
     }
     result
 }

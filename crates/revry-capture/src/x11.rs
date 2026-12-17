@@ -730,7 +730,10 @@ fn capture_loop(
             }
             match sent {
                 Ok(()) => d.frames += 1,
-                Err(TrySendError::Full(_)) => d.dropped += 1,
+                Err(TrySendError::Full(_)) => {
+                    d.dropped += 1;
+                    d.channel_full += 1;
+                }
                 Err(TrySendError::Disconnected(_)) => return Ok(()),
             }
         }

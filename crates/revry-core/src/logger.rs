@@ -76,30 +76,43 @@ fn home() -> Option<&'static str> {
 /// `line` with the home folder shown as `~`. Windows paths match with
 /// either slash and in any letter case.
 fn redact(line: &str, home: Option<&str>) -> String {
-    let Some(home) = home else {
-        return line.to_string();
-    };
-    if !cfg!(windows) {
-        return line.replace(home, "~");
+    match home {
+        None => line.to_string(),
+        Some(home) if cfg!(windows) => redact_folded(line, home),
+        Some(home) => line.replace(home, "~"),
     }
-    let mut out = line.to_string();
-    for form in [home.to_string(), home.replace('\\', "/")] {
-        let lower = out.to_lowercase();
-        let needle = form.to_lowercase();
-        // Lowercasing keeps byte offsets for the ASCII of Windows paths;
-        // skip a line where it does not.
-        if needle.is_empty() || lower.len() != out.len() {
-            continue;
+}
+
+/// [`redact`] for Windows paths: compares char by char, ignoring case and
+/// the slash kind, so a non-ASCII user name never splits a char.
+fn redact_folded(line: &str, home: &str) -> String {
+    let fold = |c: char| if c == '/' { '\\' } else { c };
+    let same = |a: char, b: char| fold(a).to_lowercase().eq(fold(b).to_lowercase());
+    // The byte length of the match of `home` at the start of `s`.
+    let match_len = |s: &str| {
+        let mut chars = s.char_indices();
+        for h in home.chars() {
+            let (_, c) = chars.next()?;
+            if !same(c, h) {
+                return None;
+            }
         }
-        let mut kept = String::with_capacity(out.len());
-        let mut at = 0;
-        while let Some(i) = lower[at..].find(&needle) {
-            kept.push_str(&out[at..at + i]);
-            kept.push('~');
-            at += i + needle.len();
-        }
-        kept.push_str(&out[at..]);
-        out = kept;
+        Some(chars.next().map_or(s.len(), |(i, _)| i))
+    };
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(c) = rest.chars().next() {
+        let n = match match_len(rest) {
+            Some(n) => {
+                out.push('~');
+                n
+            }
+            None => {
+                out.push(c);
+                c.len_utf8()
+            }
+        };
+        rest = &rest[n..];
     }
     out
 }
@@ -163,10 +176,16 @@ pub(crate) fn system() -> &'static str {
 }
 
 fn system_line() -> String {
+    // The same marks as `InstallKind` in the UI.
+    let exe = std::env::current_exe().unwrap_or_default();
     let package = if std::env::var_os("APPIMAGE").is_some() {
         "AppImage"
     } else if std::env::var_os("FLATPAK_ID").is_some() {
         "Flatpak"
+    } else if exe.with_file_name("unins000.exe").is_file() {
+        "installer"
+    } else if cfg!(debug_assertions) || exe.components().any(|c| c.as_os_str() == "target") {
+        "dev"
     } else {
         "native"
     };
@@ -211,7 +230,7 @@ fn os() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::redact;
+    use super::{redact, redact_folded};
 
     #[test]
     fn the_home_folder_shows_as_a_tilde() {
@@ -220,5 +239,30 @@ mod tests {
             "clips go to ~/Videos/Revry"
         );
         assert_eq!(redact("no path", None), "no path");
+    }
+
+    #[test]
+    fn a_windows_home_matches_any_case_and_slash() {
+        let home = r"C:\Users\Ann";
+        assert_eq!(
+            redact_folded(r"saved c:\users\ANN\Videos and C:/Users/Ann/x", home),
+            r"saved ~\Videos and ~/x"
+        );
+    }
+
+    #[test]
+    fn a_non_ascii_windows_home_is_redacted() {
+        // `İ` lowercases to two chars, so a lowercased copy of the line
+        // has other byte offsets.
+        let home = r"C:\Users\İrem Öz";
+        assert_eq!(
+            redact_folded(r"x C:\USERS\İREM öz\Videos ü", home),
+            r"x ~\Videos ü"
+        );
+        assert_eq!(
+            redact_folded("ünïcödé İ no home", home),
+            "ünïcödé İ no home"
+        );
+        assert_eq!(redact_folded(r"C:\Users\İre", home), r"C:\Users\İre");
     }
 }

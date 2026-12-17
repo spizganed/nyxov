@@ -207,8 +207,13 @@ pub struct Diagnostics {
     pub buffer_size: u32,
     /// Frames sent to the consumer.
     pub frames: u64,
-    /// Buffers dropped (skip, or a full channel).
+    /// Buffers dropped (skip, or a full channel). The counters below are
+    /// parts of it.
     pub dropped: u64,
+    /// DMA-BUF buffers whose acquire point did not signal in time.
+    pub acquire_timeout: u64,
+    /// Frames the consumer had no room for.
+    pub channel_full: u64,
     /// Negotiations after a DMA-BUF import failure.
     pub renegotiations: u32,
 }

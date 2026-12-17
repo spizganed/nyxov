@@ -169,6 +169,18 @@ pub fn pipeline_spec(opts: &Options) -> (Result<PipelineSpec, String>, DaemonInf
             let set = ProfileSet::builtin();
             let gpus = revry_core::gpu::probe_system();
             let gpu = revry_core::gpu::pick_gpu(&gpus);
+            let list: Vec<String> = gpus
+                .iter()
+                .map(|g| match g.vram_bytes {
+                    Some(b) => format!("{} ({} MiB)", g.pci_id(), b >> 20),
+                    None => g.pci_id(),
+                })
+                .collect();
+            log::info!(
+                "GPUs: [{}], selected {}",
+                list.join(", "),
+                gpu.map_or_else(|| "none".into(), |g| g.pci_id())
+            );
             // The probe opens real encoders: run it once here, before the
             // recording encoder opens. Both profiles below use this result.
             let caps = gpu.and_then(|g| g.vendor()).and_then(revry_encode::probe);
@@ -603,6 +615,7 @@ impl Daemon {
             first_snapshot(live.as_ref(), retained.as_ref()).ok_or("the replay buffer is empty")?;
         let dir = self.save_dir.clone();
         let container = self.config.container;
+        let started = Instant::now();
         let worker = std::thread::Builder::new()
             .name("revry-save".into())
             .spawn(move || -> Result<PathBuf, String> {
@@ -622,7 +635,12 @@ impl Daemon {
             })
             .map_err(|e| format!("save thread: {e}"))?;
         let path = worker.join().map_err(|_| "save thread panicked")??;
-        log::info!("clip: {}", path.display());
+        log::info!(
+            "clip: {} ({} bytes, {} ms)",
+            path.display(),
+            std::fs::metadata(&path).map_or(0, |m| m.len()),
+            started.elapsed().as_millis()
+        );
         self.cue(&path);
         Ok(path)
     }
@@ -665,11 +683,23 @@ impl Daemon {
             profile: spec.profile.clone(),
             software: matches!(spec.preference, BackendPreference::Software),
         };
+        let (started, in_bytes) = (
+            Instant::now(),
+            std::fs::metadata(input).map_or(0, |m| m.len()),
+        );
         match shrink_job::run_in_child(&exe, &job, &self.stop, gone, on_progress) {
             Ok((bytes, encoder)) => {
-                log::info!("shrink: {} ({bytes} bytes, {encoder})", output.display());
+                log::info!(
+                    "shrink: {} ({in_bytes} -> {bytes} bytes, {encoder}, {} ms)",
+                    output.display(),
+                    started.elapsed().as_millis()
+                );
             }
             Err(e) => {
+                log::warn!(
+                    "shrink: failed after {} ms ({in_bytes} bytes in): {e}",
+                    started.elapsed().as_millis()
+                );
                 // `reserve_shrunk_path` made the file. No result: remove it.
                 let _ = std::fs::remove_file(&output);
                 return Err(format!("shrink failed: {e}"));

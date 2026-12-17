@@ -61,6 +61,9 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // The whole config: capture, audio, hotkey, profile and `[encode]`
+    // overrides. It holds no secret.
+    log::info!("config: {config:?}");
     let path = args.socket.unwrap_or_else(revry_core::ipc::socket_path);
     // The lock lives until exit (or the restart below).
     let bound = lock_instance(&path).and_then(|lock| bind(&path).map(|l| (lock, l)));

@@ -254,6 +254,12 @@ impl BufferHandle {
                 kept.push(sp);
             }
         }
+        if kept.len() < present.len() {
+            log::info!(
+                "clip: {} audio track(s) without packets left out",
+                present.len() - kept.len()
+            );
+        }
         snap.packets.retain(|p| p.stream_index < remap.len());
         for p in &mut snap.packets {
             p.stream_index = remap[p.stream_index];
@@ -279,8 +285,51 @@ struct Flags {
     failed: AtomicBool,
     /// The user stopped the screen share. A new start would ask again.
     share_ended: AtomicBool,
-    /// Frames dropped before the encoder (synthetic source and DMA-BUF).
-    drops: AtomicU64,
+    /// Frames dropped before the encoder, by cause (see [`DROP_CAUSES`]).
+    /// The capture backend counts its own drops.
+    channel_full: AtomicU64,
+    pacer_late: AtomicU64,
+    import_fail: AtomicU64,
+    encoder_err: AtomicU64,
+}
+
+/// The causes of [`drop_counts`], in its order.
+const DROP_CAUSES: [&str; 6] = [
+    "acquire_timeout",
+    "pacer_late",
+    "channel_full",
+    "dmabuf_import_fail",
+    "encoder_err",
+    "capture_skip",
+];
+
+/// How often the video thread logs the new drops.
+const DROP_LOG_PERIOD: Duration = Duration::from_secs(30);
+
+/// Dropped video frames since the start, by cause ([`DROP_CAUSES`]).
+fn drop_counts(flags: &Flags, capture: Option<&Mutex<CaptureSource>>) -> [u64; 6] {
+    let d = capture.map(|c| lock(c).diagnostics()).unwrap_or_default();
+    let n = |a: &AtomicU64| a.load(Ordering::Relaxed);
+    let skip = d.dropped.saturating_sub(d.acquire_timeout + d.channel_full);
+    [
+        d.acquire_timeout,
+        n(&flags.pacer_late),
+        d.channel_full + n(&flags.channel_full),
+        n(&flags.import_fail),
+        n(&flags.encoder_err),
+        skip,
+    ]
+}
+
+/// The drops between two [`drop_counts`], or `None` when there are none.
+fn drop_report(old: &[u64; 6], new: &[u64; 6]) -> Option<String> {
+    let parts: Vec<String> = DROP_CAUSES
+        .iter()
+        .zip(old.iter().zip(new))
+        .filter(|(_, (o, n))| n > o)
+        .map(|(cause, (o, n))| format!("{cause}={}", n - o))
+        .collect();
+    (!parts.is_empty()).then(|| parts.join(" "))
 }
 
 /// Held by each pipeline thread. When the thread ends before the stop,
@@ -461,11 +510,9 @@ impl Pipeline {
 
     /// Dropped video frames: before the encoder and in the capture backend.
     pub fn drops(&self) -> u64 {
-        let capture = self
-            .capture
-            .as_ref()
-            .map_or(0, |c| lock(c).diagnostics().dropped);
-        self.flags.drops.load(Ordering::Relaxed) + capture
+        drop_counts(&self.flags, self.capture.as_deref())
+            .iter()
+            .sum()
     }
 
     /// Stop all threads. The buffer stays readable through the handle.
@@ -606,7 +653,7 @@ fn import_dmabuf(
         }
         // `rejected` is `None` when there is no importer.
         Err((e, rejected)) => {
-            flags.drops.fetch_add(1, Ordering::Relaxed);
+            flags.import_fail.fetch_add(1, Ordering::Relaxed);
             *streak += 1;
             let report = match rejected {
                 None => Some(None),
@@ -645,6 +692,8 @@ struct VideoSink<'a> {
 /// The result of one encode.
 enum Encoded {
     Done,
+    /// The encoder failed on this frame.
+    Dropped,
     /// The encoder cannot take GPU frames. The capture must go to SHM.
     GpuRejected,
     /// No encoder opens. The pipeline stops.
@@ -729,9 +778,11 @@ impl VideoSink<'_> {
                 log::info!("video: {m}; encoder opens again");
                 self.reset();
             }
-            Err(e) => self
-                .err_log
-                .log(|n| log::warn!("video: encode: {e} (+{n} more)")),
+            Err(e) => {
+                self.err_log
+                    .log(|n| log::warn!("video: encode: {e} (+{n} more)"));
+                return Encoded::Dropped;
+            }
         }
         Encoded::Done
     }
@@ -806,6 +857,7 @@ impl VideoLoop<'_> {
         };
         if self.out_slot.is_some_and(|o| slot <= o) {
             // A repeat took the slot: the frame came too late.
+            self.flags.pacer_late.fetch_add(1, Ordering::Relaxed);
             return true;
         }
         let (pts, arrived) = (frame.pts_ns, Instant::now());
@@ -875,7 +927,7 @@ impl VideoLoop<'_> {
             Some(Held::Gpu(g)) => match g.new_ref(pts) {
                 Ok(g) => Input::Gpu(g),
                 Err(e) => {
-                    self.flags.drops.fetch_add(1, Ordering::Relaxed);
+                    self.flags.encoder_err.fetch_add(1, Ordering::Relaxed);
                     self.err_log
                         .log(|n| log::warn!("video: frame skipped: {e} (+{n} more)"));
                     return true;
@@ -892,7 +944,7 @@ impl VideoLoop<'_> {
                     Input::Cpu(v, owner)
                 }
                 Err(e) => {
-                    self.flags.drops.fetch_add(1, Ordering::Relaxed);
+                    self.flags.encoder_err.fetch_add(1, Ordering::Relaxed);
                     self.err_log
                         .log(|n| log::warn!("video: frame skipped: {e:?} (+{n} more)"));
                     self.held = None;
@@ -903,6 +955,10 @@ impl VideoLoop<'_> {
         self.out_slot = Some(slot);
         match self.sink.encode(input) {
             Encoded::Done => true,
+            Encoded::Dropped => {
+                self.flags.encoder_err.fetch_add(1, Ordering::Relaxed);
+                true
+            }
             Encoded::GpuRejected => {
                 // The encoder cannot take the imported frames. The capture
                 // goes back to SHM.
@@ -953,10 +1009,21 @@ fn video_loop(
         err_log: RateLog::new(Duration::from_secs(5)),
     };
     let mut last_trim = Instant::now();
+    let (mut logged_drops, mut last_drop_log) = ([0; 6], Instant::now());
     while !flags.stop.load(Ordering::Relaxed) {
         if last_trim.elapsed() >= TRIM_PERIOD {
             trim_heap();
             last_trim = Instant::now();
+        }
+        if last_drop_log.elapsed() >= DROP_LOG_PERIOD {
+            let now = drop_counts(flags, capture);
+            if let Some(r) = drop_report(&logged_drops, &now) {
+                log::warn!(
+                    "video: frames dropped in the last {} s: {r}",
+                    DROP_LOG_PERIOD.as_secs()
+                );
+            }
+            (logged_drops, last_drop_log) = (now, Instant::now());
         }
         match rx.recv_timeout(vl.wait()) {
             Ok(f) => {
@@ -1220,7 +1287,7 @@ fn synthetic_video(v: SyntheticVideo, tx: &FrameTx<CapturedFrame>, flags: &Flags
         match tx.try_send(frame) {
             Ok(()) => {}
             Err(TrySendError::Full(_)) => {
-                let total = flags.drops.fetch_add(1, Ordering::Relaxed) + 1;
+                let total = flags.channel_full.fetch_add(1, Ordering::Relaxed) + 1;
                 drop_log.log(|_| log::warn!("video: encoder is late, {total} frames dropped"));
             }
             Err(TrySendError::Disconnected(_)) => return,
@@ -1275,6 +1342,15 @@ fn synthetic_audio(tracks: &[Track], tx: &SyncSender<AudioChunk>, flags: &Flags)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drop_report_lists_only_new_drops() {
+        assert_eq!(drop_report(&[1, 0, 2, 0, 0, 0], &[1, 0, 2, 0, 0, 0]), None);
+        assert_eq!(
+            drop_report(&[1, 0, 2, 0, 0, 0], &[4, 0, 2, 0, 1, 0]).as_deref(),
+            Some("acquire_timeout=3 encoder_err=1")
+        );
+    }
 
     #[test]
     fn pattern_has_nv12_size_and_moves() {
