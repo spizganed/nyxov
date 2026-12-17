@@ -1151,6 +1151,26 @@ async fn saving_card_phase_3_3_keys_round_trip(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn audio_card_record_mic_switch_round_trips(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let (handle, app) = recording_settings(dir.path(), cache.path(), cx).await;
+    let config_path = cache.path().join("config/revry/config.toml");
+    cx.update_window(handle, |_, window, cx| {
+        window.click(("settings-category", 2usize), cx);
+        window.render_frame(cx);
+        window.click("record-mic", cx);
+        window.render_frame(cx);
+        window.click("settings-save", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(!revry_core::Config::load(&config_path).unwrap().record_mic);
+    cx.update(|cx| assert!(!app.read(cx).config().record_mic));
+}
+
+#[gpui_kit::test]
 async fn the_save_bar_shows_only_with_unsaved_changes(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();

@@ -220,6 +220,8 @@ pub struct Config {
     pub container: ContainerKind,
     /// Split app audio into one track per active application (plus All and Mic).
     pub audio_split: bool,
+    /// Record the default microphone as the Mic track.
+    pub record_mic: bool,
     /// App names/binaries excluded from audio capture ("Never record").
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub audio_exclude: Vec<String>,
@@ -250,6 +252,7 @@ impl Default for Config {
             capture: CaptureMode::default(),
             container: ContainerKind::default(),
             audio_split: true,
+            record_mic: true,
             audio_exclude: Vec::new(),
             hotkey: HotkeyConfig::default(),
             save_cue: true,
@@ -426,6 +429,7 @@ fn known_keys(table: &str) -> &'static [&'static str] {
             "capture",
             "container",
             "audio_split",
+            "record_mic",
             "audio_exclude",
             "hotkey",
             "save_cue",
@@ -682,6 +686,7 @@ mod tests {
             organize_by_game = true
             container = "mp4"
             audio_split = false
+            record_mic = false
             save_cue = false
             cue_sound = "soft_pop"
             notify = true
@@ -701,7 +706,8 @@ mod tests {
         assert_eq!(c.save_dir, PathBuf::from("/data/clips"));
         assert!(c.organize_by_game && !Config::default().organize_by_game);
         assert_eq!(c.container, ContainerKind::Mp4);
-        assert!(!c.audio_split && !c.save_cue && c.notify && c.hotkey.evdev);
+        assert!(!c.audio_split && !c.record_mic && !c.save_cue && c.notify && c.hotkey.evdev);
+        assert!(Config::default().record_mic);
         assert_eq!(c.profile.as_deref(), Some("turing"));
         assert_eq!(c.buffer_seconds, Some(30));
         assert_eq!(c.hotkey.save_clip, "Ctrl+Shift+S");
@@ -797,6 +803,7 @@ mod tests {
             },
             container: ContainerKind::Mp4,
             audio_split: false,
+            record_mic: false,
             audio_exclude: vec!["spotify".into()],
             hotkey: HotkeyConfig {
                 save_clip: "Ctrl+Shift+S".into(),

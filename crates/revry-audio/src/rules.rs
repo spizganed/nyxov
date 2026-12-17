@@ -42,6 +42,8 @@ pub struct RoutingRules {
     /// `true` gives each active app its own track (plus `All` and `Mic`).
     /// `false` puts all app streams into one `Desktop` track (plus `Mic`).
     pub split: bool,
+    /// `false` records no `Mic` track and opens no capture on the default source.
+    pub mic: bool,
     /// Apps that Revry never captures (e.g. copyrighted music or private calls).
     pub exclude: Vec<String>,
 }
@@ -50,6 +52,7 @@ impl Default for RoutingRules {
     fn default() -> Self {
         Self {
             split: true,
+            mic: true,
             exclude: Vec::new(),
         }
     }
@@ -60,10 +63,15 @@ impl RoutingRules {
     /// When `split` is true, per-app [`Track::App`] tracks are added
     /// dynamically as apps play audio.
     pub fn tracks(&self) -> Vec<Track> {
-        if self.split {
-            vec![Track::All, Track::Mic]
+        let base = if self.split {
+            Track::All
         } else {
-            vec![Track::Desktop, Track::Mic]
+            Track::Desktop
+        };
+        if self.mic {
+            vec![base, Track::Mic]
+        } else {
+            vec![base]
         }
     }
 }
@@ -224,7 +232,7 @@ pub fn display_app_name(node: &NodeInfo) -> String {
 
 /// The track of one node, or `None` when Revry does not capture it.
 ///
-/// - A source goes to `Mic` only when it is the default source.
+/// - A source goes to `Mic` only when it is the default source and `rules.mic` is on.
 /// - Revry's own audio nodes (save chime, preview playback) always return `None`.
 /// - Excluded apps (`rules.exclude`) return `None`.
 /// - With `split` off, every app stream goes to `Desktop`.
@@ -235,7 +243,7 @@ pub fn classify(
     _focused_app: Option<&str>,
 ) -> Option<Track> {
     match node.kind {
-        NodeKind::Source { is_default } => is_default.then_some(Track::Mic),
+        NodeKind::Source { is_default } => (is_default && rules.mic).then_some(Track::Mic),
         NodeKind::AppOutput => {
             if is_self_node(node) || any_match(&rules.exclude, node) {
                 return None;
@@ -398,6 +406,21 @@ mod tests {
         );
         assert_eq!(classify(&source(true), &r, None), Some(Track::Mic));
         assert_eq!(r.tracks(), vec![Track::Desktop, Track::Mic]);
+    }
+
+    #[test]
+    fn mic_off_drops_the_mic_track_and_source() {
+        for split in [true, false] {
+            let r = RoutingRules {
+                split,
+                mic: false,
+                ..RoutingRules::default()
+            };
+            let base = if split { Track::All } else { Track::Desktop };
+            assert_eq!(r.tracks(), vec![base]);
+            assert_eq!(classify(&source(true), &r, None), None);
+            assert_eq!(classify(&source(false), &r, None), None);
+        }
     }
 
     #[test]

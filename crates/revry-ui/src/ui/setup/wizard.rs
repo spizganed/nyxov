@@ -152,6 +152,7 @@ impl Setup {
             }
             Step::Audio => {
                 let mut rows = self.audio_rows(look, cx);
+                rows.push(self.record_mic_row(look, cx));
                 rows.push(self.mic_row(look, cx));
                 (
                     t("Each app gets its own track, so a loud call does not ruin a clip."),

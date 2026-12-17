@@ -528,6 +528,24 @@ impl Setup {
         .into_any_element()
     }
 
+    pub(super) fn record_mic_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.draft.record_mic;
+        setting_row(
+            t("Record microphone"),
+            Some(t("Off: no Mic track and the microphone is not opened.").into()),
+            Switch::new("record-mic")
+                .checked(on)
+                .label(if on { t("On") } else { t("Off") })
+                .tooltip(t("Record the microphone as its own track"))
+                .on_click(cx.listener(|this, on: &bool, _, cx| {
+                    let on = *on;
+                    this.edit(cx, |c| c.record_mic = on);
+                })),
+            look,
+        )
+        .into_any_element()
+    }
+
     pub(super) fn mic_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let control: AnyElement = match &self.sources {
             Sources::Loading => h_flex()
@@ -1346,7 +1364,11 @@ impl Setup {
                 tracks.push(self.exclude_apps_row(look, cx));
                 vec![
                     card("tracks-card", t("Tracks"), tracks),
-                    card("input-card", t("Input"), vec![self.mic_row(look, cx)]),
+                    card(
+                        "input-card",
+                        t("Input"),
+                        vec![self.record_mic_row(look, cx), self.mic_row(look, cx)],
+                    ),
                 ]
             }
             Category::Saving => {

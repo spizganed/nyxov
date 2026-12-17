@@ -235,6 +235,7 @@ pub fn pipeline_spec(opts: &Options) -> (Result<PipelineSpec, String>, DaemonInf
             .max(1);
         let routing = RoutingRules {
             split: opts.config.audio_split,
+            mic: opts.config.record_mic,
             exclude: opts.config.audio_exclude.clone(),
         };
         PipelineSpec {

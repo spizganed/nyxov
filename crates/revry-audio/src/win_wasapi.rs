@@ -653,6 +653,12 @@ fn default_device_id(enumerator: &IMMDeviceEnumerator, flow: EDataFlow) -> Optio
     take_co_string(unsafe { device.GetId() }.ok()?)
 }
 
+fn open_mic(enumerator: &IMMDeviceEnumerator, event: HANDLE) -> Option<WasapiStream> {
+    WasapiStream::open_endpoint(enumerator, false, MIC_NODE_ID, event)
+        .map_err(|e| log::info!("WASAPI microphone unavailable: {e}"))
+        .ok()
+}
+
 /// Reopens `stream` with `open` when the default device is no longer
 /// `last_id` (the user switched output or input device).
 fn follow_default(
@@ -1038,15 +1044,12 @@ fn run_wasapi(
     let mut watch = Watch::new(&enumerator, &wake)?;
 
     let mut mic_id = default_device_id(&enumerator, eCapture);
-    let mut mic = match WasapiStream::open_endpoint(&enumerator, false, MIC_NODE_ID, event) {
-        Ok(s) => Some(s),
-        Err(e) => {
-            log::info!("WASAPI microphone unavailable: {e}");
-            None
-        }
-    };
-
     let mut current_rules = rules.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    let mut mic = if current_rules.mic {
+        open_mic(&enumerator, event)
+    } else {
+        None
+    };
     rules_dirty.store(false, Ordering::Release);
 
     let mut app_streams: HashMap<u32, AppStream> = HashMap::new();
@@ -1093,6 +1096,12 @@ fn run_wasapi(
         let dirty = rules_dirty.swap(false, Ordering::AcqRel);
         if dirty {
             current_rules = rules.lock().unwrap_or_else(|p| p.into_inner()).clone();
+            // Mic switched on or off live.
+            if !current_rules.mic {
+                mic = None;
+            } else if mic.is_none() {
+                mic = open_mic(&enumerator, event);
+            }
         }
 
         // A device change can also add a render device with sessions.
@@ -1108,9 +1117,11 @@ fn run_wasapi(
                     || WasapiStream::open_endpoint(&enumerator, true, DESKTOP_NODE_ID, event),
                 );
             }
-            follow_default(&enumerator, false, &mut mic_id, &mut mic, || {
-                WasapiStream::open_endpoint(&enumerator, false, MIC_NODE_ID, event)
-            });
+            if current_rules.mic {
+                follow_default(&enumerator, false, &mut mic_id, &mut mic, || {
+                    WasapiStream::open_endpoint(&enumerator, false, MIC_NODE_ID, event)
+                });
+            }
         }
 
         let sessions_changed = wake.sessions.swap(false, Ordering::AcqRel);

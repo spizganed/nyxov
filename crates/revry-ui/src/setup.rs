@@ -151,6 +151,7 @@ pub fn reset_recommended(category: Category, config: &mut Config) {
         Category::Capture => config.capture = d.capture,
         Category::Audio => {
             config.audio_split = d.audio_split;
+            config.record_mic = d.record_mic;
             config.audio_exclude = d.audio_exclude;
         }
         Category::Saving => {
