@@ -260,6 +260,9 @@ async fn daemon_states_change_the_footer(cx: &mut TestAppContext) {
         retained_seconds: 0,
         drops: 0,
         hotkey_hint: None,
+        recording: false,
+        recording_seconds: 0,
+        recording_path: None,
     };
     cx.update(|cx| {
         app.update(cx, |app, cx| app.on_daemon(DaemonState::Running(info), cx));
@@ -580,6 +583,9 @@ fn running() -> revry_core::ipc::StatusInfo {
         retained_seconds: 0,
         drops: 0,
         hotkey_hint: None,
+        recording: false,
+        recording_seconds: 0,
+        recording_path: None,
     }
 }
 
@@ -736,6 +742,9 @@ async fn cancel_button_cancels_the_running_job(cx: &mut TestAppContext) {
         retained_seconds: 0,
         drops: 0,
         hotkey_hint: None,
+        recording: false,
+        recording_seconds: 0,
+        recording_path: None,
     };
     cx.update(|cx| app.update(cx, |app, cx| app.on_daemon(DaemonState::Running(info), cx)));
     // The job result only lands once the executor runs, so Cancel comes first.

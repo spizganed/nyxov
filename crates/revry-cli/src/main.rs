@@ -3,7 +3,7 @@ use std::process::{Command, ExitCode};
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
-use revry_core::ipc::{self, IpcStream, Request, Response};
+use revry_core::ipc::{self, IpcStream, RecordAction, Request, Response};
 
 mod doctor;
 
@@ -29,6 +29,11 @@ enum Cmd {
     Resume,
     /// Pause the replay buffer if it runs, else resume it
     Toggle,
+    /// Record to a file until stopped (full match recording)
+    Record {
+        #[arg(value_enum)]
+        action: RecordArg,
+    },
     /// Shrink a clip file to a target size (the daemon runs the job)
     Shrink {
         /// The clip to shrink
@@ -45,6 +50,14 @@ enum Cmd {
     Daemon,
     /// Open the GUI
     Ui,
+}
+
+/// What `revry record` does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum RecordArg {
+    Start,
+    Stop,
+    Toggle,
 }
 
 fn main() -> ExitCode {
@@ -70,6 +83,11 @@ fn run(cmd: Cmd) -> Result<(), String> {
         Cmd::Pause => Request::Pause,
         Cmd::Resume => Request::Resume,
         Cmd::Toggle => Request::Toggle,
+        Cmd::Record { action } => Request::Record(match action {
+            RecordArg::Start => RecordAction::Start,
+            RecordArg::Stop => RecordAction::Stop,
+            RecordArg::Toggle => RecordAction::Toggle,
+        }),
         Cmd::Shrink { file, target } => Request::Shrink {
             // The daemon has its own working directory.
             input: std::path::absolute(&file).map_err(|e| format!("{}: {e}", file.display()))?,
@@ -86,6 +104,13 @@ fn run(cmd: Cmd) -> Result<(), String> {
             println!("buffer_seconds: {}", s.buffer_seconds);
             println!("retained_seconds: {}", s.retained_seconds);
             println!("drops: {}", s.drops);
+            println!("recording: {}", s.recording);
+            if s.recording {
+                println!("recording_seconds: {}", s.recording_seconds);
+            }
+            if let Some(p) = &s.recording_path {
+                println!("recording_path: {}", p.display());
+            }
             Ok(())
         }
         Response::Clip(path) | Response::Shrunk(path) => {
@@ -240,5 +265,14 @@ mod tests {
         assert_eq!(daemon.command, Some(Cmd::Daemon));
         let toggle = Cli::try_parse_from(["revry", "toggle"]).unwrap();
         assert_eq!(toggle.command, Some(Cmd::Toggle));
+        for (arg, action) in [
+            ("start", RecordArg::Start),
+            ("stop", RecordArg::Stop),
+            ("toggle", RecordArg::Toggle),
+        ] {
+            let cli = Cli::try_parse_from(["revry", "record", arg]).unwrap();
+            assert_eq!(cli.command, Some(Cmd::Record { action }));
+        }
+        assert!(Cli::try_parse_from(["revry", "record"]).is_err());
     }
 }

@@ -34,6 +34,17 @@ pub fn status_line(s: &StatusInfo) -> String {
     }
 }
 
+/// The full recording item of the menu.
+pub fn record_line(s: &StatusInfo) -> String {
+    if s.recording {
+        let (m, sec) = (s.recording_seconds / 60, s.recording_seconds % 60);
+        let elapsed = format!("{m}:{sec:02}");
+        format!("■  {}", tf("Stop full recording ({0})", &[&elapsed]))
+    } else {
+        format!("◉  {}", t("Start full recording"))
+    }
+}
+
 fn decode_icon(png_bytes: &[u8]) -> Option<Icon> {
     let mut dec = png::Decoder::new(std::io::Cursor::new(png_bytes));
     dec.set_transformations(png::Transformations::normalize_to_color8());
@@ -132,12 +143,15 @@ fn run(daemon: &Arc<Daemon>) {
     let status = MenuItem::new(t("Starting"), false, None);
     let save = MenuItem::new(tf("●  {0}", &[&t("Save clip")]), true, None);
     let pause = MenuItem::new(tf("‖  {0}", &[&t("Stop recording")]), true, None);
+    let record = MenuItem::new(format!("◉  {}", t("Start full recording")), true, None);
     let folder = MenuItem::new(tf("›  {0}", &[&t("Open clips folder")]), true, None);
     let quit = MenuItem::new(tf("✕  {0}", &[&t("Quit")]), true, None);
     let menu = Menu::new();
     let sep = PredefinedMenuItem::separator();
     let sep2 = PredefinedMenuItem::separator();
-    if let Err(e) = menu.append_items(&[&ui, &status, &sep, &save, &pause, &sep2, &folder, &quit]) {
+    if let Err(e) = menu.append_items(&[
+        &ui, &status, &sep, &save, &pause, &record, &sep2, &folder, &quit,
+    ]) {
         log::warn!("tray: menu: {e}");
         return;
     }
@@ -193,6 +207,14 @@ fn run(daemon: &Arc<Daemon>) {
                 let d = Arc::clone(daemon);
                 std::thread::spawn(move || d.toggle_paused());
                 next_update = Instant::now();
+            } else if id == record.id() {
+                let d = Arc::clone(daemon);
+                std::thread::spawn(move || {
+                    if let Err(e) = d.toggle_recording() {
+                        log::warn!("tray record: {e}");
+                    }
+                });
+                next_update = Instant::now();
             } else if id == ui.id() {
                 spawn_ui();
             } else if id == folder.id() {
@@ -220,6 +242,7 @@ fn run(daemon: &Arc<Daemon>) {
             }
             if last.as_ref() != Some(&s) {
                 status.set_text(status_line(&s));
+                record.set_text(record_line(&s));
                 pause.set_text(if s.paused || s.halted {
                     tf("▶  {0}", &[&t("Start recording")])
                 } else {
@@ -433,8 +456,15 @@ mod tests {
             retained_seconds: 0,
             drops: 0,
             hotkey_hint: None,
+            recording: false,
+            recording_seconds: 0,
+            recording_path: None,
         };
         assert_eq!(status_line(&s), "Buffering: 42 s in buffer");
+        assert_eq!(record_line(&s), "◉  Start full recording");
+        s.recording = true;
+        s.recording_seconds = 3725;
+        assert_eq!(record_line(&s), "■  Stop full recording (62:05)");
         s.drops = 3;
         assert_eq!(status_line(&s), "Buffering: 42 s in buffer");
         s.paused = true;

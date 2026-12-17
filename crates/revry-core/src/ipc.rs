@@ -48,6 +48,9 @@ pub enum Request {
     /// Pause a running buffer, resume a paused one. The daemon answers
     /// `Response::Status` with the new state.
     Toggle,
+    /// Start, stop or toggle a full recording. The daemon answers
+    /// `Response::Status` with the new state.
+    Record(RecordAction),
 }
 
 /// The editor state that a Shrink job applies before the size target.
@@ -62,6 +65,14 @@ pub struct ShrinkEdit {
     /// Slower encode with more quality per bit: 2-pass software, or the
     /// multipass mode of the GPU encoder.
     pub high_efficiency: bool,
+}
+
+/// What `Request::Record` does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RecordAction {
+    Start,
+    Stop,
+    Toggle,
 }
 
 /// The daemon state that `Request::Status` reports.
@@ -86,6 +97,14 @@ pub struct StatusInfo {
     /// the bound key. `None` while a backend still binds and when the
     /// key is bound with no clash.
     pub hotkey_hint: Option<String>,
+    /// A full recording runs (see `Request::Record`).
+    pub recording: bool,
+    /// Seconds since the recording started. 0 when none runs.
+    pub recording_seconds: u32,
+    /// The file the recording writes now (a new file starts after a
+    /// pause or a capture restart), or after a stop the last file it
+    /// wrote. `None` before the first keyframe of the first file.
+    pub recording_path: Option<PathBuf>,
 }
 
 /// Which hotkey backend runs.
@@ -544,6 +563,9 @@ mod tests {
             Request::Pause,
             Request::Resume,
             Request::Toggle,
+            Request::Record(RecordAction::Start),
+            Request::Record(RecordAction::Stop),
+            Request::Record(RecordAction::Toggle),
             Request::Shutdown,
             Request::Info,
             Request::Restart,
@@ -575,6 +597,9 @@ mod tests {
             retained_seconds: 12,
             drops: 7,
             hotkey_hint: Some("Bind revry clip".into()),
+            recording: true,
+            recording_seconds: 754,
+            recording_path: Some(PathBuf::from("/tmp/Revry_rec.mkv")),
         });
         buf.clear();
         write_frame(&mut buf, &resp).unwrap();

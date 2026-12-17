@@ -9,6 +9,7 @@ pub mod focus;
 pub mod hotkey;
 pub mod monitor;
 pub mod pipeline;
+pub mod record;
 pub mod shrink_job;
 pub mod tray;
 
@@ -20,12 +21,13 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
 use revry_audio::RoutingRules;
 use revry_core::ipc::{
-    self, DaemonInfo, HotkeyInfo, IpcListener, IpcStream, Request, Response, ShrinkEdit, StatusInfo,
+    self, DaemonInfo, HotkeyInfo, IpcListener, IpcStream, RecordAction, Request, Response,
+    ShrinkEdit, StatusInfo,
 };
 use revry_core::{CaptureMode, Config, ContainerKind, EncodeOverrides, GpuProfile, ProfileSet};
 use revry_encode::{BackendPreference, Container, DEFAULT_AUDIO_BITRATE, Snapshot, StreamParams};
@@ -342,6 +344,8 @@ fn first_snapshot(
 
 /// The daemon. Share it as `Arc<Daemon>`.
 pub struct Daemon {
+    /// This daemon, for the threads it starts.
+    me: Weak<Daemon>,
     config: Config,
     save_dir: PathBuf,
     spec: Result<PipelineSpec, String>,
@@ -365,6 +369,8 @@ pub struct Daemon {
     /// Number of running Shrink jobs and clip saves. Shutdown waits for 0.
     jobs: Mutex<usize>,
     jobs_done: Condvar,
+    /// The full recording, if one runs.
+    recording: Mutex<Option<record::Recording>>,
 }
 
 /// A running Shrink job or clip save. The drop ends it and wakes shutdown.
@@ -392,7 +398,8 @@ impl Daemon {
             wanted: !matches!(opts.config.capture, CaptureMode::Allowlist { .. }),
             ..Inner::default()
         };
-        Arc::new(Self {
+        Arc::new_cyclic(|me| Self {
+            me: me.clone(),
             save_dir: opts.config.resolved_save_dir(),
             config: opts.config.clone(),
             spec,
@@ -408,6 +415,7 @@ impl Daemon {
             job_exe: opts.job_exe.clone(),
             jobs: Mutex::new(0),
             jobs_done: Condvar::new(),
+            recording: Mutex::new(None),
         })
     }
 
@@ -615,7 +623,72 @@ impl Daemon {
         self.set_paused(!(s.paused || s.halted));
     }
 
+    /// Start a full recording (see [`record`]) into the clip folder (with
+    /// `organize_by_game`, the game folder at the start). A paused or
+    /// halted buffer resumes: a recording needs capture. Already
+    /// recording: nothing changes.
+    pub fn start_recording(&self) -> Result<(), String> {
+        if self.stop.load(Ordering::Relaxed) {
+            return Err("the daemon is stopping".into());
+        }
+        self.spec.as_ref().map_err(Clone::clone)?;
+        let mut rec = lock(&self.recording);
+        if rec.as_ref().is_some_and(|r| !r.ended()) {
+            return Ok(());
+        }
+        let live = lock(&self.inner)
+            .pipeline
+            .as_ref()
+            .map(|p| p.handle().clone());
+        let dir = self.target_dir(live.as_ref());
+        let me = self.me.clone();
+        let live: record::Live = Box::new(move || {
+            let d = me.upgrade()?;
+            let g = lock(&d.inner);
+            g.pipeline.as_ref().map(|p| p.handle().clone())
+        });
+        *rec =
+            Some(record::Recording::start(dir, live).map_err(|e| format!("record thread: {e}"))?);
+        drop(rec);
+        let s = self.status();
+        if s.paused || s.halted {
+            self.set_paused(false);
+        }
+        Ok(())
+    }
+
+    /// Finish the recording file and stop. The status keeps the path of
+    /// the last file.
+    pub fn stop_recording(&self) {
+        // Join the writer without the lock, so the status still answers.
+        let Some(mut rec) = lock(&self.recording).take() else {
+            return;
+        };
+        rec.stop();
+        lock(&self.recording).get_or_insert(rec);
+    }
+
+    /// True while a recording runs.
+    fn recording(&self) -> bool {
+        lock(&self.recording).as_ref().is_some_and(|r| !r.ended())
+    }
+
+    /// Stop a running recording, else start one.
+    pub fn toggle_recording(&self) -> Result<(), String> {
+        if self.recording() {
+            self.stop_recording();
+            Ok(())
+        } else {
+            self.start_recording()
+        }
+    }
+
     pub fn status(&self) -> StatusInfo {
+        let (recording, recording_seconds, recording_path) = match &*lock(&self.recording) {
+            Some(r) if !r.ended() => (true, r.seconds(), r.path()),
+            Some(r) => (false, 0, r.path()),
+            None => (false, 0, None),
+        };
         let g = lock(&self.inner);
         let cap = self.spec.as_ref().map_or(u32::MAX, |s| s.buffer_seconds);
         StatusInfo {
@@ -631,6 +704,9 @@ impl Daemon {
                 .map_or(0, |h| h.seconds().min(cap)),
             drops: g.old_drops + g.pipeline.as_ref().map_or(0, Pipeline::drops),
             hotkey_hint: lock(&self.hotkey).hint.clone(),
+            recording,
+            recording_seconds,
+            recording_path,
         }
     }
 
@@ -805,6 +881,8 @@ impl Daemon {
     /// Stop the pipeline for exit. Wait for the clip saves to finish and
     /// the Shrink jobs to clean up.
     pub fn shutdown(&self) {
+        // Before the pipeline stops, so the file gets the last packets.
+        self.stop_recording();
         self.request_stop();
         self.reconcile();
         self.wait_jobs();
@@ -835,6 +913,20 @@ impl Daemon {
             Request::Toggle => {
                 self.toggle_paused();
                 Response::Status(self.status())
+            }
+            Request::Record(action) => {
+                let r = match action {
+                    RecordAction::Start => self.start_recording(),
+                    RecordAction::Stop => {
+                        self.stop_recording();
+                        Ok(())
+                    }
+                    RecordAction::Toggle => self.toggle_recording(),
+                };
+                match r {
+                    Ok(()) => Response::Status(self.status()),
+                    Err(e) => Response::Error(e),
+                }
             }
             Request::Shutdown => {
                 self.request_stop();
@@ -1142,6 +1234,11 @@ pub fn run(listener: &IpcListener, daemon: &Arc<Daemon>, desktop: bool) {
             }
         });
         let toggle_buffer = action("revry-hotkey-buffer", Daemon::toggle_paused);
+        let toggle_recording = action("revry-hotkey-record", |d| {
+            if let Err(e) = d.toggle_recording() {
+                log::warn!("hotkey record: {e}");
+            }
+        });
         let keys = &daemon.config.hotkey;
         hotkey::start(
             vec![
@@ -1150,6 +1247,11 @@ pub fn run(listener: &IpcListener, daemon: &Arc<Daemon>, desktop: bool) {
                     hotkey::TOGGLE_BUFFER,
                     keys.toggle_buffer.clone(),
                     toggle_buffer,
+                ),
+                (
+                    hotkey::TOGGLE_RECORDING,
+                    keys.toggle_recording.clone(),
+                    toggle_recording,
                 ),
             ],
             keys.evdev,

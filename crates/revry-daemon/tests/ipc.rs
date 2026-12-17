@@ -369,3 +369,98 @@ fn cancelled_shrink_removes_temp_files() {
     assert_eq!(dir_names(tmp.path()), ["long.mp4"]);
     daemon.shutdown();
 }
+
+/// Poll the status until `done` holds, at most `secs` seconds.
+fn wait_status(
+    c: &mut IpcStream,
+    secs: u64,
+    done: impl Fn(&revry_core::ipc::StatusInfo) -> bool,
+) -> revry_core::ipc::StatusInfo {
+    let deadline = std::time::Instant::now() + Duration::from_secs(secs);
+    loop {
+        let Response::Status(s) = call(c, &Request::Status) else {
+            panic!("no status");
+        };
+        if done(&s) || std::time::Instant::now() > deadline {
+            return s;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn duration(path: &Path) -> f64 {
+    ffprobe(path, "format=duration")[0]
+        .parse()
+        .unwrap_or_else(|e| panic!("{}: no duration (no trailer?): {e}", path.display()))
+}
+
+/// Full recording on the synthetic source: the start resumes a paused
+/// buffer, the file streams the buffer packets, a pause starts a new
+/// file, and a daemon stop finishes the last one.
+#[test]
+fn synthetic_full_recording() {
+    use revry_core::ipc::RecordAction;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let sock = tmp.path().join("run").join("daemon.sock");
+    let clips = tmp.path().join("clips");
+    let listener = bind(&sock).unwrap();
+    let daemon = Daemon::new(
+        &options(&clips, CaptureMode::Manual),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let server = {
+        let d = Arc::clone(&daemon);
+        std::thread::spawn(move || run(&listener, &d, false))
+    };
+    let mut c = IpcStream::connect(&sock).unwrap();
+    let Response::Status(s) = call(&mut c, &Request::Record(RecordAction::Start)) else {
+        panic!("no status");
+    };
+    assert!(s.recording && !s.paused, "{s:?}");
+    let s = wait_status(&mut c, 10, |s| s.recording_path.is_some());
+    let first = s.recording_path.clone().expect("a file opens");
+    assert!(first.starts_with(&clips), "{first:?}");
+    std::thread::sleep(Duration::from_secs(4));
+
+    let Response::Status(s) = call(&mut c, &Request::Record(RecordAction::Toggle)) else {
+        panic!("no status");
+    };
+    assert!(!s.recording && s.recording_seconds == 0, "{s:?}");
+    assert_eq!(s.recording_path.as_ref(), Some(&first));
+    let codecs = ffprobe(&first, "stream=codec_name");
+    assert_eq!(codecs, ["h264", "opus", "opus"]);
+    assert_eq!(ffprobe(&first, "stream_tags=title"), ["All", "Mic"]);
+    let d = duration(&first);
+    assert!((3.0..=8.0).contains(&d), "duration {d}");
+    // The buffer runs on after the stop.
+    assert!(wait_status(&mut c, 1, |_| true).buffering);
+
+    // A pause ends the file; the recording goes on in a new one.
+    call(&mut c, &Request::Record(RecordAction::Start));
+    let second = wait_status(&mut c, 10, |s| {
+        s.recording_path.as_ref().is_some_and(|p| *p != first)
+    })
+    .recording_path
+    .unwrap();
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(call(&mut c, &Request::Pause), Response::Ok);
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(duration(&second) > 1.0);
+    assert_eq!(call(&mut c, &Request::Resume), Response::Ok);
+    let s = wait_status(&mut c, 10, |s| {
+        s.recording_path.as_ref().is_some_and(|p| *p != second)
+    });
+    assert!(s.recording, "{s:?}");
+    let third = s.recording_path.unwrap();
+    std::thread::sleep(Duration::from_secs(2));
+
+    // A daemon stop finishes the file.
+    assert_eq!(call(&mut c, &Request::Shutdown), Response::Ok);
+    server.join().unwrap();
+    assert!(duration(&third) > 1.0);
+    assert_eq!(
+        ffprobe(&third, "stream=codec_name"),
+        ["h264", "opus", "opus"]
+    );
+}

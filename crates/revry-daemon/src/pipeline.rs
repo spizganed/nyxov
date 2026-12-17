@@ -295,6 +295,12 @@ impl BufferHandle {
             .and_then(|(i, _)| streams.get(i)?.as_ref()?.title.clone())
     }
 
+    /// The stream list (index 0 video, then audio) once the video encoder
+    /// opened, else `None`.
+    pub fn stream_list(&self) -> Option<Vec<StreamParams>> {
+        lock(&self.streams).iter().cloned().collect()
+    }
+
     /// Seconds of content in the buffer.
     pub fn seconds(&self) -> u32 {
         u32::try_from(self.buffer.duration() / 1_000_000).unwrap_or(u32::MAX)

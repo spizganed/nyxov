@@ -73,6 +73,8 @@ pub struct HotkeyConfig {
     pub save_clip: String,
     /// Pause or resume the replay buffer. Empty: no key.
     pub toggle_buffer: String,
+    /// Start or stop a full recording. Empty: no key.
+    pub toggle_recording: String,
     /// Read keys from `/dev/input/event*`. The user must be in the
     /// `input` group. Off by default.
     pub evdev: bool,
@@ -86,6 +88,7 @@ impl Default for HotkeyConfig {
             )
             .into(),
             toggle_buffer: "Alt+F8".into(),
+            toggle_recording: "Alt+F7".into(),
             evdev: false,
         }
     }
@@ -388,7 +391,7 @@ fn known_keys(table: &str) -> &'static [&'static str] {
             "encode",
         ],
         "capture" => &["mode", "monitor", "apps"],
-        "hotkey" => &["save_clip", "toggle_buffer", "evdev"],
+        "hotkey" => &["save_clip", "toggle_buffer", "toggle_recording", "evdev"],
         "encode" => &[
             "codec",
             "rate_control",
@@ -589,6 +592,9 @@ mod tests {
         assert_eq!(c.hotkey.toggle_buffer, "Alt+F8");
         let parsed = crate::hotkey::Hotkey::parse(&c.hotkey.toggle_buffer).unwrap();
         assert!(parsed.mods.alt && parsed.key == "F8");
+        assert_eq!(c.hotkey.toggle_recording, "Alt+F7");
+        let parsed = crate::hotkey::Hotkey::parse(&c.hotkey.toggle_recording).unwrap();
+        assert!(parsed.mods.alt && parsed.key == "F7");
         assert!(c.save_cue && c.audio_split && !c.notify && !c.hotkey.evdev);
         assert_eq!(c.container, ContainerKind::Mkv);
         assert_eq!(
@@ -636,6 +642,7 @@ mod tests {
             [hotkey]
             save_clip = "Ctrl+Shift+S"
             toggle_buffer = "Ctrl+F8"
+            toggle_recording = ""
             evdev = true
             [encode]
             software = true
@@ -650,6 +657,7 @@ mod tests {
         assert_eq!(c.buffer_seconds, Some(30));
         assert_eq!(c.hotkey.save_clip, "Ctrl+Shift+S");
         assert_eq!(c.hotkey.toggle_buffer, "Ctrl+F8");
+        assert_eq!(c.hotkey.toggle_recording, "");
         assert_eq!(c.gpu.as_deref(), Some("1002:743F"));
         assert!(c.encode.software);
         // Defaults: auto GPU, hardware encoder.
@@ -732,6 +740,7 @@ mod tests {
             hotkey: HotkeyConfig {
                 save_clip: "Ctrl+Shift+S".into(),
                 toggle_buffer: String::new(),
+                toggle_recording: "Ctrl+F7".into(),
                 evdev: true,
             },
             save_cue: false,

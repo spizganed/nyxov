@@ -6,6 +6,7 @@ use ff::{Dictionary, Rational, Rescale, encoder, format, media};
 use ffmpeg_next as ff;
 
 use crate::buffer::Snapshot;
+use crate::frame::EncodedPacket;
 use crate::{EncodeError, StreamParams, init};
 
 /// Output container.
@@ -163,7 +164,6 @@ pub fn save(
     path: &Path,
     container: Container,
 ) -> Result<(), EncodeError> {
-    init()?;
     let first = snapshot.packets.first().ok_or(EncodeError::Empty)?;
     if let Some(p) = snapshot
         .packets
@@ -172,32 +172,75 @@ pub fn save(
     {
         return Err(EncodeError::UnknownStream(p.stream_index));
     }
-    let mut octx = open_output(path, container)?;
-    for s in streams {
-        add_copy_stream(&mut octx, s.parameters.clone(), stream_metadata(s))?;
-    }
-    mark_default_streams(&mut octx);
-    octx.write_header_with(container.header_options())?;
-    // The muxer sets the stream time bases in the header step.
-    let out_tb: Vec<Rational> = octx.streams().map(|s| s.time_base()).collect();
-    let in_tb: Vec<Rational> = streams.iter().map(|s| s.time_base).collect();
-    let offsets = stream_offsets(first.pts, in_tb[first.stream_index], &in_tb);
-    let first_index = first.stream_index;
-    let first_pts = first
-        .pts
-        .rescale(in_tb[first_index], Rational(1, 1_000_000_000));
-    let mut last_dts: Vec<Option<i64>> = vec![None; streams.len()];
+    let mut w = StreamWriter::create(path, streams, container, first)?;
     for p in &snapshot.packets {
-        if p.data.is_empty() {
-            continue;
+        w.write(p)?;
+    }
+    w.finish()
+}
+
+/// Writes packets to a file by stream copy as they come, for a clip save
+/// and for a full recording. Timestamps start at 0 at the first packet.
+///
+/// All streams must be known when the file opens: a container header
+/// lists them. Packets of a stream outside `streams`, and packets of
+/// other streams from before the first packet, are left out.
+pub struct StreamWriter {
+    octx: format::context::Output,
+    in_tb: Vec<Rational>,
+    out_tb: Vec<Rational>,
+    /// The start in the time base of each stream.
+    offsets: Vec<i64>,
+    first_index: usize,
+    first_ns: i64,
+    last_dts: Vec<Option<i64>>,
+}
+
+impl StreamWriter {
+    /// Create `path` and write the header. `first` (normally a video
+    /// keyframe) sets the start; write it next.
+    pub fn create(
+        path: &Path,
+        streams: &[StreamParams],
+        container: Container,
+        first: &EncodedPacket,
+    ) -> Result<Self, EncodeError> {
+        init()?;
+        let in_tb: Vec<Rational> = streams.iter().map(|s| s.time_base).collect();
+        let first_tb = *in_tb
+            .get(first.stream_index)
+            .ok_or(EncodeError::UnknownStream(first.stream_index))?;
+        let mut octx = open_output(path, container)?;
+        for s in streams {
+            add_copy_stream(&mut octx, s.parameters.clone(), stream_metadata(s))?;
         }
-        let tb = in_tb[p.stream_index];
-        if p.stream_index != first_index
-            && p.pts.rescale(tb, Rational(1, 1_000_000_000)) < first_pts
+        mark_default_streams(&mut octx);
+        octx.write_header_with(container.header_options())?;
+        // The muxer sets the stream time bases in the header step.
+        let out_tb = octx.streams().map(|s| s.time_base()).collect();
+        Ok(Self {
+            octx,
+            offsets: stream_offsets(first.pts, first_tb, &in_tb),
+            first_index: first.stream_index,
+            first_ns: first.pts.rescale(first_tb, Rational(1, 1_000_000_000)),
+            last_dts: vec![None; in_tb.len()],
+            in_tb,
+            out_tb,
+        })
+    }
+
+    /// Write one packet (interleaved by time with the other streams).
+    pub fn write(&mut self, p: &EncodedPacket) -> Result<(), EncodeError> {
+        let Some(&tb) = self.in_tb.get(p.stream_index) else {
+            return Ok(());
+        };
+        if p.data.is_empty()
+            || (p.stream_index != self.first_index
+                && p.pts.rescale(tb, Rational(1, 1_000_000_000)) < self.first_ns)
         {
-            continue;
+            return Ok(());
         }
-        let offset = offsets[p.stream_index];
+        let offset = self.offsets[p.stream_index];
         let mut pkt = ff::Packet::copy(&p.data);
         pkt.set_pts(Some(p.pts.saturating_sub(offset)));
         pkt.set_dts(Some(p.dts.saturating_sub(offset)));
@@ -206,18 +249,35 @@ pub fn save(
             pkt.set_flags(ff::packet::Flags::KEY);
         }
         pkt.set_stream(p.stream_index);
-        pkt.rescale_ts(streams[p.stream_index].time_base, out_tb[p.stream_index]);
+        pkt.rescale_ts(tb, self.out_tb[p.stream_index]);
         let (pts, dts) = sanitize_packet_ts(
             pkt.pts().unwrap_or(0),
             pkt.dts().unwrap_or(0),
-            &mut last_dts[p.stream_index],
+            &mut self.last_dts[p.stream_index],
         );
         pkt.set_pts(Some(pts));
         pkt.set_dts(Some(dts));
-        pkt.write_interleaved(&mut octx)?;
+        pkt.write_interleaved(&mut self.octx)?;
+        Ok(())
     }
-    octx.write_trailer()?;
-    Ok(())
+
+    /// Push the written bytes to the file, so a crash loses little. The
+    /// muxer still holds the packets that wait for interleaving.
+    pub fn flush(&mut self) {
+        // SAFETY: `pb` is the open output of this context, or null.
+        unsafe {
+            let pb = (*self.octx.as_mut_ptr()).pb;
+            if !pb.is_null() {
+                ff::ffi::avio_flush(pb);
+            }
+        }
+    }
+
+    /// Write the queued packets and the trailer (MKV: cues and duration).
+    pub fn finish(mut self) -> Result<(), EncodeError> {
+        self.octx.write_trailer()?;
+        Ok(())
+    }
 }
 
 /// Clamp output timestamps so every packet written to the muxer has

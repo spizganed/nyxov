@@ -486,6 +486,9 @@ mod tests {
             retained_seconds: 0,
             drops: 0,
             hotkey_hint: hotkey_hint.map(str::to_string),
+            recording: false,
+            recording_seconds: 0,
+            recording_path: None,
         })
     }
 
@@ -503,6 +506,9 @@ mod tests {
             retained_seconds: 0,
             drops: 12,
             hotkey_hint: None,
+            recording: false,
+            recording_seconds: 0,
+            recording_path: None,
         })
         .footer();
         assert_eq!(with_drops.text, "REC · 60s");
@@ -661,6 +667,9 @@ mod tests {
                 retained_seconds: 0,
                 drops: 0,
                 hotkey_hint: None,
+                recording: false,
+                recording_seconds: 0,
+                recording_path: None,
             };
             ipc::write_frame(&mut s, &Response::Status(info)).unwrap();
         });

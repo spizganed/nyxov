@@ -2,6 +2,7 @@
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
+use std::sync::mpsc::SyncSender;
 
 use crate::frame::{EncodedPacket, TIME_BASE_DEN};
 
@@ -43,6 +44,8 @@ struct Inner {
     bytes: usize,
     /// Largest `pts + duration` in the buffer.
     newest_end: i64,
+    /// Gets a copy of each pushed packet (see [`ReplayBuffer::set_tap`]).
+    tap: Option<SyncSender<EncodedPacket>>,
 }
 
 /// Ring of encoded packets for the last `buffer_seconds`.
@@ -93,6 +96,12 @@ impl ReplayBuffer {
     /// keyframe after the audio of the same time.
     pub fn push(&self, packet: EncodedPacket) {
         let mut g = self.lock();
+        if let Some(tap) = &g.tap
+            && tap.try_send(packet.clone()).is_err()
+        {
+            // The reader is gone or too slow: it sees the end of the tap.
+            g.tap = None;
+        }
         if g.packets.is_empty() {
             if !self.is_ref_key(&packet) {
                 if packet.stream_index != self.reference_stream {
@@ -184,9 +193,19 @@ impl ReplayBuffer {
         g.packets.front().map_or(0, |f| g.newest_end - f.pts)
     }
 
-    /// Remove all packets.
+    /// Remove all packets. The tap closes too: the next packets belong
+    /// to a new stream (see [`ReplayBuffer::set_tap`]).
     pub fn clear(&self) {
         *self.lock() = Inner::default();
+    }
+
+    /// Send a copy of each packet that `push` gets from now on to `tap`
+    /// (the payload is shared), in push order. `None` closes the tap. The
+    /// buffer closes it itself when the receiver is gone, when the channel
+    /// is full (the reader cannot keep up), and on `clear`. The packet data
+    /// is shared, so a tap costs no copy.
+    pub fn set_tap(&self, tap: Option<SyncSender<EncodedPacket>>) {
+        self.lock().tap = tap;
     }
 }
 
@@ -348,5 +367,35 @@ mod tests {
         assert_eq!(s, before);
         assert!(Arc::strong_count(&s.packets[0].data) >= 1);
         assert!(s.duration() > 0);
+    }
+
+    #[test]
+    fn tap_gets_every_push_until_it_closes() {
+        let buf = ReplayBuffer::new(1, 0);
+        let (tx, rx) = std::sync::mpsc::sync_channel(4);
+        buf.set_tap(Some(tx));
+        // Audio before the first keyframe too: the tap sees all pushes.
+        buf.push(pkt(1, 0, true, 10));
+        buf.push(pkt(0, 0, true, 100));
+        let got: Vec<_> = rx.try_iter().map(|p| p.stream_index).collect();
+        assert_eq!(got, [1, 0]);
+        // `clear` closes the tap.
+        buf.clear();
+        buf.push(pkt(0, 1, true, 100));
+        assert!(matches!(
+            rx.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Disconnected)
+        ));
+        // A full channel closes it: the reader cannot keep up.
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        buf.set_tap(Some(tx));
+        fill(&buf, 3);
+        assert_eq!(rx.try_iter().count(), 1);
+        assert!(matches!(
+            rx.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Disconnected)
+        ));
+        // The buffer itself is not affected.
+        assert_eq!(buf.len(), 4);
     }
 }
