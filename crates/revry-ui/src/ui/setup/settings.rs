@@ -1555,7 +1555,8 @@ impl Setup {
                 })
                 .collect(),
             UpdateMode::ALL.iter().position(|m| *m == self.updates),
-            size::SEGMENT_MID_W,
+            // "Install updates automatically" needs a wide segment.
+            gpui_kit::rems(13.),
             look,
             move |ix, _, cx| {
                 let mode = UpdateMode::ALL[ix];

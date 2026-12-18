@@ -139,6 +139,8 @@ impl Stage {
             Button::new(id)
                 .outline()
                 .h(TILE_H)
+                // The label "Clipboard" needs the whole tile.
+                .px_0()
                 .selected(on)
                 .when(on, |b| {
                     b.bg(look.accent())

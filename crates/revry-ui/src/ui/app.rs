@@ -2411,7 +2411,22 @@ impl RevryApp {
         let rem = window.rem_size();
         let pad = space::XL.to_pixels(rem);
         let gap = f32::from(space::MD.to_pixels(rem));
-        let avail = f32::from(window.viewport_size().width - pad * 2.0);
+        // The client-side frame keeps a transparent shadow margin and a
+        // border on each side that is not tiled.
+        let frame = match window.window_decorations() {
+            gpui_kit::Decorations::Client { tiling } => {
+                let side = |tiled: bool| {
+                    if tiled {
+                        px(0.)
+                    } else {
+                        window.client_inset().unwrap_or(px(20.)) + size::HAIRLINE
+                    }
+                };
+                side(tiling.left) + side(tiling.right)
+            }
+            _ => px(0.),
+        };
+        let avail = f32::from(window.viewport_size().width - frame - pad * 2.0);
         let cols = grid_columns(avail, f32::from(size::CARD_MIN_W.to_pixels(rem)), gap);
         self.columns = cols;
         let width = card_width(avail, cols, gap).floor();

@@ -645,6 +645,11 @@ impl Look {
             c.primary_hover = accent_hover;
             c.primary_active = accent_hover;
             c.primary_foreground = color(p.on_signal);
+            // Buttons read their own fields, not `primary`.
+            c.button_primary = color(p.signal);
+            c.button_primary_hover = accent_hover;
+            c.button_primary_active = accent_hover;
+            c.button_primary_foreground = color(p.on_signal);
             c.secondary = color(p.panel);
             c.secondary_hover = color(p.hover);
             c.secondary_active = color(p.pressed);

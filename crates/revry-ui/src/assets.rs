@@ -42,7 +42,8 @@ gpui_kit::assets::icon_assets!(
         RotateCcw,
         Repeat,
         Pin,
-        Clipboard
+        Clipboard,
+        Save
     ]
 );
 
