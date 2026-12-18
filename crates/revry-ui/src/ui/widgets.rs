@@ -141,7 +141,7 @@ pub fn key_hint(sentence: &str, key: &str, look: &Look) -> Div {
 }
 
 /// Style a button as one choice of a set (a segment): no fill of its own,
-/// main text when selected, muted text otherwise. A disabled choice keeps
+/// on-accent text when selected, muted text otherwise. A disabled choice keeps
 /// the kit disabled colours.
 pub fn choice(button: Button, selected: bool, disabled: bool, look: &Look) -> Button {
     button
@@ -150,7 +150,7 @@ pub fn choice(button: Button, selected: bool, disabled: bool, look: &Look) -> Bu
         .bg(transparent_black())
         .when(!disabled, |b| {
             b.text_color(if selected {
-                look.c(|p| p.text)
+                look.on_accent()
             } else {
                 look.c(|p| p.text_muted)
             })
@@ -181,8 +181,8 @@ impl Segment {
 }
 
 /// A segmented control like the format switch of the deck: a hairline
-/// track on the canvas and segments, the selected one in the `selected`
-/// colour with a Vermilion edge. No selection marks none (a custom
+/// track on the canvas and segments, the selected one filled with the
+/// accent. No selection marks none (a custom
 /// value). `on_pick` gets the index.
 ///
 /// The segments share `width` × count. A narrow row (a large interface
@@ -210,11 +210,11 @@ pub fn segmented(
             // always matches the segment, whatever width the grid gave it.
             .border_1()
             .border_color(if on {
-                look.c(|p| p.signal_text)
+                look.accent()
             } else {
                 transparent_black()
             })
-            .when(on, |b| b.bg(look.c(|p| p.selected)))
+            .when(on, |b| b.bg(look.accent()))
             .h_full()
             .label(s.label)
             .tooltip(tip)

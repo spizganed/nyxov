@@ -1529,9 +1529,9 @@ impl Setup {
         }
     }
 
-    /// Auto, Notify, Off. Auto is off when this install cannot replace
+    /// Auto, Notify, Off (also in the wizard). Auto is off when this install cannot replace
     /// itself.
-    fn update_mode_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn update_mode_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let blocked = (!self.opts.install.can_self_update()).then(|| {
             self.opts
                 .install

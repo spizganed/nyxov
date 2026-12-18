@@ -364,8 +364,8 @@ impl Stage {
             );
         modal(
             "replace-dialog",
-            Some(Icon::new(Lucide::TriangleAlert)),
-            t("Replace Original Clip?"),
+            None,
+            t("Replace Original?"),
             size::DIALOG_W,
             body,
             Some(footer),
@@ -574,12 +574,13 @@ impl Stage {
             Button::new(id)
                 .outline()
                 .small()
+                .flex_1()
                 .label(label)
                 .selected(on)
                 .when(on, |b| {
                     b.border_color(look.accent())
-                        .bg(look.c(|p| p.selected))
-                        .text_color(look.c(|p| p.text))
+                        .bg(look.accent())
+                        .text_color(look.on_accent())
                 })
         };
         let presets = SHRINK_PRESETS.map(|mb| {
@@ -634,7 +635,7 @@ impl Stage {
                     .gap(space::XS)
                     .child(label(t("Target Size"), look))
                     .child(
-                        h_flex().flex_wrap().gap(space::SM).children(presets).child(
+                        h_flex().gap(space::XS).children(presets).child(
                             pill("shrink-custom".into(), t("Custom").to_string(), custom)
                                 .tooltip(tf(
                                     "Type a size from {0} to {1} MB.",

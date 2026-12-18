@@ -17,7 +17,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
+use gpui_kit::component::{Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, AppContext, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle,
@@ -2131,102 +2131,6 @@ impl Setup {
             look,
         )
         .into_any_element()
-    }
-
-    /// The three choices of the update mode. The wizard and About share
-    /// them. Auto is off when this install cannot replace itself.
-    pub(super) fn update_mode_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let can = self.opts.install.can_self_update();
-        let blocked = self.opts.install.how_to_update();
-        let details = [
-            crate::i18n::t("Download and install new releases. A restart uses them."),
-            crate::i18n::t("Check once a day and show a note when a release is out."),
-            crate::i18n::t("Make no request to GitHub. You can still use Check for updates."),
-        ];
-        let choices = v_flex()
-            .id("update-mode")
-            .gap(space::XS)
-            .children(
-                UpdateMode::ALL
-                    .into_iter()
-                    .zip(details)
-                    .map(|(mode, detail)| {
-                        let selected = self.updates == mode;
-                        let off = mode == UpdateMode::Auto && !can;
-                        let tip = if off {
-                            blocked
-                                .unwrap_or(crate::i18n::t("This install cannot update itself."))
-                                .to_string()
-                        } else {
-                            detail.to_string()
-                        };
-                        let detail = if off { tip.clone() } else { detail.to_string() };
-                        Button::new(("update-mode", mode as usize))
-                            .ghost()
-                            .w_full()
-                            .h_auto()
-                            .py(space::XS)
-                            .selected(selected)
-                            .disabled(off)
-                            .when(selected, |b| b.bg(look.c(|p| p.selected)))
-                            .child(
-                                h_flex()
-                                    .w_full()
-                                    .items_start()
-                                    .gap(space::SM)
-                                    .child(div().size(size::ICON).flex_shrink_0().when(
-                                        selected,
-                                        |el| {
-                                            el.child(
-                                                gpui_kit::component::Icon::new(IconName::Check)
-                                                    .small()
-                                                    .text_color(look.c(|p| p.text)),
-                                            )
-                                        },
-                                    ))
-                                    .child(
-                                        v_flex()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .items_start()
-                                            .child(
-                                                div()
-                                                    .w_full()
-                                                    .whitespace_normal()
-                                                    .text_left()
-                                                    .text_size(text::BODY)
-                                                    .text_color(look.c(|p| p.text))
-                                                    .child(mode.label()),
-                                            )
-                                            .child(
-                                                div()
-                                                    .w_full()
-                                                    .whitespace_normal()
-                                                    .text_left()
-                                                    .text_size(text::DETAIL)
-                                                    .text_color(look.c(|p| p.text_muted))
-                                                    .child(detail),
-                                            ),
-                                    ),
-                            )
-                            .tooltip(tip)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.updates = mode;
-                                cx.emit(SetupEvent::Updates(mode));
-                                cx.notify();
-                            }))
-                    }),
-            )
-            .test_support();
-        vec![
-            setting_block(
-                t("Update mode"),
-                Some(t("How Revry gets new releases.").into()),
-                choices.w_full(),
-                look,
-            )
-            .into_any_element(),
-        ]
     }
 
     pub(super) fn container_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {

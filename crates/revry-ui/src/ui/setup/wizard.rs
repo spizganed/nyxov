@@ -312,7 +312,22 @@ impl Setup {
         let header = h_flex()
             .w_full()
             .gap(space::MD)
-            .child(super::super::app::brand_mark(look))
+            // Mockup 14: the `R` on an accent badge.
+            .child(
+                div()
+                    .size(size::BRAND)
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(size::RADIUS)
+                    .bg(look.accent())
+                    .child(
+                        super::super::app::brand_mark(look)
+                            .size(gpui_kit::rems(1.1))
+                            .text_color(look.on_accent()),
+                    ),
+            )
             .child(
                 div()
                     .flex_1()
@@ -397,7 +412,7 @@ impl Setup {
                     self.start_with_system_row(t("Start with system"), look, cx),
                     self.close_action_row(look, cx),
                 ];
-                rows.extend(self.update_mode_rows(look, cx));
+                rows.push(self.update_mode_row(look, cx));
                 rows.push(self.ready_banner(look));
                 rows
             }
@@ -487,6 +502,8 @@ impl Setup {
                 h_flex().flex_1().justify_end().child(
                     Button::new("wizard-next")
                         .primary()
+                        .bg(look.accent())
+                        .text_color(look.on_accent())
                         .label(next_label)
                         .tooltip(next_tip)
                         .disabled(block.is_some())
