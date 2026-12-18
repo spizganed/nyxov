@@ -68,6 +68,11 @@ pub struct Prefs {
     /// Editor volume in percent per track title (lowercase). A track not
     /// listed starts at 100 %.
     pub track_gains: BTreeMap<String, u16>,
+    /// In-app shortcuts the user rebound: shortcut id (`ui::SHORTCUTS`) to
+    /// the key in the GPUI form (`ctrl-shift-z`). A missing id keeps its
+    /// default key.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub shortcuts: BTreeMap<String, String>,
 }
 
 impl Default for Prefs {
@@ -90,6 +95,7 @@ impl Default for Prefs {
             starred: Vec::new(),
             muted_tracks: Vec::new(),
             track_gains: BTreeMap::new(),
+            shortcuts: BTreeMap::new(),
         }
     }
 }
@@ -110,6 +116,20 @@ impl Prefs {
     /// The accent as `0xRRGGBB`.
     pub fn accent_rgb(&self) -> u32 {
         tokens::parse_hex(&self.accent).unwrap_or(tokens::DEFAULT_ACCENT)
+    }
+
+    /// Settings › App & Appearance back to the defaults. Clip data (stars,
+    /// volumes, track gains, sort) stays.
+    pub fn reset_app(&mut self) {
+        let d = Self::default();
+        self.theme = d.theme;
+        self.accent = d.accent;
+        self.tint_icons = d.tint_icons;
+        self.custom_titlebar = d.custom_titlebar;
+        self.ui_scale = d.ui_scale;
+        self.language = d.language;
+        self.start_with_system = d.start_with_system;
+        self.close_action = d.close_action;
     }
 
     pub fn load(path: &Path) -> Self {
@@ -244,12 +264,14 @@ mod tests {
             starred: vec!["clip.mkv".into()],
             muted_tracks: vec!["Spotify".into()],
             track_gains: [("mic".to_string(), 40)].into(),
+            shortcuts: [("play".to_string(), "ctrl-p".to_string())].into(),
         };
         prefs.save(&path).unwrap();
         assert_eq!(Prefs::load(&path), prefs);
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("theme = \"light\""), "{text}");
         assert!(text.contains("accent = \"#10B981\""), "{text}");
+        assert!(text.contains("play = \"ctrl-p\""), "{text}");
         assert!(text.contains("language = \"pl\""), "{text}");
         assert!(text.contains("ui_scale = \"larger\""), "{text}");
         assert!(text.contains("sort = \"size\""), "{text}");
@@ -285,6 +307,22 @@ mod tests {
         assert_eq!(Prefs::load(&path), Prefs::default());
         let bak = std::fs::read_to_string(path.with_extension("toml.bak")).unwrap();
         assert_eq!(bak, "theme = 5");
+    }
+
+    #[test]
+    fn reset_app_keeps_the_clip_data() {
+        let mut p = Prefs {
+            theme: ThemeName::Light,
+            accent: "#FFFFFF".into(),
+            close_action: Some(CloseAction::Quit),
+            starred: vec!["a.mkv".into()],
+            volume: 40,
+            ..Prefs::default()
+        };
+        p.reset_app();
+        assert_eq!((p.theme, p.close_action), (ThemeName::default(), None));
+        assert_eq!(p.accent, Prefs::default().accent);
+        assert_eq!((p.starred.len(), p.volume), (1, 40));
     }
 
     #[test]

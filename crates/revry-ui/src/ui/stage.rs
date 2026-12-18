@@ -1,15 +1,19 @@
-//! The stage: the player picture, the transport and the panel of the
-//! current step under it. The steps are Edit (the editor deck), Export
-//! (original quality or a target size) and Share.
+//! The editor: one screen. The left column holds the 16:9 picture, the
+//! scrubber, the transport row and the timeline (ruler and filmstrip with
+//! the kept parts). The right inspector holds the clip header, the action
+//! tiles, the audio tracks and the Export & Share box. Save, Save & Share
+//! and Replace Original run as one job at a time.
 //!
 //! The decoder thread runs ahead into a small queue. On each display frame
 //! while the clip plays, `advance` takes the newest frame whose time has
 //! come and shows it. A frame that is replaced before it was drawn counts
-//! as dropped. With a trim range, playback loops inside the range.
+//! as dropped. With a trim range, playback stops at the last Out, or loops
+//! to the first In when Loop is on.
 
-mod deck;
+mod dialogs;
+mod inspector;
 mod jobs;
-mod upload;
+mod timeline;
 
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -20,23 +24,23 @@ use std::time::{Duration, Instant, SystemTime};
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::InputState;
-use gpui_kit::component::menu::ContextMenuExt;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Animation, AnimationExt, AnyElement, App, AppContext, Bounds, ClickEvent, Context, ElementId,
-    Entity, EventEmitter, InteractiveElement, IntoElement, ObjectFit, ParentElement, Pixels,
-    Render, RenderImage, SharedString, Styled, StyledImage, Subscription, Task, Window, canvas,
-    div, img,
+    Entity, EventEmitter, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
+    MouseMoveEvent, ObjectFit, ParentElement, Pixels, Rems, Render, RenderImage, SharedString,
+    StatefulInteractiveElement, Styled, StyledImage, Subscription, Task, Window, canvas, div, img,
+    relative, rems,
 };
 
-pub use deck::DeckTab;
+use dialogs::{Modal, ShareOpts};
 use jobs::Job;
 
-use super::widgets::{ClipAction, Toast, choice, clip_menu, favorite_icon, message, star_pop};
-use crate::assets::{Lucide, PENCIL, TRASH, VOLUME_ON, VOLUME_X};
+use super::widgets::{ClipAction, Toast, message};
+use crate::assets::{Lucide, VOLUME_ON, VOLUME_X};
 use crate::edit::{self, DragMode, Format, MAX_GAIN, SaveBlock, SaveFacts, TrackMix, Trim};
 use crate::i18n::{t, tf};
 use crate::library::{Clip, format_timecode};
@@ -48,6 +52,17 @@ use crate::tokens::{CONTROLS_HIDE, Look, Motion, PROGRESS_DELAY, player, size, s
 /// than this many pixels, so a window drag does not rebuild the scaler on
 /// each frame.
 const RESIZE_SLACK: u32 = 16;
+/// Width of the right inspector (about 300 px).
+const INSPECTOR_W: Rems = rems(20.75);
+/// Height of the scrubber hit area under the picture.
+const SCRUB_HIT: Rems = rems(1.);
+/// Height of the scrubber bar.
+const SCRUB_BAR: Pixels = gpui_kit::px(4.);
+/// Size of the scrubber thumb, and its shift to center it on the playhead.
+const SCRUB_THUMB: Pixels = gpui_kit::px(12.);
+const SCRUB_THUMB_SHIFT: Pixels = gpui_kit::px(-6.);
+/// Shift of the time tooltip so it centers on the pointer.
+const SCRUB_TIP_SHIFT: Pixels = gpui_kit::px(-30.);
 
 /// Player counters, for the spike and the bench mode.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -71,43 +86,26 @@ enum Phase {
 pub struct StageClip {
     pub path: PathBuf,
     pub title: SharedString,
+    /// `duration · size · date`, under the title.
     pub detail: SharedString,
-    /// File size, shown on Share and checked against the upload host limits.
+    /// File size, for the estimate and the upload host limits.
     pub bytes: u64,
 }
 
-/// The steps of the stage, in order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Step {
-    Edit,
-    Export,
-    Share,
-}
-
-/// A new clip file from Save or Shrink. The app scans the folder again and
-/// selects the new clip if the stage still shows `source`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StageEvent {
-    Created {
-        path: PathBuf,
-        source: PathBuf,
-    },
+    /// Save, Shrink or Replace wrote `path`. The app scans the folder again.
+    Created { path: PathBuf },
+    /// The Open action of the Saved toast: show `path` in the editor.
+    Open(PathBuf),
     /// The user changed the player volume (percent) or mute. The app saves
     /// it.
-    Volume {
-        volume: u8,
-        muted: bool,
-    },
+    Volume { volume: u8, muted: bool },
     /// The user set the volume of a track (percent). The app keeps it for
     /// the next clips.
-    TrackGain {
-        title: String,
-        percent: u16,
-    },
-    /// A rename, show or delete of the open clip.
+    TrackGain { title: String, percent: u16 },
+    /// A star, copy, rename, show or (confirmed) delete of the open clip.
     Clip(ClipAction),
-    /// The back button: leave the clip for the library.
-    Back,
     /// Step to the previous clip in the current library order.
     PrevClip,
     /// Step to the next clip in the current library order.
@@ -133,21 +131,28 @@ enum Load<T> {
 enum Loaded {
     Facts(Result<ClipFacts, String>),
     Strip(usize, Result<PathBuf, String>),
+    Wave(Vec<f32>),
 }
 
-/// The edit of the open clip. A new clip gets a new editor.
+/// The edit of the open clip. A new clip gets a new editor, so a clip
+/// switch drops the trims without a question.
 struct Editor {
     /// File size, for the estimate.
     bytes: u64,
     facts: Load<ClipFacts>,
     strip: Vec<Option<Result<PathBuf, String>>>,
+    /// Peak levels for the waveform under the filmstrip; empty until read.
+    wave: Vec<f32>,
     /// Set when the decoder reports the duration.
     trim: Option<Trim>,
+    /// Trims before each edit (Undo) and after each undo (Redo).
+    undo: Vec<Trim>,
+    redo: Vec<Trim>,
     mix: Vec<TrackMix>,
     sliders: Vec<Entity<SliderState>>,
-    source_format: Format,
-    format: Format,
     drag: Option<DragMode>,
+    /// The trim at the press of a drag, for Undo.
+    drag_from: Option<Trim>,
     /// Fraction of the clip from the pointer to the grabbed handle or
     /// segment start at press.
     grab: f32,
@@ -168,6 +173,14 @@ impl Drop for Editor {
 impl Editor {
     fn tracks_changed(&self) -> bool {
         self.mix.iter().any(TrackMix::is_changed)
+    }
+
+    /// Keep the trim before an edit for Undo.
+    fn checkpoint(&mut self) {
+        if let Some(trim) = &self.trim {
+            self.undo.push(trim.clone());
+            self.redo.clear();
+        }
     }
 
     /// Estimated size of the saved file.
@@ -217,6 +230,8 @@ pub struct Stage {
     /// A seek waits for its first frame.
     seeking: bool,
     playing: bool,
+    /// Play loops inside the kept parts.
+    looping: bool,
     /// Wall time and media time at the last play or resync.
     clock: Option<(Instant, Duration)>,
     position: Duration,
@@ -234,31 +249,35 @@ pub struct Stage {
     cache_dir: PathBuf,
     socket: PathBuf,
     editor: Option<Editor>,
-    step: Step,
-    /// The file an export makes: the stage opens it on the Share step.
-    share_next: Option<PathBuf>,
     /// Shrink with the slower 2-pass (or multipass) encode.
     two_pass: bool,
-    tab: DeckTab,
     strip_bounds: Rc<Cell<Bounds<Pixels>>>,
     /// Trim handle under the pointer (`true` is In).
     handle_hover: Option<bool>,
     /// Kept segment under the pointer, for its delete button.
     segment_hover: Option<usize>,
+    scrub_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// Fraction of the clip under the pointer on the scrubber.
+    scrub_hover: Option<f32>,
+    scrubbing: bool,
+    /// A track slider let go near 100 %: the next render snaps it there.
+    snap: Option<usize>,
     job: Option<Job>,
     daemon_running: bool,
     shrink_input: Option<Entity<InputState>>,
     shrink_error: Option<String>,
     snack: Option<Toast>,
     snack_id: u64,
+    /// The file the Open action of the toast shows.
+    snack_open: Option<PathBuf>,
+    /// The Clipboard tile shows "Copied" while this matches the copy count.
+    copied: Option<u64>,
+    copies: u64,
     share_hosts: revry_cloud::ShareHosts,
-    upload_open: bool,
-    share_expiry: revry_cloud::Expiry,
-    /// Counters that key the reveal animations: each new editor, tab
-    /// change and job replays its fade.
+    share: ShareOpts,
+    modal: Option<Modal>,
+    /// Counter that keys the reveal of a new editor.
     editor_seq: u64,
-    tab_seq: u64,
-    job_seq: u64,
     _input_subs: Vec<Subscription>,
     /// The player fills the window. The stage keeps the flag, the window
     /// follows it.
@@ -296,6 +315,7 @@ impl Stage {
             generation: 0,
             seeking: false,
             playing: false,
+            looping: false,
             clock: None,
             position: Duration::ZERO,
             ended: false,
@@ -310,25 +330,27 @@ impl Stage {
             cache_dir,
             socket,
             editor: None,
-            step: Step::Edit,
-            share_next: None,
             two_pass: false,
-            tab: DeckTab::Trim,
             strip_bounds: Rc::default(),
             handle_hover: None,
             segment_hover: None,
+            scrub_bounds: Rc::default(),
+            scrub_hover: None,
+            scrubbing: false,
+            snap: None,
             job: None,
             daemon_running: false,
             shrink_input: None,
             shrink_error: None,
             snack: None,
             snack_id: 0,
+            snack_open: None,
+            copied: None,
+            copies: 0,
             share_hosts,
-            upload_open: false,
-            share_expiry: revry_cloud::Expiry::Hours24,
+            share: ShareOpts::default(),
+            modal: None,
             editor_seq: 0,
-            tab_seq: 0,
-            job_seq: 0,
             _input_subs: Vec::new(),
             fullscreen: false,
             fullscreen_seen: false,
@@ -490,25 +512,6 @@ impl Stage {
         self.editor.as_ref().and_then(|e| e.trim.clone())
     }
 
-    pub fn tab(&self) -> DeckTab {
-        self.tab
-    }
-
-    pub fn step(&self) -> Step {
-        self.step
-    }
-
-    /// Go to `step`. A step change closes the upload popover.
-    pub fn set_step(&mut self, step: Step, cx: &mut Context<Self>) {
-        if self.step != step {
-            self.step = step;
-            self.upload_open = false;
-            self.handle_hover = None;
-            self.segment_hover = None;
-            cx.notify();
-        }
-    }
-
     pub fn two_pass(&self) -> bool {
         self.two_pass
     }
@@ -529,24 +532,27 @@ impl Stage {
         });
     }
 
-    /// Open a clip, paused at its first frame. The same clip keeps its state.
+    /// Open a clip, paused at its first frame. The same clip keeps its
+    /// state; another clip drops the edits of this one.
     pub fn open(&mut self, clip: StageClip, cx: &mut Context<Self>) {
         if self.clip.as_ref().is_some_and(|c| c.path == clip.path) {
             self.clip = Some(clip);
             cx.notify();
             return;
         }
+        self.load(clip, cx);
+    }
+
+    /// Open `clip` from its first frame with a new editor.
+    fn load(&mut self, clip: StageClip, cx: &mut Context<Self>) {
         self.close_decoder();
         self.handle_hover = None;
         self.segment_hover = None;
+        self.scrub_hover = None;
+        self.copied = None;
         self.star_pops = 0;
-        // An export opens its new file on Share; any other clip on Edit.
-        self.step = if self.share_next.as_ref() == Some(&clip.path) {
-            Step::Share
-        } else {
-            Step::Edit
-        };
-        self.share_next = None;
+        // A dialog belongs to the clip it was opened for.
+        self.modal = None;
         let max = if self.picture_px.0 > 0 {
             self.picture_px
         } else {
@@ -565,7 +571,6 @@ impl Stage {
         self.position = Duration::ZERO;
         self.stats = PlayStats::default();
         self.shrink_error = None;
-        self.upload_open = false;
         cx.notify();
     }
 
@@ -589,9 +594,9 @@ impl Stage {
         };
         let outs = crate::thumbs::strip_paths(&self.cache_dir, &clip, size::STRIP_COUNT);
         let cancel = Arc::new(AtomicBool::new(false));
-        // FFmpeg runs on the background executor: audio facts,
-        // then the strip frames. A new clip drops this task with the old
-        // editor, so a result never reaches the wrong editor.
+        // FFmpeg runs on the background executor: audio facts, the strip
+        // frames, then the waveform. A new clip drops this task with the
+        // old editor, so a result never reaches the wrong editor.
         let load = {
             let (path, cancel) = (path.to_path_buf(), cancel.clone());
             cx.spawn(async move |this, cx| {
@@ -606,33 +611,44 @@ impl Stage {
                 {
                     return;
                 }
+                let (p, c) = (path.clone(), cancel.clone());
                 let frames = bg
                     .spawn(async move {
                         let mut frames = Vec::new();
-                        let _ = media::strip(&path, &outs, size::STRIP_PX, &cancel, &mut |n, r| {
+                        let _ = media::strip(&p, &outs, size::STRIP_PX, &c, &mut |n, r| {
                             frames.push((n, r.map_err(|e| e.0)));
                         });
                         frames
                     })
                     .await;
-                let _ = this.update(cx, |this, cx| {
-                    for (n, r) in frames {
-                        this.on_loaded(Loaded::Strip(n, r), cx);
-                    }
-                });
+                if this
+                    .update(cx, |this, cx| {
+                        for (n, r) in frames {
+                            this.on_loaded(Loaded::Strip(n, r), cx);
+                        }
+                    })
+                    .is_err()
+                {
+                    return;
+                }
+                let wave = bg
+                    .spawn(async move { timeline::peaks(&path, timeline::WAVE_BARS, &cancel) })
+                    .await;
+                let _ = this.update(cx, |this, cx| this.on_loaded(Loaded::Wave(wave), cx));
             })
         };
-        let format = Format::from_path(path);
         Editor {
             bytes,
             facts: Load::Loading,
             strip: vec![None; size::STRIP_COUNT],
+            wave: Vec::new(),
             trim: None,
+            undo: Vec::new(),
+            redo: Vec::new(),
             mix: Vec::new(),
             sliders: Vec::new(),
-            source_format: format,
-            format,
             drag: None,
+            drag_from: None,
             grab: 0.0,
             press: 0.0,
             cancel,
@@ -666,17 +682,19 @@ impl Stage {
                     });
                     let title = track.title.clone();
                     subs.push(cx.subscribe(&slider, move |this, _, ev: &SliderEvent, cx| {
-                        let v = match ev {
-                            SliderEvent::Change(v) => v,
-                            SliderEvent::Release(v) => {
-                                cx.emit(StageEvent::TrackGain {
-                                    title: title.clone(),
-                                    percent: v.start().round() as u16,
-                                });
-                                v
+                        let (SliderEvent::Change(v) | SliderEvent::Release(v)) = ev;
+                        // Near the 100 % tick the level snaps to it.
+                        let percent = snap_percent(v.start());
+                        if let SliderEvent::Release(_) = ev {
+                            if percent != v.start() {
+                                this.snap = Some(ix);
                             }
-                        };
-                        this.set_gain(ix, v.start() / 100.0, cx);
+                            cx.emit(StageEvent::TrackGain {
+                                title: title.clone(),
+                                percent: percent.round() as u16,
+                            });
+                        }
+                        this.set_gain(ix, percent / 100.0, cx);
                     }));
                     sliders.push(slider);
                 }
@@ -701,11 +719,12 @@ impl Stage {
                     *slot = Some(result);
                 }
             }
+            Loaded::Wave(wave) => ed.wave = wave,
         }
         cx.notify();
     }
 
-    /// Close the clip (it left the library).
+    /// Close the clip (it left the library or the editor).
     pub fn close(&mut self, cx: &mut Context<Self>) {
         self.close_decoder();
         self.clip = None;
@@ -713,8 +732,9 @@ impl Stage {
         // The strip leaves without a hover-out event.
         self.handle_hover = None;
         self.segment_hover = None;
+        self.scrub_hover = None;
         self.phase = Phase::Empty;
-        self.upload_open = false;
+        self.modal = None;
         cx.notify();
     }
 
@@ -793,7 +813,7 @@ impl Stage {
         audio.set_gains(gains);
     }
 
-    /// The range that playback loops in: only a real trim, not the whole
+    /// The range that playback stays in: only a real trim, not the whole
     /// clip.
     fn loop_range(&self) -> Option<Trim> {
         self.trim()
@@ -820,6 +840,12 @@ impl Stage {
         if let Some(audio) = &self.audio {
             audio.set_playing(self.playing);
         }
+        cx.notify();
+    }
+
+    /// Loop inside the kept parts (or the whole clip without a trim).
+    pub fn toggle_loop(&mut self, cx: &mut Context<Self>) {
+        self.looping = !self.looping;
         cx.notify();
     }
 
@@ -913,92 +939,95 @@ impl Stage {
         }
     }
 
-    /// The I key: In at the playhead.
-    pub fn mark_in(&mut self, cx: &mut Context<Self>) {
-        let now = self.media_now();
-        if let Some(trim) = self.editor.as_mut().and_then(|e| e.trim.as_mut()) {
-            trim.mark_in(now);
-            cx.notify();
+    /// Change the trim with `f`, kept for Undo when it changed something.
+    fn edit_trim(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Trim) -> bool) {
+        if self.job.is_some() {
+            return;
         }
-    }
-
-    /// The O key: Out at the playhead.
-    pub fn mark_out(&mut self, cx: &mut Context<Self>) {
-        let now = self.media_now();
-        if let Some(trim) = self.editor.as_mut().and_then(|e| e.trim.as_mut()) {
-            trim.mark_out(now);
-            cx.notify();
-        }
-    }
-
-    /// Split the kept segment at the current playhead into two segments.
-    pub fn split_at_playhead(&mut self, cx: &mut Context<Self>) {
-        let now = self.media_now();
-        if let Some(trim) = self.editor.as_mut().and_then(|e| e.trim.as_mut())
-            && trim.split_at(now)
-        {
-            cx.notify();
-        }
-    }
-
-    /// Select kept segment `ix` as active for the In/Out handles.
-    pub fn select_trim_segment(&mut self, ix: usize, cx: &mut Context<Self>) {
-        let start = if let Some(trim) = self.editor.as_mut().and_then(|e| e.trim.as_mut()) {
-            trim.select_segment(ix);
-            Some(trim.start())
-        } else {
-            None
+        let Some(ed) = self.editor.as_mut() else {
+            return;
         };
-        if let Some(start) = start {
-            self.seek(start, cx);
-        }
-    }
-
-    /// Remove kept segment `ix` when 2+ segments exist.
-    pub fn remove_trim_segment(&mut self, ix: usize, cx: &mut Context<Self>) {
-        if let Some(trim) = self.editor.as_mut().and_then(|e| e.trim.as_mut())
-            && trim.remove_segment(ix)
-        {
+        let Some(before) = ed.trim.clone() else {
+            return;
+        };
+        let trim = ed.trim.as_mut().expect("checked above");
+        if f(trim) && *trim != before {
+            ed.undo.push(before);
+            ed.redo.clear();
             self.segment_hover = None;
             cx.notify();
         }
     }
 
-    /// Reset trim back to the full clip.
+    /// The I key: In at the playhead.
+    pub fn mark_in(&mut self, cx: &mut Context<Self>) {
+        let now = self.media_now();
+        self.edit_trim(cx, |t| {
+            t.mark_in(now);
+            true
+        });
+    }
+
+    /// The O key: Out at the playhead.
+    pub fn mark_out(&mut self, cx: &mut Context<Self>) {
+        let now = self.media_now();
+        self.edit_trim(cx, |t| {
+            t.mark_out(now);
+            true
+        });
+    }
+
+    /// Split the kept segment at the current playhead into two segments.
+    pub fn split_at_playhead(&mut self, cx: &mut Context<Self>) {
+        let now = self.media_now();
+        self.edit_trim(cx, |t| t.split_at(now));
+    }
+
+    /// Remove kept segment `ix` when 2+ segments exist.
+    pub fn remove_trim_segment(&mut self, ix: usize, cx: &mut Context<Self>) {
+        self.edit_trim(cx, |t| t.remove_segment(ix));
+    }
+
+    /// Reset: one part over the whole clip.
     pub fn reset_trim(&mut self, cx: &mut Context<Self>) {
-        if let Some(trim) = self.editor.as_mut().and_then(|e| e.trim.as_mut()) {
-            trim.reset();
+        self.edit_trim(cx, |t| {
+            t.reset();
+            true
+        });
+    }
+
+    /// Step the trim back (`redo` false) or forward through its history.
+    pub fn undo_trim(&mut self, redo: bool, cx: &mut Context<Self>) {
+        if self.job.is_some() {
+            return;
+        }
+        let Some(ed) = self.editor.as_mut() else {
+            return;
+        };
+        let (from, to) = if redo {
+            (&mut ed.redo, &mut ed.undo)
+        } else {
+            (&mut ed.undo, &mut ed.redo)
+        };
+        if let (Some(prev), Some(now)) = (from.pop(), ed.trim.take()) {
+            to.push(now);
+            ed.trim = Some(prev);
+            self.segment_hover = None;
             cx.notify();
         }
     }
 
-    pub fn set_tab(&mut self, tab: DeckTab, cx: &mut Context<Self>) {
-        if self.tab != tab {
-            self.tab = tab;
-            self.tab_seq += 1;
-            self.handle_hover = None;
-            cx.notify();
-        }
-    }
-
+    /// Cycle the format of Save & Share: MKV, MP4, WebM (Shift+F).
     pub fn toggle_format(&mut self, cx: &mut Context<Self>) {
         if self.job.is_some() {
             return;
         }
-        if let Some(ed) = self.editor.as_mut() {
-            ed.format = match ed.format {
-                Format::Mkv => Format::Mp4,
-                Format::Mp4 => Format::Mkv,
-            };
-            cx.notify();
-        }
-    }
-
-    pub fn set_format(&mut self, format: Format, cx: &mut Context<Self>) {
-        if let Some(ed) = self.editor.as_mut() {
-            ed.format = format;
-            cx.notify();
-        }
+        let next = match self.share.format {
+            Format::Mkv => Format::Mp4,
+            Format::Mp4 => Format::WebM,
+            Format::WebM => Format::Mkv,
+        };
+        self.set_format(next, cx);
     }
 
     /// Mute or unmute audio track `ix` (0-based).
@@ -1018,6 +1047,14 @@ impl Stage {
         }
     }
 
+    /// Put the slider of track `ix` and its level at 100 % (double click).
+    fn snap_to_unity(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(slider) = self.editor.as_ref().and_then(|e| e.sliders.get(ix)) {
+            slider.update(cx, |s, cx| s.set_value(100.0, window, cx));
+        }
+        self.set_gain(ix, 1.0, cx);
+    }
+
     fn save_facts(&self) -> SaveFacts {
         let ed = self.editor.as_ref();
         let trim = ed.and_then(|e| e.trim.as_ref());
@@ -1028,13 +1065,20 @@ impl Stage {
             trimmed: trim.is_some_and(|t| !t.is_full()),
             empty_range: trim.is_some_and(|t| t.length().is_zero() || t.has_empty_segment()),
             tracks_changed: ed.is_some_and(Editor::tracks_changed),
-            format_changed: ed.is_some_and(|e| e.format != e.source_format),
+            // Save keeps the container of the clip.
+            format_changed: false,
         }
     }
 
-    /// Why Save cannot run now, or `None`.
+    /// Why Save (and Replace Original) cannot run now, or `None`.
     pub fn save_block(&self) -> Option<SaveBlock> {
         edit::save_block(self.save_facts())
+    }
+
+    /// The clip has cuts or a changed mix.
+    fn has_edits(&self) -> bool {
+        let f = self.save_facts();
+        f.trimmed || f.tracks_changed
     }
 
     /// Why Shrink cannot run now, or `None`.
@@ -1043,9 +1087,7 @@ impl Stage {
         if self.phase != Phase::Ready {
             Some(t("The clip is still opening."))
         } else if !self.daemon_running {
-            Some(t(
-                "The daemon runs Shrink. Start it with the button at the bottom of the sidebar.",
-            ))
+            Some(t("Start the daemon to shrink."))
         } else if self.job.is_some() {
             Some(t("Wait until the current save, shrink or upload ends."))
         } else if facts.empty_range {
@@ -1055,20 +1097,15 @@ impl Stage {
         }
     }
 
-    /// Ctrl+Shift+S: the Export step.
-    pub fn open_shrink(&mut self, cx: &mut Context<Self>) {
-        if self.clip.is_some() && !matches!(self.phase, Phase::Failed(_)) {
-            self.shrink_error = None;
-            self.set_step(Step::Export, cx);
-        }
-    }
-
-    /// Escape: close the popover or the message. A running job only stops
-    /// on its Cancel button. False when there was nothing to dismiss, so
-    /// the app can leave the clip.
+    /// Escape: close the dialog, else cancel the running job, else hide
+    /// the message. False when there was nothing to do, so the app can
+    /// leave the clip.
     pub fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
-        let done = if self.upload_open {
-            self.upload_open = false;
+        let done = if self.modal.is_some() {
+            self.modal = None;
+            true
+        } else if self.job.is_some() {
+            self.cancel_job(cx);
             true
         } else if self.snack.as_ref().is_some_and(|s| !s.leaving) {
             self.hide_snack(cx);
@@ -1137,12 +1174,17 @@ impl Stage {
             let now = self.media_now();
             self.position = now;
             if let Some(range) = self.loop_range() {
-                // Play stops at the last Out; in multi-segment mode it skips gaps.
+                // Play stops at the last Out (or loops); in multi-segment
+                // mode it skips the gaps.
                 if !self.seeking {
                     if range_finished(Some(&range), now) {
-                        self.position = range.end_max();
-                        self.playing = false;
-                        self.clock = None;
+                        if self.looping {
+                            self.seek_to(range.segments()[0].start);
+                        } else {
+                            self.position = range.end_max();
+                            self.playing = false;
+                            self.clock = None;
+                        }
                     } else {
                         let next = range.wrap(now);
                         if next != now {
@@ -1151,8 +1193,12 @@ impl Stage {
                     }
                 }
             } else if self.ended && self.next.is_none() && now >= self.duration() {
-                self.playing = false;
-                self.clock = None;
+                if self.looping {
+                    self.seek_to(Duration::ZERO);
+                } else {
+                    self.playing = false;
+                    self.clock = None;
+                }
             }
         }
         if let Some(audio) = &self.audio {
@@ -1287,12 +1333,12 @@ impl Stage {
                 ))
             })
             // The message sits over the picture, so it never covers the
-            // deck.
+            // inspector.
             .children(self.render_snack(look, cx))
     }
 
     /// The clip cannot play: say why.
-    fn render_failure(&self, msg: &str, look: &Look) -> impl IntoElement {
+    fn render_failure(&self, msg: &str, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
         let name = self
             .clip
             .as_ref()
@@ -1300,6 +1346,7 @@ impl Stage {
         div()
             .flex_1()
             .min_h_0()
+            .relative()
             .flex()
             .items_center()
             .justify_center()
@@ -1315,8 +1362,143 @@ impl Stage {
                 )
                 .id("stage-error"),
             )
+            .children(self.render_snack(look, cx))
     }
 
+    /// The fraction of the scrubber under `x`, clamped.
+    fn scrub_fraction(&self, x: Pixels) -> f32 {
+        let b = self.scrub_bounds.get();
+        let w = b.size.width.as_f32();
+        if w <= 0.0 {
+            return 0.0;
+        }
+        ((x - b.origin.x).as_f32() / w).clamp(0.0, 1.0)
+    }
+
+    fn scrub_to(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        let at = self.scrub_fraction(x);
+        self.scrub_hover = Some(at);
+        let to = self.duration().mul_f32(at);
+        if to.abs_diff(self.position) >= Duration::from_millis(16) {
+            self.seek(to, cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    /// The thin accent bar under the picture: a press or a drag seeks; the
+    /// time under the pointer floats over it.
+    fn render_scrubber(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
+        let ready = self.phase == Phase::Ready;
+        let duration = self.duration();
+        let played = edit::fraction(self.position, duration);
+        let tip = if self.scrubbing {
+            Some(played)
+        } else {
+            self.scrub_hover
+        };
+        let bounds = self.scrub_bounds.clone();
+        div()
+            .id("scrubber")
+            .flex_shrink_0()
+            .h(SCRUB_HIT)
+            .mx(space::MD)
+            .relative()
+            .flex()
+            .items_center()
+            .when(ready, |el| {
+                el.cursor_pointer()
+                    .on_hover(cx.listener(|this, on: &bool, _, cx| {
+                        if !*on && this.scrub_hover.take().is_some() {
+                            cx.notify();
+                        }
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                            this.scrubbing = true;
+                            this.scrub_to(ev.position.x, cx);
+                        }),
+                    )
+                    .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                        if this.scrubbing && ev.pressed_button == Some(MouseButton::Left) {
+                            this.scrub_to(ev.position.x, cx);
+                        } else {
+                            this.scrubbing = false;
+                            this.scrub_hover = Some(this.scrub_fraction(ev.position.x));
+                            cx.notify();
+                        }
+                    }))
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.scrubbing = false;
+                            cx.notify();
+                        }),
+                    )
+            })
+            .child(
+                canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {})
+                    .absolute()
+                    .size_full(),
+            )
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .h(SCRUB_BAR)
+                    .rounded_full()
+                    .bg(look.c(|p| p.border))
+                    .child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .top_0()
+                            .bottom_0()
+                            .w(relative(played))
+                            .rounded_full()
+                            .bg(look.accent()),
+                    ),
+            )
+            .when(ready, |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .left(relative(played))
+                        .ml(SCRUB_THUMB_SHIFT)
+                        .size(SCRUB_THUMB)
+                        .rounded_full()
+                        .bg(look.accent()),
+                )
+            })
+            .when_some(tip.filter(|_| ready), |el, at| {
+                el.child(
+                    div()
+                        .id("scrub-tip")
+                        .absolute()
+                        .bottom(SCRUB_HIT)
+                        .left(relative(at))
+                        .child(
+                            div()
+                                .relative()
+                                .left(SCRUB_TIP_SHIFT)
+                                .px(space::XS)
+                                .rounded(size::RADIUS)
+                                .bg(look.c(|p| p.panel))
+                                .border_1()
+                                .border_color(look.c(|p| p.border))
+                                .font_features(crate::fonts::tnum())
+                                .text_size(text::DETAIL)
+                                .text_color(look.c(|p| p.text))
+                                .whitespace_nowrap()
+                                .child(format_timecode(duration.mul_f32(at))),
+                        ),
+                )
+            })
+    }
+
+    /// Play, the timecode, the trim tools, the preview volume and full
+    /// screen.
     fn render_transport(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
         let duration = self.duration();
         let now = self.position;
@@ -1326,15 +1508,28 @@ impl Stage {
         } else {
             (IconName::Play, t("Play (Space)"))
         };
+        let trim = self.trim();
+        let busy = self.job.is_some();
+        let editable = ready && !busy && trim.is_some() && !self.fullscreen;
+        let can_split = editable && trim.as_ref().is_some_and(|t| t.can_split_at(now));
+        let (can_undo, can_redo) = self
+            .editor
+            .as_ref()
+            .map_or((false, false), |e| (!e.undo.is_empty(), !e.redo.is_empty()));
+        let modified = trim.as_ref().is_some_and(|t| !t.is_full());
+        let tool = |id: &'static str| Button::new(id).ghost().small();
+        let divider = || {
+            div()
+                .w(size::HAIRLINE)
+                .h(space::LG)
+                .bg(look.c(|p| p.border))
+        };
         h_flex()
             .id("transport")
             .flex_shrink_0()
             .h(size::BAR)
             .px(space::MD)
-            .gap(space::MD)
-            .bg(look.c(|p| p.panel))
-            .border_t_1()
-            .border_color(look.c(|p| p.border))
+            .gap(space::XS)
             .child(
                 Button::new("play")
                     .ghost()
@@ -1347,9 +1542,9 @@ impl Stage {
                 h_flex()
                     .id("timecode")
                     .flex_shrink_0()
-                    .w(size::READOUT_W)
+                    .mr(space::SM)
                     .font_features(crate::fonts::tnum())
-                    .text_size(text::READOUT)
+                    .text_size(text::BODY)
                     .child(
                         div()
                             .text_color(look.c(|p| p.text))
@@ -1361,64 +1556,74 @@ impl Stage {
                             .child(format!(" / {}", format_timecode(duration))),
                     ),
             )
-            .when(self.step == Step::Edit && !self.fullscreen, |el| {
-                let can_split = self.job.is_none()
-                    && self.trim().is_some_and(|t| t.can_split_at(self.position));
-                el.child(
-                    Button::new("split-trim")
-                        .ghost()
-                        .icon(Icon::new(Lucide::Scissors))
-                        .label(t("Split"))
-                        .tooltip(if can_split {
-                            t("Split the kept part at the playhead (S)")
-                        } else {
-                            t("Move the playhead inside a kept part to split it")
-                        })
-                        .disabled(!can_split)
-                        .on_click(cx.listener(|this, _, _, cx| this.split_at_playhead(cx))),
-                )
+            .when(!self.fullscreen, |el| {
+                el.child(divider())
+                    .child(
+                        tool("split-trim")
+                            .icon(Icon::new(Lucide::Scissors))
+                            .label(t("Split"))
+                            .tooltip(if can_split {
+                                t("Split the kept part at the playhead (S)")
+                            } else {
+                                t("Move the playhead inside a kept part to split it")
+                            })
+                            .disabled(!can_split)
+                            .on_click(cx.listener(|this, _, _, cx| this.split_at_playhead(cx))),
+                    )
+                    .child(
+                        tool("undo")
+                            .icon(Icon::new(Lucide::Undo2))
+                            .tooltip(t("Undo"))
+                            .disabled(!editable || !can_undo)
+                            .on_click(cx.listener(|this, _, _, cx| this.undo_trim(false, cx))),
+                    )
+                    .child(
+                        tool("redo")
+                            .icon(Icon::new(Lucide::Redo2))
+                            .tooltip(t("Redo"))
+                            .disabled(!editable || !can_redo)
+                            .on_click(cx.listener(|this, _, _, cx| this.undo_trim(true, cx))),
+                    )
+                    .child(
+                        tool("mark-in")
+                            .icon(Icon::new(IconName::ArrowLeft))
+                            .label(t("In"))
+                            .tooltip(t("Set In at the playhead (I)"))
+                            .disabled(!editable)
+                            .on_click(cx.listener(|this, _, _, cx| this.mark_in(cx))),
+                    )
+                    .child(
+                        // The arrow follows the label: `Out →`.
+                        tool("mark-out")
+                            .child(
+                                h_flex()
+                                    .gap(space::XS)
+                                    .child(t("Out"))
+                                    .child(Icon::new(IconName::ArrowRight).small()),
+                            )
+                            .tooltip(t("Set Out at the playhead (O)"))
+                            .disabled(!editable)
+                            .on_click(cx.listener(|this, _, _, cx| this.mark_out(cx))),
+                    )
+                    .child(
+                        tool("reset-trim")
+                            .icon(Icon::new(Lucide::RotateCcw))
+                            .tooltip(t("Reset trim to the full clip"))
+                            .disabled(!editable || !modified)
+                            .on_click(cx.listener(|this, _, _, cx| this.reset_trim(cx))),
+                    )
+                    .child(
+                        tool("loop")
+                            .icon(Icon::new(Lucide::Repeat))
+                            .tooltip(t("Loop inside the kept parts"))
+                            .selected(self.looping)
+                            .when(self.looping, |b| b.text_color(look.accent()))
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_loop(cx))),
+                    )
             })
             .child(div().flex_1())
             .child(self.render_volume(look, cx))
             .child(self.render_fullscreen_button(cx))
-    }
-
-    /// `1. Edit › 2. Export › 3. Share`: the current step is selected; a
-    /// click goes to any step.
-    fn render_stepper(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
-        let failed = matches!(self.phase, Phase::Failed(_));
-        let steps = [
-            (Step::Edit, t("1. Edit")),
-            (Step::Export, t("2. Export")),
-            (Step::Share, t("3. Share")),
-        ];
-        h_flex()
-            .id("stepper")
-            .flex_shrink_0()
-            .gap(space::XXS)
-            .children(
-                steps
-                    .into_iter()
-                    .enumerate()
-                    .flat_map(|(ix, (step, label))| {
-                        let selected = self.step == step;
-                        let chevron = (ix > 0).then(|| {
-                            Icon::new(IconName::ChevronRight)
-                                .small()
-                                .text_color(look.c(|p| p.text_muted))
-                                .into_any_element()
-                        });
-                        let button = choice(Button::new(("step", ix)), selected, failed, look)
-                            .label(label)
-                            .when(selected, |b| {
-                                b.border_b_2().border_color(look.c(|p| p.signal))
-                            })
-                            .disabled(failed)
-                            .on_click(cx.listener(move |this, _, _, cx| this.set_step(step, cx)))
-                            .into_any_element();
-                        chevron.into_iter().chain([button])
-                    }),
-            )
     }
 
     fn render_fullscreen_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1442,12 +1647,14 @@ impl Stage {
     fn render_overlay(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
         let shown = self.controls_shown();
         let motion = Motion::Reveal.duration(cx.reduce_motion());
-        div()
+        v_flex()
             .id("fullscreen-controls")
             .absolute()
             .bottom_0()
             .left_0()
             .right_0()
+            .bg(look.c(|p| p.panel))
+            .child(self.render_scrubber(look, cx))
             .child(self.render_transport(look, cx))
             .with_animation(
                 ("fullscreen-controls", usize::from(shown)),
@@ -1490,12 +1697,22 @@ impl Stage {
                     div().w(player::VOLUME_W).child(
                         Slider::new(slider)
                             .horizontal()
+                            .text_color(look.c(|p| p.text))
                             .disabled(self.muted)
                             .accessibility_label(t("Volume")),
                     ),
                 )
             })
             .text_color(look.c(|p| p.text_muted))
+    }
+}
+
+/// A track level (percent) near the 100 % tick snaps to it.
+fn snap_percent(percent: f32) -> f32 {
+    if (percent - 100.0).abs() <= 4.0 {
+        100.0
+    } else {
+        percent
     }
 }
 
@@ -1580,6 +1797,9 @@ impl Render for Stage {
         self.fit_decoder(window);
         self.bench_tick(cx);
         self.ensure_shrink_input(window, cx);
+        if let Some(ix) = self.snap.take() {
+            self.snap_to_unity(ix, window, cx);
+        }
         let live = self.playing
             || self.seeking
             || matches!(self.phase, Phase::Opening { .. })
@@ -1597,222 +1817,55 @@ impl Render for Stage {
             Phase::Failed(msg) => Some(msg.clone()),
             _ => None,
         };
-        let title = self.clip.as_ref().map(|clip| {
-            h_flex()
-                .id("stage-title")
-                .flex_shrink_0()
-                .h(size::BAR)
-                .px(space::LG)
-                .gap(space::MD)
-                .bg(look.c(|p| p.panel))
-                .border_b_1()
-                .border_color(look.c(|p| p.border))
-                .child(
-                    Button::new("back-to-library")
-                        .ghost()
-                        .h(size::TARGET)
-                        .child(
-                            h_flex()
-                                .items_center()
-                                .gap(space::XS)
-                                .child(Icon::new(IconName::ArrowLeft).w(size::ICON).h(size::ICON))
-                                .child(t("Library")),
-                        )
-                        .tooltip(t("Back to the library (Esc)"))
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(StageEvent::Back))),
-                )
-                .child(
-                    h_flex()
-                        .flex_shrink_0()
-                        .gap(space::XXS)
-                        .child(
-                            Button::new("prev-clip")
-                                .ghost()
-                                .w(size::TARGET)
-                                .h(size::TARGET)
-                                .child(Icon::new(IconName::ChevronLeft).w(size::ICON).h(size::ICON))
-                                .disabled(!self.has_prev)
-                                .tooltip(t("Previous clip ([ or Alt+Left)"))
-                                .on_click(cx.listener(|_, _, _, cx| cx.emit(StageEvent::PrevClip))),
-                        )
-                        .child(
-                            Button::new("next-clip")
-                                .ghost()
-                                .w(size::TARGET)
-                                .h(size::TARGET)
-                                .child(
-                                    Icon::new(IconName::ChevronRight)
-                                        .w(size::ICON)
-                                        .h(size::ICON),
-                                )
-                                .disabled(!self.has_next)
-                                .tooltip(t("Next clip (] or Alt+Right)"))
-                                .on_click(cx.listener(|_, _, _, cx| cx.emit(StageEvent::NextClip))),
-                        ),
-                )
-                .child(
-                    h_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(space::MD)
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(text::BODY)
-                                .text_color(look.c(|p| p.text))
-                                .child(clip.title.clone()),
-                        )
-                        .child(
-                            h_flex()
-                                .flex_shrink_0()
-                                .gap(space::XS)
-                                .child(
-                                    Button::new("star-clip")
-                                        .ghost()
-                                        .w(size::TARGET)
-                                        .h(size::TARGET)
-                                        .child({
-                                            let icon = favorite_icon(self.starred, &look)
-                                                .w(size::ICON)
-                                                .h(size::ICON);
-                                            if self.star_pops == 0 {
-                                                icon.into_any_element()
-                                            } else {
-                                                star_pop(
-                                                    icon,
-                                                    ("star-pop", self.star_pops),
-                                                    self.starred,
-                                                    cx.reduce_motion(),
-                                                )
-                                            }
-                                        })
-                                        .tooltip(if self.starred {
-                                            t("Remove favorite")
-                                        } else {
-                                            t("Favorite clip")
-                                        })
-                                        .on_click(cx.listener(|_, _, _, cx| {
-                                            cx.emit(StageEvent::Clip(ClipAction::ToggleStar))
-                                        })),
-                                )
-                                .child(
-                                    Button::new("copy-clip")
-                                        .ghost()
-                                        .w(size::TARGET)
-                                        .h(size::TARGET)
-                                        .child(
-                                            Icon::new(IconName::Copy).w(size::ICON).h(size::ICON),
-                                        )
-                                        .tooltip(t("Copy clip to clipboard"))
-                                        .on_click(cx.listener(|_, _, _, cx| {
-                                            cx.emit(StageEvent::Clip(ClipAction::CopyFile))
-                                        })),
-                                )
-                                .child(
-                                    Button::new("rename-clip")
-                                        .ghost()
-                                        .w(size::TARGET)
-                                        .h(size::TARGET)
-                                        .child(
-                                            Icon::empty().path(PENCIL).w(size::ICON).h(size::ICON),
-                                        )
-                                        .tooltip(t("Rename"))
-                                        .on_click(cx.listener(|_, _, _, cx| {
-                                            cx.emit(StageEvent::Clip(ClipAction::Rename))
-                                        })),
-                                )
-                                .child(
-                                    Button::new("show-clip")
-                                        .ghost()
-                                        .w(size::TARGET)
-                                        .h(size::TARGET)
-                                        .child(
-                                            Icon::new(IconName::FolderOpen)
-                                                .w(size::ICON)
-                                                .h(size::ICON),
-                                        )
-                                        .tooltip(t("Show in file manager"))
-                                        .on_click(cx.listener(|_, _, _, cx| {
-                                            cx.emit(StageEvent::Clip(ClipAction::ShowInFileManager))
-                                        })),
-                                )
-                                .child(
-                                    Button::new("delete-clip")
-                                        .ghost()
-                                        .w(size::TARGET)
-                                        .h(size::TARGET)
-                                        .child(
-                                            Icon::empty()
-                                                .path(TRASH)
-                                                .w(size::ICON)
-                                                .h(size::ICON)
-                                                .text_color(look.c(|p| p.danger_text)),
-                                        )
-                                        .tooltip(t("Delete"))
-                                        .on_click(cx.listener(|_, _, _, cx| {
-                                            cx.emit(StageEvent::Clip(ClipAction::Delete))
-                                        })),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .font_features(crate::fonts::tnum())
-                                .text_size(text::DETAIL)
-                                .text_color(look.c(|p| p.text_muted))
-                                .child(clip.detail.clone()),
-                        ),
-                )
-        });
         let fullscreen = self.fullscreen && has_clip;
-        v_flex()
+        let root = h_flex()
             .id("stage")
             .size_full()
             .relative()
-            .bg(look.c(|p| p.canvas))
-            .when(fullscreen, |el| {
-                el.on_mouse_move(cx.listener(|this, _, _, cx| this.note_motion(cx)))
-            })
-            .when_some(title.filter(|_| !fullscreen), |el, title| {
-                let stage = cx.entity();
-                let favorited = self.starred;
-                el.child(
-                    title
-                        .children(self.render_actions(&look, cx))
-                        .child(self.render_stepper(&look, cx))
-                        .context_menu(move |menu, _, _| {
-                            let stage = stage.clone();
-                            clip_menu(menu, favorited, move |action, _, cx| {
-                                stage.update(cx, |_, cx| cx.emit(StageEvent::Clip(action)))
-                            })
-                        }),
-                )
-            })
-            .map(|el| match failed {
-                Some(msg) => el
-                    .child(self.render_failure(&msg, &look))
-                    .children(self.render_snack(&look, cx)),
-                None if fullscreen => el
-                    .child(self.render_picture(&look, cx))
-                    .child(self.render_overlay(&look, cx)),
-                None if has_clip => {
-                    let panel = match self.step {
-                        Step::Edit => self.render_deck(&look, cx).into_any_element(),
-                        Step::Export => self.render_export(&look, cx),
-                        Step::Share => self.render_share(&look, cx),
-                    };
-                    el.child(self.render_picture(&look, cx))
-                        .child(self.render_transport(&look, cx))
-                        .child(reveal(
-                            div().flex_shrink_0().child(panel),
-                            ("step-panel", self.step as usize),
-                            cx,
-                        ))
-                }
-                None => el,
-            })
+            .items_start()
+            .bg(look.c(|p| p.canvas));
+        if !has_clip {
+            return root;
+        }
+        if fullscreen && failed.is_none() {
+            return root
+                .on_mouse_move(cx.listener(|this, _, _, cx| this.note_motion(cx)))
+                .child(
+                    v_flex()
+                        .size_full()
+                        .relative()
+                        .child(self.render_picture(&look, cx))
+                        .child(self.render_overlay(&look, cx)),
+                );
+        }
+        let main = match failed {
+            Some(msg) => v_flex()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .child(self.render_failure(&msg, &look, cx)),
+            None => v_flex()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .child(self.render_picture(&look, cx))
+                .child(self.render_scrubber(&look, cx))
+                .child(self.render_transport(&look, cx))
+                .child(self.render_timeline(&look, cx)),
+        };
+        root.child(main)
+            .child(
+                v_flex()
+                    .id("inspector")
+                    .flex_shrink_0()
+                    .w(INSPECTOR_W)
+                    .h_full()
+                    .bg(look.c(|p| p.panel))
+                    .border_l_1()
+                    .border_color(look.c(|p| p.border))
+                    .child(self.render_inspector(&look, cx)),
+            )
+            .children(self.render_modal(&look, cx))
     }
 }
 
@@ -1863,5 +1916,13 @@ mod tests {
         assert_eq!(tick_steps(Duration::from_secs(60)), (10.0, 2.0));
         assert_eq!(tick_steps(Duration::from_secs(120)), (30.0, 5.0));
         assert_eq!(tick_steps(Duration::from_secs(3600)), (600.0, 120.0));
+    }
+
+    #[test]
+    fn track_levels_snap_near_100() {
+        assert_eq!(snap_percent(97.0), 100.0);
+        assert_eq!(snap_percent(104.0), 100.0);
+        assert_eq!(snap_percent(90.0), 90.0);
+        assert_eq!(snap_percent(150.0), 150.0);
     }
 }

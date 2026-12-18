@@ -1,6 +1,7 @@
-//! The settings page: a category list and three tiers in each category
-//! (spec section 3.4): the Recommended reset, the simple controls and the
-//! Advanced drawer. A save bar at the bottom writes `config.toml`.
+//! The settings page (spec section 5): a sidebar of five tabs, a header
+//! with Reset category, the cards of the tab and, on the three daemon
+//! tabs, the bar of unsaved `config.toml` changes. App & Appearance writes
+//! `ui.toml` at once; System & About holds actions.
 
 use gpui_kit::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -11,46 +12,45 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, div,
 };
 use revry_core::profile::Vendor;
+use revry_core::{CaptureMode, Config};
 
-use super::{Diagnostics, HotkeyField, Mode, Num, Setup, SetupEvent, Sources, running_row};
-use crate::assets::{LIFE_BUOY, MONITOR, SAVE, VIDEO, VOLUME_ON, WRENCH};
+use super::{Confirm, Diagnostics, HotkeyField, KeyTarget, Num, Setup, SetupEvent, Sources};
+use crate::assets::{Lucide, VOLUME_ON};
 use crate::i18n::{Language, t, tf};
-use crate::prefs::CloseAction;
+use crate::prefs::{CloseAction, Prefs};
 use crate::setup::{self, BUFFER_CHOICES, Category, FPS_CHOICES, Quality};
-use crate::tokens::{Look, ThemeName, UiScale, size, space, text};
+use crate::tokens::{self, Look, ThemeName, UiScale, size, space, text};
+use crate::ui::SHORTCUTS;
 use crate::ui::stage::reveal;
 use crate::ui::widgets::{
-    Eased, Segment, command_box, enter, error_line, note, recommended_button, section_header,
-    segmented, setting_block, setting_row, settings_card,
+    Eased, Segment, command_box, error_line, keycap, modal, note, segmented, setting_block,
+    setting_row,
 };
-use crate::update::{self, UpdateState};
+use crate::update::{self, UpdateMode, UpdateState};
 
-/// The links of the Help and About pages: label and address.
-pub const LINKS: [(&str, &str); 4] = [
-    ("GitHub", "https://github.com/spizganed/revry"),
-    ("Releases", "https://github.com/spizganed/revry/releases"),
-    (
-        "Report a bug",
-        "https://github.com/spizganed/revry/issues/new/choose",
-    ),
-    ("Support on Ko-fi", "https://ko-fi.com/spizganed"),
-];
+const RELEASES: &str = "https://github.com/spizganed/revry/releases";
+const KOFI: &str = "https://ko-fi.com/spizganed";
 
-/// How many characters of the release notes the pages show.
-pub(super) const NOTES_MAX: usize = 600;
+/// How many characters of the release notes the page shows.
+const NOTES_MAX: usize = 600;
 
 /// Generations with an AV1 encoder.
 const AV1_GENERATIONS: [&str; 3] = ["ada", "rdna3", "rdna4"];
 
+/// The accent presets: Crimson, Amber, Emerald, Cyan, Violet, Pure White.
+static ACCENTS: [&str; 6] = [
+    "#E53935", "#F59E0B", "#10B981", "#06B6D4", "#8B5CF6", "#FFFFFF",
+];
+
 fn seconds_label(s: u32) -> String {
     if s >= 60 && s.is_multiple_of(60) {
-        format!("{} min", s / 60)
+        format!("{}m", s / 60)
     } else {
-        format!("{s} s")
+        format!("{s}s")
     }
 }
 
@@ -71,23 +71,99 @@ fn strip_markdown_fences(raw: &str) -> &str {
     inner.trim_end_matches(['\r', '\n'])
 }
 
+/// A settings card: a panel with its title inside, then the rows.
+fn card(id: &'static str, title: &'static str, rows: Vec<AnyElement>, look: &Look) -> AnyElement {
+    v_flex()
+        .id(id)
+        .w_full()
+        .gap(space::MD)
+        .p(space::LG)
+        .bg(look.c(|p| p.panel))
+        .border_1()
+        .border_color(look.c(|p| p.border))
+        .rounded(size::RADIUS_LG)
+        .child(
+            div()
+                .text_size(text::TITLE)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(look.c(|p| p.text))
+                .child(title),
+        )
+        .children(rows)
+        .test_support()
+        .into_any_element()
+}
+
+fn on_off(on: bool) -> &'static str {
+    if on { t("On") } else { t("Off") }
+}
+
 impl Setup {
-    fn category_lead(category: Category) -> &'static str {
-        match category {
-            Category::Recording => {
-                t("How the replay buffer encodes. The GPU profile sets the defaults.")
+    // Capture & Video.
+
+    fn capture_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mode_ix = match &self.draft.capture {
+            CaptureMode::Desktop { .. } => 0,
+            CaptureMode::Allowlist { .. } => 1,
+            CaptureMode::Manual => 2,
+        };
+        let entity = cx.entity();
+        let mode = segmented(
+            "capture-mode",
+            vec![
+                Segment::new(t("Desktop"), t("Buffer the desktop all the time")),
+                Segment::new(
+                    t("Specific apps"),
+                    t("Buffer only while an app from the list runs"),
+                ),
+                Segment::new(
+                    t("Manual"),
+                    t("Buffer only after you press Start recording"),
+                ),
+            ],
+            Some(mode_ix),
+            size::PROVIDER_W,
+            look,
+            move |ix, _, cx| {
+                entity.update(cx, |this, cx| {
+                    this.edit(cx, |c| {
+                        c.capture = match (ix, &c.capture) {
+                            (0, CaptureMode::Desktop { .. })
+                            | (1, CaptureMode::Allowlist { .. }) => c.capture.clone(),
+                            (0, _) => CaptureMode::default(),
+                            (1, _) => CaptureMode::Allowlist { apps: Vec::new() },
+                            _ => CaptureMode::Manual,
+                        };
+                    });
+                });
+            },
+        );
+        let hint = match mode_ix {
+            0 => t("Clip Discord jokes and browser moments too, no game needed."),
+            1 => t("The encoder runs only while one of these apps runs."),
+            _ => t(
+                "Nothing records until you resume from the tray, the status bar or `revry resume`.",
+            ),
+        };
+        let mode = self.with_revert(
+            mode,
+            "capture-mode",
+            mode_ix != 0,
+            |this, cx| this.edit(cx, |c| c.capture = CaptureMode::default()),
+            cx,
+        );
+        let mut rows =
+            vec![setting_row(t("Mode"), Some(hint.into()), mode, look).into_any_element()];
+        match &self.draft.capture {
+            CaptureMode::Desktop { monitor } => {
+                rows.push(self.monitor_row(monitor, look, cx).into_any_element())
             }
-            Category::Capture => t("What Revry keeps in the replay buffer, and when."),
-            Category::Audio => t("How app sound splits into the tracks of a clip."),
-            Category::Saving => t("Where clips go, their format, and how you save one."),
-            Category::Appearance => {
-                t("Theme, type and size. They change at once and stay on this PC.")
+            CaptureMode::Allowlist { apps } => {
+                rows.push(self.allowlist_row(apps, look, cx).into_any_element())
             }
-            Category::Updates => t("The version, and when Revry looks for a new one."),
-            Category::Help => t("Check that Revry works, find its logs, report a bug."),
-            Category::Setup => t("Go through the first-time setup again."),
-            Category::About => t("What Revry is, and where to find it."),
+            CaptureMode::Manual => {}
         }
+        rows
     }
 
     fn recording_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -121,7 +197,7 @@ impl Setup {
             } else {
                 BUFFER_CHOICES.iter().position(|s| *s == buffer)
             },
-            size::SEGMENT_MID_W,
+            size::SEGMENT_W,
             look,
             move |ix, window, cx| {
                 entity.update(cx, |this, cx| match BUFFER_CHOICES.get(ix) {
@@ -150,7 +226,7 @@ impl Setup {
             } else {
                 FPS_CHOICES.iter().position(|f| *f == fps)
             },
-            size::SEGMENT_MID_W,
+            size::SEGMENT_W,
             look,
             move |ix, window, cx| {
                 entity.update(cx, |this, cx| match FPS_CHOICES.get(ix) {
@@ -172,7 +248,7 @@ impl Setup {
                 Segment::new(t("Small"), t("Smaller files, softer picture")),
             ],
             quality.map(|q| q as usize),
-            size::SEGMENT_WIDE_W,
+            size::SEGMENT_MID_W,
             look,
             move |ix, _, cx| {
                 let v = Quality::ALL[ix].value(base_quality);
@@ -196,76 +272,181 @@ impl Setup {
             )
             .into(),
         };
+        let buffer_control = v_flex()
+            .max_w_full()
+            .items_end()
+            .gap(space::SM)
+            .child(buffer_control)
+            .when(buffer_custom, |el| {
+                el.child(self.num_input(Num::Buffer, t("s, or m:ss"), None, look))
+            });
+        let fps_control = v_flex()
+            .max_w_full()
+            .items_end()
+            .gap(space::SM)
+            .child(fps_control)
+            .when(fps_custom, |el| {
+                el.child(self.num_input(Num::Fps, "fps", None, look))
+            });
         vec![
             setting_row(
                 t("Replay length"),
                 Some(buffer_hint),
-                v_flex()
-                    .max_w_full()
-                    .items_end()
-                    .gap(space::SM)
-                    .child(buffer_control)
-                    .when(buffer_custom, |el| {
-                        el.child(self.num_input(Num::Buffer, t("s, or m:ss"), None, look))
-                    }),
+                self.with_revert(
+                    buffer_control,
+                    "buffer",
+                    self.draft.buffer_seconds.is_some(),
+                    |this, cx| {
+                        this.leave_custom(Num::Buffer);
+                        this.edit(cx, |c| c.buffer_seconds = None);
+                    },
+                    cx,
+                ),
                 look,
             )
             .into_any_element(),
             setting_row(
                 t("Frame rate"),
                 Some(t("Match your game or monitor.").into()),
-                v_flex()
-                    .max_w_full()
-                    .items_end()
-                    .gap(space::SM)
-                    .child(fps_control)
-                    .when(fps_custom, |el| {
-                        el.child(self.num_input(Num::Fps, "fps", None, look))
-                    }),
+                self.with_revert(
+                    fps_control,
+                    "fps",
+                    self.draft.encode.fps.is_some(),
+                    |this, cx| {
+                        this.leave_custom(Num::Fps);
+                        this.edit(cx, |c| c.encode.fps = None);
+                    },
+                    cx,
+                ),
                 look,
             )
             .into_any_element(),
-            setting_row(t("Quality"), Some(quality_hint), quality_control, look).into_any_element(),
+            setting_row(
+                t("Quality"),
+                Some(quality_hint),
+                self.with_revert(
+                    quality_control,
+                    "quality",
+                    self.draft.encode.quality.is_some(),
+                    |this, cx| {
+                        this.edit(cx, |c| c.encode.quality = None);
+                        this.sync_inputs = true;
+                    },
+                    cx,
+                ),
+                look,
+            )
+            .into_any_element(),
         ]
     }
 
-    pub(super) fn close_action_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
-        let close_selected = match self.close_action {
-            None => Some(0),
-            Some(CloseAction::Tray) => Some(1),
-            Some(CloseAction::Quit) => Some(2),
-        };
+    /// The GPU summary, the GPU selector, software encoding and the
+    /// Advanced Encoder drawer.
+    fn gpu_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let current = self.draft.gpu.clone();
+        let choices = setup::gpu_choices(&self.gpus, current.as_deref());
+        let selected = setup::gpu_choice_index(&choices, current.as_deref());
+        let values: Vec<Option<String>> = choices.iter().map(|(v, _)| v.clone()).collect();
         let entity = cx.entity();
-        let close_control = segmented(
-            "close-action",
-            vec![
-                Segment::new(t("Ask"), t("Ask what to do when closing the window")),
-                Segment::new(t("Tray"), t("Minimize to tray and keep recording")),
-                Segment::new(t("Quit"), t("Stop the daemon and quit Revry completely")),
-            ],
-            close_selected,
-            size::SEGMENT_WIDE_W,
+        let selector = segmented(
+            "gpu-choice",
+            choices
+                .into_iter()
+                .map(|(value, label)| {
+                    let tip: SharedString = match value.as_deref() {
+                        None => {
+                            t("Revry picks the GPU: a discrete GPU with an encoder first").into()
+                        }
+                        Some("igpu") => {
+                            t("Encode on the integrated GPU and keep the other GPU free").into()
+                        }
+                        Some(pci) => tf("Encode on the GPU {0}", &[&pci]).into(),
+                    };
+                    Segment::new(label, tip)
+                })
+                .collect(),
+            selected,
+            size::SEGMENT_W,
             look,
             move |ix, _, cx| {
-                let action = match ix {
-                    1 => Some(CloseAction::Tray),
-                    2 => Some(CloseAction::Quit),
-                    _ => None,
-                };
-                entity.update(cx, |this, cx| {
-                    this.close_action = action;
-                    cx.emit(SetupEvent::CloseAction(action));
-                    cx.notify();
-                });
+                let value = values[ix].clone();
+                entity.update(cx, |this, cx| this.edit(cx, |c| c.gpu = value));
             },
         );
-        setting_row(
-            t("When closing window"),
-            Some(t("Choose whether clicking X keeps recording in the tray or quits Revry.").into()),
-            close_control,
-            look,
-        )
-        .into_any_element()
+        let software = self.draft.encode.software;
+        let open = self.advanced;
+        let drawer = v_flex()
+            .id("advanced")
+            .w_full()
+            .gap(space::MD)
+            .child(
+                Button::new("advanced-toggle")
+                    .ghost()
+                    .small()
+                    .icon(if open {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    })
+                    .label(t("Advanced Encoder (Codec, CQP, NVENC Preset)"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.advanced = !open;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Collapsible::new()
+                    .motion_id("advanced-drawer")
+                    .open(open)
+                    .content(
+                        v_flex()
+                            .id("advanced-body")
+                            .w_full()
+                            .gap(space::MD)
+                            .children(self.recording_advanced(look, cx))
+                            .test_support(),
+                    ),
+            );
+        vec![
+            self.gpu_summary(look),
+            setting_row(
+                t("Encoding GPU"),
+                Some(t("Auto uses the discrete GPU. Pick one to keep another free.").into()),
+                self.with_revert(
+                    selector,
+                    "gpu",
+                    self.draft.gpu.is_some(),
+                    |this, cx| this.edit(cx, |c| c.gpu = None),
+                    cx,
+                ),
+                look,
+            )
+            .into_any_element(),
+            setting_row(
+                t("Software encoding (libx264)"),
+                Some(
+                    t("For GPUs without a hardware encoder. Records on the CPU with libx264.")
+                        .into(),
+                ),
+                self.with_revert(
+                    Switch::new("encode-software")
+                        .checked(software)
+                        .label(on_off(software))
+                        .tooltip(t("Encode on the CPU instead of the GPU"))
+                        .on_click(cx.listener(|this, on: &bool, _, cx| {
+                            let on = *on;
+                            this.edit(cx, |c| c.encode.software = on);
+                        })),
+                    "software",
+                    software,
+                    |this, cx| this.edit(cx, |c| c.encode.software = false),
+                    cx,
+                ),
+                look,
+            )
+            .into_any_element(),
+            drawer.into_any_element(),
+        ]
     }
 
     /// A number field with its unit and, after the user left it, its error.
@@ -305,6 +486,7 @@ impl Setup {
             .into_any_element()
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn num_row(
         &self,
         num: Num,
@@ -313,12 +495,27 @@ impl Setup {
         hint: String,
         disabled: Option<&'static str>,
         look: &Look,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         let hint = match disabled {
             Some(reason) => format!("{hint} {reason}"),
             None => hint,
         };
-        let control = self.num_input(num, unit, disabled, look);
+        let control = self.with_revert(
+            self.num_input(num, unit, disabled, look),
+            match num {
+                Num::Quality => "num-quality",
+                Num::Bitrate => "num-bitrate",
+                Num::BFrames => "num-bframes",
+                _ => "num-gop",
+            },
+            num.get(&self.draft).is_some(),
+            move |this, cx| {
+                this.edit(cx, |c| num.set(c, None));
+                this.sync_inputs = true;
+            },
+            cx,
+        );
         setting_row(title, Some(hint.into()), control, look).into_any_element()
     }
 
@@ -430,6 +627,28 @@ impl Setup {
                 });
             },
         );
+        let e = &self.draft.encode;
+        let codec_control = self.with_revert(
+            codec_control,
+            "codec",
+            e.codec.is_some(),
+            |this, cx| this.edit(cx, |c| c.encode.codec = None),
+            cx,
+        );
+        let rc_control = self.with_revert(
+            rc_control,
+            "rate-control",
+            e.rate_control.is_some(),
+            |this, cx| this.edit(cx, |c| c.encode.rate_control = None),
+            cx,
+        );
+        let preset_control = self.with_revert(
+            preset_control,
+            "nvenc-preset",
+            e.preset.is_some(),
+            |this, cx| this.edit(cx, |c| c.encode.preset = None),
+            cx,
+        );
         let profile_value = |v: Option<u32>| v.map_or(t("no value").to_string(), |v| v.to_string());
         let r = profile.as_ref();
         vec![
@@ -459,6 +678,7 @@ impl Setup {
                 ),
                 None,
                 look,
+                cx,
             ),
             self.num_row(
                 Num::Bitrate,
@@ -473,6 +693,7 @@ impl Setup {
                 rc.eq_ignore_ascii_case("cqp")
                     .then_some(t("CQP does not use it.")),
                 look,
+                cx,
             ),
             setting_row(
                 t("NVENC preset"),
@@ -495,6 +716,7 @@ impl Setup {
                 ),
                 None,
                 look,
+                cx,
             ),
             self.num_row(
                 Num::Gop,
@@ -506,47 +728,33 @@ impl Setup {
                 ),
                 None,
                 look,
+                cx,
             ),
         ]
     }
 
-    pub(super) fn start_with_system_row(
-        &self,
-        title: &'static str,
-        look: &Look,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let on = self.start_with_system;
-        setting_row(
-            title,
-            Some(t("Record from login, with no window open.").into()),
-            Switch::new("start-with-system")
-                .checked(on)
-                .label(if on { t("On") } else { t("Off") })
-                .tooltip(t("Start the replay buffer when you log in"))
-                .on_click(cx.listener(|this, on: &bool, _, cx| {
-                    this.start_with_system = *on;
-                    cx.emit(SetupEvent::StartWithSystem(*on));
-                    cx.notify();
-                })),
-            look,
-        )
-        .into_any_element()
-    }
+    // Audio.
 
     pub(super) fn record_mic_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let on = self.draft.record_mic;
+        let default = Config::default().record_mic;
         setting_row(
             t("Record microphone"),
             Some(t("Off: no Mic track and the microphone is not opened.").into()),
-            Switch::new("record-mic")
-                .checked(on)
-                .label(if on { t("On") } else { t("Off") })
-                .tooltip(t("Record the microphone as its own track"))
-                .on_click(cx.listener(|this, on: &bool, _, cx| {
-                    let on = *on;
-                    this.edit(cx, |c| c.record_mic = on);
-                })),
+            self.with_revert(
+                Switch::new("record-mic")
+                    .checked(on)
+                    .label(on_off(on))
+                    .tooltip(t("Record the microphone as its own track"))
+                    .on_click(cx.listener(|this, on: &bool, _, cx| {
+                        let on = *on;
+                        this.edit(cx, |c| c.record_mic = on);
+                    })),
+                "record-mic",
+                on != default,
+                move |this, cx| this.edit(cx, |c| c.record_mic = default),
+                cx,
+            ),
             look,
         )
         .into_any_element()
@@ -595,7 +803,7 @@ impl Setup {
                                     selected,
                                     |el| {
                                         el.child(
-                                            gpui_kit::component::Icon::new(IconName::Check)
+                                            Icon::new(IconName::Check)
                                                 .small()
                                                 .text_color(look.c(|p| p.text)),
                                         )
@@ -636,227 +844,435 @@ impl Setup {
         .into_any_element()
     }
 
-    fn exclude_apps_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
-        let setup = cx.entity();
-        let entity = setup.clone();
-        let look_copy = *look;
-        let picker = gpui_kit::component::popover::Popover::new("exclude-running-popover")
-            .anchor(gpui_kit::Anchor::TopLeft)
-            .trigger(
-                Button::new("pick-exclude-app")
-                    .outline()
-                    .label(t("Pick a running app"))
-                    .dropdown_caret(true)
-                    .tooltip(t("Choose a running app to exclude from audio capture"))
-                    .selected(self.exclude_picker_open),
-            )
-            .open(self.exclude_picker_open)
-            .on_open_change(move |open, _, cx| {
-                entity.update(cx, |this, cx| this.set_exclude_picker_open(*open, cx));
-            })
-            .content(move |_, _, cx| {
-                let this = setup.read(cx);
-                let excluded: Vec<String> = this
-                    .draft
-                    .audio_exclude
-                    .iter()
-                    .map(|a| a.to_lowercase())
-                    .collect();
-                let body: AnyElement = match &this.running {
-                    super::Running::Loading => h_flex()
-                        .id("exclude-running-loading")
-                        .gap(space::SM)
-                        .child(reveal(
-                            div().child(
-                                Spinner::new().xsmall().color(look_copy.c(|p| p.text_muted)),
-                            ),
-                            "exclude-running-spin",
-                            cx,
-                        ))
-                        .child(note(t("Looking for running apps"), &look_copy))
-                        .into_any_element(),
-                    super::Running::Ready(list) if list.is_empty() => v_flex()
-                        .items_start()
-                        .gap(space::SM)
-                        .child(note(t("No running apps found."), &look_copy))
-                        .into_any_element(),
-                    super::Running::Ready(list) => v_flex()
-                        .id("exclude-running-list")
-                        .max_h(size::PICKER_H)
-                        .overflow_y_scroll()
-                        .border_1()
-                        .border_color(look_copy.c(|p| p.border))
-                        .rounded(size::RADIUS)
-                        .children(list.iter().enumerate().map(|(ix, app)| {
-                            let is_added = excluded.contains(&app.name.to_lowercase());
-                            let setup = setup.clone();
-                            let name = app.name.clone();
-                            running_row(app, ix, is_added, &look_copy).child(
-                                Button::new(("pick-exclude-running", ix))
-                                    .small()
-                                    .outline()
-                                    .label(if is_added {
-                                        t("Excluded")
-                                    } else {
-                                        t("Exclude")
-                                    })
-                                    .disabled(is_added)
-                                    .tooltip(tf("Never record audio from {0}", &[&name]))
-                                    .on_click(move |_, _, cx| {
-                                        setup
-                                            .update(cx, |this, cx| this.pick_exclude_app(&name, cx))
-                                    }),
-                            )
-                        }))
-                        .into_any_element(),
-                };
-                v_flex()
-                    .w(size::POPOVER_W)
-                    .gap(space::SM)
-                    .child(
-                        div()
-                            .text_size(text::BODY)
-                            .text_color(look_copy.c(|p| p.text))
-                            .child(t("Exclude a running app")),
-                    )
-                    .child(body)
-            });
-        let chips = self
-            .draft
-            .audio_exclude
-            .iter()
-            .enumerate()
-            .map(|(ix, app)| {
-                h_flex()
-                    .id(("exclude-chip", ix))
-                    .gap(space::XS)
-                    .pl(space::SM)
-                    .h(size::SEGMENT_H)
-                    .border_1()
-                    .border_color(look.c(|p| p.border))
-                    .rounded(size::RADIUS)
-                    .bg(look.c(|p| p.canvas))
-                    .child(
-                        div()
-                            .font_features(crate::fonts::tnum())
-                            .text_size(text::DETAIL)
-                            .text_color(look.c(|p| p.text))
-                            .child(app.clone()),
-                    )
-                    .child(
-                        Button::new(("remove-exclude-app", ix))
-                            .ghost()
-                            .small()
-                            .icon(IconName::Close)
-                            .tooltip(tf("Remove {0}", &[app]))
-                            .on_click(
-                                cx.listener(move |this, _, _, cx| this.remove_exclude_app(ix, cx)),
-                            ),
-                    )
-                    .test_support()
-            });
-        let editor = v_flex()
+    // Clips & Hotkeys.
+
+    /// A daemon switch of Clips & Storage with its ↺.
+    #[allow(clippy::too_many_arguments)]
+    fn clip_switch(
+        &self,
+        id: &'static str,
+        title: &'static str,
+        desc: Option<&'static str>,
+        get: fn(&mut Config) -> &mut bool,
+        on: bool,
+        default: bool,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let switch = Switch::new(id)
+            .checked(on)
+            .label(on_off(on))
+            .on_click(cx.listener(move |this, on: &bool, _, cx| {
+                let on = *on;
+                this.edit(cx, |c| *get(c) = on);
+            }));
+        setting_row(
+            title,
+            desc.map(Into::into),
+            self.with_revert(
+                switch,
+                id,
+                on != default,
+                move |this, cx| this.edit(cx, |c| *get(c) = default),
+                cx,
+            ),
+            look,
+        )
+        .into_any_element()
+    }
+
+    fn clips_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let d = Config::default();
+        vec![
+            self.folder_row(look, cx),
+            self.container_row(look, cx),
+            self.clip_switch(
+                "organize-by-game",
+                t("Sort clips into game folders"),
+                Some(t("Each clip goes into a subfolder named after the game.")),
+                |c| &mut c.organize_by_game,
+                self.draft.organize_by_game,
+                d.organize_by_game,
+                look,
+                cx,
+            ),
+            self.clip_switch(
+                "notify",
+                t("Desktop notification on save"),
+                None,
+                |c| &mut c.notify,
+                self.draft.notify,
+                d.notify,
+                look,
+                cx,
+            ),
+        ]
+    }
+
+    /// The two columns: global daemon keys and the in-app shortcuts.
+    fn hotkey_columns(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+        let heading = |label: &'static str| note(label, look).pb(space::XS);
+        let mut global = vec![
+            self.key_row(HotkeyField::Save, look, cx),
+            self.key_row(HotkeyField::ToggleBuffer, look, cx),
+            self.key_row(HotkeyField::ToggleRecording, look, cx),
+        ];
+        if !cfg!(windows) {
+            global.push(self.evdev_row(look, cx));
+        }
+        let shortcuts: Vec<AnyElement> = (0..SHORTCUTS.len())
+            .map(|ix| self.shortcut_row(ix, look, cx))
+            .chain([
+                setting_row(t("Mute track 1 to 4"), None, keycap("Alt+1..4", look), look)
+                    .into_any_element(),
+            ])
+            .collect();
+        h_flex()
+            .id("hotkey-columns")
+            .w_full()
             .items_start()
-            .gap(space::SM)
-            .child(picker)
+            .gap(space::XL)
             .child(
-                h_flex()
-                    .gap(space::SM)
-                    .when_some(self.inputs.exclude_app.clone(), |el, input| {
-                        el.child(
-                            div()
-                                .w(size::FIELD_W)
-                                .child(Input::new(&input).id("exclude-app-input")),
-                        )
-                    })
-                    .child(
-                        Button::new("add-exclude-app")
-                            .outline()
-                            .icon(IconName::Plus)
-                            .label(t("Add"))
-                            .tooltip(t("Exclude this app from audio capture (Enter)"))
-                            .on_click(cx.listener(|this, _, _, cx| this.add_exclude_app(cx))),
-                    ),
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(space::MD)
+                    .child(heading(t("Global (Daemon)")))
+                    .children(global),
             )
-            .when_some(self.exclude_error, |el, e| {
-                el.child(error_line("exclude-app-error", e, look))
-            })
-            .map(|el| {
-                if self.draft.audio_exclude.is_empty() {
-                    el.child(note(
-                        t("No excluded apps. Add an app (e.g. spotify) to never record its audio."),
-                        look,
-                    ))
+            .child(
+                div()
+                    .w(size::HAIRLINE)
+                    .self_stretch()
+                    .bg(look.c(|p| p.border)),
+            )
+            .child(
+                v_flex()
+                    .id("app-shortcuts")
+                    .flex_1()
+                    .min_w_0()
+                    .gap(space::MD)
+                    .child(heading(t("In-App Shortcuts")))
+                    .children(shortcuts),
+            )
+            .into_any_element()
+    }
+
+    /// One in-app shortcut: its key cap records a new key on click.
+    fn shortcut_row(&self, ix: usize, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+        let shortcut = &SHORTCUTS[ix];
+        let key = shortcut.key_in(&self.shortcuts).to_string();
+        let control: AnyElement = if self.recording_key == Some(KeyTarget::App(ix)) {
+            v_flex()
+                .items_end()
+                .gap(space::XS)
+                .child(
+                    h_flex()
+                        .id("shortcut-recorder")
+                        .track_focus(&self.key_focus)
+                        .key_context("KeyRecorder")
+                        .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+                            this.on_key(ev, window, cx)
+                        }))
+                        .h(size::SEGMENT_H)
+                        .px(space::SM)
+                        .border_2()
+                        .border_color(look.c(|p| p.focus))
+                        .rounded(size::RADIUS)
+                        .child(note(t("Press the new key"), look))
+                        .test_support(),
+                )
+                .when_some(self.key_error, |el, e| {
+                    el.child(error_line("shortcut-error", e, look))
+                })
+                .into_any_element()
+        } else {
+            Button::new(("shortcut", ix))
+                .outline()
+                .small()
+                .label(setup::shortcut_label(&key))
+                .tooltip(t("Click, then press the new key"))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.start_key_recording(KeyTarget::App(ix), window, cx)
+                }))
+                .into_any_element()
+        };
+        let control = self.with_revert(
+            control,
+            shortcut.id,
+            key != shortcut.key,
+            move |this, cx| {
+                let _ = this.set_shortcut(ix, None, cx);
+            },
+            cx,
+        );
+        setting_row((shortcut.label)(), None, control, look).into_any_element()
+    }
+
+    // App & Appearance. These write `ui.toml` at once.
+
+    pub(super) fn close_action_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+        let close_selected = match self.close_action {
+            None => Some(0),
+            Some(CloseAction::Tray) => Some(1),
+            Some(CloseAction::Quit) => Some(2),
+        };
+        let entity = cx.entity();
+        let close_control = segmented(
+            "close-action",
+            vec![
+                Segment::new(t("Ask"), t("Ask what to do when closing the window")),
+                Segment::new(
+                    t("Minimize to Tray"),
+                    t("Minimize to tray and keep recording"),
+                ),
+                Segment::new(t("Quit"), t("Stop the daemon and quit Revry completely")),
+            ],
+            close_selected,
+            size::SEGMENT_WIDE_W,
+            look,
+            move |ix, _, cx| {
+                let action = match ix {
+                    1 => Some(CloseAction::Tray),
+                    2 => Some(CloseAction::Quit),
+                    _ => None,
+                };
+                entity.update(cx, |this, cx| this.set_close_action(action, cx));
+            },
+        );
+        setting_row(
+            t("When closing window"),
+            Some(t("Choose whether clicking X keeps recording in the tray or quits Revry.").into()),
+            self.with_revert(
+                close_control,
+                "close-action",
+                self.close_action.is_some(),
+                |this, cx| this.set_close_action(None, cx),
+                cx,
+            ),
+            look,
+        )
+        .into_any_element()
+    }
+
+    fn set_close_action(&mut self, action: Option<CloseAction>, cx: &mut Context<Self>) {
+        self.close_action = action;
+        cx.emit(SetupEvent::CloseAction(action));
+        cx.notify();
+    }
+
+    fn set_start_with_system(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.start_with_system = on;
+        cx.emit(SetupEvent::StartWithSystem(on));
+        cx.notify();
+    }
+
+    pub(super) fn start_with_system_row(
+        &self,
+        title: &'static str,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let on = self.start_with_system;
+        let default = Prefs::default().start_with_system;
+        setting_row(
+            title,
+            Some(t("Record from login, with no window open.").into()),
+            self.with_revert(
+                Switch::new("start-with-system")
+                    .checked(on)
+                    .label(on_off(on))
+                    .tooltip(t("Start the replay buffer when you log in"))
+                    .on_click(
+                        cx.listener(|this, on: &bool, _, cx| this.set_start_with_system(*on, cx)),
+                    ),
+                "start-with-system",
+                on != default,
+                move |this, cx| this.set_start_with_system(default, cx),
+                cx,
+            ),
+            look,
+        )
+        .into_any_element()
+    }
+
+    /// Set the accent and apply it. `sync` writes it into the hex field
+    /// (a preset or ↺; not while the user types there).
+    pub(super) fn set_accent(&mut self, hex: String, sync: bool, cx: &mut Context<Self>) {
+        if self.accent.eq_ignore_ascii_case(&hex) {
+            return;
+        }
+        self.accent = hex.clone();
+        self.sync_inputs |= sync;
+        cx.emit(SetupEvent::Accent(hex));
+        cx.notify();
+    }
+
+    fn accent_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+        let current = tokens::parse_hex(&self.accent).unwrap_or(tokens::DEFAULT_ACCENT);
+        let dots = ACCENTS.iter().enumerate().map(|(ix, hex)| {
+            let rgb = tokens::parse_hex(hex).unwrap_or(tokens::DEFAULT_ACCENT);
+            div()
+                .id(("accent", ix))
+                .size(size::PILL_H)
+                .rounded_full()
+                .cursor_pointer()
+                .bg(tokens::color(rgb))
+                .border_2()
+                .border_color(if rgb == current {
+                    look.c(|p| p.text)
                 } else {
+                    look.c(|p| p.border)
+                })
+                .on_click(
+                    cx.listener(move |this, _, _, cx| this.set_accent(hex.to_string(), true, cx)),
+                )
+        });
+        let control = h_flex().gap(space::SM).children(dots).child(
+            h_flex()
+                .gap(space::XS)
+                .child(
+                    div()
+                        .id("accent-preview")
+                        .flex_shrink_0()
+                        .size(size::ICON)
+                        .rounded_full()
+                        .bg(tokens::color(current)),
+                )
+                .when_some(self.inputs.accent.clone(), |el, input| {
                     el.child(
-                        h_flex()
-                            .id("exclude-chips")
-                            .flex_wrap()
-                            .gap(space::SM)
-                            .children(chips),
+                        div()
+                            .w(size::NUMBER_W)
+                            .child(Input::new(&input).id("accent-input")),
                     )
-                }
-            });
-        setting_block(
-            t("Excluded apps"),
-            Some(t("Apps whose audio is never recorded.").into()),
-            editor,
-            look,
-        )
-        .into_any_element()
-    }
-
-    fn notify_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
-        let notify = self.draft.notify;
+                }),
+        );
+        let default = Prefs::default().accent;
+        let changed = current != tokens::DEFAULT_ACCENT;
         setting_row(
-            t("Notification"),
-            Some(t("A desktop notification with the file name.").into()),
-            Switch::new("notify")
-                .checked(notify)
-                .label(if notify { t("On") } else { t("Off") })
-                .tooltip(t("Show a notification when a clip is saved"))
-                .on_click(cx.listener(|this, on: &bool, _, cx| {
-                    let on = *on;
-                    this.edit(cx, |c| c.notify = on);
-                })),
+            t("Accent Color"),
+            None,
+            self.with_revert(
+                control,
+                "accent",
+                changed,
+                move |this, cx| this.set_accent(default.clone(), true, cx),
+                cx,
+            ),
             look,
         )
         .into_any_element()
     }
 
-    fn organize_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
-        let on = self.draft.organize_by_game;
-        setting_row(
-            t("Sort clips into game folders"),
-            Some(t("Each clip goes into a subfolder named after the game.").into()),
-            Switch::new("organize-by-game")
-                .checked(on)
-                .label(if on { t("On") } else { t("Off") })
-                .tooltip(t("Save clips in a folder per game"))
-                .on_click(cx.listener(|this, on: &bool, _, cx| {
-                    let on = *on;
-                    this.edit(cx, |c| c.organize_by_game = on);
-                })),
+    fn app_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let entity = cx.entity();
+        let themes = segmented(
+            "theme",
+            ThemeName::ALL
+                .iter()
+                .map(|th| Segment::new(th.label(), tf("Use the {0} theme", &[&th.label()])))
+                .collect(),
+            ThemeName::ALL.iter().position(|t| *t == self.look),
+            size::THEME_W,
             look,
-        )
-        .into_any_element()
+            move |ix, _, cx| {
+                entity.update(cx, |_, cx| cx.emit(SetupEvent::Look(ThemeName::ALL[ix])));
+            },
+        );
+        let entity = cx.entity();
+        let scales = segmented(
+            "ui-scale",
+            UiScale::ALL
+                .iter()
+                .map(|s| {
+                    let label = format!("{}%", s.percent());
+                    let tip = tf("Show the interface at {0}", &[&label]);
+                    Segment::new(label, tip)
+                })
+                .collect(),
+            UiScale::ALL.iter().position(|s| *s == look.scale),
+            size::SEGMENT_W,
+            look,
+            move |ix, _, cx| {
+                entity.update(cx, |_, cx| cx.emit(SetupEvent::Scale(UiScale::ALL[ix])));
+            },
+        );
+        let tint = self.tint_icons;
+        vec![
+            setting_row(
+                t("Theme"),
+                None,
+                self.with_revert(
+                    themes,
+                    "theme",
+                    self.look != ThemeName::default(),
+                    |_, cx| cx.emit(SetupEvent::Look(ThemeName::default())),
+                    cx,
+                ),
+                look,
+            )
+            .into_any_element(),
+            self.accent_row(look, cx),
+            setting_row(
+                t("Tint app & tray icons with accent"),
+                None,
+                self.with_revert(
+                    Switch::new("tint-icons")
+                        .checked(tint)
+                        .label(on_off(tint))
+                        .on_click(cx.listener(|this, on: &bool, _, cx| {
+                            this.tint_icons = *on;
+                            cx.emit(SetupEvent::TintIcons(*on));
+                            cx.notify();
+                        })),
+                    "tint-icons",
+                    !tint,
+                    |this, cx| {
+                        this.tint_icons = true;
+                        cx.emit(SetupEvent::TintIcons(true));
+                        cx.notify();
+                    },
+                    cx,
+                ),
+                look,
+            )
+            .into_any_element(),
+            setting_row(
+                t("Interface size"),
+                None,
+                self.with_revert(
+                    scales,
+                    "ui-scale",
+                    look.scale != UiScale::default(),
+                    |_, cx| cx.emit(SetupEvent::Scale(UiScale::default())),
+                    cx,
+                ),
+                look,
+            )
+            .into_any_element(),
+            self.language_row(look, cx),
+        ]
     }
 
-    pub(super) fn language_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+    fn set_language_pref(&mut self, lang: Language, cx: &mut Context<Self>) {
+        self.language = lang;
+        self.language_picker_open = false;
+        cx.emit(SetupEvent::Language(lang));
+        cx.notify();
+    }
+
+    fn language_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let setup = cx.entity();
         let entity = setup.clone();
         let look_copy = *look;
         let current_label: SharedString = match self.language {
-            Language::Auto => format!(
-                "{} ({})",
-                t("System default"),
-                Language::Auto.resolve().native_name()
-            )
-            .into(),
+            Language::Auto => {
+                format!("{} ({})", t("Auto"), Language::Auto.resolve().native_name()).into()
+            }
             lang => lang.native_name().into(),
         };
         let picker = gpui_kit::component::popover::Popover::new("language-popover")
-            .anchor(gpui_kit::Anchor::TopLeft)
+            .anchor(gpui_kit::Anchor::TopRight)
             .trigger(
                 Button::new("language-picker")
                     .outline()
@@ -883,7 +1299,7 @@ impl Setup {
                         let selected = lang == selected_lang;
                         let setup = setup.clone();
                         let label: SharedString = if lang == Language::Auto {
-                            t("System default").into()
+                            t("Auto").into()
                         } else {
                             lang.native_name().into()
                         };
@@ -900,7 +1316,7 @@ impl Setup {
                                         selected,
                                         |el| {
                                             el.child(
-                                                gpui_kit::component::Icon::new(IconName::Check)
+                                                Icon::new(IconName::Check)
                                                     .small()
                                                     .text_color(look_copy.c(|p| p.text)),
                                             )
@@ -917,504 +1333,86 @@ impl Setup {
                                     ),
                             )
                             .on_click(move |_, _, cx| {
-                                setup.update(cx, |this, cx| {
-                                    this.language = lang;
-                                    this.language_picker_open = false;
-                                    cx.emit(SetupEvent::Language(lang));
-                                    cx.notify();
-                                });
+                                setup.update(cx, |this, cx| this.set_language_pref(lang, cx));
                             })
                     }))
                     .test_support()
             });
         setting_row(
             t("Language"),
-            Some(t("Display language. Changes take effect immediately.").into()),
-            picker,
-            look,
-        )
-        .into_any_element()
-    }
-
-    pub(super) fn theme_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
-        let theme = self.look;
-        let entity = cx.entity();
-        let themes = segmented(
-            "theme",
-            ThemeName::ALL
-                .iter()
-                .map(|th| Segment::new(th.label(), tf("Use the {0} theme", &[&th.label()])))
-                .collect(),
-            ThemeName::ALL.iter().position(|t| *t == theme),
-            size::THEME_W,
-            look,
-            move |ix, _, cx| {
-                entity.update(cx, |_, cx| cx.emit(SetupEvent::Look(ThemeName::ALL[ix])));
-            },
-        );
-        setting_row(
-            t("Theme"),
-            Some(t("OLED is near black for OLED screens.").into()),
-            themes,
-            look,
-        )
-        .into_any_element()
-    }
-
-    fn appearance_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let entity = cx.entity();
-        let scales = segmented(
-            "ui-scale",
-            UiScale::ALL
-                .iter()
-                .map(|s| {
-                    let label = format!("{} %", s.percent());
-                    let tip = tf("Show the interface at {0}", &[&label]);
-                    Segment::new(label, tip)
-                })
-                .collect(),
-            UiScale::ALL.iter().position(|s| *s == look.scale),
-            size::SEGMENT_MID_W,
-            look,
-            move |ix, _, cx| {
-                entity.update(cx, |_, cx| cx.emit(SetupEvent::Scale(UiScale::ALL[ix])));
-            },
-        );
-        vec![
-            self.language_row(look, cx),
-            self.theme_row(look, cx),
-            setting_row(
-                t("Interface size"),
-                Some(t("All text and controls grow or shrink together.").into()),
-                scales,
-                look,
-            )
-            .into_any_element(),
-        ]
-    }
-
-    fn link_button(ix: usize, label: &'static str, cx: &mut Context<Self>) -> Button {
-        let url = LINKS[ix].1;
-        Button::new(("about-link", ix))
-            .outline()
-            .label(label)
-            .tooltip(url)
-            .on_click(cx.listener(move |_, _, _, cx| cx.open_url(url)))
-    }
-
-    fn updates_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut rows = vec![
-            setting_block(t("Version"), None, self.update_status(look, cx), look)
-                .into_any_element(),
-        ];
-        rows.extend(self.update_mode_rows(look, cx));
-        vec![settings_card("updates-card", None, rows, look)]
-    }
-
-    fn help_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let report = setting_row(
-            t("Found a bug?"),
-            Some(t("Open an issue on GitHub. Paste the diagnostics report into it.").into()),
-            Self::link_button(2, t("Report a bug"), cx),
-            look,
-        )
-        .into_any_element();
-        vec![settings_card(
-            "help-card",
             None,
-            vec![
-                self.diagnostics_row(look, cx),
-                self.logs_folder_row(look, cx),
-                report,
-            ],
-            look,
-        )]
-    }
-
-    fn setup_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let run = setting_row(
-            t("Run first-time setup again"),
-            Some(t("Open the first-launch setup with your current settings").into()),
-            Button::new("run-wizard")
-                .outline()
-                .icon(IconName::RotateCw)
-                .label(t("Run setup again"))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.run_setup_confirm = true;
-                    cx.notify();
-                })),
+            self.with_revert(
+                picker,
+                "language",
+                self.language != Language::Auto,
+                |this, cx| this.set_language_pref(Language::Auto, cx),
+                cx,
+            ),
             look,
         )
-        .into_any_element();
-        #[allow(unused_mut)]
-        let mut cards = vec![settings_card("setup-card", None, vec![run], look)];
-        #[cfg(not(target_os = "windows"))]
-        if let update::InstallKind::AppImage(image) = &self.opts.install {
-            cards.push(settings_card(
-                "uninstall-card",
-                None,
-                vec![self.uninstall_row(image, look, cx)],
-                look,
-            ));
-        }
-        cards
+        .into_any_element()
     }
 
-    /// The confirmation over the Setup page.
-    fn run_setup_dialog(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.run_setup_confirm {
-            return None;
-        }
-        let card = v_flex()
-            .id("run-setup-dialog")
-            .w(size::DIALOG_W)
-            .max_w_full()
-            .p(space::XL)
-            .gap(space::MD)
-            .bg(look.c(|p| p.panel))
-            .border_1()
-            .border_color(look.c(|p| p.border))
-            .rounded(size::RADIUS_LG)
-            .child(
-                div()
-                    .text_size(text::TITLE)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(look.c(|p| p.text))
-                    .child(t("Run first-time setup again?")),
-            )
-            .child(
-                div()
-                    .text_size(text::BODY)
-                    .text_color(look.c(|p| p.text_muted))
-                    .child(t(
-                        "Opens the first-time setup. Your clips and current settings stay until \
-                         you change them.",
-                    )),
-            )
-            .child(
-                h_flex()
-                    .gap(space::SM)
-                    .pt(space::XS)
-                    .child(
-                        Button::new("run-setup-yes")
-                            .primary()
-                            .label(t("Yes"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.run_setup_confirm = false;
-                                cx.emit(SetupEvent::RunWizard);
-                            })),
-                    )
-                    .child(
-                        Button::new("run-setup-no")
-                            .outline()
-                            .label(t("No"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.run_setup_confirm = false;
-                                cx.notify();
-                            })),
+    fn startup_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut rows = vec![
+            self.start_with_system_row(t("Start with system"), look, cx),
+            self.close_action_row(look, cx),
+        ];
+        if cfg!(target_os = "linux") {
+            let on = self.custom_titlebar;
+            let set = |this: &mut Self, on: bool, cx: &mut Context<Self>| {
+                this.custom_titlebar = on;
+                cx.emit(SetupEvent::CustomTitlebar(on));
+                cx.notify();
+            };
+            rows.push(
+                setting_row(
+                    t("Custom title bar (Linux)"),
+                    Some(
+                        t("Use client-side window decorations with integrated capture controls")
+                            .into(),
                     ),
-            )
-            .test_support();
-        let scrim = div()
-            .id("run-setup-overlay")
-            .absolute()
-            .inset_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(gpui_kit::black().opacity(0.6))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(enter(card, "run-setup-card", cx.reduce_motion()));
-        Some(reveal(scrim, "run-setup-in", cx))
-    }
-
-    fn about_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let icon = gpui_kit::img(std::sync::Arc::new(gpui_kit::Image::from_bytes(
-            gpui_kit::ImageFormat::Png,
-            include_bytes!("../../../../../assets/icons/hicolor/128x128.png").to_vec(),
-        )))
-        .flex_shrink_0()
-        .size(size::ABOUT_ICON);
-        let identity = h_flex()
-            .id("about-identity")
-            .w_full()
-            .gap(space::LG)
-            .py(space::SM)
-            .child(icon)
-            .child(
-                v_flex()
-                    .gap(space::XXS)
-                    .child(
-                        div()
-                            .text_size(text::TITLE)
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(look.c(|p| p.text))
-                            .child("Revry"),
-                    )
-                    .child(
-                        div()
-                            .id("about-version")
-                            .font_features(crate::fonts::tnum())
-                            .text_size(text::BODY)
-                            .text_color(look.c(|p| p.text))
-                            .child(tf("Version {0}", &[&update::VERSION]))
-                            .test_support(),
-                    )
-                    .child(note(
-                        t("Instant replay clips with hardware encoding."),
-                        look,
-                    ))
-                    .child(note(t("MIT license"), look)),
-            );
-        let links = h_flex()
-            .id("about-links")
-            .flex_wrap()
-            .gap(space::SM)
-            .child(Self::link_button(1, t("Releases"), cx))
-            .child(Self::link_button(3, t("Support on Ko-fi"), cx));
-        vec![
-            settings_card("about-card", None, vec![identity.into_any_element()], look),
-            settings_card(
-                "links-card",
-                None,
-                vec![
-                    setting_block(
-                        t("Links"),
-                        Some(t("Built with FFmpeg, PipeWire, GPUI and gpui-kit.").into()),
-                        links,
-                        look,
-                    )
-                    .into_any_element(),
-                ],
-                look,
-            ),
-        ]
-    }
-
-    /// Remove the AppImage from this PC: a button, then a confirmation.
-    #[cfg(not(target_os = "windows"))]
-    fn uninstall_row(
-        &self,
-        image: &std::path::Path,
-        look: &Look,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let body = if self.uninstall_confirm {
-            let image = image.to_path_buf();
-            let config = revry_core::config::config_path();
-            let config_dir = config.parent().unwrap_or(&config).display().to_string();
-            v_flex()
-                .w_full()
-                .items_start()
-                .gap(space::SM)
-                .child(
-                    div()
-                        .id("uninstall-confirm-text")
-                        .text_size(text::BODY)
-                        .text_color(look.c(|p| p.text))
-                        .child(tf(
-                            "Revry quits and deletes {0}. Your clips stay in {1}. \
-                             Your settings stay in {2}.",
-                            &[
-                                &image.display(),
-                                &self.draft.resolved_save_dir().display(),
-                                &config_dir,
-                            ],
-                        )),
+                    self.with_revert(
+                        Switch::new("custom-titlebar")
+                            .checked(on)
+                            .label(on_off(on))
+                            .on_click(
+                                cx.listener(move |this, on: &bool, _, cx| set(this, *on, cx)),
+                            ),
+                        "custom-titlebar",
+                        !on,
+                        move |this, cx| set(this, true, cx),
+                        cx,
+                    ),
+                    look,
                 )
-                .child(
-                    h_flex()
-                        .gap(space::SM)
-                        .child(
-                            Button::new("uninstall-confirm")
-                                .danger()
-                                .label(t("Remove Revry"))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.uninstall(image.clone(), cx)
-                                })),
-                        )
-                        .child(
-                            Button::new("uninstall-cancel")
-                                .outline()
-                                .label(t("Cancel"))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.uninstall_confirm = false;
-                                    cx.notify();
-                                })),
-                        ),
-                )
-        } else {
-            v_flex().w_full().items_start().gap(space::SM).child(
-                Button::new("uninstall")
-                    .danger()
-                    .label(t("Remove Revry from this PC"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.uninstall_confirm = true;
-                        cx.notify();
-                    })),
-            )
-        };
-        setting_block(
-            t("Remove Revry from this PC"),
-            Some(
-                t(
-                    "Deletes the Revry app file, its app menu entry and its start at login. \
-                   Your clips and settings stay.",
-                )
-                .into(),
-            ),
-            body.when_some(self.uninstall_error.clone(), |el, e| {
-                el.child(error_line("uninstall-error", e, look))
-            }),
-            look,
-        )
-        .into_any_element()
-    }
-
-    fn diagnostics_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
-        let running = self.diagnostics == Diagnostics::Running;
-        let has_output = matches!(
-            self.diagnostics,
-            Diagnostics::Ready(_) | Diagnostics::Failed(_)
-        );
-        let run_label = match self.diagnostics {
-            Diagnostics::Idle => t("Run diagnostics"),
-            Diagnostics::Running => t("Running..."),
-            Diagnostics::Ready(_) | Diagnostics::Failed(_) => t("Re-run"),
-        };
-        let copy_label = if self.diagnostics_copied {
-            t("Copied")
-        } else {
-            t("Copy for bug report")
-        };
-        let buttons = h_flex()
-            .flex_wrap()
-            .gap(space::SM)
-            .child(
-                Button::new("run-diagnostics")
-                    .outline()
-                    .label(run_label)
-                    .tooltip(t(
-                        "Run revry doctor to inspect GPU, capture, audio and daemon health",
-                    ))
-                    .disabled(running)
-                    .on_click(cx.listener(|this, _, _, cx| this.run_diagnostics(cx))),
-            )
-            .child(
-                Button::new("copy-diagnostics")
-                    .outline()
-                    .icon(IconName::Copy)
-                    .label(copy_label)
-                    .tooltip(t("Copy the diagnostics output to the clipboard"))
-                    .disabled(!has_output)
-                    .on_click(cx.listener(|this, _, _, cx| this.copy_diagnostics(cx))),
-            );
-        let body: AnyElement = match &self.diagnostics {
-            Diagnostics::Idle => note(
-                t("Click Run diagnostics to check GPU, capture, audio and daemon status."),
-                look,
-            )
-            .into_any_element(),
-            Diagnostics::Running => h_flex()
-                .id("diagnostics-running")
-                .gap(space::SM)
-                .child(reveal(
-                    div().child(Spinner::new().xsmall().color(look.c(|p| p.text_muted))),
-                    "diagnostics-spin",
-                    cx,
-                ))
-                .child(note(t("Running revry doctor..."), look))
                 .into_any_element(),
-            Diagnostics::Failed(e) => {
-                error_line("diagnostics-error", e.clone(), look).into_any_element()
-            }
-            Diagnostics::Ready(output) => {
-                let display = strip_markdown_fences(output);
-                div()
-                    .id("diagnostics-output")
-                    .w_full()
-                    .min_h(gpui_kit::rems(11.25))
-                    .max_h(gpui_kit::rems(16.25))
-                    .overflow_y_scroll()
-                    .p(space::MD)
-                    .bg(look.c(|p| p.panel))
-                    .border_1()
-                    .border_color(look.c(|p| p.border))
-                    .rounded(size::RADIUS)
-                    .font_features(crate::fonts::tnum())
-                    .text_size(text::DETAIL)
-                    .text_color(look.c(|p| p.text))
-                    .child(
-                        v_flex()
-                            .w_full()
-                            .pb(space::XS)
-                            .children(display.lines().map(|line| {
-                                div().child(if line.is_empty() {
-                                    " ".to_string()
-                                } else {
-                                    line.to_string()
-                                })
-                            })),
-                    )
-                    .test_support()
-                    .into_any_element()
-            }
-        };
-        setting_block(
-            t("Diagnostics"),
-            Some(t("Run revry doctor and copy the output for bug reports.").into()),
-            v_flex()
-                .w_full()
-                .items_start()
-                .gap(space::SM)
-                .child(buttons)
-                .child(body),
-            look,
-        )
-        .into_any_element()
+            );
+        }
+        rows
     }
 
-    fn logs_folder_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
-        let dir = revry_core::config::state_dir().display().to_string();
-        setting_block(
-            t("Logs & state"),
-            Some(t("Local Revry state, socket and log files.").into()),
-            v_flex()
-                .w_full()
-                .items_start()
-                .gap(space::SM)
-                .child(
-                    div()
-                        .id("logs-folder-path")
-                        .font_features(crate::fonts::tnum())
-                        .text_size(text::DETAIL)
-                        .text_color(look.c(|p| p.text_muted))
-                        .child(dir),
-                )
-                .child(
-                    Button::new("open-logs-folder")
-                        .outline()
-                        .icon(IconName::FolderOpen)
-                        .label(t("Open logs folder"))
-                        .tooltip(t(
-                            "Open the Revry logs and state folder in the file manager",
-                        ))
-                        .on_click(cx.listener(|this, _, _, cx| this.open_logs_folder(cx))),
-                )
-                .when_some(self.diagnostics_error.clone(), |el, e| {
-                    el.child(error_line("logs-folder-error", e, look))
-                }),
-            look,
-        )
-        .into_any_element()
+    /// True when App & Appearance shows the defaults (Reset category is off).
+    fn app_is_default(&self, look: &Look) -> bool {
+        let d = Prefs::default();
+        self.look == d.theme
+            && look.scale == d.ui_scale
+            && self.accent.eq_ignore_ascii_case(&d.accent)
+            && self.tint_icons == d.tint_icons
+            && self.language == d.language
+            && self.start_with_system == d.start_with_system
+            && self.close_action == d.close_action
+            && self.custom_titlebar == d.custom_titlebar
     }
+
+    // System & About.
 
     /// The check result, the release notes and the update buttons.
     fn update_status(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
-        let check = |label: &'static str, busy: bool, cx: &mut Context<Self>| {
+        let check = |busy: bool, cx: &mut Context<Self>| {
             Button::new("check-update")
                 .outline()
-                .label(label)
+                .label(t("Check for updates"))
                 .tooltip(t("Ask GitHub for the latest release"))
                 .disabled(busy)
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(SetupEvent::CheckUpdate)))
@@ -1422,64 +1420,49 @@ impl Setup {
         let line = |text: String| {
             div()
                 .id("update-status")
+                .flex_1()
+                .min_w_0()
+                .font_features(crate::fonts::tnum())
                 .text_size(text::BODY)
                 .text_color(look.c(|p| p.text))
                 .child(text)
                 .test_support()
         };
-        let busy = |text: String| {
-            h_flex()
-                .id("update-status")
-                .gap(space::SM)
-                .text_size(text::BODY)
-                .text_color(look.c(|p| p.text))
+        let version = |state: &str| format!("Revry v{} · {state}", update::VERSION);
+        let row = || h_flex().w_full().gap(space::MD);
+        let busy = |text: String, cx: &mut Context<Self>| {
+            row()
                 .child(reveal(
                     div().child(Spinner::new().xsmall().color(look.c(|p| p.text_muted))),
                     "update-spin",
                     cx,
                 ))
-                .child(text)
-                .test_support()
+                .child(line(text))
+                .child(check(true, cx))
+                .into_any_element()
         };
-        let column = v_flex().w_full().gap(space::SM).items_start();
         match &self.update {
-            UpdateState::Idle => column
-                .child(line(t("Not checked yet.").into()))
-                .child(check(t("Check for updates"), false, cx)),
-            UpdateState::Checking => column
-                .child(busy(t("Checking for updates...").into()))
-                .child(check(t("Check for updates"), true, cx)),
-            UpdateState::UpToDate => column
-                .child(line(tf(
-                    "Up to date — Revry {0} is the latest version.",
-                    &[&update::VERSION],
-                )))
-                .child(check(t("Check for updates"), false, cx)),
+            UpdateState::Idle => row()
+                .child(line(version(t("Not checked yet."))))
+                .child(check(false, cx))
+                .into_any_element(),
+            UpdateState::Checking => busy(version(t("Checking for updates...")), cx),
+            UpdateState::UpToDate => row()
+                .child(line(version(t("Up to date"))))
+                .child(check(false, cx))
+                .into_any_element(),
             UpdateState::Available(release) => {
                 let can = self.opts.install.can_self_update();
                 let page = release.page.clone();
-                column
-                    .child(line(tf(
-                        "Update available — Revry {0}.",
-                        &[&release.version],
-                    )))
+                v_flex()
+                    .w_full()
+                    .gap(space::SM)
                     .child(
-                        div()
-                            .id("update-notes")
-                            .text_size(text::DETAIL)
-                            .text_color(look.c(|p| p.text_muted))
-                            .child(update::plain_notes(&release.notes, NOTES_MAX)),
-                    )
-                    .children(self.opts.install.how_to_update().map(|how| note(how, look)))
-                    .children(
-                        self.opts
-                            .install
-                            .update_command(release)
-                            .map(|cmd| command_box("about-copy-command", cmd, look)),
-                    )
-                    .child(
-                        h_flex()
-                            .gap(space::SM)
+                        row()
+                            .child(line(tf(
+                                "Update available — Revry {0}.",
+                                &[&release.version],
+                            )))
                             .when(can, |el| {
                                 el.child(
                                     Button::new("install-update")
@@ -1502,13 +1485,25 @@ impl Setup {
                                         ),
                                 )
                             })
-                            .child(check(t("Check for updates"), false, cx)),
+                            .child(check(false, cx)),
                     )
+                    .child(
+                        note(update::plain_notes(&release.notes, NOTES_MAX), look)
+                            .id("update-notes"),
+                    )
+                    .children(self.opts.install.how_to_update().map(|how| note(how, look)))
+                    .children(
+                        self.opts
+                            .install
+                            .update_command(release)
+                            .map(|cmd| command_box("about-copy-command", cmd, look)),
+                    )
+                    .into_any_element()
             }
-            UpdateState::Installing(release) => column
-                .child(busy(tf("Installing Revry {0}...", &[&release.version])))
-                .child(check(t("Check for updates"), true, cx)),
-            UpdateState::Ready(version) => column
+            UpdateState::Installing(release) => {
+                busy(tf("Installing Revry {0}...", &[&release.version]), cx)
+            }
+            UpdateState::Ready(version) => row()
                 .child(line(tf(
                     "Revry {0} is ready. Restart to use it.",
                     &[version],
@@ -1519,154 +1514,442 @@ impl Setup {
                         .label(t("Restart"))
                         .tooltip(t("Close Revry and open the new version"))
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(SetupEvent::Restart))),
-                ),
-            UpdateState::Failed(e) => column
-                .child(error_line("update-status", e.clone(), look))
-                .child(check(t("Check for updates"), false, cx)),
+                )
+                .into_any_element(),
+            UpdateState::Failed(e) => row()
+                .child(
+                    div()
+                        .flex_1()
+                        .child(error_line("update-status", e.clone(), look)),
+                )
+                .child(check(false, cx))
+                .into_any_element(),
         }
-        .into_any_element()
     }
+
+    /// Auto, Notify, Off. Auto is off when this install cannot replace
+    /// itself.
+    fn update_mode_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+        let blocked = (!self.opts.install.can_self_update()).then(|| {
+            self.opts
+                .install
+                .how_to_update()
+                .unwrap_or(t("This install cannot update itself."))
+        });
+        let tips = [
+            t("Download and install new releases. A restart uses them."),
+            t("Check once a day and show a note when a release is out."),
+            t("Make no request to GitHub. You can still use Check for updates."),
+        ];
+        let entity = cx.entity();
+        let control = segmented(
+            "update-mode",
+            UpdateMode::ALL
+                .into_iter()
+                .zip(tips)
+                .map(|(mode, tip)| {
+                    Segment::new(mode.label(), tip)
+                        .disabled_because(blocked.filter(|_| mode == UpdateMode::Auto))
+                })
+                .collect(),
+            UpdateMode::ALL.iter().position(|m| *m == self.updates),
+            size::SEGMENT_MID_W,
+            look,
+            move |ix, _, cx| {
+                let mode = UpdateMode::ALL[ix];
+                entity.update(cx, |this, cx| {
+                    this.updates = mode;
+                    cx.emit(SetupEvent::Updates(mode));
+                    cx.notify();
+                });
+            },
+        );
+        setting_row(t("Update mode"), None, control, look).into_any_element()
+    }
+
+    fn diagnostics_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let output: AnyElement = match &self.diagnostics {
+            Diagnostics::Idle | Diagnostics::Running => h_flex()
+                .id("diagnostics-running")
+                .gap(space::SM)
+                .child(reveal(
+                    div().child(Spinner::new().xsmall().color(look.c(|p| p.text_muted))),
+                    "diagnostics-spin",
+                    cx,
+                ))
+                .child(note(t("Running revry doctor..."), look))
+                .into_any_element(),
+            Diagnostics::Failed(e) => {
+                error_line("diagnostics-error", e.clone(), look).into_any_element()
+            }
+            Diagnostics::Ready(output) => v_flex()
+                .w_full()
+                .child("$ revry doctor")
+                .children(strip_markdown_fences(output).lines().map(|line| {
+                    div().child(if line.is_empty() {
+                        " ".to_string()
+                    } else {
+                        line.to_string()
+                    })
+                }))
+                .into_any_element(),
+        };
+        let doctor = div()
+            .id("diagnostics-output")
+            .w_full()
+            .max_h(gpui_kit::rems(12.))
+            .overflow_y_scroll()
+            .p(space::MD)
+            .bg(look.c(|p| p.canvas))
+            .border_1()
+            .border_color(look.c(|p| p.border))
+            .rounded(size::RADIUS)
+            .font_features(crate::fonts::tnum())
+            .text_size(text::DETAIL)
+            .text_color(look.c(|p| p.text))
+            .child(output)
+            .test_support();
+        let has_output = matches!(
+            self.diagnostics,
+            Diagnostics::Ready(_) | Diagnostics::Failed(_)
+        );
+        let tools = h_flex()
+            .flex_wrap()
+            .gap(space::SM)
+            .child(
+                Button::new("run-diagnostics")
+                    .outline()
+                    .label(t("Re-run doctor"))
+                    .tooltip(t(
+                        "Run revry doctor to inspect GPU, capture, audio and daemon health",
+                    ))
+                    .disabled(self.diagnostics == Diagnostics::Running)
+                    .on_click(cx.listener(|this, _, _, cx| this.run_diagnostics(cx))),
+            )
+            .child(
+                Button::new("copy-diagnostics")
+                    .outline()
+                    .icon(IconName::Copy)
+                    .label(if self.diagnostics_copied {
+                        t("Copied")
+                    } else {
+                        t("Copy for bug report")
+                    })
+                    .tooltip(t("Copy the diagnostics output to the clipboard"))
+                    .disabled(!has_output)
+                    .on_click(cx.listener(|this, _, _, cx| this.copy_diagnostics(cx))),
+            )
+            .child(
+                Button::new("open-logs-folder")
+                    .outline()
+                    .icon(IconName::FolderOpen)
+                    .label(t("Open logs folder"))
+                    .tooltip(revry_core::config::state_dir().display().to_string())
+                    .on_click(cx.listener(|this, _, _, cx| this.open_logs_folder(cx))),
+            );
+        #[allow(unused_mut)]
+        let mut maintenance = h_flex()
+            .flex_wrap()
+            .gap(space::SM)
+            .child(
+                Button::new("run-wizard")
+                    .outline()
+                    .label(t("Run setup wizard again"))
+                    .tooltip(t("Open the first-launch setup with your current settings"))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(SetupEvent::RunWizard))),
+            )
+            .child(
+                Button::new("reset-all")
+                    .outline()
+                    .border_color(look.c(|p| p.danger_text))
+                    .text_color(look.c(|p| p.danger_text))
+                    .label(t("Reset all settings"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.confirm = Some(Confirm::ResetAll);
+                        cx.notify();
+                    })),
+            );
+        #[cfg(not(target_os = "windows"))]
+        if let update::InstallKind::AppImage(image) = &self.opts.install {
+            let image = image.clone();
+            maintenance = maintenance.child(
+                Button::new("uninstall")
+                    .danger()
+                    .label(t("Remove Revry from this PC"))
+                    .tooltip(t(
+                        "Deletes the Revry app file, its app menu entry and its start at login. \
+                         Your clips and settings stay.",
+                    ))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.confirm = Some(Confirm::Uninstall(image.clone()));
+                        cx.notify();
+                    })),
+            );
+        }
+        vec![
+            doctor.into_any_element(),
+            tools
+                .when_some(self.diagnostics_error.clone(), |el, e| {
+                    el.child(error_line("logs-folder-error", e, look))
+                })
+                .into_any_element(),
+            div()
+                .w_full()
+                .h(size::HAIRLINE)
+                .bg(look.c(|p| p.border))
+                .into_any_element(),
+            maintenance
+                .when_some(self.uninstall_error.clone(), |el, e| {
+                    el.child(error_line("uninstall-error", e, look))
+                })
+                .into_any_element(),
+        ]
+    }
+
+    fn about_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let link = |id: &'static str, icon: Lucide, label: &'static str, url: &'static str| {
+            Button::new(id)
+                .outline()
+                .icon(Icon::new(icon))
+                .label(label)
+                .tooltip(url)
+                .on_click(cx.listener(move |_, _, _, cx| cx.open_url(url)))
+        };
+        let identity = h_flex()
+            .id("about-identity")
+            .gap(space::MD)
+            .child(super::super::app::brand_mark(look).size(size::TARGET))
+            .child(
+                v_flex()
+                    .child(
+                        div()
+                            .id("about-version")
+                            .font_features(crate::fonts::tnum())
+                            .text_size(text::BODY)
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(look.c(|p| p.text))
+                            .child(tf(
+                                "Revry v{0} — Lightweight native game clip recorder",
+                                &[&update::VERSION],
+                            ))
+                            .test_support(),
+                    )
+                    .child(note(t("MIT License"), look)),
+            );
+        vec![
+            identity.into_any_element(),
+            h_flex()
+                .gap(space::SM)
+                .child(link(
+                    "about-releases",
+                    Lucide::Github,
+                    t("GitHub Releases"),
+                    RELEASES,
+                ))
+                .child(link(
+                    "about-kofi",
+                    Lucide::Heart,
+                    t("Support on Ko-fi"),
+                    KOFI,
+                ))
+                .into_any_element(),
+            note(
+                tf("Powered by {0}", &[&"FFmpeg · PipeWire · GPUI · gpui-kit"]),
+                look,
+            )
+            .into_any_element(),
+        ]
+    }
+
+    /// The destructive confirm (mockup 05 pattern): Reset all settings, or
+    /// Remove Revry from this PC.
+    fn confirm_dialog(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let confirm = self.confirm.clone()?;
+        let (title, body, yes): (_, SharedString, _) = match &confirm {
+            Confirm::ResetAll => (
+                t("Reset all settings?"),
+                t("Every setting goes back to its default and the daemon restarts. Your clips and the clip folder stay.").into(),
+                t("Reset all"),
+            ),
+            Confirm::Uninstall(image) => {
+                let config = revry_core::config::config_path();
+                let config_dir = config.parent().unwrap_or(&config).display().to_string();
+                (
+                    t("Remove Revry from this PC?"),
+                    tf(
+                        "Revry quits and deletes {0}. Your clips stay in {1}. \
+                         Your settings stay in {2}.",
+                        &[
+                            &image.display(),
+                            &self.draft.resolved_save_dir().display(),
+                            &config_dir,
+                        ],
+                    )
+                    .into(),
+                    t("Remove Revry"),
+                )
+            }
+        };
+        let footer = h_flex()
+            .child(
+                Button::new("confirm-cancel")
+                    .outline()
+                    .label(t("Cancel"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.confirm = None;
+                        cx.notify();
+                    })),
+            )
+            .child(div().flex_1())
+            .child(
+                Button::new("confirm-yes")
+                    .danger()
+                    .label(yes)
+                    .on_click(cx.listener(move |this, _, _, cx| match confirm.clone() {
+                        Confirm::ResetAll => this.reset_all(cx),
+                        #[cfg(not(target_os = "windows"))]
+                        Confirm::Uninstall(image) => this.uninstall(image, cx),
+                        #[cfg(target_os = "windows")]
+                        Confirm::Uninstall(_) => {}
+                    })),
+            );
+        Some(modal(
+            "confirm-dialog",
+            Some(Icon::new(IconName::TriangleAlert)),
+            title,
+            size::DIALOG_W,
+            div()
+                .text_size(text::BODY)
+                .text_color(look.c(|p| p.text_muted))
+                .child(body),
+            Some(footer),
+            cx.listener(|this, _, _, cx| {
+                this.confirm = None;
+                cx.notify();
+            }),
+            look,
+            cx.reduce_motion(),
+        ))
+    }
+
+    // The page.
 
     /// The cards of `category`, top to bottom.
     fn sections(&self, category: Category, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let card = |id: &'static str, header: &'static str, rows: Vec<AnyElement>| {
-            settings_card(id, Some(header), rows, look)
-        };
         match category {
-            Category::Recording => vec![
-                card("gpu-card", t("GPU"), self.gpu_rows(look, cx)),
-                card("replay-card", t("Replay"), self.recording_rows(look, cx)),
-                self.advanced_card(look, cx),
+            Category::Capture => vec![
                 card(
-                    "startup-card",
-                    t("Startup"),
-                    vec![
-                        self.start_with_system_row(t("Start with system"), look, cx),
-                        self.close_action_row(look, cx),
-                    ],
+                    "source-card",
+                    t("Capture Source"),
+                    self.capture_rows(look, cx),
+                    look,
+                ),
+                card(
+                    "replay-card",
+                    t("Replay & Quality"),
+                    self.recording_rows(look, cx),
+                    look,
+                ),
+                card(
+                    "gpu-card",
+                    t("GPU & Encoder"),
+                    self.gpu_rows(look, cx),
+                    look,
                 ),
             ],
-            Category::Capture => vec![card(
-                "source-card",
-                t("Source"),
-                self.capture_rows(false, look, cx),
-            )],
-            Category::Audio => {
-                let mut tracks = self.audio_rows(look, cx);
-                tracks.push(self.exclude_apps_row(look, cx));
-                vec![
-                    card("tracks-card", t("Tracks"), tracks),
-                    card(
-                        "input-card",
-                        t("Input"),
-                        vec![self.record_mic_row(look, cx), self.mic_row(look, cx)],
-                    ),
-                ]
-            }
-            Category::Saving => {
-                let mut keys = vec![
-                    self.key_row(HotkeyField::Save, look, cx),
-                    self.key_row(HotkeyField::ToggleBuffer, look, cx),
-                    self.key_row(HotkeyField::ToggleRecording, look, cx),
-                ];
-                if !cfg!(windows) {
-                    keys.push(self.evdev_row(look, cx));
-                }
-                vec![
-                    card(
-                        "clips-card",
-                        t("Clips"),
-                        vec![
-                            self.folder_row(look, cx),
-                            self.container_row(look, cx),
-                            self.notify_row(look, cx),
-                            self.organize_row(look, cx),
-                        ],
-                    ),
-                    card("hotkeys-card", t("Hotkeys"), keys),
-                    card("sounds-card", t("Sounds"), vec![self.sound_row(look, cx)]),
-                ]
-            }
-            Category::Appearance => {
-                vec![card("look-card", t("Look"), self.appearance_rows(look, cx))]
-            }
-            Category::Updates => self.updates_rows(look, cx),
-            Category::Help => self.help_rows(look, cx),
-            Category::Setup => self.setup_rows(look, cx),
-            Category::About => self.about_rows(look, cx),
+            Category::Audio => vec![
+                card(
+                    "tracks-card",
+                    t("Audio Tracks"),
+                    vec![
+                        self.split_row(look, cx),
+                        self.playing_now(look, cx),
+                        self.exclude_apps_row(look, cx),
+                    ],
+                    look,
+                ),
+                card(
+                    "input-card",
+                    t("Microphone"),
+                    vec![self.record_mic_row(look, cx), self.mic_row(look, cx)],
+                    look,
+                ),
+            ],
+            Category::Clips => vec![
+                card(
+                    "clips-card",
+                    t("Clips & Storage"),
+                    self.clips_rows(look, cx),
+                    look,
+                ),
+                card(
+                    "hotkeys-card",
+                    t("Global Hotkeys & App Shortcuts"),
+                    vec![self.hotkey_columns(look, cx)],
+                    look,
+                ),
+                card(
+                    "sounds-card",
+                    t("Sound Cues"),
+                    vec![self.sound_row(look, cx)],
+                    look,
+                ),
+            ],
+            Category::App => vec![
+                card(
+                    "look-card",
+                    t("Theme & Accent"),
+                    self.app_rows(look, cx),
+                    look,
+                ),
+                card(
+                    "startup-card",
+                    t("Startup & Window"),
+                    self.startup_rows(look, cx),
+                    look,
+                ),
+            ],
+            Category::System => vec![
+                card(
+                    "updates-card",
+                    t("Updates"),
+                    vec![self.update_status(look, cx), self.update_mode_row(look, cx)],
+                    look,
+                ),
+                card(
+                    "diagnostics-card",
+                    t("Diagnostics & Maintenance"),
+                    self.diagnostics_rows(look, cx),
+                    look,
+                ),
+                card(
+                    "about-card",
+                    t("About Revry"),
+                    self.about_rows(look, cx),
+                    look,
+                ),
+            ],
         }
-    }
-
-    /// The encoder values behind a toggle: most users never need them.
-    fn advanced_card(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
-        let category = Category::Recording;
-        let open = self.advanced[category as usize];
-        v_flex()
-            .id("advanced")
-            .w_full()
-            .child(
-                h_flex()
-                    .w_full()
-                    .pb(space::SM)
-                    .child(div().flex_1().child(section_header(t("Encoder"), look)))
-                    .child(
-                        Button::new("advanced-toggle")
-                            .small()
-                            .ghost()
-                            .icon(if open {
-                                IconName::ChevronDown
-                            } else {
-                                IconName::ChevronRight
-                            })
-                            .label(if open { t("Hide") } else { t("Show") })
-                            .tooltip(if open {
-                                t("Hide the advanced controls")
-                            } else {
-                                t("Show the advanced controls")
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.advanced[category as usize] = !open;
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .child(
-                Collapsible::new()
-                    .motion_id(("advanced-drawer", category as usize))
-                    .open(open)
-                    .content(
-                        div().id("advanced-body").w_full().child(settings_card(
-                            "encoder-card",
-                            None,
-                            self.recording_advanced(look, cx),
-                            look,
-                        ))
-                        .test_support(),
-                    ),
-            )
-            .when(!open, |el| {
-                el.child(
-                    note(
-                        t("Codec, rate control and keyframes. An empty field uses the profile value."),
-                        look,
-                    )
-                    .px(space::XS),
-                )
-            })
-            .into_any_element()
     }
 
     fn nav_icon(category: Category) -> Icon {
         match category {
-            Category::Recording => Icon::empty().path(VIDEO),
-            Category::Capture => Icon::empty().path(MONITOR),
+            Category::Capture => Icon::new(Lucide::Video),
             Category::Audio => Icon::empty().path(VOLUME_ON),
-            Category::Saving => Icon::empty().path(SAVE),
-            Category::Appearance => Icon::new(IconName::Palette),
-            Category::Updates => Icon::new(IconName::RefreshCw),
-            Category::Help => Icon::empty().path(LIFE_BUOY),
-            Category::Setup => Icon::empty().path(WRENCH),
-            Category::About => Icon::new(IconName::Info),
+            Category::Clips => Icon::new(Lucide::Scissors),
+            Category::App => Icon::new(IconName::Palette),
+            Category::System => Icon::new(IconName::Info),
+        }
+    }
+
+    /// True when Reset category has nothing to reset.
+    fn category_is_default(&self, category: Category, look: &Look) -> bool {
+        match category {
+            Category::App => self.app_is_default(look),
+            Category::Clips => {
+                self.shortcuts.is_empty() && setup::is_recommended(category, &self.draft)
+            }
+            c => setup::is_recommended(c, &self.draft),
         }
     }
 
@@ -1676,41 +1959,19 @@ impl Setup {
         look: &Look,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let header = h_flex()
-            .id("settings-header")
-            .flex_shrink_0()
-            .h(size::BAR)
-            .px(space::MD)
-            .gap(space::MD)
-            .bg(look.c(|p| p.panel))
-            .border_b_1()
-            .border_color(look.c(|p| p.border))
-            .child(
-                Button::new("settings-back")
-                    .ghost()
-                    .icon(IconName::ArrowLeft)
-                    .label(t("Clips"))
-                    .tooltip(if self.is_dirty() {
-                        t("Back to the clips (Esc). Your unsaved changes stay here.")
-                    } else {
-                        t("Back to the clips (Esc)")
-                    })
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(SetupEvent::Close))),
-            )
-            .child(
-                div()
-                    .text_size(text::TITLE)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(look.c(|p| p.text))
-                    .child(t("Settings")),
-            );
+        // The doctor box runs on the first open of System & About.
+        if category == Category::System
+            && self.opts.background
+            && self.diagnostics == Diagnostics::Idle
+        {
+            self.run_diagnostics(cx);
+        }
         let nav = v_flex()
             .id("settings-nav")
             .flex_shrink_0()
             .w(size::SETTINGS_NAV)
             .h_full()
-            .p(space::SM)
-            .gap(space::XS)
+            .py(space::SM)
             .bg(look.c(|p| p.panel))
             .border_r_1()
             .border_color(look.c(|p| p.border))
@@ -1721,14 +1982,13 @@ impl Setup {
                 let button = Button::new(("settings-category", ix))
                     .ghost()
                     .w_full()
-                    .h(size::SEGMENT_H)
-                    .tooltip(Self::category_lead(c))
+                    .h(size::TARGET)
                     .selected(selected)
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.set_mode(Mode::Settings(c), cx)),
-                    );
-                // The highlight, the text colour and the Vermilion bar ease
-                // between categories.
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_mode(super::Mode::Settings(c), cx)
+                    }));
+                // The highlight, the text colour and the accent bar ease
+                // between tabs.
                 Eased::new(("settings-category-ease", ix), selected, move |t| {
                     let fg = Look::mix(look.c(|p| p.text_muted), look.c(|p| p.text), t);
                     div()
@@ -1736,6 +1996,7 @@ impl Setup {
                         .w_full()
                         .child(
                             button
+                                .rounded_none()
                                 .bg(Look::mix(look.c(|p| p.panel), look.c(|p| p.selected), t))
                                 .text_color(fg)
                                 // The Button centres its label. A child that
@@ -1745,6 +2006,7 @@ impl Setup {
                                     h_flex()
                                         .flex_1()
                                         .gap(space::SM)
+                                        .px(space::SM)
                                         .child(Self::nav_icon(c).small().text_color(fg))
                                         .child(c.label()),
                                 ),
@@ -1753,156 +2015,118 @@ impl Setup {
                             div()
                                 .absolute()
                                 .left_0()
-                                .top(space::XS)
-                                .bottom(space::XS)
+                                .top_0()
+                                .bottom_0()
                                 .w(size::NAV_ACCENT)
-                                .rounded_full()
-                                .bg(look.c(|p| p.signal))
+                                .bg(look.accent())
                                 .opacity(t),
                         )
                         .into_any_element()
                 })
             }));
-        let recommended: Option<AnyElement> = match category {
-            // The GPU card of Recording holds its reset.
-            Category::Recording
-            | Category::Updates
-            | Category::Help
-            | Category::Setup
-            | Category::About => None,
-            Category::Appearance => {
-                let already = self.look == ThemeName::default() && look.scale == UiScale::default();
-                Some(
-                    recommended_button(
-                        "recommended",
-                        t("Recommended"),
-                        t("OLED at 100 %"),
-                        already,
-                        look,
-                        cx,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.reset_recommended(Category::Appearance, cx)
-                    }))
-                    .into_any_element(),
-                )
-            }
-            c => {
-                let already = setup::is_recommended(c, &self.draft);
-                Some(
-                    recommended_button(
-                        "recommended",
-                        t("Recommended"),
-                        t("Load the recommended values of this category"),
-                        already,
-                        look,
-                        cx,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| this.reset_recommended(c, cx)))
-                    .into_any_element(),
-                )
-            }
-        };
+        let reset = (category != Category::System).then(|| {
+            Button::new("reset-category")
+                .ghost()
+                .small()
+                .icon(Icon::new(Lucide::RotateCcw))
+                .label(t("Reset category"))
+                .text_color(look.c(|p| p.text_muted))
+                .disabled(self.category_is_default(category, look))
+                .on_click(cx.listener(move |this, _, _, cx| this.reset_recommended(category, cx)))
+        });
+        let header = h_flex()
+            .id("settings-header")
+            .flex_shrink_0()
+            .h(size::BAR)
+            .px(space::XL)
+            .gap(space::MD)
+            .border_b_1()
+            .border_color(look.c(|p| p.border))
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(text::READOUT)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(look.c(|p| p.text))
+                    .child(category.label()),
+            )
+            .children(reset);
         let page = v_flex()
             .id(("settings-page", category as usize))
             .w_full()
             .max_w(size::SETTINGS_W)
-            .gap(space::XL)
-            .child(
-                h_flex()
-                    .items_end()
-                    .gap(space::LG)
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap(space::XXS)
-                            .child(
-                                div()
-                                    .text_size(text::READOUT)
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(look.c(|p| p.text))
-                                    .child(category.label()),
-                            )
-                            .child(note(Self::category_lead(category), look)),
-                    )
-                    .children(recommended),
-            )
+            .mx_auto()
+            .gap(space::LG)
             .children(self.sections(category, look, cx))
             .test_support();
         let content = div()
             .id("settings-content")
-            .size_full()
+            .flex_1()
+            .min_h_0()
             .overflow_y_scroll()
             .px(space::XXL)
-            .pt(space::XL)
-            // Room for the unsaved-changes bar over the last card.
-            .pb(size::DIRTY_BAR_ROOM)
+            .py(space::XL)
             .child(reveal(page, ("settings-reveal", self.page_seq), cx))
             .test_support();
-        v_flex()
+        h_flex()
             .id("settings")
             .relative()
             .size_full()
+            .items_start()
             .bg(look.c(|p| p.canvas))
-            .child(header)
+            .child(nav)
             .child(
-                h_flex().flex_1().min_h_0().items_start().child(nav).child(
-                    div()
-                        .relative()
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .child(content)
-                        .child(self.dirty_bar(look, cx)),
-                ),
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(header)
+                    .child(content)
+                    .children(self.save_bar(category, look, cx)),
             )
-            .children(self.run_setup_dialog(look, cx))
+            .children(self.confirm_dialog(look, cx))
             .test_support()
     }
 
-    /// The bar of unsaved changes. It floats over the bottom of the page
-    /// and rises in while the draft differs from the file, a save failed,
-    /// or the Saved note shows. Reduced motion keeps a fade.
-    fn dirty_bar(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
-        let dirty = self.is_dirty();
-        let show = dirty || self.save_error.is_some() || self.saved_note.is_some();
-        let (status, status_color): (SharedString, _) = match (&self.save_error, &self.saved_note) {
-            (Some(e), _) => (e.clone().into(), look.c(|p| p.danger_text)),
-            (None, _) if dirty && self.daemon_running => (
-                t("Unsaved changes. Saving restarts the replay buffer.").into(),
-                look.c(|p| p.text),
-            ),
-            (None, _) if dirty => (t("Unsaved changes.").into(), look.c(|p| p.text)),
-            (None, Some((_, note))) => (note.clone(), look.c(|p| p.text)),
-            (None, None) => (t("Unsaved changes.").into(), look.c(|p| p.text)),
+    /// The bar of unsaved daemon changes: only on the `config.toml` tabs,
+    /// only while the draft differs from the file or a save failed.
+    fn save_bar(
+        &self,
+        category: Category,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !category.in_config() || !(self.is_dirty() || self.save_error.is_some()) {
+            return None;
+        }
+        let (status, color): (SharedString, _) = match &self.save_error {
+            Some(e) => (e.clone().into(), look.c(|p| p.danger_text)),
+            None => (t("Unsaved daemon changes").into(), look.c(|p| p.text_muted)),
         };
-        let bar = h_flex()
-            .id("settings-footer")
-            .w(size::DIRTY_BAR_W)
-            .max_w_full()
-            .py(space::SM)
-            .pl(space::LG)
-            .pr(space::SM)
-            .gap(space::MD)
-            .bg(look.c(|p| p.panel))
-            .border_1()
-            .border_color(look.c(|p| p.tick))
-            .rounded(size::RADIUS_LG)
-            .child(
-                div()
-                    .id("settings-status")
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(text::DETAIL)
-                    .text_color(status_color)
-                    .child(status)
-                    .test_support(),
-            )
-            .when(dirty, |el| {
-                el.child(
+        Some(
+            h_flex()
+                .id("settings-footer")
+                .flex_shrink_0()
+                .w_full()
+                .px(space::XL)
+                .py(space::SM)
+                .gap(space::MD)
+                .bg(look.c(|p| p.panel))
+                .border_t_1()
+                .border_color(look.c(|p| p.border))
+                .child(
+                    div()
+                        .id("settings-status")
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(text::BODY)
+                        .text_color(color)
+                        .child(status)
+                        .test_support(),
+                )
+                .child(
                     Button::new("settings-discard")
-                        .ghost()
+                        .outline()
                         .label(t("Discard"))
                         .tooltip(t("Drop the unsaved changes"))
                         .on_click(cx.listener(|this, _, _, cx| this.discard(cx))),
@@ -1910,43 +2134,23 @@ impl Setup {
                 .child(
                     Button::new("settings-save")
                         .primary()
-                        .label(t("Save"))
-                        .tooltip(t("Write config.toml (Ctrl+S)"))
+                        .label(if self.daemon_running {
+                            t("Save & Restart Daemon (Ctrl+S)")
+                        } else {
+                            t("Save (Ctrl+S)")
+                        })
+                        .tooltip(t("Write config.toml"))
                         .on_click(cx.listener(|this, _, _, cx| this.save(false, cx))),
                 )
-            })
-            .test_support();
-        let shift = size::ENTER_SHIFT * 2.;
-        let reduce = cx.reduce_motion();
-        div()
-            .absolute()
-            .left_0()
-            .right_0()
-            .bottom(space::LG)
-            .px(space::XL)
-            .flex()
-            .justify_center()
-            .child(
-                Eased::new("dirty-bar", show, move |t| {
-                    if t <= 0.001 {
-                        return div().into_any_element();
-                    }
-                    let rise = if reduce {
-                        gpui_kit::px(0.)
-                    } else {
-                        shift * (1.0 - t)
-                    };
-                    bar.relative().top(rise).opacity(t).into_any_element()
-                })
-                .spring(crate::tokens::Motion::slide_spring()),
-            )
-            .into_any_element()
+                .test_support()
+                .into_any_element(),
+        )
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::strip_markdown_fences;
+    use super::{seconds_label, strip_markdown_fences};
 
     #[test]
     fn strips_surrounding_markdown_code_fences() {
@@ -1959,5 +2163,12 @@ mod tests {
             strip_markdown_fences("Revry: 0.1.0\nDaemon: stopped"),
             "Revry: 0.1.0\nDaemon: stopped"
         );
+    }
+
+    #[test]
+    fn replay_lengths_read_short() {
+        assert_eq!(seconds_label(15), "15s");
+        assert_eq!(seconds_label(60), "1m");
+        assert_eq!(seconds_label(90), "90s");
     }
 }

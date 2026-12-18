@@ -1,69 +1,73 @@
-//! Export: the Save and Shrink jobs, the Export step panel, the job
-//! progress in the stage header and the message (snackbar).
+//! The jobs of the editor: Save (a new `Edit of` file), Replace Original,
+//! Shrink (in the daemon) and the link upload, one at a time. Save & Share
+//! chains them: the edit or shrink first, then the clipboard copy and the
+//! upload of the result. Also the job card of the inspector and the
+//! message (toast) over the picture.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use gpui_kit::TestSupportExt;
-use gpui_kit::base::spring;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::{InputEvent, InputState, NumberInput};
-use gpui_kit::component::progress::Progress;
-use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{Disableable, IconName, Sizable, h_flex, v_flex};
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::{IconName, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, AppContext, Context, ElementId, Hsla, InteractiveElement, IntoElement,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, relative,
+    AnyElement, AppContext, ClipboardItem, Context, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, Styled, Task, Window, div, relative,
 };
+use revry_cloud::{CloudError, ShareHost};
 use revry_core::ipc::{Response, ShrinkEdit};
+use revry_encode::ExportOptions;
 
-use super::{Load, Stage, StageEvent, reveal};
+use super::dialogs::Then;
+use super::{Load, Stage, StageEvent};
 use crate::daemon::{self, ShrinkCancel};
-use crate::edit::{self, DISCORD_MB, Format, SHRINK_MAX_MB, SHRINK_MIN_MB, SHRINK_PRESETS};
+use crate::edit::{self, DISCORD_MB, Format, SHRINK_MAX_MB, SHRINK_MIN_MB};
 use crate::i18n::{t, tf};
-use crate::tokens::{Look, Motion, PROGRESS_DELAY, PROGRESS_TICK, SNACK_HIDE, size, space, text};
-use crate::ui::widgets::{Segment, Toast, note, segmented};
+use crate::library::format_size;
+use crate::tokens::{Look, Motion, PROGRESS_TICK, SNACK_HIDE, space, text};
+use crate::ui::widgets::Toast;
 
-/// The running Save or Shrink. Only one runs at a time.
+/// Height of the job progress bar.
+const JOB_BAR: gpui_kit::Pixels = gpui_kit::px(6.);
+/// How long the Clipboard tile says "Copied".
+pub(super) const COPIED_FOR: Duration = Duration::from_millis(1500);
+
+/// The running job. Only one runs at a time.
 pub(super) struct Job {
     pub(super) source: PathBuf,
-    pub(super) since: Instant,
-    pub(super) kind: JobKind,
-    pub(super) _task: gpui_kit::Task<()>,
+    since: Instant,
+    kind: JobKind,
+    /// The status line of the job card.
+    title: String,
+    /// What runs, for the line under the bar.
+    detail: String,
+    /// 0.0 to 1.0, as `f32` bits: the worker writes it, render reads it.
+    progress: Arc<AtomicU32>,
+    _task: Task<()>,
 }
 
-pub(super) enum JobKind {
-    Save {
-        /// 0.0 to 1.0, as `f32` bits: the export writes it, render reads it.
-        progress: Arc<AtomicU32>,
+enum JobKind {
+    Export {
         cancel: Arc<AtomicBool>,
     },
     Shrink {
         target_mb: u32,
         /// The cut and mix the daemon applies.
         edit: ShrinkEdit,
-        /// 0.0 to 1.0, as `f32` bits: the shrink reader writes it, render reads it.
-        progress: Arc<AtomicU32>,
-        copy_on_done: bool,
         cancel: ShrinkCancel,
     },
     Upload {
-        /// The host name, for the status text.
-        label: String,
-        /// 0.0 to 1.0, as `f32` bits: the upload writes it, render reads it.
-        progress: Arc<AtomicU32>,
         cancel: Arc<AtomicBool>,
     },
 }
 
 impl Job {
-    pub(super) fn cancel(&self) {
+    fn cancel(&self) {
         match &self.kind {
-            JobKind::Save { cancel, .. } | JobKind::Upload { cancel, .. } => {
+            JobKind::Export { cancel } | JobKind::Upload { cancel } => {
                 cancel.store(true, Ordering::Relaxed)
             }
             JobKind::Shrink { cancel, .. } => cancel.cancel(),
@@ -77,7 +81,7 @@ impl Drop for Job {
     }
 }
 
-/// How the export ends.
+/// How an export ends.
 enum SaveMsg {
     Done,
     Cancelled,
@@ -89,6 +93,7 @@ impl Stage {
         self.snack_id += 1;
         let id = self.snack_id;
         self.snack = Some(Toast::new(id, error, text));
+        self.snack_open = None;
         if !error {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(SNACK_HIDE).await;
@@ -101,6 +106,15 @@ impl Stage {
             .detach();
         }
         cx.notify();
+    }
+
+    /// `Saved "Edit of X"` with an Open action for the new file.
+    fn show_saved(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let stem = path
+            .file_stem()
+            .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
+        self.show_snack(false, tf("Saved \"{0}\"", &[&stem]), cx);
+        self.snack_open = Some(path.to_path_buf());
     }
 
     /// Fade the message out (Panel role), then drop it. The timer keeps a
@@ -130,9 +144,8 @@ impl Stage {
         .detach();
     }
 
-    /// Redraw while a job runs, so its progress shows after
-    /// `PROGRESS_DELAY` and moves.
-    pub(super) fn tick_while_busy(cx: &mut Context<Self>) {
+    /// Redraw while a job runs, so its progress moves.
+    fn tick_while_busy(cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(PROGRESS_TICK).await;
@@ -148,144 +161,35 @@ impl Stage {
         .detach();
     }
 
-    /// Save the edit as a new file next to the clip.
-    pub fn save(&mut self, cx: &mut Context<Self>) {
-        if self.save_block().is_some() {
+    fn start_job(
+        &mut self,
+        kind: JobKind,
+        title: String,
+        detail: String,
+        progress: Arc<AtomicU32>,
+        task: Task<()>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(clip) = &self.clip else {
             return;
-        }
-        let (Some(clip), Some(ed)) = (&self.clip, &self.editor) else {
-            return;
         };
-        let Some(trim) = ed.trim.as_ref() else {
-            return;
-        };
-        let source = clip.path.clone();
-        let tracks: Vec<(usize, edit::TrackMix)> = match &ed.facts {
-            Load::Ready(f) => f
-                .audio
-                .iter()
-                .map(|t| t.stream)
-                .zip(ed.mix.clone())
-                .collect(),
-            _ => Vec::new(),
-        };
-        let opts = edit::export_options(trim, &tracks);
-        let output = edit::output_path(&source, ed.format, |p| p.symlink_metadata().is_ok());
-        let cancel = Arc::new(AtomicBool::new(false));
-        let progress = Arc::new(AtomicU32::new(0));
-        let task = {
-            let (input, cancel, progress) = (source.clone(), cancel.clone(), progress.clone());
-            cx.spawn(async move |this, cx| {
-                let out = output.clone();
-                let msg = cx
-                    .background_executor()
-                    .spawn(async move {
-                        let result = revry_encode::export(
-                            &input,
-                            &out,
-                            &opts,
-                            &mut |f| progress.store((f as f32).to_bits(), Ordering::Relaxed),
-                            &cancel,
-                        );
-                        match result {
-                            Ok(()) => SaveMsg::Done,
-                            Err(revry_encode::ExportError::Cancelled) => SaveMsg::Cancelled,
-                            Err(e) => SaveMsg::Failed {
-                                errno: e.errno(),
-                                detail: e.to_string(),
-                            },
-                        }
-                    })
-                    .await;
-                let _ = this.update(cx, |this, cx| this.on_save(msg, &output, cx));
-            })
-        };
-        self.job_seq += 1;
         self.job = Some(Job {
-            source,
+            source: clip.path.clone(),
             since: Instant::now(),
-            kind: JobKind::Save { progress, cancel },
+            kind,
+            title,
+            detail,
+            progress,
             _task: task,
         });
         Self::tick_while_busy(cx);
         cx.notify();
     }
 
-    fn on_save(&mut self, msg: SaveMsg, output: &Path, cx: &mut Context<Self>) {
-        let Some(job) = self.job.take() else {
-            return;
-        };
-        let name = file_name(output);
-        match msg {
-            SaveMsg::Done => {
-                self.share_next = Some(output.to_path_buf());
-                self.show_snack(false, tf("Saved as {0}", &[&name]), cx);
-                cx.emit(StageEvent::Created {
-                    path: output.to_path_buf(),
-                    source: job.source.clone(),
-                });
-            }
-            SaveMsg::Cancelled => {
-                self.show_snack(false, t("Save cancelled. No file was written.").into(), cx);
-            }
-            SaveMsg::Failed { errno, detail } => {
-                let dir = output.parent().unwrap_or_else(|| Path::new("."));
-                let text = edit::save_error_text(errno, &detail, dir);
-                self.show_snack(true, tf("Save failed. {0}", &[&text]), cx);
-            }
-        }
-        cx.notify();
-    }
-
-    /// Stop the running job. Its result handler shows the message.
-    fn cancel_job(&mut self, cx: &mut Context<Self>) {
-        if let Some(job) = &self.job {
-            job.cancel();
-            cx.notify();
-        }
-    }
-
-    /// Whether the message under the deck is an error. None without one.
-    pub fn snack_error(&self) -> Option<bool> {
-        self.snack.as_ref().map(|s| s.error)
-    }
-
-    /// Send a Shrink job for the open clip to the daemon.
-    pub fn start_shrink(&mut self, target_mb: u32, cx: &mut Context<Self>) {
-        self.start_shrink_inner(target_mb, false, cx);
-    }
-
-    /// The Discord shortcut: shrink the kept parts and the mix to
-    /// `DISCORD_MB`, then copy the file.
-    pub fn export_for_discord(&mut self, cx: &mut Context<Self>) {
-        if self.shrink_block().is_none() {
-            self.set_step(super::Step::Export, cx);
-            self.start_shrink_inner(DISCORD_MB, true, cx);
-        }
-    }
-
-    /// The target and the edit of the running Shrink job.
-    pub fn running_shrink(&self) -> Option<(u32, &ShrinkEdit)> {
-        match &self.job.as_ref()?.kind {
-            JobKind::Shrink {
-                target_mb, edit, ..
-            } => Some((*target_mb, edit)),
-            _ => None,
-        }
-    }
-
-    /// The Shrink edit for the kept parts and the audio mix of the editor.
-    pub fn shrink_edit(&self) -> ShrinkEdit {
-        let Some(ed) = &self.editor else {
-            return ShrinkEdit::default();
-        };
-        let Some(trim) = ed.trim.as_ref() else {
-            return ShrinkEdit::default();
-        };
-        edit::shrink_edit(
-            &edit::export_options(trim, &self.track_mix()),
-            self.two_pass,
-        )
+    /// The cut and the mix of the editor, as `export` takes them.
+    pub(super) fn export_options(&self) -> Option<ExportOptions> {
+        let trim = self.editor.as_ref()?.trim.as_ref()?;
+        Some(edit::export_options(trim, &self.track_mix()))
     }
 
     /// Each audio stream of the clip with its mix.
@@ -301,28 +205,235 @@ impl Stage {
         }
     }
 
+    /// The container of the open clip.
+    pub(super) fn source_format(&self) -> Format {
+        self.clip
+            .as_ref()
+            .map_or(Format::Mkv, |c| Format::from_path(&c.path))
+    }
+
+    /// Save (Ctrl+S): the edit as `Edit of <stem>` next to the clip, in
+    /// the container of the clip.
+    pub fn save(&mut self, cx: &mut Context<Self>) {
+        if self.save_block().is_none() {
+            self.start_export(self.source_format(), false, Then::default(), cx);
+        }
+    }
+
+    /// Replace Original (after its confirm): the edit over the clip file.
+    pub fn replace_original(&mut self, cx: &mut Context<Self>) {
+        self.modal = None;
+        if self.save_block().is_none() {
+            self.start_export(self.source_format(), true, Then::default(), cx);
+        }
+    }
+
+    /// Write the edit in `format`: a new file, or over the clip when
+    /// `replace`. `then` runs on the result.
+    pub(super) fn start_export(
+        &mut self,
+        format: Format,
+        replace: bool,
+        then: Then,
+        cx: &mut Context<Self>,
+    ) {
+        if self.job.is_some() {
+            return;
+        }
+        let (Some(clip), Some(opts)) = (&self.clip, self.export_options()) else {
+            return;
+        };
+        let source = clip.path.clone();
+        let output = if replace {
+            source.clone()
+        } else {
+            edit::output_path(&source, format, |p| p.symlink_metadata().is_ok())
+        };
+        // Windows cannot replace a file the preview player holds open.
+        if replace && cfg!(windows) {
+            self.close_decoder();
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        let progress = Arc::new(AtomicU32::new(0));
+        let task = {
+            let (input, out, cancel, progress) =
+                (source, output.clone(), cancel.clone(), progress.clone());
+            cx.spawn(async move |this, cx| {
+                let done = out.clone();
+                let msg = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let mut tick =
+                            |f: f64| progress.store((f as f32).to_bits(), Ordering::Relaxed);
+                        let result = if replace {
+                            revry_encode::export_replace(&input, &opts, &mut tick, &cancel)
+                        } else {
+                            revry_encode::export(&input, &out, &opts, &mut tick, &cancel)
+                        };
+                        match result {
+                            Ok(()) => SaveMsg::Done,
+                            Err(revry_encode::ExportError::Cancelled) => SaveMsg::Cancelled,
+                            Err(e) => SaveMsg::Failed {
+                                errno: e.errno(),
+                                detail: e.to_string(),
+                            },
+                        }
+                    })
+                    .await;
+                let _ = this.update(cx, |this, cx| this.on_export(msg, &done, replace, then, cx));
+            })
+        };
+        let title = if replace {
+            t("Replacing original").to_string()
+        } else {
+            tf("Saving · {0}", &[&file_name(&output)])
+        };
+        self.start_job(
+            JobKind::Export { cancel },
+            title,
+            format.label().to_string(),
+            progress,
+            task,
+            cx,
+        );
+    }
+
+    fn on_export(
+        &mut self,
+        msg: SaveMsg,
+        output: &Path,
+        replace: bool,
+        then: Then,
+        cx: &mut Context<Self>,
+    ) {
+        if self.job.take().is_none() {
+            return;
+        }
+        // The player shows the clip again: the new content after a
+        // replace, the old one on Windows where it had to close.
+        if replace && (cfg!(windows) || matches!(msg, SaveMsg::Done)) {
+            self.reload(cx);
+        }
+        match msg {
+            SaveMsg::Done => {
+                cx.emit(StageEvent::Created {
+                    path: output.to_path_buf(),
+                });
+                if replace {
+                    self.show_snack(false, t("Original replaced").into(), cx);
+                } else {
+                    self.after(output, then, cx);
+                }
+            }
+            SaveMsg::Cancelled => {
+                self.show_snack(false, t("Save cancelled. No file was written.").into(), cx);
+            }
+            SaveMsg::Failed { errno, detail } => {
+                let dir = output.parent().unwrap_or_else(|| Path::new("."));
+                let text = edit::save_error_text(errno, &detail, dir);
+                self.show_snack(true, tf("Save failed. {0}", &[&text]), cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Open the clip again from its file, with a new editor.
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        if let Some(clip) = self.clip.clone() {
+            self.load(clip, cx);
+        }
+    }
+
+    /// The file of Save & Share is ready: copy it, then upload it. Without
+    /// either, say where it went.
+    pub(super) fn after(&mut self, path: &Path, then: Then, cx: &mut Context<Self>) {
+        if then.copy {
+            let p = path.to_path_buf();
+            let quiet = then.host.is_some();
+            cx.spawn(async move |this, cx| {
+                let copied = cx
+                    .background_executor()
+                    .spawn(async move { crate::files::copy_file_to_clipboard(&p) })
+                    .await;
+                // With an upload the link message follows; only an error
+                // shows here.
+                let _ = this.update(cx, |this, cx| match copied {
+                    Ok(()) if !quiet => {
+                        this.show_snack(false, t("Copied clip to clipboard").into(), cx)
+                    }
+                    Ok(()) => {}
+                    Err(e) => this.show_snack(true, e, cx),
+                });
+            })
+            .detach();
+        }
+        match then.host {
+            Some(host) => self.start_upload(path, host, cx),
+            None if !then.copy => self.show_saved(path, cx),
+            None => {}
+        }
+    }
+
+    /// Stop the running job. Its result handler shows the message.
+    pub(super) fn cancel_job(&mut self, cx: &mut Context<Self>) {
+        if let Some(job) = &self.job {
+            job.cancel();
+            cx.notify();
+        }
+    }
+
+    /// Whether the message over the picture is an error. None without one.
+    pub fn snack_error(&self) -> Option<bool> {
+        self.snack.as_ref().map(|s| s.error)
+    }
+
+    /// Send a Shrink job for the open clip to the daemon.
+    pub fn start_shrink(&mut self, target_mb: u32, cx: &mut Context<Self>) {
+        self.start_shrink_with(target_mb, Then::default(), cx);
+    }
+
+    /// The target and the edit of the running Shrink job.
+    pub fn running_shrink(&self) -> Option<(u32, &ShrinkEdit)> {
+        match &self.job.as_ref()?.kind {
+            JobKind::Shrink {
+                target_mb, edit, ..
+            } => Some((*target_mb, edit)),
+            _ => None,
+        }
+    }
+
+    /// The Shrink edit for the kept parts, the audio mix and the format of
+    /// Save & Share.
+    pub fn shrink_edit(&self) -> ShrinkEdit {
+        let Some(opts) = self.export_options() else {
+            return ShrinkEdit::default();
+        };
+        let mut edit = edit::shrink_edit(&opts, self.two_pass);
+        edit.format = self.share.format.shrink();
+        edit
+    }
+
     pub fn set_two_pass(&mut self, on: bool, cx: &mut Context<Self>) {
         self.two_pass = on;
         cx.notify();
     }
 
-    fn start_shrink_inner(&mut self, target_mb: u32, copy_on_done: bool, cx: &mut Context<Self>) {
+    pub(super) fn start_shrink_with(&mut self, target_mb: u32, then: Then, cx: &mut Context<Self>) {
         if self.shrink_block().is_some() {
             return;
         }
         let Some(clip) = &self.clip else {
             return;
         };
-        let source = clip.path.clone();
+        let input = clip.path.clone();
         let edit = self.shrink_edit();
         let cancel = ShrinkCancel::default();
         let progress = Arc::new(AtomicU32::new(0.0_f32.to_bits()));
         // The call blocks for the whole job on the background executor.
         // Cancel closes its socket, so it returns at once.
         let task = {
-            let (socket, input, cancel, progress, edit) = (
+            let (socket, cancel, progress, edit) = (
                 self.socket.clone(),
-                source.clone(),
                 cancel.clone(),
                 Arc::clone(&progress),
                 edit.clone(),
@@ -334,102 +445,131 @@ impl Stage {
                         daemon::shrink(&socket, &input, target_mb, edit, &cancel, &progress)
                     })
                     .await;
-                let _ = this.update(cx, |this, cx| this.on_shrink(result, cx));
+                let _ = this.update(cx, |this, cx| this.on_shrink(result, then, cx));
             })
         };
-        self.job_seq += 1;
-        self.job = Some(Job {
-            source,
-            since: Instant::now(),
-            kind: JobKind::Shrink {
+        self.shrink_error = None;
+        let detail = if self.two_pass {
+            t("High Quality (2-Pass)")
+        } else {
+            t("Fast (GPU)")
+        };
+        self.start_job(
+            JobKind::Shrink {
                 target_mb,
                 edit,
-                progress,
-                copy_on_done,
                 cancel,
             },
-            _task: task,
-        });
-        self.shrink_error = None;
-        Self::tick_while_busy(cx);
-        cx.notify();
+            tf("Shrinking · {0}", &[&target_label(target_mb)]),
+            detail.to_string(),
+            progress,
+            task,
+            cx,
+        );
     }
 
-    fn on_shrink(&mut self, result: std::io::Result<Response>, cx: &mut Context<Self>) {
+    fn on_shrink(&mut self, result: std::io::Result<Response>, then: Then, cx: &mut Context<Self>) {
         let Some(job) = self.job.take() else {
             return;
         };
-        let JobKind::Shrink {
-            target_mb,
-            copy_on_done,
-            cancel,
-            ..
-        } = &job.kind
-        else {
-            return;
-        };
-        let (error, text) = match result {
+        let cancelled =
+            matches!(&job.kind, JobKind::Shrink { cancel, .. } if cancel.is_cancelled());
+        let error = match result {
             Ok(Response::Shrunk(path)) => {
-                self.share_next = Some(path.clone());
-                let name = file_name(&path);
-                let text = tf("Shrunk to {0} MB: {1}", &[&target_mb, &name]);
-                let (mb, source) = (*target_mb, job.source.clone());
-                if *copy_on_done {
-                    // Say "copied" only once the copy worked.
-                    let p = path.clone();
-                    cx.spawn(async move |this, cx| {
-                        let copied = cx
-                            .background_executor()
-                            .spawn(async move { crate::files::copy_file_to_clipboard(&p) })
-                            .await;
-                        let _ = this.update(cx, |this, cx| match copied {
-                            Ok(()) => this.show_snack(
-                                false,
-                                tf("Shrunk to {0} MB & copied: {1}", &[&mb, &name]),
-                                cx,
-                            ),
-                            Err(e) => this.show_snack(
-                                true,
-                                tf("Shrunk to {0} MB: {1}. Not copied: {2}", &[&mb, &name, &e]),
-                                cx,
-                            ),
-                        });
-                    })
-                    .detach();
-                    cx.emit(StageEvent::Created { path, source });
-                    return;
-                }
-                cx.emit(StageEvent::Created { path, source });
-                (false, text)
+                cx.emit(StageEvent::Created { path: path.clone() });
+                self.after(&path, then, cx);
+                return;
             }
-            Ok(Response::Error(e)) => (
-                true,
-                tf("Shrink failed: {0}. The original clip is unchanged.", &[&e]),
+            Ok(Response::Error(e)) => {
+                tf("Shrink failed: {0}. The original clip is unchanged.", &[&e])
+            }
+            Ok(other) => tf(
+                "Shrink failed: the daemon gave an unexpected answer ({0}).",
+                &[&format!("{other:?}")],
             ),
-            Ok(other) => (
-                true,
-                tf(
-                    "Shrink failed: the daemon gave an unexpected answer ({0}).",
-                    &[&format!("{other:?}")],
-                ),
-            ),
-            Err(_) if cancel.is_cancelled() => {
-                (false, t("Shrink cancelled. No file was kept.").to_string())
+            Err(_) if cancelled => {
+                self.show_snack(false, t("Shrink cancelled. No file was kept.").into(), cx);
+                return;
             }
             // An older daemon reads another protocol: the error says to
             // restart it.
             Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
-                (true, tf("Shrink failed: {0}.", &[&e]))
+                tf("Shrink failed: {0}.", &[&e])
             }
-            Err(e) => (
-                true,
-                tf(
-                    "Shrink failed: no answer from the daemon ({0}). Check the daemon status at the bottom of the sidebar, then try again.",
-                    &[&e],
-                ),
+            Err(e) => tf(
+                "Shrink failed: no answer from the daemon ({0}). Check the daemon in the top bar, then try again.",
+                &[&e],
             ),
         };
-        self.show_snack(error, text, cx);
+        self.show_snack(true, error, cx);
+    }
+
+    /// Upload `path` to a link host; the link goes to the clipboard.
+    pub(super) fn start_upload(&mut self, path: &Path, host: ShareHost, cx: &mut Context<Self>) {
+        if self.job.is_some() {
+            return;
+        }
+        let progress = Arc::new(AtomicU32::new(0));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let task = {
+            let (hosts, input) = (self.share_hosts.clone(), path.to_path_buf());
+            let (progress, cancel) = (progress.clone(), cancel.clone());
+            cx.spawn(async move |this, cx| {
+                let result = cx
+                    .background_executor()
+                    .spawn(async move {
+                        revry_cloud::share(
+                            &hosts,
+                            host,
+                            &input,
+                            &mut |p| {
+                                let f = p.percent() as f32 / 100.0;
+                                progress.store(f.to_bits(), Ordering::Relaxed);
+                            },
+                            &cancel,
+                        )
+                    })
+                    .await;
+                let _ = this.update(cx, |this, cx| this.on_upload(result, host, cx));
+            })
+        };
+        let bytes = std::fs::metadata(path).map_or(0, |m| m.len());
+        self.start_job(
+            JobKind::Upload { cancel },
+            tf("Uploading to {0}", &[&host.name()]),
+            format_size(bytes),
+            progress,
+            task,
+            cx,
+        );
+    }
+
+    fn on_upload(
+        &mut self,
+        result: Result<String, CloudError>,
+        host: ShareHost,
+        cx: &mut Context<Self>,
+    ) {
+        if self.job.take().is_none() {
+            return;
+        }
+        match result {
+            Ok(url) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
+                self.show_snack(false, tf("Link copied: {0}", &[&url]), cx);
+            }
+            Err(CloudError::Cancelled) => {
+                self.show_snack(false, t("Upload cancelled. No link was made.").into(), cx)
+            }
+            Err(e) => self.show_snack(
+                true,
+                tf(
+                    "Link upload to {0} failed. {1}",
+                    &[&host.name(), &error_text(&e)],
+                ),
+                cx,
+            ),
+        }
     }
 
     /// Make the custom size field. It needs a window, so the first render
@@ -448,351 +588,135 @@ impl Stage {
         self._input_subs
             .push(cx.subscribe(&input, |this, _, ev: &InputEvent, cx| {
                 if let InputEvent::PressEnter { .. } = ev {
-                    this.shrink_custom(cx);
+                    this.run_share(cx);
                 }
             }));
         self.shrink_input = Some(input);
     }
 
-    fn shrink_custom(&mut self, cx: &mut Context<Self>) {
-        let Some(input) = &self.shrink_input else {
-            return;
-        };
-        let value = input.read(cx).value();
-        match edit::parse_shrink_mb(&value) {
-            Ok(mb) => self.start_shrink(mb, cx),
-            Err(e) => {
-                self.shrink_error = Some(e);
-                cx.notify();
-            }
-        }
+    /// The custom size in MB, or what to type.
+    pub(super) fn custom_mb(&self, cx: &gpui_kit::App) -> Result<u32, String> {
+        let value = self
+            .shrink_input
+            .as_ref()
+            .map(|i| i.read(cx).value().to_string())
+            .unwrap_or_default();
+        edit::parse_shrink_mb(&value)
     }
 
-    /// The progress of the running job with Cancel, in the stage header.
-    pub(super) fn render_actions(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let strip = h_flex().id("action-strip").flex_shrink_0().gap(space::SM);
-        if let Some(job) = &self.job
-            && job.since.elapsed() >= PROGRESS_DELAY
-        {
-            let status = match &job.kind {
-                JobKind::Save { progress, .. } => {
-                    let progress = f32::from_bits(progress.load(Ordering::Relaxed));
-                    h_flex()
-                        .gap(space::SM)
-                        .child(GlideProgress {
-                            id: "save-progress",
-                            value: progress,
-                            color: look.c(|p| p.text),
-                        })
-                        .child(
-                            div()
-                                .id("job-status")
-                                // Fixed least width so the bar does not jump as
-                                // the number grows; a longer word widens it.
-                                .min_w(size::PROGRESS_W)
-                                .whitespace_nowrap()
-                                .font_features(crate::fonts::tnum())
-                                .text_size(text::DETAIL)
-                                .text_color(look.c(|p| p.text))
-                                .child(tf("Saving {0} %", &[&format!("{:.0}", progress * 100.0)]))
-                                .test_support(),
-                        )
-                }
-                JobKind::Upload {
-                    label, progress, ..
-                } => {
-                    let progress = f32::from_bits(progress.load(Ordering::Relaxed));
-                    h_flex()
-                        .gap(space::SM)
-                        .child(GlideProgress {
-                            id: "upload-progress",
-                            value: progress,
-                            color: look.c(|p| p.text),
-                        })
-                        .child(
-                            div()
-                                .id("job-status")
-                                .font_features(crate::fonts::tnum())
-                                .text_size(text::DETAIL)
-                                .text_color(look.c(|p| p.text))
-                                .child(format!("{label} {:.0} %", progress * 100.0))
-                                .tooltip({
-                                    let tip: SharedString =
-                                        tf("Uploading to {0}", &[&label]).into();
-                                    move |window, cx| {
-                                        gpui_kit::component::tooltip::Tooltip::new(tip.clone())
-                                            .build(window, cx)
-                                    }
-                                })
-                                .test_support(),
-                        )
-                }
-                JobKind::Shrink {
-                    target_mb,
-                    progress,
-                    ..
-                } => {
-                    let frac = f32::from_bits(progress.load(Ordering::Relaxed)).clamp(0.0, 1.0);
-                    let elapsed = job.since.elapsed().as_secs_f32();
-                    let label = if frac >= 0.03 {
-                        let rem = ((elapsed / frac) - elapsed).max(0.0).round() as u64;
-                        let eta = if rem >= 60 {
-                            tf("~{0}m {1}s left", &[&(rem / 60), &(rem % 60)])
-                        } else {
-                            tf("~{0}s left", &[&rem])
-                        };
-                        tf(
-                            "Shrinking to {0} MB · {1}% ({2})",
-                            &[&target_mb, &format!("{:.0}", frac * 100.0), &eta],
-                        )
-                    } else if frac > 0.0 {
-                        tf(
-                            "Shrinking to {0} MB · {1}%",
-                            &[&target_mb, &format!("{:.0}", frac * 100.0)],
-                        )
-                    } else {
-                        tf("Shrinking to {0} MB", &[&target_mb])
-                    };
-                    h_flex()
-                        .items_center()
-                        .gap(space::SM)
-                        .child(Spinner::new().xsmall().color(look.c(|p| p.text_muted)))
-                        .child(
-                            div()
-                                .w(size::PROGRESS_W)
-                                .h(size::PROGRESS_H)
-                                .rounded_full()
-                                .overflow_hidden()
-                                .bg(look.c(|p| p.border))
-                                .child(
-                                    div()
-                                        .w(relative(frac))
-                                        .h_full()
-                                        .rounded_full()
-                                        .bg(look.c(|p| p.signal)),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .id("job-status")
-                                .font_features(crate::fonts::tnum())
-                                .text_size(text::DETAIL)
-                                .text_color(look.c(|p| p.text))
-                                .child(label)
-                                .test_support(),
-                        )
-                }
+    /// The bottom of the inspector while a job runs: status and percent,
+    /// the bar, what runs and the time left, and Cancel (Esc).
+    pub(super) fn render_job(&self, job: &Job, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+        let frac = f32::from_bits(job.progress.load(Ordering::Relaxed)).clamp(0.0, 1.0);
+        let elapsed = job.since.elapsed().as_secs_f32();
+        let sub = if frac >= 0.03 {
+            let rem = ((elapsed / frac) - elapsed).max(0.0).round() as u64;
+            let eta = if rem >= 60 {
+                tf("~{0}m {1}s left", &[&(rem / 60), &(rem % 60)])
+            } else {
+                tf("~{0}s left", &[&rem])
             };
-            let busy = strip.child(status).child(
-                Button::new("cancel-job")
-                    .outline()
-                    .label(t("Cancel"))
-                    .on_click(cx.listener(|this, _, _, cx| this.cancel_job(cx))),
-            );
-            return Some(reveal(busy, ("actions-busy", self.job_seq as usize), cx));
-        }
-        None
-    }
-
-    /// The Export step: original quality (stream copy where the cuts
-    /// allow) or Shrink to a target size, and the way back to Edit.
-    pub(super) fn render_export(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
-        let busy = self.job.is_some();
-        let format = self.editor.as_ref().map(|e| e.format);
-        let save_reason = self.save_block().map(edit::SaveBlock::reason);
-        let shrink_reason = self.shrink_block();
-        let card = |id: &'static str, title: &'static str, about: &'static str| {
-            v_flex()
-                .id(id)
-                .flex_1()
-                .min_w_0()
-                .gap(space::SM)
-                .p(space::MD)
-                .bg(look.c(|p| p.canvas))
-                .border_1()
-                .border_color(look.c(|p| p.border))
-                .rounded(size::RADIUS_LG)
-                .child(
-                    div()
-                        .text_size(text::BODY)
-                        .text_color(look.c(|p| p.text))
-                        .child(title),
-                )
-                .child(note(about, look))
+            format!("{} · {eta}", job.detail)
+        } else {
+            job.detail.clone()
         };
-        let stage = cx.entity();
-        let original = card(
-            "export-original",
-            t("Original quality (Fast)"),
-            t("Keeps the video as it is where the cuts allow (stream copy). A cut between keyframes encodes only the video it needs."),
-        )
-        .child(
-            h_flex()
-                .gap(space::SM)
-                .child(segmented(
-                    "format",
-                    [Format::Mkv, Format::Mp4]
-                        .iter()
-                        .map(|f| {
-                            Segment::new(f.label(), tf("Save as {0} (Shift+F switches)", &[&f.label()]))
-                                .disabled_because(busy.then(|| t("Wait until the current save, shrink or upload ends.")))
-                        })
-                        .collect(),
-                    format.map(|f| f as usize),
-                    size::SEGMENT_W,
-                    look,
-                    move |ix, _, cx| {
-                        let f = if ix == 0 { Format::Mkv } else { Format::Mp4 };
-                        stage.update(cx, |this, cx| this.set_format(f, cx));
-                    },
-                ))
-                .child(div().flex_1())
-                .child(
-                    Button::new("save")
-                        .primary()
-                        .label(t("Export"))
-                        .tooltip(match save_reason {
-                            Some(reason) => tf("Export (Ctrl+S). {0}", &[&reason]),
-                            None => t("Write a new file next to the clip (Ctrl+S)").to_string(),
-                        })
-                        .disabled(save_reason.is_some())
-                        .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
-                ),
-        );
-        let presets = SHRINK_PRESETS.map(|mb| {
-            Button::new(("shrink-preset", mb as usize))
-                .outline()
-                .label(tf("{0} MB", &[&mb]))
-                .tooltip(match shrink_reason {
-                    Some(reason) => tf("Shrink to {0} MB. {1}", &[&mb, &reason]),
-                    None => tf("Shrink to {0} MB", &[&mb]),
-                })
-                .disabled(shrink_reason.is_some())
-                .on_click(cx.listener(move |this, _, _, cx| this.start_shrink(mb, cx)))
-        });
-        let shrink = card(
-            "export-shrink",
-            t("Shrink to target size"),
-            t("The daemon makes an H.264 MP4 with one mixed audio track. It plays in Discord, browsers and phones."),
-        )
-        .child(h_flex().flex_wrap().gap(space::SM).children(presets))
-        .child(
-            h_flex()
-                .gap(space::SM)
-                .when_some(self.shrink_input.clone(), |el, input| {
-                    el.child(
-                        NumberInput::new(&input)
-                            .w(size::NUMBER_W)
-                            .accessibility_label(t("Custom size in MB")),
-                    )
-                })
-                .child(
-                    div()
-                        .text_size(text::DETAIL)
-                        .text_color(look.c(|p| p.text_muted))
-                        .child("MB"),
-                )
-                .child(
-                    Button::new("shrink-custom")
-                        .outline()
-                        .label(t("Shrink"))
-                        .tooltip(shrink_reason.map_or_else(
-                            || t("Shrink to the custom size (Enter)").to_string(),
-                            |reason| tf("Shrink. {0}", &[&reason]),
-                        ))
-                        .disabled(shrink_reason.is_some())
-                        .on_click(cx.listener(|this, _, _, cx| this.shrink_custom(cx))),
-                )
-                .child(div().flex_1())
-                .child(
-                    Switch::new("two-pass")
-                        .checked(self.two_pass)
-                        .label(t("High efficiency (2-pass)"))
-                        .tooltip(t("Slower, sharper at small sizes: 2-pass x264, or the multipass mode of the GPU encoder"))
-                        .disabled(busy)
-                        .on_click(cx.listener(|this, on: &bool, _, cx| this.set_two_pass(*on, cx))),
-                ),
-        )
-        .when_some(shrink_reason.filter(|_| !busy), |el, reason| el.child(note(reason, look)))
-        .when_some(self.shrink_error.clone(), |el, error| {
-            el.child(
-                div()
-                    .id("shrink-error")
-                    .text_size(text::DETAIL)
-                    .text_color(look.c(|p| p.danger_text))
-                    .child(error)
-                    .test_support(),
-            )
-        });
         v_flex()
-            .id("export-panel")
-            .bg(look.c(|p| p.panel))
-            .border_t_1()
-            .border_color(look.c(|p| p.border))
+            .id("job-card")
+            .gap(space::SM)
             .child(
                 h_flex()
-                    .items_start()
-                    .gap(space::MD)
-                    .p(space::LG)
-                    .child(original)
-                    .child(shrink),
+                    .gap(space::SM)
+                    .text_size(text::BODY)
+                    .child(
+                        div()
+                            .id("job-status")
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(look.c(|p| p.text))
+                            .child(job.title.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .font_weight(FontWeight::MEDIUM)
+                            .font_features(crate::fonts::tnum())
+                            .text_color(look.c(|p| p.text))
+                            .child(format!("{:.0}%", frac * 100.0)),
+                    ),
             )
-            .child(step_footer(
-                Button::new("back-to-edit")
-                    .ghost()
-                    .icon(IconName::ArrowLeft)
-                    .label(t("Back to Edit"))
-                    .on_click(cx.listener(|this, _, _, cx| this.set_step(super::Step::Edit, cx))),
-                look,
-            ))
-            .test_support()
+            .child(
+                div()
+                    .w_full()
+                    .h(JOB_BAR)
+                    .rounded_full()
+                    .overflow_hidden()
+                    .bg(look.c(|p| p.border))
+                    .child(div().w(relative(frac)).h_full().bg(look.accent())),
+            )
+            .child(
+                div()
+                    .truncate()
+                    .font_features(crate::fonts::tnum())
+                    .text_size(text::DETAIL)
+                    .text_color(look.c(|p| p.text_muted))
+                    .child(sub),
+            )
+            .child(
+                Button::new("cancel-job")
+                    .outline()
+                    .w_full()
+                    .icon(IconName::Close)
+                    .label(t("Cancel (Esc)"))
+                    .on_click(cx.listener(|this, _, _, cx| this.cancel_job(cx))),
+            )
             .into_any_element()
     }
-    /// The message at the bottom right of the stage.
+
+    /// The message at the bottom right of the picture, with Open after a
+    /// save.
     pub(super) fn render_snack(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
         let snack = self.snack.as_ref()?;
+        let open = self.snack_open.clone().map(|path| {
+            Button::new("snack-open")
+                .ghost()
+                .small()
+                .label(t("Open"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.hide_snack(cx);
+                    cx.emit(StageEvent::Open(path.clone()));
+                }))
+        });
         let close = cx.listener(|this, _, _, cx| this.hide_snack(cx));
-        Some(snack.render("snack", None, close, look, cx.reduce_motion()))
+        Some(snack.render("snack", open, close, look, cx.reduce_motion()))
     }
 }
 
-/// A job progress bar. Its value glides to the polled one with the Press
-/// spring, which does not overshoot.
-#[derive(IntoElement)]
-struct GlideProgress {
-    id: &'static str,
-    /// 0.0 to 1.0.
-    value: f32,
-    color: Hsla,
-}
-
-impl RenderOnce for GlideProgress {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let value = spring(
-            ElementId::from((self.id, 1usize)),
-            self.value,
-            Motion::press_spring(),
-            window,
-            cx,
-        );
-        Progress::new(self.id)
-            .w(size::PROGRESS_W)
-            .value(value * 100.0)
-            .color(self.color)
+/// `Discord 10 MB` for the Discord limit, else `25 MB`.
+pub(super) fn target_label(mb: u32) -> String {
+    if mb == DISCORD_MB {
+        tf("Discord {0} MB", &[&mb])
+    } else {
+        tf("{0} MB", &[&mb])
     }
 }
 
-/// The bottom bar of a step panel, with `back` on the left.
-pub(super) fn step_footer(back: Button, look: &Look) -> gpui_kit::Stateful<gpui_kit::Div> {
-    h_flex()
-        .id("step-footer")
-        .flex_shrink_0()
-        .h(size::BAR)
-        .px(space::LG)
-        .gap(space::SM)
-        .border_t_1()
-        .border_color(look.c(|p| p.border))
-        .child(back)
+/// The text for a link upload error: what failed and what to do.
+fn error_text(e: &CloudError) -> String {
+    match e {
+        CloudError::Share(m) => {
+            let m = m.trim_end_matches('.');
+            if e.is_network() {
+                tf(
+                    "{0}. Check the network, then try again or pick the other host.",
+                    &[&m],
+                )
+            } else {
+                tf("{0}. Try again or pick the other host.", &[&m])
+            }
+        }
+        other => tf("{0}. Try again.", &[other]),
+    }
 }
 
 pub(super) fn file_name(path: &Path) -> String {

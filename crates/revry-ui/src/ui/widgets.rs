@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui_kit::TestSupportExt;
 use gpui_kit::base::{Spring, spring};
-use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -12,7 +12,7 @@ use gpui_kit::{Animation, AnimationExt, AnyElement};
 use gpui_kit::{
     App, ClickEvent, ClipboardItem, Div, ElementId, FontWeight, Hsla, InteractiveElement,
     IntoElement, MouseButton, ParentElement, Rems, RenderOnce, SharedString, Stateful, Styled,
-    Window, div, relative, rems, transparent_black,
+    Window, div, rems, transparent_black,
 };
 
 use crate::assets::{PENCIL, TRASH};
@@ -161,10 +161,9 @@ pub fn toggle(button: Button, on: bool, look: &Look) -> Button {
     })
 }
 
-/// Style a button as one choice of a set (a deck tab, a segment): no fill
-/// of its own, main text when selected, muted text otherwise. The set
-/// draws its selection mark (`SlideMark`) behind or under it. A disabled
-/// choice keeps the kit disabled colours.
+/// Style a button as one choice of a set (a segment): no fill of its own,
+/// main text when selected, muted text otherwise. A disabled choice keeps
+/// the kit disabled colours.
 pub fn choice(button: Button, selected: bool, disabled: bool, look: &Look) -> Button {
     button
         .ghost()
@@ -177,31 +176,6 @@ pub fn choice(button: Button, selected: bool, disabled: bool, look: &Look) -> Bu
                 look.c(|p| p.text_muted)
             })
         })
-}
-
-/// The selection mark of a set of equal-width choices: the deck tab
-/// underline or the thumb of a segmented control. It slides to choice
-/// `at` with the Slide spring; with reduced motion it moves at once. Place
-/// it in a `relative` parent as wide as the choices.
-#[derive(IntoElement)]
-pub struct SlideMark {
-    pub id: ElementId,
-    pub at: usize,
-    pub count: usize,
-    /// The mark without its horizontal place and width.
-    pub mark: Div,
-}
-
-impl RenderOnce for SlideMark {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let share = 1.0 / self.count.max(1) as f32;
-        let at = spring(self.id, self.at as f32, Motion::slide_spring(), window, cx);
-        self.mark
-            .absolute()
-            .bottom_0()
-            .left(relative(at * share))
-            .w(relative(share))
-    }
 }
 
 /// One choice of a segmented control.
@@ -284,40 +258,6 @@ pub fn segmented(
         .children(buttons)
 }
 
-/// The Recommended button: the only Emerald fill. Disabled with a reason
-/// when the values are already the recommended ones.
-pub fn recommended_button(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    tooltip: impl Into<SharedString>,
-    already: bool,
-    look: &Look,
-    cx: &App,
-) -> Button {
-    let tooltip: SharedString = tooltip.into();
-    let button = Button::new(id).label(label);
-    if already {
-        return button.outline().disabled(true).tooltip(tf(
-            "{0}. These are the recommended values now.",
-            &[&tooltip],
-        ));
-    }
-    button
-        .custom(
-            ButtonCustomVariant::new(cx)
-                .color(look.c(|p| p.recommended))
-                .foreground(look.c(|p| p.recommended_text))
-                .hover(look.c(|p| p.recommended_hover))
-                .hover_foreground(look.c(|p| p.recommended_text))
-                .active(look.c(|p| p.recommended_hover))
-                .shadow(false),
-        )
-        // The custom variant fills at rest with a 20 % tint of `color`.
-        // The text colour is for the full fill, so set the fill here.
-        .bg(look.c(|p| p.recommended))
-        .tooltip(tooltip)
-}
-
 /// A settings row: a medium title and a muted description on the left,
 /// the control at the right edge.
 pub fn setting_row(
@@ -388,41 +328,6 @@ fn setting_label(title: impl Into<SharedString>, desc: Option<SharedString>, loo
                     .child(desc),
             )
         })
-}
-
-/// A group of settings: a muted upper-case header over a panel card with
-/// a hairline border. Hairlines split the rows.
-pub fn settings_card(
-    id: impl Into<ElementId>,
-    header: Option<&str>,
-    rows: Vec<AnyElement>,
-    look: &Look,
-) -> AnyElement {
-    gpui_kit::component::v_flex()
-        .id(id)
-        .w_full()
-        .gap(space::SM)
-        .when_some(header, |el, header| el.child(section_header(header, look)))
-        .child(
-            gpui_kit::component::v_flex()
-                .w_full()
-                .bg(look.c(|p| p.panel))
-                .border_1()
-                .border_color(look.c(|p| p.border))
-                .rounded(size::RADIUS_LG)
-                .children(rows.into_iter().enumerate().map(|(ix, row)| {
-                    div()
-                        .w_full()
-                        .px(space::LG)
-                        .py(space::MD)
-                        .when(ix > 0, |el| {
-                            el.border_t_1().border_color(look.c(|p| p.border))
-                        })
-                        .child(row)
-                })),
-        )
-        .test_support()
-        .into_any_element()
 }
 
 /// The muted upper-case title of a settings group.
@@ -551,13 +456,8 @@ pub fn sort_menu(
                             }),
                     )
                     .child(key.label())
-                    .child(
-                        div()
-                            .text_color(look.c(|p| p.text_muted))
-                            .child(key.tooltip()),
-                    )
             })
-            .accessibility_label(tf("Sort by {0}: {1}", &[&key.label(), &key.tooltip()]))
+            .accessibility_label(tf("Sort by {0}", &[&key.label()]))
             .on_click(move |_, window, cx| run(key, window, cx)),
         )
     })

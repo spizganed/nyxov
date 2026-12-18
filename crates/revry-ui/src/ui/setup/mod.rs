@@ -1,26 +1,26 @@
 //! The first-launch wizard and the settings page. Both edit one draft of
-//! `config.toml`, so one entity holds the draft, the inputs and the shared
-//! sections (capture, audio, GPU, keys). `wizard.rs` and `settings.rs` lay
-//! the sections out.
+//! `config.toml`, so one entity holds the draft, the inputs, the shared
+//! rows (monitor, apps, GPU, keys, sound) and the Pick Running App dialog.
+//! `wizard.rs` and `settings.rs` lay the rows out.
 //! The rules are pure functions in `crate::setup`.
 
 mod settings;
 mod wizard;
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui_kit::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::popover::Popover;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{Disableable, IconName, Selectable, Sizable, h_flex, v_flex};
+use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, AppContext, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle,
+    AnyElement, AppContext, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle,
     FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ObjectFit, ParentElement,
     PathPromptOptions, Render, SharedString, Stateful, StatefulInteractiveElement, Styled,
     StyledImage, Subscription, Task, Window, WindowAppearance, div, img,
@@ -30,8 +30,9 @@ use revry_core::ipc::{self, DaemonInfo, HotkeyBackend};
 use revry_core::{CaptureMode, Config, ContainerKind, CueSound};
 
 use super::widgets::{
-    Segment, error_line, keycap, note, recommended_button, segmented, setting_block, setting_row,
+    Segment, error_line, keycap, modal, note, segmented, setting_block, setting_row,
 };
+use crate::assets::Lucide;
 use crate::i18n::{Language, t, tf};
 use crate::prefs::CloseAction;
 use crate::pwapps::{self, AudioApp, AudioSource};
@@ -39,7 +40,7 @@ use crate::running::{self, RunningApp, ScanRoots};
 use crate::setup::{
     self, Category, GpuReport, Mods, Session, Step, generation_label, vendor_label,
 };
-use crate::tokens::{Look, SNACK_HIDE, ThemeName, UiScale, size, space, text};
+use crate::tokens::{Look, ThemeName, UiScale, size, space, text};
 use crate::update::{InstallKind, UpdateMode, UpdateState};
 
 /// How often the list of apps that play sound refreshes.
@@ -59,12 +60,25 @@ pub enum SetupEvent {
     Saved { config: Box<Config>, finish: bool },
     /// Leave the settings page.
     Close,
-    /// Change the theme (Appearance). `ui.toml` keeps it.
+    /// Change the theme (App & Appearance). `ui.toml` keeps it.
     Look(ThemeName),
-    /// Change the interface size (Appearance). `ui.toml` keeps it.
+    /// Change the interface size. `ui.toml` keeps it.
     Scale(UiScale),
-    /// Change the display language (Appearance). `ui.toml` keeps it.
+    /// Change the display language. `ui.toml` keeps it.
     Language(Language),
+    /// The accent colour, `#RRGGBB`. `ui.toml` keeps it.
+    Accent(String),
+    /// Tint the app and tray icons with the accent. `ui.toml` keeps it.
+    TintIcons(bool),
+    /// Linux: draw the title bar in the window. `ui.toml` keeps it.
+    CustomTitlebar(bool),
+    /// The rebound in-app shortcuts (`Prefs::shortcuts`). `ui.toml` keeps them.
+    Shortcuts(BTreeMap<String, String>),
+    /// Reset category of App & Appearance: those `ui.toml` values go back
+    /// to the defaults. The app sends them back with `set_prefs`.
+    ResetApp,
+    /// Reset all settings: `ui.toml` too (the draft resets and saves itself).
+    ResetAll,
     /// Open the wizard again (from Settings).
     RunWizard,
     /// The user chose what the app does about updates. `ui.toml` keeps it.
@@ -107,6 +121,10 @@ pub struct SetupOptions {
     pub mic_device: Option<String>,
     /// Display language preference.
     pub language: Language,
+    pub accent: String,
+    pub tint_icons: bool,
+    pub custom_titlebar: bool,
+    pub shortcuts: BTreeMap<String, String>,
 }
 
 /// The hotkey a row edits.
@@ -164,6 +182,31 @@ enum Sources {
     Failed(String),
 }
 
+/// What the Pick Running App dialog adds to: the allowlist of Specific
+/// apps, or the excluded audio apps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PickTarget {
+    Capture,
+    Exclude,
+}
+
+/// The key the recorder waits for: a daemon hotkey, or an in-app shortcut
+/// (index into `ui::SHORTCUTS`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum KeyTarget {
+    Daemon(HotkeyField),
+    App(usize),
+}
+
+/// A destructive action that waits for its confirm dialog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Confirm {
+    ResetAll,
+    /// Remove the AppImage at this path (Linux).
+    #[cfg_attr(windows, allow(dead_code))]
+    Uninstall(PathBuf),
+}
+
 /// The apps in the "Pick a running app" list.
 #[derive(Debug, Clone, PartialEq)]
 enum Running {
@@ -171,7 +214,7 @@ enum Running {
     Ready(Vec<RunningApp>),
 }
 
-/// Output of `revry doctor` in Settings → About.
+/// Output of `revry doctor` in Settings › System & About.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Diagnostics {
     Idle,
@@ -282,8 +325,12 @@ struct NumField {
 
 #[derive(Default)]
 struct Inputs {
+    /// "Add by process name" of the Pick Running App dialog.
     app: Option<Entity<InputState>>,
-    exclude_app: Option<Entity<InputState>>,
+    /// The filter of the Pick Running App dialog.
+    filter: Option<Entity<InputState>>,
+    /// The `#RRGGBB` field of the accent.
+    accent: Option<Entity<InputState>>,
     dir: Option<Entity<InputState>>,
     cue_volume: Option<Entity<SliderState>>,
     nums: Vec<(Num, NumField)>,
@@ -303,6 +350,10 @@ pub struct Setup {
     start_with_system: bool,
     close_action: Option<CloseAction>,
     mic_device: Option<String>,
+    accent: String,
+    tint_icons: bool,
+    custom_titlebar: bool,
+    shortcuts: BTreeMap<String, String>,
     gpu: Gpu,
     /// The GPUs of this PC, for the GPU selector.
     gpus: Vec<PciGpu>,
@@ -311,10 +362,8 @@ pub struct Setup {
     apps: Apps,
     sources: Sources,
     mic_error: Option<String>,
-    /// The picker of running apps (Specific apps mode).
-    picker_open: bool,
-    /// The picker of running apps for audio exclusion.
-    exclude_picker_open: bool,
+    /// The open Pick Running App dialog.
+    picker: Option<PickTarget>,
     running: Running,
     /// Scans `/proc` while the picker is open. Dropping it stops the scan.
     scan_task: Option<Task<()>>,
@@ -329,10 +378,7 @@ pub struct Setup {
     /// Empty the app field after an Add.
     clear_app_input: bool,
     app_error: Option<&'static str>,
-    /// Empty the exclude app field after an Add.
-    clear_exclude_input: bool,
-    exclude_error: Option<&'static str>,
-    recording_key: Option<HotkeyField>,
+    recording_key: Option<KeyTarget>,
     key_error: Option<&'static str>,
     key_focus: FocusHandle,
     cue_error: Option<String>,
@@ -340,19 +386,12 @@ pub struct Setup {
     diagnostics_copied: bool,
     diagnostics_error: Option<String>,
     diagnostics_task: Option<Task<()>>,
-    /// Asking "Remove Revry from this PC?" (AppImage only).
-    #[cfg_attr(windows, allow(dead_code))]
-    uninstall_confirm: bool,
+    confirm: Option<Confirm>,
     #[cfg_attr(windows, allow(dead_code))]
     uninstall_error: Option<String>,
-    /// Asking "Run first-time setup again?".
-    run_setup_confirm: bool,
     save_error: Option<String>,
-    /// The "Saved" note and its id, so a late timer does not hide a newer
-    /// note.
-    saved_note: Option<(u64, SharedString)>,
-    note_seq: u64,
-    advanced: [bool; Category::ALL.len()],
+    /// The Advanced Encoder drawer is open.
+    advanced: bool,
     /// Counter that keys the reveal of the step or category body.
     page_seq: usize,
     /// The wizard went to an earlier step: its card slides in from the left.
@@ -460,6 +499,10 @@ impl Setup {
             start_with_system: opts.start_with_system,
             close_action: opts.close_action,
             mic_device: opts.mic_device.clone(),
+            accent: opts.accent.clone(),
+            tint_icons: opts.tint_icons,
+            custom_titlebar: opts.custom_titlebar,
+            shortcuts: opts.shortcuts.clone(),
             gpu,
             gpus: Vec::new(),
             info,
@@ -475,8 +518,7 @@ impl Setup {
                 Sources::Ready(Vec::new())
             },
             mic_error: None,
-            picker_open: false,
-            exclude_picker_open: false,
+            picker: None,
             running: Running::Loading,
             scan_task: None,
             inputs: Inputs::default(),
@@ -485,8 +527,6 @@ impl Setup {
             sync_inputs: false,
             clear_app_input: false,
             app_error: None,
-            clear_exclude_input: false,
-            exclude_error: None,
             recording_key: None,
             key_error: None,
             key_focus: cx.focus_handle(),
@@ -495,13 +535,10 @@ impl Setup {
             diagnostics_copied: false,
             diagnostics_error: None,
             diagnostics_task: None,
-            uninstall_confirm: false,
+            confirm: None,
             uninstall_error: None,
-            run_setup_confirm: false,
             save_error: None,
-            saved_note: None,
-            note_seq: 0,
-            advanced: [false; Category::ALL.len()],
+            advanced: false,
             page_seq: 0,
             page_back: false,
             detect_look,
@@ -526,14 +563,31 @@ impl Setup {
         self.draft != self.saved || self.inputs.nums.iter().any(|(_, f)| f.error.is_some())
     }
 
-    /// Escape closes the confirmation of the Setup page first. True when it
-    /// did.
+    /// Escape closes an open dialog (Pick Running App, a confirm) first.
+    /// True when it did.
     pub fn dismiss_confirm(&mut self, cx: &mut Context<Self>) -> bool {
-        let open = std::mem::take(&mut self.run_setup_confirm);
+        let open = self.picker.is_some() || self.confirm.is_some();
         if open {
+            self.close_picker(cx);
+            self.confirm = None;
             cx.notify();
         }
         open
+    }
+
+    /// The app changed `ui.toml` (a reset): show its values.
+    pub fn set_prefs(&mut self, prefs: &crate::prefs::Prefs, cx: &mut Context<Self>) {
+        self.look = prefs.theme;
+        self.language = prefs.language;
+        self.updates = prefs.updates;
+        self.start_with_system = prefs.start_with_system;
+        self.close_action = prefs.close_action;
+        self.accent = prefs.accent.clone();
+        self.tint_icons = prefs.tint_icons;
+        self.custom_titlebar = prefs.custom_titlebar;
+        self.shortcuts = prefs.shortcuts.clone();
+        self.sync_inputs = true;
+        cx.notify();
     }
 
     pub fn is_recording_key(&self) -> bool {
@@ -607,39 +661,21 @@ impl Setup {
         cx.notify();
     }
 
-    pub fn is_picker_open(&self) -> bool {
-        self.picker_open
-    }
-
-    /// Open or close the picker. While it is open, a task scans `/proc`
-    /// at once and every `APPS_POLL`.
-    fn set_picker_open(&mut self, open: bool, cx: &mut Context<Self>) {
-        if self.picker_open == open {
-            return;
-        }
-        self.picker_open = open;
-        if open {
-            self.exclude_picker_open = false;
-            self.running = Running::Loading;
-            self.start_scan(cx);
-        } else if !self.exclude_picker_open {
-            self.scan_task = None;
-        }
+    /// Open the Pick Running App dialog for `target`. While it is open, a
+    /// task scans `/proc` at once and every `APPS_POLL`.
+    pub fn open_picker(&mut self, target: PickTarget, cx: &mut Context<Self>) {
+        self.picker = Some(target);
+        self.app_error = None;
+        self.running = Running::Loading;
+        self.start_scan(cx);
         cx.notify();
     }
 
-    fn set_exclude_picker_open(&mut self, open: bool, cx: &mut Context<Self>) {
-        if self.exclude_picker_open == open {
-            return;
-        }
-        self.exclude_picker_open = open;
-        if open {
-            self.picker_open = false;
-            self.running = Running::Loading;
-            self.start_scan(cx);
-        } else if !self.picker_open {
-            self.scan_task = None;
-        }
+    pub fn close_picker(&mut self, cx: &mut Context<Self>) {
+        self.picker = None;
+        self.scan_task = None;
+        self.app_error = None;
+        self.clear_app_input = true;
         cx.notify();
     }
 
@@ -699,13 +735,9 @@ impl Setup {
                 s.set_placeholder(crate::i18n::t("Process name, e.g. cs2"), window, cx)
             });
         }
-        if let Some(input) = &self.inputs.exclude_app {
+        if let Some(input) = &self.inputs.filter {
             input.update(cx, |s, cx| {
-                s.set_placeholder(
-                    crate::i18n::t("App or process name, e.g. spotify"),
-                    window,
-                    cx,
-                )
+                s.set_placeholder(crate::i18n::t("Filter running apps"), window, cx)
             });
         }
         cx.notify();
@@ -738,12 +770,6 @@ impl Setup {
             self.mode = mode;
             self.page_seq += 1;
             self.recording_key = None;
-            if mode == Mode::Settings(Category::Help)
-                && self.opts.background
-                && self.diagnostics == Diagnostics::Idle
-            {
-                self.run_diagnostics(cx);
-            }
             cx.notify();
         }
     }
@@ -812,7 +838,7 @@ impl Setup {
     /// on the page.
     #[cfg(not(target_os = "windows"))]
     pub(super) fn uninstall(&mut self, image: PathBuf, cx: &mut Context<Self>) {
-        self.uninstall_confirm = false;
+        self.confirm = None;
         self.uninstall_error = None;
         cx.spawn(async move |this, cx| {
             let res = cx
@@ -887,13 +913,35 @@ impl Setup {
         }
     }
 
-    fn reset_recommended(&mut self, category: Category, cx: &mut Context<Self>) {
-        if category == Category::Appearance {
-            cx.emit(SetupEvent::Look(ThemeName::default()));
-            cx.emit(SetupEvent::Scale(UiScale::default()));
-            return;
+    /// Reset category: the draft values of a daemon tab (the in-app
+    /// shortcuts of Clips & Hotkeys apply at once), or the `ui.toml` values
+    /// of App & Appearance.
+    pub(super) fn reset_recommended(&mut self, category: Category, cx: &mut Context<Self>) {
+        match category {
+            Category::App => return cx.emit(SetupEvent::ResetApp),
+            Category::Clips if !self.shortcuts.is_empty() => {
+                self.shortcuts.clear();
+                cx.emit(SetupEvent::Shortcuts(BTreeMap::new()));
+            }
+            _ => {}
         }
         setup::reset_recommended(category, &mut self.draft);
+        self.reset_fields(cx);
+    }
+
+    /// Reset all settings: the draft (the clip folder stays) is saved at
+    /// once, and the app resets `ui.toml`.
+    pub(super) fn reset_all(&mut self, cx: &mut Context<Self>) {
+        self.confirm = None;
+        self.draft = setup::reset_all(&self.draft);
+        self.reset_fields(cx);
+        cx.emit(SetupEvent::ResetAll);
+        self.save(false, cx);
+    }
+
+    /// The draft changed under the fields: drop their errors and write the
+    /// draft into them.
+    fn reset_fields(&mut self, cx: &mut Context<Self>) {
         self.custom_buffer = false;
         self.custom_fps = false;
         for (_, f) in &mut self.inputs.nums {
@@ -921,19 +969,36 @@ impl Setup {
             );
             self.inputs.app = Some(input);
         }
-        if self.inputs.exclude_app.is_none() {
+        if self.inputs.filter.is_none() {
+            let input = cx.new(|cx| {
+                InputState::new(window, cx).placeholder(crate::i18n::t("Filter running apps"))
+            });
+            self._subs
+                .push(cx.subscribe(&input, |_, _, ev: &InputEvent, cx| {
+                    if let InputEvent::Change = ev {
+                        cx.notify();
+                    }
+                }));
+            self.inputs.filter = Some(input);
+        }
+        if self.inputs.accent.is_none() {
+            let value = self.accent.clone();
             let input = cx.new(|cx| {
                 InputState::new(window, cx)
-                    .placeholder(crate::i18n::t("App or process name, e.g. spotify"))
+                    .placeholder("#E53935")
+                    .default_value(value)
             });
-            self._subs.push(
-                cx.subscribe(&input, |this, _, ev: &InputEvent, cx| match ev {
-                    InputEvent::PressEnter { .. } => this.add_exclude_app(cx),
-                    InputEvent::Change if this.exclude_error.take().is_some() => cx.notify(),
-                    _ => {}
-                }),
-            );
-            self.inputs.exclude_app = Some(input);
+            self._subs
+                .push(cx.subscribe(&input, |this, input, ev: &InputEvent, cx| {
+                    if let InputEvent::Change = ev {
+                        let text = input.read(cx).value().trim().to_string();
+                        // A half-typed colour waits; a valid one applies at once.
+                        if let Some(rgb) = crate::tokens::parse_hex(&text) {
+                            this.set_accent(format!("#{rgb:06X}"), false, cx);
+                        }
+                    }
+                }));
+            self.inputs.accent = Some(input);
         }
         if self.inputs.dir.is_none() {
             let value = self.draft.save_dir.display().to_string();
@@ -1018,12 +1083,11 @@ impl Setup {
         {
             app.update(cx, |s, cx| s.set_value("", window, cx));
         }
-        if std::mem::take(&mut self.clear_exclude_input)
-            && let Some(app) = &self.inputs.exclude_app
-        {
-            app.update(cx, |s, cx| s.set_value("", window, cx));
-        }
         if std::mem::take(&mut self.sync_inputs) {
+            if let Some(accent) = &self.inputs.accent {
+                let value = self.accent.clone();
+                accent.update(cx, |s, cx| s.set_value(value, window, cx));
+            }
             if let Some(dir) = &self.inputs.dir {
                 let value = self.draft.save_dir.display().to_string();
                 dir.update(cx, |s, cx| s.set_value(value, window, cx));
@@ -1044,15 +1108,26 @@ impl Setup {
         }
     }
 
+    /// The list the open dialog adds to, else the allowlist.
+    fn pick_list(c: &mut Config, target: PickTarget) -> Option<&mut Vec<String>> {
+        match (target, &mut c.capture) {
+            (PickTarget::Exclude, _) => Some(&mut c.audio_exclude),
+            (PickTarget::Capture, CaptureMode::Allowlist { apps }) => Some(apps),
+            _ => None,
+        }
+    }
+
+    /// Add the name of the "Add by process name" field.
     fn add_app(&mut self, cx: &mut Context<Self>) {
         let Some(input) = self.inputs.app.clone() else {
             return;
         };
         let name = input.read(cx).value().to_string();
-        let CaptureMode::Allowlist { apps } = &mut self.draft.capture else {
+        let target = self.picker.unwrap_or(PickTarget::Capture);
+        let Some(list) = Self::pick_list(&mut self.draft, target) else {
             return;
         };
-        match setup::add_app(apps, &name) {
+        match setup::add_app(list, &name) {
             Ok(()) => {
                 self.app_error = None;
                 self.clear_app_input = true;
@@ -1063,12 +1138,12 @@ impl Setup {
         cx.notify();
     }
 
-    /// Add an app of the picker. The list shows it as added.
-    fn pick_app(&mut self, name: &str, cx: &mut Context<Self>) {
+    /// Add an app of the dialog list. The list shows it as added.
+    fn pick_app(&mut self, target: PickTarget, name: &str, cx: &mut Context<Self>) {
         self.app_error = None;
         self.edit(cx, |c| {
-            if let CaptureMode::Allowlist { apps } = &mut c.capture {
-                let _ = setup::add_app(apps, name);
+            if let Some(list) = Self::pick_list(c, target) {
+                let _ = setup::add_app(list, name);
             }
         });
     }
@@ -1083,27 +1158,9 @@ impl Setup {
         });
     }
 
-    fn add_exclude_app(&mut self, cx: &mut Context<Self>) {
-        let Some(input) = self.inputs.exclude_app.clone() else {
-            return;
-        };
-        let name = input.read(cx).value().to_string();
-        match setup::add_app(&mut self.draft.audio_exclude, &name) {
-            Ok(()) => {
-                self.exclude_error = None;
-                self.clear_exclude_input = true;
-            }
-            Err(e) => self.exclude_error = Some(e),
-        }
-        self.save_error = None;
-        cx.notify();
-    }
-
-    fn pick_exclude_app(&mut self, name: &str, cx: &mut Context<Self>) {
-        self.exclude_error = None;
-        self.edit(cx, |c| {
-            let _ = setup::add_app(&mut c.audio_exclude, name);
-        });
+    /// The one-click Exclude of a Playing now row.
+    pub(super) fn pick_exclude_app(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.pick_app(PickTarget::Exclude, name, cx);
     }
 
     fn remove_exclude_app(&mut self, ix: usize, cx: &mut Context<Self>) {
@@ -1135,13 +1192,13 @@ impl Setup {
         .detach();
     }
 
-    fn start_key_recording(
+    pub(super) fn start_key_recording(
         &mut self,
-        field: HotkeyField,
+        target: KeyTarget,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.recording_key = Some(field);
+        self.recording_key = Some(target);
         self.key_error = None;
         window.focus(&self.key_focus, cx);
         cx.notify();
@@ -1155,7 +1212,7 @@ impl Setup {
     }
 
     fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(field) = self.recording_key else {
+        let Some(target) = self.recording_key else {
             return;
         };
         cx.stop_propagation();
@@ -1170,16 +1227,50 @@ impl Setup {
             shift: k.modifiers.shift,
             logo: k.modifiers.platform,
         };
-        match setup::hotkey_text(mods, &k.key) {
-            Ok(text) => {
+        let result = match target {
+            KeyTarget::Daemon(field) => setup::hotkey_text(mods, &k.key).map(|text| {
                 *field.key_mut(&mut self.draft.hotkey) = text;
-                self.stop_key_recording(window, cx);
-            }
+            }),
+            KeyTarget::App(ix) => match setup::shortcut_text(mods, &k.key) {
+                // A bare modifier: wait for the key.
+                None => return,
+                Some(key) => self.set_shortcut(ix, Some(key), cx),
+            },
+        };
+        match result {
+            Ok(()) => self.stop_key_recording(window, cx),
             Err(e) => {
                 self.key_error = Some(e);
                 cx.notify();
             }
         }
+    }
+
+    /// Bind in-app shortcut `ix` to `key` (`None`: its default). Another
+    /// shortcut on the same key is an error.
+    pub(super) fn set_shortcut(
+        &mut self,
+        ix: usize,
+        key: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), &'static str> {
+        let shortcut = &crate::ui::SHORTCUTS[ix];
+        let key = key.unwrap_or_else(|| shortcut.key.to_string());
+        let taken = crate::ui::SHORTCUTS
+            .iter()
+            .enumerate()
+            .any(|(i, s)| i != ix && s.key_in(&self.shortcuts) == key);
+        if taken {
+            return Err(crate::i18n::t("Another shortcut uses this key."));
+        }
+        if key == shortcut.key {
+            self.shortcuts.remove(shortcut.id);
+        } else {
+            self.shortcuts.insert(shortcut.id.to_string(), key);
+        }
+        cx.emit(SetupEvent::Shortcuts(self.shortcuts.clone()));
+        cx.notify();
+        Ok(())
     }
 
     /// Ask the daemon to play `sound` once at `volume` percent.
@@ -1221,7 +1312,7 @@ impl Setup {
         }
         if !ok {
             if hidden {
-                self.advanced[Category::Recording as usize] = true;
+                self.advanced = true;
             }
             self.save_error =
                 Some(crate::i18n::t("A field has a bad value. Fix it, then save again.").into());
@@ -1245,14 +1336,6 @@ impl Setup {
         }
         self.saved = self.draft.clone();
         self.save_error = None;
-        if !finish {
-            let text = if self.daemon_running {
-                crate::i18n::t("Saved. The daemon restarts with the new settings.")
-            } else {
-                crate::i18n::t("Saved. The daemon uses them when it starts.")
-            };
-            self.show_note(text, cx);
-        }
         cx.emit(SetupEvent::Saved {
             config: Box::new(self.draft.clone()),
             finish,
@@ -1263,107 +1346,49 @@ impl Setup {
     /// Drop the changes of the draft.
     pub fn discard(&mut self, cx: &mut Context<Self>) {
         self.draft = self.saved.clone();
-        self.custom_buffer = false;
-        self.custom_fps = false;
-        for (_, f) in &mut self.inputs.nums {
-            f.error = None;
-            f.shown = false;
-        }
         self.app_error = None;
-        self.save_error = None;
-        self.sync_inputs = true;
-        cx.notify();
+        self.reset_fields(cx);
     }
 
-    fn show_note(&mut self, text: &'static str, cx: &mut Context<Self>) {
-        self.note_seq += 1;
-        let id = self.note_seq;
-        self.saved_note = Some((id, text.into()));
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(SNACK_HIDE).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.saved_note.as_ref().is_some_and(|(n, _)| *n == id) {
-                    this.saved_note = None;
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
+    /// The inline ↺ of a Settings row: shown while `changed`, an empty slot
+    /// otherwise, so the controls of a card line up. The wizard has none.
+    pub(super) fn with_revert(
+        &self,
+        control: impl IntoElement,
+        id: &'static str,
+        changed: bool,
+        reset: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if !matches!(self.mode, Mode::Settings(_)) {
+            return control.into_any_element();
+        }
+        let button = Button::new(SharedString::from(format!("revert-{id}")))
+            .ghost()
+            .small()
+            .icon(Icon::new(Lucide::RotateCcw))
+            .tooltip(crate::i18n::t("Back to the default"));
+        h_flex()
+            .gap(space::XS)
+            .child(control)
+            .child(if changed {
+                button
+                    .on_click(cx.listener(move |this, _, _, cx| reset(this, cx)))
+                    .into_any_element()
+            } else {
+                div().invisible().child(button).into_any_element()
+            })
+            .into_any_element()
     }
 
     // Shared sections. Each returns its rows; the layouts add titles.
 
-    pub(super) fn capture_rows(
+    pub(super) fn monitor_row(
         &self,
-        wizard: bool,
+        monitor: &str,
         look: &Look,
         cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let mode_ix = match &self.draft.capture {
-            CaptureMode::Desktop { .. } => 0,
-            CaptureMode::Allowlist { .. } => 1,
-            CaptureMode::Manual => 2,
-        };
-        let mut segments = vec![
-            Segment::new(
-                crate::i18n::t("Desktop"),
-                crate::i18n::t("Buffer the desktop all the time"),
-            ),
-            Segment::new(
-                crate::i18n::t("Specific apps"),
-                crate::i18n::t("Buffer only while an app from the list runs"),
-            ),
-        ];
-        if !wizard {
-            segments.push(Segment::new(
-                crate::i18n::t("Manual"),
-                crate::i18n::t("Buffer only after you press Start recording"),
-            ));
-        }
-        let entity = cx.entity();
-        let mode = segmented(
-            "capture-mode",
-            segments,
-            Some(mode_ix),
-            size::PROVIDER_W,
-            look,
-            move |ix, _, cx| {
-                entity.update(cx, |this, cx| {
-                    this.edit(cx, |c| {
-                        c.capture = match (ix, &c.capture) {
-                            (0, CaptureMode::Desktop { .. })
-                            | (1, CaptureMode::Allowlist { .. }) => c.capture.clone(),
-                            (0, _) => CaptureMode::default(),
-                            (1, _) => CaptureMode::Allowlist { apps: Vec::new() },
-                            _ => CaptureMode::Manual,
-                        };
-                    });
-                });
-            },
-        );
-        let hint = match mode_ix {
-            0 => crate::i18n::t("Clip Discord jokes and browser moments too, no game needed."),
-            1 => crate::i18n::t("The encoder runs only while one of these apps runs."),
-            _ => crate::i18n::t(
-                "Nothing records until you resume from the tray, the status bar or `revry resume`.",
-            ),
-        };
-        let mut rows = vec![
-            setting_row(crate::i18n::t("Mode"), Some(hint.into()), mode, look).into_any_element(),
-        ];
-        match &self.draft.capture {
-            CaptureMode::Desktop { monitor } => {
-                rows.push(self.monitor_row(monitor, look, cx).into_any_element())
-            }
-            CaptureMode::Allowlist { apps } => {
-                rows.push(self.allowlist_row(apps, look, cx).into_any_element())
-            }
-            CaptureMode::Manual => {}
-        }
-        rows
-    }
-
-    fn monitor_row(&self, monitor: &str, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
+    ) -> impl IntoElement {
         let count = cx.displays().len().max(1);
         let wayland = self.opts.session == Session::Wayland;
         let reason = wayland.then_some(crate::i18n::t(
@@ -1411,301 +1436,247 @@ impl Setup {
         } else {
             crate::i18n::t("Active follows the focused window.").into()
         };
-        setting_row(crate::i18n::t("Monitor"), Some(hint), picker, look)
+        let control = self.with_revert(
+            picker,
+            "monitor",
+            monitor != "active",
+            |this, cx| this.edit(cx, |c| c.capture = CaptureMode::default()),
+            cx,
+        );
+        setting_row(crate::i18n::t("Monitor"), Some(hint), control, look)
     }
 
-    fn allowlist_row(
+    /// Removable chips of app names and the button that opens the Pick
+    /// Running App dialog for `target`.
+    fn app_chips(
+        &self,
+        apps: &[String],
+        target: PickTarget,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let (chip_id, remove_id, button_id) = match target {
+            PickTarget::Capture => ("app-chip", "remove-app", "pick-app"),
+            PickTarget::Exclude => ("exclude-chip", "remove-exclude-app", "pick-exclude-app"),
+        };
+        let chips = apps.iter().enumerate().map(|(ix, app)| {
+            h_flex()
+                .id((chip_id, ix))
+                .gap(space::XS)
+                .pl(space::SM)
+                .h(size::SEGMENT_H)
+                .rounded(size::RADIUS)
+                .bg(look.c(|p| p.hover))
+                .child(
+                    div()
+                        .text_size(text::BODY)
+                        .text_color(look.c(|p| p.text))
+                        .child(app.clone()),
+                )
+                .child(
+                    Button::new((remove_id, ix))
+                        .ghost()
+                        .small()
+                        .icon(Icon::new(IconName::Close).text_color(look.accent()))
+                        .tooltip(crate::i18n::tf("Remove {0}", &[app]))
+                        .on_click(cx.listener(move |this, _, _, cx| match target {
+                            PickTarget::Capture => this.remove_app(ix, cx),
+                            PickTarget::Exclude => this.remove_exclude_app(ix, cx),
+                        })),
+                )
+                .test_support()
+        });
+        h_flex().flex_wrap().gap(space::SM).children(chips).child(
+            Button::new(button_id)
+                .outline()
+                .icon(IconName::Plus)
+                .label(crate::i18n::t("Pick running app"))
+                .tooltip(crate::i18n::t(
+                    "Choose from the games and apps that run now",
+                ))
+                .on_click(cx.listener(move |this, _, _, cx| this.open_picker(target, cx))),
+        )
+    }
+
+    pub(super) fn allowlist_row(
         &self,
         apps: &[String],
         look: &Look,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let picker = self.picker(look, cx);
-        let chips = apps.iter().enumerate().map(|(ix, app)| {
-            h_flex()
-                .id(("app-chip", ix))
-                .gap(space::XS)
-                .pl(space::SM)
-                .h(size::SEGMENT_H)
-                .border_1()
-                .border_color(look.c(|p| p.border))
-                .rounded(size::RADIUS)
-                .bg(look.c(|p| p.canvas))
-                .child(
-                    div()
-                        .font_features(crate::fonts::tnum())
-                        .text_size(text::DETAIL)
-                        .text_color(look.c(|p| p.text))
-                        .child(app.clone()),
-                )
-                .child(
-                    Button::new(("remove-app", ix))
-                        .ghost()
-                        .small()
-                        .icon(IconName::Close)
-                        .tooltip(crate::i18n::tf("Remove {0}", &[app]))
-                        .on_click(cx.listener(move |this, _, _, cx| this.remove_app(ix, cx))),
-                )
-                .test_support()
-        });
-        let editor = v_flex()
-            .items_start()
+        let body = v_flex()
+            .w_full()
             .gap(space::SM)
-            .child(picker)
-            .child(
-                h_flex()
-                    .gap(space::SM)
-                    .when_some(self.inputs.app.clone(), |el, input| {
-                        el.child(
-                            div()
-                                .w(size::FIELD_W)
-                                .child(Input::new(&input).id("app-input")),
-                        )
-                    })
-                    .child(
-                        Button::new("add-app")
-                            .outline()
-                            .icon(IconName::Plus)
-                            .label(crate::i18n::t("Add"))
-                            .tooltip(crate::i18n::t("Add the app to the list (Enter)"))
-                            .on_click(cx.listener(|this, _, _, cx| this.add_app(cx))),
-                    ),
-            )
-            .when_some(self.app_error, |el, e| {
-                el.child(error_line("app-error", e, look))
-            })
-            .map(|el| {
-                if apps.is_empty() {
-                    el.child(note(
-                        crate::i18n::t("No apps yet. Pick a running app, or type the process name as `ps` or the task manager shows it."),
-                        look,
-                    ))
-                } else {
-                    el.child(
-                        h_flex()
-                            .id("app-chips")
-                            .flex_wrap()
-                            .gap(space::SM)
-                            .children(chips),
-                    )
-                }
+            .child(self.app_chips(apps, PickTarget::Capture, look, cx))
+            .when(apps.is_empty(), |el| {
+                el.child(note(
+                    crate::i18n::t("No apps yet. Pick a running app, or type the process name as `ps` or the task manager shows it."),
+                    look,
+                ))
             });
         setting_block(
             crate::i18n::t("Apps"),
             Some(crate::i18n::t("Case does not matter; .exe is ignored.").into()),
-            editor,
+            body,
             look,
         )
     }
 
-    /// The "Pick a running app" button and its popover.
-    fn picker(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let setup = cx.entity();
-        let entity = setup.clone();
-        let look = *look;
-        Popover::new("running-popover")
-            .anchor(Anchor::TopLeft)
-            .trigger(
-                Button::new("pick-app")
-                    .outline()
-                    .label(crate::i18n::t("Pick a running app"))
-                    .dropdown_caret(true)
-                    .tooltip(crate::i18n::t(
-                        "Choose from the games and apps that run now",
-                    ))
-                    .selected(self.picker_open),
-            )
-            .open(self.picker_open)
-            .on_open_change(move |open, _, cx| {
-                entity.update(cx, |this, cx| this.set_picker_open(*open, cx));
-            })
-            .content(move |_, _, cx| {
-                let this = setup.read(cx);
-                let added: Vec<String> = match &this.draft.capture {
-                    CaptureMode::Allowlist { apps } => {
-                        apps.iter().map(|a| a.to_lowercase()).collect()
-                    }
-                    _ => Vec::new(),
-                };
-                let body: AnyElement = match &this.running {
-                    Running::Loading => h_flex()
-                        .id("running-loading")
-                        .gap(space::SM)
-                        .child(Spinner::new().xsmall().color(look.c(|p| p.text_muted)))
-                        .child(note(crate::i18n::t("Looking for running apps"), &look))
-                        .test_support()
-                        .into_any_element(),
-                    Running::Ready(list) if list.is_empty() => v_flex()
-                        .id("running-empty")
-                        .items_start()
-                        .gap(space::SM)
-                        .child(note(
-                            crate::i18n::t("No apps found. Start your game, then look again."),
-                            &look,
-                        ))
-                        .child(
-                            Button::new("running-refresh")
-                                .outline()
-                                .label(crate::i18n::t("Refresh"))
-                                .on_click({
-                                    let setup = setup.clone();
-                                    move |_, _, cx| {
-                                        setup.update(cx, |this, cx| {
-                                            this.running = Running::Loading;
-                                            this.start_scan(cx);
-                                            cx.notify();
-                                        })
-                                    }
-                                }),
-                        )
-                        .test_support()
-                        .into_any_element(),
-                    Running::Ready(list) => v_flex()
+    /// Excluded audio apps: chips, Pick running app and the inline ↺.
+    pub(super) fn exclude_apps_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+        let chips = self.app_chips(&self.draft.audio_exclude, PickTarget::Exclude, look, cx);
+        let body = self.with_revert(
+            chips.flex_1(),
+            "exclude",
+            !self.draft.audio_exclude.is_empty(),
+            |this, cx| this.edit(cx, |c| c.audio_exclude.clear()),
+            cx,
+        );
+        setting_block(
+            crate::i18n::t("Excluded apps"),
+            Some(crate::i18n::t("Apps whose audio is never recorded.").into()),
+            div().w_full().child(body),
+            look,
+        )
+        .into_any_element()
+    }
+
+    /// The Pick Running App dialog (mockup 07): a filter, the running apps
+    /// (refreshed every `APPS_POLL`), "Add by process name" and Done.
+    /// `Render for Setup` draws it over the wizard and the settings page.
+    fn pick_app_modal(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let target = self.picker?;
+        let filter = self
+            .inputs
+            .filter
+            .as_ref()
+            .map(|f| f.read(cx).value().trim().to_lowercase())
+            .unwrap_or_default();
+        let added: Vec<String> = match (target, &self.draft.capture) {
+            (PickTarget::Exclude, _) => self.draft.audio_exclude.clone(),
+            (PickTarget::Capture, CaptureMode::Allowlist { apps }) => apps.clone(),
+            _ => Vec::new(),
+        };
+        let (add_label, added_label) = match target {
+            PickTarget::Capture => (crate::i18n::t("Add"), crate::i18n::t("Added")),
+            PickTarget::Exclude => (crate::i18n::t("Exclude"), crate::i18n::t("Excluded")),
+        };
+        let list: AnyElement = match &self.running {
+            Running::Loading => h_flex()
+                .id("running-loading")
+                .gap(space::SM)
+                .child(Spinner::new().xsmall().color(look.c(|p| p.text_muted)))
+                .child(note(crate::i18n::t("Looking for running apps"), look))
+                .test_support()
+                .into_any_element(),
+            Running::Ready(list) => {
+                let shown: Vec<(usize, &RunningApp)> = list
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, a)| {
+                        filter.is_empty()
+                            || a.name.to_lowercase().contains(&filter)
+                            || a.title.to_lowercase().contains(&filter)
+                    })
+                    .collect();
+                if shown.is_empty() {
+                    note(
+                        crate::i18n::t("No apps found. Start your game, then look again."),
+                        look,
+                    )
+                    .id("running-empty")
+                    .test_support()
+                    .into_any_element()
+                } else {
+                    v_flex()
                         .id("running-list")
                         .max_h(size::PICKER_H)
                         .overflow_y_scroll()
                         .border_1()
                         .border_color(look.c(|p| p.border))
                         .rounded(size::RADIUS)
-                        .children(list.iter().enumerate().map(|(ix, app)| {
-                            let is_added = added.contains(&app.name.to_lowercase());
-                            let setup = setup.clone();
+                        .children(shown.into_iter().map(|(ix, app)| {
+                            let is_added = added.iter().any(|a| a.eq_ignore_ascii_case(&app.name));
                             let name = app.name.clone();
-                            running_row(app, ix, is_added, &look).child(
-                                Button::new(("pick-running", ix))
-                                    .small()
-                                    .outline()
-                                    .label(if is_added {
-                                        crate::i18n::t("Added")
-                                    } else {
-                                        crate::i18n::t("Add")
-                                    })
-                                    .disabled(is_added)
-                                    .tooltip(crate::i18n::tf("Add {0} to the list", &[&name]))
-                                    .on_click(move |_, _, cx| {
-                                        setup.update(cx, |this, cx| this.pick_app(&name, cx))
-                                    }),
+                            let button = Button::new(("pick-running", ix)).small();
+                            let button = if is_added {
+                                button.primary().label(added_label).icon(IconName::Check)
+                            } else {
+                                button.outline().icon(IconName::Plus).label(add_label)
+                            };
+                            running_row(app, ix, is_added, look).child(
+                                button.disabled(is_added).on_click(cx.listener(
+                                    move |this, _, _, cx| this.pick_app(target, &name, cx),
+                                )),
                             )
                         }))
                         .test_support()
-                        .into_any_element(),
-                };
-                v_flex()
-                    .id("running-content")
-                    .w(size::POPOVER_W)
-                    .gap(space::SM)
-                    .child(
-                        div()
-                            .text_size(text::BODY)
-                            .text_color(look.c(|p| p.text))
-                            .child(crate::i18n::t("Running apps")),
-                    )
-                    .child(body)
-            })
-    }
-
-    pub(super) fn audio_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let split = self.draft.audio_split;
-        let switch = Switch::new("audio-split")
-            .checked(split)
-            .label(if split {
-                crate::i18n::t("On")
-            } else {
-                crate::i18n::t("Off")
-            })
-            .tooltip(crate::i18n::t("Split app audio into separate tracks"))
-            .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                let on = *checked;
-                this.edit(cx, |c| c.audio_split = on);
-            }));
-        let split_row = setting_row(
-            crate::i18n::t("Split tracks"),
-            Some(
-                crate::i18n::t(
-                    "Each app that plays sound gets its own track, plus All and Mic, so you can mute one later.",
-                )
-                .into(),
-            ),
-            switch,
-            look,
-        );
-        let list: AnyElement = match &self.apps {
-            Apps::Loading => h_flex()
-                .id("apps-loading")
-                .gap(space::SM)
-                .child(Spinner::new().xsmall().color(look.c(|p| p.text_muted)))
-                .child(note(
-                    crate::i18n::t("Looking for apps that play sound"),
-                    look,
-                ))
-                .into_any_element(),
-            Apps::Failed(e) => {
-                error_line("apps-error", crate::i18n::tf("{0}.", &[e]), look).into_any_element()
+                        .into_any_element()
+                }
             }
-            Apps::Ready(apps) if apps.is_empty() => note(
-                crate::i18n::t(
-                    "No app plays sound now. Start a game, a call or a video and it shows here.",
-                ),
-                look,
-            )
-            .id("apps-empty")
-            .into_any_element(),
-            Apps::Ready(apps) => v_flex()
-                .id("apps-list")
-                .w_full()
-                .border_1()
-                .border_color(look.c(|p| p.border))
-                .rounded(size::RADIUS)
-                .children(apps.iter().enumerate().map(|(ix, app)| {
-                    let route: String = if split {
-                        app.route.label().to_string()
-                    } else {
-                        crate::i18n::t("Desktop").to_string()
-                    };
-                    h_flex()
-                        .id(("audio-app", ix))
-                        .h(size::LANE)
-                        .px(space::MD)
-                        .gap(space::MD)
-                        .when(ix > 0, |el| {
-                            el.border_t_1().border_color(look.c(|p| p.border))
-                        })
-                        .child(
+        };
+        let body = v_flex()
+            .w_full()
+            .gap(space::MD)
+            .child(
+                h_flex()
+                    .gap(space::MD)
+                    .when_some(self.inputs.filter.clone(), |el, input| {
+                        el.child(
                             div()
                                 .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(text::BODY)
-                                .text_color(look.c(|p| p.text))
-                                .child(app.name.clone()),
+                                .child(Input::new(&input).id("running-filter")),
                         )
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .text_size(text::DETAIL)
-                                .text_color(look.c(|p| p.text_muted))
-                                .child(route),
-                        )
-                }))
-                .test_support()
-                .into_any_element(),
-        };
-        let playing = setting_block(
-            crate::i18n::t("Playing now"),
-            Some(if split {
-                crate::i18n::t("The track each app goes to in the next clip.").into()
-            } else {
-                crate::i18n::t("Split tracks is off: every app goes to one Desktop track.").into()
-            }),
-            list,
-            look,
+                    })
+                    .child(note(crate::i18n::t("Refreshing every 2 s"), look)),
+            )
+            .child(list)
+            .child(
+                v_flex()
+                    .gap(space::XS)
+                    .child(note(crate::i18n::t("Add by process name"), look))
+                    .child(
+                        h_flex()
+                            .gap(space::SM)
+                            .when_some(self.inputs.app.clone(), |el, input| {
+                                el.child(div().flex_1().child(Input::new(&input).id("app-input")))
+                            })
+                            .child(
+                                Button::new("add-app")
+                                    .outline()
+                                    .label(crate::i18n::t("Add"))
+                                    .tooltip(crate::i18n::t("Add the app to the list (Enter)"))
+                                    .on_click(cx.listener(|this, _, _, cx| this.add_app(cx))),
+                            ),
+                    )
+                    .when_some(self.app_error, |el, e| {
+                        el.child(error_line("app-error", e, look))
+                    }),
+            );
+        let footer = h_flex().child(div().flex_1()).child(
+            Button::new("pick-done")
+                .primary()
+                .label(crate::i18n::t("Done"))
+                .on_click(cx.listener(|this, _, _, cx| this.close_picker(cx))),
         );
-        vec![split_row.into_any_element(), playing.into_any_element()]
+        Some(modal(
+            "pick-app-dialog",
+            Some(Icon::empty().path(crate::assets::MONITOR)),
+            match target {
+                PickTarget::Capture => crate::i18n::t("Pick Running App"),
+                PickTarget::Exclude => crate::i18n::t("Exclude a running app"),
+            },
+            size::DIALOG_W,
+            body,
+            Some(footer),
+            cx.listener(|this, _, _, cx| this.close_picker(cx)),
+            look,
+            cx.reduce_motion(),
+        ))
     }
 
-    /// The detected GPU: its name, the encoder and the profile in use. The
-    /// wizard shows only this summary; Settings adds `reset` at the right.
-    pub(super) fn gpu_summary(&self, reset: Option<AnyElement>, look: &Look) -> AnyElement {
+    /// The detected GPU: its name, the encoder and the profile in use.
+    pub(super) fn gpu_summary(&self, look: &Look) -> AnyElement {
         let mono = |id: &'static str, text: String| {
             div()
                 .id(id)
@@ -1795,7 +1766,6 @@ impl Setup {
                     ),
             )
             .child(details)
-            .children(reset)
             .test_support()
             .into_any_element()
     }
@@ -1808,84 +1778,6 @@ impl Setup {
             .text_color(look.c(|p| p.text))
             .child(title)
             .test_support()
-    }
-
-    /// The rows of the GPU card of Settings: the summary with the
-    /// Recommended reset, the GPU selector and software encoding.
-    pub(super) fn gpu_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let already = setup::is_recommended(Category::Recording, &self.draft);
-        let reset = recommended_button(
-            "recommended",
-            t("Reset to recommended"),
-            t("Load the defaults of this GPU profile"),
-            already,
-            look,
-            cx,
-        )
-        .on_click(cx.listener(|this, _, _, cx| this.reset_recommended(Category::Recording, cx)))
-        .into_any_element();
-        let current = self.draft.gpu.clone();
-        let choices = setup::gpu_choices(&self.gpus, current.as_deref());
-        let selected = setup::gpu_choice_index(&choices, current.as_deref());
-        let values: Vec<Option<String>> = choices.iter().map(|(v, _)| v.clone()).collect();
-        let entity = cx.entity();
-        let selector = segmented(
-            "gpu-choice",
-            choices
-                .into_iter()
-                .map(|(value, label)| {
-                    let tip = match value.as_deref() {
-                        None => t("Revry picks the GPU: a discrete GPU with an encoder first"),
-                        Some("igpu") => {
-                            t("Encode on the integrated GPU and keep the other GPU free")
-                        }
-                        Some(_) => "",
-                    };
-                    let tip: SharedString = match value {
-                        Some(pci) if tip.is_empty() => {
-                            crate::i18n::tf("Encode on the GPU {0}", &[&pci]).into()
-                        }
-                        _ => tip.into(),
-                    };
-                    Segment::new(label, tip)
-                })
-                .collect(),
-            selected,
-            size::SEGMENT_W,
-            look,
-            move |ix, _, cx| {
-                let value = values[ix].clone();
-                entity.update(cx, |this, cx| this.edit(cx, |c| c.gpu = value));
-            },
-        );
-        let software = self.draft.encode.software;
-        vec![
-            self.gpu_summary(Some(reset), look),
-            setting_row(
-                t("Encoding GPU"),
-                Some(t("Auto uses the discrete GPU. Pick one to keep another free.").into()),
-                selector,
-                look,
-            )
-            .into_any_element(),
-            setting_row(
-                t("Software encoding"),
-                Some(
-                    t("For GPUs without a hardware encoder. Records on the CPU with libx264.")
-                        .into(),
-                ),
-                Switch::new("encode-software")
-                    .checked(software)
-                    .label(if software { t("On") } else { t("Off") })
-                    .tooltip(t("Encode on the CPU instead of the GPU"))
-                    .on_click(cx.listener(|this, on: &bool, _, cx| {
-                        let on = *on;
-                        this.edit(cx, |c| c.encode.software = on);
-                    })),
-                look,
-            )
-            .into_any_element(),
-        ]
     }
 
     pub(super) fn folder_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
@@ -1906,6 +1798,16 @@ impl Setup {
                     .tooltip(crate::i18n::t("Choose the folder for your clips"))
                     .on_click(cx.listener(|this, _, _, cx| this.pick_folder(cx))),
             );
+        let control = self.with_revert(
+            control,
+            "folder",
+            self.draft.save_dir != Config::default().save_dir,
+            |this, cx| {
+                this.draft.save_dir = Config::default().save_dir;
+                this.reset_fields(cx);
+            },
+            cx,
+        );
         setting_row(
             crate::i18n::t("Clip folder"),
             Some(
@@ -1997,7 +1899,7 @@ impl Setup {
                 })
                 .test_support()
                 .into_any_element()
-        } else if self.recording_key == Some(field) {
+        } else if self.recording_key == Some(KeyTarget::Daemon(field)) {
             v_flex()
                 .gap(space::SM)
                 .child(
@@ -2044,7 +1946,7 @@ impl Setup {
                             crate::i18n::t("Record a new key")
                         })
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            this.start_key_recording(field, window, cx)
+                            this.start_key_recording(KeyTarget::Daemon(field), window, cx)
                         })),
                 )
                 .map(|el| {
@@ -2081,6 +1983,16 @@ impl Setup {
                 t("Starts or stops a full recording. Empty: no key."),
             ),
         };
+        let default = field
+            .key(&revry_core::config::HotkeyConfig::default())
+            .clone();
+        let control = self.with_revert(
+            control,
+            field.change_id(),
+            *key != default,
+            move |this, cx| this.edit(cx, |c| *field.key_mut(&mut c.hotkey) = default.clone()),
+            cx,
+        );
         if wayland {
             setting_block(title, Some(desc.into()), control, look).into_any_element()
         } else {
@@ -2162,6 +2074,25 @@ impl Setup {
             .when_some(self.cue_error.clone(), |el, e| {
                 el.child(error_line("cue-error", e, look))
             });
+        let d = Config::default();
+        let changed = (
+            self.draft.save_cue,
+            self.draft.cue_sound,
+            self.draft.cue_volume,
+        ) != (d.save_cue, d.cue_sound, d.cue_volume);
+        let control = self.with_revert(
+            control,
+            "cue",
+            changed,
+            |this, cx| {
+                let d = Config::default();
+                this.draft.save_cue = d.save_cue;
+                this.draft.cue_sound = d.cue_sound;
+                this.draft.cue_volume = d.cue_volume;
+                this.reset_fields(cx);
+            },
+            cx,
+        );
         setting_row(
             t("Save sound"),
             Some(
@@ -2183,14 +2114,20 @@ impl Setup {
                 t("Read the key from /dev/input when your desktop has no shortcut portal (requires input group). Leave off for anti-cheat games.")
                     .into(),
             ),
-            Switch::new("evdev")
-                .checked(evdev)
-                .label(if evdev { t("On") } else { t("Off") })
-                .tooltip(t("Read the save key from the input devices"))
-                .on_click(cx.listener(|this, on: &bool, _, cx| {
-                    let on = *on;
-                    this.edit(cx, |c| c.hotkey.evdev = on);
-                })),
+            self.with_revert(
+                Switch::new("evdev")
+                    .checked(evdev)
+                    .label(if evdev { t("On") } else { t("Off") })
+                    .tooltip(t("Read the save key from the input devices"))
+                    .on_click(cx.listener(|this, on: &bool, _, cx| {
+                        let on = *on;
+                        this.edit(cx, |c| c.hotkey.evdev = on);
+                    })),
+                "evdev",
+                evdev != Config::default().hotkey.evdev,
+                |this, cx| this.edit(cx, |c| c.hotkey.evdev = Config::default().hotkey.evdev),
+                cx,
+            ),
             look,
         )
         .into_any_element()
@@ -2319,6 +2256,13 @@ impl Setup {
                 entity.update(cx, |this, cx| this.edit(cx, |c| c.container = kind));
             },
         );
+        let control = self.with_revert(
+            control,
+            "container",
+            self.draft.container != Config::default().container,
+            |this, cx| this.edit(cx, |c| c.container = Config::default().container),
+            cx,
+        );
         setting_row(
             crate::i18n::t("Format"),
             Some(crate::i18n::t("MKV keeps every audio track and survives a crash.").into()),
@@ -2352,7 +2296,12 @@ impl Render for Setup {
         };
         // The page holds the focus, so the window keys (Escape, Ctrl+S)
         // reach the app while no field has the focus.
-        div().size_full().track_focus(&self.focus).child(page)
+        div()
+            .relative()
+            .size_full()
+            .track_focus(&self.focus)
+            .child(page)
+            .children(self.pick_app_modal(&look, cx))
     }
 }
 
@@ -2383,7 +2332,7 @@ fn letter_icon(title: &str, look: &Look) -> AnyElement {
         .into_any_element()
 }
 
-/// One row of the picker without its button: icon, title and process
+/// One row of the Pick Running App list without its button: icon, title and process
 /// name, and a Game tag.
 fn running_row(app: &RunningApp, ix: usize, added: bool, look: &Look) -> Stateful<Div> {
     let icon: AnyElement = match &app.icon {
@@ -2441,7 +2390,7 @@ fn running_row(app: &RunningApp, ix: usize, added: bool, look: &Look) -> Statefu
                     .child(crate::i18n::t("Game")),
             )
         })
-        .when(added, |el| el.opacity(0.6))
+        .when(added, |el| el.bg(look.c(|p| p.selected)))
 }
 
 #[cfg(test)]

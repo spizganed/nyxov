@@ -336,8 +336,6 @@ pub mod size {
     pub const BAR: Rems = rems(3.5);
     /// Brand mark in the header.
     pub const BRAND: Rems = rems(1.75);
-    /// App icon on the About page.
-    pub const ABOUT_ICON: Rems = rems(5.);
     /// Status dot.
     pub const DOT: Rems = rems(0.625);
     /// Scrub bar track and playhead.
@@ -392,8 +390,6 @@ pub mod size {
     pub const MIXER_H: Rems = rems(16.);
     /// Least width of one mixer strip.
     pub const STRIP_W: Rems = rems(7.5);
-    /// A row of a list (devices).
-    pub const LANE: Rems = rems(2.5);
     /// Volume slider and its readout.
     pub const SLIDER_W: Rems = rems(16.);
     pub const PERCENT_W: Rems = rems(4.5);
@@ -431,9 +427,6 @@ pub mod size {
     pub const NAV_ACCENT: Pixels = px(3.);
     /// Width of the floating unsaved-changes bar of Settings.
     pub const DIRTY_BAR_W: Rems = rems(34.);
-    /// Space under the last settings card, so the unsaved-changes bar
-    /// does not cover it.
-    pub const DIRTY_BAR_ROOM: Rems = rems(6.);
     /// Least width of the label of a settings row. A wider control wraps
     /// under the label.
     pub const LABEL_MIN_W: Rems = rems(12.);
@@ -447,8 +440,6 @@ pub mod size {
     pub const PROVIDER_W: Rems = rems(8.);
     /// A theme segment of Appearance.
     pub const THEME_W: Rems = rems(7.);
-    /// Height of the step progress marks of the wizard.
-    pub const STEP_LINE: Pixels = px(2.);
     /// Largest decoded picture. The decoder scales to the picture size on
     /// screen and never above this.
     pub const PICTURE_MAX_PX: (u32, u32) = (3840, 2160);

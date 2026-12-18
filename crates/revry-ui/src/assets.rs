@@ -38,24 +38,16 @@ gpui_kit::assets::icon_assets!(
         Share2,
         Video,
         Monitor,
-        Save,
-        LifeBuoy,
-        Wrench,
-        CircleQuestionMark
+        CircleQuestionMark,
+        RotateCcw,
+        Repeat,
+        Pin,
+        Clipboard
     ]
 );
 
-/// Video camera: the Recording settings.
-pub const VIDEO: &str = "icons/video.svg";
-/// Screen: the Capture settings.
+/// Screen: the Pick Running App dialog.
 pub const MONITOR: &str = "icons/monitor.svg";
-/// Floppy disk: the Saving settings.
-pub const SAVE: &str = "icons/save.svg";
-
-/// Life buoy: the Help settings.
-pub const LIFE_BUOY: &str = "icons/life-buoy.svg";
-/// Wrench: the Setup settings.
-pub const WRENCH: &str = "icons/wrench.svg";
 
 /// The `R` mark of Revry as a monochrome shape, so it takes the accent
 /// (`svg().path(REVRY_MARK).text_color(..)`).
@@ -97,11 +89,7 @@ mod tests {
             PENCIL,
             TRASH,
             ARROW_UP_DOWN,
-            SAVE,
-            VIDEO,
             MONITOR,
-            LIFE_BUOY,
-            WRENCH,
             REVRY_MARK,
         ] {
             let bytes = Assets.load(path).unwrap().unwrap();

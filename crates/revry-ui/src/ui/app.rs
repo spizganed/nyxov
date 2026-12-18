@@ -15,22 +15,21 @@ use gpui_kit::component::{Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, Animation, AnimationExt, AnyElement, AppContext, BoxShadow, ClipboardItem, Context,
-    Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement, ListAlignment, ListOffset,
-    ListState, MouseButton, ObjectFit, ParentElement, Pixels, Render, SharedString,
-    StatefulInteractiveElement, Styled, StyledImage, Task, Window, div, img, list, point, px,
+    Div, Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement, ListAlignment,
+    ListOffset, ListState, MouseButton, ObjectFit, ParentElement, Pixels, Render, SharedString,
+    StatefulInteractiveElement, Styled, StyledImage, Task, Window, div, img, list, point, px, rems,
 };
-use jiff::civil::Date;
 use revry_core::Config;
 use revry_core::ipc::{DaemonInfo, RecordAction, Request, Response};
 
 use super::setup::{Mode, Setup, SetupEvent, SetupOptions};
 use super::stage::{Stage, StageClip, StageEvent};
 use super::widgets::{
-    ClipAction, Eased, Toast, clip_menu, command_box, dot, enter, error_line, favorite_icon,
-    key_hint, message, modal, note, sort_menu, star_pop, toggle,
+    ClipAction, Eased, Segment, Toast, clip_menu, command_box, dot, enter, error_line,
+    favorite_icon, key_hint, message, modal, note, segmented, sort_menu, toggle,
 };
 use super::*;
-use crate::assets::{ARROW_UP_DOWN, Lucide, REVRY_MARK};
+use crate::assets::{ARROW_UP_DOWN, Lucide, REVRY_MARK, TRASH};
 use crate::autostart;
 use crate::daemon::{self, DaemonState, FooterAction, Tone};
 use crate::files;
@@ -128,9 +127,6 @@ pub struct RevryApp {
     /// Columns of the grid in the last frame, for the arrow keys.
     columns: usize,
     hover: Option<Hover>,
-    /// The clip whose star the user toggled last, and a count that
-    /// replays its pop.
-    star_pop: Option<(PathBuf, usize)>,
     /// The clip whose card collapses before it leaves the list.
     leaving: Option<PathBuf>,
     /// Cards of new clips fade in. `enter_seq` tells the timer that clears
@@ -147,6 +143,8 @@ pub struct RevryApp {
     anchor: Option<PathBuf>,
     /// The dialog that asks to delete the picked clips is open.
     confirm_delete: bool,
+    /// A clip that the hover Delete button asks about.
+    delete_ask: Option<PathBuf>,
     /// The search field and its text. The list shows the clips whose title
     /// has the text.
     search: Entity<InputState>,
@@ -224,7 +222,8 @@ impl RevryApp {
             &stage,
             window,
             |this, _, ev: &StageEvent, window, cx| match ev {
-                StageEvent::Created { path, source } => this.on_created(path, source, cx),
+                StageEvent::Created { .. } => this.rescan(cx),
+                StageEvent::Open(path) => this.open_path(path, cx),
                 StageEvent::Volume { volume, muted } => {
                     this.prefs.volume = *volume;
                     this.prefs.muted = *muted;
@@ -242,7 +241,6 @@ impl RevryApp {
                         this.clip_action(*action, path, window, cx);
                     }
                 }
-                StageEvent::Back => this.back_to_library(window, cx),
                 StageEvent::PrevClip => this.step_clip(false, cx),
                 StageEvent::NextClip => this.step_clip(true, cx),
                 StageEvent::ToggleDefaultMute(title) => {
@@ -386,7 +384,6 @@ impl RevryApp {
             card_w: 0.0,
             columns: 3,
             hover: None,
-            star_pop: None,
             leaving: None,
             entering: HashSet::new(),
             enter_seq: 0,
@@ -396,6 +393,7 @@ impl RevryApp {
             picked: HashSet::new(),
             anchor: None,
             confirm_delete: false,
+            delete_ask: None,
             search,
             query: String::new(),
             filter: Filter::All,
@@ -655,6 +653,10 @@ impl RevryApp {
             close_action: self.prefs.close_action,
             mic_device: self.prefs.mic_device.clone(),
             language: self.prefs.language,
+            accent: self.prefs.accent.clone(),
+            tint_icons: self.prefs.tint_icons,
+            custom_titlebar: self.prefs.custom_titlebar,
+            shortcuts: self.prefs.shortcuts.clone(),
         }
     }
 
@@ -731,7 +733,14 @@ impl RevryApp {
                     self.close_setup(window, cx);
                 }
             }
-            SetupEvent::Close => self.close_setup(window, cx),
+            SetupEvent::Close => {
+                // A cancelled wizard is gone; Settings stays alive.
+                if self.screen == Screen::Wizard {
+                    self.setup = None;
+                    self._setup_events = None;
+                }
+                self.close_setup(window, cx)
+            }
             SetupEvent::Look(theme) => self.set_look(theme, window, cx),
             SetupEvent::Scale(scale) => {
                 self.prefs.ui_scale = scale;
@@ -781,6 +790,57 @@ impl RevryApp {
             SetupEvent::CheckUpdate => self.check_update(true, cx),
             SetupEvent::InstallUpdate => self.install_update(None, cx),
             SetupEvent::Restart => self.restart(cx),
+            SetupEvent::Accent(hex) => {
+                self.prefs.accent = hex;
+                self.apply_look(window, cx);
+            }
+            SetupEvent::TintIcons(on) => {
+                self.prefs.tint_icons = on;
+                self.apply_look(window, cx);
+            }
+            SetupEvent::CustomTitlebar(on) => {
+                self.prefs.custom_titlebar = on;
+                self.save_prefs();
+                if cfg!(target_os = "linux") {
+                    window.request_decorations(if on {
+                        gpui_kit::WindowDecorations::Client
+                    } else {
+                        gpui_kit::WindowDecorations::Server
+                    });
+                }
+                cx.notify();
+            }
+            SetupEvent::Shortcuts(keys) => {
+                super::rebind_keys(&keys, cx);
+                self.prefs.shortcuts = keys;
+                self.save_prefs();
+            }
+            SetupEvent::ResetApp => self.reset_prefs(false, window, cx),
+            SetupEvent::ResetAll => self.reset_prefs(true, window, cx),
+        }
+    }
+
+    /// Settings reset `ui.toml`: App & Appearance, or (`all`) every
+    /// setting. Clip data (stars, volumes) stays.
+    fn reset_prefs(&mut self, all: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let titlebar = self.prefs.custom_titlebar;
+        self.prefs.reset_app();
+        if all {
+            self.prefs.updates = Default::default();
+            self.prefs.shortcuts.clear();
+            super::rebind_keys(&self.prefs.shortcuts, cx);
+        }
+        if self.opts.background {
+            autostart::apply(self.prefs.start_with_system);
+        }
+        if titlebar != self.prefs.custom_titlebar && cfg!(target_os = "linux") {
+            window.request_decorations(gpui_kit::WindowDecorations::Client);
+        }
+        self.set_language(self.prefs.language, window, cx);
+        self.apply_look(window, cx);
+        if let Some(setup) = &self.setup {
+            let prefs = self.prefs.clone();
+            setup.update(cx, |s, cx| s.set_prefs(&prefs, cx));
         }
     }
 
@@ -1089,16 +1149,6 @@ impl RevryApp {
         .detach();
     }
 
-    /// Save or Shrink made a new clip: show it, and select it if the stage
-    /// still shows the clip it came from.
-    fn on_created(&mut self, path: &Path, source: &Path, cx: &mut Context<Self>) {
-        self.rescan(cx);
-        let showing = self.stage.read(cx).clip().map(|c| c.path.clone());
-        if showing.as_deref() == Some(source) {
-            self.open_path(path, cx);
-        }
-    }
-
     /// Read the clip folder again on the background executor. Selection
     /// survives by path.
     pub fn rescan(&mut self, cx: &mut Context<Self>) {
@@ -1390,10 +1440,7 @@ impl RevryApp {
         else {
             return;
         };
-        let line = self
-            .grid_lines
-            .iter()
-            .position(|r| r.contains(&at));
+        let line = self.grid_lines.iter().position(|r| r.contains(&at));
         if let Some(line) = line {
             self.grid_list.scroll_to_reveal_item(line);
         }
@@ -1425,11 +1472,7 @@ impl RevryApp {
         else {
             return;
         };
-        let Some(line) = self
-            .grid_lines
-            .iter()
-            .position(|r| r.contains(&at))
-        else {
+        let Some(line) = self.grid_lines.iter().position(|r| r.contains(&at)) else {
             return;
         };
         self.grid_list.scroll_to(ListOffset {
@@ -1504,6 +1547,24 @@ impl RevryApp {
         window.focus(&self.focus, cx);
     }
 
+    fn open_clip_folder(&mut self, cx: &mut Context<Self>) {
+        let dir = self.opts.save_dir.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { files::open_folder(&dir) });
+        cx.spawn(async move |this, cx| {
+            if let Err(e) = task.await {
+                let _ = this.update(cx, |this, cx| this.show_toast(true, e, None, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn set_filter(&mut self, filter: Filter, cx: &mut Context<Self>) {
+        self.filter = filter;
+        self.refilter(cx);
+    }
+
     pub fn set_sort(&mut self, sort: SortKey, cx: &mut Context<Self>) {
         self.prefs.sort = sort;
         self.refilter(cx);
@@ -1541,8 +1602,6 @@ impl RevryApp {
             ClipAction::ToggleStar => {
                 let starred = self.prefs.toggle_star(&path);
                 self.save_prefs();
-                let pops = self.star_pop.as_ref().map_or(0, |(_, n)| *n) + 1;
-                self.star_pop = Some((path.clone(), pops));
                 if self.stage.read(cx).clip().map(|c| &c.path) == Some(&path) {
                     self.stage.update(cx, |s, cx| s.star_toggled(starred, cx));
                 }
@@ -1989,14 +2048,10 @@ impl RevryApp {
         }
     }
 
-    /// The header of the library: title, count, search and sort.
-    fn render_library_header(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
-        let shown = self.shown_cache.len();
-        let count = if shown == self.clips.len() {
-            shown.to_string()
-        } else {
-            tf("{0} of {1}", &[&shown, &self.clips.len()])
-        };
+    /// The toolbar of the library: search, filter, sort and the count with
+    /// the total size of the shown clips.
+    fn render_library_toolbar(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
+        let total: u64 = self.shown().iter().map(|c| c.bytes).sum();
         let entity = cx.entity();
         let current = self.prefs.sort;
         let sort = Button::new("sort")
@@ -2004,16 +2059,22 @@ impl RevryApp {
             .icon(Icon::empty().path(ARROW_UP_DOWN))
             .label(current.label())
             .text_color(look.c(|p| p.text_muted))
-            .tooltip(tf(
-                "Sort by {0}: {1}",
-                &[&current.label(), &current.tooltip()],
-            ))
-            .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
+            .tooltip(tf("Sort by {0}", &[&current.label()]))
+            .dropdown_menu_with_anchor(Anchor::BottomRight, {
                 let entity = entity.clone();
-                sort_menu(menu, current, move |key, _, cx| {
-                    entity.update(cx, |this, cx| this.set_sort(key, cx))
-                })
+                move |menu, _, _| {
+                    let entity = entity.clone();
+                    sort_menu(menu, current, move |key, _, cx| {
+                        entity.update(cx, |this, cx| this.set_sort(key, cx))
+                    })
+                }
             });
+        let filters = [Filter::All, Filter::Starred, Filter::Edits];
+        let segments = vec![
+            Segment::new(t("All"), t("Show all clips")),
+            Segment::new(t("Starred"), t("Show favorite clips only")),
+            Segment::new(t("Edits"), t("Show saved edits only")),
+        ];
         h_flex()
             .id("library-header")
             .flex_shrink_0()
@@ -2022,45 +2083,34 @@ impl RevryApp {
             .gap(space::MD)
             .child(
                 div()
-                    .text_size(text::TITLE)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(look.c(|p| p.text))
-                    .child(t("Library")),
+                    .w(size::SEARCH_W)
+                    .on_action(
+                        cx.listener(|this, _: &Escape, window, cx| this.clear_search(window, cx)),
+                    )
+                    .child(Input::new(&self.search).id("search-input")),
             )
-            .when(self.library == Library::Ready, |el| {
-                el.child(
-                    div()
-                        .id("clip-count")
-                        .font_features(crate::fonts::tnum())
-                        .text_size(text::DETAIL)
-                        .text_color(look.c(|p| p.text_muted))
-                        .child(count)
-                        .test_support(),
-                )
-            })
+            .child(segmented(
+                "filter",
+                segments,
+                filters.iter().position(|&f| f == self.filter),
+                rems(4.5),
+                look,
+                move |ix, _, cx| entity.update(cx, |this, cx| this.set_filter(filters[ix], cx)),
+            ))
             .child(div().flex_1())
-            .when(!self.clips.is_empty(), |el| {
-                let star_btn = toggle(Button::new("filter-starred"), self.starred_only, look)
-                    .icon(favorite_icon(self.starred_only, look))
-                    .label(t("Favorites"))
-                    .tooltip(t("Show favorite clips only"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.starred_only = !this.starred_only;
-                        this.refilter(cx);
-                    }));
-                el.child(
-                    div()
-                        .w(size::SEARCH_W)
-                        .on_action(
-                            cx.listener(|this, _: &Escape, window, cx| {
-                                this.clear_search(window, cx)
-                            }),
-                        )
-                        .child(Input::new(&self.search).id("search-input")),
-                )
-                .child(star_btn)
-                .child(sort)
-            })
+            .child(sort)
+            .child(
+                div()
+                    .id("clip-count")
+                    .font_features(crate::fonts::tnum())
+                    .text_size(text::DETAIL)
+                    .text_color(look.c(|p| p.text_muted))
+                    .child(tf(
+                        "{0} clips \u{b7} {1}",
+                        &[&self.shown_cache.len(), &library::format_size(total)],
+                    ))
+                    .test_support(),
+            )
     }
 
     /// The bar of a multi-selection. It floats over the bottom of the
@@ -2125,58 +2175,67 @@ impl RevryApp {
         )
     }
 
-    /// Ask once before the picked clips go to the Trash.
+    /// Ask once before the picked clips, or the clip of the hover Delete
+    /// button, go to the Trash.
     fn render_delete_dialog(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.confirm_delete {
+        let single = self.delete_ask.clone();
+        if !self.confirm_delete && single.is_none() {
             return None;
         }
-        let card = v_flex()
-            .id("delete-dialog")
-            .w(size::DIALOG_W)
-            .p(space::XL)
-            .gap(space::MD)
-            .bg(look.c(|p| p.panel))
-            .border_1()
-            .border_color(look.c(|p| p.border))
-            .rounded(size::RADIUS_LG)
+        let (title, body) = match &single {
+            Some(path) => {
+                let name = self
+                    .clips
+                    .iter()
+                    .find(|c| &c.path == path)
+                    .map_or("", |c| c.title.as_str());
+                (
+                    t("Delete this clip?").to_string(),
+                    tf("\u{201c}{0}\u{201d} moves to the Trash.", &[&name]),
+                )
+            }
+            None => (
+                tf("Delete {0} clips?", &[&self.picked.len()]),
+                t("The clips move to the Trash.").to_string(),
+            ),
+        };
+        let footer = h_flex()
             .child(
-                div()
-                    .text_size(text::TITLE)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(look.c(|p| p.text))
-                    .child(tf("Delete {0} clips?", &[&self.picked.len()])),
+                Button::new("delete-cancel")
+                    .outline()
+                    .label(t("Cancel"))
+                    .on_click(cx.listener(|this, _, _, cx| this.close_delete_dialog(cx))),
             )
+            .child(div().flex_1())
             .child(
-                h_flex()
-                    .gap(space::SM)
-                    .child(
-                        Button::new("delete-confirm")
-                            .danger()
-                            .label(t("Delete"))
-                            .on_click(cx.listener(|this, _, _, cx| this.delete_picked(cx))),
-                    )
-                    .child(
-                        Button::new("delete-cancel")
-                            .outline()
-                            .label(t("Cancel"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.confirm_delete = false;
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .test_support();
-        let scrim = div()
-            .id("delete-dialog-overlay")
-            .absolute()
-            .inset_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(gpui_kit::black().opacity(0.6))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(enter(card, "delete-dialog-card", cx.reduce_motion()));
-        Some(super::stage::reveal(scrim, "delete-dialog-in", cx))
+                Button::new("delete-confirm")
+                    .danger()
+                    .label(t("Delete"))
+                    .on_click(cx.listener(|this, _, _, cx| match this.delete_ask.take() {
+                        Some(path) => this.delete_clip(path, cx),
+                        None => this.delete_picked(cx),
+                    })),
+            );
+        Some(modal(
+            "delete-dialog",
+            Some(Icon::empty().path(TRASH)),
+            title,
+            size::DIALOG_W,
+            div()
+                .text_size(text::BODY)
+                .text_color(look.c(|p| p.text_muted))
+                .child(body),
+            Some(footer),
+            cx.listener(|this, _, _, cx| this.close_delete_dialog(cx)),
+            look,
+            cx.reduce_motion(),
+        ))
+    }
+
+    fn close_delete_dialog(&mut self, cx: &mut Context<Self>) {
+        self.confirm_delete = false;
+        self.delete_ask = None;
+        cx.notify();
     }
 
     /// Move the picked clips to the Trash, one by one as a single delete
@@ -2274,70 +2333,55 @@ impl RevryApp {
                     look,
                 ))
                 .into_any_element(),
-            Library::Missing | Library::Ready if self.clips.is_empty() => {
-                let folder = self.opts.save_dir.display().to_string();
-                v_flex()
-                    .id("library-empty")
-                    .flex_1()
-                    .items_center()
-                    .justify_center()
-                    .gap(space::MD)
-                    .p(space::XL)
-                    .child(message(
-                        t("No clips yet"),
-                        t(
-                            "Revry keeps the last moments in a replay buffer. Save one when \
-                         something good happens.",
-                        ),
-                        look,
-                    ))
-                    .child(key_hint(
-                        t("Press {0} to save a clip"),
-                        &self.opts.hotkey,
-                        look,
-                    ))
-                    .child(
-                        div()
-                            .font_features(crate::fonts::tnum())
-                            .text_size(text::DETAIL)
-                            .text_color(look.c(|p| p.text_muted))
-                            .child(tf("Clips go to {0}", &[&folder])),
-                    )
-                    .test_support()
-                    .into_any_element()
-            }
+            Library::Missing | Library::Ready if self.clips.is_empty() => v_flex()
+                .id("library-empty")
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .gap(space::MD)
+                .p(space::XL)
+                .child(message(
+                    t("No clips yet"),
+                    t(
+                        "Revry keeps the last moments in a replay buffer. Save one when \
+                       something good happens.",
+                    ),
+                    look,
+                ))
+                .child(key_hint(
+                    t("Press {0} in-game to capture your first clip"),
+                    &self.opts.hotkey,
+                    look,
+                ))
+                .child(
+                    Button::new("open-clip-folder")
+                        .ghost()
+                        .label(t("Open clip folder"))
+                        .on_click(cx.listener(|this, _, _, cx| this.open_clip_folder(cx))),
+                )
+                .test_support()
+                .into_any_element(),
             Library::Ready if self.shown_cache.is_empty() => v_flex()
                 .id("library-no-match")
                 .flex_1()
+                .items_center()
+                .justify_center()
+                .gap(space::MD)
                 .p(space::XL)
-                .gap(space::SM)
-                .items_start()
-                .text_size(text::BODY)
-                .text_color(look.c(|p| p.text_muted))
-                .child(div().text_color(look.c(|p| p.text)).child(
-                    // No match without a query: Favorites hides them all.
-                    match (self.query.trim(), &self.game) {
-                        ("", Some(game)) => tf("No favorite clips in {0}.", &[game]),
-                        ("", None) => {
-                            t("No favorite clips yet. Star a clip to find it here.").into()
-                        }
-                        (query, _) => tf("No clip matches \u{201c}{0}\u{201d}.", &[&query]),
-                    },
+                .child(message(
+                    t("No clips match"),
+                    t("Nothing fits the search or the filter."),
+                    look,
                 ))
-                .child(if self.query.trim().is_empty() {
-                    Button::new("show-all")
+                .child(
+                    Button::new("clear-filters")
                         .outline()
-                        .label(t("Show all clips"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.starred_only = false;
-                            this.set_game(None, cx);
-                        }))
-                } else {
-                    Button::new("search-clear")
-                        .outline()
-                        .label(t("Clear search"))
-                        .on_click(cx.listener(|this, _, window, cx| this.clear_search(window, cx)))
-                })
+                        .label(t("Clear filters"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.filter = Filter::All;
+                            this.clear_search(window, cx)
+                        })),
+                )
                 .test_support()
                 .into_any_element(),
             _ => self.render_grid(look, window, cx),
@@ -2346,14 +2390,16 @@ impl RevryApp {
             .id("library")
             .relative()
             .size_full()
-            .child(self.render_library_header(look, cx))
-            .children(self.render_game_pills(cx))
+            .when(
+                self.library == Library::Ready && !self.clips.is_empty(),
+                |el| el.child(self.render_library_toolbar(look, cx)),
+            )
             .child(body)
             .children(self.render_pick_bar(look, cx))
             .into_any_element()
     }
 
-    /// The grid: day headers and rows of cards in one list. Only the lines
+    /// The grid: rows of cards in one list. Only the lines
     /// in view render; `grid_list` scrolls to a line.
     fn render_grid(
         &mut self,
@@ -2368,7 +2414,7 @@ impl RevryApp {
         let cols = grid_columns(avail, f32::from(size::CARD_MIN_W.to_pixels(rem)), gap);
         self.columns = cols;
         let width = card_width(avail, cols, gap).floor();
-        let lines = grid_lines(&self.groups(), cols);
+        let lines = grid_rows(self.shown_cache.len(), cols);
         let to_top = std::mem::take(&mut self.grid_top);
         if lines != self.grid_lines {
             // A new clip or another column count keeps the first clip in
@@ -2388,10 +2434,7 @@ impl RevryApp {
         self.grid_heads = self
             .grid_lines
             .iter()
-            .map(|l| match l {
-                GridLine::Row(r) => self.clips[self.shown_cache[r.start]].id(),
-                GridLine::Header(_) => 0,
-            })
+            .map(|r| self.clips[self.shown_cache[r.start]].id())
             .collect();
         self.card_w = width;
         let look = *look;
@@ -2415,7 +2458,7 @@ impl RevryApp {
             .into_any_element()
     }
 
-    /// Line `ix` of the grid: a day header or a row of cards.
+    /// Row `ix` of the grid.
     fn render_grid_line(
         &self,
         ix: usize,
@@ -2424,38 +2467,26 @@ impl RevryApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        match self.grid_lines.get(ix) {
-            Some(GridLine::Header(label)) => div()
-                .id(("day", ix))
-                .pt(space::LG)
-                .pb(space::SM)
-                .text_size(text::BODY)
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(look.c(|p| p.text))
-                .child(label.clone())
-                .test_support()
-                .into_any_element(),
-            Some(GridLine::Row(range)) => {
-                let focused = self.focus.is_focused(window);
-                h_flex()
-                    .id(("row", ix))
-                    .gap(px(gap))
-                    .pb(px(gap))
-                    .items_start()
-                    .children(
-                        range
-                            .clone()
-                            .map(|i| {
-                                let clip = &self.clips[self.shown_cache[i]];
-                                self.render_card(clip, self.card_w, focused, look, window, cx)
-                            })
-                            .collect::<Vec<_>>(),
-                    )
-                    .test_support()
-                    .into_any_element()
-            }
-            None => div().into_any_element(),
-        }
+        let Some(range) = self.grid_lines.get(ix) else {
+            return div().into_any_element();
+        };
+        let focused = self.focus.is_focused(window);
+        h_flex()
+            .id(("row", ix))
+            .gap(px(gap))
+            .pb(px(gap))
+            .items_start()
+            .children(
+                range
+                    .clone()
+                    .map(|i| {
+                        let clip = &self.clips[self.shown_cache[i]];
+                        self.render_card(clip, self.card_w, focused, look, window, cx)
+                    })
+                    .collect::<Vec<_>>(),
+            )
+            .test_support()
+            .into_any_element()
     }
 
     /// One card: thumbnail with the length, then title, size and date. It
@@ -2472,12 +2503,6 @@ impl RevryApp {
         let look = *look;
         let id = clip.id();
         let favorited = self.prefs.is_starred(&clip.path);
-        let star_pop_n = self
-            .star_pop
-            .as_ref()
-            .filter(|(p, _)| *p == clip.path)
-            .map(|(_, n)| *n);
-        let star_reduce = cx.reduce_motion();
         let keyed = self.selected.as_ref() == Some(&clip.path);
         let selected = if self.picked.is_empty() {
             keyed
@@ -2506,7 +2531,9 @@ impl RevryApp {
                 )
                 .child(Input::new(&self.rename_input).id("rename-input").small())
         });
-        let (open_path, menu_path, fav_path, dot_menu_path) = (
+        let (open_path, menu_path, star_path, copy_path, folder_path, delete_path) = (
+            clip.path.clone(),
+            clip.path.clone(),
             clip.path.clone(),
             clip.path.clone(),
             clip.path.clone(),
@@ -2535,7 +2562,7 @@ impl RevryApp {
         Eased::new(("card-pick", id), selected, move |pick| {
             Eased::new(("card-lift", id), hovered, move |lift| {
                 // Flat: the accent edge marks the pick and the hover.
-                let ring = Look::mix(look.c(|p| p.border), look.c(|p| p.signal), pick.max(lift));
+                let ring = Look::mix(look.c(|p| p.border), look.accent(), pick.max(lift));
                 let mut shadow: Vec<BoxShadow> = Vec::new();
                 if keyed && focused {
                     // The keyboard focus ring sits outside the selection ring.
@@ -2558,108 +2585,126 @@ impl RevryApp {
                             None => card_detail_line(&clip, &look).into_any_element(),
                         })
                         .into_any_element(),
-                    None => h_flex()
-                        .items_start()
-                        .gap(space::XS)
+                    None => v_flex()
+                        .gap(space::XXS)
                         .child(
-                            v_flex()
-                                .flex_1()
+                            div()
                                 .min_w_0()
-                                .gap(space::XXS)
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_size(text::BODY)
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(look.c(|p| p.text))
-                                        .child(clip.title.clone()),
-                                )
-                                .child(card_detail_line(&clip, &look)),
+                                .truncate()
+                                .text_size(text::BODY)
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(look.c(|p| p.text))
+                                .child(clip.title.clone()),
                         )
-                        .child(
-                            h_flex()
-                                .flex_shrink_0()
-                                .items_center()
-                                .gap(space::XS)
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .child(
-                                    Button::new(("card-favorite", id))
-                                        .ghost()
-                                        .child({
-                                            let icon = favorite_icon(favorited, &look);
-                                            match star_pop_n {
-                                                Some(n) => star_pop(
-                                                    icon,
-                                                    ("card-star-pop", n),
-                                                    favorited,
-                                                    star_reduce,
-                                                ),
-                                                None => icon.into_any_element(),
-                                            }
-                                        })
-                                        .tooltip(if favorited {
-                                            t("Remove favorite")
-                                        } else {
-                                            t("Favorite")
-                                        })
-                                        .on_click({
-                                            let app = app.clone();
-                                            let path = fav_path.clone();
-                                            move |_, window, cx| {
-                                                let path = path.clone();
-                                                app.update(cx, |this, cx| {
-                                                    this.clip_action(
-                                                        ClipAction::ToggleStar,
-                                                        path,
-                                                        window,
-                                                        cx,
-                                                    )
-                                                })
-                                            }
-                                        }),
-                                )
-                                .child(
-                                    Button::new(("card-menu", id))
-                                        .ghost()
-                                        .icon(Icon::new(IconName::EllipsisVertical).text_color(
-                                            Look::mix(
-                                                look.c(|p| p.text_muted),
-                                                look.c(|p| p.text),
-                                                0.55,
-                                            ),
-                                        ))
-                                        .tooltip(t("More actions"))
-                                        .dropdown_menu_with_anchor(Anchor::BottomRight, {
-                                            let app = app.clone();
-                                            let path = dot_menu_path.clone();
-                                            move |menu, _, _| {
-                                                let (app, path) = (app.clone(), path.clone());
-                                                clip_menu(
-                                                    menu,
-                                                    favorited,
-                                                    move |action, window, cx| {
-                                                        let path = path.clone();
-                                                        app.update(cx, |this, cx| {
-                                                            this.clip_action(
-                                                                action, path, window, cx,
-                                                            )
-                                                        })
-                                                    },
-                                                )
-                                            }
-                                        }),
-                                ),
-                        )
+                        .child(card_detail_line(&clip, &look))
                         .into_any_element(),
                 };
+                let overlay = hovered.then(|| {
+                    let button = |name: &'static str, icon: Icon, tip: &'static str| {
+                        Button::new((name, id))
+                            .ghost()
+                            .small()
+                            .icon(icon)
+                            .tooltip(tip)
+                    };
+                    let (star, copy, folder, delete) = (
+                        star_path.clone(),
+                        copy_path.clone(),
+                        folder_path.clone(),
+                        delete_path.clone(),
+                    );
+                    h_flex()
+                        .absolute()
+                        .top(space::XS)
+                        .right(space::XS)
+                        .gap(space::XXS)
+                        .p(space::XXS)
+                        .rounded(size::RADIUS)
+                        .bg(look.c(|p| p.stage).opacity(0.78))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(
+                            button(
+                                "card-star",
+                                if favorited {
+                                    IconName::StarFill.into()
+                                } else {
+                                    IconName::Star.into()
+                                },
+                                if favorited {
+                                    t("Remove favorite")
+                                } else {
+                                    t("Favorite")
+                                },
+                            )
+                            .on_click({
+                                let app = app.clone();
+                                move |_, window, cx| {
+                                    let path = star.clone();
+                                    app.update(cx, |this, cx| {
+                                        this.clip_action(ClipAction::ToggleStar, path, window, cx)
+                                    })
+                                }
+                            }),
+                        )
+                        .child(
+                            button(
+                                "card-copy",
+                                IconName::Copy.into(),
+                                t("Copy clip to clipboard"),
+                            )
+                            .on_click({
+                                let app = app.clone();
+                                move |_, window, cx| {
+                                    let path = copy.clone();
+                                    app.update(cx, |this, cx| {
+                                        this.clip_action(ClipAction::CopyFile, path, window, cx)
+                                    })
+                                }
+                            }),
+                        )
+                        .child(
+                            button(
+                                "card-folder",
+                                IconName::FolderOpen.into(),
+                                t("Show in folder"),
+                            )
+                            .on_click({
+                                let app = app.clone();
+                                move |_, window, cx| {
+                                    let path = folder.clone();
+                                    app.update(cx, |this, cx| {
+                                        this.clip_action(
+                                            ClipAction::ShowInFileManager,
+                                            path,
+                                            window,
+                                            cx,
+                                        )
+                                    })
+                                }
+                            }),
+                        )
+                        .child(
+                            button("card-delete", Icon::empty().path(TRASH), t("Delete")).on_click(
+                                {
+                                    let app = app.clone();
+                                    move |_, _, cx| {
+                                        let path = delete.clone();
+                                        app.update(cx, |this, cx| {
+                                            this.delete_ask = Some(path);
+                                            cx.notify();
+                                        })
+                                    }
+                                },
+                            ),
+                        )
+                });
                 let card = div()
                     .id(("clip", id))
                     .w(px(width))
                     .flex_shrink_0()
                     .overflow_hidden()
                     .rounded(size::RADIUS_LG)
-                    .border_2()
+                    .border_1()
                     .border_color(ring)
                     .bg(Look::mix(
                         Look::mix(look.c(|p| p.panel), look.c(|p| p.lift), lift),
@@ -2668,7 +2713,7 @@ impl RevryApp {
                     ))
                     .shadow(shadow)
                     .cursor_pointer()
-                    .child(card_thumb(thumb, thumb_h, duration, &look))
+                    .child(card_thumb(thumb, thumb_h, duration, favorited, &look).children(overlay))
                     .child(div().px(space::SM).py(space::SM).min_w_0().child(title))
                     .on_click(on_click)
                     .on_hover(on_hover)
@@ -2680,12 +2725,7 @@ impl RevryApp {
                             app.update(cx, |this, cx| this.clip_action(action, path, window, cx))
                         })
                     });
-                let slot = div()
-                    .w(px(width))
-                    .flex_shrink_0()
-                    .relative()
-                    .top(-size::LIFT * lift)
-                    .child(card);
+                let slot = div().w(px(width)).flex_shrink_0().relative().child(card);
                 if let Some(motion) = collapse {
                     slot.overflow_hidden()
                         .with_animation(
@@ -3019,7 +3059,7 @@ impl RevryApp {
                     false,
                     self.screen == Screen::Settings,
                     look,
-                    |this, window, cx| this.open_settings(Category::Recording, window, cx),
+                    |this, window, cx| this.open_settings(Category::Capture, window, cx),
                     cx,
                 ))
             });
@@ -3147,7 +3187,7 @@ impl RevryApp {
                 ("S", t("Split")),
                 ("F", t("Full screen")),
                 ("M", t("Mute")),
-                ("Alt + 1..4", t("Mute track")),
+                ("Alt + 1..9", t("Mute track")),
                 ("[ / ]", t("Previous / next clip")),
             ],
         );
@@ -3193,7 +3233,7 @@ impl RevryApp {
                     .icon(Icon::new(Lucide::ArrowRight))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.help_open = false;
-                        this.open_settings(Category::Saving, window, cx);
+                        this.open_settings(Category::Clips, window, cx);
                     })),
             )
             .child(
@@ -3426,8 +3466,9 @@ fn card_thumb(
     thumb: Option<Result<PathBuf, String>>,
     height: f32,
     duration: Option<std::time::Duration>,
+    favorited: bool,
     look: &Look,
-) -> impl IntoElement {
+) -> Div {
     let slot = div()
         .relative()
         .w_full()
@@ -3458,6 +3499,18 @@ fn card_thumb(
         ),
         None => slot.bg(look.c(|p| p.hover)),
     };
+    let slot = slot.when(favorited, |el| {
+        el.child(
+            div()
+                .absolute()
+                .top(space::XS)
+                .left(space::XS)
+                .p(space::XXS)
+                .rounded(size::RADIUS)
+                .bg(look.c(|p| p.stage).opacity(0.78))
+                .child(favorite_icon(true, look).small()),
+        )
+    });
     slot.children(duration.map(|d| {
         div()
             .absolute()
@@ -3657,9 +3710,8 @@ impl RevryApp {
             cx.notify();
             return;
         }
-        if self.confirm_delete {
-            self.confirm_delete = false;
-            cx.notify();
+        if self.confirm_delete || self.delete_ask.is_some() {
+            self.close_delete_dialog(cx);
             return;
         }
         if self.screen == Screen::Main && self.page == Page::Library && !self.picked.is_empty() {
@@ -3677,7 +3729,14 @@ impl RevryApp {
                     self.back_to_library(window, cx);
                 }
             }
-            (Screen::Main, Page::Library) | (Screen::Wizard, _) => {}
+            (Screen::Main, Page::Library) => {}
+            (Screen::Wizard, _) => {
+                let recording =
+                    (self.setup.as_ref()).is_some_and(|s| s.read(cx).is_recording_key());
+                if !recording && let Some(setup) = self.setup.clone() {
+                    setup.update(cx, |s, cx| s.wizard_cancel(cx));
+                }
+            }
             (Screen::Settings, _) => {
                 let recording = self
                     .setup
@@ -3834,22 +3893,21 @@ impl Render for RevryApp {
                 this.on_stage(cx, |s, cx| s.open_upload(cx));
             }))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
-                this.open_settings(Category::Recording, window, cx)
+                this.open_settings(Category::Capture, window, cx)
             }))
             .on_action(cx.listener(|this, _: &Dismiss, window, cx| this.dismiss(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleFormat, _, cx| {
                 this.on_stage(cx, |s, cx| s.toggle_format(cx));
             }))
-            .on_action(cx.listener(|this, _: &ShowTrimTab, _, cx| {
-                this.on_stage(cx, |s, cx| s.set_tab(DeckTab::Trim, cx));
-            }))
-            .on_action(cx.listener(|this, _: &ShowAudioTab, _, cx| {
-                this.on_stage(cx, |s, cx| s.set_tab(DeckTab::Audio, cx));
-            }))
             .on_action(cx.listener(|this, _: &MuteTrack1, _, cx| this.mute(0, cx)))
             .on_action(cx.listener(|this, _: &MuteTrack2, _, cx| this.mute(1, cx)))
             .on_action(cx.listener(|this, _: &MuteTrack3, _, cx| this.mute(2, cx)))
             .on_action(cx.listener(|this, _: &MuteTrack4, _, cx| this.mute(3, cx)))
+            .on_action(cx.listener(|this, _: &MuteTrack5, _, cx| this.mute(4, cx)))
+            .on_action(cx.listener(|this, _: &MuteTrack6, _, cx| this.mute(5, cx)))
+            .on_action(cx.listener(|this, _: &MuteTrack7, _, cx| this.mute(6, cx)))
+            .on_action(cx.listener(|this, _: &MuteTrack8, _, cx| this.mute(7, cx)))
+            .on_action(cx.listener(|this, _: &MuteTrack9, _, cx| this.mute(8, cx)))
             .on_action(cx.listener(|this, _: &SelectPrev, _, cx| {
                 if this.screen == Screen::Main && this.page == Page::Library {
                     this.select_step(Arrow::Up, cx)

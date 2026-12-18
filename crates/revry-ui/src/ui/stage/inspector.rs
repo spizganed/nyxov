@@ -1,0 +1,561 @@
+//! The right inspector: Previous / Next with the title and the clip facts,
+//! the four action tiles, the audio tracks (0 to 200 % each, mute and
+//! Always Mute) and the Export & Share box, which turns into the job card
+//! while a job runs.
+
+use gpui_kit::TestSupportExt;
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::slider::Slider;
+use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, ClickEvent, Context, Div, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, div, px, relative, rems,
+};
+
+use super::jobs::COPIED_FOR;
+use super::{Load, Stage, StageEvent, reveal};
+use crate::assets::{Lucide, PENCIL, TRASH, VOLUME_ON, VOLUME_X};
+use crate::edit::{MAX_GAIN, TrackMix};
+use crate::i18n::{t, tf};
+use crate::library::format_size;
+use crate::tokens::{Look, size, space, text};
+use crate::ui::widgets::{ClipAction, favorite_icon, note, star_pop};
+
+/// Tracks with a mute key (Alt+1 to Alt+9).
+const MUTE_KEYS: usize = 9;
+/// Height of an action tile.
+const TILE_H: gpui_kit::Rems = rems(3.5);
+/// Width of the percent readout of a track.
+const PERCENT_W: gpui_kit::Rems = rems(2.75);
+
+impl Stage {
+    pub(super) fn render_inspector(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
+        v_flex()
+            .size_full()
+            .child(self.render_header(look, cx))
+            .child(self.render_tiles(look, cx))
+            .child(
+                div()
+                    .mx(space::LG)
+                    .h(size::HAIRLINE)
+                    .bg(look.c(|p| p.border)),
+            )
+            .child(self.render_tracks(look, cx))
+            .child(self.render_export_box(look, cx))
+    }
+
+    /// `<` title and pencil (rename) `>`, and `duration · size · date`.
+    fn render_header(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
+        let (title, detail) = self
+            .clip
+            .as_ref()
+            .map(|c| (c.title.clone(), c.detail.clone()))
+            .unwrap_or_default();
+        let nav = |id: &'static str, icon: IconName, on: bool, tip: &'static str, next: bool| {
+            Button::new(id)
+                .outline()
+                .small()
+                .icon(icon)
+                .disabled(!on)
+                .tooltip(tip)
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(if next {
+                        StageEvent::NextClip
+                    } else {
+                        StageEvent::PrevClip
+                    })
+                }))
+        };
+        v_flex()
+            .id("stage-title")
+            .flex_shrink_0()
+            .px(space::LG)
+            .pt(space::LG)
+            .pb(space::MD)
+            .gap(space::XS)
+            .child(
+                h_flex()
+                    .gap(space::SM)
+                    .child(nav(
+                        "prev-clip",
+                        IconName::ChevronLeft,
+                        self.has_prev,
+                        t("Previous clip ([ or Alt+Left)"),
+                        false,
+                    ))
+                    .child(
+                        h_flex()
+                            .id("rename-title")
+                            .flex_1()
+                            .min_w_0()
+                            .justify_center()
+                            .gap(space::XS)
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(text::TITLE)
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(look.c(|p| p.text))
+                                    .child(title),
+                            )
+                            .child(
+                                Button::new("rename-clip")
+                                    .ghost()
+                                    .xsmall()
+                                    .child(Icon::empty().path(PENCIL).small())
+                                    .tooltip(t("Rename"))
+                                    .on_click(cx.listener(|_, _, _, cx| {
+                                        cx.emit(StageEvent::Clip(ClipAction::Rename))
+                                    })),
+                            ),
+                    )
+                    .child(nav(
+                        "next-clip",
+                        IconName::ChevronRight,
+                        self.has_next,
+                        t("Next clip (] or Alt+Right)"),
+                        true,
+                    )),
+            )
+            .child(
+                div()
+                    .id("clip-detail")
+                    .w_full()
+                    .text_center()
+                    .truncate()
+                    .font_features(crate::fonts::tnum())
+                    .text_size(text::DETAIL)
+                    .text_color(look.c(|p| p.text_muted))
+                    .child(detail),
+            )
+    }
+
+    /// Fav, Clipboard, Folder and Delete.
+    fn render_tiles(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
+        let tile = |id: &'static str, icon: AnyElement, label: SharedString, on: bool| {
+            Button::new(id)
+                .outline()
+                .h(TILE_H)
+                .selected(on)
+                .when(on, |b| {
+                    b.bg(look.accent())
+                        .border_color(look.accent())
+                        .text_color(look.on_accent())
+                })
+                .child(
+                    v_flex()
+                        .items_center()
+                        .gap(space::XXS)
+                        .child(icon)
+                        .child(div().text_size(text::DETAIL).child(label)),
+                )
+        };
+        let copied = self.copied.is_some();
+        let (copy_icon, copy_label) = if copied {
+            (Icon::new(IconName::Check), t("Copied"))
+        } else {
+            (Icon::new(Lucide::Clipboard), t("Clipboard"))
+        };
+        let icon = |i: Icon| i.w(size::ICON).h(size::ICON).into_any_element();
+        // The star takes the text colour of the accent fill, and pops when
+        // the user toggles it.
+        let star = favorite_icon(self.starred, look)
+            .w(size::ICON)
+            .h(size::ICON)
+            .when(self.starred, |i| i.text_color(look.on_accent()));
+        let star = if self.star_pops == 0 {
+            star.into_any_element()
+        } else {
+            star_pop(
+                star,
+                ("star-pop", self.star_pops),
+                self.starred,
+                cx.reduce_motion(),
+            )
+        };
+        div()
+            .id("clip-tiles")
+            .flex_shrink_0()
+            .grid()
+            .grid_cols(4)
+            .gap(space::SM)
+            .px(space::LG)
+            .pb(space::LG)
+            .child(
+                tile("star-clip", star, t("Fav").into(), self.starred)
+                    .tooltip(if self.starred {
+                        t("Remove favorite")
+                    } else {
+                        t("Favorite clip")
+                    })
+                    .on_click(
+                        cx.listener(|_, _, _, cx| {
+                            cx.emit(StageEvent::Clip(ClipAction::ToggleStar))
+                        }),
+                    ),
+            )
+            .child(
+                tile("copy-clip", icon(copy_icon), copy_label.into(), false)
+                    .tooltip(t("Copy clip to clipboard"))
+                    .on_click(cx.listener(|this, _, _, cx| this.copy_clip(cx))),
+            )
+            .child(
+                tile(
+                    "show-clip",
+                    icon(Icon::new(IconName::Folder)),
+                    t("Folder").into(),
+                    false,
+                )
+                .tooltip(t("Show in file manager"))
+                .on_click(cx.listener(|_, _, _, cx| {
+                    cx.emit(StageEvent::Clip(ClipAction::ShowInFileManager))
+                })),
+            )
+            .child(
+                tile(
+                    "delete-clip",
+                    icon(Icon::empty().path(TRASH)),
+                    t("Delete").into(),
+                    false,
+                )
+                .tooltip(t("Delete"))
+                .on_click(cx.listener(|this, _, _, cx| this.ask_delete(cx))),
+            )
+    }
+
+    /// The Clipboard tile: the app copies the file and says so; the tile
+    /// reads "Copied" for a moment.
+    fn copy_clip(&mut self, cx: &mut Context<Self>) {
+        self.copies += 1;
+        let n = self.copies;
+        self.copied = Some(n);
+        cx.emit(StageEvent::Clip(ClipAction::CopyFile));
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(COPIED_FOR).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.copied == Some(n) {
+                    this.copied = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// "Audio Tracks": one card per track, one "All Audio" card for a
+    /// single mixed track, or a note when the clip has none.
+    fn render_tracks(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
+        let section = v_flex()
+            .id("audio-tracks")
+            .flex_1()
+            .min_h_0()
+            .px(space::LG)
+            .pt(space::MD)
+            .gap(space::SM)
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(text::BODY)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(look.c(|p| p.text))
+                    .child(t("Audio Tracks")),
+            );
+        let center = |id: &'static str| {
+            div()
+                .id(id)
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_center()
+                .text_size(text::BODY)
+                .text_color(look.c(|p| p.text_muted))
+        };
+        let Some(ed) = &self.editor else {
+            return section;
+        };
+        let facts = match &ed.facts {
+            Load::Loading => {
+                return section.child(
+                    center("audio-loading").child(Spinner::new().color(look.c(|p| p.text_muted))),
+                );
+            }
+            Load::Failed(e) => {
+                return section.child(center("audio-error").child(tf(
+                    "Cannot read the audio tracks: {0}. Save cannot mix them.",
+                    &[&e],
+                )));
+            }
+            Load::Ready(facts) => facts,
+        };
+        if facts.audio.is_empty() {
+            return section.child(
+                center("audio-empty")
+                    .child(t("No audio tracks"))
+                    .test_support(),
+            );
+        }
+        let single = facts.audio.len() == 1;
+        let cards = facts.audio.iter().enumerate().map(|(ix, track)| {
+            let mix = ed.mix.get(ix).copied().unwrap_or_default();
+            let name = if single {
+                t("All Audio").to_string()
+            } else {
+                track.title.clone()
+            };
+            self.render_track(ix, &track.title, name, mix, single, look, cx)
+        });
+        section.child(reveal(
+            v_flex()
+                .id("audio-lanes")
+                .flex_1()
+                .min_h_0()
+                .gap(space::SM)
+                .overflow_y_scroll()
+                .children(cards),
+            ("audio-lanes", self.editor_seq as usize),
+            cx,
+        ))
+    }
+
+    /// A track card: the name, mute, Always Mute, the 0 to 200 % slider
+    /// with its 100 % tick (double click snaps there) and the percent.
+    #[allow(clippy::too_many_arguments)]
+    fn render_track(
+        &self,
+        ix: usize,
+        title: &str,
+        name: String,
+        mix: TrackMix,
+        single: bool,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let busy = self.job.is_some();
+        let alt = (ix < MUTE_KEYS).then_some(ix + 1);
+        let (tip, icon) = match (mix.muted, alt) {
+            (true, Some(n)) => (tf("Unmute {0} (Alt+{1})", &[&title, &n]), VOLUME_X),
+            (true, None) => (tf("Unmute {0}", &[&title]), VOLUME_X),
+            (false, Some(n)) => (tf("Mute {0} (Alt+{1})", &[&title, &n]), VOLUME_ON),
+            (false, None) => (tf("Mute {0}", &[&title]), VOLUME_ON),
+        };
+        let always = self.is_default_muted(title);
+        let owned = title.to_string();
+        let icon_button = |id: (&'static str, usize)| {
+            Button::new(id)
+                .outline()
+                .xsmall()
+                .w(rems(1.75))
+                .h(rems(1.75))
+        };
+        let slider = self
+            .editor
+            .as_ref()
+            .and_then(|e| e.sliders.get(ix).cloned())
+            .map(|slider| {
+                div()
+                    .id(("gain", ix))
+                    .flex_1()
+                    .min_w_0()
+                    .relative()
+                    .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
+                        if ev.click_count() == 2 {
+                            this.snap_to_unity(ix, window, cx);
+                        }
+                    }))
+                    // The 100 % tick: the middle of 0 to 200 %.
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .left(relative(1.0 / MAX_GAIN))
+                            .flex()
+                            .items_center()
+                            .child(
+                                div()
+                                    .w(size::HAIRLINE)
+                                    .h(px(10.))
+                                    .bg(look.c(|p| p.text_muted)),
+                            ),
+                    )
+                    .child(
+                        Slider::new(&slider)
+                            .horizontal()
+                            .text_color(look.c(|p| p.text))
+                            .disabled(mix.muted || busy)
+                            .accessibility_label(tf("{0} volume", &[&title])),
+                    )
+            });
+        let readout = format!("{:.0}%", mix.gain * 100.0);
+        v_flex()
+            .id(("track", ix))
+            .flex_shrink_0()
+            .gap(space::XS)
+            .p(space::SM)
+            .rounded(size::RADIUS)
+            .border_1()
+            .border_color(look.c(|p| p.border))
+            .bg(look.c(|p| p.canvas))
+            .child(
+                div()
+                    .truncate()
+                    .text_size(text::BODY)
+                    .text_color(if mix.muted {
+                        look.c(|p| p.text_muted)
+                    } else {
+                        look.c(|p| p.text)
+                    })
+                    .child(name),
+            )
+            .child(
+                h_flex()
+                    .gap(space::SM)
+                    .child(
+                        icon_button(("mute", ix))
+                            .child(Icon::empty().path(icon).small())
+                            .accessibility_label(tf("Mute {0}", &[&title]))
+                            .tooltip(tip)
+                            .selected(mix.muted)
+                            .toggled(mix.muted)
+                            .when(mix.muted, |b| b.text_color(look.accent()))
+                            .disabled(busy)
+                            .on_click(cx.listener(move |this, _, _, cx| this.toggle_mute(ix, cx))),
+                    )
+                    .child(
+                        icon_button(("auto-mute", ix))
+                            .child(Icon::new(Lucide::Pin).small())
+                            .selected(always)
+                            .toggled(always)
+                            .when(always, |b| {
+                                b.border_color(look.accent()).text_color(look.accent())
+                            })
+                            .tooltip(if always {
+                                tf("Stop auto-muting {0} on new clips", &[&title])
+                            } else {
+                                tf("Always mute {0} by default when opening clips", &[&title])
+                            })
+                            .disabled(busy)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let will_mute = !this.is_default_muted(&owned);
+                                if will_mute
+                                    && this
+                                        .editor
+                                        .as_ref()
+                                        .and_then(|e| e.mix.get(ix))
+                                        .is_some_and(|m| !m.muted)
+                                {
+                                    this.toggle_mute(ix, cx);
+                                }
+                                cx.emit(StageEvent::ToggleDefaultMute(owned.clone()));
+                            })),
+                    )
+                    .children(slider)
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .w(PERCENT_W)
+                            .text_right()
+                            .font_features(crate::fonts::tnum())
+                            .text_size(text::DETAIL)
+                            .text_color(look.c(|p| p.text_muted))
+                            .child(readout),
+                    ),
+            )
+            .when(single, |el| {
+                el.child(note(t("Single mixed audio track"), look))
+            })
+            .into_any_element()
+    }
+
+    /// The bottom box: the estimate, the split Save ▾ and Save & Share;
+    /// the job card while a job runs.
+    fn render_export_box(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
+        let body: AnyElement = match &self.job {
+            Some(job) => self.render_job(job, look, cx),
+            None => self.render_save_buttons(look, cx).into_any_element(),
+        };
+        div().flex_shrink_0().p(space::LG).child(
+            v_flex()
+                .id("export-box")
+                .gap(space::SM)
+                .p(space::MD)
+                .rounded(size::RADIUS_LG)
+                .border_1()
+                .border_color(look.c(|p| p.border))
+                .bg(look.c(|p| p.canvas))
+                .child(
+                    div()
+                        .text_size(text::BODY)
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(look.c(|p| p.text))
+                        .child(t("Export & Share")),
+                )
+                .child(body),
+        )
+    }
+
+    fn render_save_buttons(&self, look: &Look, cx: &mut Context<Self>) -> Div {
+        let estimate = self
+            .editor
+            .as_ref()
+            .filter(|_| self.is_ready())
+            .and_then(super::Editor::estimate);
+        let block = self.save_block();
+        let failed = matches!(self.phase, super::Phase::Failed(_));
+        v_flex()
+            .gap(space::SM)
+            .child(
+                div()
+                    .id("size-estimate")
+                    .font_features(crate::fonts::tnum())
+                    .text_size(text::DETAIL)
+                    .text_color(look.c(|p| p.text_muted))
+                    .child(match estimate {
+                        Some(bytes) => tf("Original ≈ {0}", &[&format_size(bytes)]),
+                        None => "--".to_string(),
+                    })
+                    .test_support(),
+            )
+            .child(
+                h_flex()
+                    .child(
+                        Button::new("save")
+                            .outline()
+                            .flex_1()
+                            .rounded_r_none()
+                            .icon(Icon::new(Lucide::Save))
+                            .label(t("Save"))
+                            .tooltip(match block {
+                                Some(b) => tf("Save (Ctrl+S). {0}", &[&b.reason()]),
+                                None => t("Write a new file next to the clip (Ctrl+S)").to_string(),
+                            })
+                            .disabled(block.is_some())
+                            .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
+                    )
+                    .child(
+                        Button::new("save-menu")
+                            .outline()
+                            .rounded_l_none()
+                            .icon(IconName::ChevronDown)
+                            .tooltip(t("Replace Original"))
+                            .disabled(block.is_some())
+                            .on_click(cx.listener(|this, _, _, cx| this.ask_replace(cx))),
+                    ),
+            )
+            .child(
+                Button::new("share")
+                    .primary()
+                    .w_full()
+                    .icon(Icon::new(Lucide::Upload))
+                    .label(t("Save & Share"))
+                    .tooltip(t("Save & Share (Ctrl+U)"))
+                    .disabled(failed || !self.is_ready())
+                    .on_click(cx.listener(|this, _, _, cx| this.open_upload(cx))),
+            )
+    }
+}

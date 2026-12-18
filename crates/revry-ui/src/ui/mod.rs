@@ -1,12 +1,13 @@
 //! Views. `RevryApp` is the window content: the top bar with the
-//! navigation and the capture pills, and the page (library grid, the stage
-//! with player, transport and the Edit, Export and Share steps, or settings).
+//! navigation and the capture pills, and the page (library grid, the
+//! editor, or settings).
 
 mod app;
 mod setup;
 mod stage;
 mod widgets;
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -18,11 +19,12 @@ use gpui_kit::{
 };
 use revry_core::config::{Config, config_path};
 
+use crate::i18n::t;
 use crate::setup::Session;
 
 pub use app::{Page, RevryApp, Screen};
 pub use setup::{Mode, Setup, SetupEvent, SetupOptions};
-pub use stage::{DeckTab, PlayStats, Stage, StageEvent, Step};
+pub use stage::{PlayStats, Stage, StageEvent};
 
 use crate::prefs::{self, Prefs};
 use crate::tokens::{self, Look};
@@ -76,26 +78,29 @@ gpui_kit::actions!(
         SplitAtPlayhead,
         /// Save the edit as a new file.
         SaveClip,
-        /// Go to the Export step.
+        /// Open Save & Share on Shrink to Size.
         OpenShrink,
-        /// Go to the Share step and open the link popover.
+        /// Open Save & Share.
         OpenUpload,
         /// Open the settings page.
         OpenSettings,
-        /// Cancel the running save, shrink or upload, else close the popover
-        /// or the message.
+        /// Close the dialog, else cancel the running save, shrink or upload,
+        /// else close the message.
         Dismiss,
         /// Enter or leave full screen for the player.
         ToggleFullscreen,
-        /// Switch the output format between MKV and MP4.
+        /// Cycle the Save & Share format: MKV, MP4, WebM.
         ToggleFormat,
-        ShowTrimTab,
-        ShowAudioTab,
-        /// Mute or unmute audio track 1 to 4.
+        /// Mute or unmute audio track 1 to 9.
         MuteTrack1,
         MuteTrack2,
         MuteTrack3,
         MuteTrack4,
+        MuteTrack5,
+        MuteTrack6,
+        MuteTrack7,
+        MuteTrack8,
+        MuteTrack9,
         Quit,
     ]
 );
@@ -178,49 +183,123 @@ impl AppOptions {
     }
 }
 
-/// Register keys. The window content handles the actions.
-pub fn bind_keys(cx: &mut App) {
+/// An in-app shortcut that Settings › Clips & Hotkeys rebinds. `ui.toml`
+/// (`Prefs::shortcuts`) keeps the keys that differ from `key`.
+pub struct Shortcut {
+    /// The `ui.toml` id.
+    pub id: &'static str,
+    pub label: fn() -> &'static str,
+    /// The default key in the GPUI form (`ctrl-s`).
+    pub key: &'static str,
+    action: fn() -> Box<dyn gpui_kit::Action>,
+}
+
+impl Shortcut {
+    /// The key the user set, else the default.
+    pub fn key_in<'a>(&'a self, keys: &'a BTreeMap<String, String>) -> &'a str {
+        keys.get(self.id).map_or(self.key, String::as_str)
+    }
+}
+
+const fn sc(
+    id: &'static str,
+    label: fn() -> &'static str,
+    key: &'static str,
+    action: fn() -> Box<dyn gpui_kit::Action>,
+) -> Shortcut {
+    Shortcut {
+        id,
+        label,
+        key,
+        action,
+    }
+}
+
+#[rustfmt::skip]
+pub static SHORTCUTS: [Shortcut; 11] = [
+    sc("play", || t("Play / Pause"), "space", || Box::new(TogglePlay)),
+    sc("seek-back", || t("Seek back"), "left", || Box::new(SeekBack)),
+    sc("seek-forward", || t("Seek forward"), "right", || Box::new(SeekForward)),
+    sc("set-in", || t("Set In"), "i", || Box::new(SetIn)),
+    sc("set-out", || t("Set Out"), "o", || Box::new(SetOut)),
+    sc("split", || t("Split clip"), "s", || Box::new(SplitAtPlayhead)),
+    sc("save", || t("Save clip"), "ctrl-s", || Box::new(SaveClip)),
+    sc("share", || t("Save & Share"), "ctrl-u", || Box::new(OpenUpload)),
+    sc("format", || t("Toggle format"), "shift-f", || Box::new(ToggleFormat)),
+    sc("cancel", || t("Cancel job"), "escape", || Box::new(Dismiss)),
+    sc("help", || t("Shortcuts help"), "?", || Box::new(ShowHelp)),
+];
+
+/// Register keys. The window content handles the actions. `shortcuts`
+/// holds the rebound keys of `SHORTCUTS`.
+pub fn bind_keys(shortcuts: &BTreeMap<String, String>, cx: &mut App) {
     let ctx = Some(KEYS);
     let plain = Some(PLAIN);
     cx.bind_keys([
-        KeyBinding::new("space", TogglePlay, plain),
         KeyBinding::new("k", TogglePlay, plain),
         KeyBinding::new("m", ToggleMute, plain),
-        KeyBinding::new("left", SeekBack, plain),
         KeyBinding::new("j", SeekBack, plain),
-        KeyBinding::new("right", SeekForward, plain),
         KeyBinding::new("l", SeekForward, plain),
         KeyBinding::new("up", SelectPrev, plain),
         KeyBinding::new("down", SelectNext, plain),
         KeyBinding::new("enter", OpenClip, plain),
-        KeyBinding::new("i", SetIn, plain),
-        KeyBinding::new("o", SetOut, plain),
-        KeyBinding::new("s", SplitAtPlayhead, plain),
         KeyBinding::new("f", ToggleFullscreen, plain),
-        KeyBinding::new("shift-f", ToggleFormat, plain),
         KeyBinding::new("f2", RenameClip, plain),
         KeyBinding::new("delete", DeleteClip, plain),
         KeyBinding::new("ctrl-a", SelectAll, plain),
-        KeyBinding::new("escape", Dismiss, plain),
-        KeyBinding::new("ctrl-s", SaveClip, ctx),
         KeyBinding::new("ctrl-shift-s", OpenShrink, ctx),
-        KeyBinding::new("ctrl-u", OpenUpload, ctx),
         KeyBinding::new("ctrl-,", OpenSettings, ctx),
-        KeyBinding::new("ctrl-1", ShowTrimTab, ctx),
-        KeyBinding::new("ctrl-2", ShowAudioTab, ctx),
         KeyBinding::new("alt-1", MuteTrack1, ctx),
         KeyBinding::new("alt-2", MuteTrack2, ctx),
         KeyBinding::new("alt-3", MuteTrack3, ctx),
         KeyBinding::new("alt-4", MuteTrack4, ctx),
+        KeyBinding::new("alt-5", MuteTrack5, ctx),
+        KeyBinding::new("alt-6", MuteTrack6, ctx),
+        KeyBinding::new("alt-7", MuteTrack7, ctx),
+        KeyBinding::new("alt-8", MuteTrack8, ctx),
+        KeyBinding::new("alt-9", MuteTrack9, ctx),
         KeyBinding::new("ctrl-f", FocusSearch, ctx),
         KeyBinding::new("[", PrevClip, plain),
         KeyBinding::new("]", NextClip, plain),
         KeyBinding::new("alt-left", PrevClip, ctx),
         KeyBinding::new("alt-right", NextClip, ctx),
-        KeyBinding::new("?", ShowHelp, plain),
         KeyBinding::new("ctrl-/", ShowHelp, ctx),
         KeyBinding::new("ctrl-q", Quit, None),
     ]);
+    let bindings: Vec<KeyBinding> = SHORTCUTS
+        .iter()
+        .filter_map(|s| {
+            let key = s.key_in(shortcuts);
+            // A key with Ctrl or Alt works in a text field too.
+            let context = if key.contains("ctrl-") || key.contains("alt-") {
+                KEYS
+            } else {
+                PLAIN
+            };
+            let predicate = gpui_kit::KeyBindingContextPredicate::parse(context)
+                .ok()
+                .map(std::rc::Rc::new);
+            KeyBinding::load(key, (s.action)(), predicate, false, None, cx)
+                .inspect_err(|e| log::warn!("shortcut {}: {e}", s.id))
+                .ok()
+        })
+        .collect();
+    cx.bind_keys(bindings);
+}
+
+/// Bind the keys again after Settings changed a shortcut: the bindings of
+/// other crates (text fields) stay.
+pub fn rebind_keys(shortcuts: &BTreeMap<String, String>, cx: &mut App) {
+    let keep: Vec<KeyBinding> = cx
+        .key_bindings()
+        .borrow()
+        .bindings()
+        .filter(|b| !b.action().name().starts_with("revry::"))
+        .cloned()
+        .collect();
+    cx.clear_key_bindings();
+    cx.bind_keys(keep);
+    bind_keys(shortcuts, cx);
 }
 
 fn window_icon() -> Option<Arc<image::RgbaImage>> {
@@ -237,7 +316,7 @@ pub fn init(opts: &AppOptions, cx: &mut App) {
     crate::media::init();
     let p = &opts.prefs;
     Look::new(p.theme, p.ui_scale, p.accent_rgb(), p.tint_icons).apply(None, cx);
-    bind_keys(cx);
+    bind_keys(&p.shortcuts, cx);
     cx.on_action(|_: &Quit, cx| cx.quit());
 }
 

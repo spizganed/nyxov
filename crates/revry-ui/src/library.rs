@@ -158,7 +158,9 @@ pub fn is_edit(path: &Path) -> bool {
     let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
         return false;
     };
-    let numbered = stem.strip_prefix("Edit ").and_then(|r| r.split_once(" of "));
+    let numbered = stem
+        .strip_prefix("Edit ")
+        .and_then(|r| r.split_once(" of "));
     stem.starts_with("Edit of ")
         || numbered.is_some_and(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
         || stem.contains("_edit")
@@ -606,7 +608,11 @@ mod tests {
 
     #[test]
     fn edits_and_old_sorts() {
-        for yes in ["Edit of A", "Edit 2 of A", "Revry_2026-12-09_14-03-22_edit_2"] {
+        for yes in [
+            "Edit of A",
+            "Edit 2 of A",
+            "Revry_2026-12-09_14-03-22_edit_2",
+        ] {
             assert!(is_edit(Path::new(&format!("/c/{yes}.mkv"))), "{yes}");
         }
         for no in ["Editor", "Edit of", "Edit x of A", "Replay"] {

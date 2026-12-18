@@ -96,77 +96,61 @@ pub fn add_app(apps: &mut Vec<String>, name: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// Settings categories. The sidebar of the settings page lists them.
+/// Settings tabs. The sidebar of the settings page lists them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Category {
-    Recording,
     Capture,
     Audio,
-    Saving,
-    Appearance,
-    Updates,
-    Help,
-    Setup,
-    About,
+    Clips,
+    App,
+    System,
 }
 
 impl Category {
-    pub const ALL: [Self; 9] = [
-        Self::Recording,
+    pub const ALL: [Self; 5] = [
         Self::Capture,
         Self::Audio,
-        Self::Saving,
-        Self::Appearance,
-        Self::Updates,
-        Self::Help,
-        Self::Setup,
-        Self::About,
+        Self::Clips,
+        Self::App,
+        Self::System,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Recording => crate::i18n::t("Recording"),
-            Self::Capture => crate::i18n::t("Capture"),
+            Self::Capture => crate::i18n::t("Capture & Video"),
             Self::Audio => crate::i18n::t("Audio"),
-            Self::Saving => crate::i18n::t("Saving and keys"),
-            Self::Appearance => crate::i18n::t("Appearance"),
-            Self::Updates => crate::i18n::t("Updates"),
-            Self::Help => crate::i18n::t("Help"),
-            Self::Setup => crate::i18n::t("Setup"),
-            Self::About => crate::i18n::t("About"),
+            Self::Clips => crate::i18n::t("Clips & Hotkeys"),
+            Self::App => crate::i18n::t("App & Appearance"),
+            Self::System => crate::i18n::t("System & About"),
         }
     }
 
-    /// True when the category writes `config.toml` (and so has the
-    /// Recommended reset). Appearance lives in `ui.toml`; the pages after it
-    /// have no values to reset.
+    /// True when the tab edits the `config.toml` draft (and so shows the
+    /// save bar). App & Appearance lives in `ui.toml`; System holds actions.
     pub fn in_config(self) -> bool {
-        !matches!(
-            self,
-            Self::Appearance | Self::Updates | Self::Help | Self::Setup | Self::About
-        )
+        matches!(self, Self::Capture | Self::Audio | Self::Clips)
     }
 }
 
-/// Load the recommended values of one category into `config`: every
-/// value its Settings page shows. Recording goes back to the values of
-/// the GPU profile. Saving keeps the clip folder.
+/// Load the default values of one tab into `config`: every daemon value
+/// its page shows. Capture goes back to the values of the GPU profile.
+/// Clips keeps the clip folder.
 pub fn reset_recommended(category: Category, config: &mut Config) {
     let d = Config::default();
     match category {
-        Category::Recording => {
+        Category::Capture => {
+            config.capture = d.capture;
             config.profile = None;
             config.gpu = None;
             config.buffer_seconds = None;
             config.encode = Default::default();
         }
-        Category::Capture => config.capture = d.capture,
         Category::Audio => {
             config.audio_split = d.audio_split;
             config.record_mic = d.record_mic;
             config.audio_exclude = d.audio_exclude;
         }
-        Category::Saving => {
+        Category::Clips => {
             config.container = d.container;
             config.save_cue = d.save_cue;
             config.cue_sound = d.cue_sound;
@@ -175,19 +159,24 @@ pub fn reset_recommended(category: Category, config: &mut Config) {
             config.organize_by_game = d.organize_by_game;
             config.hotkey = HotkeyConfig::default();
         }
-        Category::Appearance
-        | Category::Updates
-        | Category::Help
-        | Category::Setup
-        | Category::About => {}
+        Category::App | Category::System => {}
     }
 }
 
-/// True when `config` already has the recommended values of `category`.
+/// True when `config` already has the default values of `category`.
 pub fn is_recommended(category: Category, config: &Config) -> bool {
     let mut reset = config.clone();
     reset_recommended(category, &mut reset);
     reset == *config
+}
+
+/// Reset all settings: the defaults, but the clip folder stays so the
+/// library keeps its clips.
+pub fn reset_all(config: &Config) -> Config {
+    Config {
+        save_dir: config.save_dir.clone(),
+        ..Config::default()
+    }
 }
 
 /// Buffer lengths of the simple control, in seconds.
@@ -575,6 +564,61 @@ pub fn parse_hotkey(text: &str) -> Result<Vec<String>, &'static str> {
     Ok(out)
 }
 
+/// An in-app shortcut in the GPUI form (`ctrl-shift-z`) for a recorded
+/// key. `None` for a bare modifier.
+pub fn shortcut_text(mods: Mods, key: &str) -> Option<String> {
+    if key.is_empty() || matches!(key, "control" | "alt" | "shift" | "platform" | "fn") {
+        return None;
+    }
+    let mut out = String::new();
+    for (on, name) in [
+        (mods.ctrl, "ctrl-"),
+        (mods.alt, "alt-"),
+        (mods.shift, "shift-"),
+        (mods.logo, "cmd-"),
+    ] {
+        if on {
+            out.push_str(name);
+        }
+    }
+    out.push_str(key);
+    Some(out)
+}
+
+/// A GPUI shortcut as the key caps read it: `ctrl-shift-z` is `Ctrl+Shift+Z`.
+pub fn shortcut_label(keys: &str) -> String {
+    let (mods, key) = match keys.rsplit_once('-') {
+        // `ctrl--` binds the minus key.
+        Some((m, "")) => (m.strip_suffix('-').unwrap_or(m), "-"),
+        Some((m, k)) => (m, k),
+        None => ("", keys),
+    };
+    let key = match key {
+        "space" => "Space".to_string(),
+        "escape" => "Esc".to_string(),
+        "left" => "\u{2190}".to_string(),
+        "right" => "\u{2192}".to_string(),
+        "up" => "\u{2191}".to_string(),
+        "down" => "\u{2193}".to_string(),
+        k => {
+            let mut c = k.chars();
+            c.next()
+                .map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
+        }
+    };
+    mods.split('-')
+        .filter(|m| !m.is_empty())
+        .map(|m| match m {
+            "ctrl" => "Ctrl",
+            "alt" => "Alt",
+            "shift" => "Shift",
+            _ => "Super",
+        })
+        .chain([key.as_str()])
+        .collect::<Vec<_>>()
+        .join("+")
+}
+
 /// The desktop session of the UI. The GlobalShortcuts portal owns the key
 /// on Wayland, so the key recorder works only on X11.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -659,31 +703,63 @@ mod tests {
             buffer_seconds: Some(30),
             profile: Some("ada".into()),
             gpu: Some("igpu".into()),
+            capture: CaptureMode::Manual,
             audio_split: false,
             save_cue: false,
             ..Config::default()
         };
         c.encode.fps = Some(30);
-        assert!(!is_recommended(Category::Recording, &c));
-        reset_recommended(Category::Recording, &mut c);
-        assert!(is_recommended(Category::Recording, &c));
+        assert!(!is_recommended(Category::Capture, &c));
+        reset_recommended(Category::Capture, &mut c);
+        assert!(is_recommended(Category::Capture, &c));
         assert_eq!(c.encode, Default::default());
         assert_eq!(c.gpu, None);
+        assert_eq!(c.capture, CaptureMode::default());
         // Other categories keep their values.
         assert!(!c.audio_split && !c.save_cue);
         reset_recommended(Category::Audio, &mut c);
         assert!(c.audio_split && !c.save_cue);
-        assert!(is_recommended(Category::Appearance, &c));
-        // Saving covers the whole page but the folder.
+        assert!(is_recommended(Category::App, &c));
+        // Clips covers the whole page but the folder.
         c.save_dir = "/clips".into();
         c.organize_by_game = true;
         c.cue_sound = revry_core::config::CueSound::Retro;
         c.cue_volume = 20;
-        assert!(!is_recommended(Category::Saving, &c));
-        reset_recommended(Category::Saving, &mut c);
-        assert!(is_recommended(Category::Saving, &c));
+        assert!(!is_recommended(Category::Clips, &c));
+        reset_recommended(Category::Clips, &mut c);
+        assert!(is_recommended(Category::Clips, &c));
         assert!(!c.organize_by_game && c.save_cue);
         assert_eq!(c.save_dir, std::path::Path::new("/clips"));
+        // Reset all keeps only the folder.
+        c.audio_split = false;
+        let all = reset_all(&c);
+        assert_eq!(all.save_dir, std::path::Path::new("/clips"));
+        assert!(all.audio_split);
+        assert_eq!(Category::ALL.iter().filter(|c| c.in_config()).count(), 3);
+    }
+
+    #[test]
+    fn shortcuts_record_and_read_well() {
+        let ctrl_shift = Mods {
+            ctrl: true,
+            shift: true,
+            ..Mods::default()
+        };
+        assert_eq!(
+            shortcut_text(ctrl_shift, "z").as_deref(),
+            Some("ctrl-shift-z")
+        );
+        assert_eq!(
+            shortcut_text(Mods::default(), "space").as_deref(),
+            Some("space")
+        );
+        assert_eq!(shortcut_text(ctrl_shift, "shift"), None);
+        assert_eq!(shortcut_label("ctrl-shift-z"), "Ctrl+Shift+Z");
+        assert_eq!(shortcut_label("space"), "Space");
+        assert_eq!(shortcut_label("escape"), "Esc");
+        assert_eq!(shortcut_label("?"), "?");
+        assert_eq!(shortcut_label("ctrl--"), "Ctrl+-");
+        assert_eq!(shortcut_label("left"), "\u{2190}");
     }
 
     #[test]

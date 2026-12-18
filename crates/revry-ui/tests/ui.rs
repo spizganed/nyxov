@@ -13,7 +13,7 @@ use revry_ui::edit::SaveBlock;
 use revry_ui::library::SortKey;
 use revry_ui::prefs::Prefs;
 use revry_ui::tokens::{Look, ThemeName};
-use revry_ui::ui::{self, DeckTab, Step, ThemeLight};
+use revry_ui::ui::{self, ThemeLight};
 use revry_ui::update::{InstallKind, UpdateMode, UpdateState};
 use revry_ui::{AppOptions, RevryApp};
 
@@ -108,7 +108,8 @@ async fn empty_library_says_how_to_save_a_clip(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert!(window.find("library-empty").visible());
         assert!(window.try_find("clip-grid").is_none());
-        assert!(window.try_find("clip-count").is_some());
+        assert!(window.find("open-clip-folder").visible());
+        assert!(window.try_find("library-header").is_none());
         // No daemon: the top bar offers Start.
         assert!(window.find("status-text").visible());
         assert!(window.find("daemon-start").visible());
@@ -237,7 +238,7 @@ async fn the_top_bar_reaches_the_library_and_settings(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn cards_group_by_day_and_other_sorts_do_not(cx: &mut TestAppContext) {
+async fn cards_are_one_flat_grid_with_a_toolbar(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     sized_clip(dir.path(), "today.mkv", 10, 10);
@@ -245,13 +246,16 @@ async fn cards_group_by_day_and_other_sorts_do_not(cx: &mut TestAppContext) {
     let (handle, app) = open(options(dir.path(), cache.path()), cx).await;
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
+        assert!(window.find("library-header").visible());
         assert!(window.find("sort").visible());
-        // Two days: a header and a row for each.
-        assert!(window.try_find(("day", 0usize)).is_some());
-        assert!(window.try_find(("day", 2usize)).is_some());
-        app.update(cx, |a, cx| a.set_sort(SortKey::Name, cx));
-        window.render_frame(cx);
+        assert!(window.find("clip-count").visible());
+        assert!(window.find(("filter", 0usize)).visible());
+        // No day headers: both clips share one row.
         assert!(window.try_find(("day", 0usize)).is_none());
+        assert!(window.try_find(("row", 0usize)).is_some());
+        assert!(window.try_find(("row", 1usize)).is_none());
+        app.update(cx, |a, cx| a.set_sort(SortKey::Oldest, cx));
+        window.render_frame(cx);
         assert!(window.try_find(("row", 0usize)).is_some());
     })
     .unwrap();
@@ -493,7 +497,7 @@ async fn the_editor_bar_shows_every_clip_action(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     video_clip(&dir.path().join("Revry_2026-12-09_14-03-22.mkv"), 3);
-    let (handle, _app) = open_clip(dir.path(), cache.path(), cx).await;
+    let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         for id in [
@@ -502,12 +506,24 @@ async fn the_editor_bar_shows_every_clip_action(cx: &mut TestAppContext) {
             "rename-clip",
             "show-clip",
             "delete-clip",
+            "save",
+            "save-menu",
+            "share",
         ] {
             assert!(window.find(id).visible(), "{id}");
         }
-        assert!(window.try_find("clip-more").is_none());
+        // The 3-step stepper is gone: one editor screen.
+        assert!(window.try_find(("step", 0usize)).is_none());
+        // Delete asks first; Cancel keeps the clip.
+        window.click("delete-clip", cx);
+        window.render_frame(cx);
+        assert!(window.find("delete-clip-dialog").visible());
+        window.click("clip-delete-cancel", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("delete-clip-dialog").is_none());
     })
     .unwrap();
+    cx.update(|cx| assert!(app.read(cx).stage().read(cx).clip().is_some()));
 }
 
 fn secs(s: f64) -> Duration {
@@ -532,9 +548,6 @@ async fn trim_keys_set_in_and_out_and_save_writes_a_new_clip(cx: &mut TestAppCon
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.find("strip").visible());
-        // Export lives on its own step.
-        window.press("ctrl-shift-s", cx);
-        window.render_frame(cx);
         let save = window.find("save");
         assert_eq!(save.disabled(), Some(true));
         assert!(save.description().unwrap().contains("Nothing to save yet"));
@@ -543,7 +556,6 @@ async fn trim_keys_set_in_and_out_and_save_writes_a_new_clip(cx: &mut TestAppCon
 
     // I at 1.2 s and O at 2.5 s stay where the playhead is (no keyframe snap).
     let stage = cx.update(|cx| app.read(cx).stage().clone());
-    cx.update(|cx| stage.update(cx, |s, cx| s.set_step(Step::Edit, cx)));
     cx.update(|cx| stage.update(cx, |s, cx| s.seek(secs(1.2), cx)));
     cx.update_window(handle, |_, window, cx| window.press("i", cx))
         .unwrap();
@@ -564,67 +576,82 @@ async fn trim_keys_set_in_and_out_and_save_writes_a_new_clip(cx: &mut TestAppCon
     // J and L keep seeking; the range stays.
     cx.update_window(handle, |_, window, cx| {
         window.press("j", cx);
-        window.click("continue-export", cx);
         window.render_frame(cx);
         assert_ne!(window.find("save").disabled(), Some(true));
+        assert_ne!(window.find("reset-trim").disabled(), Some(true));
     })
     .unwrap();
     cx.update(|cx| assert!(stage.read(cx).trim().unwrap().end() > secs(2.4)));
 
-    // Ctrl+S writes `<stem>_edit.mkv`, and the new clip gets selected.
+    // Ctrl+S writes `Edit of <stem>.mkv`; the editor stays on the source,
+    // and Open in the toast shows the new clip.
     cx.update_window(handle, |_, window, cx| window.press("ctrl-s", cx))
         .unwrap();
-    let edited = dir.path().join("Revry_2026-12-09_14-03-22_edit.mkv");
-    wait_for(cx, handle, &app, "the saved clip", |app, _| {
-        app.selected() == Some(edited.as_path())
+    let edited = dir.path().join("Edit of Revry_2026-12-09_14-03-22.mkv");
+    wait_for(cx, handle, &app, "the saved clip", |app, cx| {
+        app.stage().read(cx).job_source().is_none() && edited.exists()
     });
     // The original always survives a save.
     assert!(source.exists());
     let len = revry_ui::media::probe_duration(&edited).unwrap();
     assert!(len < secs(2.0), "saved length {len:?}");
-    // The new file opens on the Share step.
-    cx.update(|cx| assert_eq!(stage.read(cx).step(), Step::Share));
+    cx.update(|cx| assert_eq!(stage.read(cx).clip().unwrap().path, source));
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.find("snack-text").visible());
-        assert!(window.find("share-panel").visible());
-        assert!(window.find("share-facts").visible());
+        window.click("snack-open", cx);
     })
     .unwrap();
+    wait_for(cx, handle, &app, "the new clip", |app, _| {
+        app.selected() == Some(edited.as_path())
+    });
 }
 
 #[gpui_kit::test]
-async fn audio_tab_and_format_override(cx: &mut TestAppContext) {
+async fn no_audio_note_and_format_cycle(cx: &mut TestAppContext) {
+    use revry_ui::edit::Format;
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     video_clip(&dir.path().join("clip.mkv"), 1);
     let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
     let stage = cx.update(|cx| app.read(cx).stage().clone());
-    cx.update_window(handle, |_, window, cx| window.press("ctrl-2", cx))
-        .unwrap();
-    wait_for(cx, handle, &app, "the audio facts", |app, cx| {
-        app.stage().read(cx).tab() == DeckTab::Audio
-    });
+    // The audio facts load on a background thread.
+    let mut found = false;
+    for _ in 0..1000 {
+        cx.run_until_parked();
+        found = cx
+            .update_window(handle, |_, window, cx| {
+                window.render_frame(cx);
+                window.try_find("audio-empty").is_some()
+            })
+            .unwrap();
+        if found {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(found, "the no audio note");
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.find("audio-empty").visible());
-        // Shift+F switches the format; a new format alone is a change to save.
+        // Shift+F cycles the Save & Share format; Save keeps the container.
         window.press("shift-f", cx);
     })
     .unwrap();
-    cx.update(|cx| assert_eq!(stage.read(cx).save_block(), None));
+    cx.update(|cx| {
+        assert_eq!(stage.read(cx).share_format(), Format::WebM);
+        assert_eq!(stage.read(cx).save_block(), Some(SaveBlock::NoChange));
+    });
     cx.update_window(handle, |_, window, cx| {
-        window.click("tab-trim", cx);
-        window.click(("step", 1usize), cx);
-        window.render_frame(cx);
-        assert!(window.find(("format", 1usize)).visible());
+        window.press("shift-f", cx);
+        window.press("shift-f", cx);
     })
     .unwrap();
-    cx.update(|cx| assert_eq!(stage.read(cx).tab(), DeckTab::Trim));
+    cx.update(|cx| assert_eq!(stage.read(cx).share_format(), Format::Mp4));
 }
 
 #[gpui_kit::test]
-async fn shrink_needs_the_daemon_and_runs_from_the_export_step(cx: &mut TestAppContext) {
+async fn shrink_needs_the_daemon_and_runs_from_save_and_share(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     video_clip(&dir.path().join("clip.mkv"), 1);
@@ -632,15 +659,13 @@ async fn shrink_needs_the_daemon_and_runs_from_the_export_step(cx: &mut TestAppC
     cx.update_window(handle, |_, window, cx| {
         window.press("ctrl-shift-s", cx);
         window.render_frame(cx);
-        assert!(window.find("export-panel").visible());
-        let shrink = window.find(("shrink-preset", 10usize));
-        assert_eq!(shrink.disabled(), Some(true));
-        assert!(
-            shrink
-                .description()
-                .unwrap()
-                .contains("bottom of the sidebar")
-        );
+        assert!(window.find("share-dialog").visible());
+        assert!(window.find("shrink-options").visible());
+        // The daemon is stopped: the dialog says so, Export waits.
+        assert!(window.find("shrink-block").visible());
+        let run = window.find("share-run");
+        assert_eq!(run.disabled(), Some(true));
+        assert!(run.description().unwrap().contains("Start the daemon"));
     })
     .unwrap();
 
@@ -651,13 +676,16 @@ async fn shrink_needs_the_daemon_and_runs_from_the_export_step(cx: &mut TestAppC
     });
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert!(window.try_find(("shrink-preset", 500usize)).is_some());
-        assert_ne!(
+        // The 1 s clip fits under every preset: they are dimmed, the
+        // custom size runs.
+        assert_eq!(
             window.find(("shrink-preset", 10usize)).disabled(),
             Some(true)
         );
+        assert!(window.try_find(("shrink-preset", 500usize)).is_some());
+        assert_ne!(window.find("share-run").disabled(), Some(true));
         // The socket has no daemon behind it: the job fails and says so.
-        window.click(("shrink-preset", 10usize), cx);
+        window.click("share-run", cx);
     })
     .unwrap();
     wait_for(cx, handle, &app, "the shrink error", |app, cx| {
@@ -687,41 +715,36 @@ fn running() -> revry_core::ipc::StatusInfo {
 }
 
 #[gpui_kit::test]
-async fn the_stepper_walks_edit_export_share(cx: &mut TestAppContext) {
+async fn save_and_share_dialog_switches_modes_and_escape_closes_it(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     video_clip(&dir.path().join("clip.mkv"), 1);
     let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
     let stage = cx.update(|cx| app.read(cx).stage().clone());
-    let step = |cx: &mut TestAppContext| cx.update(|cx| stage.read(cx).step());
-    assert_eq!(step(cx), Step::Edit);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert!(window.find("strip").visible());
-        window.click("continue-export", cx);
+        window.click("share", cx);
+        window.render_frame(cx);
+        assert!(window.find("share-dialog").visible());
+        assert!(window.find("plan-badge").visible());
+        window.click("mode-shrink", cx);
+        window.render_frame(cx);
+        assert!(window.find("shrink-options").visible());
+        // A link host goes back to Original Quality.
+        window.click(("share-host", 1usize), cx);
+        window.render_frame(cx);
+        assert!(window.try_find("shrink-options").is_none());
+        assert!(window.find(("share-time", 2usize)).visible());
     })
     .unwrap();
-    assert_eq!(step(cx), Step::Export);
+    cx.update(|cx| assert!(stage.read(cx).share_open()));
+    cx.update_window(handle, |_, window, cx| window.press("escape", cx))
+        .unwrap();
+    cx.update(|cx| assert!(!stage.read(cx).share_open()));
+    // With nothing left to close, Esc leaves the clip.
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert!(window.find("export-panel").visible());
-        assert!(window.try_find("strip").is_none());
-        window.click(("step", 2usize), cx);
-        window.render_frame(cx);
-        assert!(window.find("share-panel").visible());
-        assert!(window.find("share-copy").visible());
-        assert!(window.find("share-show").visible());
-        window.click("back-to-export", cx);
-        window.render_frame(cx);
-        window.click("back-to-edit", cx);
-    })
-    .unwrap();
-    assert_eq!(step(cx), Step::Edit);
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        window.click(("step", 2usize), cx);
-        window.render_frame(cx);
-        window.click("share-library", cx);
+        window.press("escape", cx);
     })
     .unwrap();
     cx.run_until_parked();
@@ -733,7 +756,7 @@ async fn the_stepper_walks_edit_export_share(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn split_key_slide_and_delete_parts(cx: &mut TestAppContext) {
+async fn split_key_slide_delete_and_undo_parts(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     video_clip(&dir.path().join("clip.mkv"), 3);
@@ -782,10 +805,23 @@ async fn split_key_slide_and_delete_parts(cx: &mut TestAppContext) {
         assert_eq!(trim.segments().len(), 1);
         assert!(trim.start().abs_diff(secs(1.5)) < secs(0.02));
     });
+    // Undo brings the part back, Redo removes it again.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("undo", cx);
+    })
+    .unwrap();
+    cx.update(|cx| assert_eq!(stage.read(cx).trim().unwrap().segments().len(), 2));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("redo", cx);
+    })
+    .unwrap();
+    cx.update(|cx| assert_eq!(stage.read(cx).trim().unwrap().segments().len(), 1));
 }
 
 #[gpui_kit::test]
-async fn discord_shortcut_shrinks_the_kept_parts_and_the_mix(cx: &mut TestAppContext) {
+async fn save_and_share_shrinks_the_kept_parts_and_the_mix(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     video_clip(&dir.path().join("clip.mkv"), 3);
@@ -800,65 +836,71 @@ async fn discord_shortcut_shrinks_the_kept_parts_and_the_mix(cx: &mut TestAppCon
         stage.update(cx, |s, cx| {
             s.seek(secs(1.0), cx);
             s.split_at_playhead(cx);
-            s.set_two_pass(true, cx);
         })
     });
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        window.click("discord", cx);
+        window.press("ctrl-shift-s", cx);
+        window.render_frame(cx);
+        window.click("preset-hq", cx);
+        window.render_frame(cx);
+        window.click("share-run", cx);
     })
     .unwrap();
     // The job result only lands once the executor runs.
     cx.update(|cx| {
         let s = stage.read(cx);
-        assert_eq!(s.step(), Step::Export);
+        assert!(!s.share_open());
         let (mb, edit) = s.running_shrink().expect("a shrink job");
-        assert_eq!(mb, 10);
+        // The small clip fits every preset: the custom size (8 MB) runs.
+        assert_eq!(mb, 8);
         assert_eq!(edit.segments_ns.len(), 2);
         assert_eq!(edit.segments_ns[0].0, 0);
         assert!((edit.segments_ns[0].1 - 1_000_000_000).abs() < 50_000_000);
         assert!(edit.tracks.is_empty());
         assert!(edit.high_efficiency);
+        assert_eq!(edit.format, revry_core::ipc::ShrinkFormat::Mp4);
         assert_eq!(edit, &s.shrink_edit());
     });
 }
 
 #[gpui_kit::test]
-async fn cancel_button_cancels_the_running_job(cx: &mut TestAppContext) {
+async fn cancel_and_escape_cancel_the_running_job(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     cx.update(|cx| cx.set_reduce_motion(true));
     video_clip(&dir.path().join("clip.mkv"), 1);
     let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
     let stage = cx.update(|cx| app.read(cx).stage().clone());
-    let info = revry_core::ipc::StatusInfo {
-        buffering: true,
-        paused: false,
-        halted: false,
-        buffer_seconds: 60,
-        retained_seconds: 0,
-        drops: 0,
-        hotkey_hint: None,
-        recording: false,
-        recording_seconds: 0,
-        recording_path: None,
-    };
-    cx.update(|cx| app.update(cx, |app, cx| app.on_daemon(DaemonState::Running(info), cx)));
-    // The job result only lands once the executor runs, so Cancel comes first.
-    cx.update(|cx| stage.update(cx, |s, cx| s.start_shrink(20, cx)));
-    cx.update(|cx| assert!(stage.read(cx).job_source().is_some()));
-    // Cancel shows after the progress delay.
-    std::thread::sleep(Duration::from_millis(350));
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        window.click("cancel-job", cx);
-    })
-    .unwrap();
-    wait_for(cx, handle, &app, "the cancel message", |app, cx| {
-        app.stage().read(cx).snack_error().is_some()
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.on_daemon(DaemonState::Running(running()), cx)
+        })
     });
-    // A cancel is no error; the unreachable daemon alone would be one.
-    cx.update(|cx| assert_eq!(stage.read(cx).snack_error(), Some(false)));
+    for esc in [false, true] {
+        // The job result only lands once the executor runs, so Cancel
+        // comes first.
+        cx.update(|cx| stage.update(cx, |s, cx| s.start_shrink(20, cx)));
+        cx.update(|cx| assert!(stage.read(cx).job_source().is_some()));
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("job-status").visible());
+            if esc {
+                window.press("escape", cx);
+            } else {
+                window.click("cancel-job", cx);
+            }
+        })
+        .unwrap();
+        wait_for(cx, handle, &app, "the cancel message", |app, cx| {
+            let s = app.stage().read(cx);
+            s.job_source().is_none() && s.snack_error().is_some()
+        });
+        // A cancel is no error; the unreachable daemon alone would be one.
+        cx.update(|cx| assert_eq!(stage.read(cx).snack_error(), Some(false)));
+        // The editor stays open.
+        cx.update(|cx| assert!(stage.read(cx).clip().is_some()));
+    }
 }
 
 fn setup_of(app: &Entity<RevryApp>, cx: &mut TestAppContext) -> Entity<revry_ui::ui::Setup> {
@@ -882,6 +924,7 @@ async fn wizard_first_card_detects_language_and_theme(cx: &mut TestAppContext) {
         assert!(window.find(("capture-mode", 0usize)).visible());
         assert!(window.find("gpu-panel").visible());
         assert!(window.find("wizard-count").visible());
+        assert!(window.find(("wizard-theme", 2usize)).visible());
     })
     .unwrap();
 }
@@ -906,14 +949,18 @@ async fn wizard_opens_on_first_launch_and_walks_the_steps(cx: &mut TestAppContex
             window.try_find("nav-clips").is_none(),
             "no library behind it"
         );
-        assert_eq!(window.find("wizard-back").disabled(), Some(true));
+        // No Back on the first card, and no Cancel on the first launch.
+        assert!(window.try_find("wizard-back").is_none());
+        assert!(window.try_find("wizard-cancel").is_none());
         // Card 1 asks what to record. Specific apps without an app blocks Next and says why.
         window.click(("capture-mode", 1usize), cx);
         window.render_frame(cx);
         let next = window.find("wizard-next");
         assert_eq!(next.disabled(), Some(true));
         assert!(next.description().unwrap().contains("Add at least one app"));
-        // Add an app: Next works again.
+        // Add an app by name in the Pick Running App dialog: Next works again.
+        window.click("pick-app", cx);
+        window.render_frame(cx);
         window.click("app-input", cx);
         window.input("cs2", cx);
         window.press("enter", cx);
@@ -923,6 +970,9 @@ async fn wizard_opens_on_first_launch_and_walks_the_steps(cx: &mut TestAppContex
     cx.run_until_parked();
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
+        window.click("pick-done", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("pick-app-dialog").is_none());
         assert_ne!(window.find("wizard-next").disabled(), Some(true));
         assert!(window.find(("app-chip", 0usize)).visible());
     })
@@ -992,7 +1042,7 @@ async fn wizard_opens_on_first_launch_and_walks_the_steps(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
-async fn settings_change_saves_config_and_recommended_resets(cx: &mut TestAppContext) {
+async fn settings_change_saves_config_and_reset_category_resets(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     cx.update(|cx| cx.set_reduce_motion(true));
@@ -1010,18 +1060,21 @@ async fn settings_change_saves_config_and_recommended_resets(cx: &mut TestAppCon
         window.press("ctrl-,", cx);
         window.render_frame(cx);
         assert!(window.find("settings").visible());
-        // No changes: no save bar.
+        // No changes: no save bar, no ↺.
         assert!(window.try_find("settings-save").is_none());
-        // Recommended is disabled: the values are the defaults.
-        assert_eq!(window.find("recommended").disabled(), Some(true));
+        assert!(!window.find("revert-buffer").visible());
+        // Reset category is disabled: the values are the defaults.
+        assert_eq!(window.find("reset-category").disabled(), Some(true));
         // 30 s replay length.
         window.click(("buffer", 1usize), cx);
         window.render_frame(cx);
         assert!(window.find("settings-save").visible());
-        assert_ne!(window.find("recommended").disabled(), Some(true));
+        assert!(window.find("revert-buffer").visible());
+        assert_ne!(window.find("reset-category").disabled(), Some(true));
         window.click("settings-save", cx);
         window.render_frame(cx);
-        assert!(window.find("settings-status").visible());
+        // Saved: the bar goes.
+        assert!(window.try_find("settings-footer").is_none());
     })
     .unwrap();
     cx.run_until_parked();
@@ -1040,17 +1093,19 @@ async fn settings_change_saves_config_and_recommended_resets(cx: &mut TestAppCon
     let setup = setup_of(&app, cx);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        window.click("recommended", cx);
+        window.click("reset-category", cx);
         window.render_frame(cx);
         // The encoder drawer opens on its toggle.
         window.click("advanced-toggle", cx);
         window.render_frame(cx);
         window.find(("num-input", 0usize));
-        // Another category: the Hotkeys card holds the input devices switch.
-        window.click(("settings-category", 3usize), cx);
+        // Clips & Hotkeys: the Hotkeys card holds the input devices switch
+        // and the in-app shortcuts.
+        window.click(("settings-category", 2usize), cx);
         window.render_frame(cx);
         assert!(window.find("folder-input").visible());
         window.find("hotkeys-card");
+        window.find("app-shortcuts");
         if !cfg!(windows) {
             window.find("evdev");
         }
@@ -1108,7 +1163,7 @@ async fn wayland_portal_owns_the_keys_it_bound(cx: &mut TestAppContext) {
         window.render_frame(cx);
         window.press("ctrl-,", cx);
         window.render_frame(cx);
-        window.click(("settings-category", 3usize), cx);
+        window.click(("settings-category", 2usize), cx);
         window.render_frame(cx);
         // No daemon facts yet: the save key waits for the desktop, the
         // other keys record a preferred key.
@@ -1153,7 +1208,7 @@ async fn saving_card_phase_3_3_keys_round_trip(cx: &mut TestAppContext) {
     let (handle, app) = recording_settings(dir.path(), cache.path(), cx).await;
     let config_path = cache.path().join("config/revry/config.toml");
     cx.update_window(handle, |_, window, cx| {
-        window.click(("settings-category", 3usize), cx);
+        window.click(("settings-category", 2usize), cx);
         window.render_frame(cx);
         window.find("change-key-buffer");
         window.find("change-key-record");
@@ -1203,7 +1258,7 @@ async fn audio_card_record_mic_switch_round_trips(cx: &mut TestAppContext) {
     let (handle, app) = recording_settings(dir.path(), cache.path(), cx).await;
     let config_path = cache.path().join("config/revry/config.toml");
     cx.update_window(handle, |_, window, cx| {
-        window.click(("settings-category", 2usize), cx);
+        window.click(("settings-category", 1usize), cx);
         window.render_frame(cx);
         window.click("record-mic", cx);
         window.render_frame(cx);
@@ -1270,10 +1325,12 @@ async fn the_gpu_selector_writes_the_gpu_key(cx: &mut TestAppContext) {
     let saved = revry_core::Config::load(&config_path).unwrap();
     assert_eq!(saved.gpu.as_deref(), Some("10de:2684"));
     assert!(saved.encode.software);
-    // Reset to recommended goes back to Auto.
+    // The ↺ of the row goes back to Auto; Reset category clears the rest.
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        window.click("recommended", cx);
+        window.click("revert-gpu", cx);
+        window.render_frame(cx);
+        window.click("reset-category", cx);
     })
     .unwrap();
     cx.update(|cx| {
@@ -1411,18 +1468,13 @@ async fn sort_and_search_change_the_list(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| window.render_frame(cx))
         .unwrap();
     assert_eq!(shown_titles(&app, cx), ["bravo", "alpha", "Charlie"]);
-    // No game folders: no game pills.
-    cx.update_window(handle, |_, window, _| {
-        assert!(window.try_find("game-pills").is_none())
-    })
-    .unwrap();
-    // Name (A to Z, any case), then Size (largest first).
+    // Oldest first, then Size (largest first).
     cx.update_window(handle, |_, window, cx| {
-        app.update(cx, |a, cx| a.set_sort(SortKey::Name, cx));
+        app.update(cx, |a, cx| a.set_sort(SortKey::Oldest, cx));
         window.render_frame(cx);
     })
     .unwrap();
-    assert_eq!(shown_titles(&app, cx), ["alpha", "bravo", "Charlie"]);
+    assert_eq!(shown_titles(&app, cx), ["Charlie", "alpha", "bravo"]);
     cx.update_window(handle, |_, window, cx| {
         app.update(cx, |a, cx| a.set_sort(SortKey::Size, cx));
         window.render_frame(cx);
@@ -1461,15 +1513,14 @@ async fn sort_and_search_change_the_list(cx: &mut TestAppContext) {
     })
     .unwrap();
     assert_eq!(shown_titles(&app, cx), ["bravo", "Charlie", "alpha"]);
-    // Favorites with no starred clip: no empty quotes, a way back.
-    cx.update_window(handle, |_, window, cx| window.click("filter-starred", cx))
+    // Starred with no starred clip: a way back.
+    cx.update_window(handle, |_, window, cx| window.click(("filter", 1usize), cx))
         .unwrap();
     cx.run_until_parked();
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.find("library-no-match").visible());
-        assert!(window.try_find("search-clear").is_none());
-        window.click("show-all", cx);
+        window.click("clear-filters", cx);
     })
     .unwrap();
     cx.run_until_parked();
@@ -1487,64 +1538,28 @@ async fn sort_and_search_change_the_list(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn game_pills_filter_with_search_and_favorites(cx: &mut TestAppContext) {
+async fn the_edits_filter_lists_saved_edits(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
-    for game in ["Alpha", "beta"] {
-        std::fs::create_dir(dir.path().join(game)).unwrap();
-    }
-    clip(dir.path(), "top.mkv", 10);
-    clip(&dir.path().join("Alpha"), "a1.mkv", 40);
-    clip(&dir.path().join("Alpha"), "a2.mkv", 30);
-    clip(&dir.path().join("beta"), "b1.mkv", 20);
+    clip(dir.path(), "a.mkv", 30);
+    clip(dir.path(), "Edit of a.mkv", 20);
+    clip(dir.path(), "b.mkv", 10);
     let (handle, app) = open(options(dir.path(), cache.path()), cx).await;
     let pick = |ix: usize, cx: &mut TestAppContext| {
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
-            window.click(("game-pill", ix), cx);
+            window.click(("filter", ix), cx);
             window.render_frame(cx);
         })
         .unwrap();
     };
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.find("game-pills").visible());
-    })
-    .unwrap();
-    assert_eq!(shown_titles(&app, cx), ["top", "b1", "a2", "a1"]);
-    // Pills: All, then the games A to Z.
-    pick(1, cx);
-    assert_eq!(shown_titles(&app, cx), ["a2", "a1"]);
-    // The search works inside the game.
-    cx.update_window(handle, |_, window, cx| {
-        window.click("search-input", cx);
-        window.input("1", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    assert_eq!(shown_titles(&app, cx), ["a1"]);
-    cx.update_window(handle, |_, window, cx| window.press("escape", cx))
-        .unwrap();
-    cx.run_until_parked();
-    // Favorites works inside the game.
-    let a2 = revry_ui::library::path_hash(&dir.path().join("Alpha").join("a2.mkv"));
-    let click = |id: gpui_kit::ElementId, cx: &mut TestAppContext| {
-        cx.update_window(handle, |_, window, cx| {
-            window.render_frame(cx);
-            window.click(id, cx);
-            window.render_frame(cx);
-        })
-        .unwrap();
-    };
-    click(("card-favorite", a2).into(), cx);
-    click("filter-starred".into(), cx);
-    assert_eq!(shown_titles(&app, cx), ["a2"]);
+    assert_eq!(shown_titles(&app, cx), ["b", "Edit of a", "a"]);
     pick(2, cx);
+    assert_eq!(shown_titles(&app, cx), ["Edit of a"]);
+    pick(1, cx);
     assert!(shown_titles(&app, cx).is_empty());
-    click("filter-starred".into(), cx);
-    assert_eq!(shown_titles(&app, cx), ["b1"]);
     pick(0, cx);
-    assert_eq!(shown_titles(&app, cx), ["top", "b1", "a2", "a1"]);
+    assert_eq!(shown_titles(&app, cx), ["b", "Edit of a", "a"]);
 }
 
 #[gpui_kit::test]
@@ -1579,9 +1594,9 @@ async fn a_new_clip_keeps_the_scroll_position(cx: &mut TestAppContext) {
     .unwrap();
     // A sort starts at the top again.
     cx.update_window(handle, |_, window, cx| {
-        app.update(cx, |a, cx| a.set_sort(SortKey::Name, cx));
+        app.update(cx, |a, cx| a.set_sort(SortKey::Oldest, cx));
         window.render_frame(cx);
-        assert!(window.find(("clip", id("c00.mkv"))).visible());
+        assert!(window.find(("clip", id("c39.mkv"))).visible());
     })
     .unwrap();
 }
@@ -1824,12 +1839,12 @@ fn fake_host(status: u16, reply: &'static str) -> (String, std::thread::JoinHand
 }
 
 #[gpui_kit::test]
-async fn share_section_uploads_to_a_host_and_copies_the_link(cx: &mut TestAppContext) {
+async fn save_and_share_uploads_to_a_host_and_copies_the_link(cx: &mut TestAppContext) {
     use revry_cloud::Expiry;
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     video_clip(&dir.path().join("clip.mkv"), 1);
-    let (url, server) = fake_host(200, "https://litter.catbox.moe/fake1.mkv\n");
+    let (url, server) = fake_host(200, "https://litter.catbox.moe/fake1.mp4\n");
     let mut opts = options(dir.path(), cache.path());
     opts.share_hosts.litterbox = url;
     let (handle, app) = open_clip_with(opts, cx).await;
@@ -1839,14 +1854,18 @@ async fn share_section_uploads_to_a_host_and_copies_the_link(cx: &mut TestAppCon
         window.press("ctrl-u", cx);
     })
     .unwrap();
-    wait_for(cx, handle, &app, "the popover", |app, cx| {
-        app.stage().read(cx).upload_open()
+    wait_for(cx, handle, &app, "the dialog", |app, cx| {
+        app.stage().read(cx).share_open()
     });
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.find("share-section").visible());
-        assert!(window.find("share-litterbox").visible());
-        assert!(window.find("share-catbox").visible());
+        // Off, Litterbox, Catbox, Gofile.
+        assert!(window.find(("share-host", 3usize)).visible());
+        // No clipboard tool in the test run: copy off.
+        window.click("share-copy", cx);
+        window.click(("share-host", 1usize), cx);
+        window.render_frame(cx);
         // 24 h is the default; 72 h is the fourth choice.
         assert_eq!(stage.read(cx).share_expiry(), Expiry::Hours24);
         window.click(("share-time", 3usize), cx);
@@ -1855,16 +1874,21 @@ async fn share_section_uploads_to_a_host_and_copies_the_link(cx: &mut TestAppCon
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(stage.read(cx).share_expiry(), Expiry::Hours72);
-        window.click("share-litterbox", cx);
+        window.click("share-run", cx);
     })
     .unwrap();
+    // A host picks MP4: the MKV clip is saved as MP4 first, then uploaded.
+    let edited = dir.path().join("Edit of clip.mp4");
     wait_for(cx, handle, &app, "the share result", |app, cx| {
-        app.stage().read(cx).upload_block().is_none() && !app.stage().read(cx).upload_open()
+        let s = app.stage().read(cx);
+        s.job_source().is_none() && s.snack_error().is_some()
     });
+    assert!(edited.exists());
     let link = cx.update(|cx| cx.read_from_clipboard().and_then(|c| c.text()));
-    assert_eq!(link.as_deref(), Some("https://litter.catbox.moe/fake1.mkv"));
+    assert_eq!(link.as_deref(), Some("https://litter.catbox.moe/fake1.mp4"));
     let req = String::from_utf8_lossy(&server.join().unwrap()).to_string();
     assert!(req.contains("name=\"time\"\r\n\r\n72h"));
+    assert!(req.contains("Edit of clip.mp4"));
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.find("snack-text").visible());
@@ -1920,6 +1944,19 @@ async fn running_app_picker_adds_an_app_to_the_allowlist(cx: &mut TestAppContext
         window.render_frame(cx);
         assert_eq!(window.find(("pick-running", 0usize)).disabled(), Some(true));
         assert_ne!(window.find(("pick-running", 1usize)).disabled(), Some(true));
+        // The filter keeps the matching rows.
+        window.click("running-filter", cx);
+        window.input("fire", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(("pick-running", 0usize)).is_none());
+        assert!(window.find(("pick-running", 1usize)).visible());
+        window.click("pick-done", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("pick-app-dialog").is_none());
     })
     .unwrap();
     cx.update(|cx| {
@@ -1952,76 +1989,156 @@ fn click_category(
 }
 
 #[gpui_kit::test]
-async fn updates_page_checks_for_updates(cx: &mut TestAppContext) {
+async fn system_tab_holds_updates_diagnostics_and_about(cx: &mut TestAppContext) {
     use revry_ui::setup::Category;
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     let (handle, _app) = recording_settings(dir.path(), cache.path(), cx).await;
     cx.update_window(handle, |_, window, cx| {
-        click_category(window, Category::Updates, cx);
+        click_category(window, Category::System, cx);
+        // No Reset category and no save bar on System & About.
+        assert!(window.try_find("reset-category").is_none());
         assert!(window.find("check-update").visible());
         assert!(window.find("update-mode").visible());
-        // No release API in this test: Check now does nothing.
+        // This install cannot update itself: Auto is off.
+        assert_eq!(window.find(("update-mode", 0usize)).disabled(), Some(true));
+        // No release API in this test: Check does nothing.
         window.click("check-update", cx);
         window.render_frame(cx);
         assert!(window.find("update-status").visible());
-    })
-    .unwrap();
-}
-
-#[gpui_kit::test]
-async fn help_page_holds_the_diagnostics_and_the_bug_link(cx: &mut TestAppContext) {
-    use revry_ui::setup::Category;
-    let dir = tempfile::tempdir().unwrap();
-    let cache = tempfile::tempdir().unwrap();
-    let (handle, _app) = recording_settings(dir.path(), cache.path(), cx).await;
-    cx.update_window(handle, |_, window, cx| {
-        click_category(window, Category::Help, cx);
+        assert!(window.find("diagnostics-output").visible());
         assert!(window.find("open-logs-folder").visible());
-        assert!(window.find(("about-link", 2usize)).visible());
-    })
-    .unwrap();
-}
-
-#[gpui_kit::test]
-async fn about_shows_the_version_and_the_links(cx: &mut TestAppContext) {
-    use revry_ui::setup::Category;
-    let dir = tempfile::tempdir().unwrap();
-    let cache = tempfile::tempdir().unwrap();
-    let (handle, _app) = recording_settings(dir.path(), cache.path(), cx).await;
-    cx.update_window(handle, |_, window, cx| {
-        click_category(window, Category::About, cx);
         assert!(window.find("about-version").visible());
-        // Releases and Ko-fi.
-        for ix in [1usize, 3] {
-            assert!(window.find(("about-link", ix)).visible(), "link {ix}");
-        }
+        assert!(window.find("about-releases").visible());
+        assert!(window.find("about-kofi").visible());
     })
     .unwrap();
 }
 
 #[gpui_kit::test]
-async fn setup_page_asks_before_it_opens_the_wizard(cx: &mut TestAppContext) {
+async fn run_setup_wizard_again_opens_the_wizard_at_once(cx: &mut TestAppContext) {
     use revry_ui::setup::Category;
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     let (handle, app) = recording_settings(dir.path(), cache.path(), cx).await;
-    for (answer, screen) in [
-        ("run-setup-no", ui::Screen::Settings),
-        ("run-setup-yes", ui::Screen::Wizard),
-    ] {
-        cx.update_window(handle, |_, window, cx| {
-            click_category(window, Category::Setup, cx);
-            window.click("run-wizard", cx);
-            window.render_frame(cx);
-            assert!(window.find("run-setup-dialog").visible());
-            window.click(answer, cx);
-            window.render_frame(cx);
-        })
-        .unwrap();
-        cx.run_until_parked();
-        cx.update(|cx| assert_eq!(app.read(cx).screen(), screen, "{answer}"));
-    }
+    cx.update_window(handle, |_, window, cx| {
+        click_category(window, Category::System, cx);
+        window.click("run-wizard", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(app.read(cx).screen(), ui::Screen::Wizard));
+}
+
+#[gpui_kit::test]
+async fn reset_all_settings_asks_then_writes_the_defaults(cx: &mut TestAppContext) {
+    use revry_ui::setup::Category;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let mut opts = options(dir.path(), cache.path());
+    opts.config.buffer_seconds = Some(30);
+    opts.config.audio_split = false;
+    opts.prefs.theme = ThemeName::Light;
+    let config_path = opts.config_path.clone();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (handle, app) = open(opts, cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-,", cx);
+        window.render_frame(cx);
+        click_category(window, Category::System, cx);
+        // Esc closes the confirm and keeps Settings.
+        window.click("reset-all", cx);
+        window.render_frame(cx);
+        assert!(window.find("confirm-dialog").visible());
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("confirm-dialog").is_none());
+        window.click("reset-all", cx);
+        window.render_frame(cx);
+        window.click("confirm-yes", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert_eq!(app.read(cx).screen(), ui::Screen::Settings);
+        assert_eq!(app.read(cx).prefs().theme, ThemeName::default());
+    });
+    let saved = revry_core::Config::load(&config_path).unwrap();
+    assert_eq!(saved.buffer_seconds, None);
+    assert!(saved.audio_split);
+    assert_eq!(saved.save_dir, dir.path());
+}
+
+#[gpui_kit::test]
+async fn playing_now_excludes_an_app_in_one_click(cx: &mut TestAppContext) {
+    use revry_ui::setup::Category;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let (handle, app) = recording_settings(dir.path(), cache.path(), cx).await;
+    let setup = setup_of(&app, cx);
+    let spotify = revry_ui::pwapps::AudioApp {
+        name: "Spotify".into(),
+        binary: Some("spotify".into()),
+        route: revry_ui::pwapps::Route::Focus,
+    };
+    cx.update(|cx| setup.update(cx, |s, cx| s.set_apps(vec![spotify], cx)));
+    cx.update_window(handle, |_, window, cx| {
+        click_category(window, Category::Audio, cx);
+        window.click(("exclude-app", 0usize), cx);
+        window.render_frame(cx);
+        assert_eq!(window.find(("exclude-app", 0usize)).disabled(), Some(true));
+        assert!(window.find(("exclude-chip", 0usize)).visible());
+        assert!(window.find("settings-footer").visible());
+        // The chip row opens the same dialog for exclusions.
+        window.click("pick-exclude-app", cx);
+        window.render_frame(cx);
+        assert!(window.find("pick-app-dialog").visible());
+    })
+    .unwrap();
+    cx.update(|cx| assert_eq!(setup.read(cx).draft().audio_exclude, ["Spotify"]));
+}
+
+#[gpui_kit::test]
+async fn in_app_shortcuts_rebind_and_revert(cx: &mut TestAppContext) {
+    use revry_ui::setup::Category;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let (handle, app) = recording_settings(dir.path(), cache.path(), cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        click_category(window, Category::Clips, cx);
+        // Play / Pause is the first shortcut.
+        window.click(("shortcut", 0usize), cx);
+        window.render_frame(cx);
+        assert!(window.find("shortcut-recorder").visible());
+        window.press("ctrl-p", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let keys = &app.read(cx).prefs().shortcuts;
+        assert_eq!(keys.get("play").map(String::as_str), Some("ctrl-p"));
+    });
+    // ui.toml, not config.toml: no save bar.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("settings-footer").is_none());
+        // A key another shortcut uses is refused.
+        window.click(("shortcut", 1usize), cx);
+        window.render_frame(cx);
+        window.press("ctrl-p", cx);
+        window.render_frame(cx);
+        assert!(window.find("shortcut-error").visible());
+        window.press("escape", cx);
+        window.render_frame(cx);
+        window.click("revert-play", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| assert!(app.read(cx).prefs().shortcuts.is_empty()));
 }
 
 fn sha_hex(bytes: &[u8]) -> String {
@@ -2273,7 +2390,7 @@ async fn interface_size_scales_the_window_at_once(cx: &mut TestAppContext) {
     let (handle, app) = recording_settings(dir.path(), cache.path(), cx).await;
     let appearance = Category::ALL
         .iter()
-        .position(|c| *c == Category::Appearance)
+        .position(|c| *c == Category::App)
         .unwrap();
     cx.update_window(handle, |_, window, cx| {
         assert_eq!(window.rem_size(), UiScale::Default.rem());
@@ -2292,9 +2409,23 @@ async fn interface_size_scales_the_window_at_once(cx: &mut TestAppContext) {
         assert_eq!(Look::global(cx).scale, UiScale::Larger);
         assert_eq!(app.read(cx).prefs().ui_scale, UiScale::Larger);
     });
-    // Recommended goes back to the default size.
+    // An accent preset applies at once; no save bar on App & Appearance.
     cx.update_window(handle, |_, window, cx| {
-        window.click("recommended", cx);
+        window.render_frame(cx);
+        window.click(("accent", 2usize), cx);
+        window.render_frame(cx);
+        assert!(window.try_find("settings-footer").is_none());
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert_eq!(app.read(cx).prefs().accent, "#10B981");
+        assert_eq!(Look::global(cx).accent(), revry_ui::tokens::color(0x10B981));
+    });
+    // Reset category goes back to the default size and accent.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("reset-category", cx);
     })
     .unwrap();
     cx.run_until_parked();
@@ -2303,6 +2434,7 @@ async fn interface_size_scales_the_window_at_once(cx: &mut TestAppContext) {
         assert_eq!(window.rem_size(), UiScale::Default.rem());
     })
     .unwrap();
+    cx.update(|cx| assert_eq!(app.read(cx).prefs().accent, Prefs::default().accent));
 }
 
 #[gpui_kit::test]
@@ -2324,7 +2456,7 @@ async fn wizard_keeps_back_and_next_in_view_in_the_smallest_window(cx: &mut Test
         window.render_frame(cx);
         assert_eq!(window.rem_size(), UiScale::Larger.rem());
         assert!(window.find("wizard-skip").visible());
-        assert!(window.find("wizard-back").visible());
+        assert!(window.find(("wizard-theme", 0usize)).visible());
         assert!(window.find("wizard-next").visible());
         // The step body scrolls; Back and Next stay.
         window.scroll(
@@ -2337,4 +2469,31 @@ async fn wizard_keeps_back_and_next_in_view_in_the_smallest_window(cx: &mut Test
         assert!(window.find("wizard-skip").visible());
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+async fn wizard_rerun_cancels_without_saving(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let opts = options(dir.path(), cache.path());
+    let config_path = opts.config_path.clone();
+    std::fs::create_dir_all(config_path.parent().unwrap()).unwrap();
+    revry_core::Config::default().save(&config_path).unwrap();
+    let before = std::fs::read(&config_path).unwrap();
+    let (handle, app) = open(opts, cx).await;
+    // Settings opens the wizard with the current config, no dialog.
+    cx.update_window(handle, |_, window, cx| {
+        app.update(cx, |app, cx| app.open_wizard(window, cx));
+        window.render_frame(cx);
+        assert!(window.find("wizard-cancel").visible());
+        window.click("wizard-cancel", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert_eq!(app.read(cx).screen(), ui::Screen::Main);
+        assert!(app.read(cx).setup().is_none());
+    });
+    assert_eq!(std::fs::read(&config_path).unwrap(), before);
 }

@@ -1,21 +1,27 @@
 //! The first-launch wizard: four cards. It fills the window on the first
-//! start only (no `config.toml` yet). The language and the theme follow
-//! the system, so it does not ask for them. Settings can open it again.
+//! start only (no `config.toml` yet); Settings can open it again with the
+//! current config. The theme toggle in its header applies at once.
 
 use gpui_kit::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::{Disableable, h_flex, v_flex};
+use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::switch::Switch;
+use gpui_kit::component::{Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Animation, AnimationExt, AnyElement, App, Context, ElementId, FontWeight, InteractiveElement,
     IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px,
 };
 
-use super::{HotkeyField, Mode, Setup};
+use revry_core::CaptureMode;
+
+use super::{Apps, HotkeyField, Mode, Setup, SetupEvent};
 use crate::i18n::{t, tf};
 use crate::setup::{self, Step};
-use crate::tokens::{Look, Motion, size, space, text};
-use crate::ui::widgets::{Eased, note, settings_card};
+use crate::tokens::{Look, Motion, ThemeName, size, space, text};
+use crate::ui::widgets::{
+    Eased, Segment, error_line, note, section_header, segmented, setting_row,
+};
 
 impl Setup {
     /// Go to the next card, or finish on the last one.
@@ -48,6 +54,239 @@ impl Setup {
         self.save(true, cx);
     }
 
+    /// Settings opened the wizard again: the config exists, so Cancel and
+    /// Esc may leave it. The first launch only ends with Finish or Skip.
+    fn rerun(&self) -> bool {
+        !setup::is_first_launch(&self.opts.config_path)
+    }
+
+    /// Esc or Cancel on a re-run: leave with nothing saved.
+    pub fn wizard_cancel(&mut self, cx: &mut Context<Self>) {
+        // Esc closes the Pick Running App dialog first.
+        if self.dismiss_confirm(cx) {
+            return;
+        }
+        if self.rerun() {
+            cx.emit(SetupEvent::Close);
+        }
+    }
+
+    /// Pick Desktop (0) or Specific apps (1); a kept mode keeps its settings.
+    fn set_capture_kind(&mut self, ix: usize, cx: &mut Context<Self>) {
+        self.edit(cx, |c| {
+            let keep = if ix == 0 {
+                matches!(c.capture, CaptureMode::Desktop { .. })
+            } else {
+                matches!(c.capture, CaptureMode::Allowlist { .. })
+            };
+            if !keep {
+                c.capture = if ix == 0 {
+                    CaptureMode::default()
+                } else {
+                    CaptureMode::Allowlist { apps: Vec::new() }
+                };
+            }
+        });
+    }
+
+    fn capture_cards(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+        let cards = [
+            (
+                t("Desktop"),
+                t("Buffer the desktop all the time"),
+                matches!(self.draft.capture, CaptureMode::Desktop { .. }),
+            ),
+            (
+                t("Specific apps"),
+                t("Buffer only while an app from the list runs"),
+                matches!(self.draft.capture, CaptureMode::Allowlist { .. }),
+            ),
+        ];
+        let cards = cards
+            .into_iter()
+            .enumerate()
+            .map(|(ix, (title, desc, on))| {
+                v_flex()
+                    .id(("capture-mode", ix))
+                    .flex_1()
+                    .min_w_0()
+                    .gap(space::XXS)
+                    .p(space::MD)
+                    .cursor_pointer()
+                    .bg(look.c(|p| p.canvas))
+                    .border_1()
+                    .border_color(if on {
+                        look.accent()
+                    } else {
+                        look.c(|p| p.border)
+                    })
+                    .rounded(size::RADIUS_LG)
+                    .child(
+                        div()
+                            .text_size(text::BODY)
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(look.c(|p| p.text))
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_size(text::DETAIL)
+                            .text_color(look.c(|p| p.text_muted))
+                            .child(desc),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_capture_kind(ix, cx)))
+            });
+        v_flex()
+            .w_full()
+            .gap(space::SM)
+            .child(section_header(t("Capture mode"), look))
+            .child(h_flex().w_full().gap(space::MD).children(cards))
+            .into_any_element()
+    }
+
+    /// The apps that play sound now, each with a one-click Exclude.
+    pub(super) fn playing_now(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+        let split = self.draft.audio_split;
+        let list: AnyElement = match &self.apps {
+            Apps::Loading => h_flex()
+                .id("apps-loading")
+                .gap(space::SM)
+                .child(Spinner::new().xsmall().color(look.c(|p| p.text_muted)))
+                .child(note(t("Looking for apps that play sound"), look))
+                .into_any_element(),
+            Apps::Failed(e) => error_line("apps-error", tf("{0}.", &[e]), look).into_any_element(),
+            Apps::Ready(apps) if apps.is_empty() => note(
+                t("No app plays sound now. Start a game, a call or a video and it shows here."),
+                look,
+            )
+            .id("apps-empty")
+            .into_any_element(),
+            Apps::Ready(apps) => v_flex()
+                .id("apps-list")
+                .w_full()
+                .gap(space::SM)
+                .children(apps.iter().enumerate().map(|(ix, app)| {
+                    let excluded = (self.draft.audio_exclude.iter())
+                        .any(|a| a.eq_ignore_ascii_case(&app.name));
+                    let name = app.name.clone();
+                    let route = if split {
+                        app.route.label()
+                    } else {
+                        t("Desktop")
+                    };
+                    h_flex()
+                        .id(("audio-app", ix))
+                        .gap(space::SM)
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(text::BODY)
+                                .text_color(look.c(|p| p.text))
+                                .child(app.name.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(text::DETAIL)
+                                .text_color(look.c(|p| p.text_muted))
+                                .child(format!("\u{2192} {route}")),
+                        )
+                        .child(
+                            Button::new(("exclude-app", ix))
+                                .outline()
+                                .small()
+                                .label(if excluded {
+                                    t("Excluded")
+                                } else {
+                                    t("Exclude")
+                                })
+                                .disabled(excluded)
+                                .tooltip(t("Exclude a running app"))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.pick_exclude_app(&name, cx)
+                                })),
+                        )
+                }))
+                .test_support()
+                .into_any_element(),
+        };
+        v_flex()
+            .w_full()
+            .gap(space::SM)
+            .p(space::MD)
+            .bg(look.c(|p| p.canvas))
+            .border_1()
+            .border_color(look.c(|p| p.border))
+            .rounded(size::RADIUS_LG)
+            .child(section_header(t("Playing now"), look))
+            .child(list)
+            .into_any_element()
+    }
+
+    pub(super) fn split_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.draft.audio_split;
+        let default = revry_core::Config::default().audio_split;
+        setting_row(
+            t("Split tracks"),
+            Some(
+                t("Each app that plays sound gets its own track, plus All and Mic, so you can mute one later.")
+                    .into(),
+            ),
+            self.with_revert(
+                Switch::new("audio-split")
+                    .checked(on)
+                    .label(if on { t("On") } else { t("Off") })
+                    .tooltip(t("Split app audio into separate tracks"))
+                    .on_click(cx.listener(|this, on: &bool, _, cx| {
+                        let on = *on;
+                        this.edit(cx, |c| c.audio_split = on);
+                    })),
+                "audio-split",
+                on != default,
+                move |this, cx| this.edit(cx, |c| c.audio_split = default),
+                cx,
+            ),
+            look,
+        )
+        .into_any_element()
+    }
+
+    /// "Ready to capture": the last thing the user reads before Finish.
+    fn ready_banner(&self, look: &Look) -> AnyElement {
+        let secs = (self.draft.buffer_seconds)
+            .or_else(|| self.recommended().map(|p| p.buffer_seconds))
+            .unwrap_or(30);
+        h_flex()
+            .id("wizard-ready")
+            .w_full()
+            .gap(space::SM)
+            .p(space::MD)
+            .bg(look.c(|p| p.canvas))
+            .border_1()
+            .border_color(look.c(|p| p.border))
+            .rounded(size::RADIUS_LG)
+            .child(Icon::new(IconName::Check).small().text_color(look.accent()))
+            .child(
+                div()
+                    .min_w_0()
+                    .text_size(text::BODY)
+                    .text_color(look.c(|p| p.text))
+                    .child(tf(
+                        "Ready to capture \u{2014} press {0} in-game to save the last {1}s to {2}",
+                        &[
+                            &self.draft.hotkey.save_clip,
+                            &secs,
+                            &self.draft.save_dir.display(),
+                        ],
+                    )),
+            )
+            .test_support()
+            .into_any_element()
+    }
+
     pub(super) fn render_wizard(
         &mut self,
         step: Step,
@@ -55,9 +294,22 @@ impl Setup {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let entity = cx.entity();
+        let themes = segmented(
+            "wizard-theme",
+            ThemeName::ALL
+                .iter()
+                .map(|th| Segment::new(th.label(), tf("Use the {0} theme", &[&th.label()])))
+                .collect(),
+            ThemeName::ALL.iter().position(|t| *t == self.look),
+            size::SEGMENT_W,
+            look,
+            move |ix, _, cx| {
+                entity.update(cx, |_, cx| cx.emit(SetupEvent::Look(ThemeName::ALL[ix])));
+            },
+        );
         let header = h_flex()
             .w_full()
-            .max_w(size::SETUP_W)
             .gap(space::MD)
             .child(super::super::app::brand_mark(look))
             .child(
@@ -68,128 +320,85 @@ impl Setup {
                     .text_color(look.c(|p| p.text))
                     .child(t("Set up Revry")),
             )
+            .child(themes)
             .child(
                 Button::new("wizard-skip")
-                    .ghost()
+                    .outline()
                     .label(t("Skip setup"))
                     .tooltip(t(
                         "Use the default settings. Change them later in Settings.",
                     ))
                     .on_click(cx.listener(|this, _, _, cx| this.wizard_skip(cx))),
             );
+        // Four flat segments; each fills with the accent as its step is reached.
         let progress = h_flex()
             .id("wizard-steps")
             .w_full()
-            .max_w(size::SETUP_W)
-            // Steps with a wrapped title stay aligned at the top line.
-            .items_start()
             .gap(space::SM)
             .children(Step::ALL.into_iter().map(|s| {
                 let look = *look;
-                let reached = s.index() <= step.index();
-                let current = s == step;
-                // The line and the title colour ease as the step is reached.
-                Eased::new(("wizard-step-line", s.index()), reached, move |line| {
-                    Eased::new(("wizard-step-text", s.index()), current, move |cur| {
-                        v_flex()
+                Eased::new(
+                    ("wizard-step-line", s.index()),
+                    s.index() <= step.index(),
+                    move |on| {
+                        div()
                             .flex_1()
-                            .min_w_0()
-                            .gap(space::XS)
-                            .child(div().h(size::STEP_LINE).w_full().bg(Look::mix(
-                                look.c(|p| p.border),
-                                look.c(|p| p.text),
-                                line,
-                            )))
-                            .child(
-                                h_flex()
-                                    .items_start()
-                                    .gap(space::XS)
-                                    .text_size(text::DETAIL)
-                                    .text_color(Look::mix(
-                                        look.c(|p| p.text_muted),
-                                        look.c(|p| p.text),
-                                        cur,
-                                    ))
-                                    .child(
-                                        div()
-                                            .font_features(crate::fonts::tnum())
-                                            .child(format!("{}", s.index() + 1)),
-                                    )
-                                    // A long title (a translation) wraps; it is never cut.
-                                    .child(div().min_w_0().child(s.title())),
-                            )
+                            .h(px(4.))
+                            .rounded_full()
+                            .bg(Look::mix(look.c(|p| p.border), look.accent(), on))
                             .into_any_element()
-                    })
-                    .into_any_element()
-                })
+                    },
+                )
             }));
-        let card = |id: &'static str, header: Option<&'static str>, rows: Vec<AnyElement>| {
-            settings_card(id, header, rows, look)
+        let section = |rows: Vec<AnyElement>| {
+            v_flex()
+                .w_full()
+                .gap(space::LG)
+                .children(rows)
+                .into_any_element()
         };
-        let (lead, cards): (&str, Vec<AnyElement>) = match step {
+        let rows = match step {
             Step::Welcome => {
-                let detected = tf(
-                    "Language: {0}. Theme: {1}. Change them any time in Settings.",
-                    &[&self.language.resolve().native_name(), &self.look.label()],
-                );
-                (
-                    t(
-                        "Revry keeps the last moments of your screen in memory. Press the save key and they become a clip.",
-                    ),
-                    vec![
-                        card(
-                            "capture-card",
-                            Some(t("Capture")),
-                            self.capture_rows(true, look, cx),
-                        ),
-                        card(
-                            "gpu-card",
-                            Some(t("GPU")),
-                            vec![self.gpu_summary(None, look)],
-                        ),
-                        note(detected, look).px(space::XS).into_any_element(),
-                    ],
-                )
+                let mut rows = vec![self.gpu_summary(look), self.capture_cards(look, cx)];
+                match &self.draft.capture {
+                    CaptureMode::Desktop { monitor } => {
+                        rows.push(self.monitor_row(monitor, look, cx).into_any_element())
+                    }
+                    CaptureMode::Allowlist { apps } => {
+                        rows.push(self.allowlist_row(apps, look, cx).into_any_element())
+                    }
+                    CaptureMode::Manual => {}
+                }
+                rows
             }
-            Step::Audio => {
-                let mut rows = self.audio_rows(look, cx);
-                rows.push(self.record_mic_row(look, cx));
-                rows.push(self.mic_row(look, cx));
-                (
-                    t("Each app gets its own track, so a loud call does not ruin a clip."),
-                    vec![card("audio-card", None, rows)],
-                )
-            }
+            Step::Audio => vec![
+                self.split_row(look, cx),
+                self.playing_now(look, cx),
+                self.record_mic_row(look, cx),
+                self.mic_row(look, cx),
+            ],
             Step::Keys => {
-                let mut keys = vec![self.key_row(HotkeyField::Save, look, cx)];
+                let mut rows = vec![
+                    self.folder_row(look, cx),
+                    self.container_row(look, cx),
+                    self.key_row(HotkeyField::Save, look, cx),
+                ];
                 // Without a shortcut portal the key needs /dev/input:
                 // say what that means for anti-cheat before it is on.
                 if self.opts.session == setup::Session::Wayland && !cfg!(windows) {
-                    keys.push(self.evdev_row(look, cx));
+                    rows.push(self.evdev_row(look, cx));
                 }
-                keys.push(self.sound_row(look, cx));
-                (
-                    t("Where clips go, and the key that saves one."),
-                    vec![
-                        card(
-                            "clips-card",
-                            Some(t("Clips")),
-                            vec![self.folder_row(look, cx), self.container_row(look, cx)],
-                        ),
-                        card("hotkeys-card", Some(t("Hotkeys")), keys),
-                    ],
-                )
+                rows.push(self.sound_row(look, cx));
+                rows
             }
             Step::Updates => {
                 let mut rows = vec![
-                    self.start_with_system_row(t("Launch on startup"), look, cx),
+                    self.start_with_system_row(t("Start with system"), look, cx),
                     self.close_action_row(look, cx),
                 ];
                 rows.extend(self.update_mode_rows(look, cx));
-                (
-                    t("Last step: when Revry runs, and how it updates."),
-                    vec![card("startup-card", None, rows)],
-                )
+                rows.push(self.ready_banner(look));
+                rows
             }
         };
         let body = v_flex()
@@ -197,31 +406,21 @@ impl Setup {
             .w_full()
             .gap(space::LG)
             .child(
-                v_flex()
-                    .gap(space::XXS)
-                    .child(
-                        div()
-                            .text_size(text::READOUT)
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(look.c(|p| p.text))
-                            .child(step.title()),
-                    )
-                    .child(
-                        div()
-                            .text_size(text::BODY)
-                            .text_color(look.c(|p| p.text_muted))
-                            .child(lead),
-                    ),
+                div()
+                    .text_size(text::READOUT)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(look.c(|p| p.text))
+                    .child(format!("{}. {}", step.index() + 1, step.title())),
             )
-            .children(cards)
+            .child(section(rows))
             .test_support();
-        let card = div()
+        let page = div()
             .id("wizard-body")
             .w_full()
-            .max_w(size::SETUP_W)
             // Keeps Back and Next in place between short steps. A longer
             // step grows; the body scrolls when the window is too short.
             .min_h(size::SETUP_BODY_H)
+            .p(space::LG)
             .child(step_in(
                 body,
                 ("wizard-page", self.page_seq),
@@ -239,22 +438,29 @@ impl Setup {
             (None, true) => t("Save the settings and start the replay buffer").into(),
             (None, false) => tf("Next: {0}", &[&step.next().map_or("", Step::title)]),
         };
-        let footer = h_flex()
-            .w_full()
-            .max_w(size::SETUP_W)
-            .gap(space::MD)
-            .child(
+        let left = match step.prev() {
+            Some(prev) => Some(
                 Button::new("wizard-back")
                     .outline()
                     .label(t("Back"))
-                    .tooltip(match step.prev() {
-                        Some(prev) => tf("Back: {0}", &[&prev.title()]),
-                        None => t("Back. This is the first step.").into(),
-                    })
-                    .disabled(step.prev().is_none())
+                    .tooltip(tf("Back: {0}", &[&prev.title()]))
                     .on_click(cx.listener(|this, _, _, cx| this.wizard_back(cx))),
-            )
-            .child(div().flex_1())
+            ),
+            None if self.rerun() => Some(
+                Button::new("wizard-cancel")
+                    .outline()
+                    .label(t("Cancel"))
+                    .tooltip(t("Leave without changing anything (Esc)"))
+                    .on_click(cx.listener(|this, _, _, cx| this.wizard_cancel(cx))),
+            ),
+            None => None,
+        };
+        let footer = h_flex()
+            .w_full()
+            .px(space::LG)
+            .py(space::MD)
+            .gap(space::MD)
+            .child(h_flex().flex_1().children(left))
             .when_some(self.save_error.clone(), |el, e| {
                 el.child(
                     div()
@@ -270,17 +476,32 @@ impl Setup {
                     .font_features(crate::fonts::tnum())
                     .text_size(text::DETAIL)
                     .text_color(look.c(|p| p.text_muted))
-                    .child(format!("{} / {}", step.index() + 1, Step::ALL.len()))
+                    .child(tf(
+                        "Step {0} of {1}",
+                        &[&(step.index() + 1), &Step::ALL.len()],
+                    ))
                     .test_support(),
             )
             .child(
-                Button::new("wizard-next")
-                    .primary()
-                    .label(next_label)
-                    .tooltip(next_tip)
-                    .disabled(block.is_some())
-                    .on_click(cx.listener(|this, _, _, cx| this.wizard_next(cx))),
+                h_flex().flex_1().justify_end().child(
+                    Button::new("wizard-next")
+                        .primary()
+                        .label(next_label)
+                        .tooltip(next_tip)
+                        .disabled(block.is_some())
+                        .on_click(cx.listener(|this, _, _, cx| this.wizard_next(cx))),
+                ),
             );
+        let rule = || {
+            div()
+                .w_full()
+                .h(px(1.))
+                .flex_shrink_0()
+                .bg(look.c(|p| p.border))
+        };
+        // A flat card with a 2px accent edge. It is never taller than the
+        // window: the header, the steps and Back / Next stay in view, and
+        // only the step body scrolls.
         v_flex()
             .id("wizard")
             .size_full()
@@ -289,27 +510,39 @@ impl Setup {
             .p(space::XL)
             .bg(look.c(|p| p.canvas))
             .child(
-                // The page is centered and never taller than the window:
-                // the header, the steps and Back / Next stay in view, and
-                // only the step body scrolls.
                 v_flex()
+                    .id("wizard-frame")
                     .w_full()
+                    .max_w(size::SETUP_W)
                     .max_h_full()
                     .min_h_0()
-                    .items_center()
-                    .gap(space::LG)
-                    .child(header.flex_shrink_0())
-                    .child(progress.flex_shrink_0())
+                    .overflow_hidden()
+                    .bg(look.c(|p| p.panel))
+                    .border_1()
+                    .border_color(look.c(|p| p.border))
+                    .rounded(size::RADIUS_LG)
+                    .child(div().w_full().h(px(2.)).flex_shrink_0().bg(look.accent()))
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .flex_shrink_0()
+                            .gap(space::MD)
+                            .p(space::LG)
+                            .child(header)
+                            .child(progress),
+                    )
+                    .child(rule())
                     .child(
                         div()
                             .id("wizard-scroll")
                             .w_full()
-                            .max_w(size::SETUP_W)
+                            .flex_1()
                             .min_h_0()
                             .overflow_y_scroll()
-                            .child(card)
+                            .child(page)
                             .test_support(),
                     )
+                    .child(rule())
                     .child(footer.flex_shrink_0()),
             )
             .test_support()
