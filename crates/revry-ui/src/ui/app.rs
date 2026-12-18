@@ -36,8 +36,8 @@ use crate::daemon::{self, DaemonState, FooterAction, Tone};
 use crate::files;
 use crate::i18n::{self, Language, t, tf};
 use crate::library::{
-    self, Arrow, Clip, GridLine, Group, ScanError, SortKey, card_detail, card_width, detail_line,
-    format_duration, grid_columns, grid_lines, grid_step, local_day,
+    self, Arrow, Clip, Filter, ScanError, SortKey, card_detail, card_width, detail_line,
+    format_duration, grid_columns, grid_rows, grid_step,
 };
 use crate::prefs::{CloseAction, Prefs};
 use crate::setup::{Category, Step};
@@ -116,8 +116,8 @@ pub struct RevryApp {
     /// The grid list: only the lines in view render.
     grid_list: ListState,
     /// The grid lines and card width of the last frame, and the id of the
-    /// first clip of each line (0 for a day header).
-    grid_lines: Vec<GridLine>,
+    /// first clip of each line.
+    grid_lines: Vec<Range<usize>>,
     grid_heads: Vec<u64>,
     /// The next frame rebuilds the grid at the top, not at the clip that
     /// was first in view.
@@ -151,11 +151,7 @@ pub struct RevryApp {
     /// has the text.
     search: Entity<InputState>,
     query: String,
-    starred_only: bool,
-    /// The game folders that hold clips, and the one the list shows
-    /// (`None`: all clips).
-    games: Vec<String>,
-    game: Option<String>,
+    filter: Filter,
     /// The title field of the clip that is being renamed.
     rename_input: Entity<InputState>,
     rename: Option<Rename>,
@@ -402,9 +398,7 @@ impl RevryApp {
             confirm_delete: false,
             search,
             query: String::new(),
-            starred_only: false,
-            games: Vec::new(),
-            game: None,
+            filter: Filter::All,
             rename_input,
             rename: None,
             toast: None,
@@ -495,16 +489,10 @@ impl RevryApp {
         let mut shown = library::arrange(&self.clips, self.prefs.sort, &self.query, |c| {
             self.meta.get(&c.path).and_then(|m| m.duration)
         });
-        if self.starred_only {
-            shown.retain(|&ix| self.prefs.is_starred(&self.clips[ix].path));
-        }
-        let root = &self.opts.save_dir;
-        self.games = library::games(&self.clips, root);
-        if self.game.as_ref().is_some_and(|g| !self.games.contains(g)) {
-            self.game = None;
-        }
-        if let Some(game) = &self.game {
-            shown.retain(|&ix| library::game_of(&self.clips[ix].path, root).as_ref() == Some(game));
+        match self.filter {
+            Filter::All => {}
+            Filter::Starred => shown.retain(|&ix| self.prefs.is_starred(&self.clips[ix].path)),
+            Filter::Edits => shown.retain(|&ix| library::is_edit(&self.clips[ix].path)),
         }
         if let Some(file) = self.recording_file() {
             shown.retain(|&ix| self.clips[ix].path != file);
@@ -1380,28 +1368,9 @@ impl RevryApp {
         cx.notify();
     }
 
-    /// The day groups of the shown clips. Only the sort by date groups.
-    fn groups(&self) -> Vec<Group> {
-        if self.prefs.sort != SortKey::Date {
-            return library::one_group(self.shown_cache.len());
-        }
-        let days: Vec<Date> = self
-            .shown_cache
-            .iter()
-            .map(|&ix| local_day(self.clips[ix].modified))
-            .collect();
-        library::day_groups(&days, local_day(SystemTime::now()))
-    }
-
     /// The card rows of the grid, as ranges of the shown list.
     fn card_rows(&self) -> Vec<Range<usize>> {
-        grid_lines(&self.groups(), self.columns)
-            .into_iter()
-            .filter_map(|line| match line {
-                GridLine::Row(range) => Some(range),
-                GridLine::Header(_) => None,
-            })
-            .collect()
+        grid_rows(self.shown_cache.len(), self.columns)
     }
 
     /// Scroll the selected card into view in the next frame, when the grid
@@ -1424,7 +1393,7 @@ impl RevryApp {
         let line = self
             .grid_lines
             .iter()
-            .position(|l| matches!(l, GridLine::Row(r) if r.contains(&at)));
+            .position(|r| r.contains(&at));
         if let Some(line) = line {
             self.grid_list.scroll_to_reveal_item(line);
         }
@@ -1459,7 +1428,7 @@ impl RevryApp {
         let Some(line) = self
             .grid_lines
             .iter()
-            .position(|l| matches!(l, GridLine::Row(r) if r.contains(&at)))
+            .position(|r| r.contains(&at))
         else {
             return;
         };
@@ -1539,41 +1508,6 @@ impl RevryApp {
         self.prefs.sort = sort;
         self.refilter(cx);
         self.save_prefs();
-    }
-
-    /// Show the clips of one game folder, or all clips (`None`).
-    fn set_game(&mut self, game: Option<String>, cx: &mut Context<Self>) {
-        self.game = game;
-        self.refilter(cx);
-    }
-
-    /// The game filter under the library header: All, then one pill per
-    /// game folder. Only when clips sit in game folders. Many games
-    /// scroll sideways.
-    fn render_game_pills(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        if self.games.is_empty() {
-            return None;
-        }
-        let look = *Look::global(cx);
-        let pill =
-            |ix: usize, label: SharedString, game: Option<String>, cx: &mut Context<Self>| {
-                toggle(Button::new(("game-pill", ix)), self.game == game, &look)
-                    .flex_shrink_0()
-                    .label(label)
-                    .on_click(cx.listener(move |this, _, _, cx| this.set_game(game.clone(), cx)))
-            };
-        let mut row = h_flex()
-            .id("game-pills")
-            .flex_shrink_0()
-            .px(space::XL)
-            .pb(space::SM)
-            .gap(space::XS)
-            .overflow_x_scroll()
-            .child(pill(0, t("All").into(), None, cx));
-        for (ix, game) in self.games.iter().enumerate() {
-            row = row.child(pill(ix + 1, game.clone().into(), Some(game.clone()), cx));
-        }
-        Some(row.test_support())
     }
 
     /// Make the title of `path` a text field with the file stem.

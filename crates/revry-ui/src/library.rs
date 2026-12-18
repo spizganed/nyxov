@@ -1,16 +1,14 @@
 //! Clip library: scan the clip folder and format clip details.
 //!
 //! The daemon writes `Revry_YYYY-MM-DD_HH-MM-SS[_N].<ext>` and Shrink writes
-//! `<stem>_<N>mb.mp4`. Save in the editor writes `<stem>_edit[_N].<ext>`.
+//! `<stem>_<N>mb.mp4`. Save in the editor writes `Edit of <stem>.<ext>`.
 //! The UI also lists other video files in the folder.
-//! Nothing in a clip marks it as a game or a desktop recording, so the
-//! library has no Games and Desktop filters.
+//! The library has no game filter: nothing in a clip marks its game.
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
 /// File extensions that the library lists.
@@ -144,35 +142,37 @@ fn clip_of_entry(entry: &std::fs::DirEntry) -> Option<Clip> {
     })
 }
 
-/// The game of a clip in the clip folder `root`: the name of its game
-/// subfolder, or `None` for a clip directly in `root`.
-pub fn game_of(clip: &Path, root: &Path) -> Option<String> {
-    let parent = clip.parent()?;
-    (parent != root && parent.parent() == Some(root))
-        .then(|| parent.file_name()?.to_str().map(str::to_string))
-        .flatten()
+/// Which clips the library lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Filter {
+    #[default]
+    All,
+    Starred,
+    /// Files that the editor saved: `Edit of X`, `Edit N of X`, `X_edit`.
+    Edits,
 }
 
-/// The game folders that hold clips, A to Z.
-pub fn games(clips: &[Clip], root: &Path) -> Vec<String> {
-    let mut games: Vec<String> = clips
-        .iter()
-        .filter_map(|c| game_of(&c.path, root))
-        .collect();
-    games.sort_by_cached_key(|g| (g.to_lowercase(), g.clone()));
-    games.dedup();
-    games
+/// Whether `path` is a saved edit (`Edit of X`, `Edit N of X`, or the
+/// legacy `X_edit[_N]`).
+pub fn is_edit(path: &Path) -> bool {
+    let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    let numbered = stem.strip_prefix("Edit ").and_then(|r| r.split_once(" of "));
+    stem.starts_with("Edit of ")
+        || numbered.is_some_and(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        || stem.contains("_edit")
 }
 
 /// How the clip list is ordered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SortKey {
-    /// Newest first.
+    /// Newest first. The old A to Z sort (`name`) falls back to this.
     #[default]
+    #[serde(alias = "name")]
     Date,
-    /// A to Z.
-    Name,
+    Oldest,
     /// Largest first.
     Size,
     /// Longest first. A clip with no known length goes last.
@@ -180,23 +180,14 @@ pub enum SortKey {
 }
 
 impl SortKey {
-    pub const ALL: [Self; 4] = [Self::Date, Self::Name, Self::Size, Self::Length];
+    pub const ALL: [Self; 4] = [Self::Date, Self::Oldest, Self::Size, Self::Length];
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Date => crate::i18n::t("Date"),
-            Self::Name => crate::i18n::t("Name"),
-            Self::Size => crate::i18n::t("Size"),
-            Self::Length => crate::i18n::t("Length"),
-        }
-    }
-
-    pub fn tooltip(self) -> &'static str {
-        match self {
-            Self::Date => crate::i18n::t("Newest first"),
-            Self::Name => crate::i18n::t("A to Z"),
-            Self::Size => crate::i18n::t("Largest first"),
-            Self::Length => crate::i18n::t("Longest first"),
+            Self::Date => crate::i18n::t("Newest"),
+            Self::Oldest => crate::i18n::t("Oldest"),
+            Self::Size => crate::i18n::t("Largest"),
+            Self::Length => crate::i18n::t("Longest"),
         }
     }
 }
@@ -216,7 +207,7 @@ pub fn arrange(
     // The sort is stable: equal clips keep the newest-first order.
     match key {
         SortKey::Date => {}
-        SortKey::Name => shown.sort_by_cached_key(|&ix| clips[ix].title.to_lowercase()),
+        SortKey::Oldest => shown.reverse(),
         SortKey::Size => shown.sort_by_key(|&ix| std::cmp::Reverse(clips[ix].bytes)),
         SortKey::Length => shown.sort_by_key(|&ix| std::cmp::Reverse(duration(&clips[ix]))),
     }
@@ -357,64 +348,10 @@ pub fn format_date(t: SystemTime) -> String {
 /// The line under a card title: size and date.
 pub fn card_detail(clip: &Clip) -> String {
     format!(
-        "{}  {}",
+        "{} \u{b7} {}",
         format_size(clip.bytes),
         format_date(clip.modified)
     )
-}
-
-/// The local calendar day of `t`.
-pub fn local_day(t: SystemTime) -> Date {
-    jiff::Timestamp::try_from(t)
-        .map(|ts| ts.to_zoned(jiff::tz::TimeZone::system()).date())
-        .unwrap_or_default()
-}
-
-/// The header of a day: "Today", "Yesterday", else "Monday 9 December
-/// 2026".
-pub fn day_label(day: Date, today: Date) -> String {
-    if day == today {
-        crate::i18n::t("Today").into()
-    } else if today.yesterday().is_ok_and(|y| y == day) {
-        crate::i18n::t("Yesterday").into()
-    } else {
-        day.strftime("%A %-d %B %Y").to_string()
-    }
-}
-
-/// A run of clips in the shown list. `label` is the day header, or `None`
-/// for the one group of a sort that is not by date.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Group {
-    pub label: Option<String>,
-    pub range: Range<usize>,
-}
-
-/// Group a list that is newest first by day. `days[i]` is the day of the
-/// clip at `i`. Clips of one day are next to each other.
-pub fn day_groups(days: &[Date], today: Date) -> Vec<Group> {
-    let mut groups: Vec<Group> = Vec::new();
-    for (ix, day) in days.iter().enumerate() {
-        match groups.last_mut() {
-            Some(last) if days[last.range.start] == *day => last.range.end = ix + 1,
-            _ => groups.push(Group {
-                label: Some(day_label(*day, today)),
-                range: ix..ix + 1,
-            }),
-        }
-    }
-    groups
-}
-
-/// One group with no header, for a sort that is not by date.
-pub fn one_group(count: usize) -> Vec<Group> {
-    if count == 0 {
-        return Vec::new();
-    }
-    vec![Group {
-        label: None,
-        range: 0..count,
-    }]
 }
 
 /// Columns of the clip grid for `avail` pixels: as many cards of at least
@@ -429,31 +366,13 @@ pub fn card_width(avail: f32, cols: usize, gap: f32) -> f32 {
     ((avail - gap * (cols - 1.0)) / cols).max(0.0)
 }
 
-/// What the grid draws, top to bottom.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum GridLine {
-    Header(String),
-    /// A row of cards: indices into the shown list.
-    Row(Range<usize>),
-}
-
-/// Lay the groups out in rows of `cols` cards. A header comes before each
-/// labelled group, and a row never crosses a group.
-pub fn grid_lines(groups: &[Group], cols: usize) -> Vec<GridLine> {
+/// Lay `count` cards out in rows of `cols`.
+pub fn grid_rows(count: usize, cols: usize) -> Vec<Range<usize>> {
     let cols = cols.max(1);
-    let mut lines = Vec::new();
-    for group in groups {
-        if let Some(label) = &group.label {
-            lines.push(GridLine::Header(label.clone()));
-        }
-        let mut at = group.range.start;
-        while at < group.range.end {
-            let end = (at + cols).min(group.range.end);
-            lines.push(GridLine::Row(at..end));
-            at = end;
-        }
-    }
-    lines
+    (0..count)
+        .step_by(cols)
+        .map(|at| at..(at + cols).min(count))
+        .collect()
 }
 
 /// An arrow key in the grid.
@@ -569,7 +488,7 @@ mod tests {
     }
 
     #[test]
-    fn scan_finds_clips_in_game_folders_one_level_down() {
+    fn scan_finds_clips_in_subfolders_one_level_down() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         for (sub, name) in [
@@ -586,15 +505,6 @@ mod tests {
         let mut titles: Vec<_> = clips.iter().map(|c| c.title.as_str()).collect();
         titles.sort();
         assert_eq!(titles, ["boss", "top", "web"]);
-        let game = |t: &str| {
-            let c = clips.iter().find(|c| c.title == t).unwrap();
-            game_of(&c.path, root)
-        };
-        assert_eq!(game("boss").as_deref(), Some("ELDEN RING"));
-        assert_eq!(game("web").as_deref(), Some("Desktop"));
-        assert_eq!(game("top"), None);
-        assert_eq!(games(&clips, root), ["Desktop", "ELDEN RING"]);
-        assert_eq!(game_of(&root.join("a/b/c.mkv"), root), None);
         assert!(dir_stamp(root).is_some() && dir_stamp(&root.join("nope")).is_none());
     }
 
@@ -620,7 +530,7 @@ mod tests {
             _ => Some(Duration::from_secs(50)),
         };
         assert_eq!(arrange(&clips, SortKey::Date, "", len), [0, 1, 2]);
-        assert_eq!(arrange(&clips, SortKey::Name, "", len), [1, 2, 0]);
+        assert_eq!(arrange(&clips, SortKey::Oldest, "", len), [2, 1, 0]);
         assert_eq!(arrange(&clips, SortKey::Size, "", len), [1, 2, 0]);
         assert_eq!(arrange(&clips, SortKey::Length, "", len), [2, 0, 1]);
         assert_eq!(arrange(&clips, SortKey::Date, " FIGHT ", len), [2]);
@@ -674,51 +584,6 @@ mod tests {
         assert!(rename_target(&a, &"n".repeat(300)).is_err());
     }
 
-    fn day(y: i16, m: i8, d: i8) -> Date {
-        Date::new(y, m, d).unwrap()
-    }
-
-    #[test]
-    fn day_labels() {
-        let today = day(2026, 12, 10);
-        assert_eq!(day_label(today, today), "Today");
-        assert_eq!(day_label(day(2026, 12, 9), today), "Yesterday");
-        assert_eq!(
-            day_label(day(2026, 12, 8), today),
-            "Tuesday 8 December 2026"
-        );
-        // Yesterday across a month and a year.
-        assert_eq!(day_label(day(2025, 12, 31), day(2026, 1, 1)), "Yesterday");
-    }
-
-    #[test]
-    fn days_group_in_runs() {
-        let today = day(2026, 12, 10);
-        let days = [
-            today,
-            today,
-            day(2026, 12, 9),
-            day(2026, 12, 1),
-            day(2026, 12, 1),
-        ];
-        let groups = day_groups(&days, today);
-        let got: Vec<_> = groups
-            .iter()
-            .map(|g| (g.label.as_deref().unwrap(), g.range.clone()))
-            .collect();
-        assert_eq!(
-            got,
-            [
-                ("Today", 0..2),
-                ("Yesterday", 2..3),
-                ("Tuesday 1 December 2026", 3..5)
-            ]
-        );
-        assert!(day_groups(&[], today).is_empty());
-        assert_eq!(one_group(3)[0].range, 0..3);
-        assert!(one_group(0).is_empty());
-    }
-
     #[test]
     fn column_math() {
         // 240 px cards with 16 px gaps: 3 columns need 752 px.
@@ -733,30 +598,22 @@ mod tests {
     }
 
     #[test]
-    fn rows_do_not_cross_groups() {
-        let groups = [
-            Group {
-                label: Some("Today".into()),
-                range: 0..5,
-            },
-            Group {
-                label: Some("Yesterday".into()),
-                range: 5..6,
-            },
-        ];
-        assert_eq!(
-            grid_lines(&groups, 3),
-            [
-                GridLine::Header("Today".into()),
-                GridLine::Row(0..3),
-                GridLine::Row(3..5),
-                GridLine::Header("Yesterday".into()),
-                GridLine::Row(5..6),
-            ]
-        );
-        // No label: no header.
-        assert_eq!(grid_lines(&one_group(2), 3), [GridLine::Row(0..2)]);
-        assert!(grid_lines(&[], 3).is_empty());
+    fn rows_fill_left_to_right() {
+        assert_eq!(grid_rows(5, 3), [0..3, 3..5]);
+        assert_eq!(grid_rows(2, 0), [0..1, 1..2]);
+        assert!(grid_rows(0, 3).is_empty());
+    }
+
+    #[test]
+    fn edits_and_old_sorts() {
+        for yes in ["Edit of A", "Edit 2 of A", "Revry_2026-12-09_14-03-22_edit_2"] {
+            assert!(is_edit(Path::new(&format!("/c/{yes}.mkv"))), "{yes}");
+        }
+        for no in ["Editor", "Edit of", "Edit x of A", "Replay"] {
+            assert!(!is_edit(Path::new(&format!("/c/{no}.mkv"))), "{no}");
+        }
+        let old: SortKey = serde_json::from_str("\"name\"").unwrap();
+        assert_eq!(old, SortKey::Date);
     }
 
     #[test]
