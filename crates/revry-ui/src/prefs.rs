@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::i18n::Language;
 use crate::library::SortKey;
-use crate::tokens::{ThemeName, TypePreset, UiScale};
+use crate::tokens::{self, ThemeName, UiScale};
 use crate::update::UpdateMode;
 
 /// What happens when the user clicks the window close button (`X`).
@@ -26,9 +26,16 @@ pub enum CloseAction {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
+    /// An old file may still hold `type` (the removed type preset): serde
+    /// skips the unknown key.
     pub theme: ThemeName,
-    #[serde(rename = "type")]
-    pub preset: TypePreset,
+    /// The accent colour, `#RRGGBB`. A bad value gives the default accent.
+    pub accent: String,
+    /// Tint the app and tray icons with the accent.
+    pub tint_icons: bool,
+    /// Linux: draw the title bar in the window (client-side decorations).
+    /// Off for tiling window managers that draw no decorations anyway.
+    pub custom_titlebar: bool,
     /// Interface size. An unknown value gives the default size, not a
     /// reset of the whole file.
     #[serde(deserialize_with = "lenient")]
@@ -67,7 +74,9 @@ impl Default for Prefs {
     fn default() -> Self {
         Self {
             theme: ThemeName::default(),
-            preset: TypePreset::default(),
+            accent: revry_core::i18n::DEFAULT_ACCENT.to_string(),
+            tint_icons: true,
+            custom_titlebar: cfg!(target_os = "linux"),
             ui_scale: UiScale::default(),
             language: Language::default(),
             sort: SortKey::default(),
@@ -98,6 +107,11 @@ where
 }
 
 impl Prefs {
+    /// The accent as `0xRRGGBB`.
+    pub fn accent_rgb(&self) -> u32 {
+        tokens::parse_hex(&self.accent).unwrap_or(tokens::DEFAULT_ACCENT)
+    }
+
     pub fn load(path: &Path) -> Self {
         match std::fs::read_to_string(path) {
             Ok(text) => toml::from_str(&text).unwrap_or_else(|err| {
@@ -213,8 +227,10 @@ mod tests {
         let path = dir.path().join("revry/ui.toml");
         assert_eq!(Prefs::load(&path), Prefs::default());
         let prefs = Prefs {
-            theme: ThemeName::DaylightPaper,
-            preset: TypePreset::B,
+            theme: ThemeName::Light,
+            accent: "#10B981".into(),
+            tint_icons: false,
+            custom_titlebar: false,
             ui_scale: UiScale::Larger,
             language: Language::Pl,
             sort: SortKey::Size,
@@ -232,7 +248,8 @@ mod tests {
         prefs.save(&path).unwrap();
         assert_eq!(Prefs::load(&path), prefs);
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.contains("theme = \"daylight-paper\""), "{text}");
+        assert!(text.contains("theme = \"light\""), "{text}");
+        assert!(text.contains("accent = \"#10B981\""), "{text}");
         assert!(text.contains("language = \"pl\""), "{text}");
         assert!(text.contains("ui_scale = \"larger\""), "{text}");
         assert!(text.contains("sort = \"size\""), "{text}");
@@ -249,6 +266,11 @@ mod tests {
         // A removed key from an old file still loads.
         std::fs::write(&path, "purge_original_after_trim = true\nvolume = 7").unwrap();
         assert_eq!(Prefs::load(&path).volume, 7);
+        // So does the removed type preset, and an old theme name migrates.
+        std::fs::write(&path, "type = \"b\"\ntheme = \"oled-pitch\"\nvolume = 7").unwrap();
+        let old = Prefs::load(&path);
+        assert_eq!((old.theme, old.volume), (ThemeName::Oled, 7));
+        assert_eq!(old.accent_rgb(), tokens::DEFAULT_ACCENT);
         // A bad interface size gives the default size and keeps the rest.
         std::fs::write(&path, "ui_scale = \"huge\"\nvolume = 7").unwrap();
         assert_eq!(

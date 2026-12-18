@@ -19,9 +19,9 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use revry_core::GpuProfile;
-use revry_core::ipc::ShrinkEdit;
+use revry_core::ipc::{ShrinkEdit, ShrinkFormat};
 use revry_encode::shrink::{ShrinkOptions, ShrinkTarget};
-use revry_encode::{BackendPreference, TrackEdit, TrimSegment};
+use revry_encode::{BackendPreference, Container, TrackEdit, TrimSegment};
 use serde::{Deserialize, Serialize};
 
 /// The argument that starts the daemon binary as a Shrink job.
@@ -38,7 +38,7 @@ pub struct JobSpec {
     pub input: PathBuf,
     pub output: PathBuf,
     pub target_mb: u32,
-    /// Kept parts, track gains and the 2-pass choice.
+    /// Kept parts, track gains, the 2-pass choice and the output format.
     #[serde(default)]
     pub edit: ShrinkEdit,
     pub profile: GpuProfile,
@@ -115,6 +115,11 @@ pub fn run_child() -> ExitCode {
         BackendPreference::Auto
     };
     opts.high_efficiency = spec.edit.high_efficiency;
+    opts.container = match spec.edit.format {
+        ShrinkFormat::Mp4 => Container::Mp4,
+        ShrinkFormat::Mkv => Container::Mkv,
+        ShrinkFormat::WebM => Container::WebM,
+    };
     opts.segments = spec
         .edit
         .segments_ns

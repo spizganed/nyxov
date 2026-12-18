@@ -16,13 +16,18 @@ pub enum Container {
     Mkv,
     /// Fragmented MP4.
     Mp4,
+    /// Matroska subset for the web: VP8, VP9 or AV1 video, Opus or Vorbis
+    /// audio. Export and Shrink encode the video as AV1.
+    WebM,
 }
 
 impl Container {
-    /// Pick from the file extension: `.mp4` and `.m4v` give MP4, else MKV.
+    /// Pick from the file extension: `.mp4` and `.m4v` give MP4, `.webm`
+    /// WebM, else MKV.
     pub fn from_path(path: &Path) -> Self {
         match path.extension().and_then(|e| e.to_str()) {
             Some(e) if e.eq_ignore_ascii_case("mp4") || e.eq_ignore_ascii_case("m4v") => Self::Mp4,
+            Some(e) if e.eq_ignore_ascii_case("webm") => Self::WebM,
             _ => Self::Mkv,
         }
     }
@@ -31,6 +36,7 @@ impl Container {
         match self {
             Self::Mkv => "matroska",
             Self::Mp4 => "mp4",
+            Self::WebM => "webm",
         }
     }
 

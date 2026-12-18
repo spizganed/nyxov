@@ -418,6 +418,40 @@ pub fn ui_language() -> Language {
         .map_or(Language::Auto, |ui| ui.language)
 }
 
+/// The default accent of the UI (`accent` in `ui.toml`).
+pub const DEFAULT_ACCENT: &str = "#E53935";
+
+/// The colour to tint the monochrome app icons with (`0xRRGGBB`): the
+/// `accent` of `ui.toml` while `tint_icons` is on (the default), else `None`.
+/// A missing file or a bad value gives the default accent.
+pub fn ui_icon_tint() -> Option<u32> {
+    #[derive(Deserialize)]
+    struct Ui {
+        accent: Option<String>,
+        tint_icons: Option<bool>,
+    }
+    let ui = std::fs::read_to_string(crate::config::ui_path())
+        .ok()
+        .and_then(|text| toml::from_str::<Ui>(&text).ok());
+    let (accent, tint) = ui.map_or((None, None), |ui| (ui.accent, ui.tint_icons));
+    tint.unwrap_or(true).then(|| {
+        accent
+            .as_deref()
+            .and_then(parse_hex_rgb)
+            .unwrap_or(0xE53935)
+    })
+}
+
+/// `#RRGGBB` (the `#` is optional) to `0xRRGGBB`.
+pub fn parse_hex_rgb(text: &str) -> Option<u32> {
+    let hex = text.trim();
+    let hex = hex.strip_prefix('#').unwrap_or(hex);
+    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    u32::from_str_radix(hex, 16).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

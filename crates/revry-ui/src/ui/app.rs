@@ -1,5 +1,5 @@
-//! The window content: the navigation rail with the recording status and
-//! the page (library grid, clip or settings).
+//! The window content: the top bar (navigation, capture pills, help and
+//! window buttons) and the page (library grid, clip or settings).
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -26,11 +26,11 @@ use revry_core::ipc::{DaemonInfo, RecordAction, Request, Response};
 use super::setup::{Mode, Setup, SetupEvent, SetupOptions};
 use super::stage::{Stage, StageClip, StageEvent};
 use super::widgets::{
-    ClipAction, Eased, clip_menu, command_box, dot, enter, error_line, favorite_icon, key_hint,
-    message, note, sort_menu, star_pop, toggle,
+    ClipAction, Eased, Toast, clip_menu, command_box, dot, enter, error_line, favorite_icon,
+    key_hint, message, modal, note, sort_menu, star_pop, toggle,
 };
 use super::*;
-use crate::assets::{ARROW_UP_DOWN, Lucide};
+use crate::assets::{ARROW_UP_DOWN, Lucide, REVRY_MARK};
 use crate::autostart;
 use crate::daemon::{self, DaemonState, FooterAction, Tone};
 use crate::files;
@@ -43,8 +43,7 @@ use crate::prefs::{CloseAction, Prefs};
 use crate::setup::{Category, Step};
 use crate::thumbs::{self, ClipMeta};
 use crate::tokens::{
-    DAEMON_START_TIMEOUT, Look, Motion, SNACK_HIDE, STATUS_POLL, ThemeName, TypePreset, size,
-    space, text,
+    DAEMON_START_TIMEOUT, Look, Motion, SNACK_HIDE, STATUS_POLL, ThemeName, size, space, text,
 };
 use crate::update::{self, Release, UpdateMode, UpdateState};
 use gpui_kit::component::collapsible::Collapsible;
@@ -72,18 +71,20 @@ pub enum Page {
     Clip,
 }
 
-/// A rail item.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RailItem {
-    Library,
-    Settings,
-}
-
 /// What is under the pointer, for the hover springs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Hover {
     Card(u64),
-    Rail(RailItem),
+}
+
+/// The two top bars.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TopBar {
+    /// Logo, Clips and Settings, the capture pills, help and the window
+    /// buttons.
+    Full,
+    /// Logo, the app name and the window buttons (the wizard).
+    Minimal,
 }
 
 /// Library load state.
@@ -101,17 +102,6 @@ struct Rename {
     path: PathBuf,
     /// Why the name cannot be used. Shown under the field.
     error: Option<String>,
-}
-
-/// A short message over the window. A delete shows Undo.
-struct Toast {
-    id: u64,
-    error: bool,
-    text: SharedString,
-    /// The path of a clip that Undo brings back from the Trash.
-    undo: Option<PathBuf>,
-    /// The toast fades out before it goes.
-    leaving: bool,
 }
 
 pub struct RevryApp {
@@ -169,7 +159,10 @@ pub struct RevryApp {
     /// The title field of the clip that is being renamed.
     rename_input: Entity<InputState>,
     rename: Option<Rename>,
+    /// A short message over the window. A delete shows Undo.
     toast: Option<Toast>,
+    /// The clip that the Undo of the toast brings back from the Trash.
+    toast_undo: Option<PathBuf>,
     toast_id: u64,
     stage: Entity<Stage>,
     daemon: DaemonState,
@@ -184,10 +177,12 @@ pub struct RevryApp {
     replacing_daemon: Option<bool>,
     /// Toast when the new daemon answers.
     toast_when_up: bool,
-    /// Show the one-time window close confirmation dialog.
+    /// Show the Close Revry dialog.
     close_dialog: bool,
-    /// The close dialog fades out before it goes.
-    close_leaving: bool,
+    /// "Remember my choice" in the close dialog.
+    close_remember: bool,
+    /// Show the Shortcuts & Help dialog.
+    help_open: bool,
     /// Bypass the close dialog on intentional close/quit.
     force_close: bool,
     /// Shutdown IPC to daemon is in flight before exiting.
@@ -413,6 +408,7 @@ impl RevryApp {
             rename_input,
             rename: None,
             toast: None,
+            toast_undo: None,
             toast_id: 0,
             stage,
             daemon: if opts.background {
@@ -426,7 +422,8 @@ impl RevryApp {
             replacing_daemon: None,
             toast_when_up: false,
             close_dialog: false,
-            close_leaving: false,
+            close_remember: false,
+            help_open: false,
             force_close: false,
             quitting: false,
             dir_stamp: None,
@@ -676,7 +673,7 @@ impl RevryApp {
     fn new_setup(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
         let opts = self.setup_options();
         let config = self.opts.config.clone();
-        let look = (self.prefs.theme, self.prefs.preset);
+        let look = self.prefs.theme;
         let info = self.info.clone();
         let running = matches!(self.daemon, DaemonState::Running(_));
         let setup = cx.new(|cx| Setup::new(mode, config, look, opts, info, running, cx));
@@ -747,10 +744,10 @@ impl RevryApp {
                 }
             }
             SetupEvent::Close => self.close_setup(window, cx),
-            SetupEvent::Look(theme, preset) => self.set_look(theme, preset, window, cx),
+            SetupEvent::Look(theme) => self.set_look(theme, window, cx),
             SetupEvent::Scale(scale) => {
                 self.prefs.ui_scale = scale;
-                self.set_look(None, None, window, cx);
+                self.apply_look(window, cx);
             }
             SetupEvent::Language(lang) => self.set_language(lang, window, cx),
             SetupEvent::RunWizard => self.open_wizard(window, cx),
@@ -1668,13 +1665,8 @@ impl RevryApp {
     ) {
         self.toast_id += 1;
         let id = self.toast_id;
-        self.toast = Some(Toast {
-            id,
-            error,
-            text: text.into(),
-            undo,
-            leaving: false,
-        });
+        self.toast = Some(Toast::new(id, error, text));
+        self.toast_undo = undo;
         if !error {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(SNACK_HIDE).await;
@@ -1853,78 +1845,15 @@ impl RevryApp {
 
     fn render_toast(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
         let toast = self.toast.as_ref()?;
-        let color = if toast.error {
-            look.c(|p| p.danger_text)
-        } else {
-            look.c(|p| p.text)
-        };
-        let undo = toast.undo.clone();
-        let reduce = cx.reduce_motion();
-        let card = h_flex()
-            .id("toast")
-            .max_w(size::SNACK_W)
-            .gap(space::MD)
-            .px(space::MD)
-            .py(space::SM)
-            .bg(look.c(|p| p.panel))
-            .border_1()
-            .border_color(look.c(|p| p.border))
-            .rounded(size::RADIUS_LG)
-            .when(toast.error, |el| {
-                el.child(
-                    gpui_kit::component::Icon::new(IconName::TriangleAlert)
-                        .small()
-                        .text_color(color),
-                )
-            })
-            .child(
-                div()
-                    .id("toast-text")
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(text::BODY)
-                    .text_color(color)
-                    .child(toast.text.clone())
-                    .test_support(),
-            )
-            .when_some(undo, |el, path| {
-                el.child(Button::new("toast-undo").ghost().label(t("Undo")).on_click(
-                    cx.listener(move |this, _, _, cx| this.undo_delete(path.clone(), cx)),
-                ))
-            })
-            .child(
-                Button::new("toast-close")
-                    .ghost()
-                    .small()
-                    .icon(IconName::Close)
-                    .tooltip(t("Close"))
-                    .on_click(cx.listener(|this, _, _, cx| this.hide_toast(cx))),
-            )
-            .test_support();
-        // A leaving toast fades out and drops by the enter shift.
-        let card = if toast.leaving {
-            card.with_animation(
-                ("toast-out", toast.id as usize),
-                Animation::new(Motion::Panel.duration(reduce)).with_easing(Motion::ease),
-                |el, t| el.opacity(1.0 - t).relative().top(size::ENTER_SHIFT * t),
-            )
-            .into_any_element()
-        } else {
-            enter(card, ("toast", toast.id as usize), reduce)
-        };
-        // `enter` makes its element relative, so the overlay is the parent.
-        Some(
-            div()
-                .absolute()
-                .bottom(size::BAR)
-                .left_0()
-                .right_0()
-                .flex()
-                .justify_center()
-                .p(space::LG)
-                .child(card)
-                .into_any_element(),
-        )
+        let undo = self.toast_undo.clone().map(|path| {
+            Button::new("toast-undo")
+                .ghost()
+                .small()
+                .label(t("Undo"))
+                .on_click(cx.listener(move |this, _, _, cx| this.undo_delete(path.clone(), cx)))
+        });
+        let close = cx.listener(|this, _, _, cx| this.hide_toast(cx));
+        Some(toast.render("toast", undo, close, look, cx.reduce_motion()))
     }
 
     fn cancel_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2032,22 +1961,22 @@ impl RevryApp {
         }
     }
 
-    fn set_look(
-        &mut self,
-        theme: Option<ThemeName>,
-        preset: Option<TypePreset>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.prefs.theme = theme.unwrap_or(self.prefs.theme);
-        self.prefs.preset = preset.unwrap_or(self.prefs.preset);
-        Look::new(self.prefs.theme, self.prefs.preset, self.prefs.ui_scale).apply(Some(window), cx);
+    fn set_look(&mut self, theme: ThemeName, window: &mut Window, cx: &mut Context<Self>) {
+        self.prefs.theme = theme;
+        self.apply_look(window, cx);
+    }
+
+    /// Install the look of the prefs (theme, size, accent, icon tint) and
+    /// save `ui.toml`. The tray reads the accent from the file.
+    pub fn apply_look(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let p = &self.prefs;
+        Look::new(p.theme, p.ui_scale, p.accent_rgb(), p.tint_icons).apply(Some(window), cx);
         self.save_prefs();
         cx.notify();
         self.stage.update(cx, |_, cx| cx.notify());
-        let look = (self.prefs.theme, self.prefs.preset);
+        let theme = self.prefs.theme;
         if let Some(setup) = &self.setup {
-            setup.update(cx, |s, cx| s.set_look(look, cx));
+            setup.update(cx, |s, cx| s.set_look(theme, cx));
         }
     }
 
@@ -2168,7 +2097,7 @@ impl RevryApp {
                 el.child(
                     div()
                         .id("clip-count")
-                        .font_family(look.mono_font())
+                        .font_features(crate::fonts::tnum())
                         .text_size(text::DETAIL)
                         .text_color(look.c(|p| p.text_muted))
                         .child(count)
@@ -2219,7 +2148,6 @@ impl RevryApp {
             .border_1()
             .border_color(look.c(|p| p.tick))
             .rounded(size::RADIUS_LG)
-            .shadow(look.card_shadow(1.0))
             .child(
                 div()
                     .id("pick-count")
@@ -2436,7 +2364,7 @@ impl RevryApp {
                     ))
                     .child(
                         div()
-                            .font_family(look.mono_font())
+                            .font_features(crate::fonts::tnum())
                             .text_size(text::DETAIL)
                             .text_color(look.c(|p| p.text_muted))
                             .child(tf("Clips go to {0}", &[&folder])),
@@ -2502,7 +2430,7 @@ impl RevryApp {
         let rem = window.rem_size();
         let pad = space::XL.to_pixels(rem);
         let gap = f32::from(space::MD.to_pixels(rem));
-        let avail = f32::from(window.viewport_size().width - size::RAIL.to_pixels(rem) - pad * 2.0);
+        let avail = f32::from(window.viewport_size().width - pad * 2.0);
         let cols = grid_columns(avail, f32::from(size::CARD_MIN_W.to_pixels(rem)), gap);
         self.columns = cols;
         let width = card_width(avail, cols, gap).floor();
@@ -2597,7 +2525,7 @@ impl RevryApp {
     }
 
     /// One card: thumbnail with the length, then title, size and date. It
-    /// rises and its shadow grows under the pointer (Press spring).
+    /// rises and takes an accent edge under the pointer (Press spring).
     fn render_card(
         &self,
         clip: &Clip,
@@ -2672,8 +2600,9 @@ impl RevryApp {
         // `pick` eases the selected look in and out.
         Eased::new(("card-pick", id), selected, move |pick| {
             Eased::new(("card-lift", id), hovered, move |lift| {
-                let ring = Look::mix(look.c(|p| p.border), look.c(|p| p.signal), pick);
-                let mut shadow: Vec<BoxShadow> = look.card_shadow(lift);
+                // Flat: the accent edge marks the pick and the hover.
+                let ring = Look::mix(look.c(|p| p.border), look.c(|p| p.signal), pick.max(lift));
+                let mut shadow: Vec<BoxShadow> = Vec::new();
                 if keyed && focused {
                     // The keyboard focus ring sits outside the selection ring.
                     shadow.push(BoxShadow {
@@ -2877,173 +2806,485 @@ impl RevryApp {
             .into_any_element()
     }
 
-    /// The recording status at the bottom of the rail (`● 60s`), with
-    /// Stop/Start recording and, when the daemon is down, Start daemon.
-    /// The tooltip has the full status and the hint.
-    fn render_rail_status(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The capture pills of the top bar. With the daemon up: the replay
+    /// buffer `[● 28s | ⏸]` and the full recording `[● Rec]`, accent-filled
+    /// with its time while it records. Else one status pill that says why
+    /// nothing records, with Start when the daemon can start.
+    fn render_capture_pills(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let view = self.daemon.footer();
-        let warn_color: gpui_kit::Hsla = gpui_kit::rgb(0xe5a00d).into();
-        // The buffer runs in the main text colour: red is for the full
-        // recording below, so the two do not read as one state.
-        let mark = match view.tone {
-            Tone::Live => dot(look.c(|p| p.text)).into_any_element(),
-            Tone::Warn => dot(warn_color).into_any_element(),
-            Tone::Busy => Spinner::new()
-                .xsmall()
-                .color(look.c(|p| p.text_muted))
-                .into_any_element(),
-            Tone::Error => dot(look.c(|p| p.danger_text)).into_any_element(),
-            Tone::Quiet => dot(look.c(|p| p.text_muted)).into_any_element(),
-        };
-        let text_color = match view.tone {
-            Tone::Live => look.c(|p| p.text),
-            Tone::Warn => warn_color,
-            Tone::Error => look.c(|p| p.danger_text),
-            _ => look.c(|p| p.text_muted),
-        };
-        let short = self.daemon.short();
         let full: SharedString = match &view.hint {
             Some(hint) => format!("{}. {hint}", view.text).into(),
             None => view.text.clone().into(),
         };
-        let icon_button = |id: &'static str, icon: Icon, tip: SharedString| {
-            Button::new(id)
-                .ghost()
-                .small()
-                .w(size::TARGET)
-                .h(size::TARGET)
-                .child(icon.w(size::ICON).h(size::ICON))
-                .tooltip(tip.clone())
-                .accessibility_label(tip)
-        };
-        let record = match view.action {
-            Some(FooterAction::Pause) => icon_button(
-                "daemon-action",
-                Icon::new(Lucide::CircleStop),
-                t("Stop recording the replay buffer").into(),
-            )
-            .on_click(
-                cx.listener(|this, _, _, cx| this.run_footer_action(FooterAction::Pause, cx)),
-            ),
-            Some(FooterAction::Resume) => icon_button(
-                "daemon-action",
-                Icon::new(Lucide::CircleDot),
-                t("Start recording the replay buffer").into(),
-            )
-            .on_click(
-                cx.listener(|this, _, _, cx| this.run_footer_action(FooterAction::Resume, cx)),
-            ),
-            _ => icon_button(
-                "daemon-action",
-                Icon::new(Lucide::CircleDot),
-                t("Start recording the replay buffer").into(),
-            )
-            .disabled(true),
-        };
-        // The full recording: a red dot with the time while it runs.
-        let status = match &self.daemon {
-            DaemonState::Running(s) => Some(s),
-            _ => None,
-        };
-        let recording = status.filter(|s| s.recording);
-        let red = look.c(|p| p.danger_text);
-        let record_tip: SharedString = match recording {
-            Some(s) => match &s.recording_path {
-                Some(path) => tf("Recording to {0}. Click to stop.", &[&path.display()]).into(),
-                None => t("Recording. Click to stop.").into(),
-            },
-            None => t("Start a full recording").into(),
-        };
-        let record_full = match recording {
-            Some(_) => icon_button(
-                "record-toggle",
-                Icon::new(Lucide::CircleStop).text_color(red),
-                record_tip.clone(),
-            ),
-            None => icon_button(
-                "record-toggle",
-                Icon::new(Lucide::Video),
-                record_tip.clone(),
-            ),
-        }
-        .disabled(status.is_none())
-        .on_click(cx.listener(|this, _, _, cx| this.toggle_recording(cx)));
-        let record_time = recording.map(|s| {
-            let elapsed =
-                format_duration(std::time::Duration::from_secs(s.recording_seconds.into()));
+        let muted = look.c(|p| p.text_muted);
+        let pill = |id: &'static str| {
             h_flex()
-                .id("recording-time")
+                .id(id)
+                .flex_shrink_0()
+                .h(size::PILL_H)
+                .pl(space::SM)
+                .pr(space::XXS)
                 .gap(space::XS)
                 .items_center()
-                .child(dot(red))
+                .rounded(size::RADIUS)
+                .border_1()
+                .border_color(look.c(|p| p.border))
+                .bg(look.c(|p| p.canvas))
+                .text_size(text::DETAIL)
+                // A press on a pill must not move the window.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        };
+        let status_text = |mark: AnyElement, label: SharedString, color: gpui_kit::Hsla| {
+            let full = full.clone();
+            h_flex()
+                .id("status-text")
+                .min_w_0()
+                .gap(space::XS)
+                .items_center()
+                .child(mark)
                 .child(
                     div()
-                        .font_family(look.mono_font())
-                        .text_size(text::DETAIL)
-                        .text_color(red)
-                        .child(elapsed),
+                        .max_w(size::SEARCH_W)
+                        .truncate()
+                        .font_features(crate::fonts::tnum())
+                        .text_color(color)
+                        .child(label),
                 )
                 .tooltip(move |window, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new(record_tip.clone()).build(window, cx)
+                    gpui_kit::component::tooltip::Tooltip::new(full.clone()).build(window, cx)
                 })
                 .test_support()
-        });
-        let start = (view.action == Some(FooterAction::StartDaemon)).then(|| {
-            icon_button(
-                "daemon-start",
-                Icon::new(Lucide::Power),
-                t("Start the replay buffer daemon").into(),
+        };
+        let DaemonState::Running(status) = &self.daemon else {
+            let mark = match (&self.daemon, view.tone) {
+                (_, Tone::Busy) => Spinner::new().xsmall().color(muted).into_any_element(),
+                // `○`: stopped, not broken.
+                (DaemonState::NotRunning, _) => div()
+                    .flex_shrink_0()
+                    .size(size::DOT)
+                    .rounded_full()
+                    .border_1()
+                    .border_color(muted)
+                    .into_any_element(),
+                _ => dot(look.c(|p| p.danger_text)).into_any_element(),
+            };
+            let (label, color): (SharedString, _) = match &self.daemon {
+                DaemonState::NotRunning => (t("Daemon stopped").into(), muted),
+                _ if view.tone == Tone::Error => {
+                    (view.text.clone().into(), look.c(|p| p.danger_text))
+                }
+                _ => (view.text.clone().into(), muted),
+            };
+            let start = (view.action == Some(FooterAction::StartDaemon)).then(|| {
+                Button::new("daemon-start")
+                    .ghost()
+                    .xsmall()
+                    .label(FooterAction::StartDaemon.label())
+                    .tooltip(t("Start the replay buffer daemon"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.run_footer_action(FooterAction::StartDaemon, cx)
+                    }))
+            });
+            return pill("capture-status")
+                .when(start.is_none(), |el| el.pr(space::SM))
+                .child(status_text(mark, label, color))
+                .children(start.map(|b| {
+                    h_flex()
+                        .gap(space::XS)
+                        .child(div().text_color(muted).child("·"))
+                        .child(b)
+                }))
+                .into_any_element();
+        };
+        let warn_color: gpui_kit::Hsla = gpui_kit::rgb(0xe5a00d).into();
+        let (mark_color, text_color) = match view.tone {
+            Tone::Live => (look.accent(), look.c(|p| p.text)),
+            Tone::Warn => (warn_color, warn_color),
+            _ => (muted, muted),
+        };
+        let toggle = match view.action {
+            Some(FooterAction::Pause) => Some((
+                FooterAction::Pause,
+                Lucide::Pause,
+                t("Stop recording the replay buffer"),
+            )),
+            Some(FooterAction::Resume) => Some((
+                FooterAction::Resume,
+                Lucide::Play,
+                t("Start recording the replay buffer"),
+            )),
+            _ => None,
+        };
+        let buffer = pill("capture-buffer")
+            .child(status_text(
+                dot(mark_color).into_any_element(),
+                self.daemon.short().into(),
+                text_color,
+            ))
+            .child(
+                div()
+                    .w(size::HAIRLINE)
+                    .h(space::LG)
+                    .bg(look.c(|p| p.border)),
             )
+            .child(match toggle {
+                Some((action, icon, tip)) => Button::new("daemon-action")
+                    .ghost()
+                    .xsmall()
+                    .icon(Icon::new(icon))
+                    .tooltip(tip)
+                    .accessibility_label(tip)
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.run_footer_action(action, cx)),
+                    ),
+                None => Button::new("daemon-action")
+                    .ghost()
+                    .xsmall()
+                    .icon(Icon::new(Lucide::Pause))
+                    .disabled(true),
+            });
+        let recording = status.recording;
+        let record_tip: SharedString = match (recording, &status.recording_path) {
+            (true, Some(path)) => tf("Recording to {0}. Click to stop.", &[&path.display()]).into(),
+            (true, None) => t("Recording. Click to stop.").into(),
+            (false, _) => t("Start a full recording").into(),
+        };
+        let record = Button::new("record-toggle")
+            .small()
+            .h(size::PILL_H)
+            .map(|b| if recording { b.primary() } else { b.outline() })
+            .child(if recording {
+                let elapsed = format_duration(std::time::Duration::from_secs(
+                    status.recording_seconds.into(),
+                ));
+                h_flex()
+                    .id("recording-time")
+                    .gap(space::XS)
+                    .items_center()
+                    .text_size(text::DETAIL)
+                    .child(
+                        Icon::new(Lucide::Square)
+                            .xsmall()
+                            .text_color(look.on_accent()),
+                    )
+                    .child(div().font_features(crate::fonts::tnum()).child(elapsed))
+                    .test_support()
+                    .into_any_element()
+            } else {
+                h_flex()
+                    .gap(space::XS)
+                    .items_center()
+                    .text_size(text::DETAIL)
+                    .child(dot(look.accent()))
+                    .child(t("Rec"))
+                    .into_any_element()
+            })
+            .tooltip(record_tip.clone())
+            .accessibility_label(record_tip)
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_recording(cx)));
+        h_flex()
+            .gap(space::SM)
+            .items_center()
+            .child(buffer.when(view.tone == Tone::Quiet, |el| el.opacity(0.6)))
+            .child(record)
+            .into_any_element()
+    }
+
+    /// One navigation tab of the top bar: active, it has the main text and
+    /// a 2 px accent underline.
+    #[allow(clippy::too_many_arguments)]
+    fn nav_tab(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        back: bool,
+        active: bool,
+        look: &Look,
+        on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let color = if active {
+            look.c(|p| p.text)
+        } else {
+            look.c(|p| p.text_muted)
+        };
+        let hover = look.c(|p| p.text);
+        h_flex()
+            .id(id)
+            .relative()
+            .h_full()
+            .px(space::SM)
+            .gap(space::XS)
+            .items_center()
+            .cursor_pointer()
+            .text_size(text::BODY)
+            .text_color(color)
+            .hover(move |s| s.text_color(hover))
+            .when(back, |el| {
+                el.child(Icon::new(Lucide::ArrowLeft).small().text_color(color))
+            })
+            .child(label)
+            .when(active, |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .h(size::TAB_LINE)
+                        .bg(look.accent()),
+                )
+            })
+            // A press on a tab must not move the window.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(
-                cx.listener(|this, _, _, cx| this.run_footer_action(FooterAction::StartDaemon, cx)),
+                cx.listener(move |this, _: &gpui_kit::ClickEvent, window, cx| {
+                    on_click(this, window, cx)
+                }),
             )
-        });
-        v_flex()
-            .id("rail-status")
-            .flex_shrink_0()
-            .w_full()
+            .test_support()
+    }
+
+    /// The single-row top bar. On Linux with client-side decorations it
+    /// moves the window and holds the window buttons; the close button
+    /// follows `close_action`. Elsewhere it sits under the system title bar.
+    fn render_top_bar(
+        &self,
+        bar: TopBar,
+        look: &Look,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let full = bar == TopBar::Full;
+        let main = self.screen == Screen::Main;
+        let in_clip = main && self.page == Page::Clip;
+        let csd = cfg!(target_os = "linux")
+            && matches!(
+                window.window_decorations(),
+                gpui_kit::Decorations::Client { .. }
+            );
+        let left = h_flex()
+            .id("top-bar-left")
+            .h_full()
             .items_center()
             .gap(space::XS)
-            .px(space::XS)
-            .py(space::SM)
-            .border_t_1()
+            .child(div().mr(space::XS).child(brand_mark(look).size(size::ICON)))
+            .when(full, |el| {
+                el.child(self.nav_tab(
+                    "nav-clips",
+                    t("Clips"),
+                    in_clip,
+                    main,
+                    look,
+                    |this, window, cx| this.show_library(window, cx),
+                    cx,
+                ))
+                .child(self.nav_tab(
+                    "nav-settings",
+                    t("Settings"),
+                    false,
+                    self.screen == Screen::Settings,
+                    look,
+                    |this, window, cx| this.open_settings(Category::Recording, window, cx),
+                    cx,
+                ))
+            });
+        let center = h_flex()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .justify_center()
+            .items_center()
+            .gap(space::LG)
+            .when(full, |el| el.child(self.render_capture_pills(look, cx)))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(text::BODY)
+                    .text_color(look.c(|p| p.text_muted))
+                    .child("Revry"),
+            );
+        let right = h_flex()
+            .h_full()
+            .items_center()
+            .gap(space::XS)
+            .when(full, |el| {
+                el.child(
+                    Button::new("help")
+                        .small()
+                        .map(|b| {
+                            if self.help_open {
+                                b.primary()
+                            } else {
+                                b.ghost()
+                            }
+                        })
+                        .icon(Icon::new(Lucide::CircleQuestionMark))
+                        .tooltip(t("Shortcuts & Help"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.help_open = !this.help_open;
+                            cx.notify();
+                        })),
+                )
+            })
+            .when(full && csd, |el| {
+                el.child(
+                    div()
+                        .w(size::HAIRLINE)
+                        .h(space::LG)
+                        .mx(space::XS)
+                        .bg(look.c(|p| p.border)),
+                )
+            })
+            .when(!csd, |el| el.pr(space::SM));
+        gpui_kit::component::TitleBar::new()
+            .h(size::TOP_BAR)
+            .pl(space::MD)
+            .bg(look.c(|p| p.panel))
             .border_color(look.c(|p| p.border))
+            .text_color(look.c(|p| p.text))
+            // Windows keeps the system title bar and its buttons.
+            .window_controls(cfg!(target_os = "linux"))
+            .on_close_window(cx.listener(|this, _: &gpui_kit::ClickEvent, window, cx| {
+                if this.on_close_requested(cx) {
+                    window.remove_window();
+                }
+            }))
+            .child(left)
+            .child(center)
+            .child(right)
+            .into_any_element()
+    }
+
+    /// The Shortcuts & Help dialog: the keys of the app and the global
+    /// hotkeys of the daemon (`config.toml`).
+    fn render_help(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.help_open {
+            return None;
+        }
+        let row = |keys: &str, label: &str| {
+            let caps = keys.split(' ').map(|key| match key {
+                "+" | "/" => div()
+                    .text_size(text::DETAIL)
+                    .text_color(look.c(|p| p.text_muted))
+                    .child(key.to_string())
+                    .into_any_element(),
+                _ => super::widgets::keycap(key.to_string(), look).into_any_element(),
+            });
+            h_flex()
+                .gap(space::MD)
+                .child(
+                    h_flex()
+                        .w(size::SEGMENT_WIDE_W)
+                        .flex_shrink_0()
+                        .gap(space::XXS)
+                        .children(caps),
+                )
+                .child(
+                    div()
+                        .text_size(text::BODY)
+                        .text_color(look.c(|p| p.text))
+                        .child(label.to_string()),
+                )
+        };
+        let heading = |title: &str| {
+            div()
+                .pb(space::XXS)
+                .text_size(text::BODY)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(look.c(|p| p.text))
+                .child(title.to_string())
+        };
+        let column = |title: &str, rows: &[(&str, &str)]| {
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap(space::XS)
+                .child(heading(title))
+                .children(rows.iter().map(|&(keys, label)| row(keys, label)))
+        };
+        // In-app keys: `bind_keys` in `ui/mod.rs`.
+        let playback = column(
+            t("Playback & Trim"),
+            &[
+                ("Space", t("Play / Pause")),
+                ("← / →", t("Seek 5 s")),
+                ("I / O", t("Set In / Out")),
+                ("S", t("Split")),
+                ("F", t("Full screen")),
+                ("M", t("Mute")),
+                ("Alt + 1..4", t("Mute track")),
+                ("[ / ]", t("Previous / next clip")),
+            ],
+        );
+        let hk = &self.opts.config.hotkey;
+        let global: Vec<(String, &str)> = [
+            (&hk.save_clip, t("Save replay")),
+            (&hk.toggle_buffer, t("Pause buffer")),
+            (&hk.toggle_recording, t("Full recording")),
+        ]
+        .into_iter()
+        .filter(|(key, _)| !key.trim().is_empty())
+        .map(|(key, label)| (key.split('+').collect::<Vec<_>>().join(" + "), label))
+        .collect();
+        let global: Vec<(&str, &str)> = global.iter().map(|(k, l)| (k.as_str(), *l)).collect();
+        let clips = column(
+            t("Clips & Global"),
+            &[
+                ("Ctrl + S", t("Save clip")),
+                ("Ctrl + Shift + S", t("Export")),
+                ("Ctrl + U", t("Share link")),
+                ("F2", t("Rename")),
+                ("Del", t("Delete")),
+                ("Ctrl + F", t("Search clips")),
+                ("Ctrl + ,", t("Settings")),
+                ("Esc", t("Cancel or close")),
+            ],
+        )
+        .when(!global.is_empty(), |el| {
+            el.child(div().pt(space::SM).child(heading(t("Global (daemon)"))))
+                .children(global.iter().map(|&(keys, label)| row(keys, label)))
+        });
+        let body = h_flex()
+            .items_start()
+            .gap(space::XL)
+            .child(playback)
+            .child(clips);
+        let footer = h_flex()
+            .justify_between()
             .child(
-                h_flex()
-                    .id("status-text")
-                    .max_w_full()
-                    .h(size::TARGET)
-                    .items_center()
-                    .justify_center()
-                    .gap(space::XS)
-                    .child(mark)
-                    .child(
-                        div()
-                            .min_w_0()
-                            .whitespace_nowrap()
-                            .overflow_hidden()
-                            .text_size(text::DETAIL)
-                            .text_color(text_color)
-                            .when(matches!(view.tone, Tone::Live | Tone::Warn), |el| {
-                                el.font_family(look.mono_font())
-                            })
-                            .child(short),
-                    )
-                    .tooltip(move |window, cx| {
-                        gpui_kit::component::tooltip::Tooltip::new(full.clone()).build(window, cx)
-                    })
-                    .test_support(),
+                Button::new("help-rebind")
+                    .outline()
+                    .label(t("Rebind in Settings"))
+                    .icon(Icon::new(Lucide::ArrowRight))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.help_open = false;
+                        this.open_settings(Category::Saving, window, cx);
+                    })),
             )
-            .children(record_time)
             .child(
-                h_flex()
-                    .w_full()
-                    .justify_center()
-                    .gap(space::XS)
-                    .child(record)
-                    .child(record_full),
-            )
-            .children(start)
+                Button::new("help-done")
+                    .outline()
+                    .label(t("Close"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.help_open = false;
+                        cx.notify();
+                    })),
+            );
+        Some(modal(
+            "help-dialog",
+            Some(Icon::new(Lucide::CircleQuestionMark)),
+            t("Shortcuts & Help"),
+            size::HELP_W,
+            body,
+            Some(footer),
+            cx.listener(|this, _, _, cx| {
+                this.help_open = false;
+                cx.notify();
+            }),
+            look,
+            cx.reduce_motion(),
+        ))
     }
 
     pub fn set_crash(
@@ -3227,106 +3468,6 @@ impl RevryApp {
         Some(enter(column, "update-banner-in", cx.reduce_motion()))
     }
 
-    /// One item of the rail: an icon over its label. The background and the
-    /// text ease to the hover look with the Press spring.
-    #[allow(clippy::too_many_arguments)]
-    fn rail_item(
-        &self,
-        item: RailItem,
-        id: &'static str,
-        label: &'static str,
-        icon: IconName,
-        active: bool,
-        look: &Look,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let look = *look;
-        let hovered = self.hover == Some(Hover::Rail(item));
-        let on_hover =
-            cx.listener(move |this, on: &bool, _, cx| this.set_hover(Hover::Rail(item), *on, cx));
-        let on_click = cx.listener(
-            move |this, _: &gpui_kit::ClickEvent, window, cx| match item {
-                RailItem::Library => this.show_library(window, cx),
-                RailItem::Settings => this.open_settings(Category::Recording, window, cx),
-            },
-        );
-        Eased::new((id, 1usize), hovered, move |t| {
-            let color = if active {
-                look.c(|p| p.text)
-            } else {
-                Look::mix(look.c(|p| p.text_muted), look.c(|p| p.text), t)
-            };
-            v_flex()
-                .id(id)
-                .w_full()
-                .h(size::RAIL_ITEM_H)
-                .items_center()
-                .justify_center()
-                .gap(space::XXS)
-                .rounded(size::RADIUS)
-                .cursor_pointer()
-                .bg(if active {
-                    look.c(|p| p.selected)
-                } else {
-                    Look::mix(look.c(|p| p.panel), look.c(|p| p.hover), t)
-                })
-                .text_color(color)
-                .child(
-                    gpui_kit::component::Icon::new(icon)
-                        .text_color(color)
-                        .size(size::ICON),
-                )
-                .on_click(on_click)
-                .on_hover(on_hover)
-                .tooltip(move |window, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new(label).build(window, cx)
-                })
-                .test_support()
-                .into_any_element()
-        })
-        .into_any_element()
-    }
-
-    /// The navigation rail: Library, Settings and the recording status.
-    fn render_rail(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
-        let main = self.screen == Screen::Main;
-        v_flex()
-            .id("rail")
-            .flex_shrink_0()
-            .w(size::RAIL)
-            .h_full()
-            .bg(look.c(|p| p.panel))
-            .border_r_1()
-            .border_color(look.c(|p| p.border))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .pt(space::SM)
-                    .px(space::XS)
-                    .gap(space::XS)
-                    .child(self.rail_item(
-                        RailItem::Library,
-                        "rail-library",
-                        t("Library"),
-                        IconName::GalleryVerticalEnd,
-                        main,
-                        look,
-                        cx,
-                    ))
-                    .child(self.rail_item(
-                        RailItem::Settings,
-                        "rail-settings",
-                        t("Settings"),
-                        IconName::Settings,
-                        self.screen == Screen::Settings,
-                        look,
-                        cx,
-                    )),
-            )
-            .child(self.render_rail_status(look, cx))
-            .test_support()
-    }
-
     /// The Library item: close Settings, leave the clip.
     fn show_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.screen == Screen::Settings {
@@ -3336,14 +3477,13 @@ impl RevryApp {
     }
 }
 
-/// The app icon in the header.
-pub(super) fn brand_mark() -> impl IntoElement {
-    img(std::sync::Arc::new(gpui_kit::Image::from_bytes(
-        gpui_kit::ImageFormat::Png,
-        include_bytes!("../../../../assets/icons/hicolor/64x64.png").to_vec(),
-    )))
-    .flex_shrink_0()
-    .size(size::BRAND)
+/// The `R` mark in the accent (or default red with icon tint off).
+pub(super) fn brand_mark(look: &Look) -> gpui_kit::Svg {
+    gpui_kit::svg()
+        .path(REVRY_MARK)
+        .flex_shrink_0()
+        .size(size::BRAND)
+        .text_color(look.logo())
 }
 
 /// The thumbnail of a card: 16:9, with the length in a badge. The slot
@@ -3392,7 +3532,7 @@ fn card_thumb(
             .px(space::XS)
             .rounded(size::RADIUS)
             .bg(look.c(|p| p.stage).opacity(0.78))
-            .font_family(look.mono_font())
+            .font_features(crate::fonts::tnum())
             .text_size(text::DETAIL)
             .text_color(look.c(|p| p.on_stage))
             .child(format_duration(d))
@@ -3403,7 +3543,7 @@ fn card_thumb(
 fn card_detail_line(clip: &Clip, look: &Look) -> impl IntoElement {
     div()
         .truncate()
-        .font_family(look.mono_font())
+        .font_features(crate::fonts::tnum())
         .text_size(text::DETAIL)
         .text_color(look.c(|p| p.text_muted))
         .child(card_detail(clip))
@@ -3423,20 +3563,21 @@ impl RevryApp {
     }
 
     /// Handle a window close (`X`) request. Returns `true` to allow the window
-    /// to close immediately, or `false` to intercept (showing the one-time
-    /// dialog or shutting down the daemon first).
+    /// to close immediately, or `false` to intercept (showing the Close Revry
+    /// dialog or shutting down the daemon first). With no choice saved
+    /// (Ask), the dialog shows only while the buffer or a recording runs.
     pub fn on_close_requested(&mut self, cx: &mut Context<Self>) -> bool {
         if self.force_close {
             return true;
         }
         match self.prefs.close_action {
-            None => {
+            None if self.capture_label().is_some() => {
                 self.close_dialog = true;
-                self.close_leaving = false;
+                self.close_remember = false;
                 cx.notify();
                 false
             }
-            Some(CloseAction::Tray) => true,
+            None | Some(CloseAction::Tray) => true,
             Some(CloseAction::Quit) => {
                 self.quit_completely(cx);
                 false
@@ -3444,43 +3585,37 @@ impl RevryApp {
         }
     }
 
+    /// What runs now, for the close dialog: the buffer length or the
+    /// recording time. `None` when nothing records.
+    fn capture_label(&self) -> Option<String> {
+        let DaemonState::Running(s) = &self.daemon else {
+            return None;
+        };
+        if s.recording {
+            Some(format_duration(std::time::Duration::from_secs(
+                s.recording_seconds.into(),
+            )))
+        } else {
+            (s.buffering && !s.paused && !s.halted).then(|| self.daemon.short())
+        }
+    }
+
     pub fn close_dialog_open(&self) -> bool {
         self.close_dialog
     }
 
-    /// Fade the close dialog out (Panel role), then drop it.
     fn hide_close_dialog(&mut self, cx: &mut Context<Self>) {
-        if !self.close_dialog || self.close_leaving {
-            return;
-        }
-        let motion = Motion::Panel.duration(cx.reduce_motion());
-        if motion.is_zero() {
+        if self.close_dialog {
             self.close_dialog = false;
             cx.notify();
-            return;
         }
-        self.close_leaving = true;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(motion).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.close_leaving {
-                    this.close_dialog = false;
-                    this.close_leaving = false;
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
     }
 
     fn choose_close_action(&mut self, action: CloseAction, cx: &mut Context<Self>) {
-        // A leaving dialog ignores clicks.
-        if self.close_leaving {
-            return;
+        if self.close_remember {
+            self.prefs.close_action = Some(action);
+            self.save_prefs();
         }
-        self.prefs.close_action = Some(action);
-        self.save_prefs();
         self.hide_close_dialog(cx);
         match action {
             CloseAction::Tray => {
@@ -3513,101 +3648,79 @@ impl RevryApp {
         cx.notify();
     }
 
+    /// The Close Revry dialog: keep recording in the tray or quit.
     fn render_close_dialog(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.close_dialog {
             return None;
         }
-        let reduce = cx.reduce_motion();
-        let card = v_flex()
-            .id("close-dialog")
-            .w(size::DIALOG_W)
-            .p(space::XL)
+        let running = self.capture_label().unwrap_or_default();
+        let body = v_flex()
             .gap(space::MD)
-            .bg(look.c(|p| p.panel))
-            .border_1()
-            .border_color(look.c(|p| p.border))
-            .rounded(size::RADIUS_LG)
-            .child(
-                div()
-                    .text_size(text::TITLE)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(look.c(|p| p.text))
-                    .child(t("Close Revry?")),
-            )
             .child(
                 div()
                     .text_size(text::BODY)
                     .text_color(look.c(|p| p.text_muted))
-                    .child(t("Choose what happens when you click the close button. \
-                                     You can change this anytime in Settings.")),
+                    .child(tf(
+                        "Revry is recording ({0}). Keep recording in the background or quit completely?",
+                        &[&running],
+                    )),
             )
             .child(
-                v_flex()
-                    .gap(space::SM)
-                    .pt(space::XS)
-                    .child(
-                        Button::new("close-choice-tray")
-                            .primary()
-                            .w_full()
-                            .label(t("Minimize to tray (keep recording)"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.choose_close_action(CloseAction::Tray, cx)
-                            })),
-                    )
-                    .child(
-                        Button::new("close-choice-quit")
-                            .outline()
-                            .w_full()
-                            .label(t("Quit Revry completely"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.choose_close_action(CloseAction::Quit, cx)
-                            })),
-                    )
-                    .child(
-                        Button::new("close-choice-cancel")
-                            .ghost()
-                            .w_full()
-                            .label(t("Cancel"))
-                            .on_click(cx.listener(|this, _, _, cx| this.hide_close_dialog(cx))),
-                    ),
+                gpui_kit::component::checkbox::Checkbox::new("close-remember")
+                    .label(t("Remember my choice (changeable in Settings)"))
+                    .checked(self.close_remember)
+                    .on_click(cx.listener(|this, on: &bool, _, cx| {
+                        this.close_remember = *on;
+                        cx.notify();
+                    })),
+            );
+        let footer = h_flex()
+            .child(
+                Button::new("close-choice-cancel")
+                    .outline()
+                    .label(t("Cancel"))
+                    .on_click(cx.listener(|this, _, _, cx| this.hide_close_dialog(cx))),
             )
-            .test_support();
-        let scrim = div()
-            .id("close-dialog-overlay")
-            .absolute()
-            .inset_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(gpui_kit::black().opacity(0.6))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            // The card rises in once; while leaving it only fades with the
-            // scrim, so it does not replay its entrance.
-            .child(if self.close_leaving {
-                card.into_any_element()
-            } else {
-                enter(card, "close-dialog-card", reduce)
-            });
-        // The scrim fades in; on close it fades out with the card.
-        if !self.close_leaving {
-            return Some(super::stage::reveal(scrim, "close-dialog-in", cx));
-        }
-        Some(
-            scrim
-                .with_animation(
-                    "close-dialog-out",
-                    Animation::new(Motion::Panel.duration(reduce)).with_easing(Motion::ease),
-                    |el, t| el.opacity(1.0 - t),
-                )
-                .into_any_element(),
-        )
+            .child(div().flex_1())
+            .child(
+                Button::new("close-choice-quit")
+                    .outline()
+                    .label(t("Quit Revry"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.choose_close_action(CloseAction::Quit, cx)
+                    })),
+            )
+            .child(
+                Button::new("close-choice-tray")
+                    .primary()
+                    .label(t("Minimize to Tray"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.choose_close_action(CloseAction::Tray, cx)
+                    })),
+            );
+        Some(modal(
+            "close-dialog",
+            Some(Icon::new(IconName::TriangleAlert)),
+            t("Close Revry?"),
+            size::DIALOG_W,
+            body,
+            Some(footer),
+            cx.listener(|this, _, _, cx| this.hide_close_dialog(cx)),
+            look,
+            cx.reduce_motion(),
+        ))
     }
 
-    /// Escape: close the close dialog, leave full screen, else close the rename field, else the popover or message of the
+    /// Escape: close the close or help dialog, leave full screen, else close the rename field, else the popover or message of the
     /// stage, else leave the clip. On the Library page it does nothing.
     fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.close_dialog {
             self.hide_close_dialog(cx);
+            return;
+        }
+        if self.help_open {
+            self.help_open = false;
+            cx.notify();
             return;
         }
         if self.confirm_delete {
@@ -3647,24 +3760,24 @@ impl RevryApp {
         }
     }
 
-    /// The rail, the page and the update note.
-    fn render_shell(&self, look: &Look, page: AnyElement, cx: &mut Context<Self>) -> AnyElement {
+    /// The top bar, the page and the update note.
+    fn render_shell(
+        &self,
+        look: &Look,
+        page: AnyElement,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         v_flex()
             .size_full()
+            .child(self.render_top_bar(TopBar::Full, look, window, cx))
             .child(
-                h_flex()
+                div()
                     .flex_1()
                     .min_h_0()
-                    .items_start()
-                    .child(self.render_rail(look, cx))
-                    .child(
-                        div()
-                            .flex_1()
-                            .h_full()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .child(page),
-                    ),
+                    .w_full()
+                    .overflow_hidden()
+                    .child(page),
             )
             .children(self.render_crash(look, cx))
             .children(self.render_update(look, cx))
@@ -3710,18 +3823,22 @@ impl Render for RevryApp {
         // The page enters once when the page changes (Enter role): the
         // final layout is built first, then one animation runs.
         let body = match (&self.screen, &self.setup) {
-            (Screen::Wizard, Some(setup)) => enter(
-                div().size_full().child(setup.clone()),
-                ("page", 1usize),
-                reduce,
-            ),
+            (Screen::Wizard, Some(setup)) => v_flex()
+                .size_full()
+                .child(self.render_top_bar(TopBar::Minimal, &look, window, cx))
+                .child(enter(
+                    div().flex_1().min_h_0().w_full().child(setup.clone()),
+                    ("page", 1usize),
+                    reduce,
+                ))
+                .into_any_element(),
             (Screen::Settings, Some(setup)) => {
                 let page = enter(
                     div().size_full().child(setup.clone()),
                     ("page", 2usize),
                     reduce,
                 );
-                self.render_shell(&look, page, cx)
+                self.render_shell(&look, page, window, cx)
             }
             _ if fullscreen => div()
                 .size_full()
@@ -3733,7 +3850,7 @@ impl Render for RevryApp {
                     Page::Clip => (4usize, self.render_clip_page(&look, cx)),
                 };
                 let page = enter(div().size_full().child(page), ("page", key), reduce);
-                self.render_shell(&look, page, cx)
+                self.render_shell(&look, page, window, cx)
             }
         };
         div()
@@ -3743,7 +3860,7 @@ impl Render for RevryApp {
             .size_full()
             .bg(look.c(|p| p.canvas))
             .text_color(look.c(|p| p.text))
-            .font_family(look.ui_font())
+            .font_family(crate::fonts::FAMILY)
             .on_action(cx.listener(|this, _: &TogglePlay, _, cx| {
                 this.on_stage(cx, |s, cx| s.toggle_play(cx));
             }))
@@ -3838,20 +3955,21 @@ impl Render for RevryApp {
                     this.select_all(cx)
                 }
             }))
-            .on_action(cx.listener(|this, _: &ThemeOledPitch, w, cx| {
-                this.set_look(Some(ThemeName::OledPitch), None, w, cx)
-            }))
-            .on_action(cx.listener(|this, _: &ThemeStudioCharcoal, w, cx| {
-                this.set_look(Some(ThemeName::StudioCharcoal), None, w, cx)
-            }))
-            .on_action(cx.listener(|this, _: &ThemeDaylightPaper, w, cx| {
-                this.set_look(Some(ThemeName::DaylightPaper), None, w, cx)
-            }))
-            .on_action(cx.listener(|this, _: &TypePresetA, w, cx| {
-                this.set_look(None, Some(TypePreset::A), w, cx)
-            }))
-            .on_action(cx.listener(|this, _: &TypePresetB, w, cx| {
-                this.set_look(None, Some(TypePreset::B), w, cx)
+            .on_action(
+                cx.listener(|this, _: &ThemeOled, w, cx| this.set_look(ThemeName::Oled, w, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &ThemeDark, w, cx| this.set_look(ThemeName::Dark, w, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &ThemeLight, w, cx| this.set_look(ThemeName::Light, w, cx)),
+            )
+            .on_action(cx.listener(|this, _: &ShowHelp, _, cx| {
+                // Not over the wizard, which has no help button.
+                if this.screen != Screen::Wizard {
+                    this.help_open = !this.help_open;
+                    cx.notify();
+                }
             }))
             .on_action(cx.listener(|this, _: &StartDaemon, _, cx| {
                 this.run_footer_action(FooterAction::StartDaemon, cx)
@@ -3865,6 +3983,7 @@ impl Render for RevryApp {
             .on_action(cx.listener(|this, _: &PrevClip, _, cx| this.step_clip(false, cx)))
             .on_action(cx.listener(|this, _: &NextClip, _, cx| this.step_clip(true, cx)))
             .child(body)
+            .children(self.render_help(&look, cx))
             .children(self.render_close_dialog(&look, cx))
             .children(self.render_delete_dialog(&look, cx))
     }

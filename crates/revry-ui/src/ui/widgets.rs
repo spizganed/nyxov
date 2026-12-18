@@ -6,13 +6,13 @@ use gpui_kit::TestSupportExt;
 use gpui_kit::base::{Spring, spring};
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
-use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_flex};
+use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{Animation, AnimationExt, AnyElement};
 use gpui_kit::{
-    App, ClipboardItem, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement,
-    ParentElement, Rems, RenderOnce, SharedString, Stateful, Styled, Window, div, relative, rems,
-    transparent_black,
+    App, ClickEvent, ClipboardItem, Div, ElementId, FontWeight, Hsla, InteractiveElement,
+    IntoElement, MouseButton, ParentElement, Rems, RenderOnce, SharedString, Stateful, Styled,
+    Window, div, relative, rems, transparent_black,
 };
 
 use crate::assets::{PENCIL, TRASH};
@@ -88,7 +88,7 @@ pub fn keycap(label: impl Into<SharedString>, look: &Look) -> Div {
         .border_color(look.c(|p| p.border))
         .rounded(size::RADIUS)
         .bg(look.c(|p| p.panel))
-        .font_family(look.mono_font())
+        .font_features(crate::fonts::tnum())
         .text_size(text::DETAIL)
         .text_color(look.c(|p| p.text))
         .child(label.into())
@@ -456,7 +456,7 @@ pub fn command_box(id: &'static str, command: String, look: &Look) -> Div {
                 .bg(look.c(|p| p.canvas))
                 .border_1()
                 .border_color(look.c(|p| p.border))
-                .font_family(look.mono_font())
+                .font_features(crate::fonts::tnum())
                 .text_size(text::DETAIL)
                 .text_color(look.c(|p| p.text))
                 .child(command.clone()),
@@ -496,14 +496,11 @@ pub fn error_line(
         .child(div().flex_1().min_w_0().child(text_.into()))
 }
 
-/// Filled red star colour for favorited clips.
-pub const FAVORITE_RED: u32 = 0xe5484d;
-
-/// Star icon for a clip's favorite state: filled red when favorited, muted
-/// high-contrast outline when not.
+/// Star icon for a clip's favorite state: filled with the accent when
+/// favorited, muted high-contrast outline when not.
 pub fn favorite_icon(favorited: bool, look: &Look) -> Icon {
     if favorited {
-        Icon::new(IconName::StarFill).text_color(gpui_kit::rgb(FAVORITE_RED))
+        Icon::new(IconName::StarFill).text_color(look.accent())
     } else {
         Icon::new(IconName::Star).text_color(Look::mix(
             look.c(|p| p.text_muted),
@@ -594,11 +591,7 @@ pub fn clip_menu(
                 } else {
                     look.c(|p| p.text)
                 };
-                let icon_color = if red_icon {
-                    gpui_kit::rgb(FAVORITE_RED).into()
-                } else {
-                    color
-                };
+                let icon_color = if red_icon { look.accent() } else { color };
                 h_flex()
                     .gap(space::SM)
                     .py(space::XS)
@@ -654,4 +647,190 @@ pub fn clip_menu(
         true,
         false,
     ))
+}
+
+/// A flat dialog (the modal standard): a centered panel card with a
+/// hairline border and a solid accent top edge over a dimmed backdrop, a
+/// title row with `×`, the body and an optional footer row. The host closes
+/// it on Esc (its `Dismiss`) and on `on_close` (`×`).
+#[allow(clippy::too_many_arguments)]
+pub fn modal(
+    id: &'static str,
+    icon: Option<Icon>,
+    title: impl Into<SharedString>,
+    width: Rems,
+    body: impl IntoElement,
+    footer: Option<Div>,
+    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    look: &Look,
+    reduce: bool,
+) -> AnyElement {
+    let card = v_flex()
+        .id(id)
+        .w(width)
+        .max_w_full()
+        .bg(look.c(|p| p.panel))
+        .border_1()
+        .border_color(look.c(|p| p.border))
+        .rounded(size::RADIUS_LG)
+        .overflow_hidden()
+        .child(div().w_full().h(size::ACCENT_EDGE).bg(look.accent()))
+        .child(
+            h_flex()
+                .gap(space::SM)
+                .pl(space::LG)
+                .pr(space::SM)
+                .py(space::SM)
+                .children(icon.map(|i| i.text_color(look.c(|p| p.text))))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(text::TITLE)
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(look.c(|p| p.text))
+                        .child(title.into()),
+                )
+                .child(
+                    Button::new(SharedString::from(format!("{id}-close")))
+                        .ghost()
+                        .small()
+                        .icon(IconName::Close)
+                        .tooltip(t("Close (Esc)"))
+                        .on_click(on_close),
+                ),
+        )
+        .child(div().px(space::LG).pb(space::LG).child(body))
+        .when_some(footer, |el, footer| {
+            el.child(
+                footer
+                    .px(space::LG)
+                    .py(space::MD)
+                    .gap(space::SM)
+                    .border_t_1()
+                    .border_color(look.c(|p| p.border)),
+            )
+        })
+        .test_support();
+    div()
+        .id(SharedString::from(format!("{id}-backdrop")))
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .p(space::LG)
+        .bg(gpui_kit::black().opacity(0.6))
+        // The page behind takes no click while the dialog is open.
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(enter(card, SharedString::from(format!("{id}-in")), reduce))
+        .into_any_element()
+}
+
+/// A short message (the toast standard). The host keeps it and hides it
+/// after `SNACK_HIDE` (an error stays until closed).
+pub struct Toast {
+    pub id: u64,
+    pub error: bool,
+    pub text: SharedString,
+    /// The toast fades out before it goes.
+    pub leaving: bool,
+}
+
+impl Toast {
+    pub fn new(id: u64, error: bool, text: impl Into<SharedString>) -> Self {
+        Self {
+            id,
+            error,
+            text: text.into(),
+            leaving: false,
+        }
+    }
+
+    /// The flat card at the bottom right of the parent (which must be
+    /// `relative`): a hairline border, a solid accent left edge (danger for
+    /// an error), the text, an optional inline `action` (Undo, Open) and
+    /// `×`. `name` prefixes the element ids (`{name}`, `{name}-text`,
+    /// `{name}-close`).
+    pub fn render(
+        &self,
+        name: &'static str,
+        action: Option<Button>,
+        on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+        look: &Look,
+        reduce: bool,
+    ) -> AnyElement {
+        let (edge, color) = if self.error {
+            (look.c(|p| p.danger_text), look.c(|p| p.danger_text))
+        } else {
+            (look.accent(), look.c(|p| p.text))
+        };
+        let card = h_flex()
+            .id(name)
+            .max_w(size::TOAST_W)
+            .gap(space::SM)
+            .pl(space::MD)
+            .pr(space::XS)
+            .py(space::XS)
+            .bg(look.c(|p| p.panel))
+            .border_1()
+            .border_color(look.c(|p| p.border))
+            .rounded(size::RADIUS)
+            .when(self.error, |el| {
+                el.child(Icon::new(IconName::TriangleAlert).small().text_color(color))
+            })
+            .child(
+                div()
+                    .id(SharedString::from(format!("{name}-text")))
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(text::BODY)
+                    .text_color(color)
+                    .child(self.text.clone())
+                    .test_support(),
+            )
+            .children(action)
+            .child(
+                Button::new(SharedString::from(format!("{name}-close")))
+                    .ghost()
+                    .small()
+                    .icon(IconName::Close)
+                    .tooltip(t("Close"))
+                    .on_click(on_close),
+            )
+            .test_support();
+        // The accent edge: GPUI draws one border colour, so the left edge
+        // is a bar of its own over the border.
+        let card = div().relative().child(card).child(
+            div()
+                .absolute()
+                .left_0()
+                .top_0()
+                .bottom_0()
+                .w(size::ACCENT_EDGE)
+                .rounded_l(size::RADIUS)
+                .bg(edge),
+        );
+        let card = if self.leaving {
+            card.with_animation(
+                SharedString::from(format!("{name}-out-{}", self.id)),
+                Animation::new(Motion::Panel.duration(reduce)).with_easing(Motion::ease),
+                |el, t| el.opacity(1.0 - t),
+            )
+            .into_any_element()
+        } else {
+            enter(
+                card,
+                SharedString::from(format!("{name}-in-{}", self.id)),
+                reduce,
+            )
+        };
+        div()
+            .absolute()
+            .bottom_0()
+            .right_0()
+            .p(space::LG)
+            .child(card)
+            .into_any_element()
+    }
 }

@@ -98,7 +98,7 @@ impl Stage {
                 el.child(
                     div()
                         .id("size-estimate")
-                        .font_family(look.mono_font())
+                        .font_features(crate::fonts::tnum())
                         .text_size(text::DETAIL)
                         .text_color(look.c(|p| p.text_muted))
                         .child(tf("Original quality ≈ {0}", &[&format_size(bytes)]))
@@ -183,7 +183,7 @@ impl Stage {
                 .child(div().text_color(look.c(|p| p.text_muted)).child(label))
                 .child(
                     div()
-                        .font_family(look.mono_font())
+                        .font_features(crate::fonts::tnum())
                         .text_color(look.c(|p| p.text))
                         .child(value),
                 )
@@ -643,7 +643,7 @@ impl Stage {
                     .child(div().w(size::HAIRLINE).h_full().bg(look.c(|p| p.tick)))
                     .child(
                         div()
-                            .font_family(look.mono_font())
+                            .font_features(crate::fonts::tnum())
                             .text_size(text::DETAIL)
                             .text_color(look.c(|p| p.text_muted))
                             .child(label),
@@ -773,7 +773,7 @@ impl Stage {
                         )
                         .child(
                             div()
-                                .font_family(look.mono_font())
+                                .font_features(crate::fonts::tnum())
                                 .text_size(text::DETAIL)
                                 .text_color(look.c(|p| p.text_muted))
                                 .whitespace_nowrap()

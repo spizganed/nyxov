@@ -13,7 +13,7 @@ use revry_ui::edit::SaveBlock;
 use revry_ui::library::SortKey;
 use revry_ui::prefs::Prefs;
 use revry_ui::tokens::{Look, ThemeName};
-use revry_ui::ui::{self, DeckTab, Step, ThemeDaylightPaper};
+use revry_ui::ui::{self, DeckTab, Step, ThemeLight};
 use revry_ui::update::{InstallKind, UpdateMode, UpdateState};
 use revry_ui::{AppOptions, RevryApp};
 
@@ -109,9 +109,9 @@ async fn empty_library_says_how_to_save_a_clip(cx: &mut TestAppContext) {
         assert!(window.find("library-empty").visible());
         assert!(window.try_find("clip-grid").is_none());
         assert!(window.try_find("clip-count").is_some());
-        // No daemon: the footer offers Start.
+        // No daemon: the top bar offers Start.
         assert!(window.find("status-text").visible());
-        assert!(window.find("daemon-action").visible());
+        assert!(window.find("daemon-start").visible());
     })
     .unwrap();
     cx.update(|cx| assert!(app.read(cx).clips().is_empty()));
@@ -140,9 +140,9 @@ async fn arrow_keys_select_enter_opens_and_escape_goes_back(cx: &mut TestAppCont
     cx.update(|cx| {
         let app = app.read(cx);
         assert_eq!(app.clips().len(), 3);
-        // 1280 px minus the rail (79 px) and the padding (54 px) hold 4
-        // cards of 16 rem with 14 px gaps (14.4 px rem).
-        assert_eq!(app.columns(), 4);
+        // 1280 px minus the padding (54 px) hold 5 cards of 16 rem with
+        // 14 px gaps (14.4 px rem).
+        assert_eq!(app.columns(), 5);
         let second = &app.clips()[1];
         assert_eq!(second.title, "14:03:22");
         assert_eq!(app.selected(), Some(second.path.as_path()));
@@ -212,23 +212,23 @@ async fn arrow_keys_select_enter_opens_and_escape_goes_back(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
-async fn the_rail_reaches_the_library_and_settings(cx: &mut TestAppContext) {
+async fn the_top_bar_reaches_the_library_and_settings(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     cx.update(|cx| cx.set_reduce_motion(true));
     let (handle, app) = open(options(dir.path(), cache.path()), cx).await;
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert!(window.find("rail").visible());
-        window.click("rail-settings", cx);
+        assert!(window.find("title-bar").visible());
+        window.click("nav-settings", cx);
         window.render_frame(cx);
-        // The rail stays on the settings page.
-        assert!(window.find("rail-library").visible());
+        // The top bar stays on the settings page.
+        assert!(window.find("nav-clips").visible());
     })
     .unwrap();
     cx.update(|cx| assert_eq!(app.read(cx).screen(), ui::Screen::Settings));
     cx.update_window(handle, |_, window, cx| {
-        window.click("rail-library", cx);
+        window.click("nav-clips", cx);
         window.render_frame(cx);
         assert!(window.find("library-empty").visible());
     })
@@ -279,7 +279,7 @@ async fn daemon_states_change_the_footer(cx: &mut TestAppContext) {
     });
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        // Recording: Pause action is offered in the footer.
+        // Recording: Pause action is offered in the top bar.
         assert!(window.find("daemon-action").visible());
     })
     .unwrap();
@@ -288,7 +288,9 @@ async fn daemon_states_change_the_footer(cx: &mut TestAppContext) {
     });
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find("daemon-action").disabled(), Some(true));
+        // Stopped: one status pill with Start, no capture buttons.
+        assert!(window.try_find("daemon-action").is_none());
+        assert!(window.try_find("record-toggle").is_none());
         // Start with a missing binary reports the error, not a crash.
         window.click("daemon-start", cx);
     })
@@ -315,10 +317,10 @@ async fn record_button_follows_the_recording(cx: &mut TestAppContext) {
         recording_seconds: if recording { 75 } else { 0 },
         recording_path: Some(rec.clone()),
     };
-    // Offline: the button shows, disabled.
+    // Offline: no button; the top bar shows the daemon status.
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find("record-toggle").disabled(), Some(true));
+        assert!(window.try_find("record-toggle").is_none());
         assert!(window.try_find("recording-time").is_none());
     })
     .unwrap();
@@ -353,7 +355,7 @@ async fn record_button_follows_the_recording(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find("record-toggle").disabled(), Some(true));
+        assert!(window.try_find("record-toggle").is_none());
     })
     .unwrap();
 }
@@ -363,14 +365,14 @@ async fn theme_action_changes_the_look(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     let (handle, _app) = open(options(dir.path(), cache.path()), cx).await;
-    cx.update(|cx| assert_eq!(Look::global(cx).theme, ThemeName::StudioCharcoal));
+    cx.update(|cx| assert_eq!(Look::global(cx).theme, ThemeName::Oled));
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        window.dispatch_action(Box::new(ThemeDaylightPaper), cx);
+        window.dispatch_action(Box::new(ThemeLight), cx);
     })
     .unwrap();
     cx.run_until_parked();
-    cx.update(|cx| assert_eq!(Look::global(cx).theme, ThemeName::DaylightPaper));
+    cx.update(|cx| assert_eq!(Look::global(cx).theme, ThemeName::Light));
 }
 
 /// A real clip: `secs` of 320x180 MPEG-4 video at 30 fps with a keyframe
@@ -900,7 +902,10 @@ async fn wizard_opens_on_first_launch_and_walks_the_steps(cx: &mut TestAppContex
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.find("wizard").visible());
-        assert!(window.try_find("rail").is_none(), "no library behind it");
+        assert!(
+            window.try_find("nav-clips").is_none(),
+            "no library behind it"
+        );
         assert_eq!(window.find("wizard-back").disabled(), Some(true));
         // Card 1 asks what to record. Specific apps without an app blocks Next and says why.
         window.click(("capture-mode", 1usize), cx);
@@ -2217,7 +2222,7 @@ async fn off_mode_makes_no_request(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn window_options_uses_desktop_app_id(cx: &mut TestAppContext) {
     cx.update(|cx| {
-        let opts = ui::window_options(cx);
+        let opts = ui::window_options(true, cx);
         assert_eq!(opts.app_id.as_deref(), Some("dev.revry.Revry"));
     });
 }

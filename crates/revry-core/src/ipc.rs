@@ -19,7 +19,7 @@ pub const MAX_FRAME_SIZE: u32 = 1024 * 1024;
 /// The frame format version. `postcard` is not self-describing, so bump
 /// this when `Request` or `Response` change. A peer with another version
 /// gets a clear error, not a garbled message.
-pub const PROTOCOL_VERSION: u8 = 3;
+pub const PROTOCOL_VERSION: u8 = 4;
 
 /// A command from a client to the daemon. Add new variants at the end:
 /// `stop_outdated` relies on `Shutdown` keeping its index.
@@ -70,6 +70,32 @@ pub struct ShrinkEdit {
     /// Slower encode with more quality per bit: 2-pass software, or the
     /// multipass mode of the GPU encoder.
     pub high_efficiency: bool,
+    /// Container and codecs of the output.
+    #[serde(default)]
+    pub format: ShrinkFormat,
+}
+
+/// Container and codecs of a Shrink output.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ShrinkFormat {
+    /// H.264 + Opus in MP4: plays in Discord, browsers and phones.
+    #[default]
+    Mp4,
+    /// H.264 + Opus in Matroska.
+    Mkv,
+    /// AV1 + Opus in WebM.
+    WebM,
+}
+
+impl ShrinkFormat {
+    /// File extension of the output, without the dot.
+    pub fn ext(self) -> &'static str {
+        match self {
+            Self::Mp4 => "mp4",
+            Self::Mkv => "mkv",
+            Self::WebM => "webm",
+        }
+    }
 }
 
 /// What `Request::Record` does.
@@ -598,6 +624,7 @@ mod tests {
                     segments_ns: vec![(0, 1_500_000_000), (3_000_000_000, 9_000_000_000)],
                     tracks: vec![(1, 0), (2, 150)],
                     high_efficiency: true,
+                    format: ShrinkFormat::WebM,
                 },
             },
         ] {

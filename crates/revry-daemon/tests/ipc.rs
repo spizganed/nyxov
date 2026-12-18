@@ -308,6 +308,7 @@ fn shrink_runs_in_a_child_process() {
             segments_ns: vec![(500_000_000, 1_500_000_000)],
             tracks: Vec::new(),
             high_efficiency: true,
+            ..Default::default()
         },
     }) else {
         panic!("shrink with an edit failed");

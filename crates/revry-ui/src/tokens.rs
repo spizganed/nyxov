@@ -1,80 +1,53 @@
 //! Design tokens. This is the only module that holds colours, sizes,
 //! type and durations. Screens read them from here and do not use literals.
 //!
-//! Visual identity: "Tactile Broadcast Hardware" (spec section 3.2). Soft
-//! surfaces: a card sits one step above the page with a 1 px hairline and
-//! a faint shadow that grows under the pointer. No gradients, no glows.
-//! Signal Vermilion marks live recording, the playhead and the selected
-//! card. Emerald marks only "Recommended".
+//! Visual identity: strictly flat. Solid surfaces, 1 px hairlines, no
+//! gradients, glows or drop shadows. The accent (`ui.toml` `accent`, Crimson
+//! by default) marks live recording, the playhead, active pills and the
+//! selected card. Emerald marks only "Recommended".
 
 use std::time::Duration;
 
 use gpui_kit::base::Spring;
 use gpui_kit::component::theme::{Theme, ThemeMode};
-use gpui_kit::{App, BoxShadow, Global, Hsla, Pixels, Rems, Rgba, Window, point, px, rems, rgb};
+use gpui_kit::{App, Global, Hsla, Pixels, Rems, Rgba, Window, px, rems, rgb};
 use serde::{Deserialize, Serialize};
 
-/// The three built-in themes.
+/// The three built-in themes. The aliases read the names that older
+/// `ui.toml` files hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ThemeName {
-    OledPitch,
     #[default]
-    StudioCharcoal,
-    DaylightPaper,
+    #[serde(alias = "oled-pitch", alias = "oled_pitch", alias = "OledPitch")]
+    Oled,
+    #[serde(
+        alias = "studio-charcoal",
+        alias = "studio_charcoal",
+        alias = "StudioCharcoal"
+    )]
+    Dark,
+    #[serde(
+        alias = "daylight-paper",
+        alias = "daylight_paper",
+        alias = "DaylightPaper"
+    )]
+    Light,
 }
 
 impl ThemeName {
-    pub const ALL: [Self; 3] = [Self::OledPitch, Self::StudioCharcoal, Self::DaylightPaper];
+    pub const ALL: [Self; 3] = [Self::Oled, Self::Dark, Self::Light];
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::OledPitch => crate::i18n::t("OLED Pitch"),
-            Self::StudioCharcoal => crate::i18n::t("Studio Charcoal"),
-            Self::DaylightPaper => crate::i18n::t("Daylight Paper"),
+            Self::Oled => "OLED",
+            Self::Dark => crate::i18n::t("Dark"),
+            Self::Light => crate::i18n::t("Light"),
         }
     }
 
     pub fn is_dark(self) -> bool {
-        !matches!(self, Self::DaylightPaper)
-    }
-}
-
-/// The two type presets (spec section 3.2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum TypePreset {
-    /// Ubuntu and Cascadia Mono.
-    #[default]
-    A,
-    /// Inter and JetBrains Mono.
-    B,
-}
-
-impl TypePreset {
-    pub const ALL: [Self; 2] = [Self::A, Self::B];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::A => "Ubuntu + Cascadia Mono",
-            Self::B => "Inter + JetBrains Mono",
-        }
-    }
-
-    /// Font family for interface text.
-    pub fn ui_family(self) -> &'static str {
-        match self {
-            Self::A => "Ubuntu",
-            Self::B => "Inter",
-        }
-    }
-
-    /// Font family for every number: timecodes, sizes, fps, bitrate.
-    pub fn mono_family(self) -> &'static str {
-        match self {
-            Self::A => "Cascadia Mono",
-            Self::B => "JetBrains Mono",
-        }
+        !matches!(self, Self::Light)
     }
 }
 
@@ -124,19 +97,21 @@ pub struct Palette {
     pub text_muted: u32,
     /// Row or control under the pointer.
     pub hover: u32,
-    /// Card under the pointer. In a dark theme it is the hover colour; in a
-    /// light theme the card stays white and only its shadow grows.
+    /// Card under the pointer.
     pub lift: u32,
     /// Row or control while it is pressed.
     pub pressed: u32,
-    /// Fill of a selected item (segment, pill, nav item, row): a
-    /// Vermilion tint. Its edge is `signal_text`.
+    /// Fill of a selected item (segment, pill, nav item, row): an accent
+    /// tint. Its edge is `signal_text`.
     pub selected: u32,
-    /// Signal Vermilion fill: the REC dot, the playhead, trim handles.
+    /// The accent fill (`ui.toml` `accent`): the REC dot, the playhead,
+    /// trim handles, active pills, primary buttons.
     pub signal: u32,
-    /// Vermilion for text. It is darker than `signal` in a light theme to
-    /// keep 4.5:1 contrast.
+    /// The accent for text and edges, moved toward the text colour until it
+    /// keeps 4.5:1 contrast on every surface.
     pub signal_text: u32,
+    /// Text on the accent fill: white or near black, by luminance.
+    pub on_signal: u32,
     /// Emerald fill, only for "Recommended".
     pub recommended: u32,
     /// The Emerald fill under the pointer or pressed.
@@ -157,27 +132,33 @@ pub struct Palette {
     pub tick: u32,
 }
 
-const SIGNAL_VERMILION: u32 = 0xFF453A;
+/// The default accent (Crimson).
+pub const DEFAULT_ACCENT: u32 = 0xE53935;
 const EMERALD: u32 = 0x22C55E;
 const EMERALD_HOVER: u32 = 0x16A34A;
 const EMERALD_TEXT: u32 = 0x052E16;
 const ON_STAGE: u32 = 0xF4F4F5;
+const WHITE: u32 = 0xFFFFFF;
+/// Near black text on a bright accent.
+const INK: u32 = 0x0B0B0D;
 
 impl ThemeName {
+    /// The palette with the default accent.
     pub fn palette(self) -> Palette {
-        match self {
-            Self::OledPitch => Palette {
-                canvas: 0x000000,
-                panel: 0x0B0B0D,
-                border: 0x1E1E22,
+        let base = match self {
+            Self::Oled => Palette {
+                canvas: 0x0B0B0D,
+                panel: 0x131317,
+                border: 0x242429,
                 text: 0xF4F4F5,
                 text_muted: 0x9D9DA6,
-                hover: 0x141417,
-                lift: 0x141417,
-                pressed: 0x1A1A1E,
-                selected: 0x371515,
-                signal: SIGNAL_VERMILION,
-                signal_text: SIGNAL_VERMILION,
+                hover: 0x18181D,
+                lift: 0x18181D,
+                pressed: 0x1E1E24,
+                selected: 0,
+                signal: 0,
+                signal_text: 0,
+                on_signal: 0,
                 recommended: EMERALD,
                 recommended_hover: EMERALD_HOVER,
                 recommended_text: EMERALD_TEXT,
@@ -187,18 +168,20 @@ impl ThemeName {
                 on_stage: ON_STAGE,
                 tick: 0x3A3A41,
             },
-            Self::StudioCharcoal => Palette {
-                canvas: 0x18191C,
-                panel: 0x202225,
-                border: 0x2E3136,
+            // Discord-style grey.
+            Self::Dark => Palette {
+                canvas: 0x313338,
+                panel: 0x2B2D31,
+                border: 0x3F4147,
                 text: 0xF2F3F5,
-                text_muted: 0xA8ABB2,
-                hover: 0x282A2E,
-                lift: 0x282A2E,
-                pressed: 0x2E3035,
-                selected: 0x442828,
-                signal: SIGNAL_VERMILION,
-                signal_text: 0xFF7A70,
+                text_muted: 0xB5BAC1,
+                hover: 0x393C41,
+                lift: 0x393C41,
+                pressed: 0x404249,
+                selected: 0,
+                signal: 0,
+                signal_text: 0,
+                on_signal: 0,
                 recommended: EMERALD,
                 recommended_hover: EMERALD_HOVER,
                 recommended_text: EMERALD_TEXT,
@@ -206,20 +189,21 @@ impl ThemeName {
                 focus: 0xF2F3F5,
                 stage: 0x000000,
                 on_stage: ON_STAGE,
-                tick: 0x4A4E55,
+                tick: 0x4E5058,
             },
-            Self::DaylightPaper => Palette {
-                canvas: 0xF5F5F4,
+            Self::Light => Palette {
+                canvas: 0xF4F4F5,
                 panel: 0xFFFFFF,
                 border: 0xE4E4E7,
                 text: 0x18181B,
                 text_muted: 0x5B5B63,
-                hover: 0xF2F2F3,
-                lift: 0xFFFFFF,
-                pressed: 0xEAEAEC,
-                selected: 0xFFECEB,
-                signal: SIGNAL_VERMILION,
-                signal_text: 0xC4291F,
+                hover: 0xF0F0F2,
+                lift: 0xF0F0F2,
+                pressed: 0xE6E6E9,
+                selected: 0,
+                signal: 0,
+                signal_text: 0,
+                on_signal: 0,
                 recommended: EMERALD,
                 recommended_hover: EMERALD_HOVER,
                 recommended_text: EMERALD_TEXT,
@@ -229,8 +213,56 @@ impl ThemeName {
                 on_stage: ON_STAGE,
                 tick: 0xC9C9CF,
             },
-        }
+        };
+        base.with_accent(DEFAULT_ACCENT)
     }
+}
+
+impl Palette {
+    /// Fill the accent roles from `accent` (`0xRRGGBB`).
+    pub fn with_accent(mut self, accent: u32) -> Self {
+        let tint = if luminance(self.panel) > 0.5 {
+            0.10
+        } else {
+            0.18
+        };
+        self.signal = accent;
+        self.selected = mix_rgb(self.panel, accent, tint);
+        let surfaces = [
+            self.canvas,
+            self.panel,
+            self.hover,
+            self.lift,
+            self.selected,
+        ];
+        self.signal_text = (0..=10)
+            .map(|step| mix_rgb(accent, self.text, step as f32 / 10.0))
+            .find(|c| surfaces.iter().all(|bg| contrast(*c, *bg) >= 4.5))
+            .unwrap_or(self.text);
+        self.on_signal = on_accent(accent);
+        self
+    }
+}
+
+/// The text colour for a fill of `accent`: white, or near black when the
+/// accent is bright (Pure White, Amber, Emerald, Cyan). The cut sits above
+/// the point where both contrasts are equal, so Crimson keeps white text.
+pub fn on_accent(accent: u32) -> u32 {
+    if luminance(accent) > 0.3 { INK } else { WHITE }
+}
+
+/// `#RRGGBB` (or `RRGGBB`) to `0xRRGGBB`.
+pub fn parse_hex(text: &str) -> Option<u32> {
+    revry_core::i18n::parse_hex_rgb(text)
+}
+
+/// `a` with `b` mixed in by `t` (0 to 1), per sRGB channel.
+fn mix_rgb(a: u32, b: u32, t: f32) -> u32 {
+    let ch = |shift: u32| {
+        let (x, y) = (((a >> shift) & 0xFF) as f32, ((b >> shift) & 0xFF) as f32);
+        ((x + (y - x) * t).round() as u32) << shift
+    };
+    ch(16) | ch(8) | ch(0)
 }
 
 /// Convert a palette value to a GPUI colour.
@@ -277,10 +309,16 @@ pub mod size {
     pub const HAIRLINE: Pixels = px(1.);
     /// The release notes in the update banner scroll past this height.
     pub const UPDATE_NOTES_H: Rems = rems(10.);
-    /// Navigation rail.
-    pub const RAIL: Rems = rems(5.5);
-    /// One item of the rail: an icon over its label.
-    pub const RAIL_ITEM_H: Rems = rems(3.75);
+    /// The custom top bar (38 px at 100 %).
+    pub const TOP_BAR: Rems = rems(2.625);
+    /// A pill of the top bar (capture status, Daemon stopped).
+    pub const PILL_H: Rems = rems(1.75);
+    /// The accent edge of a modal (top) and of a toast (left).
+    pub const ACCENT_EDGE: Pixels = px(2.);
+    /// Width of the Shortcuts & Help modal.
+    pub const HELP_W: Rems = rems(30.);
+    /// Width of a toast.
+    pub const TOAST_W: Rems = rems(26.);
     /// Smallest width of a clip card. The grid fits as many columns as
     /// the window allows and stretches the cards to fill the row.
     pub const CARD_MIN_W: Rems = rems(16.);
@@ -327,8 +365,9 @@ pub mod size {
     /// Smallest window.
     pub const WINDOW_MIN_W: Pixels = px(1040.);
     pub const WINDOW_MIN_H: Pixels = px(680.);
-    pub const WINDOW_W: Pixels = px(1440.);
-    pub const WINDOW_H: Pixels = px(880.);
+    /// Default window: a 16:9 preview beside the 300 px inspector.
+    pub const WINDOW_W: Pixels = px(1260.);
+    pub const WINDOW_H: Pixels = px(725.);
     /// Thumbnail file size in pixels: 16:9, sharp on a card of up to 21 rem
     /// at 1x.
     pub const THUMB_PX: (u32, u32) = (384, 216);
@@ -372,8 +411,7 @@ pub mod size {
     /// Save progress bar.
     pub const PROGRESS_W: Rems = rems(7.5);
     pub const PROGRESS_H: Rems = rems(0.3125);
-    /// Snackbar and popover widths.
-    pub const SNACK_W: Rems = rems(42.);
+    /// Popover width.
     pub const POPOVER_W: Rems = rems(23.);
     /// The list of running apps scrolls above this height.
     pub const PICKER_H: Rems = rems(22.);
@@ -407,10 +445,8 @@ pub mod size {
     pub const SEGMENT_MID_W: Rems = rems(5.5);
     /// A segment of the capture mode control ("Specific apps").
     pub const PROVIDER_W: Rems = rems(8.);
-    /// A theme segment of Appearance ("Studio Charcoal").
-    pub const THEME_W: Rems = rems(11.);
-    /// A type preset segment of Appearance ("Ubuntu + Cascadia Mono").
-    pub const PRESET_W: Rems = rems(15.5);
+    /// A theme segment of Appearance.
+    pub const THEME_W: Rems = rems(7.);
     /// Height of the step progress marks of the wizard.
     pub const STEP_LINE: Pixels = px(2.);
     /// Largest decoded picture. The decoder scales to the picture size on
@@ -422,8 +458,8 @@ pub mod size {
 pub const DIM_OUTSIDE: f32 = 0.72;
 /// Opacity of a trim handle under the pointer.
 pub const HANDLE_HOVER: f32 = 0.8;
-/// A success snackbar hides after this time. An error stays until closed.
-pub const SNACK_HIDE: Duration = Duration::from_secs(8);
+/// A success toast hides after this time. An error stays until closed.
+pub const SNACK_HIDE: Duration = Duration::from_secs(3);
 
 /// In full screen the player controls hide after this time without pointer
 /// movement.
@@ -527,24 +563,26 @@ pub const STATUS_POLL: Duration = Duration::from_millis(1000);
 /// How long the UI waits for a started daemon before it reports an error.
 pub const DAEMON_START_TIMEOUT: Duration = Duration::from_secs(6);
 
-/// The active look: theme, type preset and interface size. A GPUI global.
+/// The active look: theme, accent and interface size. A GPUI global.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Look {
     pub theme: ThemeName,
-    pub preset: TypePreset,
     pub scale: UiScale,
+    /// Tint the monochrome app icons (the `R` mark) with the accent.
+    pub tint_icons: bool,
     pub palette: Palette,
 }
 
 impl Global for Look {}
 
 impl Look {
-    pub fn new(theme: ThemeName, preset: TypePreset, scale: UiScale) -> Self {
+    /// `accent` is `0xRRGGBB`; see `parse_hex`.
+    pub fn new(theme: ThemeName, scale: UiScale, accent: u32, tint_icons: bool) -> Self {
         Self {
             theme,
-            preset,
             scale,
-            palette: theme.palette(),
+            tint_icons,
+            palette: theme.palette().with_accent(accent),
         }
     }
 
@@ -556,35 +594,29 @@ impl Look {
         color(value(&self.palette))
     }
 
-    /// The shadow of a card. `lift` is 0 at rest and 1 under the pointer.
-    /// A light theme needs a fainter shadow than a dark one.
-    pub fn card_shadow(&self, lift: f32) -> Vec<BoxShadow> {
-        let (rest, raised) = if self.theme.is_dark() {
-            (0.30, 0.55)
+    /// The accent fill.
+    pub fn accent(&self) -> Hsla {
+        self.c(|p| p.signal)
+    }
+
+    /// Text and icons on the accent fill.
+    pub fn on_accent(&self) -> Hsla {
+        self.c(|p| p.on_signal)
+    }
+
+    /// The colour of the monochrome `R` mark: the accent, or the default
+    /// red when icon tint is off.
+    pub fn logo(&self) -> Hsla {
+        if self.tint_icons {
+            self.accent()
         } else {
-            (0.06, 0.16)
-        };
-        let mix = |a: f32, b: f32| a + (b - a) * lift;
-        vec![BoxShadow {
-            color: color(0x000000).opacity(mix(rest, raised)),
-            offset: point(px(0.), px(mix(1., 6.))),
-            blur_radius: px(mix(3., 16.)),
-            spread_radius: px(0.),
-            inset: false,
-        }]
+            color(DEFAULT_ACCENT)
+        }
     }
 
     /// `base` with the colour of `over` mixed in by `amount` (0 to 1).
     pub fn mix(base: Hsla, over: Hsla, amount: f32) -> Hsla {
         base.blend(over.opacity(amount))
-    }
-
-    pub fn ui_font(&self) -> &'static str {
-        self.preset.ui_family()
-    }
-
-    pub fn mono_font(&self) -> &'static str {
-        self.preset.mono_family()
     }
 
     /// Install the look: the global, and the projection into the gpui-kit
@@ -598,13 +630,14 @@ impl Look {
         };
         Theme::change(mode, window, cx);
         let p = self.palette;
+        let accent_hover = Look::mix(color(p.signal), color(p.on_signal), 0.12);
         Theme::update(cx, |t| {
             let c = &mut t.colors;
             c.background = color(p.canvas);
             c.foreground = color(p.text);
             c.border = color(p.border);
             c.input = color(p.border);
-            c.ring = color(p.focus);
+            c.ring = color(p.signal);
             c.muted = color(p.hover);
             c.muted_foreground = color(p.text_muted);
             c.accent = color(p.hover);
@@ -616,14 +649,13 @@ impl Look {
             c.sidebar_border = color(p.border);
             c.sidebar_accent = color(p.hover);
             c.sidebar_accent_foreground = color(p.text);
-            c.sidebar_primary = color(p.text);
-            c.sidebar_primary_foreground = color(p.panel);
-            // Primary is neutral and high contrast. Vermilion is kept for
-            // live state and the deck.
-            c.primary = color(p.text);
-            c.primary_hover = color(p.text_muted);
-            c.primary_active = color(p.text_muted);
-            c.primary_foreground = color(p.canvas);
+            c.sidebar_primary = color(p.signal);
+            c.sidebar_primary_foreground = color(p.on_signal);
+            // Primary is the solid accent fill.
+            c.primary = color(p.signal);
+            c.primary_hover = accent_hover;
+            c.primary_active = accent_hover;
+            c.primary_foreground = color(p.on_signal);
             c.secondary = color(p.panel);
             c.secondary_hover = color(p.hover);
             c.secondary_active = color(p.pressed);
@@ -640,11 +672,23 @@ impl Look {
             c.scrollbar_thumb_hover = color(p.text_muted);
             c.selection = color(p.signal).opacity(0.3);
             c.caret = color(p.text);
-            t.font_family = self.preset.ui_family().into();
-            t.mono_font_family = self.preset.mono_family().into();
+            c.slider_bar = color(p.signal);
+            c.slider_thumb = color(p.signal);
+            c.switch = color(p.tick);
+            c.progress_bar = color(p.signal);
+            c.link = color(p.signal_text);
+            c.link_hover = color(p.signal_text);
+            c.link_active = color(p.signal_text);
+            c.title_bar = color(p.panel);
+            c.title_bar_border = color(p.border);
+            c.window_border = color(p.border);
+            c.overlay = color(0x000000).opacity(0.6);
+            t.font_family = crate::fonts::FAMILY.into();
+            t.mono_font_family = crate::fonts::FAMILY.into();
             t.font_size = self.scale.rem();
             t.radius = size::RADIUS;
             t.radius_lg = size::RADIUS_LG;
+            t.window_radius = px(0.);
             t.shadow = false;
         });
     }
@@ -729,22 +773,56 @@ mod tests {
 
     #[test]
     fn spec_surfaces_are_exact() {
-        let oled = ThemeName::OledPitch.palette();
+        let oled = ThemeName::Oled.palette();
         assert_eq!(
-            (oled.canvas, oled.panel, oled.border),
-            (0x000000, 0x0B0B0D, 0x1E1E22)
+            (oled.canvas, oled.panel, oled.hover, oled.border),
+            (0x0B0B0D, 0x131317, 0x18181D, 0x242429)
         );
-        let charcoal = ThemeName::StudioCharcoal.palette();
-        assert_eq!(
-            (charcoal.canvas, charcoal.panel, charcoal.border),
-            (0x18191C, 0x202225, 0x2E3136)
-        );
-        let paper = ThemeName::DaylightPaper.palette();
-        assert_eq!(
-            (paper.canvas, paper.panel, paper.border),
-            (0xF5F5F4, 0xFFFFFF, 0xE4E4E7)
-        );
-        assert_eq!(ThemeName::default(), ThemeName::StudioCharcoal);
+        assert_eq!(oled.signal, DEFAULT_ACCENT);
+        assert_eq!(ThemeName::default(), ThemeName::Oled);
+    }
+
+    #[test]
+    fn old_theme_names_still_load() {
+        #[derive(Deserialize)]
+        struct T {
+            theme: ThemeName,
+        }
+        for (text, want) in [
+            ("oled-pitch", ThemeName::Oled),
+            ("oled_pitch", ThemeName::Oled),
+            ("OledPitch", ThemeName::Oled),
+            ("studio-charcoal", ThemeName::Dark),
+            ("StudioCharcoal", ThemeName::Dark),
+            ("daylight_paper", ThemeName::Light),
+            ("light", ThemeName::Light),
+        ] {
+            let t: T = toml::from_str(&format!("theme = \"{text}\"")).unwrap();
+            assert_eq!(t.theme, want, "{text}");
+        }
+    }
+
+    #[test]
+    fn accent_text_stays_readable() {
+        // A bright accent takes dark text; a deep one white.
+        assert_eq!(on_accent(0xFFFFFF), INK);
+        assert_eq!(on_accent(0xF59E0B), INK);
+        assert_eq!(on_accent(0x10B981), INK);
+        assert_eq!(on_accent(0xE53935), WHITE);
+        assert_eq!(on_accent(0x8B5CF6), WHITE);
+        // Pure White on Light falls back toward the text colour.
+        for accent in [0xFFFFFF, 0xF59E0B, 0x8B5CF6, DEFAULT_ACCENT] {
+            for theme in ThemeName::ALL {
+                let p = theme.palette().with_accent(accent);
+                assert!(
+                    contrast(p.signal_text, p.panel) >= 4.5,
+                    "{theme:?} {accent:06x}"
+                );
+            }
+        }
+        assert_eq!(parse_hex("#e53935"), Some(0xE53935));
+        assert_eq!(parse_hex("E53935"), Some(0xE53935));
+        assert_eq!(parse_hex("#E5393"), None);
     }
 
     #[test]

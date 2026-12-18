@@ -1,6 +1,6 @@
-//! Views. `RevryApp` is the window content: the navigation rail with the
-//! recording status, and the page (library grid, the stage with player,
-//! transport and the Edit, Export and Share steps, or settings).
+//! Views. `RevryApp` is the window content: the top bar with the
+//! navigation and the capture pills, and the page (library grid, the stage
+//! with player, transport and the Edit, Export and Share steps, or settings).
 
 mod app;
 mod setup;
@@ -13,7 +13,8 @@ use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, AppContext, Bounds, KeyBinding, TitlebarOptions, WindowBounds, WindowOptions, size,
+    App, AppContext, Bounds, KeyBinding, TitlebarOptions, WindowBounds, WindowDecorations,
+    WindowOptions, size,
 };
 use revry_core::config::{Config, config_path};
 
@@ -52,11 +53,11 @@ gpui_kit::actions!(
         DeleteClip,
         /// Select every shown clip in the library.
         SelectAll,
-        ThemeOledPitch,
-        ThemeStudioCharcoal,
-        ThemeDaylightPaper,
-        TypePresetA,
-        TypePresetB,
+        ThemeOled,
+        ThemeDark,
+        ThemeLight,
+        /// Open the Shortcuts & Help dialog.
+        ShowHelp,
         /// Start `revry-daemon`.
         StartDaemon,
         /// Pause the replay buffer.
@@ -216,6 +217,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("]", NextClip, plain),
         KeyBinding::new("alt-left", PrevClip, ctx),
         KeyBinding::new("alt-right", NextClip, ctx),
+        KeyBinding::new("?", ShowHelp, plain),
+        KeyBinding::new("ctrl-/", ShowHelp, ctx),
         KeyBinding::new("ctrl-q", Quit, None),
     ]);
 }
@@ -232,20 +235,28 @@ pub fn init(opts: &AppOptions, cx: &mut App) {
     gpui_kit::init(cx);
     crate::fonts::register(cx);
     crate::media::init();
-    Look::new(opts.prefs.theme, opts.prefs.preset, opts.prefs.ui_scale).apply(None, cx);
+    let p = &opts.prefs;
+    Look::new(p.theme, p.ui_scale, p.accent_rgb(), p.tint_icons).apply(None, cx);
     bind_keys(cx);
     cx.on_action(|_: &Quit, cx| cx.quit());
 }
 
-/// Window options of the main window.
-pub fn window_options(cx: &App) -> WindowOptions {
+/// Window options of the main window. `custom_titlebar` (Linux) asks for
+/// client-side decorations: the top bar then holds the window buttons.
+pub fn window_options(custom_titlebar: bool, cx: &App) -> WindowOptions {
     use tokens::size::*;
     let bounds = Bounds::centered(None, size(WINDOW_W, WINDOW_H), cx);
+    let csd = cfg!(target_os = "linux") && custom_titlebar;
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
             title: Some("Revry".into()),
             ..Default::default()
+        }),
+        window_decorations: Some(if csd {
+            WindowDecorations::Client
+        } else {
+            WindowDecorations::Server
         }),
         app_id: Some("dev.revry.Revry".into()),
         window_min_size: Some(size(WINDOW_MIN_W, WINDOW_MIN_H)),
@@ -264,7 +275,7 @@ pub fn run(opts: AppOptions) {
         .with_assets(crate::assets::Assets)
         .run(move |cx| {
             init(&opts, cx);
-            let options = window_options(cx);
+            let options = window_options(opts.prefs.custom_titlebar, cx);
             gpui_kit::open_window(options, cx, move |window, cx| {
                 cx.new(|cx| RevryApp::new(opts, window, cx))
             })

@@ -59,7 +59,7 @@ impl Setup {
             .w_full()
             .max_w(size::SETUP_W)
             .gap(space::MD)
-            .child(super::super::app::brand_mark())
+            .child(super::super::app::brand_mark(look))
             .child(
                 div()
                     .flex_1()
@@ -112,7 +112,7 @@ impl Setup {
                                     ))
                                     .child(
                                         div()
-                                            .font_family(look.mono_font())
+                                            .font_features(crate::fonts::tnum())
                                             .child(format!("{}", s.index() + 1)),
                                     )
                                     // A long title (a translation) wraps; it is never cut.
@@ -130,7 +130,7 @@ impl Setup {
             Step::Welcome => {
                 let detected = tf(
                     "Language: {0}. Theme: {1}. Change them any time in Settings.",
-                    &[&self.language.resolve().native_name(), &self.look.0.label()],
+                    &[&self.language.resolve().native_name(), &self.look.label()],
                 );
                 (
                     t(
@@ -267,7 +267,7 @@ impl Setup {
             .child(
                 div()
                     .id("wizard-count")
-                    .font_family(look.mono_font())
+                    .font_features(crate::fonts::tnum())
                     .text_size(text::DETAIL)
                     .text_color(look.c(|p| p.text_muted))
                     .child(format!("{} / {}", step.index() + 1, Step::ALL.len()))

@@ -177,16 +177,14 @@ fn shrink_keeps_only_the_segments_and_the_mix() {
 }
 
 #[test]
-fn shrink_crf_to_mkv_and_small_target_mix() {
+fn shrink_to_mkv_and_small_target_mix() {
     let dir = tempfile::tempdir().unwrap();
     let src = dir.path().join("src.mkv");
     make_source(&src);
     let out = dir.path().join("out.mkv");
-    let mut o = options(ShrinkTarget::Crf(32));
+    let mut o = options(ShrinkTarget::SizeMb(1.0));
     o.container = Container::Mkv;
-    let r = shrink(&src, &out, &o, &mut |_| {}, &AtomicBool::new(false)).expect("shrink");
-    assert!(!r.two_pass);
-    assert!(r.plan.is_none());
+    shrink(&src, &out, &o, &mut |_| {}, &AtomicBool::new(false)).expect("shrink");
     let (dur, codecs) = probe(&out);
     assert!((dur - f64::from(SECONDS)).abs() <= 0.2, "duration {dur}");
     assert_eq!(codecs, ["h264", "opus"]);
@@ -233,11 +231,31 @@ fn impossible_target_is_an_error() {
     let r = shrink(
         &src,
         &out,
-        &options(ShrinkTarget::Crf(99)),
+        &options(ShrinkTarget::SizeMb(-1.0)),
         &mut |_| {},
         &AtomicBool::new(false),
     );
     assert!(matches!(r, Err(ShrinkError::BadTarget(_))));
+}
+
+/// WebM gets AV1 + Opus (`libsvtav1` with a software profile).
+#[test]
+fn shrink_to_webm_writes_av1_and_opus() {
+    if ffmpeg_next::encoder::find_by_name("libsvtav1").is_none() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src.mkv");
+    make_source(&src);
+    let out = dir.path().join("out.webm");
+    let mut o = options(ShrinkTarget::SizeMb(1.0));
+    o.container = Container::WebM;
+    let r = shrink(&src, &out, &o, &mut |_| {}, &AtomicBool::new(false)).expect("shrink");
+    assert_eq!(r.encoder, "libsvtav1");
+    assert!(!r.two_pass);
+    assert!(r.output_bytes <= 1_000_000);
+    let (_, codecs) = probe(&out);
+    assert_eq!(codecs, ["av1", "opus"]);
 }
 
 #[test]
@@ -264,11 +282,7 @@ fn failed_job_keeps_an_existing_output() {
     make_source(&src);
     let out = dir.path().join("out.mp4");
     std::fs::write(&out, b"user file").unwrap();
-    for target in [
-        ShrinkTarget::SizeMb(0.02),
-        ShrinkTarget::Crf(99),
-        ShrinkTarget::SizeMb(-1.0),
-    ] {
+    for target in [ShrinkTarget::SizeMb(0.02), ShrinkTarget::SizeMb(-1.0)] {
         let r = shrink(
             &src,
             &out,
@@ -328,7 +342,7 @@ fn shrink_applies_the_container_crop() {
     shrink(
         &src,
         &out,
-        &options(ShrinkTarget::Crf(30)),
+        &options(ShrinkTarget::SizeMb(1.0)),
         &mut |_| {},
         &AtomicBool::new(false),
     )
@@ -358,7 +372,7 @@ fn shrink_writes_h264_for_an_hevc_profile() {
     let src = dir.path().join("src.mkv");
     make_source(&src);
     let out = dir.path().join("out.mp4");
-    let mut o = options(ShrinkTarget::Crf(32));
+    let mut o = options(ShrinkTarget::SizeMb(1.0));
     o.profile.recommended.codec = "hevc".into();
     let r = shrink(&src, &out, &o, &mut |_| {}, &AtomicBool::new(false)).expect("shrink");
     assert_eq!(r.encoder, "libx264");

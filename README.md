@@ -48,7 +48,7 @@ It uses the network only for:
 **App**
 - **Setup wizard** on first launch: language, theme, capture, audio, GPU, save key and startup.
 - **18 languages**, picked from your system language or by hand.
-- **3 themes:** Studio Charcoal, OLED Pitch and Daylight Paper.
+- **3 themes:** OLED, Dark and Light, with an accent colour of your choice.
 - **Tray icon**, start with your desktop session, and signed in-app updates.
 - **CLI** for scripts and compositor keybinds.
 
@@ -149,4 +149,4 @@ Setting the save key on Wayland desktops: see [docs/INSTALL.md](docs/INSTALL.md#
 
 ## License
 
-Revry is licensed under the [MIT License](LICENSE). The Windows installer and the AppImage bundle FFmpeg, which is licensed under the GPL. Each ships `FFmpeg-SOURCE.txt` with where its FFmpeg source is. The fonts and icons Revry embeds come with their licences (SIL OFL, Ubuntu Font Licence, ISC) in the packages, and `THIRD-PARTY-LICENSES.txt` lists the licences of the Rust crates.
+Revry is licensed under the [MIT License](LICENSE). The Windows installer and the AppImage bundle FFmpeg, which is licensed under the GPL. Each ships `FFmpeg-SOURCE.txt` with where its FFmpeg source is. The fonts and icons Revry embeds come with their licences (SIL OFL, ISC) in the packages, and `THIRD-PARTY-LICENSES.txt` lists the licences of the Rust crates.

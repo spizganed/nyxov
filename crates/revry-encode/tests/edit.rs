@@ -9,8 +9,8 @@ use common::*;
 use ffmpeg_next as ff;
 use revry_encode::BackendPreference;
 use revry_encode::{
-    AUDIO_CHANNELS, AUDIO_FRAME, AUDIO_RATE, AudioEncoder, EncodeError, ExportError, ExportOptions,
-    TrackEdit, TrimSegment, export, save_mkv,
+    AUDIO_CHANNELS, AUDIO_FRAME, AUDIO_RATE, AudioEncoder, Container, EncodeError, ExportError,
+    ExportOptions, TrackEdit, TrimSegment, VideoPlan, export, export_replace, save_mkv, video_plan,
 };
 
 const SECONDS: u32 = 6;
@@ -734,5 +734,84 @@ fn multi_segment_cancel_removes_part() {
     );
     assert!(matches!(r, Err(ExportError::Cancelled)), "{r:?}");
     assert!(!out.exists());
+    no_part_files(dir.path());
+}
+
+#[test]
+fn video_plan_tells_copy_from_reencode() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src.mkv");
+    make_source(&src);
+    let plan = |c, opts: &ExportOptions| video_plan(&src, c, opts).unwrap();
+    let whole = ExportOptions::default();
+    assert_eq!(plan(Container::Mkv, &whole), VideoPlan::Copy);
+    assert_eq!(plan(Container::Mp4, &whole), VideoPlan::Copy);
+    assert_eq!(plan(Container::WebM, &whole), VideoPlan::Reencode);
+    // 2 s is a keyframe (1 s GOP), 2.5 s is not.
+    let on_key = ExportOptions {
+        range_ns: Some((2_000_000_000, 5_000_000_000)),
+        ..Default::default()
+    };
+    assert_eq!(plan(Container::Mkv, &on_key), VideoPlan::Copy);
+    let off_key = ExportOptions {
+        range_ns: Some((2_500_000_000, 5_000_000_000)),
+        ..Default::default()
+    };
+    assert_eq!(plan(Container::Mkv, &off_key), VideoPlan::Reencode);
+    let parts = ExportOptions {
+        segments: vec![
+            TrimSegment::from_secs(0.0, 1.0),
+            TrimSegment::from_secs(2.0, 3.0),
+        ],
+        ..Default::default()
+    };
+    assert_eq!(plan(Container::Mkv, &parts), VideoPlan::Reencode);
+}
+
+#[test]
+fn replace_original_swaps_the_file_and_cancel_keeps_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src.mkv");
+    make_source(&src);
+    let before = std::fs::read(&src).unwrap();
+    let opts = ExportOptions {
+        range_ns: Some((2_000_000_000, 5_000_000_000)),
+        ..Default::default()
+    };
+    // A cancel leaves the original as it was and no `.part`.
+    let r = export_replace(&src, &opts, &mut |_| {}, &AtomicBool::new(true));
+    assert!(matches!(r, Err(ExportError::Cancelled)), "{r:?}");
+    assert_eq!(std::fs::read(&src).unwrap(), before);
+    no_part_files(dir.path());
+
+    export_replace(&src, &opts, &mut |_| {}, &AtomicBool::new(false)).expect("replace");
+    let (dur, _) = probe(&src);
+    assert!((3.0..=3.2).contains(&dur), "duration {dur}");
+    no_part_files(dir.path());
+}
+
+/// WebM always encodes the video again, as AV1, and keeps the Opus mix.
+#[test]
+fn webm_export_writes_av1_and_opus() {
+    if ff::encoder::find_by_name("libsvtav1").is_none() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src.mkv");
+    make_source(&src);
+    let out = dir.path().join("out.webm");
+    let opts = ExportOptions {
+        range_ns: Some((1_000_000_000, 4_000_000_000)),
+        profile: Some(dev_profile(10)),
+        backend: BackendPreference::Software,
+        ..Default::default()
+    };
+    run(&src, &out, &opts).expect("export");
+    let (dur, _) = probe(&out);
+    assert!((2.8..=3.2).contains(&dur), "duration {dur}");
+    let s = streams(&out);
+    assert_eq!(s.len(), 2, "{s:?}");
+    assert_eq!(s[0].0, "AV1");
+    assert_eq!(s[1].0, "OPUS");
     no_part_files(dir.path());
 }

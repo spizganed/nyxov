@@ -1,25 +1,28 @@
-//! Bundled fonts. The type presets need fonts that many systems do not
-//! have, so the binary carries them. Licenses: `assets/fonts/*.txt`.
+//! The bundled font: Geist, the one UI font (variable weight). Many systems
+//! do not have it, so the binary carries it. Licence:
+//! `assets/fonts/Geist-OFL.txt`.
 
 use std::borrow::Cow;
+use std::sync::LazyLock;
 
-use gpui_kit::App;
+use gpui_kit::{App, FontFeatureTag, FontFeatures};
 
-const FONTS: [&[u8]; 8] = [
-    include_bytes!("../assets/fonts/Ubuntu-Regular.ttf"),
-    include_bytes!("../assets/fonts/Ubuntu-Medium.ttf"),
-    include_bytes!("../assets/fonts/CascadiaMono-Regular.ttf"),
-    include_bytes!("../assets/fonts/CascadiaMono-SemiBold.ttf"),
-    include_bytes!("../assets/fonts/Inter-Regular.ttf"),
-    include_bytes!("../assets/fonts/Inter-Medium.ttf"),
-    include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf"),
-    include_bytes!("../assets/fonts/JetBrainsMono-SemiBold.ttf"),
-];
+/// Family name of the bundled font.
+pub const FAMILY: &str = "Geist";
 
-/// Register the bundled fonts with the GPUI text system.
+const GEIST: &[u8] = include_bytes!("../assets/fonts/Geist[wght].ttf");
+
+/// Register the bundled font with the GPUI text system.
 pub fn register(cx: &mut App) {
-    let fonts = FONTS.iter().map(|bytes| Cow::Borrowed(*bytes)).collect();
-    if let Err(err) = cx.text_system().add_fonts(fonts) {
-        log::warn!("cannot load the bundled fonts: {err}");
+    if let Err(err) = cx.text_system().add_fonts(vec![Cow::Borrowed(GEIST)]) {
+        log::warn!("cannot load the bundled font: {err}");
     }
+}
+
+/// Tabular numerals (`tnum`): every digit has one width, so timecodes,
+/// sizes and percentages do not jitter as they change.
+pub fn tnum() -> FontFeatures {
+    static TNUM: LazyLock<FontFeatures> =
+        LazyLock::new(|| FontFeatures::new([(FontFeatureTag::expect_valid(*b"tnum"), 1)]));
+    TNUM.clone()
 }

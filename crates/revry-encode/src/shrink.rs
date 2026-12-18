@@ -1,8 +1,8 @@
-//! Shrink / Compress: re-encode a clip to a target size or a CRF.
+//! Shrink / Compress: re-encode a clip to a target size.
 //!
-//! The target is a size in MB (1 MB = 1 000 000 bytes) or a CRF. The size
-//! mode turns the target into a video bitrate with `plan_bitrate`, then
-//! encodes with the backend of the GPU profile:
+//! The target is a size in MB (1 MB = 1 000 000 bytes). `plan_bitrate`
+//! turns it into a video bitrate, then the job encodes with the backend of
+//! the GPU profile:
 //!
 //! - High-efficiency mode (`high_efficiency: true`): real 2-pass software
 //!   encoding (`libx264`, `slow` preset) with a stats file in a temporary
@@ -13,14 +13,15 @@
 //!   downscaled (Lanczos, aspect-preserving, even dimensions) when the target
 //!   video bitrate would starve native resolution.
 //!
-//! The output is H.264 (it plays in Discord, browsers and phones) and one
-//! Opus audio track "All" that adds all input tracks (`mix.rs`).
+//! The video is H.264 in MP4 or MKV (it plays in Discord, browsers and
+//! phones) and AV1 in WebM (`video_candidates`). The audio is one Opus
+//! track "All" that adds all input tracks (`mix.rs`).
 //!
 //! Kept parts and track gains (`segments`, `audio`) go through the editor
 //! export first (`edit::export`: stream copy where the cuts allow) into a
 //! hidden file next to the output. The size target then applies to that
 //! file, so the plan and the 2-pass stats see only the kept video. The encoder
-//! candidates come from `candidates`, limited to H.264. Each option set of a
+//! candidates come from `video_candidates`. Each option set of a
 //! candidate gets the job rate control on top (`with_rate`). Fast `Auto`
 //! never falls back to software; high-efficiency `Auto` prefers software
 //! 2-pass for maximum quality per bit.
@@ -77,8 +78,6 @@ pub(crate) const ENC_TB: Rational = Rational(1, 90_000);
 pub enum ShrinkTarget {
     /// Output at most this many MB.
     SizeMb(f64),
-    /// Constant quality. 0 is best, 51 is worst.
-    Crf(u8),
 }
 
 /// Bitrates for a size target.
@@ -326,7 +325,6 @@ fn measure_mix(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rate {
     Vbr { kbps: u32 },
-    Crf(u8),
 }
 
 /// Pass of a video encode.
@@ -364,14 +362,22 @@ pub fn video_options(
     stats: Option<&str>,
 ) -> EncoderOptions {
     let mut o: EncoderOptions = Vec::new();
+    let Rate::Vbr { kbps } = rate;
+    let vbr = |o: &mut EncoderOptions| {
+        o.push(("b", format!("{kbps}k")));
+        o.push(("maxrate", format!("{}k", kbps + kbps / 4)));
+        o.push(("bufsize", format!("{}k", kbps * 2)));
+    };
     match backend {
+        // libsvtav1: presets 0 (slowest) to 13 (fastest). One pass only.
+        Backend::Software if codec == Codec::Av1 => {
+            o.push(("preset", if high_efficiency { "8" } else { "10" }.into()));
+            o.push(("b", format!("{kbps}k")));
+        }
         Backend::Software => {
             let preset = if high_efficiency { "slow" } else { "veryfast" };
             o.push(("preset", preset.into()));
-            match rate {
-                Rate::Vbr { kbps } => o.push(("b", format!("{kbps}k"))),
-                Rate::Crf(c) => o.push(("crf", c.to_string())),
-            }
+            o.push(("b", format!("{kbps}k")));
             let key = if codec == Codec::Hevc {
                 "x265-params"
             } else {
@@ -398,37 +404,16 @@ pub fn video_options(
             o.push(("preset", if high_efficiency { "p7" } else { "p5" }.into()));
             o.push(("tune", "hq".into()));
             o.push(("rc", "vbr".into()));
-            match rate {
-                Rate::Vbr { kbps } => {
-                    o.push(("b", format!("{kbps}k")));
-                    o.push(("maxrate", format!("{}k", kbps + kbps / 4)));
-                    o.push(("bufsize", format!("{}k", kbps * 2)));
-                }
-                Rate::Crf(c) => {
-                    o.push(("cq", c.to_string()));
-                    o.push(("b", "0".into()));
-                }
-            }
+            vbr(&mut o);
             let mp = if high_efficiency { "fullres" } else { "qres" };
             o.push(("multipass", mp.into()));
             o.push(("spatial-aq", "1".into()));
         }
-        Backend::Vaapi => match rate {
-            Rate::Vbr { kbps } => {
-                o.push(("rc_mode", "VBR".into()));
-                o.push(("b", format!("{kbps}k")));
-                o.push(("maxrate", format!("{}k", kbps + kbps / 4)));
-            }
-            Rate::Crf(c) => {
-                o.push(("rc_mode", "CQP".into()));
-                let key = if codec == Codec::Av1 {
-                    "global_quality"
-                } else {
-                    "qp"
-                };
-                o.push((key, c.to_string()));
-            }
-        },
+        Backend::Vaapi => {
+            o.push(("rc_mode", "VBR".into()));
+            o.push(("b", format!("{kbps}k")));
+            o.push(("maxrate", format!("{}k", kbps + kbps / 4)));
+        }
         Backend::Amf => {
             o.push((
                 "quality",
@@ -439,38 +424,15 @@ pub fn video_options(
                 }
                 .into(),
             ));
-            match rate {
-                Rate::Vbr { kbps } => {
-                    o.push(("rc", "vbr_peak".into()));
-                    o.push(("b", format!("{kbps}k")));
-                    o.push(("maxrate", format!("{}k", kbps + kbps / 4)));
-                    o.push(("bufsize", format!("{}k", kbps * 2)));
-                }
-                Rate::Crf(c) => {
-                    o.push(("rc", "cqp".into()));
-                    o.push(("qp_i", c.to_string()));
-                    o.push(("qp_p", c.to_string()));
-                    if codec == Codec::H264 {
-                        o.push(("qp_b", c.to_string()));
-                    }
-                }
-            }
+            o.push(("rc", "vbr_peak".into()));
+            vbr(&mut o);
         }
         Backend::Qsv => {
             o.push((
                 "preset",
                 if high_efficiency { "slow" } else { "medium" }.into(),
             ));
-            match rate {
-                Rate::Vbr { kbps } => {
-                    o.push(("b", format!("{kbps}k")));
-                    o.push(("maxrate", format!("{}k", kbps + kbps / 4)));
-                    o.push(("bufsize", format!("{}k", kbps * 2)));
-                }
-                Rate::Crf(c) => {
-                    o.push(("global_quality", c.to_string()));
-                }
-            }
+            vbr(&mut o);
         }
     }
     o.push(("g", gop.to_string()));
@@ -481,7 +443,7 @@ pub fn video_options(
 #[derive(Debug, Clone)]
 pub struct ShrinkOptions {
     pub target: ShrinkTarget,
-    /// MP4 by default, for sharing.
+    /// MP4 by default, for sharing. MP4 and MKV get H.264, WebM gets AV1.
     pub container: Container,
     /// Picks the encoder backend and codec order.
     pub profile: GpuProfile,
@@ -522,7 +484,7 @@ pub struct ShrinkReport {
     pub two_pass: bool,
     /// Video re-encodes after the output was over the size target.
     pub retries: u32,
-    /// `None` in CRF mode.
+    /// The bitrate plan of the size target.
     pub plan: Option<BitratePlan>,
 }
 
@@ -1203,7 +1165,7 @@ fn run_pass(
         let out = match output {
             None => None,
             Some((path, container)) => {
-                let mut octx = format::output_as(path, container_muxer(container))?;
+                let mut octx = format::output_as(path, container.muxer())?;
                 let mut ost = octx.add_stream(encoder::find(codec::Id::None))?;
                 ost.set_parameters(codec::Parameters::from(&vpipe.enc));
                 ost.set_metadata(copied_metadata(&vst));
@@ -1255,13 +1217,6 @@ fn run_pass(
     Ok(())
 }
 
-fn container_muxer(c: Container) -> &'static str {
-    match c {
-        Container::Mkv => "matroska",
-        Container::Mp4 => "mp4",
-    }
-}
-
 fn container_header(c: Container) -> Dictionary<'static> {
     let mut d = Dictionary::new();
     if c == Container::Mp4 {
@@ -1271,21 +1226,56 @@ fn container_header(c: Container) -> Dictionary<'static> {
     d
 }
 
-/// Candidates that Shrink can run, or the reason for each one it skips.
+/// Encoders for the video of `container`, best first.
 ///
-/// Shrink writes H.264 only. It never falls back to a software encoder in
-/// `Auto`.
+/// MP4 and MKV get H.264: it plays in Discord, browsers and phones. H.264
+/// never falls back to a software encoder in `Auto` (except the Windows
+/// fallback of `candidates`). WebM holds only VP8, VP9 and AV1: it gets
+/// AV1 from the hardware encoder of the profile vendor (NVIDIA Ada+, AMD
+/// RDNA3+, Intel Arc), then `libsvtav1`. A GPU without AV1 fails to open
+/// its candidate, so the next one runs.
+fn video_candidates(
+    profile: &GpuProfile,
+    preference: BackendPreference,
+    container: Container,
+) -> Result<Vec<Candidate>, EncodeError> {
+    let wanted = if container == Container::WebM {
+        Codec::Av1
+    } else {
+        Codec::H264
+    };
+    let mut p = profile.clone();
+    if wanted == Codec::Av1 {
+        // The codec order of a profile has AV1 only when it comes first.
+        p.recommended.codec = "av1".into();
+    }
+    let mut out: Vec<Candidate> = candidates(&p, u32::MAX, preference)?
+        .into_iter()
+        .filter(|c| c.codec == wanted)
+        .collect();
+    if wanted == Codec::Av1 {
+        out.push(Candidate {
+            encoder: "libsvtav1",
+            backend: Backend::Software,
+            codec: Codec::Av1,
+            vendor: p.architecture.vendor,
+            option_sets: vec![Vec::new()],
+        });
+    }
+    Ok(out)
+}
+
+/// Candidates that can write the video of `container`, or the reason for
+/// each one it skips. See `video_candidates`.
 pub(crate) fn usable(
     profile: &GpuProfile,
     preference: BackendPreference,
+    container: Container,
 ) -> Result<Vec<Candidate>, EncodeError> {
     let mut skipped = Vec::new();
     let mut out = Vec::new();
-    for c in candidates(profile, u32::MAX, preference)? {
-        if c.codec != Codec::H264 {
-            // The output plays in Discord, browsers and phones: H.264 only.
-            skipped.push(format!("{}: Shrink writes H.264", c.encoder));
-        } else if encoder::find_by_name(c.encoder).is_none() {
+    for c in video_candidates(profile, preference, container)? {
+        if encoder::find_by_name(c.encoder).is_none() {
             skipped.push(format!("{}: not in this FFmpeg build", c.encoder));
         } else {
             out.push(c);
@@ -1310,14 +1300,15 @@ fn usable_for(
     profile: &GpuProfile,
     preference: BackendPreference,
     high_efficiency: bool,
+    container: Container,
 ) -> Result<Vec<Candidate>, EncodeError> {
     if !high_efficiency || preference != BackendPreference::Auto {
-        return usable(profile, preference);
+        return usable(profile, preference, container);
     }
     let mut out = Vec::new();
     let mut skipped = Vec::new();
     for pref in [BackendPreference::Software, BackendPreference::Auto] {
-        match usable(profile, pref) {
+        match usable(profile, pref, container) {
             Ok(cands) => {
                 for c in cands {
                     if !out
@@ -1392,10 +1383,10 @@ pub(crate) fn open_single_pass(
     Err(EncodeError::NoEncoder(attempts))
 }
 
-/// Whether Shrink has an encoder for `profile`. A cheap check with no file
-/// access: callers can reject a job up front.
+/// Whether Shrink has an H.264 encoder (MP4, MKV) for `profile`. A cheap
+/// check with no file access: callers can reject a job up front.
 pub fn has_encoder(profile: &GpuProfile, preference: BackendPreference) -> bool {
-    init().is_ok() && usable(profile, preference).is_ok()
+    init().is_ok() && usable(profile, preference, Container::Mp4).is_ok()
 }
 
 /// Shrink `input` into `output`.
@@ -1412,7 +1403,12 @@ pub fn shrink(
 ) -> Result<ShrinkReport, ShrinkError> {
     // Fail before any file is made when no encoder can run.
     init()?;
-    usable_for(&opts.profile, opts.backend, opts.high_efficiency)?;
+    usable_for(
+        &opts.profile,
+        opts.backend,
+        opts.high_efficiency,
+        opts.container,
+    )?;
     sweep_leftovers(output);
     // Write to a temporary file next to `output`. An existing `output` stays
     // until the job succeeds, and the rename replaces it in one step.
@@ -1516,39 +1512,30 @@ fn shrink_inner(
     init()?;
     let probe = scan(input)?;
     let has_audio = !probe.audio.is_empty();
-    let (mut rate, audio_kbps, plan, size, budget_video_kbps) = match opts.target {
-        ShrinkTarget::SizeMb(mb) => {
-            if !mb.is_finite() || mb <= 0.0 {
-                return Err(ShrinkError::BadTarget(format!("{mb} MB")));
-            }
-            let target = (mb * MB) as u64;
-            let mut plan = plan_bitrate(target, probe.duration_s, has_audio)?;
-            // Opus runs in VBR mode, so measure the real size of the mix.
-            let measured = measure_mix(input, &probe, plan.audio_kbps, cancel)?;
-            let budget_kbps = video_kbps_after_audio(target, probe.duration_s, measured)?;
-            plan.video_kbps = cap_video_kbps(
-                budget_kbps,
-                std::fs::metadata(input).map_or(u64::MAX, |m| m.len()),
-                probe.duration_s,
-            );
-            (
-                Rate::Vbr {
-                    kbps: plan.video_kbps,
-                },
-                plan.audio_kbps,
-                Some(plan),
-                Some((target, measured)),
-                Some(budget_kbps),
-            )
-        }
-        ShrinkTarget::Crf(c) => {
-            if c > 51 {
-                return Err(ShrinkError::BadTarget(format!("CRF {c}")));
-            }
-            (Rate::Crf(c), MIX_AUDIO_KBPS, None, None, None)
-        }
+    let ShrinkTarget::SizeMb(mb) = opts.target;
+    if !mb.is_finite() || mb <= 0.0 {
+        return Err(ShrinkError::BadTarget(format!("{mb} MB")));
+    }
+    let target = (mb * MB) as u64;
+    let mut plan = plan_bitrate(target, probe.duration_s, has_audio)?;
+    // Opus runs in VBR mode, so measure the real size of the mix.
+    let measured = measure_mix(input, &probe, plan.audio_kbps, cancel)?;
+    let budget_kbps = video_kbps_after_audio(target, probe.duration_s, measured)?;
+    plan.video_kbps = cap_video_kbps(
+        budget_kbps,
+        std::fs::metadata(input).map_or(u64::MAX, |m| m.len()),
+        probe.duration_s,
+    );
+    let audio_kbps = plan.audio_kbps;
+    let mut rate = Rate::Vbr {
+        kbps: plan.video_kbps,
     };
-    let cands = usable_for(&opts.profile, opts.backend, opts.high_efficiency)?;
+    let cands = usable_for(
+        &opts.profile,
+        opts.backend,
+        opts.high_efficiency,
+        opts.container,
+    )?;
     let (cw, ch) = {
         let ictx = format::input(input)?;
         let st = ictx
@@ -1563,10 +1550,7 @@ fn shrink_inner(
             .apply_to(d.width(), d.height())
             .ok_or_else(|| ShrinkError::BadInput("crop leaves no picture".into()))?;
         let (w, h) = (w & !1, h & !1);
-        match budget_video_kbps {
-            Some(kbps) => plan_resolution(w, h, kbps),
-            None => (w, h),
-        }
+        plan_resolution(w, h, budget_kbps)
     };
     let gop = default_gop(probe.fps);
     let tmp = TempDir::new()?;
@@ -1583,7 +1567,8 @@ fn shrink_inner(
         } else {
             None
         };
-        let two_pass = c.backend == Backend::Software && matches!(rate, Rate::Vbr { .. });
+        // x264 and x265 run 2 passes; libsvtav1 runs one.
+        let two_pass = c.backend == Backend::Software && c.codec != Codec::Av1;
         let fmt = match c.backend {
             Backend::Software => Pixel::YUV420P,
             Backend::Nvenc | Backend::Vaapi | Backend::Amf | Backend::Qsv => Pixel::NV12,
@@ -1612,7 +1597,6 @@ fn shrink_inner(
                 last: 0.0,
             };
             for (retry, &(base, span)) in TRY_SPANS.iter().enumerate() {
-                let span = if size.is_some() { span } else { 1.0 };
                 // Use a fresh stats path per pass: on Windows, libx264's C
                 // `rename("*.temp", "pass.log")` fails if the target exists or
                 // is transiently held by another handle.
@@ -1682,9 +1666,8 @@ fn shrink_inner(
                 let output_bytes = std::fs::metadata(output).map_or(0, |m| m.len());
                 // A size target is a hard limit. Encoders overshoot, so
                 // encode the video again with a lower bitrate.
-                if let (Some((target, measured_kbps)), Rate::Vbr { kbps }) = (size, rate)
-                    && output_bytes > target
-                {
+                let Rate::Vbr { kbps } = rate;
+                if output_bytes > target {
                     let missed = ShrinkError::TargetMissed {
                         bytes: output_bytes,
                         target_bytes: target,
@@ -1692,14 +1675,9 @@ fn shrink_inner(
                     if retry == MAX_RETRIES {
                         return Err(missed);
                     }
-                    let kbps = retry_video_kbps(
-                        kbps,
-                        target,
-                        output_bytes,
-                        measured_kbps,
-                        probe.duration_s,
-                    )
-                    .ok_or(missed)?;
+                    let kbps =
+                        retry_video_kbps(kbps, target, output_bytes, measured, probe.duration_s)
+                            .ok_or(missed)?;
                     rate = Rate::Vbr { kbps };
                     continue;
                 }
@@ -1709,7 +1687,7 @@ fn shrink_inner(
                     encoder: c.encoder,
                     two_pass,
                     retries: retry as u32,
-                    plan,
+                    plan: Some(plan),
                 });
             }
         }
@@ -1859,17 +1837,6 @@ mod tests {
         );
         assert_eq!(get(&v, "rc_mode"), Some("VBR"));
         assert_eq!(get(&v, "multipass"), None);
-        let c = video_options(
-            Backend::Vaapi,
-            Codec::Av1,
-            Rate::Crf(30),
-            Pass::Single,
-            false,
-            60,
-            None,
-        );
-        assert_eq!(get(&c, "rc_mode"), Some("CQP"));
-        assert_eq!(get(&c, "global_quality"), Some("30"));
         let s = video_options(
             Backend::Software,
             Codec::H264,
@@ -1896,14 +1863,27 @@ mod tests {
         let s = video_options(
             Backend::Software,
             Codec::H264,
-            Rate::Crf(23),
+            r,
             Pass::Single,
             false,
             60,
             None,
         );
-        assert_eq!(get(&s, "crf"), Some("23"));
+        assert_eq!(get(&s, "b"), Some("800k"));
         assert_eq!(get(&s, "x264-params"), None);
+        // libsvtav1: its own preset scale, one pass, no x264 params.
+        let a = video_options(
+            Backend::Software,
+            Codec::Av1,
+            r,
+            Pass::Single,
+            true,
+            60,
+            None,
+        );
+        assert_eq!(get(&a, "preset"), Some("8"));
+        assert_eq!(get(&a, "b"), Some("800k"));
+        assert_eq!(get(&a, "x264-params"), None);
     }
 
     #[test]
@@ -1995,10 +1975,10 @@ mod tests {
             "#,
         )
         .unwrap();
-        let he = usable_for(&profile, BackendPreference::Auto, true).unwrap();
+        let he = usable_for(&profile, BackendPreference::Auto, true, Container::Mp4).unwrap();
         assert_eq!(he[0].backend, Backend::Software);
         assert_eq!(he[0].encoder, "libx264");
-        if let Ok(fast) = usable_for(&profile, BackendPreference::Auto, false) {
+        if let Ok(fast) = usable_for(&profile, BackendPreference::Auto, false, Container::Mkv) {
             #[cfg(not(target_os = "windows"))]
             assert!(fast.iter().all(|c| c.backend != Backend::Software));
             #[cfg(target_os = "windows")]
@@ -2017,24 +1997,16 @@ mod tests {
         assert_eq!(get(&amf_vbr, "b"), Some("1200k"));
         assert_eq!(get(&amf_vbr, "maxrate"), Some("1500k"));
         assert_eq!(get(&amf_vbr, "bufsize"), Some("2400k"));
-
-        let amf_crf = video_options(
-            Backend::Amf,
-            Codec::H264,
-            Rate::Crf(25),
-            Pass::Single,
-            true,
-            60,
-            None,
-        );
-        assert_eq!(get(&amf_crf, "quality"), Some("quality"));
-        assert_eq!(get(&amf_crf, "rc"), Some("cqp"));
-        assert_eq!(get(&amf_crf, "qp_i"), Some("25"));
-        assert_eq!(get(&amf_crf, "qp_p"), Some("25"));
-        assert_eq!(get(&amf_crf, "qp_b"), Some("25"));
+        let amf_he = video_options(Backend::Amf, Codec::H264, r, Pass::Single, true, 60, None);
+        assert_eq!(get(&amf_he, "quality"), Some("quality"));
 
         // `with_rate` strips live AMF CQP keys when switching to VBR.
-        let merged = with_rate(&amf_crf, amf_vbr);
+        let amf_cqp: EncoderOptions = vec![
+            ("rc", "cqp".into()),
+            ("qp_i", "25".into()),
+            ("qp_b", "25".into()),
+        ];
+        let merged = with_rate(&amf_cqp, amf_vbr);
         assert_eq!(get(&merged, "rc"), Some("vbr_peak"));
         assert_eq!(get(&merged, "qp_i"), None);
         assert_eq!(get(&merged, "qp_b"), None);
@@ -2044,17 +2016,47 @@ mod tests {
         assert_eq!(get(&qsv_vbr, "b"), Some("1200k"));
         assert_eq!(get(&qsv_vbr, "maxrate"), Some("1500k"));
         assert_eq!(get(&qsv_vbr, "bufsize"), Some("2400k"));
+        let qsv_he = video_options(Backend::Qsv, Codec::H264, r, Pass::Single, true, 60, None);
+        assert_eq!(get(&qsv_he, "preset"), Some("slow"));
+    }
 
-        let qsv_crf = video_options(
-            Backend::Qsv,
-            Codec::H264,
-            Rate::Crf(24),
-            Pass::Single,
-            true,
-            60,
-            None,
+    #[test]
+    fn webm_gets_hardware_av1_then_svtav1() {
+        let profile = GpuProfile::from_toml(
+            r#"
+            [architecture]
+            vendor = "nvidia"
+            generation = "ada"
+            [recommended]
+            codec = "hevc"
+            rate_control = "cqp"
+            cqp_value = 22
+            b_frames = 0
+            keyframe_interval_sec = 2
+            max_resolution = "1440p"
+            fps = 60
+            buffer_seconds = 30
+            buffer_storage = "ram"
+            "#,
+        )
+        .unwrap();
+        let names = |pref, container| -> Vec<&'static str> {
+            video_candidates(&profile, pref, container)
+                .unwrap()
+                .iter()
+                .map(|c| c.encoder)
+                .collect()
+        };
+        assert_eq!(
+            names(BackendPreference::Auto, Container::WebM),
+            ["av1_nvenc", "libsvtav1"]
         );
-        assert_eq!(get(&qsv_crf, "preset"), Some("slow"));
-        assert_eq!(get(&qsv_crf, "global_quality"), Some("24"));
+        assert_eq!(
+            names(BackendPreference::Software, Container::WebM),
+            ["libsvtav1"]
+        );
+        let mp4 = names(BackendPreference::Auto, Container::Mp4);
+        assert_eq!(mp4[0], "h264_nvenc");
+        assert!(!mp4.contains(&"hevc_nvenc"));
     }
 }

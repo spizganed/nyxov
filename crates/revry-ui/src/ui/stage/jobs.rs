@@ -16,9 +16,8 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Disableable, IconName, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, App, AppContext, Context, ElementId, Hsla,
-    InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
-    Styled, Window, div, relative,
+    AnyElement, App, AppContext, Context, ElementId, Hsla, InteractiveElement, IntoElement,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, relative,
 };
 use revry_core::ipc::{Response, ShrinkEdit};
 
@@ -27,7 +26,7 @@ use crate::daemon::{self, ShrinkCancel};
 use crate::edit::{self, DISCORD_MB, Format, SHRINK_MAX_MB, SHRINK_MIN_MB, SHRINK_PRESETS};
 use crate::i18n::{t, tf};
 use crate::tokens::{Look, Motion, PROGRESS_DELAY, PROGRESS_TICK, SNACK_HIDE, size, space, text};
-use crate::ui::widgets::{Segment, enter, note, segmented};
+use crate::ui::widgets::{Segment, Toast, note, segmented};
 
 /// The running Save or Shrink. Only one runs at a time.
 pub(super) struct Job {
@@ -78,15 +77,6 @@ impl Drop for Job {
     }
 }
 
-/// A short message under the deck. An error stays until closed.
-pub(super) struct Snack {
-    id: u64,
-    error: bool,
-    text: SharedString,
-    /// The message fades out before it goes.
-    pub(super) leaving: bool,
-}
-
 /// How the export ends.
 enum SaveMsg {
     Done,
@@ -98,12 +88,7 @@ impl Stage {
     pub(super) fn show_snack(&mut self, error: bool, text: String, cx: &mut Context<Self>) {
         self.snack_id += 1;
         let id = self.snack_id;
-        self.snack = Some(Snack {
-            id,
-            error,
-            text: text.into(),
-            leaving: false,
-        });
+        self.snack = Some(Toast::new(id, error, text));
         if !error {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(SNACK_HIDE).await;
@@ -506,7 +491,7 @@ impl Stage {
                                 // the number grows; a longer word widens it.
                                 .min_w(size::PROGRESS_W)
                                 .whitespace_nowrap()
-                                .font_family(look.mono_font())
+                                .font_features(crate::fonts::tnum())
                                 .text_size(text::DETAIL)
                                 .text_color(look.c(|p| p.text))
                                 .child(tf("Saving {0} %", &[&format!("{:.0}", progress * 100.0)]))
@@ -527,7 +512,7 @@ impl Stage {
                         .child(
                             div()
                                 .id("job-status")
-                                .font_family(look.mono_font())
+                                .font_features(crate::fonts::tnum())
                                 .text_size(text::DETAIL)
                                 .text_color(look.c(|p| p.text))
                                 .child(format!("{label} {:.0} %", progress * 100.0))
@@ -590,7 +575,7 @@ impl Stage {
                         .child(
                             div()
                                 .id("job-status")
-                                .font_family(look.mono_font())
+                                .font_features(crate::fonts::tnum())
                                 .text_size(text::DETAIL)
                                 .text_color(look.c(|p| p.text))
                                 .child(label)
@@ -763,75 +748,11 @@ impl Stage {
             .test_support()
             .into_any_element()
     }
-    /// The message at the bottom of the stage.
+    /// The message at the bottom right of the stage.
     pub(super) fn render_snack(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
         let snack = self.snack.as_ref()?;
-        let color = if snack.error {
-            look.c(|p| p.danger_text)
-        } else {
-            look.c(|p| p.text)
-        };
-        let reduce = cx.reduce_motion();
-        let card = h_flex()
-            .id("snack")
-            .max_w(size::SNACK_W)
-            .gap(space::MD)
-            .px(space::MD)
-            .py(space::SM)
-            .bg(look.c(|p| p.panel))
-            .border_1()
-            .border_color(look.c(|p| p.border))
-            .rounded(size::RADIUS_LG)
-            .when(snack.error, |el| {
-                el.child(
-                    gpui_kit::component::Icon::new(IconName::TriangleAlert)
-                        .small()
-                        .text_color(color),
-                )
-            })
-            .child(
-                div()
-                    .id("snack-text")
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(text::BODY)
-                    .text_color(color)
-                    .child(snack.text.clone())
-                    .test_support(),
-            )
-            .child(
-                Button::new("snack-close")
-                    .ghost()
-                    .small()
-                    .icon(IconName::Close)
-                    .tooltip(t("Close (Esc)"))
-                    .on_click(cx.listener(|this, _, _, cx| this.hide_snack(cx))),
-            )
-            .test_support();
-        // A leaving message fades out and drops by the enter shift.
-        let card = if snack.leaving {
-            card.with_animation(
-                ("snack-out", snack.id as usize),
-                Animation::new(Motion::Panel.duration(reduce)).with_easing(Motion::ease),
-                |el, t| el.opacity(1.0 - t).relative().top(size::ENTER_SHIFT * t),
-            )
-            .into_any_element()
-        } else {
-            enter(card, ("snack", snack.id as usize), reduce)
-        };
-        // `enter` makes its element relative, so the overlay is the parent.
-        Some(
-            div()
-                .absolute()
-                .bottom_0()
-                .left_0()
-                .right_0()
-                .flex()
-                .justify_center()
-                .p(space::LG)
-                .child(card)
-                .into_any_element(),
-        )
+        let close = cx.listener(|this, _, _, cx| this.hide_snack(cx));
+        Some(snack.render("snack", None, close, look, cx.reduce_motion()))
     }
 }
 

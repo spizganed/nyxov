@@ -13,7 +13,7 @@ use revry_core::ipc::StatusInfo;
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
-use revry_core::i18n::{current, set_language, t, tf, ui_language};
+use revry_core::i18n::{current, set_language, t, tf, ui_icon_tint, ui_language};
 
 use crate::Daemon;
 
@@ -45,7 +45,8 @@ pub fn record_line(s: &StatusInfo) -> String {
     }
 }
 
-fn decode_icon(png_bytes: &[u8]) -> Option<Icon> {
+/// The RGBA pixels, width and height of a PNG.
+fn decode_rgba(png_bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
     let mut dec = png::Decoder::new(std::io::Cursor::new(png_bytes));
     dec.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = dec.read_info().ok()?;
@@ -62,7 +63,26 @@ fn decode_icon(png_bytes: &[u8]) -> Option<Icon> {
             .collect(),
         _ => return None,
     };
-    Icon::from_rgba(rgba, info.width, info.height).ok()
+    Some((rgba, info.width, info.height))
+}
+
+fn decode_icon(png_bytes: &[u8]) -> Option<Icon> {
+    let (rgba, w, h) = decode_rgba(png_bytes)?;
+    Icon::from_rgba(rgba, w, h).ok()
+}
+
+/// The buffering icon: the monochrome `R` mask in `tint` (`0xRRGGBB`, the
+/// accent of the UI), or the stock red icon when the UI turned the tint off.
+fn rec_icon(tint: Option<u32>) -> Option<Icon> {
+    let Some(rgb) = tint else {
+        return decode_icon(ICON_REC);
+    };
+    let (mut rgba, w, h) = decode_rgba(ICON_IDLE)?;
+    let [_, r, g, b] = rgb.to_be_bytes();
+    for px in rgba.as_chunks_mut::<4>().0 {
+        px[..3].copy_from_slice(&[r, g, b]);
+    }
+    Icon::from_rgba(rgba, w, h).ok()
 }
 
 /// Start the tray thread.
@@ -139,6 +159,7 @@ fn run(daemon: &Arc<Daemon>) {
     set_language(ui_language());
     let mut ui_stamp = ui_mtime();
     let mut lang = current();
+    let mut tint = ui_icon_tint();
     let ui = MenuItem::new(tf("↗  {0}", &[&t("Open Revry")]), true, None);
     let status = MenuItem::new(t("Starting"), false, None);
     let save = MenuItem::new(tf("●  {0}", &[&t("Save clip")]), true, None);
@@ -155,7 +176,7 @@ fn run(daemon: &Arc<Daemon>) {
         log::warn!("tray: menu: {e}");
         return;
     }
-    let (idle, rec) = (decode_icon(ICON_IDLE), decode_icon(ICON_REC));
+    let (idle, mut rec) = (decode_icon(ICON_IDLE), rec_icon(tint));
     let mut builder = TrayIconBuilder::new()
         .with_id("revry")
         .with_title("Revry")
@@ -231,6 +252,13 @@ fn run(daemon: &Arc<Daemon>) {
             if stamp != ui_stamp {
                 ui_stamp = stamp;
                 set_language(ui_language());
+                let new_tint = ui_icon_tint();
+                if new_tint != tint {
+                    tint = new_tint;
+                    rec = rec_icon(tint);
+                    // Draw the icon again below.
+                    last = None;
+                }
             }
             if current() != lang {
                 lang = current();
@@ -511,5 +539,7 @@ mod tests {
     fn icons_decode() {
         assert!(decode_icon(ICON_IDLE).is_some());
         assert!(decode_icon(ICON_REC).is_some());
+        assert!(rec_icon(Some(0x10B981)).is_some());
+        assert!(rec_icon(None).is_some());
     }
 }

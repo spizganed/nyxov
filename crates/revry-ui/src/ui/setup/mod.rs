@@ -39,7 +39,7 @@ use crate::running::{self, RunningApp, ScanRoots};
 use crate::setup::{
     self, Category, GpuReport, Mods, Session, Step, generation_label, vendor_label,
 };
-use crate::tokens::{Look, SNACK_HIDE, ThemeName, TypePreset, UiScale, size, space, text};
+use crate::tokens::{Look, SNACK_HIDE, ThemeName, UiScale, size, space, text};
 use crate::update::{InstallKind, UpdateMode, UpdateState};
 
 /// How often the list of apps that play sound refreshes.
@@ -59,8 +59,8 @@ pub enum SetupEvent {
     Saved { config: Box<Config>, finish: bool },
     /// Leave the settings page.
     Close,
-    /// Change the look (Appearance). `ui.toml` keeps it.
-    Look(Option<ThemeName>, Option<TypePreset>),
+    /// Change the theme (Appearance). `ui.toml` keeps it.
+    Look(ThemeName),
     /// Change the interface size (Appearance). `ui.toml` keeps it.
     Scale(UiScale),
     /// Change the display language (Appearance). `ui.toml` keeps it.
@@ -295,7 +295,7 @@ pub struct Setup {
     /// The config on disk.
     saved: Config,
     draft: Config,
-    look: (ThemeName, TypePreset),
+    look: ThemeName,
     language: Language,
     language_picker_open: bool,
     updates: UpdateMode,
@@ -371,7 +371,7 @@ impl Setup {
     pub fn new(
         mode: Mode,
         config: Config,
-        look: (ThemeName, TypePreset),
+        look: ThemeName,
         opts: SetupOptions,
         info: Option<DaemonInfo>,
         daemon_running: bool,
@@ -681,7 +681,7 @@ impl Setup {
         }
     }
 
-    pub fn set_look(&mut self, look: (ThemeName, TypePreset), cx: &mut Context<Self>) {
+    pub fn set_look(&mut self, look: ThemeName, cx: &mut Context<Self>) {
         self.look = look;
         cx.notify();
     }
@@ -889,10 +889,7 @@ impl Setup {
 
     fn reset_recommended(&mut self, category: Category, cx: &mut Context<Self>) {
         if category == Category::Appearance {
-            cx.emit(SetupEvent::Look(
-                Some(ThemeName::default()),
-                Some(TypePreset::default()),
-            ));
+            cx.emit(SetupEvent::Look(ThemeName::default()));
             cx.emit(SetupEvent::Scale(UiScale::default()));
             return;
         }
@@ -1436,7 +1433,7 @@ impl Setup {
                 .bg(look.c(|p| p.canvas))
                 .child(
                     div()
-                        .font_family(look.mono_font())
+                        .font_features(crate::fonts::tnum())
                         .text_size(text::DETAIL)
                         .text_color(look.c(|p| p.text))
                         .child(app.clone()),
@@ -1712,7 +1709,7 @@ impl Setup {
         let mono = |id: &'static str, text: String| {
             div()
                 .id(id)
-                .font_family(look.mono_font())
+                .font_features(crate::fonts::tnum())
                 .text_size(text::DETAIL)
                 .text_color(look.c(|p| p.text_muted))
                 .child(text)
@@ -2337,13 +2334,11 @@ impl Render for Setup {
         self.ensure_inputs(window, cx);
         if std::mem::take(&mut self.detect_look) {
             let theme = match window.appearance() {
-                WindowAppearance::Light | WindowAppearance::VibrantLight => {
-                    ThemeName::DaylightPaper
-                }
+                WindowAppearance::Light | WindowAppearance::VibrantLight => ThemeName::Light,
                 WindowAppearance::Dark | WindowAppearance::VibrantDark => ThemeName::default(),
             };
-            if theme != self.look.0 {
-                cx.emit(SetupEvent::Look(Some(theme), None));
+            if theme != self.look {
+                cx.emit(SetupEvent::Look(theme));
             }
         }
         let look = *Look::global(cx);
@@ -2427,7 +2422,7 @@ fn running_row(app: &RunningApp, ix: usize, added: bool, look: &Look) -> Statefu
                 .child(
                     div()
                         .truncate()
-                        .font_family(look.mono_font())
+                        .font_features(crate::fonts::tnum())
                         .text_size(text::DETAIL)
                         .text_color(look.c(|p| p.text_muted))
                         .child(app.name.clone()),

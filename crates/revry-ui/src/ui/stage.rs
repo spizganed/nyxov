@@ -33,9 +33,9 @@ use gpui_kit::{
 };
 
 pub use deck::DeckTab;
-use jobs::{Job, Snack};
+use jobs::Job;
 
-use super::widgets::{ClipAction, choice, clip_menu, favorite_icon, message, star_pop};
+use super::widgets::{ClipAction, Toast, choice, clip_menu, favorite_icon, message, star_pop};
 use crate::assets::{Lucide, PENCIL, TRASH, VOLUME_ON, VOLUME_X};
 use crate::edit::{self, DragMode, Format, MAX_GAIN, SaveBlock, SaveFacts, TrackMix, Trim};
 use crate::i18n::{t, tf};
@@ -249,7 +249,7 @@ pub struct Stage {
     daemon_running: bool,
     shrink_input: Option<Entity<InputState>>,
     shrink_error: Option<String>,
-    snack: Option<Snack>,
+    snack: Option<Toast>,
     snack_id: u64,
     share_hosts: revry_cloud::ShareHosts,
     upload_open: bool,
@@ -1348,7 +1348,7 @@ impl Stage {
                     .id("timecode")
                     .flex_shrink_0()
                     .w(size::READOUT_W)
-                    .font_family(look.mono_font())
+                    .font_features(crate::fonts::tnum())
                     .text_size(text::READOUT)
                     .child(
                         div()
@@ -1759,7 +1759,7 @@ impl Render for Stage {
                             div()
                                 .min_w_0()
                                 .truncate()
-                                .font_family(look.mono_font())
+                                .font_features(crate::fonts::tnum())
                                 .text_size(text::DETAIL)
                                 .text_color(look.c(|p| p.text_muted))
                                 .child(clip.detail.clone()),

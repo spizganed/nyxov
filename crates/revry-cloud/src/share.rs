@@ -1,6 +1,10 @@
-//! Anonymous link upload to Litterbox (temporary) or Catbox (permanent).
-//! One blocking HTTPS POST with a streamed multipart body. The host
-//! answers with the link as plain text.
+//! Anonymous link upload to Litterbox (temporary), Catbox (permanent) or
+//! Gofile (web player, no size limit). One blocking HTTPS POST with a
+//! streamed multipart body. Litterbox and Catbox answer with the link as
+//! plain text, Gofile with JSON (`data.downloadPage`).
+//!
+//! The upload takes any file path: to share an edited clip, export or
+//! shrink it to a file first, then pass that file.
 
 use std::fs::File;
 use std::io::{self, Cursor, Read};
@@ -71,6 +75,9 @@ impl Expiry {
 pub enum ShareHost {
     Litterbox(Expiry),
     Catbox,
+    /// Anonymous upload into a new guest account and public folder. The
+    /// link is the folder page, which plays the video.
+    Gofile,
 }
 
 impl ShareHost {
@@ -78,6 +85,7 @@ impl ShareHost {
         match self {
             Self::Litterbox(_) => "Litterbox",
             Self::Catbox => "Catbox",
+            Self::Gofile => "Gofile",
         }
     }
 
@@ -86,6 +94,8 @@ impl ShareHost {
         match self {
             Self::Litterbox(_) => 1024 * MIB,
             Self::Catbox => 200 * MIB,
+            // The API documents no file size limit.
+            Self::Gofile => u64::MAX,
         }
     }
 
@@ -93,6 +103,7 @@ impl ShareHost {
         match self {
             Self::Litterbox(_) => "1 GB",
             Self::Catbox => "200 MB",
+            Self::Gofile => "any size",
         }
     }
 
@@ -101,6 +112,23 @@ impl ShareHost {
         match self {
             Self::Litterbox(t) => vec![("reqtype", "fileupload"), ("time", t.api())],
             Self::Catbox => vec![("reqtype", "fileupload")],
+            Self::Gofile => Vec::new(),
+        }
+    }
+
+    /// Form field name of the file part.
+    fn file_field(self) -> &'static str {
+        match self {
+            Self::Gofile => "file",
+            Self::Litterbox(_) | Self::Catbox => "fileToUpload",
+        }
+    }
+
+    /// The link in the answer of the host.
+    fn parse_answer(self, body: &str) -> Result<String, CloudError> {
+        match self {
+            Self::Gofile => parse_gofile(body),
+            Self::Litterbox(_) | Self::Catbox => parse_url(body),
         }
     }
 
@@ -117,11 +145,12 @@ impl ShareHost {
     }
 }
 
-/// The two API addresses. Tests point them at a local server.
+/// The API addresses. Tests point them at a local server.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShareHosts {
     pub litterbox: String,
     pub catbox: String,
+    pub gofile: String,
 }
 
 impl Default for ShareHosts {
@@ -129,6 +158,8 @@ impl Default for ShareHosts {
         Self {
             litterbox: "https://litterbox.catbox.moe/resources/internals/api.php".into(),
             catbox: "https://catbox.moe/user/api.php".into(),
+            // The upload fleet picks the closest region.
+            gofile: "https://upload.gofile.io/uploadfile".into(),
         }
     }
 }
@@ -142,7 +173,12 @@ fn size_text(bytes: u64) -> String {
 }
 
 /// The multipart body around the file: bytes before it and bytes after it.
-fn multipart(boundary: &str, fields: &[(&str, &str)], file_name: &str) -> (Vec<u8>, Vec<u8>) {
+fn multipart(
+    boundary: &str,
+    fields: &[(&str, &str)],
+    file_field: &str,
+    file_name: &str,
+) -> (Vec<u8>, Vec<u8>) {
     let mut head = String::new();
     for (k, v) in fields {
         head.push_str(&format!(
@@ -160,7 +196,7 @@ fn multipart(boundary: &str, fields: &[(&str, &str)], file_name: &str) -> (Vec<u
         })
         .collect();
     head.push_str(&format!(
-        "--{boundary}\r\nContent-Disposition: form-data; name=\"fileToUpload\"; \
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"{file_field}\"; \
          filename=\"{safe}\"\r\nContent-Type: application/octet-stream\r\n\r\n"
     ));
     (
@@ -180,6 +216,27 @@ fn parse_url(body: &str) -> Result<String, CloudError> {
         Some(answer) => format!("the host answered: {answer}"),
         None => "the host sent no link".into(),
     }))
+}
+
+/// The link in a Gofile answer: `{"status":"ok","data":{"downloadPage":..}}`.
+/// An error answer is `{"status":"error-<reason>"}`.
+fn parse_gofile(body: &str) -> Result<String, CloudError> {
+    let v: serde_json::Value = serde_json::from_str(body.trim()).map_err(|_| {
+        CloudError::Share(match short_answer(body) {
+            Some(answer) => format!("the host answered: {answer}"),
+            None => "the host sent no link".into(),
+        })
+    })?;
+    let status = v["status"].as_str().unwrap_or("");
+    if status != "ok" {
+        return Err(CloudError::Share(format!("the host answered: {status}")));
+    }
+    match v["data"]["downloadPage"].as_str() {
+        Some(link) if link.starts_with("https://") && !link.contains(char::is_whitespace) => {
+            Ok(link.to_string())
+        }
+        _ => Err(CloudError::Share("the host sent no link".into())),
+    }
 }
 
 /// A short hint for the HTTP status of a refused upload.
@@ -269,7 +326,7 @@ pub fn share(
         .and_then(|n| n.to_str())
         .ok_or_else(|| CloudError::Parse("local file has no name".into()))?;
     let b = boundary();
-    let (head, tail) = multipart(&b, &host.fields(), name);
+    let (head, tail) = multipart(&b, &host.fields(), host.file_field(), name);
     let total = (head.len() as u64) + bytes + (tail.len() as u64);
     let mut body = Cursor::new(head)
         .chain(Counting {
@@ -283,6 +340,7 @@ pub fn share(
     let url = match host {
         ShareHost::Litterbox(_) => &hosts.litterbox,
         ShareHost::Catbox => &hosts.catbox,
+        ShareHost::Gofile => &hosts.gofile,
     };
     // Stalled writes end the call; the budget grows with the file (assumes at least 100 KB/s).
     let send_budget = Duration::from_secs(120 + total / 100_000);
@@ -328,7 +386,7 @@ pub fn share(
         }
         return Err(CloudError::Share(msg));
     }
-    parse_url(&text).inspect_err(|e| {
+    host.parse_answer(&text).inspect_err(|e| {
         log::warn!("upload of {name} to {}: HTTP {status}, {e}", host.name());
     })
 }
@@ -342,6 +400,7 @@ mod tests {
         let (head, tail) = multipart(
             "B",
             &ShareHost::Litterbox(Expiry::Hours24).fields(),
+            "fileToUpload",
             "my \"clip\".mp4",
         );
         let head = String::from_utf8(head).unwrap();
@@ -392,6 +451,43 @@ mod tests {
             "https://a\nhttps://b",
         ] {
             assert!(matches!(parse_url(bad), Err(CloudError::Share(_))), "{bad}");
+        }
+    }
+
+    #[test]
+    fn gofile_sends_only_the_file_part() {
+        let host = ShareHost::Gofile;
+        let (head, _) = multipart("B", &host.fields(), host.file_field(), "clip.webm");
+        assert_eq!(
+            String::from_utf8(head).unwrap(),
+            "--B\r\nContent-Disposition: form-data; name=\"file\"; \
+             filename=\"clip.webm\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+        );
+        assert_eq!(host.block(50 * 1024 * MIB), None);
+    }
+
+    #[test]
+    fn gofile_answer_gives_the_download_page() {
+        let ok = r#"{"status":"ok","data":{"id":"d4c5","type":"file",
+            "downloadPage":"https://gofile.io/d/x7k2p9Qm","guestToken":"t"}}"#;
+        assert_eq!(
+            ShareHost::Gofile.parse_answer(ok).unwrap(),
+            "https://gofile.io/d/x7k2p9Qm"
+        );
+        let Err(CloudError::Share(msg)) = parse_gofile(r#"{"status":"error-limits"}"#) else {
+            panic!("an error status is no link");
+        };
+        assert_eq!(msg, "the host answered: error-limits");
+        for bad in [
+            "",
+            "https://gofile.io/d/x",
+            r#"{"status":"ok","data":{}}"#,
+            r#"{"status":"ok","data":{"downloadPage":"http://gofile.io/d/x"}}"#,
+        ] {
+            assert!(
+                matches!(parse_gofile(bad), Err(CloudError::Share(_))),
+                "{bad}"
+            );
         }
     }
 

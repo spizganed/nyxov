@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::i18n::{t, tf};
-use revry_core::ipc::ShrinkEdit;
-use revry_encode::{ExportOptions, TrackEdit, TrimSegment};
+use revry_core::ipc::{ShrinkEdit, ShrinkFormat};
+use revry_encode::{Container, ExportOptions, TrackEdit, TrimSegment};
 
 /// Gain range of the volume slider: 0 to 200 %.
 pub const MAX_GAIN: f32 = 2.0;
@@ -381,11 +381,14 @@ pub fn estimate_bytes(
     (kept * length.as_secs_f64() / 8.0).round() as u64
 }
 
-/// Output container of Save.
+/// Output container of Save, Export and Shrink. MKV and MP4 keep the
+/// source video codec (stream copy where the cut allows; Shrink writes
+/// H.264); WebM always encodes the video as AV1. The audio is one Opus mix.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
     Mkv,
     Mp4,
+    WebM,
 }
 
 impl Format {
@@ -397,6 +400,7 @@ impl Format {
             .as_deref()
         {
             Some("mp4" | "mov") => Self::Mp4,
+            Some("webm") => Self::WebM,
             _ => Self::Mkv,
         }
     }
@@ -405,6 +409,7 @@ impl Format {
         match self {
             Self::Mkv => "mkv",
             Self::Mp4 => "mp4",
+            Self::WebM => "webm",
         }
     }
 
@@ -412,6 +417,25 @@ impl Format {
         match self {
             Self::Mkv => "MKV",
             Self::Mp4 => "MP4",
+            Self::WebM => "WebM",
+        }
+    }
+
+    /// The container for `revry_encode::video_plan`.
+    pub fn container(self) -> Container {
+        match self {
+            Self::Mkv => Container::Mkv,
+            Self::Mp4 => Container::Mp4,
+            Self::WebM => Container::WebM,
+        }
+    }
+
+    /// The format of a Shrink job (`ShrinkEdit::format`).
+    pub fn shrink(self) -> ShrinkFormat {
+        match self {
+            Self::Mkv => ShrinkFormat::Mkv,
+            Self::Mp4 => ShrinkFormat::Mp4,
+            Self::WebM => ShrinkFormat::WebM,
         }
     }
 }
@@ -470,18 +494,24 @@ pub fn save_block(f: SaveFacts) -> Option<SaveBlock> {
     }
 }
 
-/// A free output name next to `input`: `<stem>_edit.<ext>`, then
-/// `<stem>_edit_2.<ext>` and up. It never returns `input`.
+/// A free output name next to `input`: `Edit of <stem>.<ext>`. An input
+/// that is an edit already (`Edit of X`, `Edit N of X`) gives `Edit 2 of
+/// X`, then `Edit 3 of X`: the prefixes never stack. A taken name moves on
+/// to the next number. It never returns `input`.
 pub fn output_path(input: &Path, format: Format, exists: impl Fn(&Path) -> bool) -> PathBuf {
     let dir = input.parent().unwrap_or_else(|| Path::new("."));
     let stem = input
         .file_stem()
         .map_or_else(|| "clip".into(), |s| s.to_string_lossy().into_owned());
-    for n in 1u32.. {
+    let (base, first) = match edit_base(&stem) {
+        Some(base) => (base, 2),
+        None => (stem.as_str(), 1),
+    };
+    for n in first.. {
         let name = if n == 1 {
-            format!("{stem}_edit.{}", format.ext())
+            format!("Edit of {base}.{}", format.ext())
         } else {
-            format!("{stem}_edit_{n}.{}", format.ext())
+            format!("Edit {n} of {base}.{}", format.ext())
         };
         let path = dir.join(name);
         if path != input && !exists(&path) {
@@ -489,6 +519,16 @@ pub fn output_path(input: &Path, format: Format, exists: impl Fn(&Path) -> bool)
         }
     }
     unreachable!("u32 names run out")
+}
+
+/// The original stem of an edit name: `Edit of X` and `Edit N of X` give
+/// `X`. Any other stem gives `None`.
+fn edit_base(stem: &str) -> Option<&str> {
+    if let Some(base) = stem.strip_prefix("Edit of ") {
+        return Some(base);
+    }
+    let (n, base) = stem.strip_prefix("Edit ")?.split_once(" of ")?;
+    (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).then_some(base)
 }
 
 /// What Save writes: the range or multi-part segments (if not the whole clip)
@@ -525,7 +565,8 @@ pub fn export_options(trim: &Trim, tracks: &[(usize, TrackMix)]) -> ExportOption
 }
 
 /// The Shrink job edit for the same cut and mix as `opts` (from
-/// `export_options`): the kept parts in ns and the gains in percent.
+/// `export_options`): the kept parts in ns and the gains in percent. The
+/// format is MP4; set `format` (`Format::shrink`) for another one.
 pub fn shrink_edit(opts: &ExportOptions, high_efficiency: bool) -> ShrinkEdit {
     let segments_ns = if opts.segments.is_empty() {
         opts.range_ns.into_iter().collect()
@@ -546,6 +587,7 @@ pub fn shrink_edit(opts: &ExportOptions, high_efficiency: bool) -> ShrinkEdit {
             })
             .collect(),
         high_efficiency,
+        format: ShrinkFormat::Mp4,
     }
 }
 
@@ -567,6 +609,14 @@ pub const DISCORD_MB: u32 = 10;
 /// Range of the custom Shrink size, in MB.
 pub const SHRINK_MIN_MB: u32 = 1;
 pub const SHRINK_MAX_MB: u32 = 4000;
+
+/// Whether an edit of `estimate` bytes (`estimate_bytes` of the trimmed
+/// clip) already fits under a Shrink target of `mb` MB (1 MB = 1 000 000
+/// bytes, as in Shrink). The dialog dims such presets: Original Quality
+/// is enough.
+pub fn fits_under(estimate: u64, mb: u32) -> bool {
+    estimate <= u64::from(mb) * 1_000_000
+}
 
 /// Read the custom Shrink size. The error text says what to type.
 pub fn parse_shrink_mb(text: &str) -> Result<u32, String> {
@@ -796,22 +846,61 @@ mod tests {
 
     #[test]
     fn output_names_never_overwrite() {
-        let input = Path::new("/c/Revry_2026-12-09_14-03-22.mkv");
-        let taken = |p: &Path| p.ends_with("Revry_2026-12-09_14-03-22_edit.mkv");
+        let input = Path::new("/c/Replay 10-30-47.mkv");
+        let taken = |p: &Path| p.ends_with("Edit of Replay 10-30-47.mkv");
         assert_eq!(
             output_path(input, Format::Mkv, |_| false),
-            Path::new("/c/Revry_2026-12-09_14-03-22_edit.mkv")
+            Path::new("/c/Edit of Replay 10-30-47.mkv")
         );
         assert_eq!(
             output_path(input, Format::Mkv, taken),
-            Path::new("/c/Revry_2026-12-09_14-03-22_edit_2.mkv")
+            Path::new("/c/Edit 2 of Replay 10-30-47.mkv")
         );
         assert_eq!(
-            output_path(input, Format::Mp4, |_| false),
-            Path::new("/c/Revry_2026-12-09_14-03-22_edit.mp4")
+            output_path(input, Format::WebM, |_| false),
+            Path::new("/c/Edit of Replay 10-30-47.webm")
         );
         assert_eq!(Format::from_path(Path::new("a.MP4")), Format::Mp4);
-        assert_eq!(Format::from_path(Path::new("a.webm")), Format::Mkv);
+        assert_eq!(Format::from_path(Path::new("a.webm")), Format::WebM);
+        assert_eq!(Format::from_path(Path::new("a.mkv")), Format::Mkv);
+    }
+
+    #[test]
+    fn edit_names_bump_and_never_stack() {
+        // An edit of an edit: the number goes up, the prefix stays one.
+        let edit = Path::new("/c/Edit of X.mp4");
+        assert_eq!(
+            output_path(edit, Format::Mp4, |_| false),
+            Path::new("/c/Edit 2 of X.mp4")
+        );
+        let second = Path::new("/c/Edit 2 of X.mp4");
+        // `Edit 2 of X` is the input itself: skip to 3, and past a taken 3.
+        let taken = |p: &Path| p.ends_with("Edit 3 of X.mp4");
+        assert_eq!(
+            output_path(second, Format::Mp4, taken),
+            Path::new("/c/Edit 4 of X.mp4")
+        );
+        // Not an edit prefix: a plain first edit.
+        assert_eq!(
+            output_path(Path::new("/c/Edit X of Y.mkv"), Format::Mkv, |_| false),
+            Path::new("/c/Edit of Edit X of Y.mkv")
+        );
+        assert_eq!(edit_base("Edit 12 of A of B"), Some("A of B"));
+        assert_eq!(edit_base("Edited clip"), None);
+    }
+
+    #[test]
+    fn presets_dim_when_the_clip_fits() {
+        // 30 MB clip cut to a third: 10 MB fits under 10 MB, not under 9.
+        let est = estimate_bytes(30_000_000, s(30.0), s(10.0), 0);
+        let fits: Vec<u32> = SHRINK_PRESETS
+            .into_iter()
+            .filter(|&mb| fits_under(est, mb))
+            .collect();
+        assert_eq!(fits, [10, 25, 50, 500]);
+        assert!(!fits_under(est, 9));
+        assert_eq!(Format::WebM.shrink(), ShrinkFormat::WebM);
+        assert_eq!(Format::Mkv.container(), Container::Mkv);
     }
 
     #[test]

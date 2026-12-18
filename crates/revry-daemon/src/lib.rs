@@ -789,7 +789,7 @@ impl Daemon {
         }
         let spec = self.spec.as_ref().map_err(Clone::clone)?;
         let _job = self.begin_job().ok_or("the daemon is stopping")?;
-        let output = reserve_shrunk_path(input, target_mb)
+        let output = reserve_shrunk_path(input, target_mb, edit.format.ext())
             .map_err(|e| format!("cannot create the output file: {e}"))?;
         let exe = self.job_exe.clone().unwrap_or_else(self_exe);
         let job = shrink_job::JobSpec {
@@ -982,8 +982,8 @@ impl Daemon {
     }
 }
 
-/// Reserve `<stem>_<N>mb.mp4` beside `input` (`_2`, `_3`, ... if taken).
-fn reserve_shrunk_path(input: &Path, target_mb: u32) -> io::Result<PathBuf> {
+/// Reserve `<stem>_<N>mb.<ext>` beside `input` (`_2`, `_3`, ... if taken).
+fn reserve_shrunk_path(input: &Path, target_mb: u32, ext: &str) -> io::Result<PathBuf> {
     let stem = input
         .file_stem()
         .map_or_else(|| "clip".into(), |s| s.to_string_lossy().into_owned());
@@ -994,7 +994,7 @@ fn reserve_shrunk_path(input: &Path, target_mb: u32) -> io::Result<PathBuf> {
         } else {
             format!("_{n}")
         };
-        let path = dir.join(format!("{stem}_{target_mb}mb{suffix}.mp4"));
+        let path = dir.join(format!("{stem}_{target_mb}mb{suffix}.{ext}"));
         match std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -1586,10 +1586,12 @@ mod tests {
     fn shrunk_paths_are_unique() {
         let tmp = tempfile::tempdir().unwrap();
         let input = tmp.path().join("a.mkv");
-        let a = reserve_shrunk_path(&input, 10).unwrap();
-        let b = reserve_shrunk_path(&input, 10).unwrap();
+        let a = reserve_shrunk_path(&input, 10, "mp4").unwrap();
+        let b = reserve_shrunk_path(&input, 10, "mp4").unwrap();
+        let w = reserve_shrunk_path(&input, 10, "webm").unwrap();
         assert_eq!(a.file_name().unwrap(), "a_10mb.mp4");
         assert_eq!(b.file_name().unwrap(), "a_10mb_2.mp4");
+        assert_eq!(w.file_name().unwrap(), "a_10mb.webm");
     }
 
     #[cfg(unix)]

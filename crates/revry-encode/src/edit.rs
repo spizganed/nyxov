@@ -10,6 +10,8 @@
 //! there is no trim start), the video stays a stream copy. Else the video
 //! is decoded from the keyframe before the start and encoded again with the
 //! hardware encoder of Shrink, in the codec and at the bitrate of the source.
+//! A WebM output always encodes the video again, as AV1 (WebM cannot hold
+//! H.264 or HEVC). `video_plan` tells which case an export is, cheaply.
 
 use std::fmt;
 use std::fs::OpenOptions;
@@ -31,7 +33,7 @@ use crate::mux::{
     open_output, stream_metadata, to_ns, write_remuxed,
 };
 use crate::shrink::{
-    Crop, MIN_VIDEO_KBPS, OpenedVideo, Out, Rate, VideoPipe, open_single_pass, stream_fps,
+    Crop, MIN_VIDEO_KBPS, OpenedVideo, Out, Rate, VideoPipe, open_single_pass, stream_fps, usable,
 };
 use crate::{EncodeError, init};
 
@@ -175,6 +177,10 @@ impl From<ff::Error> for ExportError {
 /// The Opus bitrate is `DEFAULT_AUDIO_BITRATE`. The mix adds the tracks and
 /// limits the peaks (see `mix.rs`).
 ///
+/// The container comes from the `output` extension (`Container::from_path`):
+/// `.mp4`, `.webm`, else MKV. A WebM output encodes the video as AV1 at the
+/// source bitrate (hardware AV1, else `libsvtav1`, see `video_plan`).
+///
 /// The output goes to a temporary file `.<name>.part` in the output folder.
 /// It becomes `output` on success. On an error or a cancel the function
 /// removes it. It never changes `input`. It fails with an `Io` error if
@@ -186,6 +192,37 @@ impl From<ff::Error> for ExportError {
 pub fn export(
     input: &Path,
     output: &Path,
+    opts: &ExportOptions,
+    progress: &mut dyn FnMut(f64),
+    cancel: &AtomicBool,
+) -> Result<(), ExportError> {
+    export_to(input, output, false, opts, progress, cancel)
+}
+
+/// Replace Original: `export` of `input` over itself, in its own container.
+///
+/// The edit goes to a hidden `.<name>.<pid>.<seq>.part` next to `input`.
+/// On success one rename puts it in place of `input` (`std::fs::rename`
+/// replaces an existing file on Unix and on Windows). An error or a cancel
+/// removes the `.part` and leaves `input` as it was; a crash leaves `input`
+/// whole and at most a stale `.part`.
+///
+/// On Windows the rename fails while another handle has `input` open
+/// without delete sharing (FFmpeg opens files that way): close the preview
+/// player of `input` first.
+pub fn export_replace(
+    input: &Path,
+    opts: &ExportOptions,
+    progress: &mut dyn FnMut(f64),
+    cancel: &AtomicBool,
+) -> Result<(), ExportError> {
+    export_to(input, input, true, opts, progress, cancel)
+}
+
+fn export_to(
+    input: &Path,
+    output: &Path,
+    replace: bool,
     opts: &ExportOptions,
     progress: &mut dyn FnMut(f64),
     cancel: &AtomicBool,
@@ -204,20 +241,44 @@ pub fn export(
     } else {
         validate_segments(&opts.segments)?;
     }
-    check_paths(input, output)?;
+    if !replace {
+        check_paths(input, output)?;
+    }
     let part = create_part_file(output)?;
 
     let container = Container::from_path(output);
+    let range_ns = match opts.segments.first() {
+        Some(seg) => Some((seg.start_ns, seg.end_ns)),
+        None => opts.range_ns,
+    };
     let result = if opts.segments.len() >= 2 {
-        run_multi(input, &part, container, opts, progress, cancel)
+        run_multi(
+            input,
+            &part,
+            container,
+            &opts.segments,
+            opts,
+            progress,
+            cancel,
+        )
+    } else if container == Container::WebM {
+        // The video is encoded again in any case: the exact path of a
+        // multi-part export does it, with one part.
+        whole_range(input, range_ns).and_then(|(a, b)| {
+            let one = [TrimSegment::from_ns(a, b)];
+            run_multi(input, &part, container, &one, opts, progress, cancel)
+        })
     } else {
-        let range_ns = match opts.segments.first() {
-            Some(seg) => Some((seg.start_ns, seg.end_ns)),
-            None => opts.range_ns,
-        };
         run(input, &part, container, range_ns, opts, progress, cancel)
     }
-    .and_then(|()| publish_no_overwrite(&part, output));
+    .and_then(|()| {
+        if replace {
+            std::fs::rename(&part, output)
+                .map_err(|e| ExportError::io(format!("replace {}", output.display()), e))
+        } else {
+            publish_no_overwrite(&part, output)
+        }
+    });
     let size = |p: &Path| std::fs::metadata(p).map_or(0, |m| m.len());
     let ms = started.elapsed().as_millis();
     match &result {
@@ -237,6 +298,60 @@ pub fn export(
         }
     }
     result
+}
+
+/// `range_ns`, or the whole input `[0, duration)` when it is `None`.
+fn whole_range(input: &Path, range_ns: Option<(i64, i64)>) -> Result<(i64, i64), ExportError> {
+    if let Some(r) = range_ns {
+        return Ok(r);
+    }
+    let us = format::input(input)?.duration();
+    if us <= 0 {
+        return Err(EncodeError::Empty.into());
+    }
+    Ok((0, us.saturating_mul(1000)))
+}
+
+/// How `export` writes the video of an edit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VideoPlan {
+    /// Stream copy: no quality loss, fast.
+    Copy,
+    /// Decode and encode again (non-keyframe cut, 2+ parts, or WebM).
+    Reencode,
+}
+
+/// Whether `export` of `input` with `opts` into `container` copies or
+/// encodes the video again. The audio is always mixed and encoded (Opus).
+///
+/// Copy needs: not WebM, at most one kept part, and that part starting on a
+/// keyframe (within 1 ms) or at the clip start. Cheap: one seek and a few
+/// packets read, no decode. Call it off the UI thread or after the trim
+/// settles. A clip without video is `Copy`.
+pub fn video_plan(
+    input: &Path,
+    container: Container,
+    opts: &ExportOptions,
+) -> Result<VideoPlan, ExportError> {
+    init()?;
+    if container == Container::WebM || opts.segments.len() >= 2 {
+        return Ok(VideoPlan::Reencode);
+    }
+    let start = match opts.segments.first() {
+        Some(seg) => Some(seg.start_ns),
+        None => opts.range_ns.map(|(a, _)| a),
+    };
+    let Some(start) = start else {
+        return Ok(VideoPlan::Copy);
+    };
+    let video = format::input(input)?
+        .streams()
+        .best(media::Type::Video)
+        .map(|s| s.index());
+    Ok(match video {
+        Some(v) if !starts_on_keyframe(input, v, start)? => VideoPlan::Reencode,
+        _ => VideoPlan::Copy,
+    })
 }
 
 /// Validate that all segments have `0 <= start_ns < end_ns` and are sorted
@@ -502,7 +617,13 @@ fn run(
     let opened = match (exact, video) {
         (true, Some(v)) => {
             let st = ictx.stream(v).ok_or(EncodeError::UnknownStream(v))?;
-            Some(open_video_encoder(&ictx, &st, audio.len(), opts)?)
+            Some(open_video_encoder(
+                &ictx,
+                &st,
+                audio.len(),
+                opts,
+                container,
+            )?)
         }
         _ => None,
     };
@@ -685,12 +806,13 @@ fn run(
     Ok(())
 }
 
-/// Multi-segment export: decodes and concatenates `opts.segments` cleanly into
+/// Multi-segment export: decodes and concatenates `segments` cleanly into
 /// one output file with continuous video and audio timestamps.
 fn run_multi(
     input: &Path,
     part: &Path,
     container: Container,
+    segments: &[TrimSegment],
     opts: &ExportOptions,
     progress: &mut dyn FnMut(f64),
     cancel: &AtomicBool,
@@ -720,7 +842,13 @@ fn run_multi(
     let opened = match video {
         Some(v) => {
             let st = ictx.stream(v).ok_or(EncodeError::UnknownStream(v))?;
-            Some(open_video_encoder(&ictx, &st, audio.len(), opts)?)
+            Some(open_video_encoder(
+                &ictx,
+                &st,
+                audio.len(),
+                opts,
+                container,
+            )?)
         }
         None => None,
     };
@@ -729,7 +857,7 @@ fn run_multi(
         None => (None, None, Pixel::NV12),
     };
 
-    let first = opts.segments[0];
+    let first = segments[0];
     let mut video_pipe = None;
     let mut mixer = Mixer::open(DEFAULT_AUDIO_BITRATE, ALL_TITLE)?;
     let mut lanes = Vec::new();
@@ -817,7 +945,7 @@ fn run_multi(
     octx.write_header_with(container.header_options())?;
     let out_tb: Vec<Rational> = octx.streams().map(|s| s.time_base()).collect();
 
-    let total_ns: i64 = opts.segments.iter().map(TrimSegment::duration_ns).sum();
+    let total_ns: i64 = segments.iter().map(TrimSegment::duration_ns).sum();
     let mut prog = Progress {
         cb: progress,
         last: -1,
@@ -835,7 +963,7 @@ fn run_multi(
     };
 
     let mut out_offset_ns: i64 = 0;
-    for (seg_idx, seg) in opts.segments.iter().enumerate() {
+    for (seg_idx, seg) in segments.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
             return Err(ExportError::Cancelled);
         }
@@ -1003,12 +1131,14 @@ fn software_fallback_profile() -> GpuProfile {
 /// Open the encoder for the video of an exact trim. It has the size of the
 /// picture without the container crop. The candidates of the source codec
 /// come first, so a HEVC clip stays HEVC. The other candidates keep the
-/// order of the profile and serve as the fallback.
+/// order of the profile and serve as the fallback. WebM takes the AV1
+/// candidates of Shrink.
 fn open_video_encoder(
     ictx: &format::context::Input,
     st: &format::stream::Stream<'_>,
     audio: usize,
     opts: &ExportOptions,
+    container: Container,
 ) -> Result<OpenedVideo, ExportError> {
     let detected = match &opts.profile {
         Some(p) => Some((p.clone(), opts.backend)),
@@ -1022,14 +1152,19 @@ fn open_video_encoder(
         Some(p) => p,
         None => (software_fallback_profile(), BackendPreference::Software),
     };
-    let mut cands = candidates(&profile, u32::MAX, backend)?;
-    let source = match st.parameters().id() {
-        codec::Id::H264 => Some(Codec::H264),
-        codec::Id::HEVC => Some(Codec::Hevc),
-        codec::Id::AV1 => Some(Codec::Av1),
-        _ => None,
+    let cands = if container == Container::WebM {
+        usable(&profile, backend, container)?
+    } else {
+        let mut cands = candidates(&profile, u32::MAX, backend)?;
+        let source = match st.parameters().id() {
+            codec::Id::H264 => Some(Codec::H264),
+            codec::Id::HEVC => Some(Codec::Hevc),
+            codec::Id::AV1 => Some(Codec::Av1),
+            _ => None,
+        };
+        cands.sort_by_key(|c| Some(c.codec) != source);
+        cands
     };
-    cands.sort_by_key(|c| Some(c.codec) != source);
     let dec = codec::context::Context::from_parameters(st.parameters())?
         .decoder()
         .video()?;

@@ -97,7 +97,7 @@ impl Stage {
                                 div()
                                     .id("share-facts")
                                     .flex_shrink_0()
-                                    .font_family(look.mono_font())
+                                    .font_features(crate::fonts::tnum())
                                     .text_size(text::BODY)
                                     .text_color(look.c(|p| p.text_muted))
                                     .child(facts)

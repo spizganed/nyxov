@@ -40,7 +40,8 @@ gpui_kit::assets::icon_assets!(
         Monitor,
         Save,
         LifeBuoy,
-        Wrench
+        Wrench,
+        CircleQuestionMark
     ]
 );
 
@@ -56,11 +57,21 @@ pub const LIFE_BUOY: &str = "icons/life-buoy.svg";
 /// Wrench: the Setup settings.
 pub const WRENCH: &str = "icons/wrench.svg";
 
-/// The asset source of the app: the extra icons, then the gpui-kit icons.
+/// The `R` mark of Revry as a monochrome shape, so it takes the accent
+/// (`svg().path(REVRY_MARK).text_color(..)`).
+pub const REVRY_MARK: &str = "icons/revry-mark.svg";
+
+/// The asset source of the app: the `R` mark, the extra icons, then the
+/// gpui-kit icons.
 pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        if path == REVRY_MARK {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/revry-mark.svg"
+            ))));
+        }
         match Extra.load(path)? {
             Some(bytes) => Ok(Some(bytes)),
             None => gpui_kit::assets::Assets.load(path),
@@ -91,6 +102,7 @@ mod tests {
             MONITOR,
             LIFE_BUOY,
             WRENCH,
+            REVRY_MARK,
         ] {
             let bytes = Assets.load(path).unwrap().unwrap();
             assert!(bytes.starts_with(b"<svg"), "{path}");

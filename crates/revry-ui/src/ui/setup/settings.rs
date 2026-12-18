@@ -21,7 +21,7 @@ use crate::assets::{LIFE_BUOY, MONITOR, SAVE, VIDEO, VOLUME_ON, WRENCH};
 use crate::i18n::{Language, t, tf};
 use crate::prefs::CloseAction;
 use crate::setup::{self, BUFFER_CHOICES, Category, FPS_CHOICES, Quality};
-use crate::tokens::{Look, ThemeName, TypePreset, UiScale, size, space, text};
+use crate::tokens::{Look, ThemeName, UiScale, size, space, text};
 use crate::ui::stage::reveal;
 use crate::ui::widgets::{
     Eased, Segment, command_box, enter, error_line, note, recommended_button, section_header,
@@ -738,7 +738,7 @@ impl Setup {
                     .bg(look.c(|p| p.canvas))
                     .child(
                         div()
-                            .font_family(look.mono_font())
+                            .font_features(crate::fonts::tnum())
                             .text_size(text::DETAIL)
                             .text_color(look.c(|p| p.text))
                             .child(app.clone()),
@@ -937,7 +937,7 @@ impl Setup {
     }
 
     pub(super) fn theme_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
-        let theme = self.look.0;
+        let theme = self.look;
         let entity = cx.entity();
         let themes = segmented(
             "theme",
@@ -949,14 +949,12 @@ impl Setup {
             size::THEME_W,
             look,
             move |ix, _, cx| {
-                entity.update(cx, |_, cx| {
-                    cx.emit(SetupEvent::Look(Some(ThemeName::ALL[ix]), None))
-                });
+                entity.update(cx, |_, cx| cx.emit(SetupEvent::Look(ThemeName::ALL[ix])));
             },
         );
         setting_row(
             t("Theme"),
-            Some(t("OLED Pitch is pure black for OLED screens.").into()),
+            Some(t("OLED is near black for OLED screens.").into()),
             themes,
             look,
         )
@@ -964,23 +962,6 @@ impl Setup {
     }
 
     fn appearance_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let preset = self.look.1;
-        let entity = cx.entity();
-        let presets = segmented(
-            "type-preset",
-            TypePreset::ALL
-                .iter()
-                .map(|p| Segment::new(p.label(), tf("Use {0}", &[&p.label()])))
-                .collect(),
-            TypePreset::ALL.iter().position(|p| *p == preset),
-            size::PRESET_W,
-            look,
-            move |ix, _, cx| {
-                entity.update(cx, |_, cx| {
-                    cx.emit(SetupEvent::Look(None, Some(TypePreset::ALL[ix])))
-                });
-            },
-        );
         let entity = cx.entity();
         let scales = segmented(
             "ui-scale",
@@ -1002,13 +983,6 @@ impl Setup {
         vec![
             self.language_row(look, cx),
             self.theme_row(look, cx),
-            setting_row(
-                t("Type"),
-                Some(t("The mono face shows every number.").into()),
-                presets,
-                look,
-            )
-            .into_any_element(),
             setting_row(
                 t("Interface size"),
                 Some(t("All text and controls grow or shrink together.").into()),
@@ -1180,7 +1154,7 @@ impl Setup {
                     .child(
                         div()
                             .id("about-version")
-                            .font_family(look.mono_font())
+                            .font_features(crate::fonts::tnum())
                             .text_size(text::BODY)
                             .text_color(look.c(|p| p.text))
                             .child(tf("Version {0}", &[&update::VERSION]))
@@ -1367,7 +1341,7 @@ impl Setup {
                     .border_1()
                     .border_color(look.c(|p| p.border))
                     .rounded(size::RADIUS)
-                    .font_family(look.mono_font())
+                    .font_features(crate::fonts::tnum())
                     .text_size(text::DETAIL)
                     .text_color(look.c(|p| p.text))
                     .child(
@@ -1412,7 +1386,7 @@ impl Setup {
                 .child(
                     div()
                         .id("logs-folder-path")
-                        .font_family(look.mono_font())
+                        .font_features(crate::fonts::tnum())
                         .text_size(text::DETAIL)
                         .text_color(look.c(|p| p.text_muted))
                         .child(dir),
@@ -1797,13 +1771,12 @@ impl Setup {
             | Category::Setup
             | Category::About => None,
             Category::Appearance => {
-                let already = self.look == (ThemeName::default(), TypePreset::default())
-                    && look.scale == UiScale::default();
+                let already = self.look == ThemeName::default() && look.scale == UiScale::default();
                 Some(
                     recommended_button(
                         "recommended",
                         t("Recommended"),
-                        t("Studio Charcoal with Ubuntu and Cascadia Mono at 100 %"),
+                        t("OLED at 100 %"),
                         already,
                         look,
                         cx,
@@ -1916,7 +1889,6 @@ impl Setup {
             .border_1()
             .border_color(look.c(|p| p.tick))
             .rounded(size::RADIUS_LG)
-            .shadow(look.card_shadow(1.0))
             .child(
                 div()
                     .id("settings-status")

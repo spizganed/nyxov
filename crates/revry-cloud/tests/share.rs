@@ -76,6 +76,36 @@ fn share_posts_multipart_and_returns_the_link() {
 }
 
 #[test]
+fn share_to_gofile_posts_the_file_field_and_reads_json() {
+    use revry_cloud::{ShareHost, ShareHosts};
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("clip.webm");
+    fs::write(&file, b"VIDEOBYTES").unwrap();
+    let (url, server) = fake_host(
+        200,
+        r#"{"status":"ok","data":{"downloadPage":"https://gofile.io/d/Ab12Cd34"}}"#,
+    );
+    let hosts = ShareHosts {
+        gofile: url,
+        ..Default::default()
+    };
+    let link = revry_cloud::share(
+        &hosts,
+        ShareHost::Gofile,
+        &file,
+        &mut |_| {},
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    assert_eq!(link, "https://gofile.io/d/Ab12Cd34");
+    let req = String::from_utf8(server.join().unwrap()).unwrap();
+    assert!(req.starts_with("POST /api.php"));
+    assert!(req.contains("name=\"file\"; filename=\"clip.webm\""));
+    assert!(!req.contains("reqtype"));
+    assert!(req.contains("\r\n\r\nVIDEOBYTES\r\n--"));
+}
+
+#[test]
 fn share_reports_a_host_refusal_and_a_cancel() {
     use revry_cloud::{ShareHost, ShareHosts};
     let dir = tempfile::tempdir().unwrap();

@@ -74,7 +74,7 @@ impl FooterAction {
 }
 
 impl DaemonState {
-    /// One-word status for the narrow rail; the footer text is the tooltip.
+    /// One-word status for the top bar pill; the footer text is the tooltip.
     pub fn short(&self) -> String {
         use crate::i18n::t;
         match self {
