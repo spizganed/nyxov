@@ -928,43 +928,25 @@ impl Setup {
                 setting_row(t("Mute track 1 to 4"), None, keycap("Alt+1..4", look), look)
                     .into_any_element(),
             ])
-            // The global rows hold a title and a note over a full-height
-            // button: give these rows the same height, centred.
-            .map(|row| {
-                h_flex()
-                    .w_full()
-                    .min_h(size::TARGET)
-                    .items_center()
-                    .child(row)
-                    .into_any_element()
-            })
             .collect();
-        h_flex()
+        // Stacked, not side by side: the global rows get the full width (one
+        // line each), and the short in-app rows sit in a two-column grid.
+        v_flex()
             .id("hotkey-columns")
             .w_full()
-            .items_start()
-            .gap(space::XL)
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(space::MD)
-                    .child(heading(t("Global (Daemon)")))
-                    .children(global),
-            )
+            .gap(space::MD)
+            .child(heading(t("Global (Daemon)")))
+            .children(global)
+            .child(div().w_full().h(size::HAIRLINE).bg(look.c(|p| p.border)))
+            .child(heading(t("In-App Shortcuts")))
             .child(
                 div()
-                    .w(size::HAIRLINE)
-                    .self_stretch()
-                    .bg(look.c(|p| p.border)),
-            )
-            .child(
-                v_flex()
                     .id("app-shortcuts")
-                    .flex_1()
-                    .min_w_0()
-                    .gap(space::MD)
-                    .child(heading(t("In-App Shortcuts")))
+                    .w_full()
+                    .grid()
+                    .grid_cols(2)
+                    .gap_x(space::XL)
+                    .gap_y(space::MD)
                     .children(shortcuts)
                     .test_support(),
             )
@@ -1035,10 +1017,8 @@ impl Setup {
             "close-action",
             vec![
                 Segment::new(t("Ask"), t("Ask what to do when closing the window")),
-                Segment::new(
-                    t("Minimize to Tray"),
-                    t("Minimize to tray and keep recording"),
-                ),
+                // Short label: the long one spilled out in some languages.
+                Segment::new(t("Tray"), t("Minimize to tray and keep recording")),
                 Segment::new(t("Quit"), t("Stop the daemon and quit Revry completely")),
             ],
             close_selected,
