@@ -728,6 +728,109 @@ pub fn clip_facts(path: &Path) -> Result<ClipFacts, MediaError> {
     Ok(ClipFacts { duration, audio })
 }
 
+/// Plain-text facts about a clip for the bug report: container, size and
+/// each stream with codec, colour and timing. Uses the linked FFmpeg, so
+/// it works where no `ffprobe` is installed.
+pub fn clip_report(path: &Path) -> String {
+    init();
+    let mut out = path.display().to_string();
+    let ictx = match ff::format::input(path) {
+        Ok(i) => i,
+        Err(e) => return format!("{out}\ncannot open: {e}"),
+    };
+    let size = std::fs::metadata(path).map_or(0, |m| m.len());
+    out += &format!(
+        "\ncontainer={} duration={} size={} bytes",
+        ictx.format().name(),
+        fmt_secs(ictx.duration() as f64 / f64::from(ffi::AV_TIME_BASE)),
+        size
+    );
+    for s in ictx.streams() {
+        let tb = f64::from(s.time_base());
+        let secs =
+            |ts: i64| (ts != ffi::AV_NOPTS_VALUE && tb > 0.0).then(|| fmt_secs(ts as f64 * tb));
+        let p = s.parameters();
+        // SAFETY: `codecpar` is valid while the input is open.
+        let cp = unsafe { &*p.as_ptr() };
+        let name = |ptr: *const std::ffi::c_char| {
+            if ptr.is_null() {
+                "unknown".to_string()
+            } else {
+                // SAFETY: FFmpeg returns static NUL-terminated names.
+                unsafe { std::ffi::CStr::from_ptr(ptr) }
+                    .to_string_lossy()
+                    .into_owned()
+            }
+        };
+        let mut line = format!(
+            "stream {} {:?} codec={}",
+            s.index(),
+            p.medium(),
+            // SAFETY: `avcodec_get_name` accepts any id.
+            name(unsafe { ffi::avcodec_get_name(cp.codec_id) })
+        );
+        match p.medium() {
+            media::Type::Video => {
+                // SAFETY: the name getters accept any value.
+                let (pix, prim, trc, space, range) = unsafe {
+                    (
+                        name(ffi::av_get_pix_fmt_name(std::mem::transmute::<
+                            i32,
+                            ffi::AVPixelFormat,
+                        >(
+                            cp.format
+                        ))),
+                        name(ffi::av_color_primaries_name(cp.color_primaries)),
+                        name(ffi::av_color_transfer_name(cp.color_trc)),
+                        name(ffi::av_color_space_name(cp.color_space)),
+                        name(ffi::av_color_range_name(cp.color_range)),
+                    )
+                };
+                line += &format!(
+                    " {}x{} fps={} r_fps={} pix_fmt={pix} color_primaries={prim} color_trc={trc} color_space={space} color_range={range}",
+                    cp.width,
+                    cp.height,
+                    fmt_rate(s.avg_frame_rate()),
+                    fmt_rate(s.rate()),
+                );
+            }
+            media::Type::Audio => {
+                let title = revry_encode::stream_title(&s.metadata()).unwrap_or_default();
+                line += &format!(
+                    " channels={} rate={} title={title:?}",
+                    cp.ch_layout.nb_channels, cp.sample_rate
+                );
+            }
+            _ => {}
+        }
+        line += &format!(
+            " start={} duration={}",
+            secs(s.start_time()).unwrap_or_else(|| "n/a".into()),
+            secs(s.duration()).unwrap_or_else(|| "n/a".into())
+        );
+        out += "\n";
+        out += &line;
+    }
+    out
+}
+
+fn fmt_secs(s: f64) -> String {
+    format!("{s:.3}s")
+}
+
+/// A frame rate as a number, "0" when the file gives none.
+fn fmt_rate(r: ff::Rational) -> String {
+    if r.denominator() <= 0 || r.numerator() <= 0 {
+        return "0".into();
+    }
+    let v = f64::from(r);
+    if (v - v.round()).abs() < 0.005 {
+        format!("{}", v.round())
+    } else {
+        format!("{v:.3}")
+    }
+}
+
 fn ts_to_duration(ts: i64, start: i64, tb: ff::Rational) -> Duration {
     if tb.denominator() <= 0 || tb.numerator() <= 0 {
         return Duration::ZERO;
@@ -847,6 +950,14 @@ fn save_png(rgb: &frame::Video, out: &Path) -> Result<(), MediaError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn formats_frame_rates() {
+        assert_eq!(fmt_rate(ff::Rational::new(60, 1)), "60");
+        assert_eq!(fmt_rate(ff::Rational::new(60000, 1001)), "59.940");
+        assert_eq!(fmt_rate(ff::Rational::new(0, 0)), "0");
+        assert_eq!(fmt_secs(1.5), "1.500s");
+    }
 
     #[test]
     fn fit_keeps_aspect_and_even_sizes() {

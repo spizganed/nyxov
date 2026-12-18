@@ -1447,6 +1447,7 @@ impl Stage {
                                 } else {
                                     // The release happened outside the window.
                                     s.scrubbing = false;
+                                    s.scrub_hover = None;
                                     cx.notify();
                                 }
                             });
@@ -1456,6 +1457,9 @@ impl Stage {
                             if phase.bubble() {
                                 let _ = released.update(cx, |s, cx| {
                                     s.scrubbing = false;
+                                    // The release may be off the bar: drop the
+                                    // time tip; a move over the bar shows it again.
+                                    s.scrub_hover = None;
                                     cx.notify();
                                 });
                             }

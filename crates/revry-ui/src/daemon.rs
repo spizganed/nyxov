@@ -337,7 +337,8 @@ pub fn run_doctor(full: bool) -> Result<String, String> {
     let mut cmd = Command::new(&program);
     cmd.arg("doctor").stdin(Stdio::null());
     if full {
-        cmd.arg("--report");
+        // The UI adds the newest-clip section with its own FFmpeg libs.
+        cmd.arg("--report").env("REVRY_REPORT_NO_CLIP", "1");
     }
     #[cfg(windows)]
     {
@@ -364,7 +365,28 @@ pub fn run_doctor(full: bool) -> Result<String, String> {
             &[&program.display(), &output.status],
         );
     }
+    if full && output.status.success() {
+        text = add_clip_section(text);
+    }
     Ok(text)
+}
+
+/// Put the newest-clip section (probed with the linked FFmpeg, redacted like
+/// the rest of the report) before the daemon log.
+fn add_clip_section(text: String) -> String {
+    let dir = revry_core::config::Config::load(&revry_core::config::config_path())
+        .unwrap_or_default()
+        .resolved_save_dir();
+    let body = match revry_core::report::newest_clip(&dir, 2) {
+        Some(clip) => crate::media::clip_report(&clip),
+        None => format!("no clip in {}", dir.display()),
+    };
+    let body = revry_core::report::redact(&body, &revry_core::report::home_and_user());
+    let section = format!("\n## Newest clip\n```text\n{}\n```\n", body.trim_end());
+    match text.find("\n## Daemon log") {
+        Some(i) => format!("{}{section}{}", &text[..i], &text[i..]),
+        None => format!("{text}\n{section}"),
+    }
 }
 
 /// The command that starts a daemon. In an AppImage it is `$APPIMAGE daemon`:

@@ -320,11 +320,11 @@ impl CudaImporter {
         if self.nv12 {
             match self.prepare_nv12(w, h) {
                 Ok(()) => return self.import_nv12(buf, w, h),
-                // The encoder was opened for NV12 frames: after the first
-                // frame, drop this one instead of switching format.
-                Err(e) if self.frames.is_some() => return Err(e),
+                // After the first frame the RGB frame comes from a new
+                // frames context: the encoder rejects it (`BadFrame`) and
+                // the pipeline opens it again for RGB.
                 Err(e) => {
-                    log::warn!("REVRY_NV12: {e}; using the RGB path");
+                    log::warn!("NV12 pass failed: {e}, using RGB");
                     self.nv12 = false;
                     self.unregister()?;
                     self.gl.disable_nv12();
