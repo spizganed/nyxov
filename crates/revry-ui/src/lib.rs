@@ -24,4 +24,4 @@ pub mod tokens;
 pub mod ui;
 pub mod update;
 
-pub use ui::{AppOptions, RevryApp, run};
+pub use ui::{AppOptions, RevryApp, run, startup_mark};

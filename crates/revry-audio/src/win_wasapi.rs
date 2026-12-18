@@ -15,7 +15,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
-use std::sync::mpsc::{self, SyncSender, TrySendError};
+use std::sync::mpsc::{self, SyncSender, TryRecvError, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -73,6 +73,8 @@ const SESSION_RESCAN_INTERVAL: Duration = Duration::from_secs(5);
 const WAIT_MS: u32 = 50;
 /// Delay before a pid whose process loopback failed is tried again.
 const ACTIVATION_RETRY: Duration = Duration::from_secs(10);
+/// Longest time a process loopback activation may take.
+const ACTIVATION_TIMEOUT: Duration = Duration::from_secs(2);
 /// Amplitude threshold below which a per-app packet is treated as silence.
 const SILENCE_EPS: f32 = 1e-6;
 
@@ -347,84 +349,139 @@ fn stereo_f32_format() -> WAVEFORMATEX {
     }
 }
 
+/// A process loopback activation in flight. The audio service completes
+/// it on its own thread and the capture loop polls it, so a slow
+/// activation does not stop the reads of the other streams.
+struct Activation {
+    pid: u32,
+    op: IActivateAudioInterfaceAsyncOperation,
+    done: mpsc::Receiver<()>,
+    started: Instant,
+    /// Read by the activation until it completes. On the heap and leaked
+    /// when it never completes.
+    params: ManuallyDrop<Box<AUDIOCLIENT_ACTIVATION_PARAMS>>,
+    prop: ManuallyDrop<Box<ManuallyDrop<PROPVARIANT>>>,
+    completed: bool,
+}
+
+impl Activation {
+    fn start(pid: u32, mode: PROCESS_LOOPBACK_MODE) -> Result<Self, AudioError> {
+        let params = Box::new(AUDIOCLIENT_ACTIVATION_PARAMS {
+            ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
+            Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
+                ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
+                    TargetProcessId: pid,
+                    ProcessLoopbackMode: mode,
+                },
+            },
+        });
+
+        // Wrap `PROPVARIANT` in `ManuallyDrop` so `Drop` does not call
+        // `PropVariantClear` -> `CoTaskMemFree` on `params`, which we own.
+        let prop = Box::new(ManuallyDrop::new(PROPVARIANT {
+            Anonymous: PROPVARIANT_0 {
+                Anonymous: ManuallyDrop::new(PROPVARIANT_0_0 {
+                    vt: VT_BLOB,
+                    wReserved1: 0,
+                    wReserved2: 0,
+                    wReserved3: 0,
+                    Anonymous: PROPVARIANT_0_0_0 {
+                        blob: BLOB {
+                            cbSize: std::mem::size_of::<AUDIOCLIENT_ACTIVATION_PARAMS>() as u32,
+                            pBlobData: (&*params as *const AUDIOCLIENT_ACTIVATION_PARAMS)
+                                .cast_mut()
+                                .cast::<u8>(),
+                        },
+                    },
+                }),
+            },
+        }));
+
+        let (tx, done) = mpsc::sync_channel::<()>(1);
+        let handler: IActivateAudioInterfaceCompletionHandler = ActivationHandler {
+            tx: Mutex::new(Some(tx)),
+        }
+        .into();
+
+        let op = unsafe {
+            ActivateAudioInterfaceAsync(
+                VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
+                &IAudioClient::IID,
+                Some(&**prop as *const PROPVARIANT),
+                &handler,
+            )
+        }
+        .map_err(|e| AudioError::Wasapi(format!("ActivateAudioInterfaceAsync(pid={pid}): {e}")))?;
+        Ok(Self {
+            pid,
+            op,
+            done,
+            started: Instant::now(),
+            params: ManuallyDrop::new(params),
+            prop: ManuallyDrop::new(prop),
+            completed: false,
+        })
+    }
+
+    /// The client once the activation completed; `None` while it runs.
+    fn poll(&mut self) -> Result<Option<IAudioClient>, AudioError> {
+        let pid = self.pid;
+        match self.done.try_recv() {
+            Ok(()) => self.completed = true,
+            Err(TryRecvError::Empty) if self.started.elapsed() < ACTIVATION_TIMEOUT => {
+                return Ok(None);
+            }
+            Err(_) => {
+                return Err(AudioError::Wasapi(format!(
+                    "ActivateAudioInterfaceAsync(pid={pid}) timed out"
+                )));
+            }
+        }
+        let mut hr = HRESULT(0);
+        let mut unk: Option<IUnknown> = None;
+        unsafe { self.op.GetActivateResult(&mut hr, &mut unk) }
+            .map_err(|e| AudioError::Wasapi(format!("GetActivateResult(pid={pid}): {e}")))?;
+        hr.ok().map_err(|e| {
+            AudioError::Wasapi(format!(
+                "process loopback activation failed(pid={pid}): {e}"
+            ))
+        })?;
+        let unk = unk.ok_or_else(|| {
+            AudioError::Wasapi(format!(
+                "GetActivateResult(pid={pid}) returned null interface"
+            ))
+        })?;
+        unk.cast::<IAudioClient>()
+            .map(Some)
+            .map_err(|e| AudioError::Wasapi(format!("cast IAudioClient(pid={pid}): {e}")))
+    }
+}
+
+impl Drop for Activation {
+    fn drop(&mut self) {
+        if self.completed {
+            // SAFETY: dropped once, here; the completed activation no
+            // longer reads them.
+            unsafe {
+                ManuallyDrop::drop(&mut self.prop);
+                ManuallyDrop::drop(&mut self.params);
+            }
+        }
+    }
+}
+
+/// Activates a process loopback client and waits for it (the start probe).
 fn activate_process_loopback_client(
     pid: u32,
     mode: PROCESS_LOOPBACK_MODE,
 ) -> Result<IAudioClient, AudioError> {
-    // On the heap: after a timeout the async activation may still read
-    // `params` and `prop`, so they are leaked then instead of freed.
-    let params = Box::new(AUDIOCLIENT_ACTIVATION_PARAMS {
-        ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
-        Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
-            ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
-                TargetProcessId: pid,
-                ProcessLoopbackMode: mode,
-            },
-        },
-    });
-
-    // Wrap `PROPVARIANT` in `ManuallyDrop` so `Drop` does not call
-    // `PropVariantClear` -> `CoTaskMemFree` on `params`, which we own.
-    let prop = Box::new(ManuallyDrop::new(PROPVARIANT {
-        Anonymous: PROPVARIANT_0 {
-            Anonymous: ManuallyDrop::new(PROPVARIANT_0_0 {
-                vt: VT_BLOB,
-                wReserved1: 0,
-                wReserved2: 0,
-                wReserved3: 0,
-                Anonymous: PROPVARIANT_0_0_0 {
-                    blob: BLOB {
-                        cbSize: std::mem::size_of::<AUDIOCLIENT_ACTIVATION_PARAMS>() as u32,
-                        pBlobData: (&*params as *const AUDIOCLIENT_ACTIVATION_PARAMS)
-                            .cast_mut()
-                            .cast::<u8>(),
-                    },
-                },
-            }),
-        },
-    }));
-
-    let (tx, rx) = mpsc::sync_channel::<()>(1);
-    let handler: IActivateAudioInterfaceCompletionHandler = ActivationHandler {
-        tx: Mutex::new(Some(tx)),
+    let mut activation = Activation::start(pid, mode)?;
+    loop {
+        if let Some(client) = activation.poll()? {
+            return Ok(client);
+        }
+        thread::sleep(Duration::from_millis(10));
     }
-    .into();
-
-    let op = unsafe {
-        ActivateAudioInterfaceAsync(
-            VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
-            &IAudioClient::IID,
-            Some(&**prop as *const PROPVARIANT),
-            &handler,
-        )
-    }
-    .map_err(|e| AudioError::Wasapi(format!("ActivateAudioInterfaceAsync(pid={pid}): {e}")))?;
-
-    if rx.recv_timeout(Duration::from_secs(2)).is_err() {
-        std::mem::forget(params);
-        std::mem::forget(prop);
-        return Err(AudioError::Wasapi(format!(
-            "ActivateAudioInterfaceAsync(pid={pid}) timed out"
-        )));
-    }
-
-    let mut hr = HRESULT(0);
-    let mut unk: Option<IUnknown> = None;
-    unsafe { op.GetActivateResult(&mut hr, &mut unk) }
-        .map_err(|e| AudioError::Wasapi(format!("GetActivateResult(pid={pid}): {e}")))?;
-    hr.ok().map_err(|e| {
-        AudioError::Wasapi(format!(
-            "process loopback activation failed(pid={pid}): {e}"
-        ))
-    })?;
-
-    let unk = unk.ok_or_else(|| {
-        AudioError::Wasapi(format!(
-            "GetActivateResult(pid={pid}) returned null interface"
-        ))
-    })?;
-    unk.cast::<IAudioClient>()
-        .map_err(|e| AudioError::Wasapi(format!("cast IAudioClient(pid={pid}): {e}")))
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -439,6 +496,8 @@ struct WasapiStream {
     client: IAudioClient,
     capture: IAudioCaptureClient,
     node_id: u32,
+    /// Size of the capture buffer in frames.
+    capacity: u32,
 }
 
 impl WasapiStream {
@@ -466,12 +525,11 @@ impl WasapiStream {
     /// Process loopback of the tree of `pid` (include mode) or of all audio
     /// but that tree (exclude mode).
     fn open_process_loopback(
+        client: IAudioClient,
         pid: u32,
         node_id: u32,
-        mode: PROCESS_LOOPBACK_MODE,
         event: HANDLE,
     ) -> Result<Self, AudioError> {
-        let client = activate_process_loopback_client(pid, mode)?;
         let fmt = stereo_f32_format();
         let buffer_duration_100ns = 1_000_000i64;
         // Virtual process loopback accepts the requested format directly on
@@ -540,6 +598,8 @@ impl WasapiStream {
             .map_err(|e| AudioError::Wasapi(format!("IAudioClient::SetEventHandle: {e}")))?;
         let capture: IAudioCaptureClient = unsafe { client.GetService() }
             .map_err(|e| AudioError::Wasapi(format!("GetService IAudioCaptureClient: {e}")))?;
+        // The requested 100 ms when the client does not tell.
+        let capacity = unsafe { client.GetBufferSize() }.unwrap_or(SAMPLE_RATE / 10);
         unsafe { client.Start() }
             .map_err(|e| AudioError::Wasapi(format!("IAudioClient::Start: {e}")))?;
 
@@ -547,6 +607,7 @@ impl WasapiStream {
             client,
             capture,
             node_id,
+            capacity,
         })
     }
 
@@ -562,6 +623,10 @@ impl WasapiStream {
                 Ok(_) => {}
                 Err(e) => return DrainStatus::Failed(format!("GetNextPacketSize: {e}")),
             }
+            // Frames waiting, this packet included, and the time they were
+            // counted: the packet started about that long before `now`.
+            let queued = unsafe { self.client.GetCurrentPadding() }.ok();
+            let now = monotonic_ns();
             let mut data_ptr = std::ptr::null_mut();
             let mut num_frames = 0u32;
             let mut flags = 0u32;
@@ -583,18 +648,23 @@ impl WasapiStream {
                 let _ = unsafe { self.capture.ReleaseBuffer(0) };
                 continue;
             }
-            let now = monotonic_ns();
-            let pts_ns = packet_pts_ns(qpc_100ns, flags, now);
-            // A packet over 1 s old gets stamped `now`, so its audio lands
-            // late in the clip. Log it to find out how late such packets are.
-            let age_ms = (now - (qpc_100ns as i64).saturating_mul(100)) / 1_000_000;
-            if qpc_100ns != 0 && age_ms > 1000 {
+            let device_ns = device_pts_ns(qpc_100ns, flags);
+            let queued = queued.unwrap_or(num_frames).max(num_frames);
+            let pts_ns = crate::packet_pts_ns(device_ns, queued, self.capacity, now);
+            // Log a device timestamp that lost to the buffer level, to see
+            // how far off such timestamps are (the Discord lag report).
+            if let Some(ts) = device_ns
+                && ts != pts_ns
+            {
                 static LAST: AtomicI64 = AtomicI64::new(0);
                 if now - LAST.load(Ordering::Relaxed) > 5_000_000_000 {
                     LAST.store(now, Ordering::Relaxed);
                     log::warn!(
-                        "audio node {}: a packet arrived {age_ms} ms late",
-                        self.node_id
+                        "audio node {}: device timestamp {} ms before the buffer estimate \
+                         ({queued} of {} frames queued); using the estimate",
+                        self.node_id,
+                        (pts_ns - ts) / 1_000_000,
+                        self.capacity
                     );
                 }
             }
@@ -637,18 +707,13 @@ impl WasapiStream {
     }
 }
 
-/// Time of the first frame of a packet on the [`monotonic_ns`] clock.
-/// WASAPI gives it as the QPC value in 100 ns units, and `monotonic_ns` is
-/// QPC in ns. A missing, flagged or implausible (over 1 s from `now`)
-/// value falls back to `now`.
-fn packet_pts_ns(qpc_100ns: u64, flags: u32, now: i64) -> i64 {
+/// The device time of the first frame of a packet on the [`monotonic_ns`]
+/// clock. WASAPI gives it as the QPC value in 100 ns units, and
+/// `monotonic_ns` is QPC in ns. `None` when missing or flagged.
+fn device_pts_ns(qpc_100ns: u64, flags: u32) -> Option<i64> {
     let ts = i64::try_from(qpc_100ns).unwrap_or(0).saturating_mul(100);
     let flagged = flags & (AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR.0 as u32) != 0;
-    if ts == 0 || flagged || (now - ts).abs() > 1_000_000_000 {
-        now
-    } else {
-        ts
-    }
+    (ts != 0 && !flagged).then_some(ts)
 }
 
 /// Converts a COM-allocated string and frees it.
@@ -705,6 +770,13 @@ struct AppStream {
     stream: WasapiStream,
     track: Track,
     /// The exe at open time; another exe on the same pid is a reused pid.
+    exe: Option<String>,
+}
+
+/// An app whose process loopback is being activated.
+struct PendingApp {
+    activation: Activation,
+    track: Track,
     exe: Option<String>,
 }
 
@@ -903,7 +975,10 @@ fn pid_to_node_id(pid: u32) -> u32 {
 fn probe_process_loopback(event: HANDLE) -> bool {
     let pid = std::process::id();
     let mode = PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE;
-    match WasapiStream::open_process_loopback(pid, pid_to_node_id(pid), mode, event) {
+    let stream = activate_process_loopback_client(pid, mode).and_then(|client| {
+        WasapiStream::open_process_loopback(client, pid, pid_to_node_id(pid), event)
+    });
+    match stream {
         Ok(_stream) => {
             log::info!("WASAPI process loopback supported; per-app capture enabled");
             true
@@ -922,9 +997,9 @@ fn sync_app_streams(
     has_mic: bool,
     nodes_out: &Arc<Mutex<Vec<NodeInfo>>>,
     app_streams: &mut HashMap<u32, AppStream>,
+    pending: &mut HashMap<u32, PendingApp>,
     failed_pids: &mut HashMap<u32, Instant>,
     labels: &mut HashMap<String, Track>,
-    event: HANDLE,
 ) {
     let sessions = enumerate_sessions(enumerator, false);
     let procs = snapshot_processes();
@@ -994,51 +1069,92 @@ fn sync_app_streams(
             false
         }
     });
+    pending.retain(|pid, p| {
+        desired_map
+            .get(pid)
+            .is_some_and(|(exe, track)| p.exe == **exe && p.track == **track)
+    });
     failed_pids.retain(|pid, _| desired_map.contains_key(pid));
 
-    // Open process loopback streams for newly appearing apps.
+    // Start the process loopback of newly appearing apps. The capture loop
+    // opens the streams when the activations complete (`poll_pending`).
     for (pid, track, node) in desired {
         if app_streams.contains_key(&pid)
+            || pending.contains_key(&pid)
             || failed_pids.get(&pid).is_some_and(|t| Instant::now() < *t)
         {
             continue;
         }
         let mode = PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE;
-        match WasapiStream::open_process_loopback(pid, pid_to_node_id(pid), mode, event) {
+        match Activation::start(pid, mode) {
+            Ok(activation) => {
+                pending.insert(
+                    pid,
+                    PendingApp {
+                        activation,
+                        track,
+                        exe: node.binary,
+                    },
+                );
+            }
+            Err(e) => app_failed(failed_pids, pid, &track, &e),
+        }
+    }
+}
+
+/// Opens the streams of the apps whose activation completed.
+fn poll_pending(
+    pending: &mut HashMap<u32, PendingApp>,
+    app_streams: &mut HashMap<u32, AppStream>,
+    failed_pids: &mut HashMap<u32, Instant>,
+    event: HANDLE,
+) {
+    pending.retain(|&pid, p| {
+        let stream = match p.activation.poll() {
+            Ok(None) => return true,
+            Ok(Some(client)) => {
+                WasapiStream::open_process_loopback(client, pid, pid_to_node_id(pid), event)
+            }
+            Err(e) => Err(e),
+        };
+        match stream {
             Ok(stream) => {
                 log::info!(
                     "WASAPI process loopback opened for '{}' (pid={pid})",
-                    track.title()
+                    p.track.title()
                 );
                 failed_pids.remove(&pid);
                 app_streams.insert(
                     pid,
                     AppStream {
                         stream,
-                        track,
-                        exe: node.binary,
+                        track: p.track.clone(),
+                        exe: p.exe.clone(),
                     },
                 );
             }
-            Err(e) => {
-                // Warn once per pid; retries log at debug.
-                let retry = failed_pids
-                    .insert(pid, Instant::now() + ACTIVATION_RETRY)
-                    .is_some();
-                let level = if retry {
-                    log::Level::Debug
-                } else {
-                    log::Level::Warn
-                };
-                log::log!(
-                    level,
-                    "WASAPI process loopback failed for '{}' (pid={pid}), retrying in {}s: {e}",
-                    track.title(),
-                    ACTIVATION_RETRY.as_secs()
-                );
-            }
+            Err(e) => app_failed(failed_pids, pid, &p.track, &e),
         }
-    }
+        false
+    });
+}
+
+/// Note a failed process loopback: warn once per pid, retries at debug.
+fn app_failed(failed_pids: &mut HashMap<u32, Instant>, pid: u32, track: &Track, e: &AudioError) {
+    let retry = failed_pids
+        .insert(pid, Instant::now() + ACTIVATION_RETRY)
+        .is_some();
+    let level = if retry {
+        log::Level::Debug
+    } else {
+        log::Level::Warn
+    };
+    log::log!(
+        level,
+        "WASAPI process loopback failed for '{}' (pid={pid}), retrying in {}s: {e}",
+        track.title(),
+        ACTIVATION_RETRY.as_secs()
+    );
 }
 
 fn run_wasapi(
@@ -1067,6 +1183,7 @@ fn run_wasapi(
     rules_dirty.store(false, Ordering::Release);
 
     let mut app_streams: HashMap<u32, AppStream> = HashMap::new();
+    let mut pending: HashMap<u32, PendingApp> = HashMap::new();
     let mut failed_pids: HashMap<u32, Instant> = HashMap::new();
     let mut labels: HashMap<String, Track> = HashMap::new();
 
@@ -1085,9 +1202,9 @@ fn run_wasapi(
             mic.is_some(),
             &nodes,
             &mut app_streams,
+            &mut pending,
             &mut failed_pids,
             &mut labels,
-            event,
         );
     } else {
         desktop_id = default_device_id(&enumerator, eRender);
@@ -1151,12 +1268,13 @@ fn run_wasapi(
                 mic.is_some(),
                 &nodes,
                 &mut app_streams,
+                &mut pending,
                 &mut failed_pids,
                 &mut labels,
-                event,
             );
             last_scan = Instant::now();
         }
+        poll_pending(&mut pending, &mut app_streams, &mut failed_pids, event);
 
         // A failed desktop or mic stream ends the thread, so `is_running`
         // turns false and the caller starts the capture again.
@@ -1203,13 +1321,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn packet_pts_uses_qpc_position() {
-        let now = 5_000_000_000;
-        assert_eq!(packet_pts_ns(49_900_000, 0, now), 4_990_000_000);
-        // Missing, flagged or implausible timestamps fall back to now.
-        assert_eq!(packet_pts_ns(0, 0, now), now);
+    fn device_pts_uses_qpc_position() {
+        assert_eq!(device_pts_ns(49_900_000, 0), Some(4_990_000_000));
+        // Missing or flagged timestamps give none.
+        assert_eq!(device_pts_ns(0, 0), None);
         let err = AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR.0 as u32;
-        assert_eq!(packet_pts_ns(49_900_000, err, now), now);
-        assert_eq!(packet_pts_ns(10_000_000, 0, now), now);
+        assert_eq!(device_pts_ns(49_900_000, err), None);
     }
 }

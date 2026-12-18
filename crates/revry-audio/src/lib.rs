@@ -58,3 +58,89 @@ pub fn monotonic_ns() -> i64 {
         ((c.max(0) as u128) * 1_000_000_000 / (freq as u128)) as i64
     }
 }
+
+/// How far a device timestamp may be from the buffer estimate in
+/// [`packet_pts_ns`] and still count: the mixer latency. Audio placed
+/// further back would miss its mix block anyway.
+const DEVICE_TS_TOLERANCE_NS: i64 = 100_000_000;
+
+/// Time of the first frame of a captured packet on the [`monotonic_ns`]
+/// clock.
+///
+/// At `now`, `queued` frames (this packet and the ones after it) wait in a
+/// capture buffer of `capacity` frames. A live source fills the buffer as
+/// it plays, so the packet started about `queued` frames before `now`.
+/// The device timestamp `device_ns` is more exact, and wins when it agrees
+/// with that estimate within [`DEVICE_TS_TOLERANCE_NS`]. A full buffer may
+/// hold old data (the reader stalled and the device dropped the newer
+/// data), so then a device timestamp from the past wins too, and the mixer
+/// drops the late part. Else the estimate wins: a device timestamp far off
+/// the buffer level is wrong, and trusting it would place the audio at a
+/// wrong time or drop fresh audio as late.
+pub fn packet_pts_ns(device_ns: Option<i64>, queued: u32, capacity: u32, now: i64) -> i64 {
+    let estimate = now - i64::from(queued) * 1_000_000_000 / i64::from(mixer::SAMPLE_RATE);
+    match device_ns {
+        Some(ts) if (ts - estimate).abs() <= DEVICE_TS_TOLERANCE_NS => ts,
+        Some(ts) if queued >= capacity && ts <= now => ts,
+        _ => estimate,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOW: i64 = 50_000_000_000;
+    /// 10 ms at 48 kHz.
+    const P: u32 = 480;
+    /// A 100 ms buffer.
+    const CAP: u32 = 4800;
+
+    #[test]
+    fn device_timestamp_wins_when_it_fits_the_buffer_level() {
+        // Two packets queued: the first started about 20 ms ago.
+        assert_eq!(
+            packet_pts_ns(Some(NOW - 23_000_000), 2 * P, CAP, NOW),
+            NOW - 23_000_000
+        );
+        assert_eq!(
+            packet_pts_ns(Some(NOW - 110_000_000), 2 * P, CAP, NOW),
+            NOW - 110_000_000
+        );
+    }
+
+    #[test]
+    fn a_device_timestamp_far_off_the_buffer_level_is_ignored() {
+        // Fresh data with a timestamp 1.5 s or 300 ms old: placing it there
+        // would lag it by 1.5 s or drop it as late. The buffer level wins.
+        assert_eq!(
+            packet_pts_ns(Some(NOW - 1_500_000_000), P, CAP, NOW),
+            NOW - 10_000_000
+        );
+        assert_eq!(
+            packet_pts_ns(Some(NOW - 300_000_000), P, CAP, NOW),
+            NOW - 10_000_000
+        );
+        // From the future.
+        assert_eq!(
+            packet_pts_ns(Some(NOW + 500_000_000), P, CAP, NOW),
+            NOW - 10_000_000
+        );
+        // Missing.
+        assert_eq!(packet_pts_ns(None, P, CAP, NOW), NOW - 10_000_000);
+    }
+
+    #[test]
+    fn a_full_buffer_keeps_its_old_timestamps() {
+        // After a 2 s stall the buffer holds old audio: it stays old (the
+        // mixer drops it) instead of landing at `now`.
+        assert_eq!(
+            packet_pts_ns(Some(NOW - 2_000_000_000), CAP, CAP, NOW),
+            NOW - 2_000_000_000
+        );
+        assert_eq!(
+            packet_pts_ns(Some(NOW + 500_000_000), CAP, CAP, NOW),
+            NOW - 100_000_000
+        );
+    }
+}

@@ -883,10 +883,11 @@ impl Setup {
 
     fn clips_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let d = Config::default();
-        vec![
-            self.folder_row(look, cx),
-            self.container_row(look, cx),
-            self.clip_switch(
+        let mut rows = vec![self.folder_row(look, cx), self.container_row(look, cx)];
+        // Hidden until the Library can filter by game; shown while it is on
+        // so a user who turned it on earlier can turn it off.
+        if self.saved.organize_by_game {
+            rows.push(self.clip_switch(
                 "organize-by-game",
                 t("Sort clips into game folders"),
                 Some(t("Each clip goes into a subfolder named after the game.")),
@@ -895,18 +896,19 @@ impl Setup {
                 d.organize_by_game,
                 look,
                 cx,
-            ),
-            self.clip_switch(
-                "notify",
-                t("Desktop notification on save"),
-                None,
-                |c| &mut c.notify,
-                self.draft.notify,
-                d.notify,
-                look,
-                cx,
-            ),
-        ]
+            ));
+        }
+        rows.extend([self.clip_switch(
+            "notify",
+            t("Desktop notification on save"),
+            None,
+            |c| &mut c.notify,
+            self.draft.notify,
+            d.notify,
+            look,
+            cx,
+        )]);
+        rows
     }
 
     /// The two columns: global daemon keys and the in-app shortcuts.
@@ -926,6 +928,16 @@ impl Setup {
                 setting_row(t("Mute track 1 to 4"), None, keycap("Alt+1..4", look), look)
                     .into_any_element(),
             ])
+            // The global rows hold a title and a note over a full-height
+            // button: give these rows the same height, centred.
+            .map(|row| {
+                h_flex()
+                    .w_full()
+                    .min_h(size::TARGET)
+                    .items_center()
+                    .child(row)
+                    .into_any_element()
+            })
             .collect();
         h_flex()
             .id("hotkey-columns")
@@ -1555,8 +1567,7 @@ impl Setup {
                 })
                 .collect(),
             UpdateMode::ALL.iter().position(|m| *m == self.updates),
-            // "Install updates automatically" needs a wide segment.
-            gpui_kit::rems(13.),
+            gpui_kit::rems(5.),
             look,
             move |ix, _, cx| {
                 let mode = UpdateMode::ALL[ix];
@@ -1612,10 +1623,6 @@ impl Setup {
             .text_color(look.c(|p| p.text))
             .child(output)
             .test_support();
-        let has_output = matches!(
-            self.diagnostics,
-            Diagnostics::Ready(_) | Diagnostics::Failed(_)
-        );
         let tools = h_flex()
             .flex_wrap()
             .gap(space::SM)
@@ -1636,11 +1643,21 @@ impl Setup {
                     .label(if self.diagnostics_copied {
                         t("Copied")
                     } else {
-                        t("Copy for bug report")
+                        t("Copy report")
                     })
-                    .tooltip(t("Copy the diagnostics output to the clipboard"))
-                    .disabled(!has_output)
-                    .on_click(cx.listener(|this, _, _, cx| this.copy_diagnostics(cx))),
+                    .tooltip(t(
+                        "Copy the full report (logs, config, GPU, newest clip) to the clipboard",
+                    ))
+                    .disabled(self.diagnostics_busy)
+                    .on_click(cx.listener(|this, _, _, cx| this.export_report(false, cx))),
+            )
+            .child(
+                Button::new("save-report")
+                    .outline()
+                    .label(t("Save report"))
+                    .tooltip(t("Save the full report as a text file next to your clips"))
+                    .disabled(self.diagnostics_busy)
+                    .on_click(cx.listener(|this, _, _, cx| this.export_report(true, cx))),
             )
             .child(
                 Button::new("open-logs-folder")
@@ -1694,6 +1711,9 @@ impl Setup {
             tools
                 .when_some(self.diagnostics_error.clone(), |el, e| {
                     el.child(error_line("logs-folder-error", e, look))
+                })
+                .when_some(self.diagnostics_saved.clone(), |el, m| {
+                    el.child(note(m, look))
                 })
                 .into_any_element(),
             div()

@@ -416,7 +416,7 @@ pub fn grid_step(rows: &[Range<usize>], from: usize, step: Arrow) -> usize {
 pub fn detail_line(clip: &Clip, duration: Option<Duration>) -> String {
     let duration = duration.map_or_else(|| "-:--".to_string(), format_duration);
     format!(
-        "{duration}  {}  {}",
+        "{duration} \u{b7} {} \u{b7} {}",
         format_size(clip.bytes),
         format_date(clip.modified)
     )

@@ -610,6 +610,7 @@ impl X11Capture {
         let thread = std::thread::Builder::new()
             .name("revry-capture-x11".into())
             .spawn(move || {
+                revry_core::debug::set_thread_priority("capture");
                 let mut session = session;
                 let res = capture_loop(
                     &conn,

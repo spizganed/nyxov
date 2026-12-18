@@ -127,6 +127,7 @@ impl DxgiCapture {
         let handle = thread::Builder::new()
             .name("revry-dxgi".into())
             .spawn(move || {
+                revry_core::debug::set_thread_priority("capture");
                 run_loop(dup, monitor_index, fps, sender, stop, gpu, error, diag);
             })
             .map_err(CaptureError::Io)?;

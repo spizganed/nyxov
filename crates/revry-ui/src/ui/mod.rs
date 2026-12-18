@@ -319,7 +319,6 @@ fn window_icon() -> Option<Arc<image::RgbaImage>> {
 pub fn init(opts: &AppOptions, cx: &mut App) {
     gpui_kit::init(cx);
     crate::fonts::register(cx);
-    crate::media::init();
     let p = &opts.prefs;
     Look::new(p.theme, p.ui_scale, p.accent_rgb(), p.tint_icons).apply(None, cx);
     bind_keys(&p.shortcuts, cx);
@@ -354,15 +353,32 @@ pub fn window_options(custom_titlebar: bool, cx: &App) -> WindowOptions {
     }
 }
 
+static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+/// Log the time since the first call (the start of `main`) for a startup
+/// phase.
+pub fn startup_mark(phase: &str) {
+    let ms = START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_millis();
+    log::info!("startup: {phase} {ms} ms");
+}
+
 /// Run the GUI until the window closes.
 pub fn run(opts: AppOptions) {
     gpui_kit::application()
         .with_assets(crate::assets::Assets)
         .run(move |cx| {
+            startup_mark("gpui run");
             init(&opts, cx);
+            startup_mark("init");
             let options = window_options(opts.prefs.custom_titlebar, cx);
             gpui_kit::open_window(options, cx, move |window, cx| {
-                cx.new(|cx| RevryApp::new(opts, window, cx))
+                startup_mark("open_window");
+                let app = cx.new(|cx| RevryApp::new(opts, window, cx));
+                startup_mark("RevryApp::new");
+                app
             })
             .detach_and_log_err(cx);
             cx.on_window_closed(|cx, _| {

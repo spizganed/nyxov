@@ -107,7 +107,62 @@ fn spawn_ui() {
         .and_then(|exe| exe.parent().map(|dir| dir.join(UI_BIN)))
         .filter(|p| p.exists());
     let program = sibling.unwrap_or_else(|| UI_BIN.into());
-    spawn_reaped(Command::new(&program), &program.display().to_string());
+    let unix_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    log::info!("startup: tray spawns revry-ui at unix {unix_ms} ms");
+    let what = program.display().to_string();
+    match Command::new(&program).spawn() {
+        Ok(mut child) => {
+            let r = std::thread::Builder::new()
+                .name("revry-reap".into())
+                .spawn(move || {
+                    drop(child.wait());
+                    prefetch(&program);
+                });
+            if let Err(e) = r {
+                log::warn!("tray: cannot wait for {what}: {e}");
+            }
+        }
+        Err(e) => log::warn!("tray: cannot start {what}: {e}"),
+    }
+}
+
+/// The UI exited to the tray: read its binary into the OS page cache, so
+/// the next open does not page it in from disk. Holds no memory after.
+fn prefetch(program: &Path) {
+    use std::io::Read;
+    let Ok(mut file) = std::fs::File::open(program) else {
+        return;
+    };
+    let t = Instant::now();
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd;
+        // SAFETY: plain syscall on an open fd; length 0 means to the end.
+        let r = unsafe { libc::posix_fadvise(file.as_raw_fd(), 0, 0, libc::POSIX_FADV_WILLNEED) };
+        if r == 0 {
+            log::info!(
+                "tray: prefetched {} in {} ms",
+                program.display(),
+                t.elapsed().as_millis()
+            );
+            return;
+        }
+    }
+    let mut buf = vec![0u8; 1 << 20];
+    let mut total = 0u64;
+    while let Ok(n) = file.read(&mut buf) {
+        if n == 0 {
+            break;
+        }
+        total += n as u64;
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    log::info!(
+        "tray: prefetched {total} bytes in {} ms",
+        t.elapsed().as_millis()
+    );
 }
 
 /// Start `cmd` and wait for it on a detached thread, so the ended child

@@ -57,6 +57,10 @@ fn main() -> ExitCode {
     revry_core::logger::to_file("revry-daemon.log");
     revry_core::crash::install("revry-daemon");
     log::info!("FFmpeg: libavcodec {}", revry_encode::avcodec_version());
+    let debug = revry_core::debug::active();
+    if !debug.is_empty() {
+        log::warn!("debug modes: {}", debug.join(" "));
+    }
     revry_core::i18n::set_language(revry_core::i18n::ui_language());
     let config_path = args.config.unwrap_or_else(revry_core::config::config_path);
     let config = match Config::load(&config_path) {

@@ -282,6 +282,16 @@ pub(crate) fn hw_frame(frames: &BufRef) -> Result<frame::Video, ImportError> {
     Ok(out)
 }
 
+/// The software format of the hardware frames context `frames`.
+pub(crate) fn sw_format_of(frames: &BufRef) -> ffmpeg_next::format::Pixel {
+    // SAFETY: `frames` is a valid reference to an `AVHWFramesContext`.
+    unsafe {
+        (*(*frames.as_ptr()).data.cast::<ffi::AVHWFramesContext>())
+            .sw_format
+            .into()
+    }
+}
+
 /// A new reference to the hardware frames context of `f`.
 pub(crate) fn frames_of(f: &frame::Video) -> Option<BufRef> {
     // SAFETY: `f` owns a valid `AVFrame`. A non-null `hw_frames_ctx` is a

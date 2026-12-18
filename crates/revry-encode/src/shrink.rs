@@ -42,6 +42,7 @@ use revry_core::GpuProfile;
 
 use crate::backend::{Backend, BackendPreference, Candidate, Codec, EncoderOptions, candidates};
 use crate::edit::{ExportError, ExportOptions, TrackEdit, TrimSegment};
+use crate::encoder::ColorTags;
 use crate::frame::{EncodedPacket, TIME_BASE_DEN};
 use crate::gpu::{self, BufRef};
 use crate::mix::{ALL_TITLE, Mixer, derived_streams};
@@ -214,6 +215,23 @@ pub fn plan_resolution(width: u32, height: u32, video_kbps: u32) -> (u32, u32) {
         round_even(f64::from(width) * scale),
         round_even(f64::from(height) * scale),
     )
+}
+
+/// Next lower step on the `plan_resolution` ladder (1080, 720, 480 short
+/// side) for a size that missed its target. `None` at or below the lowest
+/// step. Pure.
+fn step_down_resolution(width: u32, height: u32) -> Option<(u32, u32)> {
+    let short = width.min(height);
+    let kbps = if short > 1080 {
+        DOWNSCALE_1080P_KBPS
+    } else if short > 720 {
+        DOWNSCALE_720P_KBPS
+    } else if short > 480 {
+        DOWNSCALE_480P_KBPS
+    } else {
+        return None;
+    };
+    Some(plan_resolution(width, height, kbps - 1))
 }
 
 /// Highest video bitrate in kbit/s (500 Mbit/s). The encoder options
@@ -1070,6 +1088,7 @@ pub(crate) fn with_rate(set: &EncoderOptions, job: EncoderOptions) -> EncoderOpt
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn open_video(
     c: &Candidate,
     options: &EncoderOptions,
@@ -1078,6 +1097,7 @@ pub(crate) fn open_video(
     fps: Rational,
     fmt: Pixel,
     upload: Option<&BufRef>,
+    tags: ColorTags,
 ) -> Result<encoder::Video, ff::Error> {
     let codec = encoder::find_by_name(c.encoder).ok_or(ff::Error::EncoderNotFound)?;
     let mut enc = codec::context::Context::new_with_codec(codec)
@@ -1104,6 +1124,7 @@ pub(crate) fn open_video(
             }
         }
     }
+    tags.apply(&mut enc);
     enc.set_time_base(ENC_TB);
     enc.set_frame_rate(Some(fps));
     enc.set_flags(codec::Flags::GLOBAL_HEADER);
@@ -1344,12 +1365,14 @@ pub(crate) struct OpenedVideo {
 }
 
 /// Open the first candidate and option set that works, for one pass of a
-/// job with rate control `rate`. The size is the output size.
+/// job with rate control `rate`. The size is the output size. `tags` are
+/// the colour tags of the source.
 pub(crate) fn open_single_pass(
     cands: &[Candidate],
     rate: Rate,
     (w, h): (u32, u32),
     fps: Rational,
+    tags: ColorTags,
 ) -> Result<OpenedVideo, EncodeError> {
     let mut attempts = Vec::new();
     for c in cands {
@@ -1374,7 +1397,7 @@ pub(crate) fn open_single_pass(
                 set,
                 video_options(c.backend, c.codec, rate, Pass::Single, false, gop, None),
             );
-            match open_video(c, &o, w, h, fps, fmt, upload.as_ref()) {
+            match open_video(c, &o, w, h, fps, fmt, upload.as_ref(), tags) {
                 Ok(enc) => return Ok(OpenedVideo { enc, upload, fmt }),
                 Err(e) => attempts.push(format!("{} {:?}: {e}", c.encoder, o)),
             }
@@ -1536,11 +1559,13 @@ fn shrink_inner(
         opts.high_efficiency,
         opts.container,
     )?;
-    let (cw, ch) = {
+    let ((cw0, ch0), tags) = {
         let ictx = format::input(input)?;
         let st = ictx
             .stream(probe.video)
             .ok_or_else(|| ShrinkError::BadInput("video stream vanished".into()))?;
+        // The re-encode keeps the colour of the source.
+        let tags = ColorTags::of(&st.parameters());
         let d = codec::context::Context::from_parameters(st.parameters())?
             .decoder()
             .video()?;
@@ -1550,13 +1575,14 @@ fn shrink_inner(
             .apply_to(d.width(), d.height())
             .ok_or_else(|| ShrinkError::BadInput("crop leaves no picture".into()))?;
         let (w, h) = (w & !1, h & !1);
-        plan_resolution(w, h, budget_kbps)
+        (plan_resolution(w, h, budget_kbps), tags)
     };
     let gop = default_gop(probe.fps);
     let tmp = TempDir::new()?;
     let mut attempts = Vec::new();
     for c in &cands {
-        let upload = if c.backend == Backend::Vaapi {
+        let (mut cw, mut ch) = (cw0, ch0);
+        let mut upload = if c.backend == Backend::Vaapi {
             match gpu::vaapi_upload_frames(c.vendor, cw, ch) {
                 Ok(f) => Some(f),
                 Err(e) => {
@@ -1596,7 +1622,10 @@ fn shrink_inner(
                 span: 1.0,
                 last: 0.0,
             };
-            for (retry, &(base, span)) in TRY_SPANS.iter().enumerate() {
+            // Bitrate retries first; once they run out, each further try
+            // steps the resolution down one rung.
+            for retry in 0.. {
+                let (base, span) = TRY_SPANS[retry.min(MAX_RETRIES)];
                 // Use a fresh stats path per pass: on Windows, libx264's C
                 // `rename("*.temp", "pass.log")` fails if the target exists or
                 // is transiently held by another handle.
@@ -1605,7 +1634,7 @@ fn shrink_inner(
                 let stats_str = stats_path.to_string_lossy().into_owned();
                 let stats_opt = two_pass.then_some(stats_str.as_str());
                 let o1 = opts_for(rate, first_pass, stats_opt);
-                let venc = match open_video(c, &o1, cw, ch, probe.fps, fmt, upload.as_ref()) {
+                let venc = match open_video(c, &o1, cw, ch, probe.fps, fmt, upload.as_ref(), tags) {
                     Ok(v) => v,
                     Err(e) if retry == 0 => {
                         attempts.push(format!("{} {:?}: {e}", c.encoder, o1));
@@ -1635,10 +1664,10 @@ fn shrink_inner(
                     )?;
                     prog.base = base + span / 2.0;
                     let o2 = opts_for(rate, Pass::Second, stats_opt);
-                    let venc2 = open_video(c, &o2, cw, ch, probe.fps, fmt, upload.as_ref())
+                    let venc2 = open_video(c, &o2, cw, ch, probe.fps, fmt, upload.as_ref(), tags)
                         .map_err(|e| {
-                            EncodeError::NoEncoder(vec![format!("{} pass 2: {e}", c.encoder)])
-                        })?;
+                        EncodeError::NoEncoder(vec![format!("{} pass 2: {e}", c.encoder)])
+                    })?;
                     run_pass(
                         input,
                         &probe,
@@ -1672,13 +1701,25 @@ fn shrink_inner(
                         bytes: output_bytes,
                         target_bytes: target,
                     };
-                    if retry == MAX_RETRIES {
-                        return Err(missed);
-                    }
-                    let kbps =
-                        retry_video_kbps(kbps, target, output_bytes, measured, probe.duration_s)
-                            .ok_or(missed)?;
-                    rate = Rate::Vbr { kbps };
+                    let next =
+                        retry_video_kbps(kbps, target, output_bytes, measured, probe.duration_s);
+                    let next = match next {
+                        Some(k) if retry < MAX_RETRIES => k,
+                        _ => {
+                            let Some((w, h)) = step_down_resolution(cw, ch) else {
+                                return Err(missed);
+                            };
+                            (cw, ch) = (w, h);
+                            if c.backend == Backend::Vaapi {
+                                upload = Some(
+                                    gpu::vaapi_upload_frames(c.vendor, cw, ch)
+                                        .map_err(|_| missed)?,
+                                );
+                            }
+                            next.unwrap_or(MIN_VIDEO_KBPS)
+                        }
+                    };
+                    rate = Rate::Vbr { kbps: next };
                     continue;
                 }
                 (prog.cb)(1.0);
@@ -1927,9 +1968,28 @@ mod tests {
             encoder: "libx264",
             option_sets: vec![Vec::new()],
         };
-        if let Err(e) = open_video(&cand, &opts, 64, 64, Rational(30, 1), Pixel::YUV420P, None) {
+        if let Err(e) = open_video(
+            &cand,
+            &opts,
+            64,
+            64,
+            Rational(30, 1),
+            Pixel::YUV420P,
+            None,
+            ColorTags::screen(Backend::Software, Pixel::YUV420P),
+        ) {
             panic!("libx264 failed with colon in stats path: {e}");
         }
+    }
+
+    #[test]
+    fn step_down_walks_the_ladder() {
+        assert_eq!(step_down_resolution(3840, 2160), Some((1920, 1080)));
+        assert_eq!(step_down_resolution(1920, 1080), Some((1280, 720)));
+        assert_eq!(step_down_resolution(1080, 1920), Some((720, 1280)));
+        assert_eq!(step_down_resolution(1280, 720), Some((854, 480)));
+        assert_eq!(step_down_resolution(854, 480), None);
+        assert_eq!(step_down_resolution(640, 360), None);
     }
 
     #[test]

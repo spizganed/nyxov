@@ -384,6 +384,8 @@ pub struct Setup {
     cue_error: Option<String>,
     diagnostics: Diagnostics,
     diagnostics_copied: bool,
+    diagnostics_saved: Option<String>,
+    diagnostics_busy: bool,
     diagnostics_error: Option<String>,
     diagnostics_task: Option<Task<()>>,
     confirm: Option<Confirm>,
@@ -533,6 +535,8 @@ impl Setup {
             cue_error: None,
             diagnostics: Diagnostics::Idle,
             diagnostics_copied: false,
+            diagnostics_saved: None,
+            diagnostics_busy: false,
             diagnostics_error: None,
             diagnostics_task: None,
             confirm: None,
@@ -781,7 +785,7 @@ impl Setup {
         self.diagnostics_task = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { crate::daemon::run_doctor() })
+                .spawn(async move { crate::daemon::run_doctor(false) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.diagnostics = match result {
@@ -795,20 +799,67 @@ impl Setup {
         cx.notify();
     }
 
-    pub(super) fn copy_diagnostics(&mut self, cx: &mut Context<Self>) {
-        let text = match &self.diagnostics {
-            Diagnostics::Ready(out) | Diagnostics::Failed(out) => out.clone(),
-            Diagnostics::Idle | Diagnostics::Running => return,
-        };
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
-        self.diagnostics_copied = true;
+    /// Run the full report in the background, then copy it (`save` false)
+    /// or write it to `revry-report-<date>.txt` next to the clips (or in
+    /// Downloads when that folder is missing).
+    pub(super) fn export_report(&mut self, save: bool, cx: &mut Context<Self>) {
+        if self.diagnostics_busy {
+            return;
+        }
+        self.diagnostics_busy = true;
+        self.diagnostics_copied = false;
+        self.diagnostics_saved = None;
+        self.diagnostics_error = None;
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_secs(2)).await;
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    let text = crate::daemon::run_doctor(true)?;
+                    if !save {
+                        return Ok((text, None));
+                    }
+                    let clips = Config::load(&revry_core::config::config_path())
+                        .unwrap_or_default()
+                        .resolved_save_dir();
+                    let dir = if clips.is_dir() {
+                        clips
+                    } else {
+                        std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+                            .map(|h| PathBuf::from(h).join("Downloads"))
+                            .unwrap_or_default()
+                    };
+                    let name = format!(
+                        "revry-report-{}.txt",
+                        jiff::Zoned::now().strftime("%Y-%m-%d")
+                    );
+                    let path = dir.join(name);
+                    std::fs::write(&path, &text)
+                        .map_err(|e| tf("Cannot save the report: {0}", &[&e]))?;
+                    Ok((text, Some(path)))
+                })
+                .await;
             let _ = this.update(cx, |this, cx| {
-                if this.diagnostics_copied {
-                    this.diagnostics_copied = false;
-                    cx.notify();
+                this.diagnostics_busy = false;
+                match res {
+                    Ok((text, None)) => {
+                        cx.write_to_clipboard(ClipboardItem::new_string(text));
+                        this.diagnostics_copied = true;
+                        cx.spawn(async move |this, cx| {
+                            cx.background_executor().timer(Duration::from_secs(2)).await;
+                            let _ = this.update(cx, |this, cx| {
+                                this.diagnostics_copied = false;
+                                cx.notify();
+                            });
+                        })
+                        .detach();
+                    }
+                    Ok((_, Some(path))) => {
+                        this.diagnostics_saved =
+                            Some(tf("Report saved to {0}", &[&path.display()]));
+                    }
+                    Err(e) => this.diagnostics_error = Some(e),
                 }
+                cx.notify();
             });
         })
         .detach();
@@ -2067,7 +2118,7 @@ impl Setup {
                                     .accessibility_label(t("Volume")),
                             ),
                         )
-                        .child(note(format!("{volume} %"), look))
+                        .child(note(format!("{volume}%"), look))
                         .test_support(),
                 )
             })

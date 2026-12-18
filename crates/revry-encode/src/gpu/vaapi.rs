@@ -63,12 +63,16 @@ struct Graph {
 }
 
 /// VA-API filter graph description for mapping and optional downscaling.
+/// RGB converts to BT.709 limited range, as `ColorTags::screen` tags it.
 fn filter_chain(src_w: u32, src_h: u32, out_w: u32, out_h: u32) -> String {
-    if (src_w, src_h) == (out_w, out_h) {
-        "hwmap=derive_device=vaapi,scale_vaapi=format=nv12".into()
+    let size = if (src_w, src_h) == (out_w, out_h) {
+        String::new()
     } else {
-        format!("hwmap=derive_device=vaapi,scale_vaapi=w={out_w}:h={out_h}:format=nv12")
-    }
+        format!("w={out_w}:h={out_h}:")
+    };
+    format!(
+        "hwmap=derive_device=vaapi,scale_vaapi={size}format=nv12:out_color_matrix=bt709:out_range=tv"
+    )
 }
 
 impl Graph {
@@ -429,11 +433,11 @@ mod tests {
     fn filter_chain_adds_scale_only_when_resized() {
         assert_eq!(
             filter_chain(1920, 1080, 1920, 1080),
-            "hwmap=derive_device=vaapi,scale_vaapi=format=nv12"
+            "hwmap=derive_device=vaapi,scale_vaapi=format=nv12:out_color_matrix=bt709:out_range=tv"
         );
         assert_eq!(
             filter_chain(3840, 2160, 2560, 1440),
-            "hwmap=derive_device=vaapi,scale_vaapi=w=2560:h=1440:format=nv12"
+            "hwmap=derive_device=vaapi,scale_vaapi=w=2560:h=1440:format=nv12:out_color_matrix=bt709:out_range=tv"
         );
     }
 }

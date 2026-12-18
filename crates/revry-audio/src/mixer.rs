@@ -67,11 +67,6 @@ struct TrackMix {
     next_block: i64,
     /// Summed samples from the start of `next_block`.
     acc: VecDeque<f32>,
-    /// True for dynamically created `Track::App(_)` tracks that stop emitting
-    /// silent blocks once idle so closed apps age out of the replay buffer.
-    dynamic: bool,
-    /// Last block index that received samples (used for idle sleep on dynamic tracks).
-    last_active_block: i64,
 }
 
 impl TrackMix {
@@ -109,11 +104,9 @@ struct Source {
 /// Block `k` of every track starts at `origin_ns + k * BLOCK_NS`.
 /// `pop_ready` emits a block when `now` is `latency` past its end. Tracks
 /// without a source give silence, so all tracks stay continuous and in
-/// sync with video.
-/// Idle blocks (50 * 20 ms = 1 s) after which a dynamic per-app track stops
-/// emitting silence until it receives audio again.
-const DYNAMIC_IDLE_BLOCKS: i64 = 50;
-
+/// sync with video. A dynamic app track also gives silence while its app
+/// is quiet: a gap in its timestamps would shift its later sound in a
+/// player that plays the packets back to back.
 #[derive(Debug)]
 pub struct Mixer {
     origin_ns: i64,
@@ -137,8 +130,6 @@ impl Mixer {
                     track: track.clone(),
                     next_block: 0,
                     acc: VecDeque::new(),
-                    dynamic: false,
-                    last_active_block: 0,
                 })
                 .collect(),
             sources: HashMap::new(),
@@ -172,8 +163,6 @@ impl Mixer {
                     track: track.clone(),
                     next_block: sync_block,
                     acc: VecDeque::new(),
-                    dynamic: true,
-                    last_active_block: sync_block,
                 });
                 self.tracks.len() - 1
             }
@@ -193,17 +182,6 @@ impl Mixer {
         }
         let first = src.next_frame;
         src.next_frame += frames;
-
-        // If a dynamic track had been sleeping while idle, fast-forward its
-        // cursor to the current timeline before adding new samples.
-        if self.tracks[t].dynamic && self.tracks[t].acc.is_empty() {
-            let cur_block = first.div_euclid(BLOCK_FRAMES as i64).max(0);
-            if cur_block > self.tracks[t].next_block + DYNAMIC_IDLE_BLOCKS {
-                self.tracks[t].next_block = cur_block;
-            }
-        }
-        let end_block = (first + frames).div_euclid(BLOCK_FRAMES as i64).max(0);
-        self.tracks[t].last_active_block = self.tracks[t].last_active_block.max(end_block);
         self.tracks[t].add(first, samples);
         if track != Track::All
             && let Some(all) = self.tracks.iter_mut().find(|m| m.track == Track::All)
@@ -214,18 +192,7 @@ impl Mixer {
 
     /// The time when the next block is ready (see [`Mixer::pop_ready`]).
     pub fn next_ready_ns(&self) -> i64 {
-        let next = self
-            .tracks
-            .iter()
-            .filter(|m| {
-                !m.dynamic
-                    || !m.acc.is_empty()
-                    || m.next_block <= m.last_active_block + DYNAMIC_IDLE_BLOCKS
-            })
-            .map(|m| m.next_block)
-            .min()
-            .or_else(|| self.tracks.iter().map(|m| m.next_block).min())
-            .unwrap_or(0);
+        let next = self.tracks.iter().map(|m| m.next_block).min().unwrap_or(0);
         let ready_frame = (next + 1) * BLOCK_FRAMES as i64 + self.latency_frames;
         self.origin_ns + frames_to_ns(ready_frame)
     }
@@ -242,13 +209,6 @@ impl Mixer {
         let mut out = Vec::new();
         for mix in &mut self.tracks {
             while (mix.next_block + 1) * BLOCK_FRAMES as i64 <= ready_end {
-                if mix.dynamic
-                    && mix.acc.is_empty()
-                    && mix.next_block > mix.last_active_block + DYNAMIC_IDLE_BLOCKS
-                {
-                    mix.next_block = ready_end.div_euclid(BLOCK_FRAMES as i64);
-                    break;
-                }
                 let n = BLOCK_FRAMES * CHANNELS;
                 let take = n.min(mix.acc.len());
                 let samples = if take == 0 {
@@ -476,6 +436,27 @@ mod tests {
                 .iter()
                 .all(|s| (*s - 0.25).abs() < 1e-6)
         );
+    }
+
+    #[test]
+    fn quiet_dynamic_track_stays_continuous() {
+        let mut m = Mixer::new(&[Track::Mic], ORIGIN, 0).with_dynamic(true);
+        m.push(1, game(), ORIGIN, &constant(0.5, BLOCK_FRAMES));
+        // The game is quiet for 3 s (no chunks), then plays again.
+        let quiet = m.pop_ready(ORIGIN + 151 * BLOCK_NS);
+        let g = of(&quiet, game());
+        assert_eq!(g.len(), 151);
+        assert!(g[1..].iter().all(|b| b.samples.is_silent()));
+        m.push(
+            1,
+            game(),
+            ORIGIN + 151 * BLOCK_NS,
+            &constant(0.5, BLOCK_FRAMES),
+        );
+        let b = m.pop_ready(ORIGIN + 152 * BLOCK_NS);
+        let g = of(&b, game());
+        assert_eq!(g[0].pts_ns, ORIGIN + 151 * BLOCK_NS);
+        assert!(g[0].samples.iter().all(|s| *s == 0.5));
     }
 
     #[test]

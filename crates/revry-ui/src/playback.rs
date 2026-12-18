@@ -10,7 +10,9 @@
 //! The mix is the same as the one that Save writes: the tracks are added
 //! at their gains and a soft limiter bends the peaks. A seek empties the
 //! ring and moves the base; the mixer sees the new epoch and seeks its
-//! inputs. A gap in the timestamps of a track is not filled.
+//! inputs. Each track is placed by its timestamps on the clock of the
+//! video stream: a gap in a track, or a track that starts late, plays
+//! silence (see [`place`]).
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -40,6 +42,17 @@ const CHANNELS: usize = 2;
 const TARGET: usize = RATE as usize / 10;
 /// Frames that the mixer adds in one step.
 const CHUNK: usize = 1024;
+/// Timestamps closer than this to the end of a track (2 ms) join it:
+/// rounding in the container is not a gap.
+const JITTER: i64 = RATE as i64 / 500;
+/// How far a track may lag behind the packets of the other streams in the
+/// file (3 s). A track with no packet up to `demuxed - SLACK` is silent
+/// up to there. More than the interleave of coarse MP4 files (about 1 s
+/// chunks), where real audio arrives later and must not be dropped.
+const SLACK: i64 = 3 * RATE as i64;
+/// Most silence that one step adds (10 s). Only a broken timestamp jumps
+/// further; then the track loses sync instead of taking all memory.
+const MAX_PAD: i64 = 10 * RATE as i64;
 
 /// Which tracks in `titles` are a redundant derived `"All"` mix.
 /// `"All"` is only redundant when at least one non-`"Mic"` separate track
@@ -270,22 +283,51 @@ struct TrackInput {
     index: usize,
     decoder: decoder::Audio,
     time_base: Rational,
-    start: i64,
+    /// Media time 0 (the start of the video stream) in seconds.
+    origin: f64,
     rs: Option<resampling::Context>,
     /// Interleaved stereo at `RATE`.
     buf: VecDeque<f32>,
-    /// Media time of the seek target. The first frame after a seek can
-    /// start before it.
-    target: Option<Duration>,
-    /// Frames to drop from the decoded output (up to the target).
-    skip: usize,
+    /// Media frame (at `RATE`) right after the end of `buf`.
+    next: i64,
     eof_sent: bool,
     done: bool,
 }
 
+/// Media frame (at `RATE`) of timestamp `ts` in `tb`, from `origin` (s).
+/// `None` for a broken time base.
+fn frame_of(ts: i64, tb: Rational, origin: f64) -> Option<i64> {
+    let frame = (ts as f64 * f64::from(tb) - origin) * f64::from(RATE);
+    frame.is_finite().then(|| frame.round() as i64)
+}
+
+/// Put interleaved stereo `data` that starts at media frame `at` after
+/// `buf`, which ends at frame `next`. A gap before `at` is silence; frames
+/// before `next` (the time before a seek target, an overlap) are dropped.
+fn place(buf: &mut VecDeque<f32>, next: &mut i64, at: i64, data: &[f32]) {
+    let at = if at.abs_diff(*next) <= JITTER as u64 {
+        *next
+    } else {
+        at
+    };
+    if at > *next {
+        let pad = at.saturating_sub(*next).min(MAX_PAD) as usize;
+        buf.resize(buf.len() + pad * CHANNELS, 0.0);
+        *next = at;
+    }
+    let frames = (data.len() / CHANNELS) as i64;
+    let cut = next.saturating_sub(at).min(frames);
+    buf.extend(&data[cut as usize * CHANNELS..frames as usize * CHANNELS]);
+    *next = (*next).max(at.saturating_add(frames));
+}
+
 impl TrackInput {
-    fn open(ictx: &ff::format::context::Input, stream: usize) -> Result<Self, ff::Error> {
-        let (decoder, time_base, start) = {
+    fn open(
+        ictx: &ff::format::context::Input,
+        stream: usize,
+        origin: f64,
+    ) -> Result<Self, ff::Error> {
+        let (decoder, time_base) = {
             let s = ictx.stream(stream).ok_or(ff::Error::StreamNotFound)?;
             if s.parameters().medium() != media::Type::Audio {
                 return Err(ff::Error::StreamNotFound);
@@ -293,17 +335,16 @@ impl TrackInput {
             let dec = codec::context::Context::from_parameters(s.parameters())?
                 .decoder()
                 .audio()?;
-            (dec, s.time_base(), s.start_time().max(0))
+            (dec, s.time_base())
         };
         Ok(Self {
             index: stream,
             decoder,
             time_base,
-            start,
+            origin,
             rs: None,
             buf: VecDeque::new(),
-            target: None,
-            skip: 0,
+            next: 0,
             eof_sent: false,
             done: false,
         })
@@ -315,9 +356,17 @@ impl TrackInput {
         self.decoder.flush();
         self.rs = None;
         self.buf.clear();
-        self.target = Some(to);
-        self.skip = 0;
+        self.next = (to.as_secs_f64() * f64::from(RATE)).round() as i64;
         self.eof_sent = false;
+    }
+
+    /// The other streams of the file reached media frame `demuxed`: this
+    /// track has no sound up to `demuxed - SLACK`.
+    fn silent_until(&mut self, demuxed: i64) {
+        let to = demuxed.saturating_sub(SLACK);
+        if !self.done && to > self.next {
+            place(&mut self.buf, &mut self.next, to, &[]);
+        }
     }
 
     /// Take the decoded frames until `buf` holds `frames` frames or the
@@ -344,18 +393,11 @@ impl TrackInput {
         if f.channel_layout().bits() == 0 {
             f.set_channel_layout(ChannelLayout::default(i32::from(f.channels())));
         }
-        if let Some(target) = self.target.take()
-            && self.time_base.denominator() > 0
-        {
-            let ts = f.timestamp().or(f.pts()).unwrap_or(self.start);
-            let secs = ts.saturating_sub(self.start) as f64 * f64::from(self.time_base);
-            let early = target.as_secs_f64() - secs;
-            self.skip = if early.is_finite() && early > 0.0 {
-                (early * f64::from(RATE)) as usize
-            } else {
-                0
-            };
-        }
+        let at = f
+            .timestamp()
+            .or(f.pts())
+            .and_then(|ts| frame_of(ts, self.time_base, self.origin))
+            .unwrap_or(self.next);
         if self.rs.is_none() {
             self.rs = Some(resampling::Context::get(
                 f.format(),
@@ -377,10 +419,12 @@ impl TrackInput {
         if n == 0 {
             return Ok(());
         }
-        let data = &conv.plane::<f32>(0)[..n * CHANNELS];
-        let drop = self.skip.min(n);
-        self.skip -= drop;
-        self.buf.extend(&data[drop * CHANNELS..]);
+        place(
+            &mut self.buf,
+            &mut self.next,
+            at,
+            &conv.plane::<f32>(0)[..n * CHANNELS],
+        );
         Ok(())
     }
 
@@ -412,6 +456,13 @@ fn fill_all(
         let mut packet = ff::Packet::empty();
         match packet.read(ictx) {
             Ok(()) => {
+                if let Some(s) = ictx.stream(packet.stream())
+                    && let Some(ts) = packet.dts().or(packet.pts())
+                    && let Some((_, t)) = inputs.first()
+                    && let Some(demuxed) = frame_of(ts, s.time_base(), t.origin)
+                {
+                    inputs.iter_mut().for_each(|(_, t)| t.silent_until(demuxed));
+                }
                 if let Some((_, t)) = inputs.iter_mut().find(|(_, t)| t.index == packet.stream()) {
                     let _ = t.decoder.send_packet(&packet);
                     // Take every frame now, even past `frames`: a decoder
@@ -440,9 +491,17 @@ fn mix_loop(path: &Path, streams: &[usize], sh: &Shared) {
             return;
         }
     };
+    // Media time 0 is the start of the video stream, as in the picture.
+    let origin = ictx
+        .streams()
+        .best(media::Type::Video)
+        .or_else(|| ictx.stream(*streams.first()?))
+        .map(|s| s.start_time().max(0) as f64 * f64::from(s.time_base()))
+        .filter(|o| o.is_finite())
+        .unwrap_or(0.0);
     let mut inputs: Vec<(usize, TrackInput)> = Vec::new();
     for (n, &stream) in streams.iter().enumerate() {
-        match TrackInput::open(&ictx, stream) {
+        match TrackInput::open(&ictx, stream, origin) {
             Ok(input) => inputs.push((n, input)),
             Err(e) => log::warn!("preview audio: stream {stream} not played: {e}"),
         }
@@ -477,14 +536,7 @@ fn mix_loop(path: &Path, streams: &[usize], sh: &Shared) {
             }
         };
         if let Some(base) = base {
-            let (time_base, start) = (inputs[0].1.time_base, inputs[0].1.start);
-            let start_us = if time_base.denominator() > 0 {
-                ff::Rescale::rescale(&start, time_base, ff::Rational(1, 1_000_000)).max(0)
-            } else {
-                0
-            };
-            let off = i64::try_from(base.as_micros()).unwrap_or(i64::MAX);
-            let ts = start_us.saturating_add(off);
+            let ts = ((origin + base.as_secs_f64()) * 1e6) as i64;
             let failed = ictx.seek(ts, ..ts).is_err();
             for (_, input) in &mut inputs {
                 input.seek(base, failed);
@@ -726,6 +778,62 @@ fn rodio_loop(sh: &Arc<Shared>) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn place_puts_samples_at_their_time() {
+        let (mut buf, mut next) = (VecDeque::new(), 1000);
+        let tone = |v: f32, frames: usize| vec![v; frames * CHANNELS];
+        // Before the seek target: only the part from frame 1000 stays.
+        place(&mut buf, &mut next, 800, &tone(0.1, 400));
+        assert_eq!((buf.len(), next), (200 * CHANNELS, 1200));
+        // 2 ms off: joins the end. Then a 500-frame gap plays silence.
+        place(&mut buf, &mut next, 1200 + JITTER, &tone(0.2, 100));
+        place(&mut buf, &mut next, 1800, &tone(0.3, 100));
+        assert_eq!(next, 1900);
+        let frames: Vec<f32> = buf.iter().step_by(CHANNELS).copied().collect();
+        assert_eq!(frames.len(), 900);
+        assert!(frames[..200].iter().all(|s| *s == 0.1));
+        assert!(frames[200..300].iter().all(|s| *s == 0.2));
+        assert!(frames[300..800].iter().all(|s| *s == 0.0));
+        assert!(frames[800..].iter().all(|s| *s == 0.3));
+        // Wholly before the end (an overlap): dropped, the end stays.
+        place(&mut buf, &mut next, 0, &tone(0.4, 100));
+        assert_eq!((buf.len(), next), (900 * CHANNELS, 1900));
+    }
+
+    #[test]
+    fn late_track_starts_with_silence() {
+        // A track that starts 5 s into the clip, played from 0. The other
+        // streams of the file reach 5 s before its first packet comes.
+        let (mut buf, mut next) = (VecDeque::new(), 0);
+        for demuxed in (960..=240_000).step_by(960) {
+            let to = demuxed - SLACK;
+            if to > next {
+                place(&mut buf, &mut next, to, &[]);
+            }
+        }
+        assert_eq!(next, 240_000 - SLACK);
+        place(&mut buf, &mut next, 240_000, &[0.5; 960 * CHANNELS]);
+        assert_eq!(buf.len(), (240_000 + 960) * CHANNELS);
+        assert!(buf.iter().take(240_000 * CHANNELS).all(|s| *s == 0.0));
+        assert!(buf.iter().skip(240_000 * CHANNELS).all(|s| *s == 0.5));
+    }
+
+    #[test]
+    fn one_second_interleave_lag_keeps_audio() {
+        // Video packets reach 1 s before the first audio chunk arrives.
+        let (mut buf, mut next) = (VecDeque::new(), 0);
+        for demuxed in (960..=48_000).step_by(960) {
+            let to = demuxed - SLACK;
+            if to > next {
+                place(&mut buf, &mut next, to, &[]);
+            }
+        }
+        assert_eq!(next, 0);
+        place(&mut buf, &mut next, 0, &[0.5; 48_000 * CHANNELS]);
+        assert_eq!(buf.len(), 48_000 * CHANNELS);
+        assert!(buf.iter().all(|s| *s == 0.5));
+    }
 
     #[test]
     fn all_track_is_skipped_when_separate_tracks_exist() {

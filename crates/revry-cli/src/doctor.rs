@@ -889,7 +889,6 @@ fn parse_portal_interfaces(text: &str) -> PortalInfo {
     }
 }
 
-#[cfg(any(not(target_os = "windows"), test))]
 fn env_nonempty(key: &str) -> Option<String> {
     std::env::var(key)
         .ok()
@@ -902,12 +901,47 @@ fn run_cmd(program: &str, args: &[&str]) -> Option<String> {
 }
 
 fn run_cmd_path(program: &Path, args: &[&str]) -> Option<String> {
-    let out = Command::new(program).args(args).output().ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    let mut cmd = Command::new(program);
+    cmd.args(args);
+    let stdout = output_timeout(cmd)?;
     (!stdout.trim().is_empty()).then_some(stdout)
+}
+
+/// Stdout of a command that exits successfully within 5 s. A hung
+/// driver tool is killed instead of hanging the report.
+fn output_timeout(mut cmd: Command) -> Option<String> {
+    use std::io::Read as _;
+    use std::process::Stdio;
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut pipe = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = pipe.read_to_end(&mut buf);
+        buf
+    });
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break Some(st),
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+    let buf = reader.join().ok()?;
+    status
+        .filter(|st| st.success())
+        .map(|_| String::from_utf8_lossy(&buf).into_owned())
 }
 
 fn join_or_none(items: &[&str]) -> String {
@@ -923,11 +957,296 @@ fn yes_no(b: bool) -> &'static str {
     if b { "available" } else { "unavailable" }
 }
 
+const LOG_TAIL_LINES: usize = 300;
+const CLIP_EXTS: [&str; 4] = ["mp4", "mkv", "webm", "mov"];
+
+/// `revry doctor --report`: the paste-ready block plus everything a bug
+/// report needs, with the home folder and user name redacted.
+pub fn run_full() -> Result<(), String> {
+    print!("{}", redact(&full_report(), &home_and_user()));
+    Ok(())
+}
+
+fn full_report() -> String {
+    let mut out = collect().format_paste_ready();
+    let state = config::state_dir();
+    let log = read_tail(&state.join("revry-daemon.log"), LOG_TAIL_LINES);
+    let line_with = |needle: &str| {
+        log.lines()
+            .rev()
+            .find(|l| l.contains(needle))
+            .unwrap_or("none in the log tail")
+            .to_string()
+    };
+    section(&mut out, "System", &system_summary());
+    section(&mut out, "GPU live", &gpu_live());
+    section(
+        &mut out,
+        "Capture and drops",
+        &format!(
+            "{}\n{}",
+            line_with("capture: "),
+            line_with("frames dropped in the last")
+        ),
+    );
+    let cfg = |p: PathBuf| std::fs::read_to_string(p).unwrap_or_else(|_| "missing".into());
+    section(&mut out, "config.toml", &cfg(config::config_path()));
+    section(&mut out, "ui.toml", &cfg(config::ui_path()));
+    let crash = std::fs::read_to_string(state.join("last-crash.toml"));
+    section(
+        &mut out,
+        "last-crash.toml",
+        crash.as_deref().unwrap_or("none"),
+    );
+    section(&mut out, "Newest clip", &newest_clip_summary());
+    section(&mut out, "Daemon log (last 300 lines)", &log);
+    out
+}
+
+fn section(out: &mut String, title: &str, body: &str) {
+    let _ = writeln!(out, "\n## {title}\n```text\n{}\n```", body.trim_end());
+}
+
+fn read_tail(path: &Path, n: usize) -> String {
+    let text = std::fs::read(path)
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .unwrap_or_default();
+    let lines: Vec<&str> = text.lines().collect();
+    if lines.is_empty() {
+        return "no log".into();
+    }
+    lines[lines.len().saturating_sub(n)..].join("\n")
+}
+
+fn system_summary() -> String {
+    let mut s = String::new();
+    let cores = std::thread::available_parallelism().map_or(0, |n| n.get());
+    #[cfg(not(target_os = "windows"))]
+    {
+        let info = std::fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
+        let model = info
+            .lines()
+            .find(|l| l.starts_with("model name"))
+            .and_then(|l| l.split_once(':'))
+            .map_or("unknown", |(_, v)| v.trim());
+        let _ = writeln!(s, "CPU: {model}, {cores} threads");
+        let load = std::fs::read_to_string("/proc/loadavg").unwrap_or_default();
+        let _ = writeln!(s, "Load: {}", load.trim());
+        let mem = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
+        let kb = |key: &str| {
+            mem.lines()
+                .find_map(|l| {
+                    l.strip_prefix(key)?
+                        .trim()
+                        .strip_suffix("kB")?
+                        .trim()
+                        .parse::<u64>()
+                        .ok()
+                })
+                .map_or("?".into(), |v| format!("{} MiB", v / 1024))
+        };
+        let _ = writeln!(
+            s,
+            "RAM: {} total, {} available",
+            kb("MemTotal:"),
+            kb("MemAvailable:")
+        );
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let model = env_nonempty("PROCESSOR_IDENTIFIER").unwrap_or_else(|| "unknown".into());
+        let _ = writeln!(s, "CPU: {model}, {cores} threads");
+        let hags = run_cmd(
+            "reg",
+            &[
+                "query",
+                r"HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers",
+                "/v",
+                "HwSchMode",
+            ],
+        )
+        .and_then(|o| o.split_whitespace().last().map(str::to_string))
+        .map_or("unknown", |v| match v.as_str() {
+            "0x2" => "on",
+            "0x1" => "off",
+            _ => "unknown",
+        });
+        let _ = writeln!(s, "HAGS: {hags}");
+    }
+    s
+}
+
+fn gpu_live() -> String {
+    run_cmd(
+        "nvidia-smi",
+        &[
+            "--query-gpu=name,driver_version,utilization.gpu,utilization.encoder,encoder.stats.sessionCount,temperature.gpu,clocks.gr,power.draw",
+            "--format=csv",
+        ],
+    )
+    .unwrap_or_else(|| "nvidia-smi not available".into())
+}
+
+/// The newest clip under the save folder (one game folder deep), shown
+/// with `ffprobe` when it is installed.
+fn newest_clip_summary() -> String {
+    let dir = Config::load(&config::config_path())
+        .unwrap_or_default()
+        .resolved_save_dir();
+    let Some(clip) = newest_clip(&dir, 2) else {
+        return format!("no clip in {}", dir.display());
+    };
+    let args = [
+        "-v",
+        "error",
+        "-show_entries",
+        "stream=index,codec_type,codec_name,width,height,r_frame_rate,pix_fmt,color_space,color_transfer,color_primaries,color_range,start_time,duration:format=duration",
+        "-of",
+        "compact=p=0",
+    ];
+    let mut cmd = Command::new("ffprobe");
+    cmd.args(args).arg(&clip);
+    let probe = output_timeout(cmd).unwrap_or_else(|| "ffprobe not available".into());
+    format!("{}\n{probe}", clip.display())
+}
+
+fn newest_clip(dir: &Path, depth: u8) -> Option<PathBuf> {
+    let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
+    for e in std::fs::read_dir(dir).ok()?.flatten() {
+        let path = e.path();
+        let meta = e.metadata().ok()?;
+        let found = if meta.is_dir() && depth > 1 {
+            newest_clip(&path, depth - 1)
+                .and_then(|p| Some((p.metadata().ok()?.modified().ok()?, p)))
+        } else if path
+            .extension()
+            .and_then(|x| x.to_str())
+            .is_some_and(|x| CLIP_EXTS.contains(&x.to_ascii_lowercase().as_str()))
+        {
+            Some((meta.modified().ok()?, path))
+        } else {
+            None
+        };
+        if let Some(f) = found
+            && best.as_ref().is_none_or(|b| f.0 > b.0)
+        {
+            best = Some(f);
+        }
+    }
+    best.map(|b| b.1)
+}
+
+/// The home folder and the user name, both from the environment.
+fn home_and_user() -> (Option<String>, Option<String>) {
+    let home = env_nonempty(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
+    let user = env_nonempty(if cfg!(windows) { "USERNAME" } else { "USER" });
+    (home, user)
+}
+
+fn redact(text: &str, (home, user): &(Option<String>, Option<String>)) -> String {
+    let ci = cfg!(windows);
+    let mut out = text.to_string();
+    if let Some(h) = home.as_deref().filter(|h| h.len() > 1) {
+        out = replace_matching(&out, h, "~", ci, |_, _| true);
+        out = replace_matching(&out, &h.replace('\\', "/"), "~", ci, |_, _| true);
+    }
+    match user.as_deref().filter(|u| u.len() >= 3) {
+        // Only a whole component under `home` or `Users`: `/dev/dri` stays.
+        Some(u) => replace_matching(&out, u, "<user>", ci, |before, after| {
+            let sep = |c: char| c == '/' || c == '\\';
+            let before = before.to_ascii_lowercase();
+            (before.ends_with("/home/")
+                || before.ends_with("\\users\\")
+                || before.ends_with("/users/"))
+                && after.chars().next().is_none_or(sep)
+        }),
+        None => out,
+    }
+}
+
+/// Replaces `needle` where `keep(text_before, text_after)` holds.
+/// ASCII case-insensitive when `ci`.
+fn replace_matching(
+    text: &str,
+    needle: &str,
+    with: &str,
+    ci: bool,
+    keep: impl Fn(&str, &str) -> bool,
+) -> String {
+    let (hay, pat) = if ci {
+        (text.to_ascii_lowercase(), needle.to_ascii_lowercase())
+    } else {
+        (text.to_string(), needle.to_string())
+    };
+    let mut out = String::new();
+    let mut last = 0;
+    let mut from = 0;
+    while let Some(i) = hay[from..].find(&pat) {
+        let start = from + i;
+        let end = start + pat.len();
+        if keep(&text[..start], &text[end..]) {
+            out.push_str(&text[last..start]);
+            out.push_str(with);
+            last = end;
+            from = end;
+        } else {
+            from = start + text[start..].chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    out.push_str(&text[last..]);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     #[cfg(unix)]
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn redacts_home_and_user() {
+        let ids = (Some("/home/bob".to_string()), Some("bob".to_string()));
+        assert_eq!(
+            redact("/home/bob/Videos /mnt/users/bob/x", &ids),
+            "~/Videos /mnt/users/<user>/x"
+        );
+        let dev = (Some("/home/dev".to_string()), Some("dev".to_string()));
+        assert_eq!(redact("/dev/dri /home/dev/x", &dev), "/dev/dri ~/x");
+        assert_eq!(redact("x", &(None, Some("a".into()))), "x");
+    }
+
+    #[test]
+    fn redacts_windows_home_case_insensitive() {
+        let ids = (Some("C:\\Users\\Bob".to_string()), Some("Bob".to_string()));
+        for t in ["C:\\Users\\Bob\\x", "c:\\users\\bob\\x", "C:/Users/Bob/x"] {
+            let r = redact(t, &ids);
+            if cfg!(windows) {
+                assert_eq!(r.to_lowercase().replace('\\', "/"), "~/x", "{t}");
+            }
+        }
+    }
+
+    #[test]
+    fn newest_clip_picks_latest_video() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.mp4"), b"1").unwrap();
+        std::fs::write(dir.path().join("note.txt"), b"1").unwrap();
+        std::fs::create_dir(dir.path().join("Game")).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        std::fs::write(dir.path().join("Game/b.mkv"), b"1").unwrap();
+        assert_eq!(
+            newest_clip(dir.path(), 2).unwrap(),
+            dir.path().join("Game/b.mkv")
+        );
+    }
+
+    #[test]
+    fn log_tail_keeps_last_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("l.log");
+        std::fs::write(&p, "1\n2\n3\n").unwrap();
+        assert_eq!(read_tail(&p, 2), "2\n3");
+    }
 
     #[test]
     fn parses_os_release() {

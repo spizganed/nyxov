@@ -12,15 +12,19 @@ const USAGE: &str = "usage: revry-ui [--open <clip>] [--bench <seconds>]
   --bench <seconds>  play the opened clip, print player numbers, then quit";
 
 fn main() -> ExitCode {
+    revry_ui::startup_mark("main");
     // SAFETY: no thread runs yet.
     unsafe { revry_core::appimage::restore_host_env() };
     revry_core::logger::init("revry-ui");
     revry_core::logger::to_file("revry-ui.log");
     revry_core::crash::install("revry-ui");
+    revry_ui::startup_mark("logger");
     // Before the window: Wayland takes its icon from this desktop file.
     #[cfg(not(target_os = "windows"))]
     revry_ui::autostart::apply_launcher();
+    revry_ui::startup_mark("launcher");
     let mut opts = AppOptions::from_config();
+    revry_ui::startup_mark("options");
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {

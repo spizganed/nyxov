@@ -31,9 +31,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     Animation, AnimationExt, AnyElement, App, AppContext, Bounds, ClickEvent, Context, ElementId,
     Entity, EventEmitter, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, ObjectFit, ParentElement, Pixels, Rems, Render, RenderImage, SharedString,
-    StatefulInteractiveElement, Styled, StyledImage, Subscription, Task, Window, canvas, div, img,
-    relative, rems,
+    MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement, Pixels, Rems, Render, RenderImage,
+    SharedString, StatefulInteractiveElement, Styled, StyledImage, Subscription, Task, Window,
+    canvas, div, img, relative, rems,
 };
 
 use dialogs::{Modal, ShareOpts};
@@ -52,8 +52,8 @@ use crate::tokens::{CONTROLS_HIDE, Look, Motion, PROGRESS_DELAY, player, size, s
 /// than this many pixels, so a window drag does not rebuild the scaler on
 /// each frame.
 const RESIZE_SLACK: u32 = 16;
-/// Width of the right inspector (about 300 px).
-const INSPECTOR_W: Rems = rems(20.75);
+/// Width of the right inspector (about 315 px).
+const INSPECTOR_W: Rems = rems(22.);
 /// Height of the scrubber hit area under the picture.
 const SCRUB_HIT: Rems = rems(1.);
 /// Height of the scrubber bar.
@@ -1388,6 +1388,8 @@ impl Stage {
             self.scrub_hover
         };
         let bounds = self.scrub_bounds.clone();
+        let scrubbing = self.scrubbing;
+        let this = cx.entity().downgrade();
         div()
             .id("scrubber")
             .flex_shrink_0()
@@ -1411,10 +1413,8 @@ impl Stage {
                         }),
                     )
                     .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
-                        if this.scrubbing && ev.pressed_button == Some(MouseButton::Left) {
-                            this.scrub_to(ev.position.x, cx);
-                        } else {
-                            this.scrubbing = false;
+                        // A drag is handled by the window listener below.
+                        if !this.scrubbing {
                             this.scrub_hover = Some(this.scrub_fraction(ev.position.x));
                             cx.notify();
                         }
@@ -1428,9 +1428,42 @@ impl Stage {
                     )
             })
             .child(
-                canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {})
-                    .absolute()
-                    .size_full(),
+                canvas(
+                    move |b, _, _| bounds.set(b),
+                    move |_, _, window, _| {
+                        // While scrubbing, the window gets the pointer, so the
+                        // drag goes on outside the thin bar (as in the timeline).
+                        if !scrubbing {
+                            return;
+                        }
+                        let moved = this.clone();
+                        window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
+                            if !phase.bubble() {
+                                return;
+                            }
+                            let _ = moved.update(cx, |s, cx| {
+                                if ev.pressed_button == Some(MouseButton::Left) {
+                                    s.scrub_to(ev.position.x, cx);
+                                } else {
+                                    // The release happened outside the window.
+                                    s.scrubbing = false;
+                                    cx.notify();
+                                }
+                            });
+                        });
+                        let released = this.clone();
+                        window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                            if phase.bubble() {
+                                let _ = released.update(cx, |s, cx| {
+                                    s.scrubbing = false;
+                                    cx.notify();
+                                });
+                            }
+                        });
+                    },
+                )
+                .absolute()
+                .size_full(),
             )
             .child(
                 div()

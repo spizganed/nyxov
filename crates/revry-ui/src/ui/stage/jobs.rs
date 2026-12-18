@@ -193,7 +193,7 @@ impl Stage {
     }
 
     /// Each audio stream of the clip with its mix.
-    fn track_mix(&self) -> Vec<(usize, edit::TrackMix)> {
+    pub(super) fn track_mix(&self) -> Vec<(usize, edit::TrackMix)> {
         match self.editor.as_ref().map(|e| (&e.facts, &e.mix)) {
             Some((Load::Ready(f), mix)) => f
                 .audio

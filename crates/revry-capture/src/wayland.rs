@@ -370,6 +370,7 @@ impl WaylandCapture {
         let thread = std::thread::Builder::new()
             .name("revry-capture-wayland".into())
             .spawn(move || {
+                revry_core::debug::set_thread_priority("capture");
                 let start = Start {
                     token_path,
                     cancel,

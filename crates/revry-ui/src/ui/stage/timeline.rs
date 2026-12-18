@@ -439,7 +439,9 @@ impl Stage {
             (0..=count)
                 .map(|n| n as f32 * minor)
                 .map(|t| {
-                    let is_major = (t / major).fract().abs() < 1e-3;
+                    // `fract` of 2.9999 is 0.9999: compare with the nearest whole step.
+                    let r = t / major;
+                    let is_major = (r - r.round()).abs() < 1e-3;
                     // A label at the right end would hang out of the strip.
                     let label = (is_major && t / secs < 0.95)
                         .then(|| format_duration(Duration::from_secs_f32(t)));
@@ -549,14 +551,14 @@ pub(super) fn peaks(path: &Path, buckets: usize, cancel: &AtomicBool) -> Vec<f32
         let mut frame = ff::frame::Audio::empty();
         let mut drain = |dec: &mut ff::decoder::Audio, out: &mut [f32]| {
             while dec.receive_frame(&mut frame).is_ok() {
+                // Planar audio has one plane per channel (Opus decodes to FLTP).
+                let planes = 0..frame.planes();
                 let peak = match frame.format() {
-                    ff::format::Sample::F32(_) => frame
-                        .plane::<f32>(0)
-                        .iter()
+                    ff::format::Sample::F32(_) => planes
+                        .flat_map(|p| frame.plane::<f32>(p).iter())
                         .fold(0.0_f32, |m, v| m.max(v.abs())),
-                    ff::format::Sample::I16(_) => frame
-                        .plane::<i16>(0)
-                        .iter()
+                    ff::format::Sample::I16(_) => planes
+                        .flat_map(|p| frame.plane::<i16>(p).iter())
                         .fold(0.0_f32, |m, v| m.max(f32::from(*v).abs() / 32768.0)),
                     _ => continue,
                 };

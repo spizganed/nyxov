@@ -171,6 +171,8 @@ impl Stage {
     fn set_host(&mut self, host: Option<usize>, cx: &mut Context<Self>) {
         self.share.host = host;
         if host.is_some() {
+            // The link goes to the clipboard: a file copy would race it.
+            self.share.copy = false;
             self.share.shrink = false;
             self.share.format = Format::Mp4;
             self.refresh_plan(cx);
@@ -298,7 +300,7 @@ impl Stage {
                     );
                 modal(
                     "delete-clip-dialog",
-                    Some(Icon::new(Lucide::TriangleAlert)),
+                    None,
                     t("Delete Clip?"),
                     size::DIALOG_W,
                     body,
@@ -428,6 +430,8 @@ impl Stage {
                 look,
                 move |ix, _, cx| stage.update(cx, |this, cx| this.set_format(FORMATS[ix], cx)),
             )
+            .w_full()
+            .grid_cols(FORMATS.len() as u16)
         };
         let upload_bytes = estimate.unwrap_or(0);
         let host_pills = {
@@ -472,7 +476,10 @@ impl Stage {
                     })
                 },
             )
+            .w_full()
+            .grid_cols(Expiry::ALL.len() as u16)
         });
+        let mixes_tracks = self.track_mix().len() > 1;
         let mode_body = if opts.shrink {
             self.render_shrink_options(estimate, look, cx)
         } else {
@@ -506,10 +513,12 @@ impl Stage {
                         )
                         .child(note(tip, look)),
                 )
-                .child(note(
-                    t("The audio tracks are mixed into one Opus track."),
-                    look,
-                ))
+                .when(mixes_tracks, |v| {
+                    v.child(note(
+                        t("The audio tracks are mixed into one Opus track."),
+                        look,
+                    ))
+                })
                 .into_any_element()
         };
         v_flex()

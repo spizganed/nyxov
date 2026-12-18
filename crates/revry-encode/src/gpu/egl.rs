@@ -56,6 +56,17 @@ const GL_DRAW_FRAMEBUFFER: u32 = 0x8CA9;
 const GL_COLOR_ATTACHMENT0: u32 = 0x8CE0;
 const GL_FRAMEBUFFER_COMPLETE: u32 = 0x8CD5;
 const GL_COLOR_BUFFER_BIT: u32 = 0x4000;
+const GL_FRAMEBUFFER: u32 = 0x8D40;
+const GL_R8: i32 = 0x8229;
+const GL_RG8: i32 = 0x822B;
+const GL_RED: u32 = 0x1903;
+const GL_RG: u32 = 0x8227;
+const GL_TEXTURE0: u32 = 0x84C0;
+const GL_TRIANGLES: u32 = 0x0004;
+const GL_VERTEX_SHADER: u32 = 0x8B31;
+const GL_FRAGMENT_SHADER: u32 = 0x8B30;
+const GL_COMPILE_STATUS: u32 = 0x8B81;
+const GL_LINK_STATUS: u32 = 0x8B82;
 
 /// Copies a function pointer out of `lib`, or out of `eglGetProcAddress`.
 macro_rules! load {
@@ -419,6 +430,8 @@ pub(super) struct Gl {
     /// Imported DMA-BUF buffers, at most `IMAGE_CACHE`.
     images: Vec<Image>,
     blits: u64,
+    /// The RGB to NV12 pass (`REVRY_NV12=1`), when it is on.
+    nv12: Option<Nv12>,
 }
 
 // SAFETY: the context is only current while a `GlCurrent` guard lives on
@@ -489,6 +502,7 @@ impl Gl {
             size: (0, 0),
             images: Vec::new(),
             blits: 0,
+            nv12: None,
         };
         {
             let cur = gl.current()?;
@@ -585,10 +599,38 @@ impl Gl {
 
     /// Blits `buf` into the target texture, scaling to the target texture size
     /// when it differs from `buf`. Call `target` first. GL queues the blit; a
-    /// CUDA map of the target waits for it. The first frame of a buffer imports
-    /// the buffer (an EGLImage); later frames of the same buffer reuse the
-    /// import. The context is current.
+    /// CUDA map of the target waits for it. The context is current.
     fn blit_current(&mut self, buf: &DmaBuf<'_>) -> Result<(), ImportError> {
+        let (dw, dh) = (self.size.0 as i32, self.size.1 as i32);
+        self.with_image(buf, |gl, image| {
+            let f = &gl.fns;
+            let (sw, sh) = (buf.width as i32, buf.height as i32);
+            let filter = if (sw, sh) == (dw, dh) {
+                GL_NEAREST as u32
+            } else {
+                GL_LINEAR as u32
+            };
+            // SAFETY: the context is current; both framebuffers are complete
+            // framebuffers of this context.
+            unsafe {
+                (f.bind_framebuffer)(GL_READ_FRAMEBUFFER, image.fbo);
+                (f.bind_framebuffer)(GL_DRAW_FRAMEBUFFER, gl.draw_fbo);
+                (f.blit_framebuffer)(0, 0, sw, sh, 0, 0, dw, dh, GL_COLOR_BUFFER_BIT, filter);
+                (f.bind_framebuffer)(GL_DRAW_FRAMEBUFFER, 0);
+                (f.bind_framebuffer)(GL_READ_FRAMEBUFFER, 0);
+            }
+            gl.gl_error("DMA-BUF blit")
+        })
+    }
+
+    /// Runs `draw` with the image of `buf`. The first frame of a buffer
+    /// imports the buffer (an EGLImage); later frames of the same buffer
+    /// reuse the import. The context is current.
+    fn with_image(
+        &mut self,
+        buf: &DmaBuf<'_>,
+        draw: impl FnOnce(&Self, &Image) -> Result<(), ImportError>,
+    ) -> Result<(), ImportError> {
         self.blits += 1;
         self.drop_idle_images();
         let key = ImageKey::of(buf);
@@ -610,25 +652,7 @@ impl Gl {
             }
         };
         self.images[index].used = self.blits;
-        let fbo = self.images[index].fbo;
-        let f = &self.fns;
-        let (sw, sh) = (buf.width as i32, buf.height as i32);
-        let (dw, dh) = (self.size.0 as i32, self.size.1 as i32);
-        let filter = if (sw, sh) == (dw, dh) {
-            GL_NEAREST as u32
-        } else {
-            GL_LINEAR as u32
-        };
-        // SAFETY: the context is current; both framebuffers are complete
-        // framebuffers of this context.
-        let r = unsafe {
-            (f.bind_framebuffer)(GL_READ_FRAMEBUFFER, fbo);
-            (f.bind_framebuffer)(GL_DRAW_FRAMEBUFFER, self.draw_fbo);
-            (f.blit_framebuffer)(0, 0, sw, sh, 0, 0, dw, dh, GL_COLOR_BUFFER_BIT, filter);
-            (f.bind_framebuffer)(GL_DRAW_FRAMEBUFFER, 0);
-            (f.bind_framebuffer)(GL_READ_FRAMEBUFFER, 0);
-            self.gl_error("DMA-BUF blit")
-        };
+        let r = draw(self, &self.images[index]);
         // An image with no key (fstat failed) cannot be found again.
         if self.images[index].key.is_none() {
             let image = self.images.swap_remove(index);
@@ -713,6 +737,58 @@ impl Gl {
         }
     }
 
+    /// Replaces `*tex` with a new `width` x `height` texture of
+    /// `internal` format and attaches it to `fbo` (color 0). The context
+    /// is current.
+    fn attach_new_texture(
+        &self,
+        tex: &mut u32,
+        fbo: u32,
+        internal: i32,
+        format: u32,
+        width: u32,
+        height: u32,
+    ) -> Result<(), ImportError> {
+        let f = &self.fns;
+        // SAFETY: the context is current. A new texture name drops the
+        // old storage. No mipmaps: the texture is complete with NEAREST,
+        // which CUDA needs to register it.
+        unsafe {
+            (f.delete_textures)(1, tex);
+            (f.gen_textures)(1, tex);
+            (f.bind_texture)(GL_TEXTURE_2D, *tex);
+            (f.tex_parameteri)(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            (f.tex_parameteri)(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            (f.tex_image_2d)(
+                GL_TEXTURE_2D,
+                0,
+                internal,
+                width as i32,
+                height as i32,
+                0,
+                format,
+                GL_UNSIGNED_BYTE,
+                std::ptr::null(),
+            );
+            (f.bind_texture)(GL_TEXTURE_2D, 0);
+            (f.bind_framebuffer)(GL_DRAW_FRAMEBUFFER, fbo);
+            (f.framebuffer_texture_2d)(
+                GL_DRAW_FRAMEBUFFER,
+                GL_COLOR_ATTACHMENT0,
+                GL_TEXTURE_2D,
+                *tex,
+                0,
+            );
+            let status = (f.check_framebuffer_status)(GL_DRAW_FRAMEBUFFER);
+            (f.bind_framebuffer)(GL_DRAW_FRAMEBUFFER, 0);
+            if status != GL_FRAMEBUFFER_COMPLETE {
+                self.drain_gl_errors();
+                return err(format!("target framebuffer status {status:#x}"));
+            }
+        }
+        self.gl_error("target texture")
+    }
+
     /// Frees the images that no blit used for `IMAGE_MAX_IDLE` blits. The
     /// context is current.
     fn drop_idle_images(&mut self) {
@@ -740,44 +816,10 @@ impl GlCurrent<'_> {
         // Clear size before replacing the texture so a failed resize does not
         // leave a stale size pointing at an incomplete texture.
         gl.size = (0, 0);
-        let f = &gl.fns;
-        // SAFETY: the context is current. A new texture name drops the
-        // old storage. No mipmaps: the texture is complete with NEAREST,
-        // which CUDA needs to register it.
-        unsafe {
-            (f.delete_textures)(1, &gl.target);
-            (f.gen_textures)(1, &mut gl.target);
-            (f.bind_texture)(GL_TEXTURE_2D, gl.target);
-            (f.tex_parameteri)(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-            (f.tex_parameteri)(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-            (f.tex_image_2d)(
-                GL_TEXTURE_2D,
-                0,
-                GL_RGBA8,
-                width as i32,
-                height as i32,
-                0,
-                GL_RGBA,
-                GL_UNSIGNED_BYTE,
-                std::ptr::null(),
-            );
-            (f.bind_texture)(GL_TEXTURE_2D, 0);
-            (f.bind_framebuffer)(GL_DRAW_FRAMEBUFFER, gl.draw_fbo);
-            (f.framebuffer_texture_2d)(
-                GL_DRAW_FRAMEBUFFER,
-                GL_COLOR_ATTACHMENT0,
-                GL_TEXTURE_2D,
-                gl.target,
-                0,
-            );
-            let status = (f.check_framebuffer_status)(GL_DRAW_FRAMEBUFFER);
-            (f.bind_framebuffer)(GL_DRAW_FRAMEBUFFER, 0);
-            if status != GL_FRAMEBUFFER_COMPLETE {
-                gl.drain_gl_errors();
-                return err(format!("target framebuffer status {status:#x}"));
-            }
-            gl.gl_error("target texture")?;
-        }
+        let mut target = gl.target;
+        let r = gl.attach_new_texture(&mut target, gl.draw_fbo, GL_RGBA8, GL_RGBA, width, height);
+        gl.target = target;
+        r?;
         gl.size = (width, height);
         Ok((gl.target, true))
     }
@@ -788,11 +830,301 @@ impl GlCurrent<'_> {
     }
 }
 
+/// Shader GL functions. Only the NV12 pass loads them, so a driver
+/// without them still runs the blit path.
+struct ShaderFns {
+    create_shader: unsafe extern "C" fn(u32) -> u32,
+    shader_source: unsafe extern "C" fn(u32, i32, *const *const c_char, *const i32),
+    compile_shader: unsafe extern "C" fn(u32),
+    get_shaderiv: unsafe extern "C" fn(u32, u32, *mut i32),
+    get_shader_info_log: unsafe extern "C" fn(u32, i32, *mut i32, *mut c_char),
+    delete_shader: unsafe extern "C" fn(u32),
+    create_program: unsafe extern "C" fn() -> u32,
+    attach_shader: unsafe extern "C" fn(u32, u32),
+    link_program: unsafe extern "C" fn(u32),
+    get_programiv: unsafe extern "C" fn(u32, u32, *mut i32),
+    delete_program: unsafe extern "C" fn(u32),
+    use_program: unsafe extern "C" fn(u32),
+    get_uniform_location: unsafe extern "C" fn(u32, *const c_char) -> i32,
+    uniform1i: unsafe extern "C" fn(i32, i32),
+    uniform2f: unsafe extern "C" fn(i32, f32, f32),
+    gen_vertex_arrays: unsafe extern "C" fn(i32, *mut u32),
+    bind_vertex_array: unsafe extern "C" fn(u32),
+    delete_vertex_arrays: unsafe extern "C" fn(i32, *const u32),
+    draw_arrays: unsafe extern "C" fn(u32, i32, i32),
+    viewport: unsafe extern "C" fn(i32, i32, i32, i32),
+    active_texture: unsafe extern "C" fn(u32),
+}
+
+/// A full-screen triangle with no vertex buffer.
+const NV12_VS: &str = "#version 330
+void main() {
+    vec2 p = vec2(float((gl_VertexID & 1) << 2), float((gl_VertexID & 2) << 1)) - 1.0;
+    gl_Position = vec4(p, 0.0, 1.0);
+}
+\0";
+
+/// RGB to BT.709 limited range. Pass 0 writes Y (one texel per pixel),
+/// pass 1 writes Cb Cr (one texel per 2x2 pixels: the bilinear sample at
+/// the centre of the block averages them). `inv` is 1 / the output size
+/// before the even rounding, so an odd size crops its last row or column.
+const NV12_FS: &str = "#version 330
+uniform sampler2D src;
+uniform vec2 inv;
+uniform int pass;
+layout(location = 0) out vec4 o;
+void main() {
+    if (pass == 0) {
+        vec3 c = texture(src, gl_FragCoord.xy * inv).rgb;
+        float y = dot(c, vec3(0.2126, 0.7152, 0.0722));
+        o = vec4(y * (219.0 / 255.0) + 16.0 / 255.0, 0.0, 0.0, 1.0);
+    } else {
+        vec3 c = texture(src, gl_FragCoord.xy * 2.0 * inv).rgb;
+        vec2 cbcr = vec2(dot(c, vec3(-0.114572, -0.385428, 0.5)),
+                         dot(c, vec3(0.5, -0.454153, -0.045847)));
+        o = vec4(cbcr * (224.0 / 255.0) + 128.0 / 255.0, 0.0, 1.0);
+    }
+}
+\0";
+
+/// The RGB to NV12 pass: a program and two render targets, Y (R8, full
+/// size) and CbCr (RG8, half size). The targets live until the size
+/// changes.
+struct Nv12 {
+    f: ShaderFns,
+    program: u32,
+    vao: u32,
+    loc_inv: i32,
+    loc_pass: i32,
+    /// Y and CbCr textures and their framebuffers.
+    tex: [u32; 2],
+    fbo: [u32; 2],
+    /// The even Y size, (0, 0) before the first frame.
+    size: (u32, u32),
+}
+
+/// The NV12 size for an output of `w` x `h`: even, at least 2 x 2.
+pub(super) fn nv12_size(w: u32, h: u32) -> (u32, u32) {
+    ((w & !1).max(2), (h & !1).max(2))
+}
+
+impl Gl {
+    /// Turns on the RGB to NV12 pass: loads the shader functions and
+    /// builds the program.
+    pub(super) fn enable_nv12(&mut self) -> Result<(), ImportError> {
+        let gpa = self.display.egl.get_proc_address;
+        let load = || -> Result<ShaderFns, ImportError> {
+            Ok(ShaderFns {
+                create_shader: load!(proc gpa, "glCreateShader"),
+                shader_source: load!(proc gpa, "glShaderSource"),
+                compile_shader: load!(proc gpa, "glCompileShader"),
+                get_shaderiv: load!(proc gpa, "glGetShaderiv"),
+                get_shader_info_log: load!(proc gpa, "glGetShaderInfoLog"),
+                delete_shader: load!(proc gpa, "glDeleteShader"),
+                create_program: load!(proc gpa, "glCreateProgram"),
+                attach_shader: load!(proc gpa, "glAttachShader"),
+                link_program: load!(proc gpa, "glLinkProgram"),
+                get_programiv: load!(proc gpa, "glGetProgramiv"),
+                delete_program: load!(proc gpa, "glDeleteProgram"),
+                use_program: load!(proc gpa, "glUseProgram"),
+                get_uniform_location: load!(proc gpa, "glGetUniformLocation"),
+                uniform1i: load!(proc gpa, "glUniform1i"),
+                uniform2f: load!(proc gpa, "glUniform2f"),
+                gen_vertex_arrays: load!(proc gpa, "glGenVertexArrays"),
+                bind_vertex_array: load!(proc gpa, "glBindVertexArray"),
+                delete_vertex_arrays: load!(proc gpa, "glDeleteVertexArrays"),
+                draw_arrays: load!(proc gpa, "glDrawArrays"),
+                viewport: load!(proc gpa, "glViewport"),
+                active_texture: load!(proc gpa, "glActiveTexture"),
+            })
+        };
+        let f = load()?;
+        let cur = self.current()?;
+        let gl = &mut *cur.0;
+        let compile = |kind: u32, src: &str| -> Result<u32, ImportError> {
+            let p = src.as_ptr().cast::<c_char>();
+            let mut ok = 0;
+            // SAFETY: the context is current; `src` ends in NUL, so a null
+            // length list reads it as a C string.
+            unsafe {
+                let sh = (f.create_shader)(kind);
+                (f.shader_source)(sh, 1, &p, std::ptr::null());
+                (f.compile_shader)(sh);
+                (f.get_shaderiv)(sh, GL_COMPILE_STATUS, &mut ok);
+                if ok == 0 {
+                    let mut log = [0 as c_char; 512];
+                    (f.get_shader_info_log)(sh, 512, std::ptr::null_mut(), log.as_mut_ptr());
+                    (f.delete_shader)(sh);
+                    let msg = CStr::from_ptr(log.as_ptr()).to_string_lossy();
+                    return err(format!("NV12 shader: {msg}"));
+                }
+                Ok(sh)
+            }
+        };
+        let vs = compile(GL_VERTEX_SHADER, NV12_VS)?;
+        let fs = match compile(GL_FRAGMENT_SHADER, NV12_FS) {
+            Ok(s) => s,
+            Err(e) => {
+                // SAFETY: the context is current; `vs` is its shader.
+                unsafe { (f.delete_shader)(vs) };
+                return Err(e);
+            }
+        };
+        let mut n = Nv12 {
+            program: 0,
+            vao: 0,
+            loc_inv: -1,
+            loc_pass: -1,
+            tex: [0; 2],
+            fbo: [0; 2],
+            size: (0, 0),
+            f,
+        };
+        let f = &n.f;
+        let mut ok = 0;
+        // SAFETY: the context is current; the names belong to it. A
+        // shader that is attached stays alive until its program goes.
+        unsafe {
+            n.program = (f.create_program)();
+            (f.attach_shader)(n.program, vs);
+            (f.attach_shader)(n.program, fs);
+            (f.link_program)(n.program);
+            (f.delete_shader)(vs);
+            (f.delete_shader)(fs);
+            (f.get_programiv)(n.program, GL_LINK_STATUS, &mut ok);
+            n.loc_inv = (f.get_uniform_location)(n.program, c"inv".as_ptr());
+            n.loc_pass = (f.get_uniform_location)(n.program, c"pass".as_ptr());
+            let src = (f.get_uniform_location)(n.program, c"src".as_ptr());
+            (f.use_program)(n.program);
+            (f.uniform1i)(src, 0);
+            (f.use_program)(0);
+            (f.gen_vertex_arrays)(1, &mut n.vao);
+            (gl.fns.gen_textures)(2, n.tex.as_mut_ptr());
+            (gl.fns.gen_framebuffers)(2, n.fbo.as_mut_ptr());
+        }
+        let r = if ok == 0 {
+            err("NV12 program does not link")
+        } else {
+            gl.gl_error("NV12 program")
+        };
+        match r {
+            Ok(()) => {
+                gl.nv12 = Some(n);
+                Ok(())
+            }
+            Err(e) => {
+                gl.free_nv12(n);
+                Err(e)
+            }
+        }
+    }
+
+    /// Turns the NV12 pass off and frees it.
+    pub(super) fn disable_nv12(&mut self) {
+        if let Ok(cur) = self.current()
+            && let Some(n) = cur.0.nv12.take()
+        {
+            cur.0.free_nv12(n);
+        }
+    }
+
+    /// Frees the NV12 pass. The context is current.
+    fn free_nv12(&self, n: Nv12) {
+        // SAFETY: the context is current; the names belong to it, and
+        // name 0 is ignored.
+        unsafe {
+            (self.fns.delete_framebuffers)(2, n.fbo.as_ptr());
+            (self.fns.delete_textures)(2, n.tex.as_ptr());
+            (n.f.delete_vertex_arrays)(1, &n.vao);
+            (n.f.delete_program)(n.program);
+        }
+    }
+
+    /// The Y size of the NV12 targets, (0, 0) when there are none.
+    pub(super) fn nv12_target_size(&self) -> (u32, u32) {
+        self.nv12.as_ref().map_or((0, 0), |n| n.size)
+    }
+}
+
+impl GlCurrent<'_> {
+    /// Makes the NV12 targets for an output of `w` x `h` (see
+    /// [`nv12_size`]) if their size is different. Returns the Y and CbCr
+    /// textures and `true` if they are new.
+    pub(super) fn nv12_targets(&mut self, w: u32, h: u32) -> Result<([u32; 2], bool), ImportError> {
+        let gl = &mut *self.0;
+        let mut n = gl
+            .nv12
+            .take()
+            .ok_or_else(|| ImportError::new("NV12 pass is off"))?;
+        let (ew, eh) = nv12_size(w, h);
+        let r = if n.size == (ew, eh) {
+            Ok(false)
+        } else {
+            n.size = (0, 0);
+            gl.attach_new_texture(&mut n.tex[0], n.fbo[0], GL_R8, GL_RED, ew, eh)
+                .and_then(|()| {
+                    gl.attach_new_texture(&mut n.tex[1], n.fbo[1], GL_RG8, GL_RG, ew / 2, eh / 2)
+                })
+                .map(|()| {
+                    n.size = (ew, eh);
+                    true
+                })
+        };
+        let tex = n.tex;
+        gl.nv12 = Some(n);
+        r.map(|new| (tex, new))
+    }
+
+    /// Converts `buf` into the NV12 targets, scaled to an output of `w` x
+    /// `h` and cropped to the even size. Call `nv12_targets` first.
+    pub(super) fn convert_nv12(
+        &mut self,
+        buf: &DmaBuf<'_>,
+        w: u32,
+        h: u32,
+    ) -> Result<(), ImportError> {
+        self.0.with_image(buf, |gl, image| {
+            let fns = &gl.fns;
+            let n = gl
+                .nv12
+                .as_ref()
+                .ok_or_else(|| ImportError::new("NV12 pass is off"))?;
+            let f = &n.f;
+            let (ew, eh) = (n.size.0 as i32, n.size.1 as i32);
+            // SAFETY: the context is current; the program, the vertex
+            // array, the framebuffers and the image texture belong to it.
+            unsafe {
+                (f.use_program)(n.program);
+                (f.bind_vertex_array)(n.vao);
+                (f.active_texture)(GL_TEXTURE0);
+                (fns.bind_texture)(GL_TEXTURE_2D, image.texture);
+                (fns.tex_parameteri)(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+                (fns.tex_parameteri)(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                (f.uniform2f)(n.loc_inv, 1.0 / w as f32, 1.0 / h as f32);
+                for (pass, (vw, vh)) in [(ew, eh), (ew / 2, eh / 2)].into_iter().enumerate() {
+                    (fns.bind_framebuffer)(GL_FRAMEBUFFER, n.fbo[pass]);
+                    (f.viewport)(0, 0, vw, vh);
+                    (f.uniform1i)(n.loc_pass, pass as i32);
+                    (f.draw_arrays)(GL_TRIANGLES, 0, 3);
+                }
+                (fns.bind_framebuffer)(GL_FRAMEBUFFER, 0);
+                (fns.bind_texture)(GL_TEXTURE_2D, 0);
+                (f.bind_vertex_array)(0);
+                (f.use_program)(0);
+            }
+            gl.gl_error("NV12 pass")
+        })
+    }
+}
+
 impl Drop for Gl {
     fn drop(&mut self) {
         if let Ok(cur) = self.current() {
             for image in std::mem::take(&mut cur.0.images) {
                 cur.0.destroy_image(image);
+            }
+            if let Some(n) = cur.0.nv12.take() {
+                cur.0.free_nv12(n);
             }
             // SAFETY: the context is current; the names belong to it.
             unsafe {

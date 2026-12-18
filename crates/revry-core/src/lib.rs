@@ -4,6 +4,7 @@
 pub mod appimage;
 pub mod config;
 pub mod crash;
+pub mod debug;
 pub mod gnome;
 pub mod gpu;
 pub mod hotkey;

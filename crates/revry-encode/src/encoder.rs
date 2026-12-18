@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use ff::format::Pixel;
 use ff::software::scaling;
+use ff::util::color;
 use ff::{Dictionary, Rational, codec, encoder, frame};
 use ffmpeg_next as ff;
 
@@ -60,6 +61,101 @@ fn encoder_input(backend: Backend, source: PixelFormat) -> Pixel {
     }
 }
 
+/// `true` for packed or planar RGB formats.
+fn is_rgb(p: Pixel) -> bool {
+    // SAFETY: `av_pix_fmt_desc_get` returns null or a static descriptor.
+    let d = unsafe { ff::ffi::av_pix_fmt_desc_get(p.into()) };
+    // SAFETY: a non-null `d` is a valid static descriptor.
+    !d.is_null() && unsafe { (*d).flags } & ff::ffi::AV_PIX_FMT_FLAG_RGB as u64 != 0
+}
+
+/// Colour description of a video stream: matrix, range, primaries and
+/// transfer. The encoder writes it in the bitstream (VUI) and the muxer
+/// copies it into the container.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ColorTags {
+    pub(crate) space: color::Space,
+    pub(crate) range: color::Range,
+    pub(crate) primaries: color::Primaries,
+    pub(crate) trc: color::TransferCharacteristic,
+}
+
+impl ColorTags {
+    /// Tags of captured screen frames that `backend` gets as `input` (the
+    /// software format of GPU frames). swscale and `scale_vaapi` convert
+    /// RGB to BT.709 limited range. NVENC converts RGB input itself with the
+    /// BT.601 matrix in limited range, and FFmpeg's nvenc wrapper writes
+    /// matrix BT.470BG, limited range for RGB input whatever the context
+    /// says, so the tags say the same.
+    pub(crate) fn screen(backend: Backend, input: Pixel) -> Self {
+        let space = if backend == Backend::Nvenc && is_rgb(input) {
+            color::Space::BT470BG
+        } else {
+            color::Space::BT709
+        };
+        Self {
+            space,
+            range: color::Range::MPEG,
+            primaries: color::Primaries::BT709,
+            trc: color::TransferCharacteristic::BT709,
+        }
+    }
+
+    /// Tags of the stream with `par`, for a re-encode that keeps the
+    /// pixels' matrix. swscale turns a full-range `yuvj*` input into
+    /// limited range (it knows the range from the format), so that gives
+    /// limited range.
+    pub(crate) fn of(par: &codec::Parameters) -> Self {
+        // SAFETY: `par` holds a valid `AVCodecParameters`.
+        let p = unsafe { &*par.as_ptr() };
+        let yuvj = [
+            ff::ffi::AVPixelFormat::AV_PIX_FMT_YUVJ420P as i32,
+            ff::ffi::AVPixelFormat::AV_PIX_FMT_YUVJ422P as i32,
+            ff::ffi::AVPixelFormat::AV_PIX_FMT_YUVJ444P as i32,
+        ]
+        .contains(&p.format);
+        Self {
+            space: p.color_space.into(),
+            range: if yuvj {
+                color::Range::MPEG
+            } else {
+                p.color_range.into()
+            },
+            primaries: p.color_primaries.into(),
+            trc: p.color_trc.into(),
+        }
+    }
+
+    /// Sets the tags on an encoder that is not open yet.
+    pub(crate) fn apply(self, enc: &mut encoder::video::Video) {
+        enc.set_colorspace(self.space);
+        enc.set_color_range(self.range);
+        enc.set_color_primaries(self.primaries);
+        enc.set_color_transfer_characteristic(self.trc);
+    }
+}
+
+/// A swscale context from `src` to `dst`. RGB to YUV uses the BT.709
+/// matrix in limited range (swscale's default is BT.601); YUV to YUV keeps
+/// the matrix. Matches `ColorTags::screen`.
+fn bt709_scaler(
+    src: Pixel,
+    (sw, sh): (u32, u32),
+    dst: Pixel,
+    (dw, dh): (u32, u32),
+) -> Result<scaling::Context, ff::Error> {
+    let mut ctx = scaling::Context::get(src, sw, sh, dst, dw, dh, scaling::Flags::BILINEAR)?;
+    if !is_rgb(dst) {
+        // SAFETY: `ctx` is a valid context; the coefficient table is static.
+        // Ranges 0 (limited) are swscale's defaults for these formats.
+        unsafe {
+            let t = ff::ffi::sws_getCoefficients(ff::ffi::SWS_CS_ITU709);
+            ff::ffi::sws_setColorspaceDetails(ctx.as_mut_ptr(), t, 0, t, 0, 0, 1 << 16, 1 << 16);
+        }
+    }
+    Ok(ctx)
+}
+
 fn to_pixel(f: PixelFormat) -> Pixel {
     match f {
         PixelFormat::Nv12 => Pixel::NV12,
@@ -69,6 +165,7 @@ fn to_pixel(f: PixelFormat) -> Pixel {
 
 /// Opens one encoder. With `hw`, the encoder takes hardware frames of
 /// that frames context and pixel format.
+#[allow(clippy::too_many_arguments)]
 fn open_one(
     c: &Candidate,
     options: &EncoderOptions,
@@ -77,6 +174,7 @@ fn open_one(
     fps: u32,
     input: Pixel,
     hw: Option<(&BufRef, Pixel)>,
+    tags: ColorTags,
 ) -> Result<encoder::Video, ff::Error> {
     let codec = encoder::find_by_name(c.encoder).ok_or(ff::Error::EncoderNotFound)?;
     let mut enc = codec::context::Context::new_with_codec(codec)
@@ -103,6 +201,7 @@ fn open_one(
             }
         }
     }
+    tags.apply(&mut enc);
     enc.set_time_base(Rational(1, TIME_BASE_DEN));
     enc.set_frame_rate(Some(Rational(fps as i32, 1)));
     // SPS/PPS go to extradata. Matroska and MP4 need them there.
@@ -254,8 +353,14 @@ impl Encoder {
             };
             let hw = gpu_input.or(upload.as_ref().map(|f| (f, Pixel::VAAPI)));
             let input = encoder_input(c.backend, source);
+            // GPU frames: what the encoder sees is their software format.
+            let sw = match hw {
+                Some((f, _)) => gpu::sw_format_of(f),
+                None => input,
+            };
+            let tags = ColorTags::screen(c.backend, sw);
             for options in &c.option_sets {
-                match open_one(c, options, width, height, fps, input, hw) {
+                match open_one(c, options, width, height, fps, input, hw, tags) {
                     Ok(enc) => {
                         let mut params = StreamParams {
                             parameters: codec::Parameters::from(&enc),
@@ -398,14 +503,11 @@ impl Encoder {
                 Some(s) if s.src == src.format() => s,
                 slot => slot.insert(Scaler {
                     src: src.format(),
-                    ctx: scaling::Context::get(
+                    ctx: bt709_scaler(
                         src.format(),
-                        self.src_width,
-                        self.src_height,
+                        (self.src_width, self.src_height),
                         self.input,
-                        self.width,
-                        self.height,
-                        scaling::Flags::BILINEAR,
+                        (self.width, self.height),
                     )?,
                 }),
             };
@@ -548,9 +650,73 @@ fn fill_frame(f: &VideoFrame<'_>) -> Result<frame::Video, EncodeError> {
     Ok(out)
 }
 
+/// The static name of the option `key` of `encoder` (its private
+/// options or the generic codec options), or `None` when it has none.
+fn option_name(encoder: &str, key: &str) -> Option<&'static str> {
+    let codec = encoder::find_by_name(encoder)?;
+    let key = std::ffi::CString::new(key).ok()?;
+    // SAFETY: `codec` is a static `AVCodec`; its `priv_class` and the
+    // generic codec class are static or null. With SEARCH_FAKE_OBJ,
+    // `av_opt_find` takes a pointer to a class pointer and only reads it.
+    // A found option and its name are static FFmpeg tables.
+    unsafe {
+        let classes = [(*codec.as_ptr()).priv_class, ff::ffi::avcodec_get_class()];
+        classes.iter().filter(|c| !c.is_null()).find_map(|class| {
+            let opt = ff::ffi::av_opt_find(
+                (class as *const *const ff::ffi::AVClass).cast_mut().cast(),
+                key.as_ptr(),
+                std::ptr::null(),
+                0,
+                ff::ffi::AV_OPT_SEARCH_FAKE_OBJ as _,
+            );
+            if opt.is_null() {
+                None
+            } else {
+                std::ffi::CStr::from_ptr((*opt).name).to_str().ok()
+            }
+        })
+    }
+}
+
+/// `REVRY_NVENC="key=value,..."` (a debug switch): adds or replaces
+/// options of the NVENC candidates, after the profile options. A key that
+/// is no option of the encoder is left out with a warning. An option value
+/// that NVENC refuses fails the open of that candidate.
+pub fn apply_nvenc_overrides(candidates: &mut [Candidate], spec: &str) {
+    let pairs = revry_core::debug::parse_kv(spec);
+    for c in candidates
+        .iter_mut()
+        .filter(|c| c.backend == Backend::Nvenc)
+    {
+        let mut applied = Vec::new();
+        for (k, v) in &pairs {
+            let Some(key) = option_name(c.encoder, k) else {
+                log::warn!("REVRY_NVENC: {} has no option '{k}'; ignored", c.encoder);
+                continue;
+            };
+            for set in &mut c.option_sets {
+                match set.iter_mut().find(|(n, _)| *n == key) {
+                    Some((_, old)) => old.clone_from(v),
+                    None => set.push((key, v.clone())),
+                }
+            }
+            applied.push(format!("{key}={v}"));
+        }
+        log::info!("REVRY_NVENC: {}: {}", c.encoder, applied.join(","));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn option_names_come_from_the_encoder_and_the_codec_class() {
+        assert_eq!(option_name("libx264", "preset"), Some("preset"));
+        assert_eq!(option_name("libx264", "bf"), Some("bf"));
+        assert_eq!(option_name("libx264", "no-such-option"), None);
+        assert_eq!(option_name("no-such-encoder", "bf"), None);
+    }
 
     #[test]
     fn libx265_gets_closed_gop_param() {
@@ -590,7 +756,8 @@ mod tests {
         } else {
             vec![("cpu-used", "8".into())]
         };
-        let mut enc = open_one(&c, &opts, w, h, 30, Pixel::YUV420P, None).unwrap();
+        let tags = ColorTags::screen(Backend::Software, Pixel::YUV420P);
+        let mut enc = open_one(&c, &opts, w, h, 30, Pixel::YUV420P, None, tags).unwrap();
         let par = codec::Parameters::from(&enc);
         let extra = extradata(&par).to_vec();
         let mut f = frame::Video::new(Pixel::YUV420P, w, h);
@@ -681,5 +848,100 @@ mod tests {
         }
         packets.extend(enc.finish().expect("finish"));
         assert!(!packets.is_empty());
+    }
+
+    #[test]
+    fn screen_tags_follow_the_converter() {
+        let t = ColorTags::screen(Backend::Software, Pixel::YUV420P);
+        assert_eq!(t.space, color::Space::BT709);
+        assert_eq!(t.range, color::Range::MPEG);
+        assert_eq!(t.primaries, color::Primaries::BT709);
+        assert_eq!(t.trc, color::TransferCharacteristic::BT709);
+        // NVENC converts RGB itself with the BT.601 matrix.
+        for p in [Pixel::BGRA, Pixel::RGBZ, Pixel::BGRZ] {
+            assert_eq!(
+                ColorTags::screen(Backend::Nvenc, p).space,
+                color::Space::BT470BG
+            );
+        }
+        assert_eq!(
+            ColorTags::screen(Backend::Nvenc, Pixel::NV12).space,
+            color::Space::BT709
+        );
+        assert_eq!(
+            ColorTags::screen(Backend::Vaapi, Pixel::NV12).space,
+            color::Space::BT709
+        );
+    }
+
+    #[test]
+    fn source_tags_carry_over() {
+        use ff::ffi::{
+            AVColorPrimaries, AVColorRange, AVColorSpace, AVColorTransferCharacteristic,
+        };
+        let mut par = codec::Parameters::new();
+        // SAFETY: `par` holds a valid `AVCodecParameters`; no other
+        // reference to it is alive while the fields are set.
+        unsafe {
+            let p = par.as_mut_ptr();
+            (*p).format = ff::ffi::AVPixelFormat::AV_PIX_FMT_YUV420P as i32;
+            (*p).color_space = AVColorSpace::AVCOL_SPC_SMPTE170M;
+            (*p).color_range = AVColorRange::AVCOL_RANGE_JPEG;
+            (*p).color_primaries = AVColorPrimaries::AVCOL_PRI_BT470BG;
+            (*p).color_trc = AVColorTransferCharacteristic::AVCOL_TRC_SMPTE170M;
+        }
+        let t = ColorTags::of(&par);
+        assert_eq!(t.space, color::Space::SMPTE170M);
+        assert_eq!(t.range, color::Range::JPEG);
+        assert_eq!(t.primaries, color::Primaries::BT470BG);
+        assert_eq!(t.trc, color::TransferCharacteristic::SMPTE170M);
+        // swscale turns yuvj into limited range.
+        // SAFETY: as above.
+        unsafe { (*par.as_mut_ptr()).format = ff::ffi::AVPixelFormat::AV_PIX_FMT_YUVJ420P as i32 };
+        assert_eq!(ColorTags::of(&par).range, color::Range::MPEG);
+    }
+
+    #[test]
+    fn rgb_converts_with_bt709() {
+        init().unwrap();
+        // Pure red, 16x16 BGRA.
+        let mut src = frame::Video::new(Pixel::BGRA, 16, 16);
+        let stride = src.stride(0);
+        for row in src.data_mut(0).chunks_mut(stride) {
+            for px in row[..16 * 4].chunks_mut(4) {
+                px.copy_from_slice(&[0, 0, 255, 255]);
+            }
+        }
+        let mut s = bt709_scaler(Pixel::BGRA, (16, 16), Pixel::NV12, (16, 16)).unwrap();
+        let mut dst = frame::Video::empty();
+        s.run(&src, &mut dst).unwrap();
+        // BT.709 limited: Y = 16 + 219 * 0.2126 = 62.6. BT.601 gives 81.5.
+        let y = dst.data(0)[0];
+        assert!((62..=64).contains(&y), "Y of red = {y}");
+    }
+
+    #[test]
+    fn encoder_carries_the_tags() {
+        let c = Candidate {
+            encoder: "libx264",
+            backend: Backend::Software,
+            codec: Codec::H264,
+            vendor: revry_core::Vendor::Nvidia,
+            option_sets: vec![vec![("preset", "ultrafast".into())]],
+        };
+        let enc = Encoder::open_scaled(&[c], PixelFormat::Bgra, 64, 64, 64, 64, 30)
+            .expect("libx264 opens");
+        // SAFETY: `parameters` holds a valid `AVCodecParameters`.
+        let p = unsafe { &*enc.stream_params().parameters.as_ptr() };
+        assert_eq!(color::Space::from(p.color_space), color::Space::BT709);
+        assert_eq!(color::Range::from(p.color_range), color::Range::MPEG);
+        assert_eq!(
+            color::Primaries::from(p.color_primaries),
+            color::Primaries::BT709
+        );
+        assert_eq!(
+            color::TransferCharacteristic::from(p.color_trc),
+            color::TransferCharacteristic::BT709
+        );
     }
 }

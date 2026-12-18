@@ -428,8 +428,11 @@ impl Pipeline {
             );
         }
         let max_resolution = spec.profile.recommended.max_resolution_bounds();
-        let candidates = candidates(&spec.profile, u32::MAX, spec.preference)
+        let mut candidates = candidates(&spec.profile, u32::MAX, spec.preference)
             .map_err(|e| format!("encoder candidates: {e}"))?;
+        if let Ok(s) = std::env::var("REVRY_NVENC") {
+            revry_encode::apply_nvenc_overrides(&mut candidates, &s);
+        }
         let handle = BufferHandle::new(buffer, streams);
         let flags = Arc::new(Flags::default());
         let mut p = Self {
@@ -1153,6 +1156,7 @@ fn video_loop(
     flags: &Flags,
     capture: Option<&Mutex<CaptureSource>>,
 ) {
+    revry_core::debug::set_thread_priority("encode");
     let mut vl = VideoLoop {
         sink: VideoSink {
             candidates,
@@ -1266,51 +1270,65 @@ fn audio_capture(routing: &RoutingRules, chunks: &SyncSender<AudioChunk>, flags:
 const SILENCE_SETTLE_BLOCKS: u32 = 5;
 
 /// Time without sound after which a dynamic track's encoder closes. The
-/// track opens again on its old stream when the app plays again.
+/// track goes on with silent packets and opens again on its old stream
+/// when the app plays again.
 const AUDIO_IDLE_CLOSE: Duration = Duration::from_secs(5 * 60);
 
-/// One audio track and its encoder.
+/// One audio track and its encoder. Every block gives one packet, so the
+/// track has no gaps: a player that plays the packets back to back stays
+/// in sync with the video.
 struct AudioTrack {
     track: Track,
-    enc: AudioEncoder,
+    /// `None` while the encoder of a quiet dynamic track is closed.
+    enc: Option<AudioEncoder>,
     /// When the track last had sound.
     last_sound: Instant,
     /// Silent blocks in a row.
     silent_run: u32,
-    /// A packet of the settled encoder for a silent block, and its
-    /// `pts` minus the block time (µs). A silent block reuses it with no
-    /// encode: a track with no sound costs almost no CPU.
-    silence: Option<(EncodedPacket, i64)>,
+    /// Packet `pts` minus block time (µs): the encoder delay.
+    delay: Option<i64>,
+    /// A packet of the settled encoder for a silent block. A silent block
+    /// reuses it with no encode: a track with no sound costs almost no CPU.
+    silence: Option<EncodedPacket>,
 }
 
 impl AudioTrack {
+    fn new(track: Track, enc: Option<AudioEncoder>) -> Self {
+        Self {
+            track,
+            enc,
+            last_sound: Instant::now(),
+            silent_run: 0,
+            delay: None,
+            silence: None,
+        }
+    }
+
     fn encode(&mut self, pts_ns: i64, samples: &[f32]) -> Result<Vec<EncodedPacket>, String> {
-        let block_us = pts_ns / 1000;
-        if !samples.iter().all(|s| *s == 0.0) {
+        if samples.iter().all(|s| *s == 0.0) {
+            self.silent_run = self.silent_run.saturating_add(1);
+        } else {
             self.silent_run = 0;
             self.last_sound = Instant::now();
-            return self.enc.encode(pts_ns, samples).map_err(|e| e.to_string());
         }
-        self.silent_run = self.silent_run.saturating_add(1);
-        if self.silent_run > SILENCE_SETTLE_BLOCKS
-            && let Some((p, offset)) = &self.silence
-        {
-            let pts = block_us + offset;
-            return Ok(vec![EncodedPacket {
-                pts,
-                dts: pts + (p.dts - p.pts),
-                ..p.clone()
-            }]);
-        }
-        let packets = self
-            .enc
-            .encode(pts_ns, samples)
-            .map_err(|e| e.to_string())?;
-        if self.silent_run >= SILENCE_SETTLE_BLOCKS
-            && self.silence.is_none()
-            && let [p] = packets.as_slice()
-        {
-            self.silence = Some((p.clone(), p.pts - block_us));
+        let settled = self.silent_run > SILENCE_SETTLE_BLOCKS || self.enc.is_none();
+        let mut packets = match (&self.silence, self.enc.as_mut()) {
+            (Some(p), _) if settled => vec![p.clone()],
+            (_, Some(enc)) => enc.encode(pts_ns, samples).map_err(|e| e.to_string())?,
+            (_, None) => return Ok(Vec::new()),
+        };
+        // The packet of a block starts the encoder delay before the block.
+        // The encoder stamps it right only for gapless input: after a
+        // silent run it stamps the first packet at the end of its last
+        // input, back in time.
+        if let [p] = packets.as_mut_slice() {
+            let block_us = pts_ns / 1000;
+            let shift = block_us + *self.delay.get_or_insert(p.pts - block_us) - p.pts;
+            p.pts += shift;
+            p.dts += shift;
+            if self.silent_run >= SILENCE_SETTLE_BLOCKS && self.silence.is_none() {
+                self.silence = Some(p.clone());
+            }
         }
         Ok(packets)
     }
@@ -1354,13 +1372,7 @@ fn audio_loop(
         Mixer::new(tracks, revry_audio::monotonic_ns(), MIX_LATENCY_NS).with_dynamic(dynamic);
     let mut outs: Vec<AudioTrack> = encoders
         .into_iter()
-        .map(|(track, enc)| AudioTrack {
-            track,
-            enc,
-            last_sound: Instant::now(),
-            silent_run: 0,
-            silence: None,
-        })
+        .map(|(track, enc)| AudioTrack::new(track, Some(enc)))
         .collect();
     // The stream of each dynamic track opened so far.
     let mut stream_of = HashMap::new();
@@ -1379,32 +1391,25 @@ fn audio_loop(
             let audible = block.samples.iter().any(|s| *s != 0.0);
             let ix = match outs.iter().position(|t| t.track == block.track) {
                 Some(ix) => ix,
-                // A dynamic track opens on its first sound.
+                // A dynamic track starts on its first sound.
                 None if dynamic && audible => {
-                    match open_dynamic(handle, &mut stream_of, &block.track, bitrate) {
-                        Ok(enc) => {
-                            outs.push(AudioTrack {
-                                track: block.track.clone(),
-                                enc,
-                                last_sound: Instant::now(),
-                                silent_run: 0,
-                                silence: None,
-                            });
-                            outs.len() - 1
-                        }
-                        Err(e) => {
-                            err_log.log(|n| {
-                                log::warn!(
-                                    "audio: open track '{}': {e} (+{n} more)",
-                                    block.track.title()
-                                )
-                            });
-                            continue;
-                        }
-                    }
+                    outs.push(AudioTrack::new(block.track.clone(), None));
+                    outs.len() - 1
                 }
                 None => continue,
             };
+            // A dynamic track opens its encoder (again) on sound.
+            if audible && outs[ix].enc.is_none() {
+                match open_dynamic(handle, &mut stream_of, &block.track, bitrate) {
+                    Ok(enc) => outs[ix].enc = Some(enc),
+                    Err(e) => err_log.log(|n| {
+                        log::warn!(
+                            "audio: open track '{}': {e} (+{n} more)",
+                            block.track.title()
+                        )
+                    }),
+                }
+            }
             if dynamic {
                 let ms = if audible {
                     block.samples.iter().map(|s| s * s).sum::<f32>() / block.samples.len() as f32
@@ -1432,18 +1437,21 @@ fn audio_loop(
             }
         }
         // Close the encoders of dynamic tracks that stayed silent too long.
-        outs.retain(|t| {
-            let idle =
-                dynamic && !tracks.contains(&t.track) && t.last_sound.elapsed() >= AUDIO_IDLE_CLOSE;
-            if idle {
+        // They go on with the silent packet.
+        for t in &mut outs {
+            if t.enc.is_some()
+                && t.silence.is_some()
+                && !tracks.contains(&t.track)
+                && t.last_sound.elapsed() >= AUDIO_IDLE_CLOSE
+            {
+                t.enc = None;
                 log::info!(
-                    "audio: closed track '{}' after {} min without sound",
+                    "audio: closed the encoder of '{}' after {} min without sound",
                     t.track.title(),
                     AUDIO_IDLE_CLOSE.as_secs() / 60
                 );
             }
-            !idle
-        });
+        }
     }
 }
 
@@ -1622,6 +1630,31 @@ mod tests {
         };
         assert_eq!(indices(&mut again), [1].into());
         assert_eq!(indices(&mut other), [2].into());
+    }
+
+    #[test]
+    fn audio_track_pts_stay_gapless_over_silence_and_reopen() {
+        let mut t = AudioTrack::new(Track::Mic, AudioEncoder::open(128_000, 1, "t").ok());
+        let mut pts = Vec::new();
+        let sound = [0.1f32; 1920];
+        for k in 0..120i64 {
+            if k == 60 {
+                // The idle close, then sound opens a new encoder.
+                t.enc = None;
+            }
+            let quiet = (3..40).contains(&k) || (60..90).contains(&k);
+            let samples: &[f32] = if quiet { &[0.0; 1920] } else { &sound };
+            if !quiet && t.enc.is_none() {
+                t.enc = AudioEncoder::open(128_000, 1, "t").ok();
+            }
+            let packets = t.encode(k * 20_000_000, samples).unwrap();
+            assert_eq!(packets.len(), 1, "block {k}");
+            pts.extend(packets.iter().map(|p| p.pts));
+        }
+        let delay = pts[0];
+        assert!((-20_000..=0).contains(&delay), "{delay}");
+        let want: Vec<i64> = (0..120).map(|k| k * 20_000 + delay).collect();
+        assert_eq!(pts, want);
     }
 
     #[test]

@@ -64,13 +64,34 @@ pub fn strip_paths(dir: &Path, clip: &Clip, count: usize) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Read the duration and make (or reuse) the thumbnail. It blocks.
+/// Read the duration and make (or reuse) the thumbnail. It blocks. The
+/// duration sits next to the PNG (`<key>.dur`, microseconds, 0 for none),
+/// so a cached clip needs no FFmpeg at all.
 pub fn make_meta(dir: &Path, clip: &Clip) -> ClipMeta {
+    // Sets FFmpeg's log level before the first probe.
+    media::init();
     let out = cache_path(dir, clip);
+    let dur_file = out.with_extension("dur");
     let (duration, thumb) = if out.exists() {
-        (media::probe_duration(&clip.path), Ok(out))
+        let cached = std::fs::read_to_string(&dur_file)
+            .ok()
+            .and_then(|s| s.trim().parse::<u64>().ok());
+        match cached {
+            Some(us) => ((us > 0).then(|| Duration::from_micros(us)), Ok(out)),
+            None => {
+                let d = media::probe_duration(&clip.path);
+                // A failed probe (file locked for a moment) is tried again next time.
+                if let Some(d) = d {
+                    let _ = std::fs::write(&dur_file, d.as_micros().to_string());
+                }
+                (d, Ok(out))
+            }
+        }
     } else {
         let (duration, made) = media::thumbnail(&clip.path, &out, THUMB_PX);
+        if made.is_ok() {
+            let _ = std::fs::write(&dur_file, duration.map_or(0, |d| d.as_micros()).to_string());
+        }
         (duration, made.map(|()| out).map_err(|e| e.0))
     };
     ClipMeta {

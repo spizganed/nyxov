@@ -120,6 +120,7 @@ impl WgcCapture {
         let handle = thread::Builder::new()
             .name("revry-wgc".into())
             .spawn(move || {
+                revry_core::debug::set_thread_priority("capture");
                 let session = match Session::open(monitor_index, None, fps) {
                     Ok(s) => {
                         let _ = opened_tx.send(Ok(()));

@@ -63,9 +63,9 @@ impl UpdateMode {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Auto => t("Install updates automatically"),
-            Self::Notify => t("Only tell me"),
-            Self::Off => t("Never check"),
+            Self::Auto => t("Auto"),
+            Self::Notify => t("Notify"),
+            Self::Off => t("Off"),
         }
     }
 }
@@ -182,8 +182,12 @@ impl InstallKind {
         if *self != Self::Package {
             return None;
         }
-        let os = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
-        update_command(distro(&os), release)
+        // Read once: the update dialog and About call this on every render.
+        static DISTRO: std::sync::OnceLock<Distro> = std::sync::OnceLock::new();
+        let distro = *DISTRO.get_or_init(|| {
+            distro(&std::fs::read_to_string("/etc/os-release").unwrap_or_default())
+        });
+        update_command(distro, release)
     }
 
     /// The program that starts the new UI after an update.

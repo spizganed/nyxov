@@ -25,7 +25,7 @@ pub use edit::{
     ExportError, ExportOptions, TrackEdit, TrimSegment, VideoPlan, export, export_replace,
     video_plan,
 };
-pub use encoder::Encoder;
+pub use encoder::{Encoder, apply_nvenc_overrides};
 pub use frame::{EncodedPacket, PixelFormat, Plane, TIME_BASE_DEN, VideoFrame};
 pub use gpu::{GpuFrame, ImportError, Importer};
 pub use mix::{ALL_TITLE, derived_all};

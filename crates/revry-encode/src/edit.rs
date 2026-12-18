@@ -26,6 +26,7 @@ use revry_core::GpuProfile;
 
 use crate::audio::DEFAULT_AUDIO_BITRATE;
 use crate::backend::{BackendPreference, Codec, candidates};
+use crate::encoder::ColorTags;
 use crate::frame::{EncodedPacket, TIME_BASE_DEN};
 use crate::mix::{ALL_TITLE, Mixer, derived_streams};
 use crate::mux::{
@@ -1176,7 +1177,14 @@ fn open_video_encoder(
     let rate = Rate::Vbr {
         kbps: source_video_kbps(ictx, st, audio),
     };
-    Ok(open_single_pass(&cands, rate, (w, h), stream_fps(st))?)
+    let tags = ColorTags::of(&st.parameters());
+    Ok(open_single_pass(
+        &cands,
+        rate,
+        (w, h),
+        stream_fps(st),
+        tags,
+    )?)
 }
 
 /// Write an Opus packet (times in microseconds) to output stream `index`.

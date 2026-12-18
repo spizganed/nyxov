@@ -307,7 +307,7 @@ pub fn uninstall(appimage: &Path) -> Result<(), String> {
 }
 
 #[cfg(not(target_os = "windows"))]
-/// `install_launcher` and `link_cli` with the real environment, in an
+/// `install_launcher` with the real environment, in an
 /// AppImage only. Logs a failure. Call it before the window opens: on
 /// Wayland the compositor takes the window icon from the desktop file of
 /// the app ID when the window appears.
@@ -327,10 +327,20 @@ pub fn apply_launcher() {
         Ok(false) => {}
         Err(e) => log::warn!("AppImage launcher: {e}"),
     }
+}
+
+#[cfg(not(target_os = "windows"))]
+/// AppImage only: link `revry` in `~/.local/bin` (`link_cli`). Logs a
+/// failure. Needs no window, so it runs after the first frame.
+pub fn apply_cli_link() {
+    let (Some(image), Some(home)) = (std::env::var_os("APPIMAGE"), std::env::var_os("HOME")) else {
+        return;
+    };
     // `~/.local/bin`: the XDG folder for user programs.
-    if let Some(home) = std::env::var_os("HOME")
-        && let Err(e) = link_cli(&Path::new(&home).join(".local/bin"), &image)
-    {
+    if let Err(e) = link_cli(
+        &Path::new(&home).join(".local/bin"),
+        &image.to_string_lossy(),
+    ) {
         log::warn!("AppImage revry command: {e}");
     }
 }

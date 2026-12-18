@@ -11,6 +11,7 @@ description = "Revry capture: Wayland portal + PipeWire (DMA-BUF and SHM) and X1
 [dependencies]
 crossbeam-channel = "0.5"
 log = "0.4"
+revry-core.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

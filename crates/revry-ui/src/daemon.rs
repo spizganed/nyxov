@@ -330,11 +330,15 @@ pub fn cli_program() -> PathBuf {
         .unwrap_or_else(|| bin.into())
 }
 
-/// Run `revry doctor` and return its combined diagnostic output.
-pub fn run_doctor() -> Result<String, String> {
+/// Run `revry doctor` (`--report` when `full`) and return its combined
+/// diagnostic output.
+pub fn run_doctor(full: bool) -> Result<String, String> {
     let program = cli_program();
     let mut cmd = Command::new(&program);
     cmd.arg("doctor").stdin(Stdio::null());
+    if full {
+        cmd.arg("--report");
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

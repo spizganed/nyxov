@@ -135,6 +135,10 @@ pub struct RevryApp {
     enter_seq: u64,
     meta: HashMap<PathBuf, ClipMeta>,
     requested: HashSet<PathBuf>,
+    /// Startup timing: first frame drawn, thumbs queued/done by the first
+    /// scan, and how many of them are on screen.
+    first_frame: bool,
+    thumb_counts: (usize, usize, usize),
     selected: Option<PathBuf>,
     /// The clips of a multi-selection (Ctrl or Shift click, Ctrl+A). Empty
     /// outside a multi-selection; never holds exactly one clip.
@@ -205,6 +209,9 @@ pub struct RevryApp {
     _field_events: [gpui_kit::Subscription; 2],
     _focus_lost: gpui_kit::Subscription,
 }
+
+/// Thumbnails of the first scan that count as "on screen" in the startup log.
+const VISIBLE_THUMBS: usize = 12;
 
 impl RevryApp {
     pub fn new(opts: AppOptions, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -324,6 +331,14 @@ impl RevryApp {
                         .spawn(async move { thumbs::make_meta(&dir, &clip) })
                         .await;
                     let alive = this.update(cx, |this, cx| {
+                        let (queued, done, visible) = &mut this.thumb_counts;
+                        *done += 1;
+                        if *done == *visible {
+                            crate::ui::startup_mark("visible thumbs done");
+                        }
+                        if *done == *queued {
+                            crate::ui::startup_mark("all thumbs done");
+                        }
                         let has_duration = meta.duration.is_some();
                         this.meta.insert(meta.path.clone(), meta);
                         if has_duration {
@@ -389,6 +404,8 @@ impl RevryApp {
             enter_seq: 0,
             meta: HashMap::new(),
             requested: HashSet::new(),
+            first_frame: false,
+            thumb_counts: (0, 0, 0),
             selected: None,
             picked: HashSet::new(),
             anchor: None,
@@ -437,12 +454,6 @@ impl RevryApp {
             opts,
         };
         app.rescan(cx);
-        if app.opts.background {
-            // On the first launch the wizard asks first (see `on_setup`).
-            if !app.opts.first_launch {
-                autostart::apply(app.prefs.start_with_system);
-            }
-        }
         // An AppImage update stops the old daemon and asks the new app
         // to start its own one (see `restart`).
         if std::env::var_os(START_DAEMON_ENV).is_some() {
@@ -1224,10 +1235,36 @@ impl RevryApp {
         };
         self.meta.retain(|p, _| same(p));
         self.requested.retain(|p| same(p));
-        for clip in &self.clips {
+        // What is on screen first (the thumbnails queue is FIFO), then the rest.
+        let first_scan = self.thumb_counts.0 == 0;
+        let mut shown = vec![false; self.clips.len()];
+        for &ix in &self.shown_cache {
+            if let Some(s) = shown.get_mut(ix) {
+                *s = true;
+            }
+        }
+        let order: Vec<usize> = self
+            .shown_cache
+            .iter()
+            .copied()
+            .filter(|&ix| ix < self.clips.len())
+            .chain((0..self.clips.len()).filter(|&ix| !shown[ix]))
+            .collect();
+        let mut queued = 0;
+        for ix in order {
+            let clip = &self.clips[ix];
             if self.requested.insert(clip.path.clone()) {
                 let _ = self.thumbs.try_send(clip.clone());
+                queued += 1;
             }
+        }
+        crate::ui::startup_mark(&format!(
+            "apply_scan ({} clips, {queued} queued)",
+            self.clips.len()
+        ));
+        if first_scan && queued > 0 {
+            let visible = queued.min(self.shown_cache.len()).min(VISIBLE_THUMBS);
+            self.thumb_counts = (queued, 0, visible);
         }
         let left = |p: &PathBuf| {
             before.as_ref().is_some_and(|b| b.contains(p))
@@ -2356,7 +2393,8 @@ impl RevryApp {
                 ))
                 .child(
                     Button::new("open-clip-folder")
-                        .ghost()
+                        .outline()
+                        .icon(IconName::FolderOpen)
                         .label(t("Open clip folder"))
                         .on_click(cx.listener(|this, _, _, cx| this.open_clip_folder(cx))),
                 )
@@ -3837,6 +3875,23 @@ impl RevryApp {
 
 impl Render for RevryApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.first_frame {
+            self.first_frame = true;
+            crate::ui::startup_mark("first render");
+            // After the first frame: nothing here delays the window.
+            let background = self.opts.background && !self.opts.first_launch;
+            let on = self.prefs.start_with_system;
+            cx.background_executor()
+                .spawn(async move {
+                    // On the first launch the wizard asks first (see `on_setup`).
+                    if background {
+                        autostart::apply(on);
+                    }
+                    #[cfg(not(target_os = "windows"))]
+                    autostart::apply_cli_link();
+                })
+                .detach();
+        }
         let look = *Look::global(cx);
         let reduce = cx.reduce_motion();
         // Full screen belongs to the Clip page: any other page leaves it.
