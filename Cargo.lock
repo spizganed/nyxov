@@ -6624,6 +6624,7 @@ version = "0.1.0"
 dependencies = [
  "log",
  "rustls",
+ "serde_json",
  "tempfile",
  "ureq",
 ]
