@@ -171,7 +171,7 @@ async fn arrow_keys_select_enter_opens_and_escape_goes_back(cx: &mut TestAppCont
     cx.update_window(handle, |_, window, cx| {
         window.press("enter", cx);
         window.render_frame(cx);
-        assert!(window.find("back-to-library").visible());
+        assert!(window.find("nav-clips").visible());
         assert!(window.try_find("clip-grid").is_none());
     })
     .unwrap();
@@ -200,7 +200,7 @@ async fn arrow_keys_select_enter_opens_and_escape_goes_back(cx: &mut TestAppCont
     cx.update_window(handle, |_, window, cx| {
         window.press("enter", cx);
         window.render_frame(cx);
-        window.click("back-to-library", cx);
+        window.click("nav-clips", cx);
     })
     .unwrap();
     cx.run_until_parked();
@@ -497,6 +497,8 @@ async fn the_editor_bar_shows_every_clip_action(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     video_clip(&dir.path().join("Revry_2026-12-09_14-03-22.mkv"), 3);
+    // The dialog fades in; reduced motion shows it at once.
+    cx.update(|cx| cx.set_reduce_motion(true));
     let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -655,6 +657,8 @@ async fn shrink_needs_the_daemon_and_runs_from_save_and_share(cx: &mut TestAppCo
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     video_clip(&dir.path().join("clip.mkv"), 1);
+    // The dialog fades in; reduced motion shows it at once.
+    cx.update(|cx| cx.set_reduce_motion(true));
     let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
     cx.update_window(handle, |_, window, cx| {
         window.press("ctrl-shift-s", cx);
@@ -719,6 +723,8 @@ async fn save_and_share_dialog_switches_modes_and_escape_closes_it(cx: &mut Test
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     video_clip(&dir.path().join("clip.mkv"), 1);
+    // The dialog fades in; reduced motion shows it at once.
+    cx.update(|cx| cx.set_reduce_motion(true));
     let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
     let stage = cx.update(|cx| app.read(cx).stage().clone());
     cx.update_window(handle, |_, window, cx| {
@@ -2365,7 +2371,7 @@ async fn f_and_escape_toggle_full_screen_and_keep_the_clip(cx: &mut TestAppConte
         // Escape leaves full screen first; the clip stays open.
         window.press("escape", cx);
         window.render_frame(cx);
-        assert!(window.find("back-to-library").visible());
+        assert!(window.find("nav-clips").visible());
     })
     .unwrap();
     cx.update(|cx| {

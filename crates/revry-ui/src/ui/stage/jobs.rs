@@ -9,10 +9,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
+use gpui_kit::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{IconName, Sizable, h_flex, v_flex};
-use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, AppContext, ClipboardItem, Context, FontWeight, InteractiveElement, IntoElement,
     ParentElement, Styled, Task, Window, div, relative,
@@ -634,7 +634,8 @@ impl Stage {
                             .min_w_0()
                             .truncate()
                             .text_color(look.c(|p| p.text))
-                            .child(job.title.clone()),
+                            .child(job.title.clone())
+                            .test_support(),
                     )
                     .child(
                         div()

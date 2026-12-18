@@ -284,7 +284,7 @@
 "Not checked yet." = "Zatím nezkontrolováno."
 "Nothing fits the search or the filter." = "Hledání ani filtr nic nenašly."
 "Nothing records until you resume from the tray, the status bar or `revry resume`." = "Nic se nenahrává, dokud nepokračujete ze systémové lišty, stavového řádku nebo příkazem `revry resume`."
-"Nothing to save yet. Set In and Out (I, O), or change a track in Audio." = "Zatím není co uložit. Nastavte Začátek a Konec (I, O) nebo změňte stopu v části Zvuk."
+"Nothing to save yet. Set In and Out (I, O), or change a track in Audio Tracks." = "Zatím není co uložit. Nastavte Začátek a Konec (I, O) nebo změňte stopu v části Zvukové stopy."
 "Now a custom value, {0}. See Advanced." = "Nyní vlastní hodnota, {0}. Viz Pokročilé."
 "Off" = "Vyp"
 "Off: no Mic track and the microphone is not opened." = "Vypnuto: žádná stopa Mic a mikrofon se neotevře."

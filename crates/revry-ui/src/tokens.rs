@@ -170,7 +170,7 @@ impl ThemeName {
             },
             // Discord-style grey.
             Self::Dark => Palette {
-                canvas: 0x313338,
+                canvas: 0x303237,
                 panel: 0x2B2D31,
                 border: 0x3F4147,
                 text: 0xF2F3F5,
@@ -324,8 +324,6 @@ pub mod size {
     pub const CARD_MIN_W: Rems = rems(16.);
     /// Width of the search field in the library header.
     pub const SEARCH_W: Rems = rems(18.);
-    /// A card under the pointer rises by this much.
-    pub const LIFT: Pixels = px(2.);
     /// A page, toast or new card rises from this far below its place.
     pub const ENTER_SHIFT: Pixels = px(8.);
     /// How far a wizard step slides in from the side.

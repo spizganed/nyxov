@@ -135,6 +135,7 @@ impl Setup {
                             .child(desc),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| this.set_capture_kind(ix, cx)))
+                    .test_support()
             });
         v_flex()
             .w_full()
@@ -257,8 +258,8 @@ impl Setup {
     /// "Ready to capture": the last thing the user reads before Finish.
     fn ready_banner(&self, look: &Look) -> AnyElement {
         let secs = (self.draft.buffer_seconds)
-            .or_else(|| self.recommended().map(|p| p.buffer_seconds))
-            .unwrap_or(30);
+            .or_else(|| self.recommended().map(|p| p.recommended.buffer_seconds))
+            .unwrap_or(60);
         h_flex()
             .id("wizard-ready")
             .w_full()

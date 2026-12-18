@@ -284,7 +284,7 @@
 "Not checked yet." = "Inte kontrollerat än."
 "Nothing fits the search or the filter." = "Inget matchar sökningen eller filtret."
 "Nothing records until you resume from the tray, the status bar or `revry resume`." = "Inget spelas in förrän du återupptar från fältet, statusfältet eller `revry resume`."
-"Nothing to save yet. Set In and Out (I, O), or change a track in Audio." = "Inget att spara än. Ställ in In och Ut (I, O) eller ändra ett spår under Ljud."
+"Nothing to save yet. Set In and Out (I, O), or change a track in Audio Tracks." = "Inget att spara än. Ställ in In och Ut (I, O) eller ändra ett spår under Ljudspår."
 "Now a custom value, {0}. See Advanced." = "Nu ett eget värde, {0}. Se Avancerat."
 "Off" = "Av"
 "Off: no Mic track and the microphone is not opened." = "Av: inget Mic-spår och mikrofonen öppnas inte."

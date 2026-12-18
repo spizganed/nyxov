@@ -284,7 +284,7 @@
 "Not checked yet." = "Pas encore vérifié."
 "Nothing fits the search or the filter." = "Rien ne correspond à la recherche ou au filtre."
 "Nothing records until you resume from the tray, the status bar or `revry resume`." = "Rien n'est enregistré tant que vous ne reprenez pas depuis la zone de notification, la barre d'état ou `revry resume`."
-"Nothing to save yet. Set In and Out (I, O), or change a track in Audio." = "Rien à enregistrer. Définissez Début et Fin (I, O), ou modifiez une piste dans Audio."
+"Nothing to save yet. Set In and Out (I, O), or change a track in Audio Tracks." = "Rien à enregistrer. Définissez Début et Fin (I, O), ou modifiez une piste dans Pistes audio."
 "Now a custom value, {0}. See Advanced." = "Maintenant une valeur personnalisée, {0}. Voir Avancé."
 "Off" = "Désactivé"
 "Off: no Mic track and the microphone is not opened." = "Désactivé : pas de piste Mic et le micro n'est pas ouvert."

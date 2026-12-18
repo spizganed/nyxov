@@ -284,7 +284,7 @@
 "Not checked yet." = "Henüz denetlenmedi."
 "Nothing fits the search or the filter." = "Arama veya filtreyle eşleşen bir şey yok."
 "Nothing records until you resume from the tray, the status bar or `revry resume`." = "Tepsiden, durum çubuğundan veya `revry resume` ile devam edene kadar hiçbir şey kaydedilmez."
-"Nothing to save yet. Set In and Out (I, O), or change a track in Audio." = "Henüz kaydedilecek bir şey yok. Başlangıç ve bitişi ayarlayın (I, O) veya Ses'te bir parçayı değiştirin."
+"Nothing to save yet. Set In and Out (I, O), or change a track in Audio Tracks." = "Henüz kaydedilecek bir şey yok. Başlangıç ve bitişi ayarlayın (I, O) veya Ses kanalları'nda bir parçayı değiştirin."
 "Now a custom value, {0}. See Advanced." = "Şimdi özel bir değer: {0}. Gelişmiş'e bakın."
 "Off" = "Kapalı"
 "Off: no Mic track and the microphone is not opened." = "Kapalı: Mic parçası olmaz ve mikrofon açılmaz."

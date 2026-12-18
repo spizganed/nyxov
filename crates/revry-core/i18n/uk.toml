@@ -284,7 +284,7 @@
 "Not checked yet." = "Ще не перевірялося."
 "Nothing fits the search or the filter." = "Нічого не підходить під пошук чи фільтр."
 "Nothing records until you resume from the tray, the status bar or `revry resume`." = "Запис не йде, доки ви не продовжите з трея, рядка стану або командою `revry resume`."
-"Nothing to save yet. Set In and Out (I, O), or change a track in Audio." = "Поки нічого зберігати. Задайте початок і кінець (I, O) або змініть доріжку в розділі «Аудіо»."
+"Nothing to save yet. Set In and Out (I, O), or change a track in Audio Tracks." = "Поки нічого зберігати. Задайте початок і кінець (I, O) або змініть доріжку в розділі «Звукові доріжки»."
 "Now a custom value, {0}. See Advanced." = "Зараз власне значення: {0}. Див. «Розширені»."
 "Off" = "Вимк"
 "Off: no Mic track and the microphone is not opened." = "Вимк.: немає доріжки Mic, мікрофон не відкривається."

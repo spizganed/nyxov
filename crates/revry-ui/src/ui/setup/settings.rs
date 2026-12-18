@@ -953,7 +953,8 @@ impl Setup {
                     .min_w_0()
                     .gap(space::MD)
                     .child(heading(t("In-App Shortcuts")))
-                    .children(shortcuts),
+                    .children(shortcuts)
+                    .test_support(),
             )
             .into_any_element()
     }
@@ -983,7 +984,7 @@ impl Setup {
                         .test_support(),
                 )
                 .when_some(self.key_error, |el, e| {
-                    el.child(error_line("shortcut-error", e, look))
+                    el.child(error_line("shortcut-error", e, look).test_support())
                 })
                 .into_any_element()
         } else {
@@ -1127,6 +1128,7 @@ impl Setup {
                 .on_click(
                     cx.listener(move |this, _, _, cx| this.set_accent(hex.to_string(), true, cx)),
                 )
+                .test_support()
         });
         let control = h_flex().gap(space::SM).children(dots).child(
             h_flex()
@@ -1564,7 +1566,7 @@ impl Setup {
                 });
             },
         );
-        setting_row(t("Update mode"), None, control, look).into_any_element()
+        setting_row(t("Update mode"), None, control.test_support(), look).into_any_element()
     }
 
     fn diagnostics_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {

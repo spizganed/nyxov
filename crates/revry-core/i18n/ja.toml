@@ -284,7 +284,7 @@
 "Not checked yet." = "まだ確認していません。"
 "Nothing fits the search or the filter." = "検索やフィルターに合うものがありません。"
 "Nothing records until you resume from the tray, the status bar or `revry resume`." = "トレイ、ステータスバー、`revry resume` で再開するまで何も録画されません。"
-"Nothing to save yet. Set In and Out (I, O), or change a track in Audio." = "保存する内容がありません。イン点とアウト点 (I、O) を設定するか、音声でトラックを変更してください。"
+"Nothing to save yet. Set In and Out (I, O), or change a track in Audio Tracks." = "保存する内容がありません。イン点とアウト点 (I、O) を設定するか、音声トラックでトラックを変更してください。"
 "Now a custom value, {0}. See Advanced." = "現在はカスタム値 {0} です。詳細設定を参照してください。"
 "Off" = "オフ"
 "Off: no Mic track and the microphone is not opened." = "オフ：Mic トラックを作らず、マイクも開きません。"

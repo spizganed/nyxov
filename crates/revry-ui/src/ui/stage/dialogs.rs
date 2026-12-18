@@ -136,8 +136,8 @@ impl Stage {
         }
     }
 
-    /// The Delete tile: ask before the clip goes to the Trash.
-    pub(super) fn ask_delete(&mut self, cx: &mut Context<Self>) {
+    /// The Delete tile and the Delete key: ask before the clip goes to the Trash.
+    pub fn ask_delete(&mut self, cx: &mut Context<Self>) {
         if self.clip.is_some() {
             self.modal = Some(Modal::Delete);
             cx.notify();
@@ -375,7 +375,7 @@ impl Stage {
         )
     }
 
-    fn render_share_body(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_share_body(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let opts = &self.share;
         let estimate = self.editor.as_ref().and_then(super::Editor::estimate);
         // The top switch: the picked half takes the accent fill.
@@ -559,6 +559,7 @@ impl Stage {
                     })
                     .test_support(),
             )
+            .into_any_element()
     }
 
     /// Target size pills, the quality cards and why Shrink cannot run.
@@ -709,8 +710,9 @@ impl Stage {
             )
             .when_some(
                 self.shrink_block().filter(|_| self.job.is_none()),
-                |el, reason| el.child(warning(reason, look).id("shrink-block")),
+                |el, reason| el.child(warning(reason, look).id("shrink-block").test_support()),
             )
+            .test_support()
             .into_any_element()
     }
 

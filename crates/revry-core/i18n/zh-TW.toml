@@ -284,7 +284,7 @@
 "Not checked yet." = "尚未檢查。"
 "Nothing fits the search or the filter." = "沒有內容符合搜尋或篩選條件。"
 "Nothing records until you resume from the tray, the status bar or `revry resume`." = "在你透過系統匣、狀態列或 `revry resume` 繼續之前，不會錄製任何內容。"
-"Nothing to save yet. Set In and Out (I, O), or change a track in Audio." = "暫無可儲存的內容。請設定入點和出點 (I、O)，或在「音訊」中變更軌道。"
+"Nothing to save yet. Set In and Out (I, O), or change a track in Audio Tracks." = "暫無可儲存的內容。請設定入點和出點 (I、O)，或在「音軌」中變更軌道。"
 "Now a custom value, {0}. See Advanced." = "目前是自訂值 {0}。請參閱「進階」。"
 "Off" = "關"
 "Off: no Mic track and the microphone is not opened." = "關閉：沒有 Mic 軌道，也不會開啟麥克風。"

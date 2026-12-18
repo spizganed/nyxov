@@ -248,12 +248,14 @@ fn shrink_to_webm_writes_av1_and_opus() {
     let src = dir.path().join("src.mkv");
     make_source(&src);
     let out = dir.path().join("out.webm");
-    let mut o = options(ShrinkTarget::SizeMb(1.0));
+    // AV1 at its highest QP still needs about 1.3 MB for this noise; 2 MB
+    // leaves the bitrate in charge.
+    let mut o = options(ShrinkTarget::SizeMb(2.0));
     o.container = Container::WebM;
     let r = shrink(&src, &out, &o, &mut |_| {}, &AtomicBool::new(false)).expect("shrink");
     assert_eq!(r.encoder, "libsvtav1");
     assert!(!r.two_pass);
-    assert!(r.output_bytes <= 1_000_000);
+    assert!(r.output_bytes <= 2_000_000);
     let (_, codecs) = probe(&out);
     assert_eq!(codecs, ["av1", "opus"]);
 }

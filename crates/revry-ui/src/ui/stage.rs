@@ -175,14 +175,6 @@ impl Editor {
         self.mix.iter().any(TrackMix::is_changed)
     }
 
-    /// Keep the trim before an edit for Undo.
-    fn checkpoint(&mut self) {
-        if let Some(trim) = &self.trim {
-            self.undo.push(trim.clone());
-            self.redo.clear();
-        }
-    }
-
     /// Estimated size of the saved file.
     fn estimate(&self) -> Option<u64> {
         let trim = self.trim.as_ref()?;
@@ -1065,8 +1057,6 @@ impl Stage {
             trimmed: trim.is_some_and(|t| !t.is_full()),
             empty_range: trim.is_some_and(|t| t.length().is_zero() || t.has_empty_segment()),
             tracks_changed: ed.is_some_and(Editor::tracks_changed),
-            // Save keeps the container of the clip.
-            format_changed: false,
         }
     }
 

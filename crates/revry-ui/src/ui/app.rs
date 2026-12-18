@@ -26,7 +26,7 @@ use super::setup::{Mode, Setup, SetupEvent, SetupOptions};
 use super::stage::{Stage, StageClip, StageEvent};
 use super::widgets::{
     ClipAction, Eased, Segment, Toast, clip_menu, command_box, dot, enter, error_line,
-    favorite_icon, key_hint, message, modal, note, segmented, sort_menu, toggle,
+    favorite_icon, key_hint, message, modal, note, segmented, sort_menu,
 };
 use super::*;
 use crate::assets::{ARROW_UP_DOWN, Lucide, REVRY_MARK, TRASH};
@@ -2111,6 +2111,7 @@ impl RevryApp {
                     ))
                     .test_support(),
             )
+            .test_support()
     }
 
     /// The bar of a multi-selection. It floats over the bottom of the
@@ -2416,7 +2417,7 @@ impl RevryApp {
         let width = card_width(avail, cols, gap).floor();
         let lines = grid_rows(self.shown_cache.len(), cols);
         let to_top = std::mem::take(&mut self.grid_top);
-        if lines != self.grid_lines {
+        if lines != self.grid_lines || to_top {
             // A new clip or another column count keeps the first clip in
             // view; a new search, filter or sort starts at the top.
             let anchor = (!to_top).then(|| self.grid_anchor()).flatten();
@@ -3177,14 +3178,32 @@ impl RevryApp {
                 .child(heading(title))
                 .children(rows.iter().map(|&(keys, label)| row(keys, label)))
         };
-        // In-app keys: `bind_keys` in `ui/mod.rs`.
+        // In-app keys: `bind_keys` in `ui/mod.rs`. Rebindable ones show
+        // the key the user set.
+        let key = |id: &str| {
+            SHORTCUTS
+                .iter()
+                .find(|s| s.id == id)
+                .map_or_else(String::new, |s| {
+                    crate::setup::shortcut_label(s.key_in(&self.prefs.shortcuts))
+                        .replace('+', " + ")
+                })
+        };
+        let pair = |a: &str, b: &str| format!("{} / {}", key(a), key(b));
+        let (play, seek, in_out, split) = (
+            key("play"),
+            pair("seek-back", "seek-forward"),
+            pair("set-in", "set-out"),
+            key("split"),
+        );
+        let (save, share) = (key("save"), key("share"));
         let playback = column(
             t("Playback & Trim"),
             &[
-                ("Space", t("Play / Pause")),
-                ("← / →", t("Seek 5 s")),
-                ("I / O", t("Set In / Out")),
-                ("S", t("Split")),
+                (&play, t("Play / Pause")),
+                (&seek, t("Seek 5 s")),
+                (&in_out, t("Set In / Out")),
+                (&split, t("Split")),
                 ("F", t("Full screen")),
                 ("M", t("Mute")),
                 ("Alt + 1..9", t("Mute track")),
@@ -3205,9 +3224,9 @@ impl RevryApp {
         let clips = column(
             t("Clips & Global"),
             &[
-                ("Ctrl + S", t("Save clip")),
+                (&save, t("Save clip")),
                 ("Ctrl + Shift + S", t("Export")),
-                ("Ctrl + U", t("Share link")),
+                (&share, t("Share link")),
                 ("F2", t("Rename")),
                 ("Del", t("Delete")),
                 ("Ctrl + F", t("Search clips")),
@@ -3938,6 +3957,8 @@ impl Render for RevryApp {
                 if this.picked.len() >= 2 && this.screen == Screen::Main {
                     this.confirm_delete = true;
                     cx.notify();
+                } else if this.page == Page::Clip {
+                    this.stage.update(cx, |stage, cx| stage.ask_delete(cx));
                 } else if let Some(path) = this.target_path(cx) {
                     this.delete_clip(path, cx)
                 }

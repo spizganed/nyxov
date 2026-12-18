@@ -284,7 +284,7 @@
 "Not checked yet." = "아직 확인하지 않았습니다."
 "Nothing fits the search or the filter." = "검색이나 필터에 맞는 항목이 없습니다."
 "Nothing records until you resume from the tray, the status bar or `revry resume`." = "트레이, 상태 표시줄 또는 `revry resume`으로 재개하기 전에는 아무것도 녹화되지 않습니다."
-"Nothing to save yet. Set In and Out (I, O), or change a track in Audio." = "아직 저장할 내용이 없습니다. 시작과 끝 지점(I, O)을 설정하거나 오디오에서 트랙을 변경하세요."
+"Nothing to save yet. Set In and Out (I, O), or change a track in Audio Tracks." = "아직 저장할 내용이 없습니다. 시작과 끝 지점(I, O)을 설정하거나 오디오 트랙에서 트랙을 변경하세요."
 "Now a custom value, {0}. See Advanced." = "이제 사용자 지정 값 {0}입니다. 고급을 참고하세요."
 "Off" = "끔"
 "Off: no Mic track and the microphone is not opened." = "끔: Mic 트랙이 없고 마이크도 열지 않습니다."

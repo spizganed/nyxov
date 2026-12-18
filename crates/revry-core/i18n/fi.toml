@@ -284,7 +284,7 @@
 "Not checked yet." = "Ei vielä tarkistettu."
 "Nothing fits the search or the filter." = "Mikään ei vastaa hakua tai suodatinta."
 "Nothing records until you resume from the tray, the status bar or `revry resume`." = "Mitään ei tallenneta, ennen kuin jatkat ilmoitusalueelta, tilapalkista tai komennolla `revry resume`."
-"Nothing to save yet. Set In and Out (I, O), or change a track in Audio." = "Ei vielä mitään tallennettavaa. Aseta Alku ja Loppu (I, O) tai muuta raitaa kohdassa Ääni."
+"Nothing to save yet. Set In and Out (I, O), or change a track in Audio Tracks." = "Ei vielä mitään tallennettavaa. Aseta Alku ja Loppu (I, O) tai muuta raitaa kohdassa Ääniraidat."
 "Now a custom value, {0}. See Advanced." = "Nyt oma arvo, {0}. Katso Lisäasetukset."
 "Off" = "Pois"
 "Off: no Mic track and the microphone is not opened." = "Pois: ei Mic-raitaa, eikä mikrofonia avata."

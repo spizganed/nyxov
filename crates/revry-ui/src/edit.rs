@@ -459,7 +459,7 @@ impl SaveBlock {
             Self::Busy => t("Wait until the current save, shrink or upload ends."),
             Self::EmptyRange => t("In and Out are at the same time. Move Out to the right of In."),
             Self::NoChange => {
-                t("Nothing to save yet. Set In and Out (I, O), or change a track in Audio.")
+                t("Nothing to save yet. Set In and Out (I, O), or change a track in Audio Tracks.")
             }
         }
     }
@@ -474,7 +474,6 @@ pub struct SaveFacts {
     pub trimmed: bool,
     pub empty_range: bool,
     pub tracks_changed: bool,
-    pub format_changed: bool,
 }
 
 /// The first reason that blocks Save, or `None`.
@@ -487,7 +486,7 @@ pub fn save_block(f: SaveFacts) -> Option<SaveBlock> {
         Some(SaveBlock::Busy)
     } else if f.empty_range {
         Some(SaveBlock::EmptyRange)
-    } else if !(f.trimmed || f.tracks_changed || f.format_changed) {
+    } else if !(f.trimmed || f.tracks_changed) {
         Some(SaveBlock::NoChange)
     } else {
         None
@@ -778,7 +777,6 @@ mod tests {
             trimmed: true,
             empty_range: false,
             tracks_changed: false,
-            format_changed: false,
         }
     }
 
@@ -793,13 +791,6 @@ mod tests {
         assert_eq!(
             save_block(SaveFacts {
                 tracks_changed: true,
-                ..f
-            }),
-            None
-        );
-        assert_eq!(
-            save_block(SaveFacts {
-                format_changed: true,
                 ..f
             }),
             None
