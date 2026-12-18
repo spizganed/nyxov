@@ -37,7 +37,7 @@ pub fn avcodec_version() -> String {
     format!("{}.{}.{}", v >> 16, (v >> 8) & 0xff, v & 0xff)
 }
 pub use shrink::{
-    BitratePlan, ShrinkError, ShrinkOptions, ShrinkPreset, ShrinkReport, ShrinkTarget, has_encoder,
+    BitratePlan, ShrinkError, ShrinkOptions, ShrinkReport, ShrinkTarget, has_encoder,
     plan_bitrate, shrink,
 };
 

@@ -64,7 +64,6 @@
 "CQP keeps the quality; VBR and CBR keep the size." = "CQP держит качество; VBR и CBR держат размер."
 "CQP value or VBR target. Profile: {0}." = "Значение CQP или целевой битрейт VBR. Профиль: {0}."
 "Cancel" = "Отмена"
-"Cancel (Esc)" = "Отмена (Esc)"
 "Cannot copy the clip to the clipboard: {0}." = "Не удалось скопировать клип в буфер обмена: {0}."
 "Cannot create update staging dir in {0}" = "Не удалось создать промежуточную папку обновления в {0}"
 "Cannot launch {0}: {1}" = "Не удалось запустить {0}: {1}"

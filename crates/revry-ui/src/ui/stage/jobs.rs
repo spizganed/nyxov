@@ -602,7 +602,6 @@ impl Stage {
                 Button::new("cancel-job")
                     .outline()
                     .label(t("Cancel"))
-                    .tooltip(t("Cancel (Esc)"))
                     .on_click(cx.listener(|this, _, _, cx| this.cancel_job(cx))),
             );
             return Some(reveal(busy, ("actions-busy", self.job_seq as usize), cx));

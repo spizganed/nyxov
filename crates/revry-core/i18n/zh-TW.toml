@@ -64,7 +64,6 @@
 "CQP keeps the quality; VBR and CBR keep the size." = "CQP 維持畫質；VBR 與 CBR 維持大小。"
 "CQP value or VBR target. Profile: {0}." = "CQP 值或 VBR 目標。設定檔：{0}。"
 "Cancel" = "取消"
-"Cancel (Esc)" = "取消 (Esc)"
 "Cannot copy the clip to the clipboard: {0}." = "無法將片段複製到剪貼簿：{0}。"
 "Cannot create update staging dir in {0}" = "無法在 {0} 中建立更新暫存資料夾"
 "Cannot launch {0}: {1}" = "無法啟動 {0}：{1}"

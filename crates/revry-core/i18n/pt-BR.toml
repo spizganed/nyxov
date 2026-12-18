@@ -64,7 +64,6 @@
 "CQP keeps the quality; VBR and CBR keep the size." = "CQP mantém a qualidade; VBR e CBR mantêm o tamanho."
 "CQP value or VBR target. Profile: {0}." = "Valor CQP ou alvo VBR. Perfil: {0}."
 "Cancel" = "Cancelar"
-"Cancel (Esc)" = "Cancelar (Esc)"
 "Cannot copy the clip to the clipboard: {0}." = "Não foi possível copiar o clipe para a área de transferência: {0}."
 "Cannot create update staging dir in {0}" = "Não foi possível criar a pasta temporária de atualização em {0}"
 "Cannot launch {0}: {1}" = "Não foi possível iniciar {0}: {1}"

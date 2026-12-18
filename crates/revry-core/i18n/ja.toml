@@ -64,7 +64,6 @@
 "CQP keeps the quality; VBR and CBR keep the size." = "CQP は画質を、VBR と CBR はサイズを一定に保ちます。"
 "CQP value or VBR target. Profile: {0}." = "CQP 値または VBR 目標。プロファイル: {0}。"
 "Cancel" = "キャンセル"
-"Cancel (Esc)" = "キャンセル (Esc)"
 "Cannot copy the clip to the clipboard: {0}." = "クリップをクリップボードにコピーできません: {0}。"
 "Cannot create update staging dir in {0}" = "{0} にアップデート用の一時フォルダを作成できません"
 "Cannot launch {0}: {1}" = "{0} を起動できません: {1}"

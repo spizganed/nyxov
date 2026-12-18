@@ -64,7 +64,6 @@
 "CQP keeps the quality; VBR and CBR keep the size." = "CQP pitää laadun; VBR ja CBR pitävät koon."
 "CQP value or VBR target. Profile: {0}." = "CQP-arvo tai VBR-tavoite. Profiili: {0}."
 "Cancel" = "Peruuta"
-"Cancel (Esc)" = "Peruuta (Esc)"
 "Cannot copy the clip to the clipboard: {0}." = "Leikettä ei voi kopioida leikepöydälle: {0}."
 "Cannot create update staging dir in {0}" = "Päivityksen valmistelukansiota ei voi luoda kohteeseen {0}"
 "Cannot launch {0}: {1}" = "Ei voi käynnistää {0}: {1}"

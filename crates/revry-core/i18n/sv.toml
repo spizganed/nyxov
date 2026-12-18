@@ -64,7 +64,6 @@
 "CQP keeps the quality; VBR and CBR keep the size." = "CQP håller kvaliteten; VBR och CBR håller storleken."
 "CQP value or VBR target. Profile: {0}." = "CQP-värde eller VBR-mål. Profil: {0}."
 "Cancel" = "Avbryt"
-"Cancel (Esc)" = "Avbryt (Esc)"
 "Cannot copy the clip to the clipboard: {0}." = "Kan inte kopiera klippet till urklipp: {0}."
 "Cannot create update staging dir in {0}" = "Kan inte skapa mellanlagringsmappen för uppdateringen i {0}"
 "Cannot launch {0}: {1}" = "Kan inte starta {0}: {1}"

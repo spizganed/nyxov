@@ -72,7 +72,7 @@ pub struct StageClip {
     pub path: PathBuf,
     pub title: SharedString,
     pub detail: SharedString,
-    /// File size, for the Shrink presets that the clip already fits.
+    /// File size, shown on Share and checked against the upload host limits.
     pub bytes: u64,
 }
 

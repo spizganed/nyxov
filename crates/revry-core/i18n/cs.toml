@@ -64,7 +64,6 @@
 "CQP keeps the quality; VBR and CBR keep the size." = "CQP drží kvalitu; VBR a CBR drží velikost."
 "CQP value or VBR target. Profile: {0}." = "Hodnota CQP nebo cíl VBR. Profil: {0}."
 "Cancel" = "Zrušit"
-"Cancel (Esc)" = "Zrušit (Esc)"
 "Cannot copy the clip to the clipboard: {0}." = "Klip nelze zkopírovat do schránky: {0}."
 "Cannot create update staging dir in {0}" = "Nelze vytvořit pracovní složku aktualizace v {0}"
 "Cannot launch {0}: {1}" = "Nelze spustit {0}: {1}"

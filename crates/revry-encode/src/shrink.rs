@@ -81,28 +81,6 @@ pub enum ShrinkTarget {
     Crf(u8),
 }
 
-/// Presets of the Shrink popover.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum ShrinkPreset {
-    Discord10Mb,
-    Mb25,
-    Mb50,
-    CustomMb(f64),
-    CustomCrf(u8),
-}
-
-impl ShrinkPreset {
-    pub fn target(self) -> ShrinkTarget {
-        match self {
-            Self::Discord10Mb => ShrinkTarget::SizeMb(10.0),
-            Self::Mb25 => ShrinkTarget::SizeMb(25.0),
-            Self::Mb50 => ShrinkTarget::SizeMb(50.0),
-            Self::CustomMb(mb) => ShrinkTarget::SizeMb(mb),
-            Self::CustomCrf(c) => ShrinkTarget::Crf(c),
-        }
-    }
-}
-
 /// Bitrates for a size target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BitratePlan {
@@ -1757,17 +1735,6 @@ mod tests {
         // Unknown size or huge input: the hard cap, below INT_MAX in bit/s.
         assert_eq!(cap_video_kbps(u32::MAX, u64::MAX, 0.01), MAX_VIDEO_KBPS);
         assert!(u64::from(MAX_VIDEO_KBPS) * 2000 < i32::MAX as u64);
-    }
-
-    #[test]
-    fn presets_map_to_targets() {
-        assert_eq!(
-            ShrinkPreset::Discord10Mb.target(),
-            ShrinkTarget::SizeMb(10.0)
-        );
-        assert_eq!(ShrinkPreset::Mb25.target(), ShrinkTarget::SizeMb(25.0));
-        assert_eq!(ShrinkPreset::Mb50.target(), ShrinkTarget::SizeMb(50.0));
-        assert_eq!(ShrinkPreset::CustomCrf(28).target(), ShrinkTarget::Crf(28));
     }
 
     #[test]
