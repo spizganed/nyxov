@@ -6,7 +6,7 @@
 - `revry-capture`: capture traits. Linux uses the Wayland portal with PipeWire (DMA-BUF with modifiers that the encoder GPU can import, and shared memory) and an X11 path.
 - `revry-audio`: per-app audio capture from PipeWire nodes, track routing and the track mixer.
 - `revry-encode`: hardware encoders (NVENC, VA-API), the ring buffer, and the MKV and MP4 remuxer.
-- `revry-cloud`: opt-in link upload to Litterbox or Catbox.
+- `revry-cloud`: opt-in link upload to Litterbox, Catbox or Gofile.
 - `revry-daemon`: headless process. It owns capture, the buffer, hotkeys, the tray and the IPC server.
 - `revry-cli`: the `revry` command. It sends commands to the daemon over IPC.
 - `revry-ui`: GUI on `gpui-kit` 0.13 (GPUI Fast). It starts on demand and exits when the window closes.
@@ -144,6 +144,6 @@ Flows:
 
 ## Upload and packaging
 
-The `share` module of `revry-cloud` sends a clip to Litterbox (temporary) or Catbox (permanent) with one blocking HTTPS POST (`ureq` 3, rustls with the ring provider, no async runtime). The body is multipart, built by a pure function and streamed from the file, so a reader wrapper counts the bytes for progress and stops on cancel. The host answers with the link as plain text. The parser accepts only one `https://` link. A file over the host limit (1 GB, 200 MB) is refused before the request. The Upload popover runs it as the upload job and copies the link to the clipboard. `AppOptions.share_hosts` holds the two API addresses, so tests use a local server.
+The `share` module of `revry-cloud` sends a clip to Litterbox (temporary), Catbox (permanent) or Gofile (any size) with one blocking HTTPS POST (`ureq` 3, rustls with the ring provider, no async runtime). The body is multipart, built by a pure function and streamed from the file, so a reader wrapper counts the bytes for progress and stops on cancel. Litterbox and Catbox answer with the link as plain text, Gofile with JSON. The parser accepts only one `https://` link. A file over the host limit (Litterbox 1 GB, Catbox 200 MB) is refused before the request. The Upload popover runs it as the upload job and copies the link to the clipboard. `AppOptions.share_hosts` holds the API addresses, so tests use a local server.
 
 Linux releases come from `.github/workflows/release.yml` on tags `v*`. They build on Ubuntu 26.04 and link the system FFmpeg 8 dynamically. Files are in `packaging/linux`: cargo-packager (AppImage, deb), rpm metadata, AUR, Flatpak, systemd user unit. The AppImage bundles FFmpeg and the other libraries, but not `libpipewire-0.3`, `libva*` and `libvulkan` (`excluded-libraries` in `Packager.toml`): these load plugins or drivers from a path set at build time, so the AppImage uses the copies of the host. `tools/build-appimage.sh` builds the same AppImage on a developer machine in a podman container with Ubuntu 26.04.

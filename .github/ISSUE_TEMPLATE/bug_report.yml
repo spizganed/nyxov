@@ -14,7 +14,7 @@ body:
       description: Paste the full output of `revry doctor`.
       placeholder: |
         ```text
-        Revry: 0.1.0
+        Revry: 0.2.0
         ...
         ```
     validations:

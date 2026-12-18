@@ -10267,14 +10267,14 @@ SOFTWARE.
 MIT License (MIT)
 
 Used by:
-- revry-audio 0.1.0
-- revry-capture 0.1.0
-- revry-cli 0.1.0
-- revry-cloud 0.1.0
-- revry-core 0.1.0
-- revry-daemon 0.1.0
-- revry-encode 0.1.0
-- revry-ui 0.1.0
+- revry-audio 0.2.0
+- revry-capture 0.2.0
+- revry-cli 0.2.0
+- revry-cloud 0.2.0
+- revry-core 0.2.0
+- revry-daemon 0.2.0
+- revry-encode 0.2.0
+- revry-ui 0.2.0
 - accesskit 0.25.2
 - accesskit_atspi_common 0.21.2
 - accesskit_consumer 0.39.3

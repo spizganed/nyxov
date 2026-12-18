@@ -5,6 +5,7 @@
 
 use gpui_kit::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::input::{Escape, Input};
 use gpui_kit::component::slider::Slider;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
@@ -21,7 +22,7 @@ use crate::edit::{MAX_GAIN, TrackMix};
 use crate::i18n::{t, tf};
 use crate::library::format_size;
 use crate::tokens::{Look, size, space, text};
-use crate::ui::widgets::{ClipAction, favorite_icon, note, star_pop};
+use crate::ui::widgets::{ClipAction, error_line, favorite_icon, note, star_pop};
 
 /// Tracks with a mute key (Alt+1 to Alt+9).
 const MUTE_KEYS: usize = 9;
@@ -85,8 +86,18 @@ impl Stage {
                         t("Previous clip ([ or Alt+Left)"),
                         false,
                     ))
-                    .child(
-                        h_flex()
+                    .child(match &self.rename {
+                        Some((input, _)) => {
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .on_action(cx.listener(|_, _: &Escape, _, cx| {
+                                    cx.emit(StageEvent::CancelRename)
+                                }))
+                                .child(Input::new(input).id("rename-input").small())
+                                .into_any_element()
+                        }
+                        None => h_flex()
                             .id("rename-title")
                             .flex_1()
                             .min_w_0()
@@ -110,8 +121,9 @@ impl Stage {
                                     .on_click(cx.listener(|_, _, _, cx| {
                                         cx.emit(StageEvent::Clip(ClipAction::Rename))
                                     })),
-                            ),
-                    )
+                            )
+                            .into_any_element(),
+                    })
                     .child(nav(
                         "next-clip",
                         IconName::ChevronRight,
@@ -119,6 +131,12 @@ impl Stage {
                         t("Next clip (] or Alt+Right)"),
                         true,
                     )),
+            )
+            .children(
+                self.rename
+                    .as_ref()
+                    .and_then(|(_, e)| e.clone())
+                    .map(|e| error_line("rename-error", e, look).test_support()),
             )
             .child(
                 div()

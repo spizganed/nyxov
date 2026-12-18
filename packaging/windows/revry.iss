@@ -1,6 +1,6 @@
 ; Revry for Windows: a per-user installer (Inno Setup 6). Needs no administrator rights.
 ; Compile on Windows:
-;   iscc /DAppVersion=0.1.0 /DStageDir=dist\windows /DOutDir=dist packaging\windows\revry.iss
+;   iscc /DAppVersion=0.2.0 /DStageDir=dist\windows /DOutDir=dist packaging\windows\revry.iss
 ; Output: Revry-<version>-windows-x64-setup.exe
 
 #ifndef AppVersion

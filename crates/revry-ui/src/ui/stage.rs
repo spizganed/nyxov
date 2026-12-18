@@ -112,6 +112,8 @@ pub enum StageEvent {
     NextClip,
     /// Toggle "Always mute" default for an audio track title.
     ToggleDefaultMute(String),
+    /// Escape in the rename field.
+    CancelRename,
 }
 
 struct Bench {
@@ -198,6 +200,8 @@ impl Editor {
 }
 
 pub struct Stage {
+    /// The rename field (shared with the app) and its error, while the title is edited.
+    rename: Option<(Entity<InputState>, Option<String>)>,
     clip: Option<StageClip>,
     starred: bool,
     /// Star toggles on this clip: a new count replays the star pop.
@@ -295,6 +299,7 @@ impl Stage {
             has_prev: false,
             has_next: false,
             default_muted: Vec::new(),
+            rename: None,
             default_gains: Default::default(),
             phase: Phase::Empty,
             decoder: None,
@@ -447,6 +452,18 @@ impl Stage {
     pub fn set_default_muted(&mut self, tracks: Vec<String>, cx: &mut Context<Self>) {
         self.default_muted = tracks;
         cx.notify();
+    }
+
+    /// Show the rename field (and its error) in the inspector, or the title.
+    pub fn set_rename(
+        &mut self,
+        rename: Option<(Entity<InputState>, Option<String>)>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.rename != rename {
+            self.rename = rename;
+            cx.notify();
+        }
     }
 
     pub fn set_default_gains(

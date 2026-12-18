@@ -29,12 +29,16 @@ Per-GPU defaults live in `profiles/gpus/`. Pull requests are welcome. See `CONTR
 
 ## Why does Revry save as MKV by default?
 
-MKV survives a crash during a buffer flush. It also holds many Opus audio tracks. Trim and track mute use stream copy, so they do not re-encode. Use Shrink to make a small MP4 or MKV file for sharing.
+MKV survives a crash during a buffer flush. It also holds many Opus audio tracks. Trim and track mute use stream copy, so they do not re-encode. Use Shrink to make a small MP4, MKV or WebM file for sharing.
 
 ## Privacy and uploads
 
-Revry is local-first. It sends no data to Revry servers. Clips leave your PC only when you upload one to a public link host (Litterbox or Catbox, no account). The update check asks GitHub for the latest release; you can turn it off in Settings.
+Revry is local-first. It sends no data to Revry servers. Clips leave your PC only when you upload one to a public link host (Litterbox, Catbox or Gofile, no account). The update check asks GitHub for the latest release; you can turn it off in Settings.
 
 ## How does Revry work on Windows?
 
-Windows 11 is fully supported, from the same codebase and with the same features as Linux. Revry captures with Windows Graphics Capture (DXGI Desktop Duplication as a fallback), records per-app audio with WASAPI process loopback plus your mic, and registers the save key with `RegisterHotKey`. It finds running games with a Toolhelp process scan: no DLL injection, no hooks and no `OpenProcess`, so it is anti-cheat safe. The per-user installer (`Revry-<ver>-windows-x64-setup.exe`) bundles the FFmpeg 8 DLLs.
+Windows 11 is fully supported, from the same codebase and with the same features as Linux. Revry captures with Windows Graphics Capture by default (DXGI Desktop Duplication as a fallback), records per-app audio with WASAPI process loopback plus your mic, and registers the save key with `RegisterHotKey`. It finds running games with a Toolhelp process scan: no DLL injection, no hooks and no `OpenProcess`, so it is anti-cheat safe. The per-user installer (`Revry-<ver>-windows-x64-setup.exe`) bundles the FFmpeg 8 DLLs.
+
+## How do I report a bug?
+
+Open Settings > System & About and press **Copy report** (or **Save report**). The same report comes from `revry doctor --report`. It redacts your home path and user name. Paste it into a [GitHub issue](https://github.com/spizganed/revry/issues).

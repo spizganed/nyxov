@@ -53,16 +53,16 @@
 <p class="sub">A ShadowPlay-style replay buffer that runs the same on Linux and Windows, written in Rust.</p>
 <div class="grid">
 <div class="card"><h3>Hardware encoding on any GPU</h3><p>NVIDIA (NVENC), AMD and Intel. H.264, HEVC or AV1, with tuned defaults for your GPU.</p></div>
-<div class="card"><h3>Native capture, no injection</h3><p>PipeWire screen capture on Wayland, X11 capture, and Windows Graphics Capture on Windows (DXGI Desktop Duplication as a fallback). No DLL injection or hooks, so anti-cheat stays happy.</p></div>
-<div class="card"><h3>Per-app audio tracks</h3><p>Game, voice chat, mic and background apps each get their own track, through PipeWire on Linux and WASAPI process loopback on Windows 11. Exclude any app you never want recorded.</p></div>
+<div class="card"><h3>Native capture, no injection</h3><p>PipeWire screen capture on Wayland, X11 capture, and Windows Graphics Capture on Windows by default (DXGI Desktop Duplication as a fallback). No DLL injection or hooks, so anti-cheat stays happy.</p></div>
+<div class="card"><h3>Per-app audio tracks</h3><p>Game, voice chat, mic and background apps each get their own track, through PipeWire on Linux and WASAPI process loopback on Windows 11. Exclude any app you never want recorded. Tracks stay continuous through silence, so audio and video stay in sync.</p></div>
 <div class="card"><h3>One global save key</h3><p><code>Alt+F10</code> by default (<code>Alt+F9</code> on GNOME). A short chime and a notification confirm each clip.</p></div>
-<div class="card"><h3>Built-in editor</h3><p>Trim the start and end, split the clip and cut out the parts you don't want. Cuts are exact, and Revry only re-encodes when it has to.</p></div>
+<div class="card"><h3>Built-in editor</h3><p>Trim the start and end, split the clip and cut out the parts you don't want, with Undo and Redo. Cuts are exact, and Revry only re-encodes when it has to.</p></div>
 <div class="card"><h3>Audio per track</h3><p>Mute any track or change its volume: turn the game down and your voice chat up. Revry remembers your levels.</p></div>
-<div class="card"><h3>Shrink and upload</h3><p>One click fits a clip into Discord's 10 MB, or pick any size. Get a Litterbox or Catbox link with no account, or copy the clip and paste it.</p></div>
-<div class="card"><h3>Library</h3><p>Clips grouped by day, with search, sorting, favorites, rename and batch delete.</p></div>
+<div class="card"><h3>Shrink and upload</h3><p>One click fits a clip into Discord's 10 MB (MP4, MKV or WebM), or pick any size. Revry steps the resolution down if the target is missed, and Replace Original swaps in the shrunk file. Get a Litterbox, Catbox or Gofile link with no account, or copy the clip and paste it.</p></div>
+<div class="card"><h3>Library</h3><p>A grid of clips grouped by day, with search, filters, sorting, stars, rename and batch delete. Opens faster from the tray.</p></div>
 <div class="card"><h3>Local-first</h3><p>No account, no telemetry, no ads. It uses the network for a daily update check against GitHub (you can turn it off) and for uploads you start. Updates are verified with an Ed25519 signature before they install.</p></div>
-<div class="card"><h3>Themes and languages</h3><p>OLED, Dark and Light themes with your accent colour, 18 languages, a tray icon and a setup wizard.</p></div>
-<div class="card"><h3>CLI</h3><p>Drive Revry from scripts and compositor keybinds with <code>revry clip</code>.</p></div>
+<div class="card"><h3>Themes and languages</h3><p>OLED, Dark (default) and Light themes with your accent colour, a 5-category Settings, 18 languages, a tray icon and a setup wizard.</p></div>
+<div class="card"><h3>CLI</h3><p>Drive Revry from scripts and compositor keybinds with <code>revry clip</code>. Bug reports: Settings, System &amp; About, Copy report.</p></div>
 </div>
 <div class="shot"><img src="editor-oled.webp" width="1570" height="1038" loading="lazy" alt="Revry clip editor with trim and per-app audio tracks"></div>
 </div></section>
@@ -87,8 +87,9 @@
 
 <section id="benchmarks"><div class="wrap">
 <h2>Benchmarks</h2>
-<p class="sub">In-game FPS, CPU and memory cost against other recorders.</p>
+<p class="sub">In-game FPS, CPU and memory cost against other recorders. Numbers below are v0.1.0 results.</p>
 <!-- BENCH:START -->
+<p class="fine">v0.1.0 results (old method). v0.2.0 numbers (CS2 FPS benchmark map, same settings on Linux and Windows, against OBS) come before release.</p>
 <p style="margin:0 0 12px">In-game FPS cost of each recorder while its replay buffer runs. Every app records 1080p60 with its hardware encoder. Test PC: Ryzen 5 5600X, RTX 2060, 16 GB RAM. 30 to 40 s of shooting bots, uncapped FPS, average of 2 runs. CPU is the share of one core.</p>
 <h3>Windows 11, Valorant Practice Range</h3>
 <div class="tw"><table style="min-width:560px">
@@ -137,6 +138,7 @@ revry pause                         # stop buffering
 revry resume                        # start buffering again
 revry shrink clip.mkv --target 25   # shrink a clip to 25 MB or less
 revry doctor                        # print a paste-ready system report
+revry doctor --report               # add logs, config and newest clip info for a bug report
 revry ui                            # open the desktop app
 revry daemon                        # run the daemon in this process
 revry quit                          # stop the daemon</code></pre>

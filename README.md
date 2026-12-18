@@ -28,31 +28,33 @@ Revry works fully offline. It has no account, no telemetry and no ads, and your 
 
 It uses the network only for:
 - **Update checks:** one request a day to the GitHub API. Pick **Never check** in Settings to turn them off.
-- **Uploads you start:** a Litterbox or Catbox link.
+- **Uploads you start:** a Litterbox, Catbox or Gofile link.
 
 ## Features
 
 **Recording**
 - **Hardware encoding on any GPU:** NVIDIA (NVENC), AMD and Intel. H.264, HEVC or AV1, with tuned defaults for your GPU.
-- **Native capture:** PipeWire screen capture on Wayland, X11 capture, and Windows Graphics Capture on Windows (DXGI Desktop Duplication as a fallback). No DLL injection or hooks, so anti-cheat stays happy.
-- **Per-app audio tracks:** game, voice chat, mic and background apps each get their own track, on Linux (PipeWire) and Windows 11 (WASAPI process loopback). Exclude any app you never want recorded.
+- **Native capture:** PipeWire screen capture on Wayland, X11 capture, and Windows Graphics Capture on Windows by default (DXGI Desktop Duplication as a fallback). No DLL injection or hooks, so anti-cheat stays happy.
+- **Per-app audio tracks:** game, voice chat, mic and background apps each get their own track, on Linux (PipeWire) and Windows 11 (WASAPI process loopback). Exclude any app you never want recorded. Each track stays continuous through silence, so audio and video stay in sync.
 - **Global save key:** `Alt+F10` by default (`Alt+F9` on GNOME). A short chime and a notification confirm each clip.
 
 **Clips**
-- **Built-in editor:** trim the start and end, split the clip and cut out the parts you don't want. Cuts are exact, and Revry only re-encodes when it has to. Full-screen preview.
+- **Built-in editor:** trim the start and end, split the clip and cut out the parts you don't want, in a single-screen editor with Undo and Redo. Cuts are exact, and Revry only re-encodes when it has to. Full-screen preview.
 - **Audio per track:** mute any track or change its volume, for example turn the game down and your voice chat up. Revry remembers your levels.
-- **Built-in shrink:** one click makes a clip fit Discord's 10 MB, or pick 20, 50, 500 MB or your own size.
-- **Upload for a link:** Litterbox or Catbox, no account. Or copy the clip and paste it into Discord.
-- **Library:** clips grouped by day, search, sort by date, name, size or length, favorites, rename and batch delete.
+- **Built-in shrink:** one click makes a clip fit Discord's 10 MB (MP4, MKV or WebM), or pick 20, 50, 500 MB or your own size. If the size target is missed, Revry steps the resolution down. **Replace Original** swaps the clip for the shrunk file.
+- **Upload for a link:** Litterbox, Catbox or Gofile, no account. Or copy the clip and paste it into Discord.
+- **Library:** a grid of clips grouped by day, with search, filters, sort by date, name, size or length, stars, rename and batch delete. Opens faster from the tray.
 
 **App**
 - **Setup wizard** on first launch: language, theme, capture, audio, GPU, save key and startup.
 - **18 languages**, picked from your system language or by hand.
-- **3 themes:** OLED, Dark and Light, with an accent colour of your choice.
+- **3 themes:** OLED, Dark (the default) and Light, with an accent colour of your choice. Settings has 5 categories.
 - **Tray icon**, start with your desktop session, and signed in-app updates.
 - **CLI** for scripts and compositor keybinds.
 
 ## Benchmarks
+
+**These are v0.1.0 results** (old method, Valorant and Deadlock). v0.2.0 numbers (CS2 FPS benchmark map, same settings on Linux and Windows, against OBS) will be added before release.
 
 How much in-game FPS each recorder costs while its replay buffer runs. Every app records 1080p60 with its hardware encoder and keeps its own window open. Lower is better.
 
@@ -134,6 +136,7 @@ revry pause                         # stop buffering
 revry resume                        # start buffering again
 revry shrink clip.mkv --target 25   # shrink a clip to 25 MB or less
 revry doctor                        # print a paste-ready system report
+revry doctor --report               # add logs, config and the newest clip info for a bug report
 revry ui                            # open the desktop app
 ```
 
@@ -142,7 +145,7 @@ Setting the save key on Wayland desktops: see [docs/INSTALL.md](docs/INSTALL.md#
 ## Help and contributing
 
 - Common questions: [FAQ.md](FAQ.md)
-- Bug reports: attach the output of `revry doctor` and the log files from **Settings → About → Open logs folder**
+- Bug reports: in the app use **Settings → System & About → Copy report** or **Save report** (same as `revry doctor --report`). It hides your home path and user name. Add the log files from **Open logs folder** if asked
 - Contributing guide: [CONTRIBUTING.md](CONTRIBUTING.md)
 - Architecture and internals: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - Security reports: [SECURITY.md](SECURITY.md)

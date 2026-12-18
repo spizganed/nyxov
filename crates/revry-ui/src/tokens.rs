@@ -316,7 +316,7 @@ pub mod size {
     /// The accent edge of a modal (top) and of a toast (left).
     pub const ACCENT_EDGE: Pixels = px(2.);
     /// Width of the Shortcuts & Help modal.
-    pub const HELP_W: Rems = rems(30.);
+    pub const HELP_W: Rems = rems(40.);
     /// Width of a toast.
     pub const TOAST_W: Rems = rems(26.);
     /// Smallest width of a clip card. The grid fits as many columns as

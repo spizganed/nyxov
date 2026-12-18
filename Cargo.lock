@@ -6578,7 +6578,7 @@ dependencies = [
 
 [[package]]
 name = "revry-audio"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "log",
@@ -6593,7 +6593,7 @@ dependencies = [
 
 [[package]]
 name = "revry-capture"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ashpd 0.14.3",
  "crossbeam-channel",
@@ -6611,7 +6611,7 @@ dependencies = [
 
 [[package]]
 name = "revry-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "revry-core",
@@ -6620,7 +6620,7 @@ dependencies = [
 
 [[package]]
 name = "revry-cloud"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "log",
  "rustls",
@@ -6631,7 +6631,7 @@ dependencies = [
 
 [[package]]
 name = "revry-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "jiff 0.2.46",
  "libc",
@@ -6647,7 +6647,7 @@ dependencies = [
 
 [[package]]
 name = "revry-daemon"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ashpd 0.14.3",
  "clap",
@@ -6673,7 +6673,7 @@ dependencies = [
 
 [[package]]
 name = "revry-encode"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ffmpeg-next",
  "libc",
@@ -6687,7 +6687,7 @@ dependencies = [
 
 [[package]]
 name = "revry-ui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-channel",
  "crossbeam-channel",

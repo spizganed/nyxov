@@ -925,7 +925,7 @@ impl Setup {
         let shortcuts: Vec<AnyElement> = (0..SHORTCUTS.len())
             .map(|ix| self.shortcut_row(ix, look, cx))
             .chain([
-                setting_row(t("Mute track 1 to 4"), None, keycap("Alt+1..4", look), look)
+                setting_row(t("Mute track"), None, keycap("Alt+1..9", look), look)
                     .into_any_element(),
             ])
             .collect();

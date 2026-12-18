@@ -248,6 +248,7 @@ impl RevryApp {
                         this.clip_action(*action, path, window, cx);
                     }
                 }
+                StageEvent::CancelRename => this.cancel_rename(window, cx),
                 StageEvent::PrevClip => this.step_clip(false, cx),
                 StageEvent::NextClip => this.step_clip(true, cx),
                 StageEvent::ToggleDefaultMute(title) => {
@@ -2799,37 +2800,16 @@ impl RevryApp {
         .into_any_element()
     }
 
-    /// The Clip page: the stage, with the rename bar over it while the
-    /// title is edited.
-    fn render_clip_page(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
-        let renaming = self.rename.as_ref().map(|r| r.error.clone());
+    /// The Clip page: the stage. The rename field shows in its inspector.
+    fn render_clip_page(&self, cx: &mut Context<Self>) -> AnyElement {
+        let renaming = self
+            .rename
+            .as_ref()
+            .map(|r| (self.rename_input.clone(), r.error.clone()));
+        self.stage.update(cx, |s, cx| s.set_rename(renaming, cx));
         v_flex()
             .id("clip-page")
             .size_full()
-            .when_some(renaming, |el, error| {
-                el.child(
-                    v_flex()
-                        .id("rename-bar")
-                        .flex_shrink_0()
-                        .px(space::LG)
-                        .py(space::SM)
-                        .gap(space::XS)
-                        .bg(look.c(|p| p.panel))
-                        .border_b_1()
-                        .border_color(look.c(|p| p.border))
-                        .child(
-                            div()
-                                .w(size::FIELD_W)
-                                .on_action(cx.listener(|this, _: &Escape, window, cx| {
-                                    this.cancel_rename(window, cx)
-                                }))
-                                .child(Input::new(&self.rename_input).id("rename-input").small()),
-                        )
-                        .children(
-                            error.map(|e| error_line("rename-error", e, look).test_support()),
-                        ),
-                )
-            })
             .child(div().flex_1().min_h_0().child(self.stage.clone()))
             .into_any_element()
     }
@@ -3199,17 +3179,21 @@ impl RevryApp {
                     .into_any_element(),
                 _ => super::widgets::keycap(key.to_string(), look).into_any_element(),
             });
+            // Long keys widen their column and long labels wrap: nothing
+            // spills out of the dialog.
             h_flex()
                 .gap(space::MD)
                 .child(
                     h_flex()
-                        .w(size::SEGMENT_WIDE_W)
+                        .min_w(size::SEGMENT_WIDE_W)
                         .flex_shrink_0()
                         .gap(space::XXS)
                         .children(caps),
                 )
                 .child(
                     div()
+                        .flex_1()
+                        .min_w_0()
                         .text_size(text::BODY)
                         .text_color(look.c(|p| p.text))
                         .child(label.to_string()),
@@ -3249,7 +3233,12 @@ impl RevryApp {
             pair("set-in", "set-out"),
             key("split"),
         );
-        let (save, share) = (key("save"), key("share"));
+        let (save, share, undo_redo, format) = (
+            key("save"),
+            key("share"),
+            pair("undo", "redo"),
+            key("format"),
+        );
         let playback = column(
             t("Playback & Trim"),
             &[
@@ -3257,6 +3246,7 @@ impl RevryApp {
                 (&seek, t("Seek 5 s")),
                 (&in_out, t("Set In / Out")),
                 (&split, t("Split")),
+                (&undo_redo, t("Undo / Redo")),
                 ("F", t("Full screen")),
                 ("M", t("Mute")),
                 ("Alt + 1..9", t("Mute track")),
@@ -3278,8 +3268,9 @@ impl RevryApp {
             t("Clips & Global"),
             &[
                 (&save, t("Save clip")),
-                ("Ctrl + Shift + S", t("Export")),
-                (&share, t("Share link")),
+                (&share, t("Save & Share")),
+                ("Ctrl + Shift + S", t("Shrink to Size")),
+                (&format, t("Toggle format")),
                 ("F2", t("Rename")),
                 ("Del", t("Delete")),
                 ("Ctrl + F", t("Search clips")),
@@ -3929,7 +3920,7 @@ impl Render for RevryApp {
             _ => {
                 let (key, page) = match self.page {
                     Page::Library => (3usize, self.render_library(&look, window, cx)),
-                    Page::Clip => (4usize, self.render_clip_page(&look, cx)),
+                    Page::Clip => (4usize, self.render_clip_page(cx)),
                 };
                 let page = enter(div().size_full().child(page), ("page", key), reduce);
                 self.render_shell(&look, page, window, cx)
