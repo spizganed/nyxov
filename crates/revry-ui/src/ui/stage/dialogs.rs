@@ -17,7 +17,7 @@ use revry_encode::VideoPlan;
 
 use super::jobs::{file_name, target_label};
 use super::{Phase, Stage, StageEvent};
-use crate::assets::Lucide;
+use crate::assets::{BRAND_DISCORD, Lucide};
 use crate::edit::{self, DISCORD_MB, Format, SHRINK_PRESETS, SaveBlock};
 use crate::i18n::{t, tf};
 use crate::library::{format_size, format_timecode};
@@ -596,6 +596,9 @@ impl Stage {
                 tf("Shrink to {0} MB", &[&mb])
             })
             .disabled(fits)
+            .when(mb == DISCORD_MB, |b| {
+                b.icon(Icon::empty().path(BRAND_DISCORD))
+            })
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.share.target = Some(mb);
                 cx.notify();

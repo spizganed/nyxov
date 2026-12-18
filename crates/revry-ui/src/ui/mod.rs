@@ -76,6 +76,10 @@ gpui_kit::actions!(
         SetOut,
         /// Split the kept part at the playhead.
         SplitAtPlayhead,
+        /// Undo the last trim change.
+        UndoTrim,
+        /// Redo the trim change that Undo took back.
+        RedoTrim,
         /// Save the edit as a new file.
         SaveClip,
         /// Open Save & Share on Shrink to Size.
@@ -216,13 +220,15 @@ const fn sc(
 }
 
 #[rustfmt::skip]
-pub static SHORTCUTS: [Shortcut; 11] = [
+pub static SHORTCUTS: [Shortcut; 13] = [
     sc("play", || t("Play / Pause"), "space", || Box::new(TogglePlay)),
     sc("seek-back", || t("Seek back"), "left", || Box::new(SeekBack)),
     sc("seek-forward", || t("Seek forward"), "right", || Box::new(SeekForward)),
     sc("set-in", || t("Set In"), "i", || Box::new(SetIn)),
     sc("set-out", || t("Set Out"), "o", || Box::new(SetOut)),
     sc("split", || t("Split clip"), "s", || Box::new(SplitAtPlayhead)),
+    sc("undo", || t("Undo"), "ctrl-z", || Box::new(UndoTrim)),
+    sc("redo", || t("Redo"), "ctrl-shift-z", || Box::new(RedoTrim)),
     sc("save", || t("Save clip"), "ctrl-s", || Box::new(SaveClip)),
     sc("share", || t("Save & Share"), "ctrl-u", || Box::new(OpenUpload)),
     sc("format", || t("Toggle format"), "shift-f", || Box::new(ToggleFormat)),

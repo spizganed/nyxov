@@ -3914,6 +3914,12 @@ impl Render for RevryApp {
             .on_action(cx.listener(|this, _: &SplitAtPlayhead, _, cx| {
                 this.on_stage(cx, |s, cx| s.split_at_playhead(cx));
             }))
+            .on_action(cx.listener(|this, _: &UndoTrim, _, cx| {
+                this.on_stage(cx, |s, cx| s.undo_trim(false, cx));
+            }))
+            .on_action(cx.listener(|this, _: &RedoTrim, _, cx| {
+                this.on_stage(cx, |s, cx| s.undo_trim(true, cx));
+            }))
             .on_action(cx.listener(
                 |this, _: &SaveClip, _, cx| match (this.screen, &this.setup) {
                     (Screen::Settings, Some(setup)) => setup.update(cx, |s, cx| s.save(false, cx)),

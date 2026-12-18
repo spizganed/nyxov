@@ -19,7 +19,7 @@ use revry_core::profile::Vendor;
 use revry_core::{CaptureMode, Config};
 
 use super::{Confirm, Diagnostics, HotkeyField, KeyTarget, Num, Setup, SetupEvent, Sources};
-use crate::assets::{Lucide, VOLUME_ON};
+use crate::assets::{BRAND_GITHUB, BRAND_KOFI, Lucide, VOLUME_ON};
 use crate::i18n::{Language, t, tf};
 use crate::prefs::{CloseAction, Prefs};
 use crate::setup::{self, BUFFER_CHOICES, Category, FPS_CHOICES, Quality};
@@ -1710,14 +1710,15 @@ impl Setup {
     }
 
     fn about_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let link = |id: &'static str, icon: Lucide, label: &'static str, url: &'static str| {
-            Button::new(id)
-                .outline()
-                .icon(Icon::new(icon))
-                .label(label)
-                .tooltip(url)
-                .on_click(cx.listener(move |_, _, _, cx| cx.open_url(url)))
-        };
+        let link =
+            |id: &'static str, icon: &'static str, label: &'static str, url: &'static str| {
+                Button::new(id)
+                    .outline()
+                    .icon(Icon::empty().path(icon))
+                    .label(label)
+                    .tooltip(url)
+                    .on_click(cx.listener(move |_, _, _, cx| cx.open_url(url)))
+            };
         let identity = h_flex()
             .id("about-identity")
             .gap(space::MD)
@@ -1745,16 +1746,11 @@ impl Setup {
                 .gap(space::SM)
                 .child(link(
                     "about-releases",
-                    Lucide::Github,
+                    BRAND_GITHUB,
                     t("GitHub Releases"),
                     RELEASES,
                 ))
-                .child(link(
-                    "about-kofi",
-                    Lucide::Heart,
-                    t("Support on Ko-fi"),
-                    KOFI,
-                ))
+                .child(link("about-kofi", BRAND_KOFI, t("Support on Ko-fi"), KOFI))
                 .into_any_element(),
             note(
                 tf("Powered by {0}", &[&"FFmpeg · PipeWire · GPUI · gpui-kit"]),

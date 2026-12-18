@@ -54,6 +54,12 @@ pub const MONITOR: &str = "icons/monitor.svg";
 /// (`svg().path(REVRY_MARK).text_color(..)`).
 pub const REVRY_MARK: &str = "icons/revry-mark.svg";
 
+/// Brand logos from Simple Icons (CC0, `assets/icons/SimpleIcons-CC0.txt`),
+/// monochrome so they take the text colour.
+pub const BRAND_DISCORD: &str = "icons/brand-discord.svg";
+pub const BRAND_GITHUB: &str = "icons/brand-github.svg";
+pub const BRAND_KOFI: &str = "icons/brand-kofi.svg";
+
 /// The asset source of the app: the `R` mark, the extra icons, then the
 /// gpui-kit icons.
 pub struct Assets;
@@ -64,6 +70,15 @@ impl AssetSource for Assets {
             return Ok(Some(Cow::Borrowed(include_bytes!(
                 "../assets/icons/revry-mark.svg"
             ))));
+        }
+        let brand: Option<&'static [u8]> = match path {
+            BRAND_DISCORD => Some(include_bytes!("../assets/icons/brand-discord.svg")),
+            BRAND_GITHUB => Some(include_bytes!("../assets/icons/brand-github.svg")),
+            BRAND_KOFI => Some(include_bytes!("../assets/icons/brand-kofi.svg")),
+            _ => None,
+        };
+        if let Some(bytes) = brand {
+            return Ok(Some(Cow::Borrowed(bytes)));
         }
         match Extra.load(path)? {
             Some(bytes) => Ok(Some(bytes)),
@@ -92,6 +107,9 @@ mod tests {
             ARROW_UP_DOWN,
             MONITOR,
             REVRY_MARK,
+            BRAND_DISCORD,
+            BRAND_GITHUB,
+            BRAND_KOFI,
         ] {
             let bytes = Assets.load(path).unwrap().unwrap();
             assert!(bytes.starts_with(b"<svg"), "{path}");

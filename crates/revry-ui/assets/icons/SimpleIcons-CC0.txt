@@ -1,0 +1,3 @@
+brand-discord.svg, brand-github.svg and brand-kofi.svg come from Simple Icons
+(https://github.com/simple-icons/simple-icons), released under CC0 1.0.
+The logos stay trademarks of their owners.
