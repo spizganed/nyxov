@@ -14,7 +14,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::mem::ManuallyDrop;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -583,7 +583,21 @@ impl WasapiStream {
                 let _ = unsafe { self.capture.ReleaseBuffer(0) };
                 continue;
             }
-            let pts_ns = packet_pts_ns(qpc_100ns, flags, monotonic_ns());
+            let now = monotonic_ns();
+            let pts_ns = packet_pts_ns(qpc_100ns, flags, now);
+            // A packet over 1 s old gets stamped `now`, so its audio lands
+            // late in the clip. Log it to find out how late such packets are.
+            let age_ms = (now - (qpc_100ns as i64).saturating_mul(100)) / 1_000_000;
+            if qpc_100ns != 0 && age_ms > 1000 {
+                static LAST: AtomicI64 = AtomicI64::new(0);
+                if now - LAST.load(Ordering::Relaxed) > 5_000_000_000 {
+                    LAST.store(now, Ordering::Relaxed);
+                    log::warn!(
+                        "audio node {}: a packet arrived {age_ms} ms late",
+                        self.node_id
+                    );
+                }
+            }
             let is_silent =
                 (flags & (AUDCLNT_BUFFERFLAGS_SILENT.0 as u32)) != 0 || data_ptr.is_null();
 
