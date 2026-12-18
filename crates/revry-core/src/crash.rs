@@ -1,7 +1,10 @@
 //! Crash records. Native crashes (a GPU driver, D3D, FFmpeg) leave a line
 //! in the program log and, on Windows, a minidump in `<state>/crashes`.
-//! An unclean exit leaves `<state>/<name>.running` behind; the next start
-//! turns it into `<state>/last-crash.toml` for the UI to show.
+//! An unclean exit leaves `<state>/<name>.running` behind. If the log has
+//! a `crash: pid <pid> ...` line of that process (a panic on the main
+//! thread, a fatal signal, a Windows exception), the next start turns it
+//! into `<state>/last-crash.toml` for the UI to show. A process that was
+//! only killed (SIGTERM, SIGKILL, logout) leaves no such line: no notice.
 
 use std::fmt::Write as _;
 use std::fs::File;
@@ -31,7 +34,7 @@ pub struct CrashReport {
     pub app: String,
     /// Unix time the next start found the marker.
     pub time: u64,
-    /// Last `crash:` or `panic:` line of the log, if any.
+    /// The `crash:` line of the dead process.
     pub line: Option<String>,
     /// Version and OS, for the bug report.
     pub version: String,
@@ -81,8 +84,9 @@ impl Drop for Guard {
     }
 }
 
-/// Mark `name` as running. If the marker of an earlier run is still there
-/// and its process is gone, that run crashed: write `last-crash.toml`.
+/// Mark `name` as running. If the marker of an earlier run is still there,
+/// its process is gone and the log holds its crash line, write
+/// `last-crash.toml`.
 pub fn begin(name: &'static str) -> Guard {
     let path = marker_path(name);
     let old = std::fs::read_to_string(&path)
@@ -91,8 +95,11 @@ pub fn begin(name: &'static str) -> Guard {
     let me = std::process::id();
     if let Some(old) = old {
         if is_stale(old.pid, me, pid_alive) {
-            log::warn!("{name} closed unexpectedly last time (pid {})", old.pid);
-            record(name);
+            if record(name, old.pid) {
+                log::warn!("{name} crashed last time (pid {})", old.pid);
+            } else {
+                log::info!("{name} was killed last time (pid {})", old.pid);
+            }
         } else if old.pid != me {
             // Another instance runs: leave its marker alone.
             return Guard(name);
@@ -137,6 +144,7 @@ pub fn marker_pid(name: &str) -> Option<u32> {
 pub(crate) fn note_panic() {
     if std::thread::current().name() == Some("main") {
         PANICKED.store(true, Ordering::Relaxed);
+        log::error!("crash: pid {} main thread panicked", std::process::id());
     }
 }
 
@@ -179,21 +187,27 @@ fn tail(text: &str, n: usize) -> String {
     lines[lines.len().saturating_sub(n)..].join("\n")
 }
 
-/// The last log line that records a native crash or a panic.
-fn crash_line(tail: &str) -> Option<String> {
+/// The last log line that records a crash of process `pid`.
+fn crash_line(tail: &str, pid: u32) -> Option<String> {
+    let key = format!("crash: pid {pid} ");
     tail.lines()
         .rev()
-        .find(|l| l.contains("crash:") || l.contains("panic:"))
+        .find(|l| l.contains(&key))
         .map(str::to_string)
 }
 
-fn record(name: &str) {
+/// Write `last-crash.toml` if the log shows that `pid` crashed. Returns
+/// whether it did.
+fn record(name: &str, pid: u32) -> bool {
     let log = std::fs::read_to_string(state_dir().join(format!("{name}.log"))).unwrap_or_default();
     let log_tail = tail(&log, TAIL_LINES);
+    let Some(line) = crash_line(&log_tail, pid) else {
+        return false;
+    };
     let report = CrashReport {
         app: name.to_string(),
         time: unix_now(),
-        line: crash_line(&log_tail),
+        line: Some(line),
         version: env!("CARGO_PKG_VERSION").to_string(),
         os: crate::logger::system().to_string(),
         log_tail,
@@ -206,6 +220,7 @@ fn record(name: &str) {
         }
         Err(e) => log::warn!("cannot encode {REPORT}: {e}"),
     }
+    true
 }
 
 #[cfg(any(windows, test))]
@@ -334,7 +349,9 @@ mod sys {
         use std::fmt::Write as _;
         if let Some(f) = LOG.get() {
             let mut b = Buf::new();
-            let _ = writeln!(b, "crash: signal {sig}");
+            // SAFETY: getpid is async-signal-safe.
+            let pid = unsafe { libc::getpid() };
+            let _ = writeln!(b, "crash: pid {pid} signal {sig}");
             // SAFETY: the fd stays open for the life of the process.
             unsafe {
                 libc::write(
@@ -422,7 +439,8 @@ mod sys {
             })
         };
         let mut b = Buf::new();
-        let _ = write!(b, "crash: exception {code:#010x} at {addr:#x}");
+        let pid = std::process::id();
+        let _ = write!(b, "crash: pid {pid} exception {code:#010x} at {addr:#x}");
         module(addr, &mut b);
         let _ = writeln!(b);
         if let Some(mut f) = LOG.get() {
@@ -543,10 +561,31 @@ mod tests {
 
     #[test]
     fn tail_and_crash_line() {
-        let log = "one\ntwo\ncrash: signal 11\nthree";
-        assert_eq!(tail(log, 2), "crash: signal 11\nthree");
-        assert_eq!(crash_line(log).as_deref(), Some("crash: signal 11"));
-        assert_eq!(crash_line("fine"), None);
+        let log = "one\ntwo\ncrash: pid 12 signal 11\nthree";
+        assert_eq!(tail(log, 2), "crash: pid 12 signal 11\nthree");
+        assert_eq!(
+            crash_line(log, 12).as_deref(),
+            Some("crash: pid 12 signal 11")
+        );
+        // Another pid (an older crash, a prefix of the pid) does not count.
+        assert_eq!(crash_line(log, 1), None);
+        assert_eq!(crash_line(log, 99), None);
+        assert_eq!(crash_line("fine", 12), None);
+    }
+
+    #[test]
+    fn a_marker_without_a_crash_line_gives_no_report() {
+        let dir = std::env::temp_dir().join(format!("revry-crash-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // SAFETY: only this test sets REVRY_STATE_DIR.
+        unsafe { std::env::set_var("REVRY_STATE_DIR", &dir) };
+        std::fs::write(dir.join("t.log"), "info: started\ninfo: stopping\n").unwrap();
+        assert!(!record("t", 4242));
+        assert!(!dir.join(REPORT).exists());
+        std::fs::write(dir.join("t.log"), "x\ncrash: pid 4242 signal 11\n").unwrap();
+        assert!(record("t", 4242));
+        assert!(dir.join(REPORT).exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
