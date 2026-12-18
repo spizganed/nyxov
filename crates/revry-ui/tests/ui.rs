@@ -1221,8 +1221,8 @@ async fn saving_card_phase_3_3_keys_round_trip(cx: &mut TestAppContext) {
         // No daemon behind the socket: Preview is off.
         assert_eq!(window.find("play-cue").disabled(), Some(true));
         assert!(window.try_find("settings-footer").is_none());
-        window.click("organize-by-game", cx);
-        window.render_frame(cx);
+        // Game folders stays hidden while it is off.
+        assert!(window.try_find("organize-by-game").is_none());
         // The Sounds card sits below the fold. The Soft pop segment.
         window.scroll(
             "settings-content",
@@ -1250,11 +1250,11 @@ async fn saving_card_phase_3_3_keys_round_trip(cx: &mut TestAppContext) {
     .unwrap();
     cx.run_until_parked();
     let saved = revry_core::Config::load(&config_path).unwrap();
-    assert!(saved.organize_by_game && saved.save_cue);
+    assert!(!saved.organize_by_game && saved.save_cue);
     assert_eq!(saved.cue_sound, revry_core::CueSound::SoftPop);
     assert_eq!(saved.hotkey.toggle_buffer, "Home");
     assert_eq!(saved.hotkey.toggle_recording, "Alt+F7");
-    cx.update(|cx| assert!(app.read(cx).config().organize_by_game));
+    cx.update(|cx| assert!(app.read(cx).config().save_cue));
 }
 
 #[gpui_kit::test]
