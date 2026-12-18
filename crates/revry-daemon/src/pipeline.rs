@@ -1746,8 +1746,11 @@ mod tests {
         // The repeat of slot `out + 1` is due 4 periods after that slot
         // starts: 5 periods from now (66 ms of grace at 60 fps).
         let wait = vl.wait().as_nanos() as u64;
+        // Slot times are exact (5 slots = 83_333_333 ns at 60 fps), `period`
+        // is truncated: allow those few ns. On Windows the coarse clock can
+        // read 0 elapsed, so the wait can land right on the slot edge.
         assert!(
-            wait <= 5 * period && wait > 5 * period - 10_000_000,
+            wait <= 5 * period + 5 && wait > 5 * period - 10_000_000,
             "{wait}"
         );
         // 3 periods into slot `out + 1`, a late frame still finds it free.
