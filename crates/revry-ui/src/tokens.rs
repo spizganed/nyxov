@@ -18,7 +18,6 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ThemeName {
-    #[default]
     #[serde(alias = "oled-pitch", alias = "oled_pitch", alias = "OledPitch")]
     Oled,
     #[serde(
@@ -26,6 +25,7 @@ pub enum ThemeName {
         alias = "studio_charcoal",
         alias = "StudioCharcoal"
     )]
+    #[default]
     Dark,
     #[serde(
         alias = "daylight-paper",
@@ -773,7 +773,7 @@ mod tests {
             (0x0B0B0D, 0x131317, 0x18181D, 0x242429)
         );
         assert_eq!(oled.signal, DEFAULT_ACCENT);
-        assert_eq!(ThemeName::default(), ThemeName::Oled);
+        assert_eq!(ThemeName::default(), ThemeName::Dark);
     }
 
     #[test]

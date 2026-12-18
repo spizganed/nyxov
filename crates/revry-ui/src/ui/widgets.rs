@@ -553,7 +553,6 @@ pub fn modal(
         .border_color(look.c(|p| p.border))
         .rounded(size::RADIUS_LG)
         .overflow_hidden()
-        .child(div().w_full().h(size::ACCENT_EDGE).bg(look.accent()))
         .child(
             h_flex()
                 .gap(space::SM)

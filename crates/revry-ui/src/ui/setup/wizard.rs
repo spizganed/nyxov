@@ -517,7 +517,7 @@ impl Setup {
                 .flex_shrink_0()
                 .bg(look.c(|p| p.border))
         };
-        // A flat card with a 2px accent edge. It is never taller than the
+        // A flat card. It is never taller than the
         // window: the header, the steps and Back / Next stay in view, and
         // only the step body scrolls.
         v_flex()
@@ -539,7 +539,6 @@ impl Setup {
                     .border_1()
                     .border_color(look.c(|p| p.border))
                     .rounded(size::RADIUS_LG)
-                    .child(div().w_full().h(px(2.)).flex_shrink_0().bg(look.accent()))
                     .child(
                         v_flex()
                             .w_full()
