@@ -13,11 +13,15 @@ dur() { ffprobe -v error -show_entries format=duration -of csv=p=0 "$1" 2>/dev/n
 gt() { awk -v a="$1" -v b="$2" 'BEGIN{exit !(a+0>b+0)}'; }
 key() { YDOTOOL_SOCKET=/tmp/.ydotool_socket ydotool key "$@" >/dev/null 2>&1; }   # evdev codes: Home 102, LAlt 56, F8 66, F7 65
 sed "s|^save_dir = .*|save_dir = \"$OUT\"|" "$BENCH/revry-cfg/revry/config.toml" > "$R/cfg/revry/config.toml"
+tok=$BENCH/revry-cfg/revry/screencast-restore-token; [ -f "$tok" ] && cp -p "$tok" "$R/cfg/revry/"   # portal restore token: no share dialog
 exec 9>/tmp/revry-live.lock; flock 9
 "$S/guard.sh" clean >/dev/null || { say "FAIL guard not clean"; exit 1; }
 [ -S /tmp/.ydotool_socket ] || { sudo -n sh -c "nohup ydotoold --socket-path=/tmp/.ydotool_socket --socket-own=$(id -u):$(id -g) >/tmp/ydotoold.log 2>&1 &"; sleep 2; }
 restore=()
-cleanup() { for c in "${restore[@]}"; do eval "$c"; done; pkill -f "$BENCH/bin/revry-ui" 2>/dev/null; rv quit >/dev/null; "$S/guard.sh" restore >/dev/null; }
+cleanup() {
+  # Portal tokens are single-use: hand the new one back to the bench config.
+  t="$R/cfg/revry/screencast-restore-token"; [ -f "$t" ] && cp -p "$t" "$BENCH/revry-cfg/revry/screencast-restore-token"
+  for c in "${restore[@]}"; do eval "$c"; done; pkill -f "$BENCH/bin/revry-ui" 2>/dev/null; rv quit >/dev/null; "$S/guard.sh" restore >/dev/null; }
 trap cleanup EXIT
 for s in $(pactl list short sinks | awk '{print $2}' | grep -v revry_bench_sink); do
   v=$(pactl get-sink-volume "$s" | grep -oP '\d+(?=%)' | head -1); restore+=("pactl set-sink-volume $s $v%"); pactl set-sink-volume "$s" 5%; done
@@ -53,7 +57,8 @@ check "hotkey Alt+F8 toggles buffer" "$([ "$h1" = true ] && [ "$h2" = false ] &&
 key 56:1 65:1 65:0 56:0; sleep 5; k1=$(st recording); key 56:1 65:1 65:0 56:0; sleep 3; k2=$(st recording)
 check "hotkey Alt+F7 toggles recording" "$([ "$k1" = true ] && [ "$k2" = false ] && echo 1 || echo 0)" "$k1 -> $k2"
 rv doctor > "$R/doctor.txt"; check "doctor" "$([ $? = 0 ] && [ "$(wc -c < "$R/doctor.txt")" -gt 200 ] && echo 1 || echo 0)" "$(wc -c < "$R/doctor.txt") chars"
-rv doctor --report > "$R/doctor-report.txt"; check "doctor --report" "$([ $? = 0 ] && [ "$(wc -c < "$R/doctor-report.txt")" -gt "$(wc -c < "$R/doctor.txt")" ] && echo 1 || echo 0)" "$(wc -c < "$R/doctor-report.txt") chars"
+rp=$(rv doctor --report | tail -1 | sed 's/^Report written to //'); leak=$(grep -c -iwF -e "$(whoami)" -e "$(hostname)" "$rp" 2>/dev/null); cp -f "$rp" "$R/" 2>/dev/null
+check "doctor --report file (no user or host name inside)" "$([ -f "$rp" ] && [ "$(wc -c < "$rp")" -gt "$(wc -c < "$R/doctor.txt")" ] && [ "${leak:-1}" = 0 ] && echo 1 || echo 0)" "$rp $(wc -c < "$rp" 2>/dev/null) bytes, name hits=${leak:-?}"; rm -f "$rp"
 XDG_RUNTIME_DIR=$R/rt XDG_CONFIG_HOME=$R/cfg XDG_STATE_HOME=$R/state "$BENCH/bin/revry-ui" >"$R/ui.log" 2>&1 & U=$!
 sleep 8; spectacle -b -n -f -o "$R/ui.png" >/dev/null 2>&1
 check "UI opens with daemon" "$(kill -0 $U 2>/dev/null && echo 1 || echo 0)" "$(grep -m1 -i 'startup' "$R/ui.log")"

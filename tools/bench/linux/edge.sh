@@ -9,10 +9,14 @@ T=$1; R=$BENCH/results/edge-$T; OUT=$R/clips; REP=$BENCH/results/edge-$T.txt
 rm -rf "$R" "$REP"; mkdir -p "$OUT" "$R/rt" "$R/state" "$R/cfg/revry"; chmod 700 "$R/rt"
 say() { echo "$(date +%T.%3N) $*" | tee -a "$REP"; }
 sed "s|^save_dir = .*|save_dir = \"$OUT\"|" "$BENCH/revry-cfg/revry/config.toml" > "$R/cfg/revry/config.toml"
+tok=$BENCH/revry-cfg/revry/screencast-restore-token; [ -f "$tok" ] && cp -p "$tok" "$R/cfg/revry/"   # portal restore token: no share dialog
 exec 9>/tmp/revry-live.lock; flock 9
 "$S/guard.sh" clean >/dev/null || { say "FAIL guard not clean"; exit 1; }
 restore=()
-cleanup() { for c in "${restore[@]}"; do eval "$c"; done; XDG_RUNTIME_DIR=$R/rt "$BENCH/bin/revry" quit >/dev/null 2>&1; "$S/guard.sh" restore >/dev/null; }
+cleanup() {
+  # Portal tokens are single-use: hand the new one back to the bench config.
+  t="$R/cfg/revry/screencast-restore-token"; [ -f "$t" ] && cp -p "$t" "$BENCH/revry-cfg/revry/screencast-restore-token"
+  for c in "${restore[@]}"; do eval "$c"; done; XDG_RUNTIME_DIR=$R/rt "$BENCH/bin/revry" quit >/dev/null 2>&1; "$S/guard.sh" restore >/dev/null; }
 trap cleanup EXIT
 XDG_CONFIG_HOME=$R/cfg XDG_STATE_HOME=$R/state XDG_RUNTIME_DIR=$R/rt "$BENCH/bin/revry-daemon" >"$R/app.log" 2>&1 & D=$!
 sleep 6; kill -0 $D 2>/dev/null || { say "FAIL daemon exited"; exit 1; }

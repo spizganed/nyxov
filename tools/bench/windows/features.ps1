@@ -62,8 +62,11 @@ try {
     Check "hotkey Alt+F7 toggles recording" ($k1 -eq "true" -and $k2 -eq "false") "$k1 -> $k2"
     $doc = InRun { & "$B\bin\revry.exe" doctor 2>&1 | Out-String }; $doc | Set-Content "$R\doctor.txt"
     Check "doctor" ($LASTEXITCODE -eq 0 -and $doc.Length -gt 200) "$($doc.Length) chars"
-    $docReport = InRun { & "$B\bin\revry.exe" doctor --report 2>&1 | Out-String }; $docReport | Set-Content "$R\doctor-report.txt"
-    Check "doctor --report" ($LASTEXITCODE -eq 0 -and $docReport.Length -gt $doc.Length) "$($docReport.Length) chars"
+    $rp = (InRun { & "$B\bin\revry.exe" doctor --report 2>&1 | Out-String }).Trim().Split("`n")[-1].Trim() -replace '^Report written to ', ''
+    $leak = if (Test-Path $rp) { @(Select-String -Path $rp -Pattern ([regex]::Escape($env:USERNAME)), ([regex]::Escape($env:COMPUTERNAME))).Count } else { -1 }
+    if (Test-Path $rp) { Copy-Item $rp $R }
+    Check "doctor --report file (no user or host name inside)" ((Test-Path $rp) -and (Get-Item $rp).Length -gt $doc.Length -and $leak -eq 0) "$rp $(if (Test-Path $rp) { (Get-Item $rp).Length }) bytes, name hits=$leak"
+    Remove-Item $rp -ErrorAction SilentlyContinue
     $ui = InRun { Start-Process "$B\bin\revry-ui.exe" -WorkingDirectory "$B\bin" -PassThru }
     $sw = [Diagnostics.Stopwatch]::StartNew(); while ($sw.ElapsedMilliseconds -lt 15000) { $ui.Refresh(); if ($ui.MainWindowHandle -ne 0) { break }; Start-Sleep -Milliseconds 50 }
     Start-Sleep 5; & powershell -NoProfile -ExecutionPolicy Bypass -File "$B\shot.ps1"; Copy-Item "$B\shot.png" "$R\ui.png" -ErrorAction SilentlyContinue

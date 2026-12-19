@@ -4,9 +4,10 @@
 S=$(cd "$(dirname "$0")" && pwd); . "$S/env.sh"
 R=$BENCH/results/mem${1:+-$1}; rm -rf "$R"; mkdir -p "$R/clips" "$R/rt" "$R/state" "$R/cfg/revry"; chmod 700 "$R/rt"
 sed "s|^save_dir = .*|save_dir = \"$R/clips\"|" "$BENCH/revry-cfg/revry/config.toml" > "$R/cfg/revry/config.toml"
+tok=$BENCH/revry-cfg/revry/screencast-restore-token; [ -f "$tok" ] && cp -p "$tok" "$R/cfg/revry/"   # portal restore token: no share dialog
 exec 9>/tmp/revry-live.lock; flock 9
 "$S/guard.sh" clean >/dev/null || { echo "FAIL guard"; exit 1; }
-trap 'kill $MPV 2>/dev/null; XDG_RUNTIME_DIR=$R/rt "$BENCH/bin/revry" quit >/dev/null 2>&1; "$S/guard.sh" restore >/dev/null' EXIT
+trap 't="$R/cfg/revry/screencast-restore-token"; [ -f "$t" ] && cp -p "$t" "$BENCH/revry-cfg/revry/screencast-restore-token"; kill $MPV 2>/dev/null; XDG_RUNTIME_DIR=$R/rt "$BENCH/bin/revry" quit >/dev/null 2>&1; "$S/guard.sh" restore >/dev/null' EXIT
 mpv --fs --loop=inf --no-audio --really-quiet "$BENCH/testsrc2-1080p60.mkv" & MPV=$!; sleep 3
 XDG_CONFIG_HOME=$R/cfg XDG_STATE_HOME=$R/state XDG_RUNTIME_DIR=$R/rt "$BENCH/bin/revry-daemon" >"$R/app.log" 2>&1 & D=$!
 echo "ms,private_kb,rss_kb,threads" > "$R/timeline.csv"; t0=$(date +%s%3N)
