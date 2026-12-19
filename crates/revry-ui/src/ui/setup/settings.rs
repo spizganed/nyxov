@@ -922,12 +922,12 @@ impl Setup {
         if !cfg!(windows) {
             global.push(self.evdev_row(look, cx));
         }
+        // A fixed key, never changed: the empty reset slot keeps its keycap
+        // on the same right edge as the rebindable ones.
+        let mute = self.with_revert(keycap("Alt+1..9", look), "mute-track", false, |_, _| {}, cx);
         let shortcuts: Vec<AnyElement> = (0..SHORTCUTS.len())
             .map(|ix| self.shortcut_row(ix, look, cx))
-            .chain([
-                setting_row(t("Mute track"), None, keycap("Alt+1..9", look), look)
-                    .into_any_element(),
-            ])
+            .chain([setting_row(t("Mute track"), None, mute, look).into_any_element()])
             .collect();
         // Stacked, not side by side: the global rows get the full width (one
         // line each), and the short in-app rows sit in a two-column grid.
