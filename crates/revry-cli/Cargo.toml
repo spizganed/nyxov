@@ -15,6 +15,7 @@ path = "src/main.rs"
 [dependencies]
 revry-core.workspace = true
 clap.workspace = true
+jiff.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

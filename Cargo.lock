@@ -6614,6 +6614,7 @@ name = "revry-cli"
 version = "0.2.0"
 dependencies = [
  "clap",
+ "jiff 0.2.46",
  "revry-core",
  "tempfile",
 ]

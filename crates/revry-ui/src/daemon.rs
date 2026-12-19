@@ -338,7 +338,7 @@ pub fn run_doctor(full: bool) -> Result<String, String> {
     cmd.arg("doctor").stdin(Stdio::null());
     if full {
         // The UI adds the newest-clip section with its own FFmpeg libs.
-        cmd.arg("--report").env("REVRY_REPORT_NO_CLIP", "1");
+        cmd.args(["--report", "--stdout"]).env("REVRY_REPORT_NO_CLIP", "1");
     }
     #[cfg(windows)]
     {
@@ -381,7 +381,7 @@ fn add_clip_section(text: String) -> String {
         Some(clip) => crate::media::clip_report(&clip),
         None => format!("no clip in {}", dir.display()),
     };
-    let body = revry_core::report::redact(&body, &revry_core::report::home_and_user());
+    let body = revry_core::redact::redact(&body, &revry_core::redact::Identity::detect());
     let section = format!("\n## Newest clip\n```text\n{}\n```\n", body.trim_end());
     match text.find("\n## Daemon log") {
         Some(i) => format!("{}{section}{}", &text[..i], &text[i..]),

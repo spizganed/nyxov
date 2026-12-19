@@ -13,6 +13,7 @@ pub mod ipc;
 pub mod limit;
 pub mod logger;
 pub mod profile;
+pub mod redact;
 pub mod report;
 
 pub use config::{CaptureMode, Config, ContainerKind, CueSound, EncodeOverrides, HotkeyConfig};

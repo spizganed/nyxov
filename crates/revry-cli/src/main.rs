@@ -54,6 +54,9 @@ enum Cmd {
         /// Add logs, config, GPU load and the newest clip for a bug report
         #[arg(long)]
         report: bool,
+        /// With --report: print to the terminal instead of writing a file
+        #[arg(long, requires = "report")]
+        stdout: bool,
     },
     /// Run the daemon in this process (replaces `revry`)
     Daemon,
@@ -85,8 +88,11 @@ fn run(cmd: Cmd) -> Result<(), String> {
     let req = match cmd {
         Cmd::Ui => return spawn_ui(),
         Cmd::Daemon => return exec_daemon(),
-        Cmd::Doctor { report: true } => return doctor::run_full(),
-        Cmd::Doctor { report: false } => return doctor::run(),
+        Cmd::Doctor {
+            report: true,
+            stdout,
+        } => return doctor::run_full(stdout),
+        Cmd::Doctor { report: false, .. } => return doctor::run(),
         Cmd::Quit => return quit(&ipc::socket_path()),
         Cmd::Clip => Request::Clip,
         Cmd::Status => Request::Status,
@@ -276,9 +282,30 @@ mod tests {
         assert_eq!(cli.command.unwrap_or(Cmd::Ui), Cmd::Ui);
 
         let doctor = Cli::try_parse_from(["revry", "doctor"]).unwrap();
-        assert_eq!(doctor.command, Some(Cmd::Doctor { report: false }));
+        assert_eq!(
+            doctor.command,
+            Some(Cmd::Doctor {
+                report: false,
+                stdout: false
+            })
+        );
         let full = Cli::try_parse_from(["revry", "doctor", "--report"]).unwrap();
-        assert_eq!(full.command, Some(Cmd::Doctor { report: true }));
+        assert_eq!(
+            full.command,
+            Some(Cmd::Doctor {
+                report: true,
+                stdout: false
+            })
+        );
+        let out = Cli::try_parse_from(["revry", "doctor", "--report", "--stdout"]).unwrap();
+        assert_eq!(
+            out.command,
+            Some(Cmd::Doctor {
+                report: true,
+                stdout: true
+            })
+        );
+        assert!(Cli::try_parse_from(["revry", "doctor", "--stdout"]).is_err());
         let daemon = Cli::try_parse_from(["revry", "daemon"]).unwrap();
         assert_eq!(daemon.command, Some(Cmd::Daemon));
         let toggle = Cli::try_parse_from(["revry", "toggle"]).unwrap();

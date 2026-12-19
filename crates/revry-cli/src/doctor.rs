@@ -12,7 +12,8 @@ use revry_core::gnome;
 use revry_core::gpu::{self, PciGpu};
 use revry_core::ipc::{self, DaemonInfo, Request, Response, StatusInfo};
 use revry_core::profile::{GpuProfile, ProfileSet, Vendor};
-use revry_core::report::{home_and_user, newest_clip, redact};
+use revry_core::redact::{Identity, redact};
+use revry_core::report::newest_clip;
 
 const IPC_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -122,7 +123,10 @@ impl DoctorReport {
 
 pub fn run() -> Result<(), String> {
     let report = collect();
-    print!("{}", report.format_paste_ready());
+    print!(
+        "{}",
+        redact(&report.format_paste_ready(), &Identity::detect())
+    );
     Ok(())
 }
 
@@ -960,15 +964,84 @@ fn yes_no(b: bool) -> &'static str {
 
 const LOG_TAIL_LINES: usize = 300;
 
+const FILE_LOG_LINES: usize = 5000;
+
 /// `revry doctor --report`: the paste-ready block plus everything a bug
-/// report needs, with the home folder and user name redacted.
-pub fn run_full() -> Result<(), String> {
-    print!("{}", redact(&full_report(), &home_and_user()));
+/// report needs, with names, paths and addresses redacted once at the end.
+/// Writes `revry-report-<time>.txt` (Desktop, else here) unless `stdout`.
+pub fn run_full(stdout: bool) -> Result<(), String> {
+    let text = redact(&full_report(), &Identity::detect());
+    if stdout {
+        print!("{text}");
+        return Ok(());
+    }
+    let name = format!(
+        "revry-report-{}.txt",
+        jiff::Zoned::now().strftime("%Y%m%d-%H%M%S")
+    );
+    let desktop = env_nonempty(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .map(|h| PathBuf::from(h).join("Desktop"))
+        .filter(|d| d.is_dir());
+    let path = desktop.unwrap_or_default().join(name);
+    std::fs::write(&path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    println!("Report written to {}", path.display());
     Ok(())
 }
 
+fn report_header() -> String {
+    format!(
+        "Revry report\nRevry {}\nOS: {} {}\nTime: {}\n\
+         Names, paths and addresses are replaced with <user>, <host>, ~, <ip>\n",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        jiff::Zoned::now().strftime("%Y-%m-%d %H:%M:%S %:z"),
+    )
+}
+
+/// The log of `name` with its `.old` file before it, newest last.
+fn full_log(state: &Path, name: &str) -> String {
+    let cur = state.join(name);
+    let old = cur.with_extension("log.old");
+    let both = [old, cur]
+        .iter()
+        .filter_map(|p| std::fs::read(p).ok())
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .collect::<Vec<_>>()
+        .join("\n");
+    tail_lines(&both, FILE_LOG_LINES)
+}
+
+fn crash_dumps(state: &Path) -> String {
+    let mut lines: Vec<String> = std::fs::read_dir(state.join("crashes"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| {
+            let size = e.metadata().map_or(0, |m| m.len());
+            format!("{} ({} KiB)", e.file_name().to_string_lossy(), size / 1024)
+        })
+        .collect();
+    lines.sort();
+    if lines.is_empty() {
+        return "none".into();
+    }
+    lines.push(
+        "Dump contents are not included (they hold raw memory); share them privately on request."
+            .into(),
+    );
+    lines.join("\n")
+}
+
 fn full_report() -> String {
-    let mut out = collect().format_paste_ready();
+    // The app asks for the short form (it adds the clip section itself).
+    let extended = env_nonempty("REVRY_REPORT_NO_CLIP").is_none();
+    let mut out = if extended {
+        report_header() + "\n"
+    } else {
+        String::new()
+    };
+    out += &collect().format_paste_ready();
     let state = config::state_dir();
     let log = read_tail(&state.join("revry-daemon.log"), LOG_TAIL_LINES);
     let line_with = |needle: &str, missing: &str| {
@@ -1006,7 +1079,28 @@ fn full_report() -> String {
     if env_nonempty("REVRY_REPORT_NO_CLIP").is_none() {
         section(&mut out, "Newest clip", &newest_clip_summary());
     }
-    section(&mut out, "Daemon log (last 300 lines)", &log);
+    if extended {
+        let active = revry_core::debug::active();
+        let active = if active.is_empty() {
+            "none".into()
+        } else {
+            active.join("\n")
+        };
+        section(&mut out, "Debug modes", &active);
+        section(&mut out, "Crash dumps", &crash_dumps(&state));
+        section(
+            &mut out,
+            "Daemon log (last 5000 lines)",
+            &full_log(&state, "revry-daemon.log"),
+        );
+        section(
+            &mut out,
+            "UI log (last 5000 lines)",
+            &full_log(&state, "revry-ui.log"),
+        );
+    } else {
+        section(&mut out, "Daemon log (last 300 lines)", &log);
+    }
     out
 }
 
@@ -1018,6 +1112,10 @@ fn read_tail(path: &Path, n: usize) -> String {
     let text = std::fs::read(path)
         .map(|b| String::from_utf8_lossy(&b).into_owned())
         .unwrap_or_default();
+    tail_lines(&text, n)
+}
+
+fn tail_lines(text: &str, n: usize) -> String {
     let lines: Vec<&str> = text.lines().collect();
     if lines.is_empty() {
         return "no log".into();
