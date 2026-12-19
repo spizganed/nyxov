@@ -13,6 +13,7 @@ pkill -x Discord; pkill -x spotify; pkill -f '/opt/spotify|spotify-launcher'
 sudo -n cpupower frequency-set -g performance >/dev/null 2>&1
 sudo -n nvidia-smi -pm 1 >/dev/null 2>&1
 "$S/guard.sh" clean || exit 1
+pgrep -x steam >/dev/null || { echo "FAIL Steam is not running: CS2 aborts without it"; exit 1; }
 [ -S /tmp/.ydotool_socket ] || { sudo -n sh -c "nohup ydotoold --socket-path=/tmp/.ydotool_socket --socket-own=$(id -u):$(id -g) >/tmp/ydotoold.log 2>&1 &"; sleep 2; }
 declare -A n VAR=(
   [base]="revry"
