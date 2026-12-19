@@ -971,11 +971,11 @@ fn full_report() -> String {
     let mut out = collect().format_paste_ready();
     let state = config::state_dir();
     let log = read_tail(&state.join("revry-daemon.log"), LOG_TAIL_LINES);
-    let line_with = |needle: &str| {
+    let line_with = |needle: &str, missing: &str| {
         log.lines()
             .rev()
             .find(|l| l.contains(needle))
-            .unwrap_or("none in the log tail")
+            .unwrap_or(missing)
             .to_string()
     };
     section(&mut out, "System", &system_summary());
@@ -986,8 +986,11 @@ fn full_report() -> String {
         &format!(
             "{}\n{}",
             // The pipeline line, not the config dump (it holds `capture: Desktop`).
-            line_with("pipeline: capture: "),
-            line_with("frames dropped in the last")
+            line_with(
+                "pipeline: capture: ",
+                "capture: no pipeline line in the log tail"
+            ),
+            line_with("frames dropped in the last", "drops: none in the log tail")
         ),
     );
     let cfg = |p: PathBuf| std::fs::read_to_string(p).unwrap_or_else(|_| "missing".into());

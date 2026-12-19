@@ -57,6 +57,10 @@ const SIZE_MARGIN: f64 = 0.97;
 const RETRY_MARGIN: f64 = 0.95;
 /// Most extra video encodes after a size target is missed.
 const MAX_RETRIES: usize = 2;
+/// A first try below this share of the target runs once more at a higher
+/// bitrate. VBR undershoots: a CS2 clip at 1080p60 came out at 57 % of
+/// 10 MB on NVENC and SVT-AV1 (2026-12-19).
+const UNDERSHOOT_RETRY: f64 = 0.80;
 /// Share of the progress range for each try (first try, then each retry).
 const TRY_SPANS: [(f32, f32); MAX_RETRIES + 1] = [(0.0, 0.7), (0.7, 0.15), (0.85, 0.15)];
 /// Lowest video bitrate in kbit/s. A lower target is an error.
@@ -1616,6 +1620,9 @@ fn shrink_inner(
                     ),
                 )
             };
+            // The first try, kept while a fill-up retry runs: if that one
+            // overshoots, the first try is the result.
+            let mut first_try: Option<(PathBuf, u64)> = None;
             let mut prog = Progress {
                 cb: progress,
                 base: 0.0,
@@ -1696,6 +1703,20 @@ fn shrink_inner(
                 // A size target is a hard limit. Encoders overshoot, so
                 // encode the video again with a lower bitrate.
                 let Rate::Vbr { kbps } = rate;
+                if output_bytes > target
+                    && let Some((kept, bytes)) = first_try.take()
+                {
+                    std::fs::copy(&kept, output)
+                        .map_err(|e| ShrinkError::BadInput(format!("restore first try: {e}")))?;
+                    (prog.cb)(1.0);
+                    return Ok(ShrinkReport {
+                        output_bytes: bytes,
+                        encoder: c.encoder,
+                        two_pass,
+                        retries: retry as u32,
+                        plan: Some(plan),
+                    });
+                }
                 if output_bytes > target {
                     let missed = ShrinkError::TargetMissed {
                         bytes: output_bytes,
@@ -1720,6 +1741,21 @@ fn shrink_inner(
                         }
                     };
                     rate = Rate::Vbr { kbps: next };
+                    continue;
+                }
+                if retry == 0
+                    && kbps == budget_kbps
+                    && (output_bytes as f64) < target as f64 * UNDERSHOOT_RETRY
+                    && let Some(next) =
+                        retry_video_kbps(kbps, target, output_bytes, measured, probe.duration_s)
+                {
+                    let kept = tmp.0.join("first-try");
+                    std::fs::copy(output, &kept)
+                        .map_err(|e| ShrinkError::BadInput(format!("keep first try: {e}")))?;
+                    first_try = Some((kept, output_bytes));
+                    rate = Rate::Vbr {
+                        kbps: next.min(MAX_VIDEO_KBPS),
+                    };
                     continue;
                 }
                 (prog.cb)(1.0);
