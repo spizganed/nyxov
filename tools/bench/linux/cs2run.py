@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""cs2run.py <none|revry|obs> <tag>: one hands-off CS2 Dust2 benchmark pass on Linux.
+Starts the recorder, launches CS2 on the benchmark map, measures recorder CPU/PSS and GPU temp
+between "VProfLite started" and "FPS: Avg=", saves a clip, stops everything. Appends a CSV row.
+Needs env.sh sourced and guard.sh clean done. Steam must be running."""
+import argparse, csv, json, os, re, subprocess as sp, time
+B = os.path.expanduser("~/revry-bench")
+LOG = os.path.expanduser("~/.local/share/Steam/steamapps/common/Counter-Strike Global Offensive/game/csgo/console.log")
+ap = argparse.ArgumentParser(); ap.add_argument("app"); ap.add_argument("tag")
+ap.add_argument("--csv", default=f"{B}/results/cs2.csv")
+ap.add_argument("--env", action="append", default=[], help="K=V for the revry daemon (debug modes)")
+ap.add_argument("--audio-apps", type=int, default=0, help="N named mpv audio apps into a silent null sink")
+ap.add_argument("--midsave", type=float, default=0, help="revry: save a clip this many s into the map run")
+ap.add_argument("--split", choices=["0", "1"], help="set revry audio_split for this run")
+a = ap.parse_args()
+RUN = f"{B}/results/{a.tag}"; OUT = f"{RUN}/clips"; os.makedirs(OUT, exist_ok=True)
+TCK = os.sysconf("SC_CLK_TCK")
+def sh(c): return sp.run(c, shell=True, capture_output=True, text=True).stdout
+def tree(pid):
+    out, todo = set(), [pid]
+    while todo:
+        p = todo.pop(); out.add(p)
+        try:
+            for t in os.listdir(f"/proc/{p}/task"):
+                todo += [int(c) for c in open(f"/proc/{p}/task/{t}/children").read().split()]
+        except OSError: pass
+    return out
+def ticks(p):
+    try: s = open(f"/proc/{p}/stat").read().rsplit(")", 1)[1].split(); return int(s[11]) + int(s[12])
+    except OSError: return None
+def pss(pids):
+    out = sh("sudo -n cat " + " ".join(f"/proc/{p}/smaps_rollup" for p in pids) + " 2>/dev/null")
+    return sum(int(l.split()[1]) for l in out.splitlines() if l.startswith("Pss:")) / 1024
+def gpu():
+    v = sh("nvidia-smi --query-gpu=temperature.gpu,utilization.gpu,utilization.encoder --format=csv,noheader,nounits").split(",")
+    return [float(x) for x in v]
+
+env = dict(os.environ); proc = None; renv = None
+GEN = [("Music", "anoisesrc=c=pink:a=0.3"), ("Voice", "sine=f=220,tremolo=f=4:d=0.9"),
+       ("Browser", "anoisesrc=c=brown:a=0.3"), ("Chat", "sine=f=660,tremolo=f=6:d=0.8")]
+gens = []
+if a.audio_apps:
+    if "revry_bench_sink" not in sh("pactl list short sinks"):
+        sh("pactl load-module module-null-sink sink_name=revry_bench_sink")
+    for name, src in GEN[:a.audio_apps]:
+        gens.append(sp.Popen(["mpv", "--no-video", "--really-quiet", "--loop=inf", f"--audio-client-name={name}",
+                              "--audio-device=pulse/revry_bench_sink", f"av://lavfi:{src}"]))
+    time.sleep(2)
+if a.app == "revry":
+    cfg = f"{B}/revry-cfg"; t = open(f"{cfg}/revry/config.toml").read()
+    t = re.sub(r'(?m)^save_dir = .*$', f'save_dir = "{OUT}"', t)
+    t = re.sub(r'(?m)^audio_split = .*$', f'audio_split = {"false" if a.split == "0" else "true"}', t)
+    open(f"{cfg}/revry/config.toml", "w").write(t)
+    os.makedirs(f"{RUN}/rt", mode=0o700, exist_ok=True)
+    renv = dict(env, XDG_CONFIG_HOME=cfg, XDG_STATE_HOME=f"{RUN}/state", XDG_RUNTIME_DIR=f"{RUN}/rt")
+    renv.update(kv.split("=", 1) for kv in a.env)
+    proc = sp.Popen([f"{B}/bin/revry-daemon"], env=renv, stdout=open(f"{RUN}/app.log", "w"), stderr=sp.STDOUT)
+elif a.app == "obs":
+    ini = os.path.expanduser("~/.config/obs-studio/basic/profiles/Bench/basic.ini"); t = open(ini).read()
+    open(ini, "w").write(re.sub(r'(?m)^RecFilePath=.*$', f'RecFilePath={OUT}', t))
+    proc = sp.Popen(["obs", "--startreplaybuffer", "--minimize-to-tray", "--disable-shutdown-check",
+                     "--disable-updater", "--profile", "Bench", "--collection", "Bench"],
+                    env=dict(env, QT_QPA_PLATFORM="wayland"), cwd="/usr/bin",
+                    stdout=open(f"{RUN}/app.log", "w"), stderr=sp.STDOUT)
+time.sleep(5 if proc else 0)
+if proc and proc.poll() is not None: raise SystemExit(f"{a.app} exited early, see {RUN}/app.log")
+
+start = os.path.getsize(LOG) if os.path.exists(LOG) else 0
+TYPE_MAP = ("export YDOTOOL_SOCKET=/tmp/.ydotool_socket; xdotool windowactivate $(xdotool search --class cs2 | head -1);"
+            " sleep 1; ydotool key 41:1 41:0; sleep 1; ydotool type 'map_workshop 3240880604 de_dust2';"
+            " ydotool key 28:1 28:0; sleep 1; ydotool key 41:1 41:0")
+reused = bool(sh("pgrep -x cs2"))
+if reused:  # keep the game open: type the map command into the console (menu binds do not fire)
+    sh(TYPE_MAP)
+else:
+    sp.run("systemctl --user reset-failed cs2-bench 2>/dev/null; systemctl --user stop cs2-bench 2>/dev/null", shell=True)
+    sp.run(["systemd-run", "--user", "--unit=cs2-bench", f"{B}/scripts/cs2-launch.sh",
+            "+map_workshop", "3240880604", "de_dust2"], capture_output=True)
+def new_log():
+    try:
+        with open(LOG, "rb") as f:
+            if os.path.getsize(LOG) < start: f.seek(0)  # CS2 rewrote the log
+            else: f.seek(start)
+            return f.read().decode(errors="replace")
+    except OSError: return ""
+last, acc, mem, temps, gutil, enc = {}, 0, [], [], [], []
+def threads(pid):
+    out = {}
+    try:
+        for t in os.listdir(f"/proc/{pid}/task"):
+            try:
+                st = open(f"/proc/{pid}/task/{t}/stat").read(); name = st[st.index("(") + 1:st.rindex(")")]
+                f = st.rsplit(")", 1)[1].split(); out[t] = (name, int(f[11]) + int(f[12]))
+            except (OSError, ValueError): pass
+    except OSError: pass
+    return out
+th0 = None
+started = None; res = None; i = 0; midsaved = None; t_end = time.time() + 420
+while time.time() < t_end:
+    time.sleep(1); txt = new_log()
+    m = re.search(r"FPS: Avg=([\d.]+), P1=([\d.]+)", txt)
+    if m: res = (float(m[1]), float(m[2])); break
+    if reused and started is None and i == 0 and time.time() > t_end - 400 and "Loading (de_dust2" not in txt:
+        sh(TYPE_MAP); i = 1  # one retry: the console was open, so the first ` closed it
+    if started is None and "VProfLite started" in txt:
+        started = time.time(); th0 = threads(proc.pid) if proc else None
+    if started is None: continue
+    if a.midsave and a.app == "revry" and not midsaved and time.time() - started >= a.midsave:
+        sp.run([f"{B}/bin/revry", "clip"], env=renv, capture_output=True, timeout=60); midsaved = time.time()
+    for p in (tree(proc.pid) if proc else ()):
+        v = ticks(p)
+        if v is None: continue
+        if p in last: acc += v - last[p]
+        last[p] = v
+    g = gpu(); temps.append(g[0]); gutil.append(g[1]); enc.append(g[2])
+    if proc and i % 10 == 0: mem.append(pss(tree(proc.pid)))
+    i += 1
+win = time.time() - started if started else 0
+if proc and th0:
+    th1, by = threads(proc.pid), {}
+    for t, (name, v) in th1.items():
+        by[name] = by.get(name, 0) + v - th0.get(t, (name, 0))[1]
+    with open(f"{RUN}/threads.txt", "w") as f:
+        for name, v in sorted(by.items(), key=lambda x: -x[1]):
+            f.write(f"{100 * v / TCK / win:6.2f}%  {name}\n")
+save = ""
+if proc and res:
+    if a.app == "revry":
+        r = sp.run([f"{B}/bin/revry", "clip"], env=renv, capture_output=True, text=True, timeout=60)
+        save = f"rc={r.returncode}"
+    elif a.app == "obs":
+        from websockets.sync.client import connect
+        with connect("ws://127.0.0.1:4455") as w:
+            json.loads(w.recv())
+            w.send(json.dumps({"op": 1, "d": {"rpcVersion": 1}})); json.loads(w.recv())
+            w.send(json.dumps({"op": 6, "d": {"requestType": "SaveReplayBuffer", "requestId": "s"}})); save = str(json.loads(w.recv())["d"]["requestStatus"]["result"])
+    sizes, t_save = None, time.time() + 20  # wait until a clip exists and stops growing
+    while time.time() < t_save:
+        time.sleep(1)
+        now = [os.path.getsize(f"{OUT}/{c}") for c in os.listdir(OUT)]
+        if now and now == sizes: break
+        sizes = now
+time.sleep(2)  # back to the menu
+if proc:
+    if a.app == "revry": sp.run([f"{B}/bin/revry", "quit"], env=renv, capture_output=True, timeout=30)
+    else: proc.terminate()
+    try: proc.wait(timeout=20)
+    except sp.TimeoutExpired: proc.kill(); proc.wait()
+for g in gens: g.terminate()
+row = dict(tag=a.tag, app=a.app, env=" ".join(a.env), audio_apps=a.audio_apps, split=a.split or "", time=time.strftime("%F %T"),
+           avg=res[0] if res else "", p1=res[1] if res else "",
+           app_cpu_pct=round(100 * acc / TCK / win, 1) if proc and win else "",
+           pss_mb=round(max(mem), 0) if mem else "", gpu_util=round(sum(gutil) / len(gutil), 1) if gutil else "",
+           nvenc_util=round(sum(enc) / len(enc), 1) if enc else "", temp_max=max(temps) if temps else "",
+           window_s=round(win, 1), clips=len(os.listdir(OUT)), save=save)
+new = not os.path.exists(a.csv)
+with open(a.csv, "a", newline="") as f:
+    w = csv.DictWriter(f, fieldnames=list(row)); new and w.writeheader(); w.writerow(row)
+print(json.dumps(row), flush=True)

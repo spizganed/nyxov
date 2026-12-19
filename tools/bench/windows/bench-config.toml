@@ -1,0 +1,20 @@
+save_dir = 'C:\revry-bench\clips'
+organize_by_game = false
+container = "mkv"
+audio_split = true
+record_mic = true
+save_cue = true
+cue_sound = "chime"
+cue_volume = 100
+notify = false
+buffer_seconds = 30
+
+[capture]
+mode = "desktop"
+monitor = "active"
+
+[hotkey]
+save_clip = "Home"
+toggle_buffer = "Alt+F8"
+toggle_recording = "Alt+F7"
+evdev = false

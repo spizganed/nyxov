@@ -90,7 +90,10 @@ To compare Revry settings with each other, a faster method measures a fixed wind
 - One PC, one NVIDIA GPU, one resolution. AMD and Intel GPUs and 1440p or 4K are not measured.
 - One game.
 - OBS Studio is the main comparison. Other recorders (Medal.tv, NVIDIA App, SteelSeries GG) were measured only in the older Valorant round.
-- The bench scripts are not in the repository yet.
+
+## Scripts
+
+The automation for both systems is in [tools/bench](../tools/bench/README.md): the CS2 runner, edge tests (resolution change, audio device swap, HDR, alt-tab), the feature test, the soak, the memory breakdown and the clip integrity check.
 
 ## Results
 
