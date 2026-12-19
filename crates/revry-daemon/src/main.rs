@@ -52,8 +52,6 @@ fn main() -> ExitCode {
         // SAFETY: no thread runs yet.
         unsafe { revry_core::debug::apply_config(&c.debug) };
     }
-    #[cfg(target_os = "linux")]
-    egl_nvidia_only();
     revry_core::logger::init("revry-daemon");
     set_process_name();
     if args.shrink_job {
@@ -197,38 +195,4 @@ fn set_process_name() {
         // it to 15 bytes.
         unsafe { libc::prctl(libc::PR_SET_NAME, name.as_ptr()) };
     }
-}
-
-/// On a PC with only NVIDIA GPUs on the NVIDIA driver, glvnd still loads
-/// Mesa's EGL (libgallium and libLLVM, about 7 MB) when the CUDA importer
-/// lists EGL devices. Point glvnd at the NVIDIA vendor file only. A PC with
-/// another GPU, or a user or Flatpak choice, keeps the default.
-#[cfg(target_os = "linux")]
-fn egl_nvidia_only() {
-    use std::path::Path;
-    const VAR: &str = "__EGL_VENDOR_LIBRARY_FILENAMES";
-    if std::env::var_os(VAR).is_some()
-        || std::env::var_os("__EGL_VENDOR_LIBRARY_DIRS").is_some()
-        || !Path::new("/sys/module/nvidia").exists()
-    {
-        return;
-    }
-    let gpus = revry_core::gpu::probe_system();
-    if gpus.is_empty()
-        || gpus
-            .iter()
-            .any(|g| g.vendor() != Some(revry_core::profile::Vendor::Nvidia))
-    {
-        return;
-    }
-    let Some(file) = [
-        "/etc/glvnd/egl_vendor.d/10_nvidia.json",
-        "/usr/share/glvnd/egl_vendor.d/10_nvidia.json",
-    ]
-    .into_iter()
-    .find(|p| Path::new(p).exists()) else {
-        return;
-    };
-    // SAFETY: called from `main` before any thread starts.
-    unsafe { std::env::set_var(VAR, file) };
 }
