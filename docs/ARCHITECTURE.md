@@ -31,7 +31,7 @@ Who starts the daemon:
 Clip save:
 
 1. The user presses the hotkey, selects "Save clip" in the tray, or runs `revry clip`.
-2. The daemon copies the ring buffer (a snapshot) and writes it to `Revry_YYYY-MM-DD_HH-MM-SS.mkv` in a worker thread.
+2. The daemon copies the ring buffer (a snapshot) and writes it to `Revry_YYYY-MM-DD_HH-MM-SS.mkv` in a worker thread. The snapshot ends every stream at the shorter of the audio and video ends (`trim_end`), so the tracks finish together: audio lags the clock by the mixer latency, video by the encoder queue. An audio track whose newest packet is over 1 s older than the rest (an app that went quiet) does not set the cut.
 3. The daemon sends the file path to the client, then plays a short chime.
 
 Profile resolve:
