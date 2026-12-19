@@ -198,6 +198,12 @@ fn collect() -> DoctorReport {
     let (pipewire_version, portal_screencast, portal_global_shortcuts) = {
         let pipewire_version = run_cmd("pipewire", &["--version"])
             .and_then(|out| parse_pipewire_version(&out))
+            .or_else(|| {
+                ldconfig_sonames()
+                    .iter()
+                    .any(|n| n.starts_with("libpipewire-0.3.so."))
+                    .then(|| "library present (pipewire binary not on PATH)".to_string())
+            })
             .unwrap_or_else(|| "not found".into());
         let portals = probe_portals();
         let (portal_screencast, portal_global_shortcuts) = match portals.note {
@@ -477,11 +483,169 @@ fn probe_ffmpeg() -> FfmpegInfo {
     }
     #[cfg(not(target_os = "windows"))]
     {
-        probe_ffmpeg_cli(Path::new("ffmpeg")).unwrap_or_else(|| FfmpegInfo {
-            version: "not found".into(),
-            encoders: None,
-        })
+        let cli = probe_ffmpeg_cli(Path::new("ffmpeg"));
+        let appdir = std::env::var("APPDIR")
+            .ok()
+            .filter(|d| d.len() > 1 && std::env::var_os("APPIMAGE").is_some());
+        let (sonames, in_image) = match appdir {
+            Some(dir) => (list_dir_sonames(&Path::new(&dir).join("usr/lib")), true),
+            None => (ldconfig_sonames(), false),
+        };
+        let mismatch = (!in_image)
+            .then(|| {
+                let daemon = std::env::current_exe().ok()?.with_file_name("revry-daemon");
+                let ldd = run_cmd_path(Path::new("ldd"), &[daemon.to_str()?])?;
+                ffmpeg_mismatch(&ldd, &sonames)
+            })
+            .flatten();
+        let libs = mismatch.or_else(|| {
+            ffmpeg_libs_line(&sonames).map(|l| match in_image {
+                true => format!("{l} (bundled in the AppImage)"),
+                false => l,
+            })
+        });
+        match (libs, cli) {
+            (Some(l), Some(c)) => FfmpegInfo {
+                version: format!("{l}; ffmpeg CLI {}", c.version),
+                encoders: c.encoders,
+            },
+            (Some(l), None) => FfmpegInfo {
+                version: l,
+                encoders: None,
+            },
+            (None, Some(c)) => c,
+            (None, None) => FfmpegInfo {
+                version: "not found".into(),
+                encoders: None,
+            },
+        }
     }
+}
+
+/// Sonames of the FFmpeg and PipeWire libraries that `ldconfig -p` lists.
+#[cfg(not(target_os = "windows"))]
+fn ldconfig_sonames() -> Vec<String> {
+    ["/sbin/ldconfig", "/usr/sbin/ldconfig", "ldconfig"]
+        .iter()
+        .find_map(|p| run_cmd(p, &["-p"]))
+        .map(|out| parse_ldconfig(&out))
+        .unwrap_or_default()
+}
+
+/// Sonames of the FFmpeg libraries in one folder (the AppImage's `usr/lib`).
+#[cfg(not(target_os = "windows"))]
+fn list_dir_sonames(dir: &Path) -> Vec<String> {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| is_av_lib(n))
+        .collect()
+}
+
+#[cfg(any(not(target_os = "windows"), test))]
+const FFMPEG_LIBS: [&str; 6] = [
+    "libavcodec",
+    "libavformat",
+    "libavfilter",
+    "libavutil",
+    "libswscale",
+    "libswresample",
+];
+
+#[cfg(any(not(target_os = "windows"), test))]
+fn is_av_lib(name: &str) -> bool {
+    FFMPEG_LIBS
+        .iter()
+        .any(|b| name.strip_prefix(b).is_some_and(|r| r.starts_with(".so.")))
+}
+
+/// FFmpeg and PipeWire sonames from `ldconfig -p` output. 32-bit entries
+/// (flags without an architecture) are skipped on 64-bit hosts.
+#[cfg(any(not(target_os = "windows"), test))]
+fn parse_ldconfig(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|line| {
+            let name = line.split_whitespace().next()?;
+            if !(is_av_lib(name) || name.starts_with("libpipewire-0.3.so.")) {
+                return None;
+            }
+            let flags = line.split('(').nth(1)?.split(')').next()?;
+            (!cfg!(target_pointer_width = "64") || flags.contains(',')).then(|| name.to_string())
+        })
+        .collect()
+}
+
+/// The highest `base.so.N` in `sonames`.
+#[cfg(any(not(target_os = "windows"), test))]
+fn newest_soname<'a>(sonames: &'a [String], base: &str) -> Option<&'a str> {
+    let prefix = format!("{base}.so.");
+    sonames
+        .iter()
+        .filter_map(|n| Some((n.strip_prefix(&prefix)?.parse::<u32>().ok()?, n.as_str())))
+        .max()
+        .map(|(_, n)| n)
+}
+
+/// FFmpeg release that ships this libavcodec major.
+#[cfg(any(not(target_os = "windows"), test))]
+fn ffmpeg_release(avcodec_major: u32) -> Option<u32> {
+    (60..=63)
+        .contains(&avcodec_major)
+        .then(|| avcodec_major - 54)
+}
+
+#[cfg(any(not(target_os = "windows"), test))]
+fn avcodec_release(soname: &str) -> Option<u32> {
+    ffmpeg_release(soname.strip_prefix("libavcodec.so.")?.parse().ok()?)
+}
+
+/// What the system offers: `libavcodec.so.62 (FFmpeg 8), libavformat.so.62, ...`.
+/// `None` without libavcodec.
+#[cfg(any(not(target_os = "windows"), test))]
+fn ffmpeg_libs_line(sonames: &[String]) -> Option<String> {
+    newest_soname(sonames, "libavcodec")?;
+    let parts: Vec<String> = FFMPEG_LIBS
+        .iter()
+        .map(|base| match newest_soname(sonames, base) {
+            Some(n) => match avcodec_release(n) {
+                Some(r) => format!("{n} (FFmpeg {r})"),
+                None => n.to_string(),
+            },
+            None => format!("{base} missing"),
+        })
+        .collect();
+    Some(parts.join(", "))
+}
+
+/// The libraries `ldd` reports as "not found" for the daemon, against what
+/// the system has. `None` when nothing is missing.
+#[cfg(any(not(target_os = "windows"), test))]
+fn ffmpeg_mismatch(ldd: &str, sonames: &[String]) -> Option<String> {
+    let mut parts = Vec::new();
+    let mut release = None;
+    for line in ldd.lines().filter(|l| l.contains("not found")) {
+        let needed = line.split_whitespace().next()?;
+        if !is_av_lib(needed) {
+            continue;
+        }
+        let base = needed.split(".so.").next()?;
+        let have = newest_soname(sonames, base).unwrap_or("no such library");
+        parts.push(format!("needs {needed}, system has {have}"));
+        release = release.or_else(|| avcodec_release(needed));
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    let fix = match release {
+        Some(r) => format!("install FFmpeg {r}"),
+        None => "install a matching FFmpeg".into(),
+    };
+    Some(format!(
+        "revry-daemon {} ({fix} or use the AppImage)",
+        parts.join("; ")
+    ))
 }
 
 #[cfg(any(not(target_os = "windows"), test))]
@@ -1302,6 +1466,71 @@ mod tests {
         let dirs = vaapi_driver_dirs(&env);
         assert_eq!(dirs[0], PathBuf::from("/opt/dri"));
         assert!(dirs.contains(&PathBuf::from("/usr/lib64/dri")));
+    }
+
+    const LDCONFIG: &str = "1234 libs found in cache `/etc/ld.so.cache'
+\tlibavcodec.so.63 (libc6,x86-64) => /usr/lib/libavcodec.so.63
+\tlibavcodec.so.62 (libc6,x86-64) => /usr/lib/libavcodec.so.62
+\tlibavcodec.so.62 (libc6) => /usr/lib32/libavcodec.so.62
+\tlibavformat.so.62 (libc6,x86-64) => /usr/lib/libavformat.so.62
+\tlibavutil.so.60 (libc6,x86-64) => /usr/lib/libavutil.so.60
+\tlibavcodec_extra.so.1 (libc6,x86-64) => /usr/lib/x
+\tlibpipewire-0.3.so.0 (libc6,x86-64) => /usr/lib/libpipewire-0.3.so.0
+\tlibz.so.1 (libc6,x86-64) => /usr/lib/libz.so.1
+";
+
+    #[test]
+    fn parses_ldconfig_and_builds_the_ffmpeg_line() {
+        let libs = parse_ldconfig(LDCONFIG);
+        if cfg!(target_pointer_width = "64") {
+            assert_eq!(libs.len(), 5);
+        }
+        assert!(libs.contains(&"libpipewire-0.3.so.0".to_string()));
+        assert_eq!(newest_soname(&libs, "libavcodec"), Some("libavcodec.so.63"));
+        let line = ffmpeg_libs_line(&libs).unwrap();
+        assert!(line.starts_with("libavcodec.so.63 (FFmpeg 9), libavformat.so.62, "));
+        assert!(line.ends_with("libswscale missing, libswresample missing"));
+        assert_eq!(ffmpeg_libs_line(&[]), None);
+    }
+
+    #[test]
+    fn maps_avcodec_majors_to_ffmpeg_releases() {
+        assert_eq!(ffmpeg_release(60), Some(6));
+        assert_eq!(ffmpeg_release(61), Some(7));
+        assert_eq!(ffmpeg_release(62), Some(8));
+        assert_eq!(ffmpeg_release(63), Some(9));
+        assert_eq!(ffmpeg_release(64), None);
+        assert_eq!(avcodec_release("libavcodec.so.62"), Some(8));
+        assert_eq!(avcodec_release("libavutil.so.60"), None);
+    }
+
+    #[test]
+    fn reports_missing_daemon_libraries() {
+        let ldd = "\tlinux-vdso.so.1 (0x00007ffc)\n\
+\tlibavcodec.so.62 => not found\n\
+\tlibavutil.so.60 => /usr/lib/libavutil.so.60 (0x00007f)\n\
+\tlibfoo.so.1 => not found\n";
+        let libs = parse_ldconfig(LDCONFIG);
+        let libs: Vec<String> = libs
+            .into_iter()
+            .filter(|n| n != "libavcodec.so.62")
+            .collect();
+        assert_eq!(
+            ffmpeg_mismatch(ldd, &libs).as_deref(),
+            Some(
+                "revry-daemon needs libavcodec.so.62, system has libavcodec.so.63 (install FFmpeg 8 or use the AppImage)"
+            )
+        );
+        assert_eq!(
+            ffmpeg_mismatch(ldd, &[]).as_deref(),
+            Some(
+                "revry-daemon needs libavcodec.so.62, system has no such library (install FFmpeg 8 or use the AppImage)"
+            )
+        );
+        assert_eq!(
+            ffmpeg_mismatch("\tlibavutil.so.60 => /x (0x1)\n", &libs),
+            None
+        );
     }
 
     #[test]
