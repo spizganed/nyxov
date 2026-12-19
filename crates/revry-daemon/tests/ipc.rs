@@ -92,7 +92,9 @@ fn synthetic_clip_round_trip() {
     let titles = ffprobe(&path, "stream_tags=title");
     assert_eq!(titles, ["All", "Mic"]);
     let dur: f64 = ffprobe(&path, "format=duration")[0].parse().unwrap();
-    assert!((3.0..=5.0).contains(&dur), "duration {dur}");
+    // The end is cut to the shorter of audio and video (audio lags the
+    // clock by the mixer latency), so a clip can be ~0.1 s under the buffer.
+    assert!((2.5..=5.0).contains(&dur), "duration {dur}");
 
     // A second daemon must not take over a live socket.
     assert!(bind(&sock).is_err());

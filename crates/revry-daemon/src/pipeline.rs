@@ -277,6 +277,7 @@ impl BufferHandle {
         for p in &mut snap.packets {
             p.stream_index = remap[p.stream_index];
         }
+        trim_end(&mut snap.packets);
         Some((snap, kept))
     }
 
@@ -1579,9 +1580,125 @@ fn synthetic_audio(tracks: &[Track], tx: &SyncSender<AudioChunk>, flags: &Flags)
     }
 }
 
+/// Cuts every stream to the shortest end so audio and video finish together.
+/// Stream ends are `max(pts + duration)`. Audio streams whose end trails the
+/// newest by over 1 s (a dynamic app track gone quiet) are ignored, or
+/// they would cut the whole clip. Audio at or past the cut is dropped. Video
+/// is dropped from the decode-order tail while its pts is at or past the cut,
+/// which never removes a reference of a kept packet. Does nothing without
+/// video, or if the cut would leave no video.
+fn trim_end(packets: &mut Vec<EncodedPacket>) {
+    // Times use the fixed time base: TIME_BASE_DEN ticks per second.
+    let stale = i64::from(revry_encode::TIME_BASE_DEN);
+    let mut ends: HashMap<usize, i64> = HashMap::new();
+    for p in packets.iter() {
+        let end = ends.entry(p.stream_index).or_insert(i64::MIN);
+        *end = (*end).max(p.pts + p.duration);
+    }
+    let (Some(&video_end), Some(&newest)) = (ends.get(&0), ends.values().max()) else {
+        return;
+    };
+    let cut = ends
+        .iter()
+        .filter(|&(&i, &end)| i == 0 || end >= newest - stale)
+        .map(|(_, &end)| end)
+        .min()
+        .unwrap_or(video_end);
+    let video_drop: Vec<usize> = packets
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, p)| p.stream_index == 0)
+        .take_while(|(_, p)| p.pts >= cut)
+        .map(|(i, _)| i)
+        .collect();
+    if video_drop.len() == packets.iter().filter(|p| p.stream_index == 0).count() {
+        return;
+    }
+    let mut i = 0;
+    packets.retain(|p| {
+        i += 1;
+        if p.stream_index == 0 {
+            !video_drop.contains(&(i - 1))
+        } else {
+            p.pts < cut
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn pkt(stream_index: usize, pts: i64, duration: i64) -> EncodedPacket {
+        EncodedPacket {
+            stream_index,
+            data: Arc::from(vec![0u8; 1]),
+            pts,
+            dts: pts,
+            duration,
+            keyframe: pts == 0,
+        }
+    }
+
+    fn pts_of(packets: &[EncodedPacket], stream: usize) -> Vec<i64> {
+        packets
+            .iter()
+            .filter(|p| p.stream_index == stream)
+            .map(|p| p.pts)
+            .collect()
+    }
+
+    #[test]
+    fn trim_end_cuts_long_audio_to_video_end() {
+        let mut v = vec![
+            pkt(0, 0, 10),
+            pkt(1, 0, 10),
+            pkt(0, 10, 10),
+            pkt(1, 10, 10),
+            pkt(1, 20, 10),
+        ];
+        trim_end(&mut v);
+        assert_eq!(pts_of(&v, 0), vec![0, 10]);
+        assert_eq!(pts_of(&v, 1), vec![0, 10]);
+    }
+
+    #[test]
+    fn trim_end_cuts_long_video_tail_in_decode_order() {
+        // Decode order with B-frames: pts 0, 30, 10, 20, 40(b), 50.
+        let mut v = vec![
+            pkt(0, 0, 10),
+            pkt(0, 30, 10),
+            pkt(0, 10, 10),
+            pkt(1, 0, 10),
+            pkt(1, 10, 10),
+            pkt(1, 20, 10),
+            pkt(0, 20, 10),
+            pkt(0, 50, 10),
+            pkt(0, 40, 10),
+        ];
+        trim_end(&mut v);
+        assert_eq!(pts_of(&v, 0), vec![0, 30, 10, 20]);
+        assert_eq!(pts_of(&v, 1), vec![0, 10, 20]);
+    }
+
+    #[test]
+    fn trim_end_ignores_stale_quiet_track() {
+        let sec = i64::from(revry_encode::TIME_BASE_DEN);
+        let mut v = vec![pkt(0, 0, 10 * sec), pkt(1, 0, 10 * sec), pkt(2, 0, sec)];
+        trim_end(&mut v);
+        assert_eq!(v.len(), 3);
+    }
+
+    #[test]
+    fn trim_end_without_video_or_packets_is_a_noop() {
+        let mut v: Vec<EncodedPacket> = Vec::new();
+        trim_end(&mut v);
+        assert!(v.is_empty());
+        let mut v = vec![pkt(1, 0, 10), pkt(2, 0, 5)];
+        trim_end(&mut v);
+        assert_eq!(v.len(), 2);
+    }
 
     #[test]
     fn snapshot_leaves_out_silent_dynamic_tracks() {
