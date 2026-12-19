@@ -29,6 +29,12 @@ def probe(path):
     return streams, by
 
 
+def holes_ms(pk):
+    """Silence between packets: next start minus (start + duration) of the previous one.
+    Container-independent: MP4 stores Opus priming in a longer first packet, which is no hole."""
+    return [(b[0] - a[0] - (a[1] or 0)) * 1000 for a, b in zip(pk, pk[1:])]
+
+
 def gaps_ms(pk):
     return [(b[0] - a[0]) * 1000 for a, b in zip(pk, pk[1:])]
 
@@ -101,12 +107,13 @@ def check(path, do_freeze):
         as0, ae = span(ap, 0.02)
         ds, dl = (as0 - vs0) * 1000, ((ae - as0) - vlen) * 1000
         ag = max(gaps_ms(ap), default=0)
+        hole = max(holes_ms(ap), default=0)
         if abs(ds) > AV_START_TOL_MS:
             fails.append(f"audio {title} start {ds:+.0f}ms")
         if abs(dl) > AV_LEN_TOL_MS:
             fails.append(f"audio {title} len {dl:+.0f}ms")
-        if ag >= AUDIO_MAX_GAP_MS:
-            fails.append(f"audio {title} maxgap {ag:.0f}ms")
+        if hole >= AUDIO_MAX_GAP_MS - 20.0:
+            fails.append(f"audio {title} hole {hole:.0f}ms")
         parts.append(f"{title} ({a.get('codec_name')}) start{ds:+.0f}ms len{dl:+.0f}ms maxgap={ag:.0f}ms")
     lines.append("audio " + (" | ".join(parts) if parts else "none"))
     return fails, lines
