@@ -3,12 +3,12 @@
 # release build, cargo-packager. It runs in a podman container, so the host
 # distribution does not matter.
 # Usage: tools/build-appimage.sh
-# Output: target-appimage/packager/Revry_<version>_x86_64.AppImage (also a .deb).
+# Output: target-appimage/packager/Nyxov_<version>_x86_64.AppImage (also a .deb).
 # The container keeps the cargo home and the build in target-appimage/, so
 # the next run is incremental.
 set -euo pipefail
 REPO=$(cd "$(dirname "$0")/.." && pwd)
-IMAGE=localhost/revry-u2604-build
+IMAGE=localhost/nyxov-u2604-build
 OUT=$REPO/target-appimage
 
 # The build image: Ubuntu 26.04 with the packages of release.yml.
@@ -39,7 +39,7 @@ podman run --rm \
       curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
     fi
     command -v cargo-packager > /dev/null || cargo install --locked --version 0.11.8 cargo-packager
-    cargo build --release --locked -p revry-cli -p revry-daemon -p revry-ui
+    cargo build --release --locked -p nyxov-cli -p nyxov-daemon -p nyxov-ui
     # cargo-packager 0.11 writes its AppRun with mode 0764, and appimagetool
     # refuses it. A file that exists is kept, so seed it with mode 0755.
     d=/root/.cache/.cargo-packager/AppImage

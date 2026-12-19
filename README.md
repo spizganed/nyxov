@@ -1,24 +1,24 @@
 <p align="center">
-  <img src="assets/icons/hicolor/256x256.png" alt="Revry icon" width="128">
+  <img src="assets/icons/hicolor/256x256.png" alt="Nyxov icon" width="128">
 </p>
 
-<h1 align="center">Revry</h1>
+<h1 align="center">Nyxov</h1>
 
 <p align="center">Fast, lightweight instant-replay clip recorder for Linux and Windows.</p>
 
-<p align="center"><a href="https://spizganed.github.io/revry/"><b>Website</b></a> · <a href="https://github.com/spizganed/revry/releases/latest"><b>Download</b></a></p>
+<p align="center"><a href="https://spizganed.github.io/nyxov/"><b>Website</b></a> · <a href="https://github.com/spizganed/nyxov/releases/latest"><b>Download</b></a></p>
 
 <p align="center">
-  <a href="https://github.com/spizganed/revry/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/spizganed/revry"></a>
-  <a href="https://github.com/spizganed/revry/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/spizganed/revry/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/spizganed/nyxov/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/spizganed/nyxov"></a>
+  <a href="https://github.com/spizganed/nyxov/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/spizganed/nyxov/actions/workflows/ci.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
 </p>
 
 <p align="center">
-  <img src="docs/media/library-oled.png" alt="Revry clip library (OLED theme)" width="800">
+  <img src="docs/media/library-oled.png" alt="Nyxov clip library (OLED theme)" width="800">
 </p>
 
-Revry keeps the last few minutes of your screen and sound in memory. When something great happens, press one key and it becomes a clip. No in-game overlay, no account, and nothing runs in the UI when the window is closed.
+Nyxov keeps the last few minutes of your screen and sound in memory. When something great happens, press one key and it becomes a clip. No in-game overlay, no account, and nothing runs in the UI when the window is closed.
 
 Linux and Windows are both first-class: one codebase, native capture on each, the same app and the same features.
 
@@ -28,13 +28,13 @@ Fast and light on every system, by using what each platform already does best, w
 
 - **Native paths everywhere.** Windows: Windows.Graphics.Capture, WASAPI per-app audio, RegisterHotKey. Linux: the desktop's ScreenCast portal with zero-copy DMA-BUF frames, PipeWire per-app audio, the GlobalShortcuts portal (X11 and evdev as fallbacks).
 - **Hardware encoding.** NVENC on NVIDIA, VA-API on Linux and AMF or Quick Sync on Windows for AMD and Intel (AMD and Intel not tested yet). The replay buffer stays in memory as encoded video, not raw frames.
-- **Nothing in the game.** No overlay, no injection, no hooks: Revry records the screen the way the desktop shares it.
+- **Nothing in the game.** No overlay, no injection, no hooks: Nyxov records the screen the way the desktop shares it.
 - **A real app, not a debug panel.** Clip editor, per-app audio tracks, shrink to size, share links, a library, themes and 18 languages, on a GPU-drawn UI that costs nothing when its window is closed.
 - **Measured, not claimed.** Every performance number comes from a repeatable benchmark on both systems ([method](docs/BENCHMARKS.md)).
 
 ## Privacy
 
-Revry works fully offline. It has no account, no telemetry and no ads, and your clips stay on your PC.
+Nyxov works fully offline. It has no account, no telemetry and no ads, and your clips stay on your PC.
 
 It uses the network only for:
 - **Update checks:** one request a day to the GitHub API. Pick **Never check** in Settings to turn them off.
@@ -49,9 +49,9 @@ It uses the network only for:
 - **Global save key:** `Alt+F10` by default (`Alt+F9` on GNOME). A short chime and a notification confirm each clip.
 
 **Clips**
-- **Built-in editor:** trim the start and end, split the clip and cut out the parts you don't want, in a single-screen editor with Undo and Redo. Cuts are exact, and Revry only re-encodes when it has to. Full-screen preview.
-- **Audio per track:** mute any track or change its volume, for example turn the game down and your voice chat up. Revry remembers your levels.
-- **Built-in shrink:** one click makes a clip fit Discord's 10 MB (MP4, MKV or WebM), or pick 20, 50, 500 MB or your own size. If the size target is missed, Revry steps the resolution down. **Replace Original** swaps the clip for the shrunk file.
+- **Built-in editor:** trim the start and end, split the clip and cut out the parts you don't want, in a single-screen editor with Undo and Redo. Cuts are exact, and Nyxov only re-encodes when it has to. Full-screen preview.
+- **Audio per track:** mute any track or change its volume, for example turn the game down and your voice chat up. Nyxov remembers your levels.
+- **Built-in shrink:** one click makes a clip fit Discord's 10 MB (MP4, MKV or WebM), or pick 20, 50, 500 MB or your own size. If the size target is missed, Nyxov steps the resolution down. **Replace Original** swaps the clip for the shrunk file.
 - **Upload for a link:** Litterbox, Catbox or Gofile, no account. Or copy the clip and paste it into Discord.
 - **Library:** a grid of clips grouped by day, with search, filters, sort by date, name, size or length, stars, rename and batch delete. Opens faster from the tray.
 
@@ -66,23 +66,23 @@ It uses the network only for:
 
 How much in-game FPS each recorder costs while its replay buffer runs, and what it uses itself. Lower cost is better. Full method and how the runs stay fair: [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
-Test PC: Ryzen 5 5600X, RTX 2060, 16 GB RAM, 1920x1080 monitor. Game: Counter-Strike 2, the "CS2 FPS BENCHMARK DUST2" workshop map (a fixed flythrough, the same on both systems), Medium settings, uncapped FPS. Revry and OBS record with the same settings: HEVC NVENC, constant QP 22, preset p5, 2 B-frames, 30 s buffer, Opus audio, MKV. Runs alternate between no recorder, Revry and OBS. Both run in the tray with their windows closed (with the Revry window open, add about 120 MB for the UI). CPU is the share of one core.
+Test PC: Ryzen 5 5600X, RTX 2060, 16 GB RAM, 1920x1080 monitor. Game: Counter-Strike 2, the "CS2 FPS BENCHMARK DUST2" workshop map (a fixed flythrough, the same on both systems), Medium settings, uncapped FPS. Nyxov and OBS record with the same settings: HEVC NVENC, constant QP 22, preset p5, 2 B-frames, 30 s buffer, Opus audio, MKV. Runs alternate between no recorder, Nyxov and OBS. Both run in the tray with their windows closed (with the Nyxov window open, add about 120 MB for the UI). CPU is the share of one core.
 
 **Windows 11** (no recorder: 360.5 FPS, 1% low 163.4)
 
 | Recorder | FPS cost | 1% low cost | CPU | RAM (private) |
 |---|---|---|---|---|
-| **Revry 0.2.0** (in the tray, 7 runs) | **-8.7%** | **-13.9%** | **4-5%** | **472 MB** |
+| **Nyxov 0.2.0** (in the tray, 7 runs) | **-8.7%** | **-13.9%** | **4-5%** | **472 MB** |
 | OBS Studio 33 (in the tray, 2 runs) | -9.2% | -13.8% | 12% | 544 MB |
 
 **Linux (CachyOS, KDE Plasma 6 Wayland)** (no recorder: 232.2 FPS, 1% low 99.6)
 
 | Recorder | FPS cost | 1% low cost | CPU | RAM (PSS) |
 |---|---|---|---|---|
-| **Revry 0.2.0** (in the tray, 3 runs) | **-10.0%** | **-9.0%** | **5%** | **389 MB** |
+| **Nyxov 0.2.0** (in the tray, 3 runs) | **-10.0%** | **-9.0%** | **5%** | **389 MB** |
 | OBS Studio 33 (in the tray, 3 runs) | -15.0% | -13.5% | 46% | 590 MB |
 
-On Windows both recorders capture through Windows.Graphics.Capture and encode on NVENC, so their FPS cost is the same; Revry uses less than half the CPU and less memory. On Linux both capture through the desktop's screen-sharing portal, which accounts for most of the cost there. Saving a clip in the middle of a run costs no measurable FPS. A 2-hour run with a save every 10 minutes keeps memory flat.
+On Windows both recorders capture through Windows.Graphics.Capture and encode on NVENC, so their FPS cost is the same; Nyxov uses less than half the CPU and less memory. On Linux both capture through the desktop's screen-sharing portal, which accounts for most of the cost there. Saving a clip in the middle of a run costs no measurable FPS. A 2-hour run with a save every 10 minutes keeps memory flat.
 
 Older round (v0.1.0, Windows 11, Valorant Practice Range with some background apps open, no recorder: 463 FPS), the only numbers for these apps so far:
 
@@ -98,56 +98,56 @@ Game Bar was not measured: its background recording never started with Valorant.
 ## Screenshots
 
 <p align="center">
-  <img src="docs/media/editor-oled.png" alt="Revry clip editor (OLED theme)" width="800">
+  <img src="docs/media/editor-oled.png" alt="Nyxov clip editor (OLED theme)" width="800">
 </p>
 
 ## Install
 
-Get the file for your system from [GitHub Releases](https://github.com/spizganed/revry/releases/latest):
+Get the file for your system from [GitHub Releases](https://github.com/spizganed/nyxov/releases/latest):
 
 | Your system | Download | Install |
 | --- | --- | --- |
-| **Windows 11** | `Revry-<ver>-windows-x64-setup.exe` | Run the installer |
-| **Linux** (recommended) | `Revry-<ver>-x86_64.AppImage` | `chmod +x Revry-*.AppImage && ./Revry-*.AppImage` |
+| **Windows 11** | `Nyxov-<ver>-windows-x64-setup.exe` | Run the installer |
+| **Linux** (recommended) | `Nyxov-<ver>-x86_64.AppImage` | `chmod +x Nyxov-*.AppImage && ./Nyxov-*.AppImage` |
 
-Both update themselves from inside the app. The AppImage runs on most distributions and adds Revry to your app menu on the first start. Ubuntu 24.04, Linux Mint 22 and Debian 13 are too old for it: its bundled libraries need glibc 2.43.
+Both update themselves from inside the app. The AppImage runs on most distributions and adds Nyxov to your app menu on the first start. Ubuntu 24.04, Linux Mint 22 and Debian 13 are too old for it: its bundled libraries need glibc 2.43.
 
-**Prefer a package?** These show up in your package manager, but they are in no distribution repository, so your system updater does not update them. When a release is out, Revry shows the exact command to run.
+**Prefer a package?** These show up in your package manager, but they are in no distribution repository, so your system updater does not update them. When a release is out, Nyxov shows the exact command to run.
 
 | System | Download | Install |
 | --- | --- | --- |
-| Arch, CachyOS, EndeavourOS, Manjaro | `revry.PKGBUILD` | The command below |
-| Ubuntu 26.04 | `revry_<ver>_amd64.deb` | `sudo apt install ./revry_<ver>_amd64.deb` |
-| Fedora 44 (with [RPM Fusion](https://rpmfusion.org/Configuration)) | `revry-<ver>-1.x86_64.rpm` | `sudo dnf install ./revry-<ver>-1.x86_64.rpm` |
+| Arch, CachyOS, EndeavourOS, Manjaro | `nyxov.PKGBUILD` | The command below |
+| Ubuntu 26.04 | `nyxov_<ver>_amd64.deb` | `sudo apt install ./nyxov_<ver>_amd64.deb` |
+| Fedora 44 (with [RPM Fusion](https://rpmfusion.org/Configuration)) | `nyxov-<ver>-1.x86_64.rpm` | `sudo dnf install ./nyxov-<ver>-1.x86_64.rpm` |
 
 - **Arch:** there is no AUR package yet (AUR sign-ups are locked). This builds a pacman package from the latest release with its dependencies; run it again to update:
   ```sh
-  mkdir -p ~/revry-pkg && cd ~/revry-pkg && curl -fLo PKGBUILD https://github.com/spizganed/revry/releases/latest/download/revry.PKGBUILD && makepkg -si
+  mkdir -p ~/nyxov-pkg && cd ~/nyxov-pkg && curl -fLo PKGBUILD https://github.com/spizganed/nyxov/releases/latest/download/nyxov.PKGBUILD && makepkg -si
   ```
 - **Flatpak:** not on Flathub yet, not tested yet. Build it locally with [docs/INSTALL.md](docs/INSTALL.md#flatpak).
 - **More:** [docs/INSTALL.md](docs/INSTALL.md) covers RPM Fusion on Fedora, the Linux tarball, the save key per desktop and `config.toml`. [docs/BUILD.md](docs/BUILD.md) covers building from source.
 
 ## Uninstall
 
-Clips and settings are never deleted: they stay in your clips folder and in `~/.config/revry`.
+Clips and settings are never deleted: they stay in your clips folder and in `~/.config/nyxov`.
 
-- **Windows:** Settings, Apps, Revry, Uninstall.
-- **AppImage:** Settings, Setup, Remove Revry from this PC. By hand: stop Revry, then delete the AppImage and these files: `~/.config/autostart/dev.revry.Revry.Daemon.desktop`, `~/.config/systemd/user/app-dev.revry.Revry.Daemon@autostart.service.d/revry.conf`, `~/.local/share/applications/dev.revry.Revry.desktop`, `~/.local/share/icons/hicolor/256x256/apps/revry.png` and the `~/.local/bin/revry` link.
-- **Arch, Ubuntu / Debian, Fedora:** remove the `revry` package: `sudo pacman -R revry`, `sudo apt remove revry` or `sudo dnf remove revry`.
+- **Windows:** Settings, Apps, Nyxov, Uninstall.
+- **AppImage:** Settings, Setup, Remove Nyxov from this PC. By hand: stop Nyxov, then delete the AppImage and these files: `~/.config/autostart/io.github.spizganed.Nyxov.Daemon.desktop`, `~/.config/systemd/user/app-io.github.spizganed.Nyxov.Daemon@autostart.service.d/nyxov.conf`, `~/.local/share/applications/io.github.spizganed.Nyxov.desktop`, `~/.local/share/icons/hicolor/256x256/apps/nyxov.png` and the `~/.local/bin/nyxov` link.
+- **Arch, Ubuntu / Debian, Fedora:** remove the `nyxov` package: `sudo pacman -R nyxov`, `sudo apt remove nyxov` or `sudo dnf remove nyxov`.
 
 ## CLI
 
-Clips go to `Videos/Revry` in your home folder. You can also drive Revry from a terminal or PowerShell:
+Clips go to `Videos/Nyxov` in your home folder. You can also drive Nyxov from a terminal or PowerShell:
 
 ```sh
-revry clip                          # save the buffer as a clip
-revry status                        # show daemon status
-revry pause                         # stop buffering
-revry resume                        # start buffering again
-revry shrink clip.mkv --target 25   # shrink a clip to 25 MB or less
-revry doctor                        # print a paste-ready system report
-revry doctor --report               # add logs, config and the newest clip info for a bug report
-revry ui                            # open the desktop app
+nyxov clip                          # save the buffer as a clip
+nyxov status                        # show daemon status
+nyxov pause                         # stop buffering
+nyxov resume                        # start buffering again
+nyxov shrink clip.mkv --target 25   # shrink a clip to 25 MB or less
+nyxov doctor                        # print a paste-ready system report
+nyxov doctor --report               # add logs, config and the newest clip info for a bug report
+nyxov ui                            # open the desktop app
 ```
 
 Setting the save key on Wayland desktops: see [docs/INSTALL.md](docs/INSTALL.md#save-key-per-desktop).
@@ -156,11 +156,11 @@ Setting the save key on Wayland desktops: see [docs/INSTALL.md](docs/INSTALL.md#
 
 - Common questions: [FAQ.md](FAQ.md)
 - Known issues: [KNOWN_ISSUES.md](KNOWN_ISSUES.md)
-- Bug reports: in the app use **Settings → System & About → Copy report** or **Save report** (same as `revry doctor --report`). It hides your home path and user name. Add the log files from **Open logs folder** if asked
+- Bug reports: in the app use **Settings → System & About → Copy report** or **Save report** (same as `nyxov doctor --report`). It hides your home path and user name. Add the log files from **Open logs folder** if asked
 - Contributing guide: [CONTRIBUTING.md](CONTRIBUTING.md)
 - Architecture and internals: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - Security reports: [SECURITY.md](SECURITY.md)
 
 ## License
 
-Revry is licensed under the [MIT License](LICENSE). The Windows installer and the AppImage bundle FFmpeg, which is licensed under the GPL. Each ships `FFmpeg-SOURCE.txt` with where its FFmpeg source is. The fonts and icons Revry embeds come with their licences (SIL OFL, ISC) in the packages, and `THIRD-PARTY-LICENSES.txt` lists the licences of the Rust crates.
+Nyxov is licensed under the [MIT License](LICENSE). The Windows installer and the AppImage bundle FFmpeg, which is licensed under the GPL. Each ships `FFmpeg-SOURCE.txt` with where its FFmpeg source is. The fonts and icons Nyxov embeds come with their licences (SIL OFL, ISC) in the packages, and `THIRD-PARTY-LICENSES.txt` lists the licences of the Rust crates.

@@ -1,0 +1,24 @@
+[package]
+name = "nyxov-cli"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Nyxov command-line client."
+
+[[bin]]
+name = "nyxov"
+path = "src/main.rs"
+
+[dependencies]
+nyxov-core.workspace = true
+clap.workspace = true
+jiff.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+# Placeholder table so `cargo generate-rpm --metadata-overwrite` can merge `packaging/linux/rpm.toml`.
+[package.metadata.generate-rpm]

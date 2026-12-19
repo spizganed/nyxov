@@ -3,7 +3,7 @@
 # guard.sh verify  : verify only.
 # guard.sh restore : start the owner's unit again and check it.
 . "$(dirname "$0")/env.sh"
-RX='revry-daemon|gpu-screen-recorder|gsr-kms-server|(^|/)obs( |$)|obs-browser-page'
+RX='nyxov-daemon|gpu-screen-recorder|gsr-kms-server|(^|/)obs( |$)|obs-browser-page'
 
 procs() { ps -eo pid=,args= | grep -E "$RX" | grep -vE 'grep|guard.sh'; }
 sessions() { own_sessions; }
@@ -28,5 +28,5 @@ restore)
   systemctl --user reset-failed "$UNIT" 2>/dev/null
   systemctl --user start "$UNIT"; sleep 4
   systemctl --user is-active "$UNIT"
-  grep '^Exec' ~/.config/autostart/dev.revry.Revry.Daemon.desktop ;;
+  grep '^Exec' ~/.config/autostart/io.github.spizganed.Nyxov.Daemon.desktop ;;
 esac

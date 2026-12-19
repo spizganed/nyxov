@@ -1,0 +1,1046 @@
+//! Editor rules without UI: the trim range, handle picking,
+//! the size estimate, the Save rules, the output name and the error text.
+//! The stage uses them; unit tests cover them.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use crate::i18n::{t, tf};
+use nyxov_core::ipc::{ShrinkEdit, ShrinkFormat};
+use nyxov_encode::{Container, ExportOptions, TrackEdit, TrimSegment};
+
+/// Gain range of the volume slider: 0 to 200 %.
+pub const MAX_GAIN: f32 = 2.0;
+/// Bitrate that the estimate uses for an audio track whose file does not
+/// say (the daemon writes Opus at 128 kbit/s).
+pub const FALLBACK_AUDIO_BPS: u64 = 128_000;
+/// Smallest kept part produced by splitting a segment at the playhead.
+pub const MIN_SPLIT_PART: Duration = Duration::from_millis(50);
+
+/// One kept segment `[start, end)` on the clip timeline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SegmentRange {
+    pub start: Duration,
+    pub end: Duration,
+}
+
+impl SegmentRange {
+    pub const fn new(start: Duration, end: Duration) -> Self {
+        Self { start, end }
+    }
+
+    pub fn length(self) -> Duration {
+        self.end.saturating_sub(self.start)
+    }
+}
+
+/// The kept segment(s) on the clip timeline. Always contains at least one
+/// segment; segments are sorted, non-overlapping and clamped to `0..=duration`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Trim {
+    duration: Duration,
+    segments: Vec<SegmentRange>,
+    /// Index of the active segment edited by the In/Out handles.
+    active: usize,
+}
+
+/// A trim handle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Handle {
+    In,
+    Out,
+}
+
+/// What a press on the timeline strip drags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DragMode {
+    /// One edge of the active segment.
+    Handle(Handle),
+    /// The whole segment `ix`: its length stays.
+    MoveSegment(usize),
+    /// The playhead.
+    Scrub,
+}
+
+impl Trim {
+    /// The whole clip.
+    pub fn new(duration: Duration) -> Self {
+        Self {
+            duration,
+            segments: vec![SegmentRange::new(Duration::ZERO, duration)],
+            active: 0,
+        }
+    }
+
+    pub fn duration(&self) -> Duration {
+        self.duration
+    }
+
+    pub fn segments(&self) -> &[SegmentRange] {
+        &self.segments
+    }
+
+    pub fn active_index(&self) -> usize {
+        self.active
+    }
+
+    pub fn select_segment(&mut self, ix: usize) {
+        if ix < self.segments.len() {
+            self.active = ix;
+        }
+    }
+
+    /// Index of the segment containing `t`, if any.
+    pub fn segment_at(&self, t: Duration) -> Option<usize> {
+        self.segments
+            .iter()
+            .position(|s| t >= s.start && t <= s.end)
+    }
+
+    pub fn start(&self) -> Duration {
+        self.segments[self.active].start
+    }
+
+    pub fn end(&self) -> Duration {
+        self.segments[self.active].end
+    }
+
+    /// End of the last kept segment.
+    pub fn end_max(&self) -> Duration {
+        self.segments.last().map_or(self.duration, |s| s.end)
+    }
+
+    /// Total output length across all kept segments.
+    pub fn length(&self) -> Duration {
+        self.segments
+            .iter()
+            .fold(Duration::ZERO, |acc, s| acc + s.length())
+    }
+
+    /// True if any kept segment has zero length.
+    pub fn has_empty_segment(&self) -> bool {
+        self.segments.iter().any(|s| s.length().is_zero())
+    }
+
+    /// True if the trim is a single segment covering the whole clip.
+    pub fn is_full(&self) -> bool {
+        self.segments.len() == 1
+            && self.segments[0].start.is_zero()
+            && self.segments[0].end == self.duration
+    }
+
+    fn active_bounds(&self) -> (Duration, Duration) {
+        let lo = if self.active > 0 {
+            self.segments[self.active - 1].end
+        } else {
+            Duration::ZERO
+        };
+        let hi = if self.active + 1 < self.segments.len() {
+            self.segments[self.active + 1].start
+        } else {
+            self.duration
+        };
+        (lo, hi)
+    }
+
+    /// Set In of the active segment. It stops at the previous segment's Out
+    /// and this segment's Out.
+    pub fn set_start(&mut self, t: Duration) {
+        let (lo, _) = self.active_bounds();
+        let seg = &mut self.segments[self.active];
+        seg.start = t.clamp(lo, seg.end);
+    }
+
+    /// Set Out of the active segment. It stops at this segment's In and at
+    /// the next segment's In (or the clip end).
+    pub fn set_end(&mut self, t: Duration) {
+        let (_, hi) = self.active_bounds();
+        let seg = &mut self.segments[self.active];
+        seg.end = t.clamp(seg.start, hi);
+    }
+
+    /// The I key: In at `t`. An In at or after Out moves Out to the upper
+    /// bound first, so the segment is never empty.
+    pub fn mark_in(&mut self, t: Duration) {
+        let (lo, hi) = self.active_bounds();
+        let t = t.clamp(lo, hi);
+        if t >= self.segments[self.active].end {
+            self.segments[self.active].end = hi;
+        }
+        self.set_start(t);
+    }
+
+    /// The O key: Out at `t`. An Out at or before In moves In to the lower
+    /// bound first.
+    pub fn mark_out(&mut self, t: Duration) {
+        let (lo, hi) = self.active_bounds();
+        let t = t.clamp(lo, hi);
+        if t <= self.segments[self.active].start {
+            self.segments[self.active].start = lo;
+        }
+        self.set_end(t);
+    }
+
+    /// True if `t` lies strictly inside a kept segment with enough room on
+    /// both sides to split it into two segments.
+    pub fn can_split_at(&self, t: Duration) -> bool {
+        self.segments.iter().any(|s| {
+            t >= s.start.saturating_add(MIN_SPLIT_PART) && t.saturating_add(MIN_SPLIT_PART) <= s.end
+        })
+    }
+
+    /// Split the kept segment containing `t` into `[start, t)` and `[t, end)`.
+    /// Selects the new right segment as active. Returns `false` if `t` cannot
+    /// split any segment.
+    pub fn split_at(&mut self, t: Duration) -> bool {
+        let Some(ix) = self.segments.iter().position(|s| {
+            t >= s.start.saturating_add(MIN_SPLIT_PART) && t.saturating_add(MIN_SPLIT_PART) <= s.end
+        }) else {
+            return false;
+        };
+        let orig = self.segments[ix];
+        self.segments[ix].end = t;
+        self.segments.insert(ix + 1, SegmentRange::new(t, orig.end));
+        self.active = ix + 1;
+        true
+    }
+
+    /// Segment `ix` can slide: it does not fill all the room between its
+    /// neighbours (or the clip ends).
+    pub fn can_move(&self, ix: usize) -> bool {
+        let Some(seg) = self.segments.get(ix) else {
+            return false;
+        };
+        let (lo, hi) = self.room(ix);
+        seg.start > lo || seg.end < hi
+    }
+
+    /// The free span around segment `ix`: from the previous Out (or 0) to
+    /// the next In (or the clip end).
+    fn room(&self, ix: usize) -> (Duration, Duration) {
+        let lo = ix
+            .checked_sub(1)
+            .and_then(|p| self.segments.get(p))
+            .map_or(Duration::ZERO, |s| s.end);
+        let hi = self.segments.get(ix + 1).map_or(self.duration, |s| s.start);
+        (lo, hi)
+    }
+
+    /// Slide segment `ix` so that it starts at `start`. Its length stays;
+    /// it stops at the neighbours and the clip ends. Returns the new start.
+    pub fn move_segment(&mut self, ix: usize, start: Duration) -> Option<Duration> {
+        let (lo, hi) = self.room(ix);
+        let seg = self.segments.get_mut(ix)?;
+        let len = seg.length();
+        let start = start.clamp(lo, hi.saturating_sub(len).max(lo));
+        *seg = SegmentRange::new(start, start + len);
+        Some(start)
+    }
+
+    /// Remove segment `ix` when 2+ segments exist.
+    pub fn remove_segment(&mut self, ix: usize) -> bool {
+        if self.segments.len() <= 1 || ix >= self.segments.len() {
+            return false;
+        }
+        self.segments.remove(ix);
+        if self.active >= self.segments.len() {
+            self.active = self.segments.len() - 1;
+        }
+        true
+    }
+
+    /// Reset to a single segment covering the entire clip.
+    pub fn reset(&mut self) {
+        self.segments.clear();
+        self.segments
+            .push(SegmentRange::new(Duration::ZERO, self.duration));
+        self.active = 0;
+    }
+
+    pub fn set(&mut self, handle: Handle, t: Duration) {
+        match handle {
+            Handle::In => self.set_start(t),
+            Handle::Out => self.set_end(t),
+        }
+    }
+
+    pub fn get(&self, handle: Handle) -> Duration {
+        match handle {
+            Handle::In => self.start(),
+            Handle::Out => self.end(),
+        }
+    }
+
+    /// Active segment as a fraction of the clip, for drawing handles.
+    pub fn fractions(&self) -> (f32, f32) {
+        self.segment_fractions(self.active)
+    }
+
+    /// Segment `ix` as a fraction of the clip, for drawing.
+    pub fn segment_fractions(&self, ix: usize) -> (f32, f32) {
+        let seg = self.segments[ix];
+        (
+            fraction(seg.start, self.duration),
+            fraction(seg.end, self.duration),
+        )
+    }
+
+    /// Where playback goes from `now`: inside any kept segment it stays; in a
+    /// gap it jumps to the next segment's start; at or after the last Out it
+    /// wraps to the first segment's start.
+    pub fn wrap(&self, now: Duration) -> Duration {
+        if self.segments.iter().any(|s| now >= s.start && now < s.end) {
+            return now;
+        }
+        if let Some(next) = self.segments.iter().find(|s| s.start > now) {
+            return next.start;
+        }
+        self.segments[0].start
+    }
+}
+
+/// `t / total`, 0 for an empty total.
+pub fn fraction(t: Duration, total: Duration) -> f32 {
+    if total.is_zero() {
+        0.0
+    } else {
+        (t.as_secs_f64() / total.as_secs_f64()).clamp(0.0, 1.0) as f32
+    }
+}
+
+/// The handle that a press at `at` (fraction of the timeline) grabs: the
+/// nearer one within `tolerance`. When both are at the same place, a press
+/// on the right side takes Out and on the left side takes In, so both stay
+/// movable.
+pub fn pick_handle(trim: &Trim, at: f32, tolerance: f32) -> Option<Handle> {
+    let (a, b) = trim.fractions();
+    let (da, db) = ((at - a).abs(), (at - b).abs());
+    if da > tolerance && db > tolerance {
+        return None;
+    }
+    if (a - b).abs() < f32::EPSILON {
+        return Some(if at >= b { Handle::Out } else { Handle::In });
+    }
+    Some(if da <= db { Handle::In } else { Handle::Out })
+}
+
+/// One step of the arrow keys. `frame` is a fine step.
+pub fn step(now: Duration, back: bool, by: Duration, duration: Duration) -> Duration {
+    if back {
+        now.saturating_sub(by)
+    } else {
+        (now + by).min(duration)
+    }
+}
+
+/// What Save does with one audio track.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TrackMix {
+    pub muted: bool,
+    /// Linear gain, 0 to `MAX_GAIN`.
+    pub gain: f32,
+}
+
+impl Default for TrackMix {
+    fn default() -> Self {
+        Self {
+            muted: false,
+            gain: 1.0,
+        }
+    }
+}
+
+impl TrackMix {
+    /// The gain that Save writes: 0 leaves the track out.
+    pub fn output_gain(&self) -> f32 {
+        if self.muted || self.gain <= 0.005 {
+            0.0
+        } else {
+            self.gain
+        }
+    }
+
+    pub fn is_changed(&self) -> bool {
+        (self.output_gain() - 1.0).abs() > 0.005
+    }
+}
+
+/// Estimated output size: the mean bitrate of the file times the output
+/// length, without the tracks that Save leaves out.
+pub fn estimate_bytes(
+    file_bytes: u64,
+    duration: Duration,
+    length: Duration,
+    dropped_audio_bps: u64,
+) -> u64 {
+    if duration.is_zero() {
+        return 0;
+    }
+    let bps = file_bytes as f64 * 8.0 / duration.as_secs_f64();
+    let kept = (bps - dropped_audio_bps as f64).max(0.0);
+    (kept * length.as_secs_f64() / 8.0).round() as u64
+}
+
+/// Output container of Save, Export and Shrink. MKV and MP4 keep the
+/// source video codec (stream copy where the cut allows; Shrink writes
+/// H.264); WebM always encodes the video as AV1. The audio is one Opus mix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    Mkv,
+    Mp4,
+    WebM,
+}
+
+impl Format {
+    pub fn from_path(path: &Path) -> Self {
+        match path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
+            Some("mp4" | "mov") => Self::Mp4,
+            Some("webm") => Self::WebM,
+            _ => Self::Mkv,
+        }
+    }
+
+    pub fn ext(self) -> &'static str {
+        match self {
+            Self::Mkv => "mkv",
+            Self::Mp4 => "mp4",
+            Self::WebM => "webm",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Mkv => "MKV",
+            Self::Mp4 => "MP4",
+            Self::WebM => "WebM",
+        }
+    }
+
+    /// The container for `nyxov_encode::video_plan`.
+    pub fn container(self) -> Container {
+        match self {
+            Self::Mkv => Container::Mkv,
+            Self::Mp4 => Container::Mp4,
+            Self::WebM => Container::WebM,
+        }
+    }
+
+    /// The format of a Shrink job (`ShrinkEdit::format`).
+    pub fn shrink(self) -> ShrinkFormat {
+        match self {
+            Self::Mkv => ShrinkFormat::Mkv,
+            Self::Mp4 => ShrinkFormat::Mp4,
+            Self::WebM => ShrinkFormat::WebM,
+        }
+    }
+}
+
+/// Why Save cannot run now. `None` from `save_block` means it can.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SaveBlock {
+    Loading,
+    Failed,
+    Busy,
+    EmptyRange,
+    NoChange,
+}
+
+impl SaveBlock {
+    /// The reason, for the tooltip of the disabled button.
+    pub fn reason(self) -> &'static str {
+        match self {
+            Self::Loading => t("The clip is still opening."),
+            Self::Failed => t("The clip cannot be read."),
+            Self::Busy => t("Wait until the current save, shrink or upload ends."),
+            Self::EmptyRange => t("In and Out are at the same time. Move Out to the right of In."),
+            Self::NoChange => {
+                t("Nothing to save yet. Set In and Out (I, O), or change a track in Audio Tracks.")
+            }
+        }
+    }
+}
+
+/// The editor facts that the Save rule reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SaveFacts {
+    pub ready: bool,
+    pub failed: bool,
+    pub busy: bool,
+    pub trimmed: bool,
+    pub empty_range: bool,
+    pub tracks_changed: bool,
+}
+
+/// The first reason that blocks Save, or `None`.
+pub fn save_block(f: SaveFacts) -> Option<SaveBlock> {
+    if f.failed {
+        Some(SaveBlock::Failed)
+    } else if !f.ready {
+        Some(SaveBlock::Loading)
+    } else if f.busy {
+        Some(SaveBlock::Busy)
+    } else if f.empty_range {
+        Some(SaveBlock::EmptyRange)
+    } else if !(f.trimmed || f.tracks_changed) {
+        Some(SaveBlock::NoChange)
+    } else {
+        None
+    }
+}
+
+/// A free output name next to `input`: `Edit of <stem>.<ext>`. An input
+/// that is an edit already (`Edit of X`, `Edit N of X`) gives `Edit 2 of
+/// X`, then `Edit 3 of X`: the prefixes never stack. A taken name moves on
+/// to the next number. It never returns `input`.
+pub fn output_path(input: &Path, format: Format, exists: impl Fn(&Path) -> bool) -> PathBuf {
+    let dir = input.parent().unwrap_or_else(|| Path::new("."));
+    let stem = input
+        .file_stem()
+        .map_or_else(|| "clip".into(), |s| s.to_string_lossy().into_owned());
+    let (base, first) = match edit_base(&stem) {
+        Some(base) => (base, 2),
+        None => (stem.as_str(), 1),
+    };
+    for n in first.. {
+        let name = if n == 1 {
+            format!("Edit of {base}.{}", format.ext())
+        } else {
+            format!("Edit {n} of {base}.{}", format.ext())
+        };
+        let path = dir.join(name);
+        if path != input && !exists(&path) {
+            return path;
+        }
+    }
+    unreachable!("u32 names run out")
+}
+
+/// The original stem of an edit name: `Edit of X` and `Edit N of X` give
+/// `X`. Any other stem gives `None`.
+fn edit_base(stem: &str) -> Option<&str> {
+    if let Some(base) = stem.strip_prefix("Edit of ") {
+        return Some(base);
+    }
+    let (n, base) = stem.strip_prefix("Edit ")?.split_once(" of ")?;
+    (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).then_some(base)
+}
+
+/// What Save writes: the range or multi-part segments (if not the whole clip)
+/// and the audio tracks that change. `tracks` pairs each stream index with its mix.
+pub fn export_options(trim: &Trim, tracks: &[(usize, TrackMix)]) -> ExportOptions {
+    let ns = |d: Duration| i64::try_from(d.as_nanos()).unwrap_or(i64::MAX);
+    let (range_ns, segments) = if trim.segments().len() >= 2 {
+        (
+            None,
+            trim.segments()
+                .iter()
+                .map(|s| TrimSegment::from_ns(ns(s.start), ns(s.end)))
+                .collect(),
+        )
+    } else {
+        (
+            (!trim.is_full()).then(|| (ns(trim.start()), ns(trim.end()))),
+            Vec::new(),
+        )
+    };
+    ExportOptions {
+        range_ns,
+        segments,
+        audio: tracks
+            .iter()
+            .filter(|(_, mix)| mix.is_changed())
+            .map(|(stream, mix)| TrackEdit {
+                stream: *stream,
+                gain: mix.output_gain(),
+            })
+            .collect(),
+        ..ExportOptions::default()
+    }
+}
+
+/// The Shrink job edit for the same cut and mix as `opts` (from
+/// `export_options`): the kept parts in ns and the gains in percent. The
+/// format is MP4; set `format` (`Format::shrink`) for another one.
+pub fn shrink_edit(opts: &ExportOptions, high_efficiency: bool) -> ShrinkEdit {
+    let segments_ns = if opts.segments.is_empty() {
+        opts.range_ns.into_iter().collect()
+    } else {
+        opts.segments
+            .iter()
+            .map(|s| (s.start_ns, s.end_ns))
+            .collect()
+    };
+    ShrinkEdit {
+        segments_ns,
+        tracks: opts
+            .audio
+            .iter()
+            .map(|t| {
+                let stream = u32::try_from(t.stream).unwrap_or(u32::MAX);
+                (stream, (t.gain * 100.0).round() as u16)
+            })
+            .collect(),
+        high_efficiency,
+        format: ShrinkFormat::Mp4,
+    }
+}
+
+/// The bitrate that Save leaves out: the tracks with an output gain of 0.
+/// `tracks` pairs the bitrate of each track (if the file says) with its mix.
+pub fn dropped_bps(tracks: &[(Option<u64>, TrackMix)]) -> u64 {
+    tracks
+        .iter()
+        .filter(|(_, mix)| mix.output_gain() == 0.0)
+        .map(|(bps, _)| bps.unwrap_or(FALLBACK_AUDIO_BPS))
+        .sum()
+}
+
+/// Target sizes of Export, in MB: the Discord free limit (10 MB), other
+/// common upload limits, and Nitro (500 MB).
+pub const SHRINK_PRESETS: [u32; 4] = [DISCORD_MB, 25, 50, 500];
+/// The Discord upload limit of a free account, in MB.
+pub const DISCORD_MB: u32 = 10;
+/// Range of the custom Shrink size, in MB.
+pub const SHRINK_MIN_MB: u32 = 1;
+pub const SHRINK_MAX_MB: u32 = 4000;
+
+/// Whether an edit of `estimate` bytes (`estimate_bytes` of the trimmed
+/// clip) already fits under a Shrink target of `mb` MB (1 MB = 1 000 000
+/// bytes, as in Shrink). The dialog dims such presets: Original Quality
+/// is enough.
+pub fn fits_under(estimate: u64, mb: u32) -> bool {
+    estimate <= u64::from(mb) * 1_000_000
+}
+
+/// Read the custom Shrink size. The error text says what to type.
+pub fn parse_shrink_mb(text: &str) -> Result<u32, String> {
+    let range = || {
+        tf(
+            "Type a size from {0} to {1} MB.",
+            &[&SHRINK_MIN_MB, &SHRINK_MAX_MB],
+        )
+    };
+    match text.trim().parse::<u32>() {
+        Ok(mb) if (SHRINK_MIN_MB..=SHRINK_MAX_MB).contains(&mb) => Ok(mb),
+        _ => Err(range()),
+    }
+}
+
+/// The text for a failed save: what failed and what to do.
+pub fn save_error_text(errno: Option<i32>, detail: &str, dir: &Path) -> String {
+    let dir = dir.display();
+    #[cfg(unix)]
+    if matches!(errno, Some(libc::EDQUOT)) {
+        return tf(
+            "The disk is full. Free some space in {0}, then save again.",
+            &[&dir],
+        );
+    }
+    #[cfg(unix)]
+    if matches!(errno, Some(libc::EROFS)) {
+        return tf(
+            "The folder {0} is read-only. Move the clip to a writable folder.",
+            &[&dir],
+        );
+    }
+    match errno {
+        Some(libc::ENOSPC) => tf(
+            "The disk is full. Free some space in {0}, then save again.",
+            &[&dir],
+        ),
+        Some(libc::EACCES) | Some(libc::EPERM) => tf(
+            "No permission to write in {0}. Check the folder permissions, then save again.",
+            &[&dir],
+        ),
+        Some(libc::ENOENT) => {
+            t("The clip file is gone. It was moved or deleted while it was open.").to_string()
+        }
+        _ => tf(
+            "{0}. The original clip is unchanged. Try again.",
+            &[&detail],
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn s(secs: f64) -> Duration {
+        Duration::from_secs_f64(secs)
+    }
+
+    #[test]
+    fn trim_handles_cannot_cross() {
+        let mut t = Trim::new(s(30.0));
+        assert!(t.is_full());
+        t.set_start(s(10.0));
+        t.set_end(s(5.0));
+        assert_eq!((t.start(), t.end()), (s(10.0), s(10.0)));
+        assert_eq!(t.length(), Duration::ZERO);
+        t.set_end(s(99.0));
+        assert_eq!(t.end(), s(30.0));
+        t.set_start(s(40.0));
+        assert_eq!(t.start(), s(30.0));
+        assert!(!t.is_full());
+    }
+
+    #[test]
+    fn marks_never_make_an_empty_range() {
+        let mut t = Trim::new(s(30.0));
+        t.mark_out(s(10.0));
+        t.mark_in(s(20.0));
+        assert_eq!((t.start(), t.end()), (s(20.0), s(30.0)));
+        t.mark_out(s(5.0));
+        assert_eq!((t.start(), t.end()), (Duration::ZERO, s(5.0)));
+        t.mark_in(s(2.0));
+        assert_eq!((t.start(), t.end()), (s(2.0), s(5.0)));
+    }
+
+    #[test]
+    fn playback_wraps_inside_the_range() {
+        let mut t = Trim::new(s(30.0));
+        t.set_start(s(5.0));
+        t.set_end(s(10.0));
+        assert_eq!(t.wrap(s(7.0)), s(7.0));
+        assert_eq!(t.wrap(s(10.0)), s(5.0));
+        assert_eq!(t.wrap(s(2.0)), s(5.0));
+    }
+
+    #[test]
+    fn pick_handle_takes_the_nearer_one() {
+        let mut t = Trim::new(s(100.0));
+        t.set_start(s(20.0));
+        t.set_end(s(80.0));
+        assert_eq!(pick_handle(&t, 0.21, 0.02), Some(Handle::In));
+        assert_eq!(pick_handle(&t, 0.79, 0.02), Some(Handle::Out));
+        assert_eq!(pick_handle(&t, 0.5, 0.02), None);
+        // Both at one place: the side of the press decides.
+        t.set_end(s(20.0));
+        assert_eq!(pick_handle(&t, 0.205, 0.02), Some(Handle::Out));
+        assert_eq!(pick_handle(&t, 0.195, 0.02), Some(Handle::In));
+    }
+
+    #[test]
+    fn steps_stop_at_the_ends() {
+        assert_eq!(step(s(0.5), true, s(1.0), s(10.0)), Duration::ZERO);
+        assert_eq!(step(s(9.5), false, s(1.0), s(10.0)), s(10.0));
+        assert_eq!(step(s(5.0), false, s(1.0), s(10.0)), s(6.0));
+    }
+
+    #[test]
+    fn size_estimate_scales_with_length_and_drops_tracks() {
+        // 30 MB over 30 s is 8 Mbit/s.
+        let full = estimate_bytes(30_000_000, s(30.0), s(30.0), 0);
+        assert_eq!(full, 30_000_000);
+        assert_eq!(estimate_bytes(30_000_000, s(30.0), s(10.0), 0), 10_000_000);
+        // A dropped 128 kbit/s track saves 16 kB each second.
+        assert_eq!(
+            estimate_bytes(30_000_000, s(30.0), s(10.0), 128_000),
+            9_840_000
+        );
+        assert_eq!(estimate_bytes(1, Duration::ZERO, s(1.0), 0), 0);
+        assert_eq!(estimate_bytes(1000, s(1.0), s(1.0), 1_000_000), 0);
+    }
+
+    #[test]
+    fn mix_gain_and_change() {
+        assert!(!TrackMix::default().is_changed());
+        let muted = TrackMix {
+            muted: true,
+            gain: 1.0,
+        };
+        assert_eq!(muted.output_gain(), 0.0);
+        assert!(muted.is_changed());
+        let zero = TrackMix {
+            muted: false,
+            gain: 0.0,
+        };
+        assert_eq!(zero.output_gain(), 0.0);
+        let loud = TrackMix {
+            muted: false,
+            gain: 1.5,
+        };
+        assert!(loud.is_changed());
+    }
+
+    fn facts() -> SaveFacts {
+        SaveFacts {
+            ready: true,
+            failed: false,
+            busy: false,
+            trimmed: true,
+            empty_range: false,
+            tracks_changed: false,
+        }
+    }
+
+    #[test]
+    fn save_rules() {
+        assert_eq!(save_block(facts()), None);
+        let f = SaveFacts {
+            trimmed: false,
+            ..facts()
+        };
+        assert_eq!(save_block(f), Some(SaveBlock::NoChange));
+        assert_eq!(
+            save_block(SaveFacts {
+                tracks_changed: true,
+                ..f
+            }),
+            None
+        );
+        assert_eq!(
+            save_block(SaveFacts {
+                empty_range: true,
+                ..facts()
+            }),
+            Some(SaveBlock::EmptyRange)
+        );
+        assert_eq!(
+            save_block(SaveFacts {
+                busy: true,
+                ..facts()
+            }),
+            Some(SaveBlock::Busy)
+        );
+        assert_eq!(
+            save_block(SaveFacts {
+                ready: false,
+                ..facts()
+            }),
+            Some(SaveBlock::Loading)
+        );
+        assert_eq!(
+            save_block(SaveFacts {
+                failed: true,
+                ready: false,
+                ..facts()
+            }),
+            Some(SaveBlock::Failed)
+        );
+        for b in [
+            SaveBlock::Loading,
+            SaveBlock::Failed,
+            SaveBlock::Busy,
+            SaveBlock::EmptyRange,
+            SaveBlock::NoChange,
+        ] {
+            assert!(b.reason().ends_with('.'));
+        }
+    }
+
+    #[test]
+    fn output_names_never_overwrite() {
+        let input = Path::new("/c/Replay 10-30-47.mkv");
+        let taken = |p: &Path| p.ends_with("Edit of Replay 10-30-47.mkv");
+        assert_eq!(
+            output_path(input, Format::Mkv, |_| false),
+            Path::new("/c/Edit of Replay 10-30-47.mkv")
+        );
+        assert_eq!(
+            output_path(input, Format::Mkv, taken),
+            Path::new("/c/Edit 2 of Replay 10-30-47.mkv")
+        );
+        assert_eq!(
+            output_path(input, Format::WebM, |_| false),
+            Path::new("/c/Edit of Replay 10-30-47.webm")
+        );
+        assert_eq!(Format::from_path(Path::new("a.MP4")), Format::Mp4);
+        assert_eq!(Format::from_path(Path::new("a.webm")), Format::WebM);
+        assert_eq!(Format::from_path(Path::new("a.mkv")), Format::Mkv);
+    }
+
+    #[test]
+    fn edit_names_bump_and_never_stack() {
+        // An edit of an edit: the number goes up, the prefix stays one.
+        let edit = Path::new("/c/Edit of X.mp4");
+        assert_eq!(
+            output_path(edit, Format::Mp4, |_| false),
+            Path::new("/c/Edit 2 of X.mp4")
+        );
+        let second = Path::new("/c/Edit 2 of X.mp4");
+        // `Edit 2 of X` is the input itself: skip to 3, and past a taken 3.
+        let taken = |p: &Path| p.ends_with("Edit 3 of X.mp4");
+        assert_eq!(
+            output_path(second, Format::Mp4, taken),
+            Path::new("/c/Edit 4 of X.mp4")
+        );
+        // Not an edit prefix: a plain first edit.
+        assert_eq!(
+            output_path(Path::new("/c/Edit X of Y.mkv"), Format::Mkv, |_| false),
+            Path::new("/c/Edit of Edit X of Y.mkv")
+        );
+        assert_eq!(edit_base("Edit 12 of A of B"), Some("A of B"));
+        assert_eq!(edit_base("Edited clip"), None);
+    }
+
+    #[test]
+    fn presets_dim_when_the_clip_fits() {
+        // 30 MB clip cut to a third: 10 MB fits under 10 MB, not under 9.
+        let est = estimate_bytes(30_000_000, s(30.0), s(10.0), 0);
+        let fits: Vec<u32> = SHRINK_PRESETS
+            .into_iter()
+            .filter(|&mb| fits_under(est, mb))
+            .collect();
+        assert_eq!(fits, [10, 25, 50, 500]);
+        assert!(!fits_under(est, 9));
+        assert_eq!(Format::WebM.shrink(), ShrinkFormat::WebM);
+        assert_eq!(Format::Mkv.container(), Container::Mkv);
+    }
+
+    #[test]
+    fn save_errors_say_what_to_do() {
+        let dir = Path::new("/clips");
+        assert!(save_error_text(Some(libc::ENOSPC), "x", dir).contains("disk is full"));
+        #[cfg(unix)]
+        assert!(save_error_text(Some(libc::EROFS), "x", dir).contains("read-only"));
+        assert!(save_error_text(Some(libc::EACCES), "x", dir).contains("permission"));
+        assert!(save_error_text(None, "ffmpeg: bad data", dir).contains("unchanged"));
+    }
+
+    #[test]
+    fn export_options_keep_only_changes() {
+        let mut t = Trim::new(s(30.0));
+        let loud = TrackMix {
+            muted: false,
+            gain: 1.5,
+        };
+        let muted = TrackMix {
+            muted: true,
+            gain: 1.0,
+        };
+        let full = export_options(&t, &[(1, TrackMix::default())]);
+        assert_eq!(full.range_ns, None);
+        assert!(full.audio.is_empty());
+        t.set_start(s(2.0));
+        t.set_end(s(4.5));
+        let o = export_options(&t, &[(1, loud), (2, TrackMix::default()), (3, muted)]);
+        assert_eq!(o.range_ns, Some((2_000_000_000, 4_500_000_000)));
+        assert_eq!(
+            o.audio,
+            vec![
+                TrackEdit {
+                    stream: 1,
+                    gain: 1.5
+                },
+                TrackEdit {
+                    stream: 3,
+                    gain: 0.0
+                }
+            ]
+        );
+        assert_eq!(
+            dropped_bps(&[(Some(96_000), muted), (None, muted), (Some(1), loud)]),
+            96_000 + FALLBACK_AUDIO_BPS
+        );
+    }
+
+    #[test]
+    fn custom_shrink_size() {
+        assert_eq!(parse_shrink_mb(" 8 "), Ok(8));
+        assert!(parse_shrink_mb("0").is_err());
+        assert!(parse_shrink_mb("abc").unwrap_err().contains("1 to 4000 MB"));
+        assert!(parse_shrink_mb("4001").is_err());
+    }
+
+    #[test]
+    fn move_segment_keeps_its_length_and_stops_at_neighbours() {
+        let mut t = Trim::new(s(30.0));
+        // The whole clip has no room to slide.
+        assert!(!t.can_move(0));
+        assert!(t.split_at(s(10.0)));
+        assert!(t.split_at(s(20.0)));
+        // [0, 10) [10, 20) [20, 30): cut the middle down to [12, 16).
+        t.select_segment(1);
+        t.set_start(s(12.0));
+        t.set_end(s(16.0));
+        assert!(t.can_move(1));
+        assert!(!t.can_move(5));
+        // Right: it stops at the next In (20 - 4).
+        assert_eq!(t.move_segment(1, s(19.0)), Some(s(16.0)));
+        assert_eq!(t.segments()[1], SegmentRange::new(s(16.0), s(20.0)));
+        // Left: it stops at the previous Out.
+        assert_eq!(t.move_segment(1, s(2.0)), Some(s(10.0)));
+        assert_eq!(t.segments()[1], SegmentRange::new(s(10.0), s(14.0)));
+        assert_eq!(t.move_segment(1, s(11.5)), Some(s(11.5)));
+        assert_eq!(t.length(), s(24.0));
+        // The first and last parts stop at the clip ends.
+        t.select_segment(2);
+        t.set_start(s(25.0));
+        assert_eq!(t.move_segment(2, s(29.0)), Some(s(25.0)));
+        assert_eq!(t.move_segment(2, s(14.0)), Some(s(15.5)));
+        assert_eq!(t.move_segment(9, s(1.0)), None);
+    }
+
+    #[test]
+    fn shrink_edit_carries_the_cut_and_the_mix() {
+        let mut t = Trim::new(s(30.0));
+        let muted = TrackMix {
+            muted: true,
+            gain: 1.0,
+        };
+        let loud = TrackMix {
+            muted: false,
+            gain: 1.5,
+        };
+        let whole = shrink_edit(&export_options(&t, &[(1, TrackMix::default())]), false);
+        assert_eq!(whole, ShrinkEdit::default());
+        t.set_start(s(2.0));
+        let one = shrink_edit(&export_options(&t, &[(1, muted), (2, loud)]), true);
+        assert_eq!(one.segments_ns, vec![(2_000_000_000, 30_000_000_000)]);
+        assert_eq!(one.tracks, vec![(1, 0), (2, 150)]);
+        assert!(one.high_efficiency);
+        assert!(t.split_at(s(10.0)));
+        let two = shrink_edit(&export_options(&t, &[]), false);
+        assert_eq!(
+            two.segments_ns,
+            vec![
+                (2_000_000_000, 10_000_000_000),
+                (10_000_000_000, 30_000_000_000)
+            ]
+        );
+    }
+
+    #[test]
+    fn multi_segment_split_remove_and_export() {
+        let mut t = Trim::new(s(30.0));
+        assert!(!t.can_split_at(Duration::ZERO));
+        assert!(t.can_split_at(s(10.0)));
+        assert!(t.split_at(s(10.0)));
+        assert_eq!(t.segments().len(), 2);
+        assert_eq!(t.active_index(), 1);
+        assert!(!t.is_full());
+        // Trim start of second segment to create a 5 s gap [10, 15).
+        t.set_start(s(15.0));
+        assert_eq!(t.length(), s(25.0));
+        // Playback skips the gap and wraps at the end.
+        assert_eq!(t.wrap(s(5.0)), s(5.0));
+        assert_eq!(t.wrap(s(12.0)), s(15.0));
+        assert_eq!(t.wrap(s(30.0)), Duration::ZERO);
+        // Export populates `segments` when 2+ segments exist.
+        let opts = export_options(&t, &[]);
+        assert_eq!(opts.range_ns, None);
+        assert_eq!(
+            opts.segments,
+            vec![
+                TrimSegment::from_secs(0.0, 10.0),
+                TrimSegment::from_secs(15.0, 30.0),
+            ]
+        );
+        // Removing a segment returns to single-segment range_ns mode.
+        assert!(t.remove_segment(0));
+        assert_eq!(t.segments().len(), 1);
+        assert!(!t.remove_segment(0));
+        let single = export_options(&t, &[]);
+        assert!(single.segments.is_empty());
+        assert_eq!(single.range_ns, Some((15_000_000_000, 30_000_000_000)));
+        t.reset();
+        assert!(t.is_full());
+    }
+}

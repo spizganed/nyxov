@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""cs2run.py <none|revry|obs> <tag>: one hands-off CS2 Dust2 benchmark pass on Linux.
+"""cs2run.py <none|nyxov|obs> <tag>: one hands-off CS2 Dust2 benchmark pass on Linux.
 Starts the recorder, launches CS2 on the benchmark map, measures recorder CPU/PSS and GPU temp
 between "VProfLite started" and "FPS: Avg=", saves a clip, stops everything. Appends a CSV row.
 Needs env.sh sourced and guard.sh clean done. Steam must be running."""
 import argparse, csv, json, os, re, subprocess as sp, time
-B = os.path.expanduser("~/revry-bench")
+B = os.path.expanduser("~/nyxov-bench")
 LOG = os.path.expanduser("~/.local/share/Steam/steamapps/common/Counter-Strike Global Offensive/game/csgo/console.log")
 ap = argparse.ArgumentParser(); ap.add_argument("app"); ap.add_argument("tag")
 ap.add_argument("--csv", default=f"{B}/results/cs2.csv")
-ap.add_argument("--env", action="append", default=[], help="K=V for the revry daemon (debug modes)")
+ap.add_argument("--env", action="append", default=[], help="K=V for the nyxov daemon (debug modes)")
 ap.add_argument("--audio-apps", type=int, default=0, help="N named mpv audio apps into a silent null sink")
-ap.add_argument("--midsave", type=float, default=0, help="revry: save a clip this many s into the map run")
-ap.add_argument("--split", choices=["0", "1"], help="set revry audio_split for this run")
+ap.add_argument("--midsave", type=float, default=0, help="nyxov: save a clip this many s into the map run")
+ap.add_argument("--split", choices=["0", "1"], help="set nyxov audio_split for this run")
 a = ap.parse_args()
 RUN = f"{B}/results/{a.tag}"; OUT = f"{RUN}/clips"; os.makedirs(OUT, exist_ok=True)
 TCK = os.sysconf("SC_CLK_TCK")
@@ -40,21 +40,21 @@ GEN = [("Music", "anoisesrc=c=pink:a=0.3"), ("Voice", "sine=f=220,tremolo=f=4:d=
        ("Browser", "anoisesrc=c=brown:a=0.3"), ("Chat", "sine=f=660,tremolo=f=6:d=0.8")]
 gens = []
 if a.audio_apps:
-    if "revry_bench_sink" not in sh("pactl list short sinks"):
-        sh("pactl load-module module-null-sink sink_name=revry_bench_sink")
+    if "nyxov_bench_sink" not in sh("pactl list short sinks"):
+        sh("pactl load-module module-null-sink sink_name=nyxov_bench_sink")
     for name, src in GEN[:a.audio_apps]:
         gens.append(sp.Popen(["mpv", "--no-video", "--really-quiet", "--loop=inf", f"--audio-client-name={name}",
-                              "--audio-device=pulse/revry_bench_sink", f"av://lavfi:{src}"]))
+                              "--audio-device=pulse/nyxov_bench_sink", f"av://lavfi:{src}"]))
     time.sleep(2)
-if a.app == "revry":
-    cfg = f"{B}/revry-cfg"; t = open(f"{cfg}/revry/config.toml").read()
+if a.app == "nyxov":
+    cfg = f"{B}/nyxov-cfg"; t = open(f"{cfg}/nyxov/config.toml").read()
     t = re.sub(r'(?m)^save_dir = .*$', f'save_dir = "{OUT}"', t)
     t = re.sub(r'(?m)^audio_split = .*$', f'audio_split = {"false" if a.split == "0" else "true"}', t)
-    open(f"{cfg}/revry/config.toml", "w").write(t)
+    open(f"{cfg}/nyxov/config.toml", "w").write(t)
     os.makedirs(f"{RUN}/rt", mode=0o700, exist_ok=True)
     renv = dict(env, XDG_CONFIG_HOME=cfg, XDG_STATE_HOME=f"{RUN}/state", XDG_RUNTIME_DIR=f"{RUN}/rt")
     renv.update(kv.split("=", 1) for kv in a.env)
-    proc = sp.Popen([f"{B}/bin/revry-daemon"], env=renv, stdout=open(f"{RUN}/app.log", "w"), stderr=sp.STDOUT)
+    proc = sp.Popen([f"{B}/bin/nyxov-daemon"], env=renv, stdout=open(f"{RUN}/app.log", "w"), stderr=sp.STDOUT)
 elif a.app == "obs":
     ini = os.path.expanduser("~/.config/obs-studio/basic/profiles/Bench/basic.ini"); t = open(ini).read()
     open(ini, "w").write(re.sub(r'(?m)^RecFilePath=.*$', f'RecFilePath={OUT}', t))
@@ -105,8 +105,8 @@ while time.time() < t_end:
     if started is None and "VProfLite started" in txt:
         started = time.time(); th0 = threads(proc.pid) if proc else None
     if started is None: continue
-    if a.midsave and a.app == "revry" and not midsaved and time.time() - started >= a.midsave:
-        sp.run([f"{B}/bin/revry", "clip"], env=renv, capture_output=True, timeout=60); midsaved = time.time()
+    if a.midsave and a.app == "nyxov" and not midsaved and time.time() - started >= a.midsave:
+        sp.run([f"{B}/bin/nyxov", "clip"], env=renv, capture_output=True, timeout=60); midsaved = time.time()
     for p in (tree(proc.pid) if proc else ()):
         v = ticks(p)
         if v is None: continue
@@ -125,8 +125,8 @@ if proc and th0:
             f.write(f"{100 * v / TCK / win:6.2f}%  {name}\n")
 save = ""
 if proc and res:
-    if a.app == "revry":
-        r = sp.run([f"{B}/bin/revry", "clip"], env=renv, capture_output=True, text=True, timeout=60)
+    if a.app == "nyxov":
+        r = sp.run([f"{B}/bin/nyxov", "clip"], env=renv, capture_output=True, text=True, timeout=60)
         save = f"rc={r.returncode}"
     elif a.app == "obs":
         from websockets.sync.client import connect
@@ -142,7 +142,7 @@ if proc and res:
         sizes = now
 time.sleep(2)  # back to the menu
 if proc:
-    if a.app == "revry": sp.run([f"{B}/bin/revry", "quit"], env=renv, capture_output=True, timeout=30)
+    if a.app == "nyxov": sp.run([f"{B}/bin/nyxov", "quit"], env=renv, capture_output=True, timeout=30)
     else: proc.terminate()
     try: proc.wait(timeout=20)
     except sp.TimeoutExpired: proc.kill(); proc.wait()

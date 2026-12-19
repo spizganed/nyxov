@@ -21,8 +21,8 @@ done < <(if [ -r "/proc/${_P:-self}/environ" ]; then cat "/proc/${_P:-self}/envi
 [ "$_D" = Hyprland ] && [ -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && HYPRLAND_INSTANCE_SIGNATURE=$(cd "/run/user/$_U/hypr" && ls -t | head -1) && export HYPRLAND_INSTANCE_SIGNATURE
 # Tests give the daemon its own XDG_RUNTIME_DIR, so the socket path must be absolute.
 case "${WAYLAND_DISPLAY:-}" in "") ;; /*) ;; *) export WAYLAND_DISPLAY=/run/user/$_U/$WAYLAND_DISPLAY;; esac
-BENCH=$HOME/revry-bench
-UNIT=app-dev.revry.Revry.Daemon@autostart.service
+BENCH=$HOME/nyxov-bench
+UNIT=app-io.github.spizganed.Nyxov.Daemon@autostart.service
 # Encoder sessions of other apps (Discord Clips keeps a 1280x704 HEVC session open) do not count.
 FOREIGN_ENC_RX='[Dd]iscord'
 # Prints the number of NVENC sessions held by processes that do not match FOREIGN_ENC_RX.

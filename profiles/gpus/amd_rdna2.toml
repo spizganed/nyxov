@@ -1,6 +1,6 @@
 # Discrete AMD with HEVC and no AV1: RX 6000 (VCN 3), RX 5000 (VCN 2),
 # Polaris and Vega (VCE 3.4 and 4, HEVC 8-bit only). VA-API H.264 and HEVC.
-# Navi 24 (RX 6300, 6400, 6500 XT) has no encoder: Revry encodes on the next
+# Navi 24 (RX 6300, 6400, 6500 XT) has no encoder: Nyxov encodes on the next
 # GPU or in software.
 [architecture]
 vendor = "amd"

@@ -1,4 +1,4 @@
-save_dir = 'C:\revry-bench\clips'
+save_dir = 'C:\nyxov-bench\clips'
 organize_by_game = false
 container = "mkv"
 audio_split = true

@@ -6,13 +6,13 @@
 # Needs: a KDE or other Wayland session with a saved portal restore token
 # (run the daemon once by hand to grant it), firefox, ydotool with access
 # to /dev/uinput, ffprobe, nvidia-smi (optional), a release build:
-#   cargo build --release -p revry-daemon -p revry-cli
+#   cargo build --release -p nyxov-daemon -p nyxov-cli
 # Output: a new mktemp dir under /tmp, printed at start (clips, metrics.txt, daemon.log, desktop.png).
 set -u
 WAIT=${1:-75}
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 BIN=$REPO/target/release
-D=$(mktemp -d /tmp/revry-desk.XXXXXX)
+D=$(mktemp -d /tmp/nyxov-desk.XXXXXX)
 echo "output dir: $D"
 VIDEOS=(LXb3EKWsInQ aqz-KE-bpKQ 1La4QzGeaaQ njX2bu-_Vw4 eRsGyueVLvQ R6MlUcmOul8)
 PIDS=()
@@ -40,7 +40,7 @@ EOF
 if command -v kde-inhibit > /dev/null; then
   kde-inhibit --power --screenSaver sleep 3600 &
 else
-  systemd-inhibit --what=idle:sleep --why="revry desktop test" sleep 3600 &
+  systemd-inhibit --what=idle:sleep --why="nyxov desktop test" sleep 3600 &
 fi
 PIDS+=($!)
 
@@ -62,15 +62,15 @@ for u in "${URLS[@]:1}"; do firefox --new-tab "$u" >> $D/firefox.log 2>&1; sleep
 sleep 6
 ydotool key 33:1 33:0 > /dev/null 2>&1   # f
 
-"$BIN/revry-daemon" --config $D/config.toml > $D/daemon.log 2>&1 &
+"$BIN/nyxov-daemon" --config $D/config.toml > $D/daemon.log 2>&1 &
 DAEMON=$!
 PIDS+=($DAEMON)
 # Without a valid restore token the portal asks for a screen. Wait for it.
 for _ in $(seq 120); do
-  "$BIN/revry" status 2>/dev/null | grep -q "buffering: true" && break
+  "$BIN/nyxov" status 2>/dev/null | grep -q "buffering: true" && break
   sleep 1
 done
-"$BIN/revry" status | grep -q "buffering: true" ||
+"$BIN/nyxov" status | grep -q "buffering: true" ||
   { echo "capture did not start: answer the screen share dialog"; exit 1; }
 
 # Metrics every 5 s: daemon CPU (% of one core over the step), memory,
@@ -84,7 +84,7 @@ done
     rss=$(awk '/VmRSS/{print int($2/1024)}' /proc/$DAEMON/status)
     anon=$(awk '/RssAnon/{print int($2/1024)}' /proc/$DAEMON/status)
     gpu=$(nvidia-smi --query-gpu=utilization.gpu,utilization.encoder --format=csv,noheader,nounits 2>/dev/null | tr -d ' ' | tr ',' ' ')
-    drops=$("$BIN/revry" status 2>/dev/null | awk '/drops/{print $2}')
+    drops=$("$BIN/nyxov" status 2>/dev/null | awk '/drops/{print $2}')
     echo "$t $cpu $rss $anon ${gpu:-- -} ${drops:--}" >> $D/metrics.txt
     sleep 5; t=$((t + 5))
   done
@@ -100,7 +100,7 @@ for ((s = 0; s < WAIT; s += 20)); do
 done
 spectacle -b -n -f -o $D/desktop.png > /dev/null 2>&1
 
-CLIP=$("$BIN/revry" clip 2>&1 | tail -1)
+CLIP=$("$BIN/nyxov" clip 2>&1 | tail -1)
 echo "clip: $CLIP" | tee -a $D/result.txt
 sleep 2
 SRC=$(ls -t $D/clips/*.mkv | head -1)
@@ -108,7 +108,7 @@ for mb in 20 50 500; do
   # The daemon logs "shrink: <output> (<N> bytes, ...)" when a job ends.
   done_before=$(grep -c "shrink: .*bytes" $D/daemon.log)
   start=$(date +%s)
-  "$BIN/revry" shrink "$SRC" --target $mb >> $D/result.txt 2>&1
+  "$BIN/nyxov" shrink "$SRC" --target $mb >> $D/result.txt 2>&1
   for _ in $(seq 300); do
     [ "$(grep -c "shrink: .*bytes" $D/daemon.log)" -gt "$done_before" ] && break
     grep -q "ERROR" $D/daemon.log && break

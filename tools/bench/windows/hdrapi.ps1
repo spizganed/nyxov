@@ -33,5 +33,5 @@ public static class Hdr {
     return s.Trim(); }
 }
 "@
-if ($args[0] -eq "off") { "set: " + [Hdr]::Set($false) | Add-Content "$env:USERPROFILE\revry-bench\hdrlog.txt"; Start-Sleep 3 }
-"state: " + [Hdr]::State() + " | info2: " + [Hdr]::State2() | Set-Content "$env:USERPROFILE\revry-bench\hdrstate.txt"
+if ($args[0] -eq "off") { "set: " + [Hdr]::Set($false) | Add-Content "$env:USERPROFILE\nyxov-bench\hdrlog.txt"; Start-Sleep 3 }
+"state: " + [Hdr]::State() + " | info2: " + [Hdr]::State2() | Set-Content "$env:USERPROFILE\nyxov-bench\hdrstate.txt"

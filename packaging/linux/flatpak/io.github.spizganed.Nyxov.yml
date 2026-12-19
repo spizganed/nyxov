@@ -1,0 +1,62 @@
+app-id: io.github.spizganed.Nyxov
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  - org.freedesktop.Sdk.Extension.llvm20
+command: nyxov-ui
+add-extensions:
+  # FFmpeg with NVENC and VA-API encoders. The base runtime ffmpeg is decode only.
+  org.freedesktop.Platform.ffmpeg-full:
+    directory: lib/ffmpeg
+    version: '25.08'
+    add-ld-path: .
+finish-args:
+  - --share=ipc
+  - --share=network            # update check and uploads
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri               # VA-API and NVENC
+  # Screen capture uses the ScreenCast portal. The portal hands over a PipeWire fd,
+  # so video needs no PipeWire socket. Per-app audio capture needs the PipeWire
+  # socket to list and connect to app nodes.
+  - --filesystem=xdg-run/pipewire-0
+  - --socket=pulseaudio        # save chime
+  # Limit clip storage to ~/Videos/Nyxov by default. Changing save_dir in
+  # config.toml requires `flatpak override --filesystem=... io.github.spizganed.Nyxov`
+  # (or Flatseal).
+  - --filesystem=xdg-videos/Nyxov:create
+  - --talk-name=org.kde.StatusNotifierWatcher   # tray
+  - --talk-name=org.freedesktop.Notifications
+modules:
+  - name: nyxov
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm20/bin
+      env:
+        CARGO_HOME: /run/build/nyxov/cargo
+    build-commands:
+      - cargo --offline fetch --manifest-path Cargo.toml --verbose
+      - cargo --offline build --release --locked -p nyxov-cli -p nyxov-daemon -p nyxov-ui
+      - install -Dm755 target/release/nyxov /app/bin/nyxov
+      - install -Dm755 target/release/nyxov-daemon /app/bin/nyxov-daemon
+      - install -Dm755 target/release/nyxov-ui /app/bin/nyxov-ui
+      - install -Dm644 packaging/linux/nyxov.desktop /app/share/applications/io.github.spizganed.Nyxov.desktop
+      - install -Dm644 packaging/linux/flatpak/io.github.spizganed.Nyxov.metainfo.xml /app/share/metainfo/io.github.spizganed.Nyxov.metainfo.xml
+      - install -Dm644 assets/icons/hicolor/16x16.png /app/share/icons/hicolor/16x16/apps/io.github.spizganed.Nyxov.png
+      - install -Dm644 assets/icons/hicolor/32x32.png /app/share/icons/hicolor/32x32/apps/io.github.spizganed.Nyxov.png
+      - install -Dm644 assets/icons/hicolor/48x48.png /app/share/icons/hicolor/48x48/apps/io.github.spizganed.Nyxov.png
+      - install -Dm644 assets/icons/hicolor/64x64.png /app/share/icons/hicolor/64x64/apps/io.github.spizganed.Nyxov.png
+      - install -Dm644 assets/icons/hicolor/128x128.png /app/share/icons/hicolor/128x128/apps/io.github.spizganed.Nyxov.png
+      - install -Dm644 assets/icons/hicolor/256x256.png /app/share/icons/hicolor/256x256/apps/io.github.spizganed.Nyxov.png
+      - install -Dm644 assets/icons/hicolor/512x512.png /app/share/icons/hicolor/512x512/apps/io.github.spizganed.Nyxov.png
+      - desktop-file-edit --set-icon=io.github.spizganed.Nyxov /app/share/applications/io.github.spizganed.Nyxov.desktop
+    sources:
+      - type: git
+        url: https://github.com/spizganed/nyxov.git
+        tag: v0.2.0
+      # Flathub needs vendored crates: generate cargo-sources.json from
+      # Cargo.lock before running flatpak-builder:
+      #   flatpak-cargo-generator.py Cargo.lock -o packaging/linux/flatpak/cargo-sources.json
+      - cargo-sources.json

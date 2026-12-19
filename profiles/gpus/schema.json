@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Revry GPU profile",
+  "title": "Nyxov GPU profile",
   "type": "object",
   "additionalProperties": false,
   "required": ["architecture", "recommended"],

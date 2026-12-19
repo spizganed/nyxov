@@ -14,6 +14,6 @@ body:
     id: proposal
     attributes:
       label: Proposed solution
-      description: How should Revry behave?
+      description: How should Nyxov behave?
     validations:
       required: true

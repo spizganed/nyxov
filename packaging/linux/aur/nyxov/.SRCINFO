@@ -1,0 +1,22 @@
+pkgbase = nyxov
+	pkgdesc = Instant replay clips with hardware encoding
+	pkgver = 0.2.0
+	pkgrel = 1
+	url = https://github.com/spizganed/nyxov
+	arch = x86_64
+	license = MIT
+	makedepends = rust>=1.100
+	makedepends = clang
+	makedepends = pkgconf
+	depends = ffmpeg>=8
+	depends = pipewire
+	depends = libva
+	depends = libxkbcommon
+	depends = libxkbcommon-x11
+	depends = xdg-desktop-portal
+	conflicts = nyxov-git
+	options = !lto
+	source = nyxov-0.2.0.tar.gz::https://github.com/spizganed/nyxov/archive/refs/tags/v0.2.0.tar.gz
+	sha256sums = SKIP
+
+pkgname = nyxov

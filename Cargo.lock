@@ -5073,6 +5073,148 @@ dependencies = [
 ]
 
 [[package]]
+name = "nyxov-audio"
+version = "0.2.0"
+dependencies = [
+ "libc",
+ "log",
+ "nyxov-core",
+ "pipewire",
+ "serde",
+ "serde_json",
+ "toml 0.8.23",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
+]
+
+[[package]]
+name = "nyxov-capture"
+version = "0.2.0"
+dependencies = [
+ "ashpd 0.14.3",
+ "crossbeam-channel",
+ "futures-util",
+ "libc",
+ "log",
+ "nyxov-core",
+ "nyxov-encode",
+ "pipewire",
+ "tempfile",
+ "tokio",
+ "windows 0.62.2",
+ "x11rb 0.14.0",
+]
+
+[[package]]
+name = "nyxov-cli"
+version = "0.2.0"
+dependencies = [
+ "clap",
+ "jiff 1.1.1",
+ "nyxov-core",
+ "tempfile",
+]
+
+[[package]]
+name = "nyxov-cloud"
+version = "0.2.0"
+dependencies = [
+ "log",
+ "rustls",
+ "serde_json",
+ "tempfile",
+ "ureq",
+]
+
+[[package]]
+name = "nyxov-core"
+version = "0.2.0"
+dependencies = [
+ "jiff 1.1.1",
+ "libc",
+ "log",
+ "postcard",
+ "serde",
+ "tempfile",
+ "toml 0.8.23",
+ "toml_edit 0.22.27",
+ "uds_windows",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "nyxov-daemon"
+version = "0.2.0"
+dependencies = [
+ "ashpd 0.14.3",
+ "clap",
+ "crossbeam-channel",
+ "futures-util",
+ "libc",
+ "log",
+ "notify-rust",
+ "nyxov-audio",
+ "nyxov-capture",
+ "nyxov-core",
+ "nyxov-encode",
+ "png",
+ "rodio",
+ "serde",
+ "serde_json",
+ "signal-hook",
+ "tempfile",
+ "tray-icon",
+ "windows 0.62.2",
+ "x11rb 0.14.0",
+]
+
+[[package]]
+name = "nyxov-encode"
+version = "0.2.0"
+dependencies = [
+ "ffmpeg-next",
+ "libc",
+ "libloading",
+ "log",
+ "nyxov-core",
+ "serde_json",
+ "tempfile",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "nyxov-ui"
+version = "0.2.0"
+dependencies = [
+ "async-channel",
+ "crossbeam-channel",
+ "ffmpeg-next",
+ "gpui-fast-platform",
+ "gpui-kit",
+ "image",
+ "jiff 1.1.1",
+ "libc",
+ "log",
+ "nyxov-audio",
+ "nyxov-cloud",
+ "nyxov-core",
+ "nyxov-encode",
+ "pipewire",
+ "ring",
+ "rodio",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml 0.8.23",
+ "trash",
+ "ureq",
+ "windows 0.62.2",
+ "winresource",
+ "zbus 5.19.0",
+]
+
+[[package]]
 name = "objc-sys"
 version = "0.3.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6574,148 +6716,6 @@ dependencies = [
  "tiny-skia",
  "usvg",
  "zune-jpeg",
-]
-
-[[package]]
-name = "revry-audio"
-version = "0.2.0"
-dependencies = [
- "libc",
- "log",
- "pipewire",
- "revry-core",
- "serde",
- "serde_json",
- "toml 0.8.23",
- "windows 0.62.2",
- "windows-core 0.62.2",
-]
-
-[[package]]
-name = "revry-capture"
-version = "0.2.0"
-dependencies = [
- "ashpd 0.14.3",
- "crossbeam-channel",
- "futures-util",
- "libc",
- "log",
- "pipewire",
- "revry-core",
- "revry-encode",
- "tempfile",
- "tokio",
- "windows 0.62.2",
- "x11rb 0.14.0",
-]
-
-[[package]]
-name = "revry-cli"
-version = "0.2.0"
-dependencies = [
- "clap",
- "jiff 1.1.1",
- "revry-core",
- "tempfile",
-]
-
-[[package]]
-name = "revry-cloud"
-version = "0.2.0"
-dependencies = [
- "log",
- "rustls",
- "serde_json",
- "tempfile",
- "ureq",
-]
-
-[[package]]
-name = "revry-core"
-version = "0.2.0"
-dependencies = [
- "jiff 1.1.1",
- "libc",
- "log",
- "postcard",
- "serde",
- "tempfile",
- "toml 0.8.23",
- "toml_edit 0.22.27",
- "uds_windows",
- "windows 0.62.2",
-]
-
-[[package]]
-name = "revry-daemon"
-version = "0.2.0"
-dependencies = [
- "ashpd 0.14.3",
- "clap",
- "crossbeam-channel",
- "futures-util",
- "libc",
- "log",
- "notify-rust",
- "png",
- "revry-audio",
- "revry-capture",
- "revry-core",
- "revry-encode",
- "rodio",
- "serde",
- "serde_json",
- "signal-hook",
- "tempfile",
- "tray-icon",
- "windows 0.62.2",
- "x11rb 0.14.0",
-]
-
-[[package]]
-name = "revry-encode"
-version = "0.2.0"
-dependencies = [
- "ffmpeg-next",
- "libc",
- "libloading",
- "log",
- "revry-core",
- "serde_json",
- "tempfile",
- "windows 0.62.2",
-]
-
-[[package]]
-name = "revry-ui"
-version = "0.2.0"
-dependencies = [
- "async-channel",
- "crossbeam-channel",
- "ffmpeg-next",
- "gpui-fast-platform",
- "gpui-kit",
- "image",
- "jiff 1.1.1",
- "libc",
- "log",
- "pipewire",
- "revry-audio",
- "revry-cloud",
- "revry-core",
- "revry-encode",
- "ring",
- "rodio",
- "rustls",
- "serde",
- "serde_json",
- "tempfile",
- "toml 0.8.23",
- "trash",
- "ureq",
- "windows 0.62.2",
- "winresource",
- "zbus 5.19.0",
 ]
 
 [[package]]

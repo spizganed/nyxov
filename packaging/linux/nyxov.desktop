@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Nyxov
+Comment=Instant replay clips with hardware encoding
+Exec=nyxov
+Icon=nyxov
+Terminal=false
+Categories=AudioVideo;Video;Recorder;

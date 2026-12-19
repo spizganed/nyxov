@@ -1,10 +1,10 @@
 # cs2win.ps1: hands-off CS2 Dust2 bench on Windows. Runs as the interactive task "cs2bench" (user session).
-# Reads the order from $env:USERPROFILE\revry-bench\cs2order (e.g. "none revry obs"), one pass per item.
+# Reads the order from $env:USERPROFILE\nyxov-bench\cs2order (e.g. "none nyxov obs"), one pass per item.
 # Each pass: start the recorder, launch CS2 on the benchmark map, sample recorder CPU/memory and GPU between
 # "VProfLite started" and "FPS: Avg=", save a clip, stop everything, append a CSV row.
-# Closes Discord/Spotify and the owner's Revry first; restarts the owner's Revry daemon at the end.
+# Closes Discord/Spotify and the owner's Nyxov first; restarts the owner's Nyxov daemon at the end.
 $ErrorActionPreference = "Continue"
-$B = "$env:USERPROFILE\revry-bench"
+$B = "$env:USERPROFILE\nyxov-bench"
 $G = "C:\Program Files (x86)\Steam\steamapps\common\Counter-Strike Global Offensive"
 $LOG = "$G\game\csgo\console.log"
 $ORDER = (Get-Content "$B\cs2order" -Raw).Trim() -split '\s+'
@@ -48,7 +48,7 @@ function InRun($cmd) { $a = $env:APPDATA; $l = $env:LOCALAPPDATA
 function Gpu { (& C:\Windows\System32\nvidia-smi.exe --query-gpu=temperature.gpu,utilization.gpu,utilization.encoder --format=csv,noheader,nounits) -split ',' | ForEach-Object { [double]$_ } }
 
 Say "start: $($ORDER -join ' ')"
-Get-Process Discord, Spotify, revry-ui, revry-daemon, obs64, cs2 -ErrorAction SilentlyContinue | Stop-Process -Force
+Get-Process Discord, Spotify, nyxov-ui, nyxov-daemon, obs64, cs2 -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep 3
 $n = @{}
 foreach ($app in $ORDER) {
@@ -57,18 +57,18 @@ foreach ($app in $ORDER) {
     Say "$tag"
     Start-Sleep 5
     $proc = $null
-    if ($app -like "revry*") {
-        $cfg = "$RUN\appdata\revry"; New-Item -ItemType Directory -Force $cfg, "$RUN\local" | Out-Null
+    if ($app -like "nyxov*") {
+        $cfg = "$RUN\appdata\nyxov"; New-Item -ItemType Directory -Force $cfg, "$RUN\local" | Out-Null
         (Get-Content "$B\bench-config.toml") -replace "^save_dir = .*$", "save_dir = '$OUT'" | Set-Content -Encoding ascii "$cfg\config.toml"
-        # Variants: revrydxgi = Desktop Duplication capture, revryp4 = lighter NVENC (debug switches, env vars read by the daemon).
-        $vars = @{ revrydxgi = @{ REVRY_CAPTURE = "dxgi" }; revryp4 = @{ REVRY_NVENC = "preset=p4,temporal-aq=0,spatial-aq=0,bf=0,rc-lookahead=0" }
-            revrynotaq = @{ REVRY_NVENC = "temporal-aq=0" }; revrynosaq = @{ REVRY_NVENC = "spatial-aq=0" }
-            revryp4only = @{ REVRY_NVENC = "preset=p4" }; revrybf0 = @{ REVRY_NVENC = "bf=0" }
-            revrydelay0 = @{ REVRY_NVENC = "delay=0" } }
-        foreach ($k in @("REVRY_CAPTURE", "REVRY_NVENC")) { Remove-Item "Env:$k" -ErrorAction SilentlyContinue }
+        # Variants: nyxovdxgi = Desktop Duplication capture, nyxovp4 = lighter NVENC (debug switches, env vars read by the daemon).
+        $vars = @{ nyxovdxgi = @{ NYXOV_CAPTURE = "dxgi" }; nyxovp4 = @{ NYXOV_NVENC = "preset=p4,temporal-aq=0,spatial-aq=0,bf=0,rc-lookahead=0" }
+            nyxovnotaq = @{ NYXOV_NVENC = "temporal-aq=0" }; nyxovnosaq = @{ NYXOV_NVENC = "spatial-aq=0" }
+            nyxovp4only = @{ NYXOV_NVENC = "preset=p4" }; nyxovbf0 = @{ NYXOV_NVENC = "bf=0" }
+            nyxovdelay0 = @{ NYXOV_NVENC = "delay=0" } }
+        foreach ($k in @("NYXOV_CAPTURE", "NYXOV_NVENC")) { Remove-Item "Env:$k" -ErrorAction SilentlyContinue }
         if ($vars[$app]) { foreach ($kv in $vars[$app].GetEnumerator()) { Set-Item "Env:$($kv.Key)" $kv.Value } }
-        $proc = InRun { Start-Process "$B\bin\revry-daemon.exe" -PassThru -WindowStyle Hidden -RedirectStandardError "$RUN\app.log" }
-        foreach ($k in @("REVRY_CAPTURE", "REVRY_NVENC")) { Remove-Item "Env:$k" -ErrorAction SilentlyContinue }
+        $proc = InRun { Start-Process "$B\bin\nyxov-daemon.exe" -PassThru -WindowStyle Hidden -RedirectStandardError "$RUN\app.log" }
+        foreach ($k in @("NYXOV_CAPTURE", "NYXOV_NVENC")) { Remove-Item "Env:$k" -ErrorAction SilentlyContinue }
     } elseif ($app -eq "obs") {
         # A force-killed OBS leaves .sentinel\run_* and the next start shows "Crash Detected" over the game.
         Remove-Item "$env:APPDATA\obs-studio\.sentinel\run_*" -Force -ErrorAction SilentlyContinue
@@ -93,11 +93,11 @@ foreach ($app in $ORDER) {
         if (-not $started) { continue }
         if ($WL -and -not $pmStarted -and ((Get-Date) - $started).TotalSeconds -ge $W0) {
             "$RUN\pm.csv|$WL" | Set-Content "$B\pmout.txt"; Remove-Item "$RUN\pm.csv" -ErrorAction SilentlyContinue
-            Start-ScheduledTask revrypm; $pmStarted = Get-Date }
+            Start-ScheduledTask nyxovpm; $pmStarted = Get-Date }
         if ($pmStarted -and -not $wres -and ((Get-Date) - $pmStarted).TotalSeconds -ge $WL + 3) {
             $wres = WinStats "$RUN\pm.csv"; if (-not $WFULL) { break } }
-        if ($app -eq "revrysave" -and -not $midsave -and ((Get-Date) - $started).TotalSeconds -ge 40) {
-            $midsave = Get-Date; InRun { & "$B\bin\revry.exe" clip 2>&1 | Out-Null } }
+        if ($app -eq "nyxovsave" -and -not $midsave -and ((Get-Date) - $started).TotalSeconds -ge 40) {
+            $midsave = Get-Date; InRun { & "$B\bin\nyxov.exe" clip 2>&1 | Out-Null } }
         if ($proc) {
             $ps = Get-Process -Id @(Tree @($proc.Id)) -ErrorAction SilentlyContinue
             foreach ($p in $ps) { $v = $p.TotalProcessorTime.TotalSeconds; if ($last.ContainsKey($p.Id)) { $acc += $v - $last[$p.Id] }; $last[$p.Id] = $v }
@@ -110,7 +110,7 @@ foreach ($app in $ORDER) {
     $win = if ($started) { ((Get-Date) - $started).TotalSeconds } else { 0 }
     $save = ""
     if ($proc -and ($res -or $wres)) {
-        if ($app -like "revry*") { InRun { & "$B\bin\revry.exe" clip 2>&1 | Out-Null }; $save = "rc=$LASTEXITCODE" }
+        if ($app -like "nyxov*") { InRun { & "$B\bin\nyxov.exe" clip 2>&1 | Out-Null }; $save = "rc=$LASTEXITCODE" }
         else { [K]::AltHome(); $save = "althome" }
         Start-Sleep 12
         if ($app -eq "obs") { Get-ChildItem $obsOut -File | Where-Object { $before -notcontains $_.FullName } | Move-Item -Destination $OUT }
@@ -118,7 +118,7 @@ foreach ($app in $ORDER) {
     Copy-Item $LOG "$RUN\console.log" -ErrorAction SilentlyContinue
     Stop-Process -Name cs2 -Force -ErrorAction SilentlyContinue
     if ($proc) {
-        if ($app -like "revry*") { InRun { & "$B\bin\revry.exe" quit 2>&1 | Out-Null } } else { & taskkill.exe /PID $proc.Id 2>&1 | Out-Null; if (-not $proc.WaitForExit(10000)) { Stop-Process -Id $proc.Id -ErrorAction SilentlyContinue } }
+        if ($app -like "nyxov*") { InRun { & "$B\bin\nyxov.exe" quit 2>&1 | Out-Null } } else { & taskkill.exe /PID $proc.Id 2>&1 | Out-Null; if (-not $proc.WaitForExit(10000)) { Stop-Process -Id $proc.Id -ErrorAction SilentlyContinue } }
         if (-not $proc.WaitForExit(20000)) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
     }
     $avg = { param($a) if ($a.Count) { [math]::Round(($a | Measure-Object -Average).Average, 1) } else { "" } }
@@ -134,7 +134,7 @@ foreach ($app in $ORDER) {
     $row | Export-Csv $CSV -Append -NoTypeInformation
     Say ("done $tag avg=$($row.avg) p1=$($row.p1) w_avg=$($row.w_avg) w_p1=$($row.w_p1) w_frames=$($row.w_frames) cpu=$($row.app_cpu_pct) priv=$($row.priv_mb) clips=$($row.clips)")
 }
-# Restore the owner's Revry (its autostart entry).
-$autorun = (Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run -ErrorAction SilentlyContinue).PSObject.Properties | Where-Object { $_.Value -match 'revry' } | Select-Object -First 1
+# Restore the owner's Nyxov (its autostart entry).
+$autorun = (Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run -ErrorAction SilentlyContinue).PSObject.Properties | Where-Object { $_.Value -match 'nyxov' } | Select-Object -First 1
 if ($autorun) { Start-Process cmd.exe -ArgumentList "/c start `"`" $($autorun.Value)" -WindowStyle Hidden }
 Say "end: $CSV"

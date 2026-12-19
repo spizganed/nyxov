@@ -18,11 +18,11 @@ cargo test --workspace
 
 ## Build
 
-The toolchain is pinned in `rust-toolchain.toml` (Rust 1.100.0). The build needs the FFmpeg 8 development files, `libclang`, PipeWire and D-Bus headers. The list of Ubuntu 26.04 packages is in `docs/BUILD.md` and in `.github/workflows/ci.yml`. Tests do not need a GPU. The hardware tests are ignored by default. Run them with `cargo test -p revry-encode --test hardware -- --ignored`.
+The toolchain is pinned in `rust-toolchain.toml` (Rust 1.100.0). The build needs the FFmpeg 8 development files, `libclang`, PipeWire and D-Bus headers. The list of Ubuntu 26.04 packages is in `docs/BUILD.md` and in `.github/workflows/ci.yml`. Tests do not need a GPU. The hardware tests are ignored by default. Run them with `cargo test -p nyxov-encode --test hardware -- --ignored`.
 
 ## Desktop test
 
-`tools/desktop-test.sh` runs the release daemon on a real desktop. It plays 3 YouTube videos full screen in your Firefox, saves a clip, shrinks it to 20, 50 and 500 MB, and writes the results and the daemon CPU, memory and GPU load to `/tmp/revry-desk/`. The first run asks for the screen in the portal dialog.
+`tools/desktop-test.sh` runs the release daemon on a real desktop. It plays 3 YouTube videos full screen in your Firefox, saves a clip, shrinks it to 20, 50 and 500 MB, and writes the results and the daemon CPU, memory and GPU load to `/tmp/nyxov-desk/`. The first run asks for the screen in the portal dialog.
 
 ## Code style
 

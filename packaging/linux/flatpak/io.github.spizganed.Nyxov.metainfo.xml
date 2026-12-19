@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.spizganed.Nyxov</id>
+  <name>Nyxov</name>
+  <summary>Instant replay clips with hardware encoding</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <launchable type="desktop-id">io.github.spizganed.Nyxov.desktop</launchable>
+  <developer id="io.github.spizganed">
+    <name>spizganed</name>
+  </developer>
+  <url type="homepage">https://github.com/spizganed/nyxov</url>
+  <url type="bugtracker">https://github.com/spizganed/nyxov/issues</url>
+  <url type="vcs-browser">https://github.com/spizganed/nyxov</url>
+  <description>
+    <p>Nyxov keeps the last minutes of your screen in memory. Press a hotkey to save a clip. It uses NVENC or VA-API, so it costs little CPU.</p>
+    <p>Nyxov works offline, with no account and no telemetry. It uses the network only to check for updates (you can turn this off) and for uploads you start.</p>
+  </description>
+  <screenshots>
+    <screenshot type="default">
+      <caption>The clip library</caption>
+      <image>https://raw.githubusercontent.com/spizganed/nyxov/v0.2.0/docs/media/library-oled.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>The clip editor: trim and audio tracks</caption>
+      <image>https://raw.githubusercontent.com/spizganed/nyxov/v0.2.0/docs/media/editor-oled.png</image>
+    </screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.2.0" date="2026-12-19"/>
+  </releases>
+</component>

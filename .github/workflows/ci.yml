@@ -14,7 +14,7 @@ env:
 jobs:
   check:
     runs-on: ubuntu-latest
-    # Ubuntu 26.04 ships FFmpeg 8, the version that revry-encode targets.
+    # Ubuntu 26.04 ships FFmpeg 8, the version that nyxov-encode targets.
     container: public.ecr.aws/docker/library/ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
     steps:
       - name: Install system packages
@@ -46,7 +46,7 @@ jobs:
       FFMPEG_SHA256: 10952B81BB45C69772EAE396F747CC707619A1009734E041F05F17D572EFE473
       LIBCLANG_PATH: C:\Program Files\LLVM\bin
       # The C runtime is linked in: a fresh Windows without the VC++
-      # redistributable still starts Revry.
+      # redistributable still starts Nyxov.
       RUSTFLAGS: -C link-arg=/STACK:16777216 -C target-feature=+crt-static
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -62,7 +62,7 @@ jobs:
         run: |
           # Our mirror first (BtbN prunes old autobuilds), then BtbN. The hash
           # check below holds for both.
-          $mirror = "https://github.com/spizganed/revry/releases/download/deps-ffmpeg-win64-n8.1.4/$env:FFMPEG_ZIP"
+          $mirror = "https://github.com/spizganed/nyxov/releases/download/deps-ffmpeg-win64-n8.1.4/$env:FFMPEG_ZIP"
           $url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/$env:FFMPEG_TAG/$env:FFMPEG_ZIP"
           $zip = "$env:RUNNER_TEMP\ffmpeg.zip"
           $extract = "$env:RUNNER_TEMP\ffmpeg-extract"

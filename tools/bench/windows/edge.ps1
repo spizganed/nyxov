@@ -1,14 +1,14 @@
-# edge.ps1 <res|audio|hdr|alttab|state>: real-metal edge checks for the Revry daemon on Windows. Run in the user session
-# (scheduled task "revryedge"); the arg comes from $env:USERPROFILE\revry-bench\edgeorder.
+# edge.ps1 <res|audio|hdr|alttab|state>: real-metal edge checks for the Nyxov daemon on Windows. Run in the user session
+# (scheduled task "nyxovedge"); the arg comes from $env:USERPROFILE\nyxov-bench\edgeorder.
 #   res:   buffer 15 s, switch the monitor to a 4:3 mode for 15 s, switch back, buffer 10 s, save.
 #   audio: loop a sound, buffer 10 s, swap the default output device for 10 s, swap back, 10 s, save.
 # Then: ffprobe streams, ffmpeg decode error count, silence ranges, daemon log tail -> results\edge-<test>.txt
 $ErrorActionPreference = "Continue"
-$B = "$env:USERPROFILE\revry-bench"
+$B = "$env:USERPROFILE\nyxov-bench"
 $test = (Get-Content "$B\edgeorder" -Raw).Trim()
 $RUN = "$B\results\edge-$test"; $OUT = "$RUN\clips"; $REP = "$B\results\edge-$test.txt"
 Remove-Item -Recurse -Force $RUN -ErrorAction SilentlyContinue
-New-Item -ItemType Directory -Force $OUT, "$RUN\appdata\revry", "$RUN\local" | Out-Null
+New-Item -ItemType Directory -Force $OUT, "$RUN\appdata\nyxov", "$RUN\local" | Out-Null
 Start-Transcript "$RUN\transcript.txt" | Out-Null
 $env:PATH = "C:\ffmpeg\bin;" + $env:PATH
 function Say($m) { "$(Get-Date -Format HH:mm:ss.fff) $m" | Tee-Object -Append $REP }
@@ -83,10 +83,10 @@ if ($test -eq "state") {
     $outs | ForEach-Object { Say "$(if ($_.ID -eq $def) {'DEFAULT '})$($_.Name) $($_.ID)" }
     Say "end"; exit 0
 }
-# The owner's Revry would fight over the hotkey and the socket; the bench restarts it at the end.
-Get-Process revry-ui, revry-daemon -ErrorAction SilentlyContinue | Stop-Process -Force
-(Get-Content "$B\bench-config.toml") -replace "^save_dir = .*$", "save_dir = '$OUT'" | Set-Content -Encoding ascii "$RUN\appdata\revry\config.toml"
-$proc = InRun { Start-Process "$B\bin\revry-daemon.exe" -PassThru -WindowStyle Hidden -RedirectStandardError "$RUN\app.log" }
+# The owner's Nyxov would fight over the hotkey and the socket; the bench restarts it at the end.
+Get-Process nyxov-ui, nyxov-daemon -ErrorAction SilentlyContinue | Stop-Process -Force
+(Get-Content "$B\bench-config.toml") -replace "^save_dir = .*$", "save_dir = '$OUT'" | Set-Content -Encoding ascii "$RUN\appdata\nyxov\config.toml"
+$proc = InRun { Start-Process "$B\bin\nyxov-daemon.exe" -PassThru -WindowStyle Hidden -RedirectStandardError "$RUN\app.log" }
 Start-Sleep 5
 if ($proc.HasExited) { Say "FAIL daemon exited"; exit 1 }
 Say "daemon up (pid $($proc.Id)), test $test"
@@ -145,10 +145,10 @@ if ($test -eq "res") {
     }
 }
 
-InRun { & "$B\bin\revry.exe" clip 2>&1 | Out-Null }; Say "clip rc=$LASTEXITCODE"
+InRun { & "$B\bin\nyxov.exe" clip 2>&1 | Out-Null }; Say "clip rc=$LASTEXITCODE"
 Start-Sleep 12
 Get-Process cs2 -ErrorAction SilentlyContinue | Stop-Process -Force
-InRun { & "$B\bin\revry.exe" quit 2>&1 | Out-Null }
+InRun { & "$B\bin\nyxov.exe" quit 2>&1 | Out-Null }
 if (-not $proc.WaitForExit(20000)) { Stop-Process -Id $proc.Id -Force; Say "daemon did not quit; killed" }
 
 $clip = Get-ChildItem $OUT -File | Select-Object -First 1
@@ -169,6 +169,6 @@ if (-not $clip) { Say "FAIL no clip" } else {
     & ffprobe -v error -select_streams v -show_entries frame=width,height -of csv=p=0 $clip.FullName | Group-Object | ForEach-Object { Say "frames $($_.Name): $($_.Count)" }
 }
 Get-Content "$RUN\app.log" | Select-String -Pattern 'WARN|ERROR|size|restart|device|default' | Select-Object -Last 25 | ForEach-Object { Say "log $_" }
-$autorun = (Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run -ErrorAction SilentlyContinue).PSObject.Properties | Where-Object { $_.Value -match 'revry' } | Select-Object -First 1
+$autorun = (Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run -ErrorAction SilentlyContinue).PSObject.Properties | Where-Object { $_.Value -match 'nyxov' } | Select-Object -First 1
 if ($autorun) { Start-Process cmd.exe -ArgumentList "/c start `"`" $($autorun.Value)" -WindowStyle Hidden }
 Say "end"

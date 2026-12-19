@@ -1,0 +1,2507 @@
+//! UI integration tests: the real `NyxovApp` in a headless window.
+
+use std::path::Path;
+use std::time::Duration;
+
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext, Bounds, Entity, TestAppContext, WindowBounds, WindowOptions,
+    px, size,
+};
+use nyxov_ui::daemon::DaemonState;
+use nyxov_ui::edit::SaveBlock;
+use nyxov_ui::library::SortKey;
+use nyxov_ui::prefs::Prefs;
+use nyxov_ui::tokens::{Look, ThemeName};
+use nyxov_ui::ui::{self, ThemeLight};
+use nyxov_ui::update::{InstallKind, UpdateMode, UpdateState};
+use nyxov_ui::{AppOptions, NyxovApp};
+
+fn options(save_dir: &Path, cache: &Path) -> AppOptions {
+    AppOptions {
+        config_path: cache.join("config/nyxov/config.toml"),
+        config: nyxov_core::Config {
+            save_dir: save_dir.to_path_buf(),
+            ..Default::default()
+        },
+        first_launch: false,
+        share_hosts: Default::default(),
+        session: nyxov_ui::setup::Session::X11,
+        save_dir: save_dir.to_path_buf(),
+        config_error: None,
+        hotkey: "Alt+F10".into(),
+        socket: save_dir.join("no-daemon.sock"),
+        daemon_program: "/nonexistent/nyxov-daemon".into(),
+        thumbs_dir: cache.to_path_buf(),
+        prefs_path: None,
+        prefs: Prefs::default(),
+        background: false,
+        open: None,
+        bench: None,
+        install: InstallKind::Other,
+        update_api: None,
+        update_key: test_key_public(),
+    }
+}
+
+async fn open(opts: AppOptions, cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<NyxovApp>) {
+    open_at(opts, size(px(1280.), px(1000.)), cx).await
+}
+
+async fn open_at(
+    opts: AppOptions,
+    window_size: gpui_kit::Size<gpui_kit::Pixels>,
+    cx: &mut TestAppContext,
+) -> (AnyWindowHandle, Entity<NyxovApp>) {
+    // Keep the app off the real state dir: a real `last-crash.toml` would
+    // show the crash banner in every test.
+    static STATE: std::sync::Once = std::sync::Once::new();
+    // SAFETY: every test runs this before the app starts; `Once` makes the
+    // other tests wait, and std guards its own env reads with a lock.
+    STATE.call_once(|| unsafe {
+        std::env::set_var(
+            "NYXOV_STATE_DIR",
+            Path::new(env!("CARGO_TARGET_TMPDIR")).join("ui-state"),
+        )
+    });
+    cx.update(|cx| ui::init(&opts, cx));
+    let out = cx
+        .update(|cx| {
+            gpui_kit::open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                        Default::default(),
+                        window_size,
+                    ))),
+                    ..Default::default()
+                },
+                cx,
+                move |window, cx| cx.new(|cx| NyxovApp::new(opts, window, cx)),
+            )
+        })
+        .await
+        .expect("open test window");
+    cx.run_until_parked();
+    out
+}
+
+/// A clip file. The bytes are not video, so its thumbnail fails, which the
+/// row must survive.
+fn clip(dir: &Path, name: &str, age_secs: u64) {
+    let path = dir.join(name);
+    std::fs::write(&path, b"not a video").unwrap();
+    let t = std::time::SystemTime::now() - std::time::Duration::from_secs(age_secs);
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(t)
+        .unwrap();
+}
+
+#[gpui_kit::test]
+async fn empty_library_says_how_to_save_a_clip(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let (handle, app) = open(options(dir.path(), cache.path()), cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("library-empty").visible());
+        assert!(window.try_find("clip-grid").is_none());
+        assert!(window.find("open-clip-folder").visible());
+        assert!(window.try_find("library-header").is_none());
+        // No daemon: the top bar offers Start.
+        assert!(window.find("status-text").visible());
+        assert!(window.find("daemon-start").visible());
+    })
+    .unwrap();
+    cx.update(|cx| assert!(app.read(cx).clips().is_empty()));
+}
+
+#[gpui_kit::test]
+async fn arrow_keys_select_enter_opens_and_escape_goes_back(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    clip(dir.path(), "Nyxov_2026-12-09_14-03-22.mkv", 30);
+    clip(dir.path(), "Nyxov_2026-12-09_14-05-00.mkv", 10);
+    clip(
+        dir.path(),
+        &format!("{}.mkv", "very long name ".repeat(12)),
+        60,
+    );
+    let (handle, app) = open(options(dir.path(), cache.path()), cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("library-empty").is_none());
+        assert!(window.find("clip-grid").visible());
+        window.press("right", cx);
+        window.press("right", cx);
+    })
+    .unwrap();
+    cx.update(|cx| {
+        let app = app.read(cx);
+        assert_eq!(app.clips().len(), 3);
+        // 1280 px minus the padding (54 px) hold 5 cards of 16 rem with
+        // 14 px gaps (14.4 px rem).
+        assert_eq!(app.columns(), 5);
+        let second = &app.clips()[1];
+        assert_eq!(second.title, "14:03:22");
+        assert_eq!(app.selected(), Some(second.path.as_path()));
+        // The arrows select. Only Enter opens.
+        assert_eq!(app.page(), ui::Page::Library);
+        assert!(app.stage().read(cx).clip().is_none());
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.press("left", cx);
+        // Left at the first card stays there.
+        window.press("left", cx);
+    })
+    .unwrap();
+    cx.update(|cx| {
+        let app = app.read(cx);
+        assert_eq!(app.selected(), Some(app.clips()[0].path.as_path()));
+    });
+    // Down in a single row of cards stays.
+    cx.update_window(handle, |_, window, cx| window.press("down", cx))
+        .unwrap();
+    cx.update(|cx| {
+        let app = app.read(cx);
+        assert_eq!(app.selected(), Some(app.clips()[0].path.as_path()));
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert!(window.find("nav-clips").visible());
+        assert!(window.try_find("clip-grid").is_none());
+    })
+    .unwrap();
+    cx.update(|cx| {
+        let app = app.read(cx);
+        assert_eq!(app.page(), ui::Page::Clip);
+        assert_eq!(
+            app.stage().read(cx).clip().map(|c| c.title.as_ref()),
+            Some("14:05:00")
+        );
+    });
+    // Escape leaves the clip. The selection stays.
+    cx.update_window(handle, |_, window, cx| {
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.find("clip-grid").visible());
+    })
+    .unwrap();
+    cx.update(|cx| {
+        let app = app.read(cx);
+        assert_eq!(app.page(), ui::Page::Library);
+        assert_eq!(app.selected(), Some(app.clips()[0].path.as_path()));
+        assert!(app.stage().read(cx).clip().is_none());
+    });
+    // The back button does the same.
+    cx.update_window(handle, |_, window, cx| {
+        window.press("enter", cx);
+        window.render_frame(cx);
+        window.click("nav-clips", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("clip-grid").visible());
+    })
+    .unwrap();
+    cx.update(|cx| assert_eq!(app.read(cx).page(), ui::Page::Library));
+}
+
+#[gpui_kit::test]
+async fn the_top_bar_reaches_the_library_and_settings(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (handle, app) = open(options(dir.path(), cache.path()), cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("title-bar").visible());
+        window.click("nav-settings", cx);
+        window.render_frame(cx);
+        // The top bar stays on the settings page.
+        assert!(window.find("nav-clips").visible());
+    })
+    .unwrap();
+    cx.update(|cx| assert_eq!(app.read(cx).screen(), ui::Screen::Settings));
+    cx.update_window(handle, |_, window, cx| {
+        window.click("nav-clips", cx);
+        window.render_frame(cx);
+        assert!(window.find("library-empty").visible());
+    })
+    .unwrap();
+    cx.update(|cx| assert_eq!(app.read(cx).screen(), ui::Screen::Main));
+}
+
+#[gpui_kit::test]
+async fn cards_are_one_flat_grid_with_a_toolbar(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    sized_clip(dir.path(), "today.mkv", 10, 10);
+    sized_clip(dir.path(), "old.mkv", 20, 40 * 86_400);
+    let (handle, app) = open(options(dir.path(), cache.path()), cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("library-header").visible());
+        assert!(window.find("sort").visible());
+        assert!(window.find("clip-count").visible());
+        assert!(window.find(("filter", 0usize)).visible());
+        // No day headers: both clips share one row.
+        assert!(window.try_find(("day", 0usize)).is_none());
+        assert!(window.try_find(("row", 0usize)).is_some());
+        assert!(window.try_find(("row", 1usize)).is_none());
+        app.update(cx, |a, cx| a.set_sort(SortKey::Oldest, cx));
+        window.render_frame(cx);
+        assert!(window.try_find(("row", 0usize)).is_some());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn daemon_states_change_the_footer(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let (handle, app) = open(options(dir.path(), cache.path()), cx).await;
+    let info = nyxov_core::ipc::StatusInfo {
+        buffering: true,
+        paused: false,
+        halted: false,
+        buffer_seconds: 60,
+        retained_seconds: 0,
+        drops: 0,
+        hotkey_hint: None,
+        recording: false,
+        recording_seconds: 0,
+        recording_path: None,
+    };
+    cx.update(|cx| {
+        app.update(cx, |app, cx| app.on_daemon(DaemonState::Running(info), cx));
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        // Recording: Pause action is offered in the top bar.
+        assert!(window.find("daemon-action").visible());
+    })
+    .unwrap();
+    cx.update(|cx| {
+        app.update(cx, |app, cx| app.on_daemon(DaemonState::NotRunning, cx));
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        // Stopped: one status pill with Start, no capture buttons.
+        assert!(window.try_find("daemon-action").is_none());
+        assert!(window.try_find("record-toggle").is_none());
+        // Start with a missing binary reports the error, not a crash.
+        window.click("daemon-start", cx);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn record_button_follows_the_recording(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    clip(dir.path(), "old.mkv", 60);
+    clip(dir.path(), "rec.mkv", 5);
+    let rec = dir.path().join("rec.mkv");
+    let (handle, app) = open(options(dir.path(), cache.path()), cx).await;
+    let status = |recording: bool| nyxov_core::ipc::StatusInfo {
+        buffering: true,
+        paused: false,
+        halted: false,
+        buffer_seconds: 60,
+        retained_seconds: 0,
+        drops: 0,
+        hotkey_hint: None,
+        recording,
+        recording_seconds: if recording { 75 } else { 0 },
+        recording_path: Some(rec.clone()),
+    };
+    // Offline: no button; the top bar shows the daemon status.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("record-toggle").is_none());
+        assert!(window.try_find("recording-time").is_none());
+    })
+    .unwrap();
+    let set = |state: DaemonState, cx: &mut TestAppContext| {
+        cx.update(|cx| app.update(cx, |app, cx| app.on_daemon(state, cx)));
+        cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+    };
+    set(DaemonState::Running(status(false)), cx);
+    cx.update_window(handle, |_, window, _| {
+        assert_ne!(window.find("record-toggle").disabled(), Some(true));
+        assert!(window.try_find("recording-time").is_none());
+    })
+    .unwrap();
+    assert_eq!(shown_titles(&app, cx), ["rec", "old"]);
+    // Recording: the time shows, the tooltip names the file, and the file
+    // that grows stays out of the list.
+    set(DaemonState::Running(status(true)), cx);
+    cx.update_window(handle, |_, window, _| {
+        assert!(window.find("recording-time").visible());
+        let label = window.find("record-toggle").label().unwrap().to_string();
+        assert!(label.contains("rec.mkv"), "{label}");
+    })
+    .unwrap();
+    assert_eq!(shown_titles(&app, cx), ["old"]);
+    // Stopped: the file is back.
+    set(DaemonState::Running(status(false)), cx);
+    assert_eq!(shown_titles(&app, cx), ["rec", "old"]);
+    // A click with no daemon behind the socket reports the error.
+    cx.update_window(handle, |_, window, cx| window.click("record-toggle", cx))
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("record-toggle").is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn theme_action_changes_the_look(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let (handle, _app) = open(options(dir.path(), cache.path()), cx).await;
+    cx.update(|cx| assert_eq!(Look::global(cx).theme, ThemeName::Dark));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.dispatch_action(Box::new(ThemeLight), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(Look::global(cx).theme, ThemeName::Light));
+}
+
+/// A real clip: `secs` of 320x180 MPEG-4 video at 30 fps with a keyframe
+/// each 0.5 s, in MKV. No audio.
+fn video_clip(path: &Path, secs: u32) {
+    use ff::format::Pixel;
+    use ffmpeg_next as ff;
+    const FPS: i32 = 30;
+    let (w, h) = (320, 180);
+    ff::init().unwrap();
+    let mut octx = ff::format::output(path).unwrap();
+    let codec = ff::encoder::find(ff::codec::Id::MPEG4).expect("mpeg4 encoder");
+    let global = octx
+        .format()
+        .flags()
+        .contains(ff::format::Flags::GLOBAL_HEADER);
+    let mut enc = ff::codec::context::Context::new_with_codec(codec)
+        .encoder()
+        .video()
+        .unwrap();
+    enc.set_width(w);
+    enc.set_height(h);
+    enc.set_format(Pixel::YUV420P);
+    enc.set_time_base(ff::Rational(1, FPS));
+    enc.set_frame_rate(Some(ff::Rational(FPS, 1)));
+    enc.set_gop(15);
+    if global {
+        enc.set_flags(ff::codec::Flags::GLOBAL_HEADER);
+    }
+    let mut enc = enc.open_as(codec).unwrap();
+    let index = {
+        let mut ost = octx.add_stream(codec).unwrap();
+        ost.set_parameters(&enc);
+        ost.set_time_base(ff::Rational(1, FPS));
+        ost.index()
+    };
+    octx.write_header().unwrap();
+    let ost_tb = octx.stream(index).unwrap().time_base();
+    let drain = |enc: &mut ff::encoder::Video, octx: &mut ff::format::context::Output| {
+        let mut pkt = ff::Packet::empty();
+        while enc.receive_packet(&mut pkt).is_ok() {
+            pkt.set_stream(index);
+            pkt.rescale_ts(ff::Rational(1, FPS), ost_tb);
+            pkt.write_interleaved(octx).unwrap();
+        }
+    };
+    let mut frame = ff::frame::Video::new(Pixel::YUV420P, w, h);
+    for n in 0..secs * FPS as u32 {
+        // A moving gradient: P-frames code it well, so only the GOP
+        // start is a keyframe.
+        let stride = frame.stride(0);
+        for (i, px) in frame.data_mut(0).iter_mut().enumerate() {
+            *px = ((i % stride + i / stride) as u32 + n * 2) as u8;
+        }
+        frame.data_mut(1).fill(128);
+        frame.data_mut(2).fill(128);
+        frame.set_pts(Some(i64::from(n)));
+        enc.send_frame(&frame).unwrap();
+        drain(&mut enc, &mut octx);
+    }
+    enc.send_eof().unwrap();
+    drain(&mut enc, &mut octx);
+    octx.write_trailer().unwrap();
+}
+
+/// Render until `done` is true. The decoder, the loader and Save run on
+/// real threads, so this waits in real time (at most 10 s).
+fn wait_for(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    app: &Entity<NyxovApp>,
+    what: &str,
+    mut done: impl FnMut(&NyxovApp, &App) -> bool,
+) {
+    for _ in 0..1000 {
+        cx.run_until_parked();
+        let stage = cx.update(|cx| app.read(cx).stage().clone());
+        cx.update(|cx| stage.update(cx, |_, cx| cx.notify()));
+        cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+        if cx.update(|cx| done(app.read(cx), cx)) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("timed out waiting for {what}");
+}
+
+/// Open the only clip of `dir` and wait for its first frame.
+async fn open_clip(
+    dir: &Path,
+    cache: &Path,
+    cx: &mut TestAppContext,
+) -> (AnyWindowHandle, Entity<NyxovApp>) {
+    open_clip_with(options(dir, cache), cx).await
+}
+
+async fn open_clip_with(
+    opts: AppOptions,
+    cx: &mut TestAppContext,
+) -> (AnyWindowHandle, Entity<NyxovApp>) {
+    let (handle, app) = open(opts, cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("right", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    wait_for(cx, handle, &app, "the first frame", |app, cx| {
+        let stage = app.stage().read(cx);
+        stage.is_ready() && stage.trim().is_some()
+    });
+    (handle, app)
+}
+
+#[gpui_kit::test]
+async fn the_editor_bar_shows_every_clip_action(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    video_clip(&dir.path().join("Nyxov_2026-12-09_14-03-22.mkv"), 3);
+    // The dialog fades in; reduced motion shows it at once.
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        for id in [
+            "star-clip",
+            "copy-clip",
+            "rename-clip",
+            "show-clip",
+            "delete-clip",
+            "save",
+            "save-menu",
+            "share",
+        ] {
+            assert!(window.find(id).visible(), "{id}");
+        }
+        // The 3-step stepper is gone: one editor screen.
+        assert!(window.try_find(("step", 0usize)).is_none());
+        // Delete asks first; Cancel keeps the clip.
+        window.click("delete-clip", cx);
+        window.render_frame(cx);
+        assert!(window.find("delete-clip-dialog").visible());
+        window.click("clip-delete-cancel", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("delete-clip-dialog").is_none());
+    })
+    .unwrap();
+    cx.update(|cx| assert!(app.read(cx).stage().read(cx).clip().is_some()));
+}
+
+fn secs(s: f64) -> Duration {
+    Duration::from_secs_f64(s)
+}
+
+#[gpui_kit::test]
+async fn trim_keys_set_in_and_out_and_save_writes_a_new_clip(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let source = dir.path().join("Nyxov_2026-12-09_14-03-22.mkv");
+    video_clip(&source, 3);
+    let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
+
+    // Nothing changed: Save is disabled and says why.
+    cx.update(|cx| {
+        assert_eq!(
+            app.read(cx).stage().read(cx).save_block(),
+            Some(SaveBlock::NoChange)
+        );
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("strip").visible());
+        let save = window.find("save");
+        assert_eq!(save.disabled(), Some(true));
+        assert!(save.description().unwrap().contains("Nothing to save yet"));
+    })
+    .unwrap();
+
+    // I at 1.2 s and O at 2.5 s stay where the playhead is (no keyframe snap).
+    let stage = cx.update(|cx| app.read(cx).stage().clone());
+    cx.update(|cx| stage.update(cx, |s, cx| s.seek(secs(1.2), cx)));
+    cx.update_window(handle, |_, window, cx| window.press("i", cx))
+        .unwrap();
+    wait_for(cx, handle, &app, "In to follow the playhead", |app, cx| {
+        app.stage()
+            .read(cx)
+            .trim()
+            .is_some_and(|t| t.start().abs_diff(secs(1.2)) < secs(0.05))
+    });
+    cx.update(|cx| stage.update(cx, |s, cx| s.seek(secs(2.5), cx)));
+    cx.update_window(handle, |_, window, cx| window.press("o", cx))
+        .unwrap();
+    cx.update(|cx| {
+        let trim = stage.read(cx).trim().unwrap();
+        assert!(trim.end().abs_diff(secs(2.5)) < secs(0.02));
+        assert_eq!(stage.read(cx).save_block(), None);
+    });
+    // J and L keep seeking; the range stays.
+    cx.update_window(handle, |_, window, cx| {
+        window.press("j", cx);
+        window.render_frame(cx);
+        assert_ne!(window.find("save").disabled(), Some(true));
+        assert_ne!(window.find("reset-trim").disabled(), Some(true));
+    })
+    .unwrap();
+    cx.update(|cx| assert!(stage.read(cx).trim().unwrap().end() > secs(2.4)));
+
+    // Ctrl+S writes `Edit of <stem>.mkv`; the editor stays on the source,
+    // and Open in the toast shows the new clip.
+    cx.update_window(handle, |_, window, cx| window.press("ctrl-s", cx))
+        .unwrap();
+    let edited = dir.path().join("Edit of Nyxov_2026-12-09_14-03-22.mkv");
+    wait_for(cx, handle, &app, "the saved clip", |app, cx| {
+        app.stage().read(cx).job_source().is_none() && edited.exists()
+    });
+    // The original always survives a save.
+    assert!(source.exists());
+    let len = nyxov_ui::media::probe_duration(&edited).unwrap();
+    assert!(len < secs(2.0), "saved length {len:?}");
+    cx.update(|cx| assert_eq!(stage.read(cx).clip().unwrap().path, source));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("snack-text").visible());
+        window.click("snack-open", cx);
+    })
+    .unwrap();
+    wait_for(cx, handle, &app, "the new clip", |app, _| {
+        app.selected() == Some(edited.as_path())
+    });
+}
+
+#[gpui_kit::test]
+async fn no_audio_note_and_format_cycle(cx: &mut TestAppContext) {
+    use nyxov_ui::edit::Format;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    video_clip(&dir.path().join("clip.mkv"), 1);
+    let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
+    let stage = cx.update(|cx| app.read(cx).stage().clone());
+    // The audio facts load on a background thread.
+    let mut found = false;
+    for _ in 0..1000 {
+        cx.run_until_parked();
+        found = cx
+            .update_window(handle, |_, window, cx| {
+                window.render_frame(cx);
+                window.try_find("audio-empty").is_some()
+            })
+            .unwrap();
+        if found {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(found, "the no audio note");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("audio-empty").visible());
+        // Shift+F cycles the Save & Share format; Save keeps the container.
+        window.press("shift-f", cx);
+    })
+    .unwrap();
+    cx.update(|cx| {
+        assert_eq!(stage.read(cx).share_format(), Format::WebM);
+        assert_eq!(stage.read(cx).save_block(), Some(SaveBlock::NoChange));
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.press("shift-f", cx);
+        window.press("shift-f", cx);
+    })
+    .unwrap();
+    cx.update(|cx| assert_eq!(stage.read(cx).share_format(), Format::Mp4));
+}
+
+#[gpui_kit::test]
+async fn shrink_needs_the_daemon_and_runs_from_save_and_share(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    video_clip(&dir.path().join("clip.mkv"), 1);
+    // The dialog fades in; reduced motion shows it at once.
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.press("ctrl-shift-s", cx);
+        window.render_frame(cx);
+        assert!(window.find("share-dialog").visible());
+        assert!(window.find("shrink-options").visible());
+        // The daemon is stopped: the dialog says so, Export waits.
+        assert!(window.find("shrink-block").visible());
+        let run = window.find("share-run");
+        assert_eq!(run.disabled(), Some(true));
+        assert!(run.description().unwrap().contains("Start the daemon"));
+    })
+    .unwrap();
+
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.on_daemon(DaemonState::Running(running()), cx)
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        // The 1 s clip fits under every preset: they are dimmed, the
+        // custom size runs.
+        assert_eq!(
+            window.find(("shrink-preset", 10usize)).disabled(),
+            Some(true)
+        );
+        assert!(window.try_find(("shrink-preset", 500usize)).is_some());
+        assert_ne!(window.find("share-run").disabled(), Some(true));
+        // The socket has no daemon behind it: the job fails and says so.
+        window.click("share-run", cx);
+    })
+    .unwrap();
+    wait_for(cx, handle, &app, "the shrink error", |app, cx| {
+        let stage = app.stage().read(cx);
+        stage.job_source().is_none() && stage.snack_error() == Some(true)
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("snack-text").visible());
+    })
+    .unwrap();
+}
+
+fn running() -> nyxov_core::ipc::StatusInfo {
+    nyxov_core::ipc::StatusInfo {
+        buffering: true,
+        paused: false,
+        halted: false,
+        buffer_seconds: 60,
+        retained_seconds: 0,
+        drops: 0,
+        hotkey_hint: None,
+        recording: false,
+        recording_seconds: 0,
+        recording_path: None,
+    }
+}
+
+#[gpui_kit::test]
+async fn save_and_share_dialog_switches_modes_and_escape_closes_it(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    video_clip(&dir.path().join("clip.mkv"), 1);
+    // The dialog fades in; reduced motion shows it at once.
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
+    let stage = cx.update(|cx| app.read(cx).stage().clone());
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("share", cx);
+        window.render_frame(cx);
+        assert!(window.find("share-dialog").visible());
+        assert!(window.find("plan-badge").visible());
+        window.click("mode-shrink", cx);
+        window.render_frame(cx);
+        assert!(window.find("shrink-options").visible());
+        // A link host goes back to Original Quality.
+        window.click(("share-host", 1usize), cx);
+        window.render_frame(cx);
+        assert!(window.try_find("shrink-options").is_none());
+        assert!(window.find(("share-time", 2usize)).visible());
+    })
+    .unwrap();
+    cx.update(|cx| assert!(stage.read(cx).share_open()));
+    cx.update_window(handle, |_, window, cx| window.press("escape", cx))
+        .unwrap();
+    cx.update(|cx| assert!(!stage.read(cx).share_open()));
+    // With nothing left to close, Esc leaves the clip.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("escape", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("clip-grid").visible());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn split_key_slide_delete_and_undo_parts(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    video_clip(&dir.path().join("clip.mkv"), 3);
+    let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
+    let stage = cx.update(|cx| app.read(cx).stage().clone());
+    // S splits at the playhead; then In of the right part moves to 2 s.
+    cx.update(|cx| stage.update(cx, |s, cx| s.seek(secs(1.5), cx)));
+    cx.update_window(handle, |_, window, cx| window.press("s", cx))
+        .unwrap();
+    cx.update(|cx| {
+        let trim = stage.read(cx).trim().unwrap();
+        assert_eq!(trim.segments().len(), 2);
+        assert!(trim.segments()[1].start.abs_diff(secs(1.5)) < secs(0.05));
+    });
+    cx.update(|cx| stage.update(cx, |s, cx| s.seek(secs(2.0), cx)));
+    cx.update_window(handle, |_, window, cx| window.press("i", cx))
+        .unwrap();
+    // Drag the right part to the left: it slides as a whole and stops at
+    // the Out of the left part.
+    let len = cx.update(|cx| stage.read(cx).trim().unwrap().segments()[1].length());
+    assert!(len < secs(1.4), "{len:?}");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let part = window.find(("segment", 1usize)).bounds();
+        let from = part.center();
+        let to = gpui_kit::point(from.x - px(400.), from.y);
+        window.drag(from, to, cx);
+    })
+    .unwrap();
+    cx.update(|cx| {
+        let trim = stage.read(cx).trim().unwrap();
+        let right = trim.segments()[1];
+        assert!(right.start.abs_diff(secs(1.5)) < secs(0.02), "{right:?}");
+        assert_eq!(right.length(), len);
+    });
+    // The inline x on hover deletes a part.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.hover(("segment", 0usize), cx);
+        window.render_frame(cx);
+        window.click(("remove-segment", 0usize), cx);
+    })
+    .unwrap();
+    cx.update(|cx| {
+        let trim = stage.read(cx).trim().unwrap();
+        assert_eq!(trim.segments().len(), 1);
+        assert!(trim.start().abs_diff(secs(1.5)) < secs(0.02));
+    });
+    // Undo brings the part back, Redo removes it again.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("undo", cx);
+    })
+    .unwrap();
+    cx.update(|cx| assert_eq!(stage.read(cx).trim().unwrap().segments().len(), 2));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("redo", cx);
+    })
+    .unwrap();
+    cx.update(|cx| assert_eq!(stage.read(cx).trim().unwrap().segments().len(), 1));
+}
+
+#[gpui_kit::test]
+async fn save_and_share_shrinks_the_kept_parts_and_the_mix(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    video_clip(&dir.path().join("clip.mkv"), 3);
+    let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
+    let stage = cx.update(|cx| app.read(cx).stage().clone());
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.on_daemon(DaemonState::Running(running()), cx)
+        })
+    });
+    cx.update(|cx| {
+        stage.update(cx, |s, cx| {
+            s.seek(secs(1.0), cx);
+            s.split_at_playhead(cx);
+        })
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-shift-s", cx);
+        window.render_frame(cx);
+        window.click("preset-hq", cx);
+        window.render_frame(cx);
+        window.click("share-run", cx);
+    })
+    .unwrap();
+    // The job result only lands once the executor runs.
+    cx.update(|cx| {
+        let s = stage.read(cx);
+        assert!(!s.share_open());
+        let (mb, edit) = s.running_shrink().expect("a shrink job");
+        // The small clip fits every preset: the custom size (8 MB) runs.
+        assert_eq!(mb, 8);
+        assert_eq!(edit.segments_ns.len(), 2);
+        assert_eq!(edit.segments_ns[0].0, 0);
+        assert!((edit.segments_ns[0].1 - 1_000_000_000).abs() < 50_000_000);
+        assert!(edit.tracks.is_empty());
+        assert!(edit.high_efficiency);
+        assert_eq!(edit.format, nyxov_core::ipc::ShrinkFormat::Mp4);
+        assert_eq!(edit, &s.shrink_edit());
+    });
+}
+
+#[gpui_kit::test]
+async fn cancel_and_escape_cancel_the_running_job(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    video_clip(&dir.path().join("clip.mkv"), 1);
+    let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
+    let stage = cx.update(|cx| app.read(cx).stage().clone());
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.on_daemon(DaemonState::Running(running()), cx)
+        })
+    });
+    for esc in [false, true] {
+        // The job result only lands once the executor runs, so Cancel
+        // comes first.
+        cx.update(|cx| stage.update(cx, |s, cx| s.start_shrink(20, cx)));
+        cx.update(|cx| assert!(stage.read(cx).job_source().is_some()));
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("job-status").visible());
+            if esc {
+                window.press("escape", cx);
+            } else {
+                window.click("cancel-job", cx);
+            }
+        })
+        .unwrap();
+        wait_for(cx, handle, &app, "the cancel message", |app, cx| {
+            let s = app.stage().read(cx);
+            s.job_source().is_none() && s.snack_error().is_some()
+        });
+        // A cancel is no error; the unreachable daemon alone would be one.
+        cx.update(|cx| assert_eq!(stage.read(cx).snack_error(), Some(false)));
+        // The editor stays open.
+        cx.update(|cx| assert!(stage.read(cx).clip().is_some()));
+    }
+}
+
+fn setup_of(app: &Entity<NyxovApp>, cx: &mut TestAppContext) -> Entity<nyxov_ui::ui::Setup> {
+    cx.update(|cx| app.read(cx).setup().cloned().expect("a setup page"))
+}
+
+#[gpui_kit::test]
+async fn wizard_first_card_detects_language_and_theme(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let mut opts = options(dir.path(), cache.path());
+    opts.first_launch = true;
+    let (handle, _app) = open(opts, cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        // The system gives the language and the theme: no card asks.
+        assert!(window.try_find("language-picker").is_none());
+        assert!(window.try_find(("theme", 0usize)).is_none());
+        // The first card asks what to record and shows the GPU.
+        assert!(window.find(("capture-mode", 0usize)).visible());
+        assert!(window.find("gpu-panel").visible());
+        assert!(window.find("wizard-count").visible());
+        assert!(window.find(("wizard-theme", 2usize)).visible());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn wizard_opens_on_first_launch_and_walks_the_steps(cx: &mut TestAppContext) {
+    use nyxov_ui::setup::Step;
+    use nyxov_ui::ui::Mode;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let mut opts = options(dir.path(), cache.path());
+    opts.first_launch = true;
+    let config_path = opts.config_path.clone();
+    let (handle, app) = open(opts, cx).await;
+    cx.update(|cx| assert_eq!(app.read(cx).screen(), ui::Screen::Wizard));
+    let setup = setup_of(&app, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("wizard").visible());
+        assert!(
+            window.try_find("nav-clips").is_none(),
+            "no library behind it"
+        );
+        // No Back on the first card, and no Cancel on the first launch.
+        assert!(window.try_find("wizard-back").is_none());
+        assert!(window.try_find("wizard-cancel").is_none());
+        // Card 1 asks what to record. Specific apps without an app blocks Next and says why.
+        window.click(("capture-mode", 1usize), cx);
+        window.render_frame(cx);
+        let next = window.find("wizard-next");
+        assert_eq!(next.disabled(), Some(true));
+        assert!(next.description().unwrap().contains("Add at least one app"));
+        // Add an app by name in the Pick Running App dialog: Next works again.
+        window.click("pick-app", cx);
+        window.render_frame(cx);
+        window.click("app-input", cx);
+        window.input("cs2", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    // The input sends Enter as an event: it arrives when the update ends.
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("pick-done", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("pick-app-dialog").is_none());
+        assert_ne!(window.find("wizard-next").disabled(), Some(true));
+        assert!(window.find(("app-chip", 0usize)).visible());
+    })
+    .unwrap();
+    // Four cards: Welcome, Audio, Keys, Updates.
+    assert_eq!(Step::ALL.len(), 4);
+    for step in [Step::Audio, Step::Keys] {
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("wizard-next", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update(|cx| assert_eq!(setup.read(cx).mode(), Mode::Wizard(step)));
+    }
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("wizard-back", cx);
+    })
+    .unwrap();
+    cx.update(|cx| assert_eq!(setup.read(cx).mode(), Mode::Wizard(Step::Audio)));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("wizard-next", cx);
+    })
+    .unwrap();
+    cx.update(|cx| assert_eq!(setup.read(cx).mode(), Mode::Wizard(Step::Keys)));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window.find("change-key").visible(),
+            "X11 has the key recorder"
+        );
+        assert!(window.find("folder-input").visible());
+        window.click("wizard-next", cx);
+        window.render_frame(cx);
+        assert!(window.find("update-mode").visible());
+        // This install cannot update itself: Install automatically is off.
+        assert_eq!(window.find(("update-mode", 0usize)).disabled(), Some(true));
+        assert_ne!(window.find(("update-mode", 1usize)).disabled(), Some(true));
+        window.click(("update-mode", 2usize), cx);
+        window.render_frame(cx);
+        assert!(
+            window
+                .find("wizard-next")
+                .description()
+                .unwrap()
+                .contains("start")
+        );
+        window.click("wizard-next", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(app.read(cx).prefs().updates, UpdateMode::Off));
+    cx.update(|cx| {
+        assert_eq!(app.read(cx).screen(), ui::Screen::Main);
+        assert!(app.read(cx).setup().is_none());
+    });
+    let saved = nyxov_core::Config::load(&config_path).unwrap();
+    assert_eq!(
+        saved.capture,
+        nyxov_core::CaptureMode::Allowlist {
+            apps: vec!["cs2".into()]
+        }
+    );
+    assert!(!nyxov_ui::setup::is_first_launch(&config_path));
+}
+
+#[gpui_kit::test]
+async fn settings_change_saves_config_and_reset_category_resets(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let opts = options(dir.path(), cache.path());
+    let config_path = opts.config_path.clone();
+    std::fs::create_dir_all(config_path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &config_path,
+        "# my clips\nsave_dir = \"/tmp/x\"\nfuture_key = 1\n",
+    )
+    .unwrap();
+    let (handle, app) = open(opts, cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-,", cx);
+        window.render_frame(cx);
+        assert!(window.find("settings").visible());
+        // No changes: no save bar, no ↺.
+        assert!(window.try_find("settings-save").is_none());
+        assert!(!window.find("revert-buffer").visible());
+        // Reset category is disabled: the values are the defaults.
+        assert_eq!(window.find("reset-category").disabled(), Some(true));
+        // 30 s replay length.
+        window.click(("buffer", 1usize), cx);
+        window.render_frame(cx);
+        assert!(window.find("settings-save").visible());
+        assert!(window.find("revert-buffer").visible());
+        assert_ne!(window.find("reset-category").disabled(), Some(true));
+        window.click("settings-save", cx);
+        window.render_frame(cx);
+        // Saved: the bar goes.
+        assert!(window.try_find("settings-footer").is_none());
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(app.read(cx).config().buffer_seconds, Some(30)));
+    let text = std::fs::read_to_string(&config_path).unwrap();
+    assert!(
+        text.contains("# my clips") && text.contains("future_key = 1"),
+        "{text}"
+    );
+    assert_eq!(
+        nyxov_core::Config::load(&config_path)
+            .unwrap()
+            .buffer_seconds,
+        Some(30)
+    );
+    let setup = setup_of(&app, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("reset-category", cx);
+        window.render_frame(cx);
+        // The encoder drawer opens on its toggle.
+        window.click("advanced-toggle", cx);
+        window.render_frame(cx);
+        window.find(("num-input", 0usize));
+        // Clips & Hotkeys: the Hotkeys card holds the input devices switch
+        // and the in-app shortcuts.
+        window.click(("settings-category", 2usize), cx);
+        window.render_frame(cx);
+        assert!(window.find("folder-input").visible());
+        window.find("hotkeys-card");
+        window.find("app-shortcuts");
+        if !cfg!(windows) {
+            window.find("evdev");
+        }
+        window.press("escape", cx);
+    })
+    .unwrap();
+    cx.update(|cx| {
+        assert_eq!(setup.read(cx).draft().buffer_seconds, None);
+        assert!(setup.read(cx).is_dirty(), "the reset waits for Save");
+        assert_eq!(app.read(cx).screen(), ui::Screen::Main);
+    });
+}
+
+/// Focus the input `id`, replace its text and let the events arrive.
+/// An input sends its events when the update ends, so the caller ends the
+/// update closure first.
+fn retype(
+    window: &mut gpui_kit::Window,
+    id: impl Into<gpui_kit::ElementId>,
+    text: &str,
+    cx: &mut App,
+) {
+    window.click(id, cx);
+    window.press("ctrl-a", cx);
+    window.input(text, cx);
+}
+
+/// Open Settings on Recording with the config file in `cache`.
+async fn recording_settings(
+    dir: &Path,
+    cache: &Path,
+    cx: &mut TestAppContext,
+) -> (AnyWindowHandle, Entity<NyxovApp>) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (handle, app) = open(options(dir, cache), cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-,", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    (handle, app)
+}
+
+#[gpui_kit::test]
+async fn wayland_portal_owns_the_keys_it_bound(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let mut opts = options(dir.path(), cache.path());
+    opts.session = nyxov_ui::setup::Session::Wayland;
+    opts.config.hotkey.toggle_recording = String::new();
+    let (handle, app) = open(opts, cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-,", cx);
+        window.render_frame(cx);
+        window.click(("settings-category", 2usize), cx);
+        window.render_frame(cx);
+        // No daemon facts yet: the save key waits for the desktop, the
+        // other keys record a preferred key.
+        window.find(("hotkey-wayland", 0usize));
+        window.find("change-key-buffer");
+        window.find("change-key-record");
+    })
+    .unwrap();
+    let info = nyxov_core::ipc::DaemonInfo {
+        gpu: None,
+        vendor: None,
+        recommended: None,
+        active: None,
+        profile_error: None,
+        hotkey: nyxov_core::ipc::HotkeyInfo {
+            backend: nyxov_core::ipc::HotkeyBackend::Portal,
+            trigger: Some("Alt+F10".into()),
+            hint: None,
+            buffer_trigger: Some("Ctrl+F8".into()),
+            recording_trigger: None,
+        },
+    };
+    cx.update(|cx| app.update(cx, |app, cx| app.set_info(Some(info), cx)));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        // The portal bound the pause key: its block offers the desktop
+        // dialog, not the recorder.
+        window.find(("hotkey-wayland", 1usize));
+        window.find(("hotkey-configure", 1usize));
+        assert!(window.try_find("change-key-buffer").is_none());
+        // An empty key is not in the portal yet: it still records.
+        window.find("change-key-record");
+        assert!(window.try_find(("hotkey-wayland", 2usize)).is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn saving_card_phase_3_3_keys_round_trip(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let (handle, app) = recording_settings(dir.path(), cache.path(), cx).await;
+    let config_path = cache.path().join("config/nyxov/config.toml");
+    cx.update_window(handle, |_, window, cx| {
+        window.click(("settings-category", 2usize), cx);
+        window.render_frame(cx);
+        window.find("change-key-buffer");
+        window.find("change-key-record");
+        // No daemon behind the socket: Preview is off.
+        assert_eq!(window.find("play-cue").disabled(), Some(true));
+        assert!(window.try_find("settings-footer").is_none());
+        // Game folders stays hidden while it is off.
+        assert!(window.try_find("organize-by-game").is_none());
+        // The Sounds card sits below the fold. The Soft pop segment.
+        window.scroll(
+            "settings-content",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-2000.))),
+            cx,
+        );
+        window.render_frame(cx);
+        window.click(("cue-sound", 1usize), cx);
+        window.render_frame(cx);
+        // Esc cancels the recorder and keeps Settings open.
+        window.click("change-key-record", cx);
+        window.render_frame(cx);
+        window.press("escape", cx);
+        window.render_frame(cx);
+        window.find("change-key-record");
+        // A key without a modifier is a hotkey too.
+        window.click("change-key-buffer", cx);
+        window.render_frame(cx);
+        window.press("home", cx);
+        window.render_frame(cx);
+        assert!(window.find("settings-footer").visible());
+        window.click("settings-save", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let saved = nyxov_core::Config::load(&config_path).unwrap();
+    assert!(!saved.organize_by_game && saved.save_cue);
+    assert_eq!(saved.cue_sound, nyxov_core::CueSound::SoftPop);
+    assert_eq!(saved.hotkey.toggle_buffer, "Home");
+    assert_eq!(
+        saved.hotkey.toggle_recording,
+        nyxov_core::HotkeyConfig::default().toggle_recording
+    );
+    cx.update(|cx| assert!(app.read(cx).config().save_cue));
+}
+
+#[gpui_kit::test]
+async fn audio_card_record_mic_switch_round_trips(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let (handle, app) = recording_settings(dir.path(), cache.path(), cx).await;
+    let config_path = cache.path().join("config/nyxov/config.toml");
+    cx.update_window(handle, |_, window, cx| {
+        window.click(("settings-category", 1usize), cx);
+        window.render_frame(cx);
+        window.click("record-mic", cx);
+        window.render_frame(cx);
+        window.click("settings-save", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(!nyxov_core::Config::load(&config_path).unwrap().record_mic);
+    cx.update(|cx| assert!(!app.read(cx).config().record_mic));
+}
+
+#[gpui_kit::test]
+async fn the_save_bar_shows_only_with_unsaved_changes(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let (handle, app) = recording_settings(dir.path(), cache.path(), cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        assert!(window.try_find("settings-footer").is_none());
+        window.click(("fps", 0usize), cx);
+        window.render_frame(cx);
+        assert!(window.find("settings-footer").visible());
+        assert!(window.find("settings-discard").visible());
+        // Discard drops the change and the bar.
+        window.click("settings-discard", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("settings-footer").is_none());
+    })
+    .unwrap();
+    let setup = setup_of(&app, cx);
+    cx.update(|cx| assert!(!setup.read(cx).is_dirty()));
+}
+
+#[gpui_kit::test]
+async fn the_gpu_selector_writes_the_gpu_key(cx: &mut TestAppContext) {
+    use nyxov_core::gpu::PciGpu;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let config_path = cache.path().join("config/nyxov/config.toml");
+    let (handle, app) = recording_settings(dir.path(), cache.path(), cx).await;
+    let setup = setup_of(&app, cx);
+    let uhd = PciGpu {
+        vendor_id: 0x8086,
+        device_id: 0x9bc5,
+        vram_bytes: None,
+    };
+    let rtx = PciGpu {
+        vendor_id: 0x10de,
+        device_id: 0x2684,
+        vram_bytes: None,
+    };
+    cx.update(|cx| setup.update(cx, |s, cx| s.set_gpus(vec![uhd, rtx], cx)));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        // Auto, iGPU, Intel, NVIDIA.
+        window.click(("gpu-choice", 3usize), cx);
+        window.render_frame(cx);
+        window.click("encode-software", cx);
+        window.render_frame(cx);
+        window.click("settings-save", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let saved = nyxov_core::Config::load(&config_path).unwrap();
+    assert_eq!(saved.gpu.as_deref(), Some("10de:2684"));
+    assert!(saved.encode.software);
+    // The ↺ of the row goes back to Auto; Reset category clears the rest.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("revert-gpu", cx);
+        window.render_frame(cx);
+        window.click("reset-category", cx);
+    })
+    .unwrap();
+    cx.update(|cx| {
+        assert_eq!(setup.read(cx).draft().gpu, None);
+        assert!(!setup.read(cx).draft().encode.software);
+    });
+}
+
+#[gpui_kit::test]
+async fn custom_replay_length_saves_and_rejects_out_of_range(cx: &mut TestAppContext) {
+    // Num::Buffer is the field with index 4.
+    let field = ("num-input", 4usize);
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let config_path = cache.path().join("config/nyxov/config.toml");
+    let (handle, app) = recording_settings(dir.path(), cache.path(), cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        assert!(window.try_find(field).is_none());
+        // Custom is the sixth segment. It opens the field with the value.
+        window.click(("buffer", 5usize), cx);
+        window.render_frame(cx);
+        assert!(window.find(field).visible());
+        window.input("1:30", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("settings-save", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(app.read(cx).config().buffer_seconds, Some(90)));
+    // 2 s and 31 min are out of range: Save shows the error, writes nothing.
+    for bad in ["2", "31:00"] {
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            retype(window, field, bad, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("settings-save", cx);
+            window.render_frame(cx);
+            assert!(window.find(("num-error", 4usize)).visible(), "{bad}");
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update(|cx| assert_eq!(app.read(cx).config().buffer_seconds, Some(90), "{bad}"));
+    }
+    assert_eq!(
+        nyxov_core::Config::load(&config_path)
+            .unwrap()
+            .buffer_seconds,
+        Some(90)
+    );
+}
+
+#[gpui_kit::test]
+async fn custom_frame_rate_saves(cx: &mut TestAppContext) {
+    // Num::Fps is the field with index 5.
+    let field = ("num-input", 5usize);
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let (handle, app) = recording_settings(dir.path(), cache.path(), cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.click(("fps", 3usize), cx);
+        window.render_frame(cx);
+        window.input("144", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("settings-save", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(app.read(cx).config().encode.fps, Some(144)));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        retype(window, field, "241", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("settings-save", cx);
+        window.render_frame(cx);
+        assert!(window.find(("num-error", 5usize)).visible());
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(app.read(cx).config().encode.fps, Some(144)));
+}
+
+/// A clip of `bytes` bytes, `age_secs` old.
+fn sized_clip(dir: &Path, name: &str, bytes: usize, age_secs: u64) {
+    std::fs::write(dir.join(name), vec![b'x'; bytes]).unwrap();
+    clip_age(dir, name, age_secs);
+}
+
+fn clip_age(dir: &Path, name: &str, age_secs: u64) {
+    let t = std::time::SystemTime::now() - Duration::from_secs(age_secs);
+    std::fs::File::options()
+        .write(true)
+        .open(dir.join(name))
+        .unwrap()
+        .set_modified(t)
+        .unwrap();
+}
+
+fn shown_titles(app: &Entity<NyxovApp>, cx: &mut TestAppContext) -> Vec<String> {
+    cx.update(|cx| {
+        app.read(cx)
+            .shown()
+            .iter()
+            .map(|c| c.title.clone())
+            .collect()
+    })
+}
+
+#[gpui_kit::test]
+async fn sort_and_search_change_the_list(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    sized_clip(dir.path(), "bravo.mkv", 30, 10);
+    sized_clip(dir.path(), "alpha.mkv", 10, 20);
+    sized_clip(dir.path(), "Charlie.mkv", 20, 30);
+    let prefs_path = cache.path().join("ui.toml");
+    let mut opts = options(dir.path(), cache.path());
+    opts.prefs_path = Some(prefs_path.clone());
+    let (handle, app) = open(opts, cx).await;
+    cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+        .unwrap();
+    assert_eq!(shown_titles(&app, cx), ["bravo", "alpha", "Charlie"]);
+    // Oldest first, then Size (largest first).
+    cx.update_window(handle, |_, window, cx| {
+        app.update(cx, |a, cx| a.set_sort(SortKey::Oldest, cx));
+        window.render_frame(cx);
+    })
+    .unwrap();
+    assert_eq!(shown_titles(&app, cx), ["Charlie", "alpha", "bravo"]);
+    cx.update_window(handle, |_, window, cx| {
+        app.update(cx, |a, cx| a.set_sort(SortKey::Size, cx));
+        window.render_frame(cx);
+    })
+    .unwrap();
+    assert_eq!(shown_titles(&app, cx), ["bravo", "Charlie", "alpha"]);
+    assert_eq!(Prefs::load(&prefs_path).sort, SortKey::Size);
+    // Search keeps the sort and ignores the case.
+    cx.update_window(handle, |_, window, cx| {
+        window.click("search-input", cx);
+        window.input("AR", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+        .unwrap();
+    assert_eq!(shown_titles(&app, cx), ["Charlie"]);
+    cx.update_window(handle, |_, window, cx| {
+        window.press("ctrl-a", cx);
+        window.input("zzz", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("library-no-match").visible());
+        assert!(window.try_find("clip-grid").is_none());
+        // Escape clears the search.
+        window.press("escape", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("library-no-match").is_none());
+    })
+    .unwrap();
+    assert_eq!(shown_titles(&app, cx), ["bravo", "Charlie", "alpha"]);
+    // Starred with no starred clip: a way back.
+    cx.update_window(handle, |_, window, cx| window.click(("filter", 1usize), cx))
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("library-no-match").visible());
+        window.click("clear-filters", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(shown_titles(&app, cx), ["bravo", "Charlie", "alpha"]);
+    // Right walks the sorted list.
+    cx.update_window(handle, |_, window, cx| {
+        window.press("right", cx);
+        window.press("right", cx);
+    })
+    .unwrap();
+    cx.update(|cx| {
+        let app = app.read(cx);
+        assert_eq!(app.selected(), Some(app.shown()[1].path.as_path()));
+    });
+}
+
+#[gpui_kit::test]
+async fn the_edits_filter_lists_saved_edits(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    clip(dir.path(), "a.mkv", 30);
+    clip(dir.path(), "Edit of a.mkv", 20);
+    clip(dir.path(), "b.mkv", 10);
+    let (handle, app) = open(options(dir.path(), cache.path()), cx).await;
+    let pick = |ix: usize, cx: &mut TestAppContext| {
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(("filter", ix), cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+    };
+    assert_eq!(shown_titles(&app, cx), ["b", "Edit of a", "a"]);
+    pick(2, cx);
+    assert_eq!(shown_titles(&app, cx), ["Edit of a"]);
+    pick(1, cx);
+    assert!(shown_titles(&app, cx).is_empty());
+    pick(0, cx);
+    assert_eq!(shown_titles(&app, cx), ["b", "Edit of a", "a"]);
+}
+
+#[gpui_kit::test]
+async fn a_new_clip_keeps_the_scroll_position(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    for i in 0..40 {
+        clip(dir.path(), &format!("c{i:02}.mkv"), 100 + i);
+    }
+    let (handle, app) = open(options(dir.path(), cache.path()), cx).await;
+    let id = |name: &str| nyxov_ui::library::path_hash(&dir.path().join(name));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find(("clip", id("c00.mkv"))).visible());
+        let delta = gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-900.)));
+        window.scroll("clip-grid", delta, cx);
+        window.render_frame(cx);
+        assert!(window.try_find(("clip", id("c00.mkv"))).is_none());
+        assert!(window.find(("clip", id("c12.mkv"))).visible());
+    })
+    .unwrap();
+    // A new clip comes in at the top: the view stays where it was.
+    clip(dir.path(), "new.mkv", 1);
+    cx.update(|cx| app.update(cx, |app, cx| app.rescan(cx)));
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(cx.update_entity(&app, |a, _| a.clips().len()), 41);
+        assert!(window.try_find(("clip", id("new.mkv"))).is_none());
+        assert!(window.find(("clip", id("c12.mkv"))).visible());
+    })
+    .unwrap();
+    // A sort starts at the top again.
+    cx.update_window(handle, |_, window, cx| {
+        app.update(cx, |a, cx| a.set_sort(SortKey::Oldest, cx));
+        window.render_frame(cx);
+        assert!(window.find(("clip", id("c39.mkv"))).visible());
+    })
+    .unwrap();
+}
+
+/// A library of `n` clips, newest first: c00 is the newest.
+async fn library_of(
+    n: u64,
+    dir: &Path,
+    cache: &Path,
+    cx: &mut TestAppContext,
+) -> (AnyWindowHandle, Entity<NyxovApp>) {
+    for i in 0..n {
+        clip(dir, &format!("c{i:02}.mkv"), 100 + i * 10);
+    }
+    let (handle, app) = open(options(dir, cache), cx).await;
+    cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+        .unwrap();
+    (handle, app)
+}
+
+fn picked_names(app: &Entity<NyxovApp>, cx: &mut TestAppContext) -> Vec<String> {
+    cx.update(|cx| {
+        let mut names: Vec<String> = app
+            .read(cx)
+            .picked()
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    })
+}
+
+fn card(dir: &Path, name: &str) -> (&'static str, u64) {
+    ("clip", nyxov_ui::library::path_hash(&dir.join(name)))
+}
+
+#[gpui_kit::test]
+async fn ctrl_and_shift_click_pick_clips_ctrl_a_picks_all_escape_clears(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let (handle, app) = library_of(6, dir.path(), cache.path(), cx).await;
+    let ctrl = gpui_kit::Modifiers::control();
+    let shift = gpui_kit::Modifiers::shift();
+    cx.update_window(handle, |_, window, cx| {
+        window.click_with_modifiers(card(dir.path(), "c01.mkv"), ctrl, cx);
+        window.click_with_modifiers(card(dir.path(), "c03.mkv"), ctrl, cx);
+        window.click_with_modifiers(card(dir.path(), "c05.mkv"), ctrl, cx);
+        window.render_frame(cx);
+        assert!(window.find("pick-bar").visible());
+    })
+    .unwrap();
+    assert_eq!(picked_names(&app, cx), ["c01.mkv", "c03.mkv", "c05.mkv"]);
+    // Ctrl+click on a picked card drops it.
+    cx.update_window(handle, |_, window, cx| {
+        window.click_with_modifiers(card(dir.path(), "c03.mkv"), ctrl, cx);
+    })
+    .unwrap();
+    assert_eq!(picked_names(&app, cx), ["c01.mkv", "c05.mkv"]);
+    // Shift+click selects from the last clicked card to this one.
+    cx.update_window(handle, |_, window, cx| {
+        window.click_with_modifiers(card(dir.path(), "c02.mkv"), ctrl, cx);
+        window.click_with_modifiers(card(dir.path(), "c04.mkv"), shift, cx);
+    })
+    .unwrap();
+    assert_eq!(picked_names(&app, cx), ["c02.mkv", "c03.mkv", "c04.mkv"]);
+    // Ctrl+A picks every shown clip, Escape clears them.
+    cx.update_window(handle, |_, window, cx| {
+        window.press("ctrl-a", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    assert_eq!(picked_names(&app, cx).len(), 6);
+    cx.update_window(handle, |_, window, cx| {
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("pick-bar").is_none());
+    })
+    .unwrap();
+    assert!(picked_names(&app, cx).is_empty());
+    cx.update_window(handle, |_, window, cx| window.press("ctrl-a", cx))
+        .unwrap();
+    // A plain click opens the clip and drops the multi-selection.
+    cx.update_window(handle, |_, window, cx| {
+        window.click(card(dir.path(), "c02.mkv"), cx);
+    })
+    .unwrap();
+    assert!(picked_names(&app, cx).is_empty());
+    cx.update(|cx| assert_eq!(app.read(cx).page(), ui::Page::Clip));
+}
+
+#[gpui_kit::test]
+async fn batch_delete_asks_once_then_trashes_the_picked_clips(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    // The Trash goes to a temp dir, not the real one.
+    let trash = tempfile::tempdir().unwrap();
+    // SAFETY: only this test moves clips to the Trash, and it sets the
+    // variable before it does.
+    unsafe { std::env::set_var("XDG_DATA_HOME", trash.path()) };
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (handle, app) = library_of(5, dir.path(), cache.path(), cx).await;
+    let ctrl = gpui_kit::Modifiers::control();
+    let exists = |n: &str| dir.path().join(n).exists();
+    cx.update_window(handle, |_, window, cx| {
+        window.click_with_modifiers(card(dir.path(), "c00.mkv"), ctrl, cx);
+        window.click_with_modifiers(card(dir.path(), "c02.mkv"), ctrl, cx);
+        window.click_with_modifiers(card(dir.path(), "c03.mkv"), ctrl, cx);
+        window.render_frame(cx);
+        window.click("pick-delete", cx);
+        window.render_frame(cx);
+        assert!(window.find("delete-dialog").visible());
+        window.click("delete-cancel", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("delete-dialog").is_none());
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(exists("c00.mkv") && exists("c02.mkv") && exists("c03.mkv"));
+    assert_eq!(picked_names(&app, cx).len(), 3);
+    // The Delete key asks too; confirming deletes them all.
+    cx.update_window(handle, |_, window, cx| {
+        window.press("delete", cx);
+        window.render_frame(cx);
+        assert!(window.find("delete-dialog").visible());
+        window.click("delete-confirm", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    for _ in 0..50 {
+        cx.run_until_parked();
+        if !exists("c00.mkv") && !exists("c02.mkv") && !exists("c03.mkv") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    cx.run_until_parked();
+    assert!(!exists("c00.mkv") && !exists("c02.mkv") && !exists("c03.mkv"));
+    assert!(exists("c01.mkv") && exists("c04.mkv"));
+    assert!(picked_names(&app, cx).is_empty());
+    assert_eq!(shown_titles(&app, cx).len(), 2);
+}
+
+#[gpui_kit::test]
+async fn f2_renames_the_clip_on_disk(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    sized_clip(dir.path(), "alpha.mkv", 10, 10);
+    sized_clip(dir.path(), "bravo.mkv", 20, 20);
+    let (handle, app) = open(options(dir.path(), cache.path()), cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("right", cx);
+        window.press("f2", cx);
+        window.render_frame(cx);
+        assert!(window.find("rename-input").visible());
+        // The field holds the stem, selected: typing replaces it.
+        window.input("boss fight", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let new = dir.path().join("boss fight.mkv");
+    assert!(new.exists() && !dir.path().join("alpha.mkv").exists());
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("rename-input").is_none());
+    })
+    .unwrap();
+    assert_eq!(shown_titles(&app, cx), ["boss fight", "bravo"]);
+    cx.update(|cx| {
+        let app = app.read(cx);
+        assert_eq!(app.selected(), Some(new.as_path()));
+    });
+    // A name that exists stays on screen with the reason.
+    cx.update_window(handle, |_, window, cx| {
+        window.press("f2", cx);
+        window.render_frame(cx);
+        window.press("ctrl-a", cx);
+        window.input("bravo", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("rename-error").visible());
+        assert!(window.find("rename-input").visible());
+        // Escape cancels.
+        window.press("escape", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("rename-input").is_none());
+    })
+    .unwrap();
+    assert!(new.exists() && dir.path().join("bravo.mkv").exists());
+    assert_eq!(shown_titles(&app, cx), ["boss fight", "bravo"]);
+}
+
+/// A one-shot fake link host on 127.0.0.1. It takes one request, answers
+/// `reply` and returns the request bytes.
+fn fake_host(status: u16, reply: &'static str) -> (String, std::thread::JoinHandle<Vec<u8>>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/api.php", listener.local_addr().unwrap());
+    let handle = std::thread::spawn(move || {
+        let (mut conn, _) = listener.accept().unwrap();
+        let mut req = Vec::new();
+        let mut buf = [0u8; 8192];
+        loop {
+            let n = conn.read(&mut buf).unwrap();
+            req.extend_from_slice(&buf[..n]);
+            let text = String::from_utf8_lossy(&req).to_string();
+            if let Some(end) = text.find("\r\n\r\n") {
+                let len = text
+                    .to_lowercase()
+                    .split("content-length: ")
+                    .nth(1)
+                    .and_then(|r| r.split("\r\n").next()?.parse::<usize>().ok())
+                    .unwrap_or(0);
+                if req.len() >= end + 4 + len {
+                    break;
+                }
+            }
+            if n == 0 {
+                break;
+            }
+        }
+        let _ = write!(
+            conn,
+            "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+            reply.len()
+        );
+        req
+    });
+    (url, handle)
+}
+
+#[gpui_kit::test]
+async fn save_and_share_uploads_to_a_host_and_copies_the_link(cx: &mut TestAppContext) {
+    use nyxov_cloud::Expiry;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    video_clip(&dir.path().join("clip.mkv"), 1);
+    let (url, server) = fake_host(200, "https://litter.catbox.moe/fake1.mp4\n");
+    let mut opts = options(dir.path(), cache.path());
+    opts.share_hosts.litterbox = url;
+    let (handle, app) = open_clip_with(opts, cx).await;
+    let stage = cx.update(|cx| app.read(cx).stage().clone());
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-u", cx);
+    })
+    .unwrap();
+    wait_for(cx, handle, &app, "the dialog", |app, cx| {
+        app.stage().read(cx).share_open()
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("share-section").visible());
+        // Off, Litterbox, Catbox, Gofile.
+        assert!(window.find(("share-host", 3usize)).visible());
+        // No clipboard tool in the test run: copy off.
+        window.click("share-copy", cx);
+        window.click(("share-host", 1usize), cx);
+        window.render_frame(cx);
+        // 24 h is the default; 72 h is the fourth choice.
+        assert_eq!(stage.read(cx).share_expiry(), Expiry::Hours24);
+        window.click(("share-time", 3usize), cx);
+    })
+    .unwrap();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(stage.read(cx).share_expiry(), Expiry::Hours72);
+        window.click("share-run", cx);
+    })
+    .unwrap();
+    // A host picks MP4: the MKV clip is saved as MP4 first, then uploaded.
+    let edited = dir.path().join("Edit of clip.mp4");
+    wait_for(cx, handle, &app, "the share result", |app, cx| {
+        let s = app.stage().read(cx);
+        s.job_source().is_none() && s.snack_error().is_some()
+    });
+    assert!(edited.exists());
+    let link = cx.update(|cx| cx.read_from_clipboard().and_then(|c| c.text()));
+    assert_eq!(link.as_deref(), Some("https://litter.catbox.moe/fake1.mp4"));
+    let req = String::from_utf8_lossy(&server.join().unwrap()).to_string();
+    assert!(req.contains("name=\"time\"\r\n\r\n72h"));
+    assert!(req.contains("Edit of clip.mp4"));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("snack-text").visible());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn running_app_picker_adds_an_app_to_the_allowlist(cx: &mut TestAppContext) {
+    use nyxov_ui::running::RunningApp;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let mut opts = options(dir.path(), cache.path());
+    opts.first_launch = true;
+    let (handle, app) = open(opts, cx).await;
+    let setup = setup_of(&app, cx);
+    let fake = |name: &str, title: &str, game: bool| RunningApp {
+        name: name.into(),
+        title: title.into(),
+        game,
+        sound: false,
+    };
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(("capture-mode", 1usize), cx);
+        window.render_frame(cx);
+        window.click("pick-app", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("running-loading").visible());
+        setup.update(cx, |s, cx| {
+            s.set_running(vec![], cx);
+        });
+        window.render_frame(cx);
+        assert!(window.find("running-empty").visible());
+        setup.update(cx, |s, cx| {
+            s.set_running(
+                vec![
+                    fake("cs2", "Counter-Strike 2", true),
+                    fake("firefox", "Firefox", false),
+                ],
+                cx,
+            );
+        });
+        window.render_frame(cx);
+        assert!(window.find("running-list").visible());
+        window.click(("pick-running", 0usize), cx);
+        window.render_frame(cx);
+        assert_eq!(window.find(("pick-running", 0usize)).disabled(), Some(true));
+        assert_ne!(window.find(("pick-running", 1usize)).disabled(), Some(true));
+        // The filter keeps the matching rows.
+        window.click("running-filter", cx);
+        window.input("fire", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(("pick-running", 0usize)).is_none());
+        assert!(window.find(("pick-running", 1usize)).visible());
+        window.click("pick-done", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("pick-app-dialog").is_none());
+    })
+    .unwrap();
+    cx.update(|cx| {
+        assert_eq!(
+            setup.read(cx).draft().capture,
+            nyxov_core::CaptureMode::Allowlist {
+                apps: vec!["cs2".into()]
+            }
+        );
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find(("app-chip", 0usize)).visible());
+    })
+    .unwrap();
+}
+
+/// Open the settings page of `category`.
+fn click_category(
+    window: &mut gpui_kit::Window,
+    category: nyxov_ui::setup::Category,
+    cx: &mut App,
+) {
+    let ix = nyxov_ui::setup::Category::ALL
+        .iter()
+        .position(|c| *c == category)
+        .unwrap();
+    window.click(("settings-category", ix), cx);
+    window.render_frame(cx);
+}
+
+#[gpui_kit::test]
+async fn system_tab_holds_updates_diagnostics_and_about(cx: &mut TestAppContext) {
+    use nyxov_ui::setup::Category;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let (handle, _app) = recording_settings(dir.path(), cache.path(), cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        click_category(window, Category::System, cx);
+        // No Reset category and no save bar on System & About.
+        assert!(window.try_find("reset-category").is_none());
+        assert!(window.find("check-update").visible());
+        assert!(window.find("update-mode").visible());
+        // This install cannot update itself: Auto is off.
+        assert_eq!(window.find(("update-mode", 0usize)).disabled(), Some(true));
+        // No release API in this test: Check does nothing.
+        window.click("check-update", cx);
+        window.render_frame(cx);
+        assert!(window.find("update-status").visible());
+        assert!(window.find("diagnostics-output").visible());
+        assert!(window.find("open-logs-folder").visible());
+        assert!(window.find("about-version").visible());
+        assert!(window.find("about-releases").visible());
+        assert!(window.find("about-kofi").visible());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn run_setup_wizard_again_opens_the_wizard_at_once(cx: &mut TestAppContext) {
+    use nyxov_ui::setup::Category;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let (handle, app) = recording_settings(dir.path(), cache.path(), cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        click_category(window, Category::System, cx);
+        window.click("run-wizard", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(app.read(cx).screen(), ui::Screen::Wizard));
+}
+
+#[gpui_kit::test]
+async fn reset_all_settings_asks_then_writes_the_defaults(cx: &mut TestAppContext) {
+    use nyxov_ui::setup::Category;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let mut opts = options(dir.path(), cache.path());
+    opts.config.buffer_seconds = Some(30);
+    opts.config.audio_split = false;
+    opts.prefs.theme = ThemeName::Light;
+    let config_path = opts.config_path.clone();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (handle, app) = open(opts, cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-,", cx);
+        window.render_frame(cx);
+        click_category(window, Category::System, cx);
+        // Esc closes the confirm and keeps Settings.
+        window.click("reset-all", cx);
+        window.render_frame(cx);
+        assert!(window.find("confirm-dialog").visible());
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("confirm-dialog").is_none());
+        window.click("reset-all", cx);
+        window.render_frame(cx);
+        window.click("confirm-yes", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert_eq!(app.read(cx).screen(), ui::Screen::Settings);
+        assert_eq!(app.read(cx).prefs().theme, ThemeName::default());
+    });
+    let saved = nyxov_core::Config::load(&config_path).unwrap();
+    assert_eq!(saved.buffer_seconds, None);
+    assert!(saved.audio_split);
+    assert_eq!(saved.save_dir, dir.path());
+}
+
+#[gpui_kit::test]
+async fn playing_now_excludes_an_app_in_one_click(cx: &mut TestAppContext) {
+    use nyxov_ui::setup::Category;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let (handle, app) = recording_settings(dir.path(), cache.path(), cx).await;
+    let setup = setup_of(&app, cx);
+    let spotify = nyxov_ui::pwapps::AudioApp {
+        name: "Spotify".into(),
+        binary: Some("spotify".into()),
+        route: nyxov_ui::pwapps::Route::Focus,
+    };
+    cx.update(|cx| setup.update(cx, |s, cx| s.set_apps(vec![spotify], cx)));
+    cx.update_window(handle, |_, window, cx| {
+        click_category(window, Category::Audio, cx);
+        window.click(("exclude-app", 0usize), cx);
+        window.render_frame(cx);
+        assert_eq!(window.find(("exclude-app", 0usize)).disabled(), Some(true));
+        assert!(window.find(("exclude-chip", 0usize)).visible());
+        assert!(window.find("settings-footer").visible());
+        // The chip row opens the same dialog for exclusions.
+        window.click("pick-exclude-app", cx);
+        window.render_frame(cx);
+        assert!(window.find("pick-app-dialog").visible());
+    })
+    .unwrap();
+    cx.update(|cx| assert_eq!(setup.read(cx).draft().audio_exclude, ["Spotify"]));
+}
+
+#[gpui_kit::test]
+async fn in_app_shortcuts_rebind_and_revert(cx: &mut TestAppContext) {
+    use nyxov_ui::setup::Category;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let (handle, app) = recording_settings(dir.path(), cache.path(), cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        click_category(window, Category::Clips, cx);
+        // Play / Pause is the first shortcut.
+        window.click(("shortcut", 0usize), cx);
+        window.render_frame(cx);
+        assert!(window.find("shortcut-recorder").visible());
+        window.press("ctrl-p", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let keys = &app.read(cx).prefs().shortcuts;
+        assert_eq!(keys.get("play").map(String::as_str), Some("ctrl-p"));
+    });
+    // ui.toml, not config.toml: no save bar.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("settings-footer").is_none());
+        // A key another shortcut uses is refused.
+        window.click(("shortcut", 1usize), cx);
+        window.render_frame(cx);
+        window.press("ctrl-p", cx);
+        window.render_frame(cx);
+        assert!(window.find("shortcut-error").visible());
+        window.press("escape", cx);
+        window.render_frame(cx);
+        window.click("revert-play", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| assert!(app.read(cx).prefs().shortcuts.is_empty()));
+}
+
+fn sha_hex(bytes: &[u8]) -> String {
+    ring::digest::digest(&ring::digest::SHA256, bytes)
+        .as_ref()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// The key that signs the fake releases.
+fn test_key() -> ring::signature::Ed25519KeyPair {
+    ring::signature::Ed25519KeyPair::from_seed_unchecked(&[9; 32]).unwrap()
+}
+
+fn test_key_public() -> Vec<u8> {
+    use ring::signature::KeyPair;
+    test_key().public_key().as_ref().to_vec()
+}
+
+/// A fake GitHub on 127.0.0.1 with release 9.9.9 whose AppImage is `image`.
+fn fake_github(image: &[u8]) -> String {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let release = format!(
+        r#"{{"tag_name":"v9.9.9","prerelease":false,"draft":false,"body":"New\n- a faster thing","html_url":"{base}/page","assets":[
+{{"name":"Nyxov-9.9.9-x86_64.AppImage","browser_download_url":"{base}/app"}},
+{{"name":"SHA256SUMS","browser_download_url":"{base}/sums"}},
+{{"name":"SHA256SUMS.sig","browser_download_url":"{base}/sig"}}]}}"#
+    );
+    let sums = format!("{}  Nyxov-9.9.9-x86_64.AppImage\n", sha_hex(image));
+    let routes = [
+        ("/releases/latest", release.into_bytes()),
+        ("/app", image.to_vec()),
+        ("/sig", test_key().sign(sums.as_bytes()).as_ref().to_vec()),
+        ("/sums", sums.into_bytes()),
+    ];
+    std::thread::spawn(move || {
+        for conn in listener.incoming() {
+            let Ok(mut conn) = conn else { continue };
+            let mut reader = BufReader::new(conn.try_clone().unwrap());
+            let mut line = String::new();
+            if reader.read_line(&mut line).is_err() {
+                continue;
+            }
+            let path = line.split_whitespace().nth(1).unwrap_or("").to_string();
+            let mut header = String::new();
+            while reader.read_line(&mut header).is_ok_and(|n| n > 2) {
+                header.clear();
+            }
+            let hit = routes.iter().find(|(p, _)| *p == path);
+            let (status, body) = match hit {
+                Some((_, b)) => ("200 OK", b.as_slice()),
+                None => ("404 Not Found", &b""[..]),
+            };
+            let _ = write!(
+                conn,
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = conn.write_all(body);
+        }
+    });
+    base
+}
+
+#[gpui_kit::test]
+async fn a_crash_report_shows_a_note_that_dismisses(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let (handle, app) = open(options(dir.path(), cache.path()), cx).await;
+    let report = nyxov_core::crash::CrashReport {
+        app: "nyxov-ui".into(),
+        time: 0,
+        line: None,
+        version: "1.0.0".into(),
+        os: "test".into(),
+        log_tail: String::new(),
+    };
+    cx.update(|cx| app.update(cx, |app, cx| app.set_crash(Some(report), cx)));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.find("crash-banner");
+        window.find("crash-copy");
+        window.find("crash-logs");
+        window.click("crash-copy", cx);
+        assert!(
+            cx.read_from_clipboard()
+                .unwrap()
+                .text()
+                .unwrap()
+                .contains("closed unexpectedly")
+        );
+        window.click("crash-dismiss", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("crash-banner").is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn a_new_release_shows_a_note_that_explains_how_to_update(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let mut opts = options(dir.path(), cache.path());
+    opts.update_api = Some(fake_github(b"new image"));
+    let (handle, app) = open(opts, cx).await;
+    wait_for(
+        cx,
+        handle,
+        &app,
+        "the release",
+        |app, _| matches!(app.update_state(), UpdateState::Available(r) if r.version == "9.9.9"),
+    );
+    cx.update(|cx| assert!(app.read(cx).prefs().last_update_check > 0));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        // The banner rises in: it exists at once and fades to full view.
+        window.find("update-banner");
+        // A package install cannot install: it shows How to update.
+        assert!(window.try_find("update-install").is_none());
+        window.click("update-how", cx);
+        window.render_frame(cx);
+        // The notes open as a drawer: they exist at once and grow in.
+        window.find("update-notes");
+        window.find("update-how-text");
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn an_appimage_installs_the_release_and_offers_a_restart(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let target = cache.path().join("Nyxov.AppImage");
+    std::fs::write(&target, "old image").unwrap();
+    let mut opts = options(dir.path(), cache.path());
+    opts.install = InstallKind::AppImage(target.clone());
+    opts.update_api = Some(fake_github(b"new image"));
+    let (handle, app) = open(opts, cx).await;
+    wait_for(cx, handle, &app, "the release", |app, _| {
+        matches!(app.update_state(), UpdateState::Available(_))
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("update-install").visible());
+        window.click("update-install", cx);
+    })
+    .unwrap();
+    wait_for(
+        cx,
+        handle,
+        &app,
+        "the install",
+        |app, _| matches!(app.update_state(), UpdateState::Ready(v) if v == "9.9.9"),
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("update-restart").visible());
+    })
+    .unwrap();
+    assert_eq!(std::fs::read(&target).unwrap(), b"new image");
+}
+
+#[gpui_kit::test]
+async fn auto_mode_installs_without_a_click(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let target = cache.path().join("Nyxov.AppImage");
+    std::fs::write(&target, "old image").unwrap();
+    let mut opts = options(dir.path(), cache.path());
+    opts.install = InstallKind::AppImage(target.clone());
+    opts.prefs.updates = UpdateMode::Auto;
+    opts.update_api = Some(fake_github(b"new image"));
+    let (handle, app) = open(opts, cx).await;
+    wait_for(cx, handle, &app, "the install", |app, _| {
+        matches!(app.update_state(), UpdateState::Ready(_))
+    });
+    assert_eq!(std::fs::read(&target).unwrap(), b"new image");
+}
+
+#[gpui_kit::test]
+async fn off_mode_makes_no_request(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let mut opts = options(dir.path(), cache.path());
+    opts.prefs.updates = UpdateMode::Off;
+    opts.update_api = Some(fake_github(b"new image"));
+    let (_handle, app) = open(opts, cx).await;
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert_eq!(*app.read(cx).update_state(), UpdateState::Idle);
+        assert_eq!(app.read(cx).prefs().last_update_check, 0);
+    });
+}
+
+#[gpui_kit::test]
+async fn window_options_uses_desktop_app_id(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        let opts = ui::window_options(true, cx);
+        assert_eq!(opts.app_id.as_deref(), Some("io.github.spizganed.Nyxov"));
+    });
+}
+
+#[gpui_kit::test]
+async fn f_and_escape_toggle_full_screen_and_keep_the_clip(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    video_clip(&dir.path().join("clip.mkv"), 1);
+    let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
+    let stage = cx.update(|cx| app.read(cx).stage().clone());
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("fullscreen").visible());
+        window.press("f", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.update(|cx| assert!(stage.read(cx).is_fullscreen()));
+    cx.update_window(handle, |_, window, cx| {
+        // The controls show over the picture.
+        assert!(window.find("play").visible());
+        // Escape leaves full screen first; the clip stays open.
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.find("nav-clips").visible());
+    })
+    .unwrap();
+    cx.update(|cx| {
+        assert!(!stage.read(cx).is_fullscreen());
+        assert!(stage.read(cx).is_ready());
+    });
+    // The button enters it again.
+    cx.update_window(handle, |_, window, cx| {
+        window.click("fullscreen", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.update(|cx| assert!(stage.read(cx).is_fullscreen()));
+}
+
+#[gpui_kit::test]
+async fn interface_size_scales_the_window_at_once(cx: &mut TestAppContext) {
+    use nyxov_ui::setup::Category;
+    use nyxov_ui::tokens::UiScale;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let (handle, app) = recording_settings(dir.path(), cache.path(), cx).await;
+    let appearance = Category::ALL
+        .iter()
+        .position(|c| *c == Category::App)
+        .unwrap();
+    cx.update_window(handle, |_, window, cx| {
+        assert_eq!(window.rem_size(), UiScale::Default.rem());
+        window.click(("settings-category", appearance), cx);
+        window.render_frame(cx);
+        window.click(("ui-scale", 3usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.rem_size(), UiScale::Larger.rem());
+    })
+    .unwrap();
+    cx.update(|cx| {
+        assert_eq!(Look::global(cx).scale, UiScale::Larger);
+        assert_eq!(app.read(cx).prefs().ui_scale, UiScale::Larger);
+    });
+    // An accent preset applies at once; no save bar on App & Appearance.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(("accent", 2usize), cx);
+        window.render_frame(cx);
+        assert!(window.try_find("settings-footer").is_none());
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert_eq!(app.read(cx).prefs().accent, "#10B981");
+        assert_eq!(Look::global(cx).accent(), nyxov_ui::tokens::color(0x10B981));
+    });
+    // Reset category goes back to the default size and accent.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("reset-category", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.rem_size(), UiScale::Default.rem());
+    })
+    .unwrap();
+    cx.update(|cx| assert_eq!(app.read(cx).prefs().accent, Prefs::default().accent));
+}
+
+#[gpui_kit::test]
+async fn wizard_keeps_back_and_next_in_view_in_the_smallest_window(cx: &mut TestAppContext) {
+    use nyxov_ui::tokens::UiScale;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let mut opts = options(dir.path(), cache.path());
+    opts.first_launch = true;
+    opts.prefs.ui_scale = UiScale::Larger;
+    // The smallest window at the largest size.
+    let min = size(
+        nyxov_ui::tokens::size::WINDOW_MIN_W,
+        nyxov_ui::tokens::size::WINDOW_MIN_H,
+    );
+    let (handle, _app) = open_at(opts, min, cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.rem_size(), UiScale::Larger.rem());
+        assert!(window.find("wizard-skip").visible());
+        assert!(window.find(("wizard-theme", 0usize)).visible());
+        assert!(window.find("wizard-next").visible());
+        // The step body scrolls; Back and Next stay.
+        window.scroll(
+            "wizard-scroll",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-2000.))),
+            cx,
+        );
+        window.render_frame(cx);
+        assert!(window.find("wizard-next").visible());
+        assert!(window.find("wizard-skip").visible());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn wizard_rerun_cancels_without_saving(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let opts = options(dir.path(), cache.path());
+    let config_path = opts.config_path.clone();
+    std::fs::create_dir_all(config_path.parent().unwrap()).unwrap();
+    nyxov_core::Config::default().save(&config_path).unwrap();
+    let before = std::fs::read(&config_path).unwrap();
+    let (handle, app) = open(opts, cx).await;
+    // Settings opens the wizard with the current config, no dialog.
+    cx.update_window(handle, |_, window, cx| {
+        app.update(cx, |app, cx| app.open_wizard(window, cx));
+        window.render_frame(cx);
+        assert!(window.find("wizard-cancel").visible());
+        window.click("wizard-cancel", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert_eq!(app.read(cx).screen(), ui::Screen::Main);
+        assert!(app.read(cx).setup().is_none());
+    });
+    assert_eq!(std::fs::read(&config_path).unwrap(), before);
+}

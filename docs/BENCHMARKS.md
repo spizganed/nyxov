@@ -8,7 +8,7 @@ A recorder comparison is only fair when the recorder is the only thing that chan
 
 - **Same repeatable scene:** a benchmark map with a fixed camera path. Every run shows the same frames in the same order.
 - **Same game, same settings:** Counter-Strike 2 at the same graphics settings and resolution in every run.
-- **Same recorder settings:** Revry and OBS record with the same codec, quality, buffer length and container.
+- **Same recorder settings:** Nyxov and OBS record with the same codec, quality, buffer length and container.
 - **Same PC on both systems:** Windows and Linux run on the same hardware (dual boot), with the same game and map, so the two systems can be compared too.
 - **Same clean state:** other apps and recorders closed, every recorder from a clean config, runs interleaved so drift hits all of them the same way.
 
@@ -35,7 +35,7 @@ Counter-Strike 2 with the workshop map "CS2 FPS BENCHMARK DUST2" (id 3240880604)
 
 - **Repeatable:** a fixed camera flythrough with smoke, fire and players. Every run shows the same scenes in the same order, with no bots or players that move differently each time.
 - **Built-in result:** at the end CS2 prints the average FPS and the 1% low (`FPS: Avg=… P1=…`), so no overlay or injected tool runs inside the game.
-- **Same on both systems:** CS2 runs natively on Windows and Linux, so the Windows and Linux numbers come from the same scene. That is the point of the comparison: Revry must be light on both.
+- **Same on both systems:** CS2 runs natively on Windows and Linux, so the Windows and Linux numbers come from the same scene. That is the point of the comparison: Nyxov must be light on both.
 - **Free and easy to repeat:** anyone with Steam can run the same map.
 - **Load:** Medium settings, 1080p, uncapped FPS. The GPU runs at about 95% busy, as in a real match, so recorder GPU cost shows up as lost frames.
 
@@ -46,25 +46,25 @@ Every game adds a lot of time for little new information:
 - **A repeatable scene per game.** Most games have no benchmark mode. A fair run then needs a scripted route or input playback, and online games change maps and patches often.
 - **Two systems per game.** Many games run only on Windows, or only through Proton on Linux, where the result also measures Proton.
 - **Anti-cheat.** Kernel anti-cheat (for example Vanguard in Valorant) blocks automation and does not run on Linux at all.
-- **Run count.** One fair round (no recorder, Revry, OBS, 3 times each, both systems) takes about 1.5 hours of an idle PC. Each extra game adds that again.
+- **Run count.** One fair round (no recorder, Nyxov, OBS, 3 times each, both systems) takes about 1.5 hours of an idle PC. Each extra game adds that again.
 
 The recorder cost depends mostly on the capture path and the encoder, not on the game. One GPU-heavy game measured carefully on both systems says more than several games measured once. Earlier rounds used Valorant (Windows) and Deadlock (Linux); those numbers are kept in the README as an older round.
 
 ## Recorder settings
 
-Revry and OBS Studio use the same video settings:
+Nyxov and OBS Studio use the same video settings:
 
 - HEVC on NVENC, constant QP 22, preset p5, 2 B-frames, 2 s keyframe interval, 60 FPS, full 1920x1080.
 - 30 s replay buffer in memory.
 - Opus audio, MKV files.
-- Revry records separate audio tracks (all apps, microphone, each app with sound). OBS records 3 audio tracks.
-- Both run in the tray with their windows closed. With the Revry window open, the UI adds about 120 MB.
+- Nyxov records separate audio tracks (all apps, microphone, each app with sound). OBS records 3 audio tracks.
+- Both run in the tray with their windows closed. With the Nyxov window open, the UI adds about 120 MB.
 - Capture: on Windows both use Windows.Graphics.Capture. On Linux both use the desktop's screen-sharing portal (PipeWire).
 
 ## How a round runs
 
 1. Close Discord, Spotify and every recorder. On Linux a check confirms that no recorder process runs and no encoder session is open.
-2. Run the passes in an interleaved, mirrored order, for example `none, revry, obs, obs, revry, none`. Slow drift (heat, background tasks) then hits every recorder the same way.
+2. Run the passes in an interleaved, mirrored order, for example `none, nyxov, obs, obs, nyxov, none`. Slow drift (heat, background tasks) then hits every recorder the same way.
 3. Each pass starts the recorder, waits for its buffer to run, launches CS2 straight into the map, and samples CPU, memory and GPU until CS2 prints its result.
 4. After the result, the recorder saves a clip, then everything is closed.
 5. Each recorder runs in its own clean config folder, so no user setting changes a run.
@@ -83,7 +83,7 @@ Checks that throw a pass out:
 
 ## Short windows for A/B tests
 
-To compare Revry settings with each other, a faster method measures a fixed window of the flythrough: from 15 s after the map starts, for 45 s. PresentMon records every frame time in that window (avg FPS and the FPS at the 99th percentile frame time). Every pass measures the same part of the path, and CS2 closes after the window. The published tables use the full map run.
+To compare Nyxov settings with each other, a faster method measures a fixed window of the flythrough: from 15 s after the map starts, for 45 s. PresentMon records every frame time in that window (avg FPS and the FPS at the 99th percentile frame time). Every pass measures the same part of the path, and CS2 closes after the window. The published tables use the full map run.
 
 ## Limits
 
@@ -97,4 +97,4 @@ The automation for both systems is in [tools/bench](../tools/bench/README.md): t
 
 ## Results
 
-The current tables are in the [README](../README.md#benchmarks) and on the [site](https://spizganed.github.io/revry/#benchmarks).
+The current tables are in the [README](../README.md#benchmarks) and on the [site](https://spizganed.github.io/nyxov/#benchmarks).

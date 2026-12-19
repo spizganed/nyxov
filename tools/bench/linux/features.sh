@@ -1,31 +1,31 @@
 #!/bin/bash
-# features.sh: every Revry CLI command, the save/buffer/record hotkeys and the UI launch on Linux, isolated daemon.
+# features.sh: every Nyxov CLI command, the save/buffer/record hotkeys and the UI launch on Linux, isolated daemon.
 # Mirror of windows/features.ps1. Sinks at 5 % for the run. -> $BENCH/results/features.txt (PASS/FAIL lines)
 S=$(cd "$(dirname "$0")" && pwd); . "$S/env.sh"
 R=$BENCH/results/features; OUT=$R/clips; REP=$BENCH/results/features.txt
-rm -rf "$R" "$REP"; mkdir -p "$OUT" "$R/rt" "$R/state" "$R/cfg/revry"; chmod 700 "$R/rt"
+rm -rf "$R" "$REP"; mkdir -p "$OUT" "$R/rt" "$R/state" "$R/cfg/nyxov"; chmod 700 "$R/rt"
 say() { echo "$(date +%T) $*" | tee -a "$REP"; }
 check() { if [ "$2" = 1 ]; then say "PASS $1 $3"; else say "FAIL $1 $3"; fi; }
 ok() { "$@" && echo 1 || echo 0; }
-rv() { XDG_RUNTIME_DIR=$R/rt XDG_CONFIG_HOME=$R/cfg timeout 120 "$BENCH/bin/revry" "$@" 2>&1; }
+rv() { XDG_RUNTIME_DIR=$R/rt XDG_CONFIG_HOME=$R/cfg timeout 120 "$BENCH/bin/nyxov" "$@" 2>&1; }
 st() { rv status | awk -F': ' -v k="$1" '$1==k{print $2}'; }
 dur() { ffprobe -v error -show_entries format=duration -of csv=p=0 "$1" 2>/dev/null; }
 gt() { awk -v a="$1" -v b="$2" 'BEGIN{exit !(a+0>b+0)}'; }
 key() { YDOTOOL_SOCKET=/tmp/.ydotool_socket ydotool key "$@" >/dev/null 2>&1; }   # evdev codes: Home 102, LAlt 56, F8 66, F7 65
-sed "s|^save_dir = .*|save_dir = \"$OUT\"|" "$BENCH/revry-cfg/revry/config.toml" > "$R/cfg/revry/config.toml"
-tok=$BENCH/revry-cfg/revry/screencast-restore-token; [ -f "$tok" ] && cp -p "$tok" "$R/cfg/revry/"   # portal restore token: no share dialog
-exec 9>/tmp/revry-live.lock; flock 9
+sed "s|^save_dir = .*|save_dir = \"$OUT\"|" "$BENCH/nyxov-cfg/nyxov/config.toml" > "$R/cfg/nyxov/config.toml"
+tok=$BENCH/nyxov-cfg/nyxov/screencast-restore-token; [ -f "$tok" ] && cp -p "$tok" "$R/cfg/nyxov/"   # portal restore token: no share dialog
+exec 9>/tmp/nyxov-live.lock; flock 9
 "$S/guard.sh" clean >/dev/null || { say "FAIL guard not clean"; exit 1; }
 [ -S /tmp/.ydotool_socket ] || { sudo -n sh -c "nohup ydotoold --socket-path=/tmp/.ydotool_socket --socket-own=$(id -u):$(id -g) >/tmp/ydotoold.log 2>&1 &"; sleep 2; }
 restore=()
 cleanup() {
   # Portal tokens are single-use: hand the new one back to the bench config.
-  t="$R/cfg/revry/screencast-restore-token"; [ -f "$t" ] && cp -p "$t" "$BENCH/revry-cfg/revry/screencast-restore-token"
-  for c in "${restore[@]}"; do eval "$c"; done; pkill -f "$BENCH/bin/revry-ui" 2>/dev/null; rv quit >/dev/null; "$S/guard.sh" restore >/dev/null; }
+  t="$R/cfg/nyxov/screencast-restore-token"; [ -f "$t" ] && cp -p "$t" "$BENCH/nyxov-cfg/nyxov/screencast-restore-token"
+  for c in "${restore[@]}"; do eval "$c"; done; pkill -f "$BENCH/bin/nyxov-ui" 2>/dev/null; rv quit >/dev/null; "$S/guard.sh" restore >/dev/null; }
 trap cleanup EXIT
-for s in $(pactl list short sinks | awk '{print $2}' | grep -v revry_bench_sink); do
+for s in $(pactl list short sinks | awk '{print $2}' | grep -v nyxov_bench_sink); do
   v=$(pactl get-sink-volume "$s" | grep -oP '\d+(?=%)' | head -1); restore+=("pactl set-sink-volume $s $v%"); pactl set-sink-volume "$s" 5%; done
-XDG_CONFIG_HOME=$R/cfg XDG_STATE_HOME=$R/state XDG_RUNTIME_DIR=$R/rt "$BENCH/bin/revry-daemon" >"$R/app.log" 2>&1 & D=$!
+XDG_CONFIG_HOME=$R/cfg XDG_STATE_HOME=$R/state XDG_RUNTIME_DIR=$R/rt "$BENCH/bin/nyxov-daemon" >"$R/app.log" 2>&1 & D=$!
 sleep 8
 check "status after start" "$([ "$(st buffering)" = true ] && [ "$(st paused)" = false ] && echo 1 || echo 0)" "buffering=$(st buffering)"
 rv pause >/dev/null; check "pause" "$([ "$(st paused)" = true ] && echo 1 || echo 0)" ""
@@ -59,7 +59,7 @@ check "hotkey Alt+F7 toggles recording" "$([ "$k1" = true ] && [ "$k2" = false ]
 rv doctor > "$R/doctor.txt"; check "doctor" "$([ $? = 0 ] && [ "$(wc -c < "$R/doctor.txt")" -gt 200 ] && echo 1 || echo 0)" "$(wc -c < "$R/doctor.txt") chars"
 rp=$(rv doctor --report | tail -1 | sed 's/^Report written to //'); leak=$(grep -c -iwF -e "$(whoami)" -e "$(hostname)" "$rp" 2>/dev/null); cp -f "$rp" "$R/" 2>/dev/null
 check "doctor --report file (no user or host name inside)" "$([ -f "$rp" ] && [ "$(wc -c < "$rp")" -gt "$(wc -c < "$R/doctor.txt")" ] && [ "${leak:-1}" = 0 ] && echo 1 || echo 0)" "$rp $(wc -c < "$rp" 2>/dev/null) bytes, name hits=${leak:-?}"; rm -f "$rp"
-XDG_RUNTIME_DIR=$R/rt XDG_CONFIG_HOME=$R/cfg XDG_STATE_HOME=$R/state "$BENCH/bin/revry-ui" >"$R/ui.log" 2>&1 & U=$!
+XDG_RUNTIME_DIR=$R/rt XDG_CONFIG_HOME=$R/cfg XDG_STATE_HOME=$R/state "$BENCH/bin/nyxov-ui" >"$R/ui.log" 2>&1 & U=$!
 sleep 8; spectacle -b -n -f -o "$R/ui.png" >/dev/null 2>&1
 check "UI opens with daemon" "$(kill -0 $U 2>/dev/null && echo 1 || echo 0)" "$(grep -m1 -i 'startup' "$R/ui.log")"
 kill $U 2>/dev/null; sleep 2

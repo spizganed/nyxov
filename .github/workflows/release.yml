@@ -66,7 +66,7 @@ jobs:
           fi
           echo /opt/packagers/bin >> "$GITHUB_PATH"
       - name: Build
-        run: cargo build --release --locked -p revry-cli -p revry-daemon -p revry-ui
+        run: cargo build --release --locked -p nyxov-cli -p nyxov-daemon -p nyxov-ui
       - name: Seed the AppRun of cargo-packager with mode 0755
         run: |
           # cargo-packager 0.11 writes its downloaded AppRun with mode 0764 and
@@ -84,19 +84,19 @@ jobs:
         run: |
           # rpm rejects "-" in a version; "~" also sorts 0.1.0~rc.2 before 0.1.0.
           ver=$(echo "${REF#v}" | tr - '~')
-          cargo generate-rpm -p crates/revry-cli \
+          cargo generate-rpm -p crates/nyxov-cli \
             --metadata-overwrite packaging/linux/rpm.toml#package.metadata.generate-rpm \
             --set-metadata "version = \"$ver\""
       - name: Package tarball
         run: |
           ver="${REF#v}"
-          d="revry-$ver-x86_64-linux"
+          d="nyxov-$ver-x86_64-linux"
           mkdir -p "dist/$d"
-          cp target/release/revry target/release/revry-daemon target/release/revry-ui "dist/$d/"
-          cp packaging/linux/revry.desktop packaging/linux/revry-daemon.service "dist/$d/"
+          cp target/release/nyxov target/release/nyxov-daemon target/release/nyxov-ui "dist/$d/"
+          cp packaging/linux/nyxov.desktop packaging/linux/nyxov-daemon.service "dist/$d/"
           cp -r assets/icons "dist/$d/icons"
           mkdir -p "dist/$d/licenses"
-          cp LICENSE THIRD-PARTY-LICENSES.txt crates/revry-ui/assets/fonts/*.txt crates/revry-ui/assets/icons/*.txt "dist/$d/licenses/"
+          cp LICENSE THIRD-PARTY-LICENSES.txt crates/nyxov-ui/assets/fonts/*.txt crates/nyxov-ui/assets/icons/*.txt "dist/$d/licenses/"
           tar -C "dist/$d" -czf "dist/$d.tar.gz" .
       - name: Stage Linux artifacts
         run: |
@@ -107,8 +107,8 @@ jobs:
           # GitHub renames "~" to "." on upload. Do it first, so SHA256SUMS
           # names the uploaded file.
           for f in target/generate-rpm/*.rpm; do cp "$f" "out/$(basename "$f" | tr '~' .)"; done
-          cp target/packager/*.AppImage "out/Revry-$ver-x86_64.AppImage"
-      - name: Prepare the AUR revry PKGBUILD checksum
+          cp target/packager/*.AppImage "out/Nyxov-$ver-x86_64.AppImage"
+      - name: Prepare the AUR nyxov PKGBUILD checksum
         # Needs the tag's source tarball; a manual run has no tag yet.
         if: github.event_name == 'push'
         run: |
@@ -117,8 +117,8 @@ jobs:
           sum=$(sha256sum src.tar.gz | awk '{print $1}')
           # makepkg rejects "-" in pkgver: 0.1.0-rc.2 becomes 0.1.0_rc.2.
           sed -e "s/^pkgver=.*/pkgver=$(echo "$ver" | tr - _)/" -e "s/^sha256sums=.*/sha256sums=('$sum')/" \
-            packaging/linux/aur/revry/PKGBUILD > out/revry.PKGBUILD
-          # Refresh .SRCINFO on an Arch host after copying out/revry.PKGBUILD:
+            packaging/linux/aur/nyxov/PKGBUILD > out/nyxov.PKGBUILD
+          # Refresh .SRCINFO on an Arch host after copying out/nyxov.PKGBUILD:
           #   makepkg --printsrcinfo > .SRCINFO
       - name: Flatpak cargo-sources.json note
         run: |
@@ -140,7 +140,7 @@ jobs:
       FFMPEG_SHA256: 10952B81BB45C69772EAE396F747CC707619A1009734E041F05F17D572EFE473
       LIBCLANG_PATH: C:\Program Files\LLVM\bin
       # The C runtime is linked in: a fresh Windows without the VC++
-      # redistributable still starts Revry.
+      # redistributable still starts Nyxov.
       RUSTFLAGS: -C link-arg=/STACK:16777216 -C target-feature=+crt-static
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -156,7 +156,7 @@ jobs:
         run: |
           # Our mirror first (BtbN prunes old autobuilds), then BtbN. The hash
           # check below holds for both.
-          $mirror = "https://github.com/spizganed/revry/releases/download/deps-ffmpeg-win64-n8.1.4/$env:FFMPEG_ZIP"
+          $mirror = "https://github.com/spizganed/nyxov/releases/download/deps-ffmpeg-win64-n8.1.4/$env:FFMPEG_ZIP"
           $url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/$env:FFMPEG_TAG/$env:FFMPEG_ZIP"
           $zip = "$env:RUNNER_TEMP\ffmpeg.zip"
           $extract = "$env:RUNNER_TEMP\ffmpeg-extract"
@@ -189,13 +189,13 @@ jobs:
           }
           cargo update --workspace
       - name: Build
-        run: cargo build --release --locked -p revry-cli -p revry-daemon -p revry-ui
+        run: cargo build --release --locked -p nyxov-cli -p nyxov-daemon -p nyxov-ui
       - name: Stage binaries and FFmpeg DLLs
         shell: pwsh
         run: |
           $stageDir = Join-Path $env:GITHUB_WORKSPACE "dist\windows"
           New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
-          foreach ($bin in @("revry.exe", "revry-daemon.exe", "revry-ui.exe")) {
+          foreach ($bin in @("nyxov.exe", "nyxov-daemon.exe", "nyxov-ui.exe")) {
             Copy-Item -Path "target\release\$bin" -Destination $stageDir -Force
           }
           $dllPatterns = @(
@@ -220,10 +220,10 @@ jobs:
             "Build scripts and source: https://github.com/BtbN/FFmpeg-Builds/releases/tag/$env:FFMPEG_TAG`r`n" +
             "FFmpeg upstream: https://ffmpeg.org/download.html`r`n"
           [IO.File]::WriteAllText("$stageDir\FFmpeg-SOURCE.txt", $src)
-          # Fonts and icons embedded in revry-ui.exe.
+          # Fonts and icons embedded in nyxov-ui.exe.
           $lic = Join-Path $stageDir "licenses"
           New-Item -ItemType Directory -Path $lic -Force | Out-Null
-          Copy-Item -Path "crates\revry-ui\assets\fonts\*.txt", "crates\revry-ui\assets\icons\*.txt", "THIRD-PARTY-LICENSES.txt" -Destination $lic
+          Copy-Item -Path "crates\nyxov-ui\assets\fonts\*.txt", "crates\nyxov-ui\assets\icons\*.txt", "THIRD-PARTY-LICENSES.txt" -Destination $lic
       - name: Package Inno Setup installer
         shell: pwsh
         run: |
@@ -239,17 +239,17 @@ jobs:
             $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           }
 
-          & $iscc "/DAppVersion=$ver" "/DStageDir=$stageDir" "/DOutDir=$outDir" packaging\windows\revry.iss
+          & $iscc "/DAppVersion=$ver" "/DStageDir=$stageDir" "/DOutDir=$outDir" packaging\windows\nyxov.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          $installer = Join-Path $outDir "Revry-$ver-windows-x64-setup.exe"
+          $installer = Join-Path $outDir "Nyxov-$ver-windows-x64-setup.exe"
           if (-not (Test-Path $installer)) {
             throw "Expected installer not found: $installer"
           }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-windows
-          path: out/Revry-*-windows-x64-setup.exe
+          path: out/Nyxov-*-windows-x64-setup.exe
           if-no-files-found: error
 
   publish:
@@ -261,7 +261,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: src
-          sparse-checkout: crates/revry-ui/src/update_key.bin
+          sparse-checkout: crates/nyxov-ui/src/update_key.bin
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -277,15 +277,15 @@ jobs:
           mv SHA256SUMS out/
       - name: Sign the checksums
         env:
-          REVRY_SIGNING_KEY: ${{ secrets.REVRY_SIGNING_KEY }}
+          NYXOV_SIGNING_KEY: ${{ secrets.NYXOV_SIGNING_KEY }}
         run: |
           key=$(mktemp)
           trap 'rm -f "$key"' EXIT
-          printf '%s\n' "$REVRY_SIGNING_KEY" > "$key"
+          printf '%s\n' "$NYXOV_SIGNING_KEY" > "$key"
           # A key that does not match the app's public key breaks every update.
           openssl pkey -in "$key" -pubout -outform DER | tail -c 32 \
-            | cmp - src/crates/revry-ui/src/update_key.bin \
-            || { echo "REVRY_SIGNING_KEY does not match update_key.bin"; exit 1; }
+            | cmp - src/crates/nyxov-ui/src/update_key.bin \
+            || { echo "NYXOV_SIGNING_KEY does not match update_key.bin"; exit 1; }
           openssl pkeyutl -sign -rawin -inkey "$key" -in out/SHA256SUMS -out out/SHA256SUMS.sig
       - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:

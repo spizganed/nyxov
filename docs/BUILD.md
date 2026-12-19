@@ -1,4 +1,4 @@
-# Building Revry from Source
+# Building Nyxov from Source
 
 Linux and Windows 11 share the single `main` branch.
 
@@ -27,7 +27,7 @@ sudo pacman -S --needed base-devel clang pkgconf ffmpeg pipewire libva \
   libxkbcommon libxkbcommon-x11 xdg-desktop-portal
 ```
 
-You can also build and install a native Arch package directly with `makepkg -si` from `packaging/linux/aur/revry/` or `packaging/linux/aur/revry-git/`.
+You can also build and install a native Arch package directly with `makepkg -si` from `packaging/linux/aur/nyxov/` or `packaging/linux/aur/nyxov-git/`.
 
 ### Fedora
 
@@ -37,15 +37,15 @@ Enable [RPM Fusion](https://rpmfusion.org/Configuration) for FFmpeg development 
 
 ```sh
 cargo build --release
-./target/release/revry-daemon &
-./target/release/revry ui
+./target/release/nyxov-daemon &
+./target/release/nyxov ui
 ```
 
 The release build outputs three binaries to `target/release/`:
 
-- `revry` (CLI)
-- `revry-daemon` (background recorder)
-- `revry-ui` (desktop app)
+- `nyxov` (CLI)
+- `nyxov-daemon` (background recorder)
+- `nyxov-ui` (desktop app)
 
 Keep all three binaries in the same folder.
 
@@ -55,6 +55,6 @@ Packaging manifests and scripts live under `packaging/`:
 
 - **Linux `.deb` / AppImage:** `packaging/linux/Packager.toml` (`cargo-packager`)
 - **Linux `.rpm`:** `packaging/linux/rpm.toml` (`cargo-generate-rpm`)
-- **Arch PKGBUILDs:** `packaging/linux/aur/revry/` and `packaging/linux/aur/revry-git/`
-- **Flatpak:** `packaging/linux/flatpak/dev.revry.Revry.yml` (see [INSTALL.md](INSTALL.md#flatpak))
-- **Windows installer:** `packaging/windows/revry.iss` (Inno Setup)
+- **Arch PKGBUILDs:** `packaging/linux/aur/nyxov/` and `packaging/linux/aur/nyxov-git/`
+- **Flatpak:** `packaging/linux/flatpak/io.github.spizganed.Nyxov.yml` (see [INSTALL.md](INSTALL.md#flatpak))
+- **Windows installer:** `packaging/windows/nyxov.iss` (Inno Setup)

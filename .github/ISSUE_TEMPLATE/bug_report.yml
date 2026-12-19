@@ -6,15 +6,15 @@ body:
   - type: markdown
     attributes:
       value: |
-        Please run `revry doctor` in a terminal and paste its output below. It includes your distro, GPU, encoder, PipeWire, and portal versions without personal data.
+        Please run `nyxov doctor` in a terminal and paste its output below. It includes your distro, GPU, encoder, PipeWire, and portal versions without personal data.
   - type: textarea
     id: doctor
     attributes:
-      label: "`revry doctor` output"
-      description: Paste the full output of `revry doctor`.
+      label: "`nyxov doctor` output"
+      description: Paste the full output of `nyxov doctor`.
       placeholder: |
         ```text
-        Revry: 0.2.0
+        Nyxov: 0.2.0
         ...
         ```
     validations:
@@ -23,7 +23,7 @@ body:
     id: logs
     attributes:
       label: Log files
-      description: In Revry, open Settings > About > Open logs folder and attach `revry-daemon.log` and `revry-ui.log`. They show your home folder as `~`.
+      description: In Nyxov, open Settings > About > Open logs folder and attach `nyxov-daemon.log` and `nyxov-ui.log`. They show your home folder as `~`.
   - type: textarea
     id: description
     attributes:
@@ -37,7 +37,7 @@ body:
       label: Steps to reproduce
       description: How can we reproduce this?
       placeholder: |
-        1. Start revry-daemon
+        1. Start nyxov-daemon
         2. ...
     validations:
       required: true
@@ -45,5 +45,5 @@ body:
     id: output
     attributes:
       label: Logs (optional)
-      description: Relevant `revry-daemon` or `revry-ui` output (check for personal paths before pasting).
+      description: Relevant `nyxov-daemon` or `nyxov-ui` output (check for personal paths before pasting).
       render: text

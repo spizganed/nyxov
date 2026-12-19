@@ -1,9 +1,9 @@
-Third-party licences in Revry
+Third-party licences in Nyxov
 =============================
 
-Revry itself is MIT licensed (LICENSE). Its programs are built from these
+Nyxov itself is MIT licensed (LICENSE). Its programs are built from these
 Rust crates, under these licences. The font (Geist, SIL Open Font
-License 1.1: Geist-OFL.txt) and icons Revry embeds, and the FFmpeg it
+License 1.1: Geist-OFL.txt) and icons Nyxov embeds, and the FFmpeg it
 bundles, have their own licence files next to this one.
 
 - MIT License: 603 crates
@@ -10267,14 +10267,14 @@ SOFTWARE.
 MIT License (MIT)
 
 Used by:
-- revry-audio 0.2.0
-- revry-capture 0.2.0
-- revry-cli 0.2.0
-- revry-cloud 0.2.0
-- revry-core 0.2.0
-- revry-daemon 0.2.0
-- revry-encode 0.2.0
-- revry-ui 0.2.0
+- nyxov-audio 0.2.0
+- nyxov-capture 0.2.0
+- nyxov-cli 0.2.0
+- nyxov-cloud 0.2.0
+- nyxov-core 0.2.0
+- nyxov-daemon 0.2.0
+- nyxov-encode 0.2.0
+- nyxov-ui 0.2.0
 - accesskit 0.25.2
 - accesskit_atspi_common 0.21.2
 - accesskit_consumer 0.39.3

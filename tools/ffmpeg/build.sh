@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the Revry FFmpeg bundle. Usage: build.sh linux
+# Build the Nyxov FFmpeg bundle. Usage: build.sh linux
 # Run inside a debian:12 container (glibc 2.36). Env overrides:
 #   OUT   install dir   (default <repo>/target/rffmpeg)
 #   WORK  scratch dir   (default /tmp/rffmpeg-work)

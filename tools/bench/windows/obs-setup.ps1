@@ -1,10 +1,10 @@
-# Sets OBS to match Revry: replay buffer 30 s, HEVC NVENC CQP 22 p5 bf2,
+# Sets OBS to match Nyxov: replay buffer 30 s, HEVC NVENC CQP 22 p5 bf2,
 # Opus on 3 tracks (1 all, 2 desktop, 3 mic), MKV, save on Alt+Home.
 $o = "$env:APPDATA\obs-studio"
 $ini = "$o\basic\profiles\Untitled\basic.ini"
 Get-Process obs64 -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep 2
-Copy-Item $ini "$ini.bak-revrybench" -Force
+Copy-Item $ini "$ini.bak-nyxovbench" -Force
 function Set-Ini([string[]]$lines, $section, $key, $value) {
     $out = New-Object System.Collections.Generic.List[string]
     $in = $false; $done = $false
@@ -48,7 +48,7 @@ Set-Content $ini $l -Encoding UTF8
 '{"rate_control":"CQP","cqp":22,"preset2":"p5","tune":"hq","multipass":"disabled","profile":"main","bf":2,"keyint_sec":2,"psycho_aq":true,"lookahead":false}' |
     Set-Content "$o\basic\profiles\Untitled\recordEncoder.json" -Encoding UTF8
 $sc = "$o\basic\scenes\Untitled.json"
-Copy-Item $sc "$sc.bak-revrybench" -Force
+Copy-Item $sc "$sc.bak-nyxovbench" -Force
 $j = Get-Content $sc -Raw | ConvertFrom-Json
 $j.DesktopAudioDevice1.mixers = 3
 $j.AuxAudioDevice1.mixers = 5

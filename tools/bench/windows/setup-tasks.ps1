@@ -1,11 +1,11 @@
 # setup-tasks.ps1: registers the scheduled tasks the bench scripts expect. Run once, from a normal PowerShell,
-# after copying the scripts into $env:USERPROFILE\revry-bench. Tasks run in your interactive session.
-#   cs2bench cs2win.ps1 | revryedge edge.ps1 | revryfeat features.ps1 | revrysoak soakwin.ps1
-#   revrymem memwin.ps1 | revryui uistart.ps1 | revryshot shot.ps1 | revrypm pm.ps1 (elevated) | revryhdrq hdrapi.ps1 off
+# after copying the scripts into $env:USERPROFILE\nyxov-bench. Tasks run in your interactive session.
+#   cs2bench cs2win.ps1 | nyxovedge edge.ps1 | nyxovfeat features.ps1 | nyxovsoak soakwin.ps1
+#   nyxovmem memwin.ps1 | nyxovui uistart.ps1 | nyxovshot shot.ps1 | nyxovpm pm.ps1 (elevated) | nyxovhdrq hdrapi.ps1 off
 # Game tasks must NOT run headless: a game launched from a windowless task loses foreground.
-# revryshot, revrypm and revryhdrq use conhost --headless, so they never steal focus mid-run.
+# nyxovshot, nyxovpm and nyxovhdrq use conhost --headless, so they never steal focus mid-run.
 $ErrorActionPreference = "Stop"
-$B = "$env:USERPROFILE\revry-bench"
+$B = "$env:USERPROFILE\nyxov-bench"
 $me = "$env:USERDOMAIN\$env:USERNAME"
 function Register($name, $script, $scriptArgs = "", $headless = $false, $level = "Limited") {
     $ps = "powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$B\$script`" $scriptArgs".Trim()
@@ -17,11 +17,11 @@ function Register($name, $script, $scriptArgs = "", $headless = $false, $level =
     "registered $name"
 }
 Register "cs2bench"  "cs2win.ps1"
-Register "revryedge" "edge.ps1"
-Register "revryfeat" "features.ps1"
-Register "revrysoak" "soakwin.ps1"
-Register "revrymem"  "memwin.ps1"
-Register "revryui"   "uistart.ps1"
-Register "revryshot" "shot.ps1" "" $true
-Register "revrypm"   "pm.ps1" "" $true "Highest"
-Register "revryhdrq" "hdrapi.ps1" "off" $true
+Register "nyxovedge" "edge.ps1"
+Register "nyxovfeat" "features.ps1"
+Register "nyxovsoak" "soakwin.ps1"
+Register "nyxovmem"  "memwin.ps1"
+Register "nyxovui"   "uistart.ps1"
+Register "nyxovshot" "shot.ps1" "" $true
+Register "nyxovpm"   "pm.ps1" "" $true "Highest"
+Register "nyxovhdrq" "hdrapi.ps1" "off" $true

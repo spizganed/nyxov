@@ -7,7 +7,7 @@ version = "0.2.0"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT"
-repository = "https://github.com/spizganed/revry"
+repository = "https://github.com/spizganed/nyxov"
 publish = false
 
 [workspace.dependencies]
@@ -22,11 +22,11 @@ tempfile = "3"
 jiff = "1"
 crossbeam-channel = "0.5"
 log = "0.4"
-revry-core = { path = "crates/revry-core" }
-revry-capture = { path = "crates/revry-capture" }
-revry-audio = { path = "crates/revry-audio" }
-revry-encode = { path = "crates/revry-encode" }
-revry-cloud = { path = "crates/revry-cloud" }
+nyxov-core = { path = "crates/nyxov-core" }
+nyxov-capture = { path = "crates/nyxov-capture" }
+nyxov-audio = { path = "crates/nyxov-audio" }
+nyxov-encode = { path = "crates/nyxov-encode" }
+nyxov-cloud = { path = "crates/nyxov-cloud" }
 
 # GPUI Fast 0.1.23 with two upstream fixes backported. Drop each when a
 # gpui-fast release includes it.

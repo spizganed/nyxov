@@ -1,7 +1,7 @@
 # NVENC gen 5 and 6: Maxwell 2 (GTX 950-980 Ti), Pascal (GTX 10xx),
 # Volta and Turing TU117 (GTX 1630, GTX 1650 on TU117, MX550, T400-T1200).
 # HEVC without B-frames. The live probe picks it when HEVC opens without
-# B-frames. Maxwell 2 has no HEVC 10-bit, which Revry does not use.
+# B-frames. Maxwell 2 has no HEVC 10-bit, which Nyxov does not use.
 # Temporal AQ is off: not every chip of this class is confirmed to support it,
 # and FFmpeg refuses to open NVENC when the cap is missing.
 [architecture]
