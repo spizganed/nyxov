@@ -977,7 +977,7 @@ pub fn run_full(stdout: bool) -> Result<(), String> {
     }
     let name = format!(
         "revry-report-{}.txt",
-        jiff::Zoned::now().strftime("%Y%m%d-%H%M%S")
+        jiff::ZonedDateTime::now().strftime("%Y%m%d-%H%M%S")
     );
     let desktop = env_nonempty(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
         .map(|h| PathBuf::from(h).join("Desktop"))
@@ -995,7 +995,7 @@ fn report_header() -> String {
         env!("CARGO_PKG_VERSION"),
         std::env::consts::OS,
         std::env::consts::ARCH,
-        jiff::Zoned::now().strftime("%Y-%m-%d %H:%M:%S %:z"),
+        jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S %:z"),
     )
 }
 

@@ -340,7 +340,7 @@ pub fn format_size(bytes: u64) -> String {
 pub fn format_date(t: SystemTime) -> String {
     jiff::Timestamp::try_from(t)
         .map(|ts| {
-            ts.to_zoned(jiff::tz::TimeZone::system())
+            ts.to_zoned_datetime(jiff::tz::TimeZone::system())
                 .strftime("%Y-%m-%d")
                 .to_string()
         })

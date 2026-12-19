@@ -52,7 +52,7 @@ impl Log for Logger {
         {
             // A panic elsewhere poisons the lock; the file is still fine.
             let mut file = file.lock().unwrap_or_else(|e| e.into_inner());
-            let now = jiff::Zoned::now().strftime("%Y-%m-%d %H:%M:%S");
+            let now = jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S");
             let line = format!("{now} {} {}: {}", r.level(), r.target(), r.args());
             let _ = writeln!(file, "{}", redact(&line, home()));
             WRITING.set(false);

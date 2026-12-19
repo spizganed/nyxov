@@ -6587,8 +6587,8 @@ dependencies = [
  "serde",
  "serde_json",
  "toml 0.8.23",
- "windows 0.61.3",
- "windows-core 0.61.2",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
 ]
 
 [[package]]
@@ -6605,7 +6605,7 @@ dependencies = [
  "revry-encode",
  "tempfile",
  "tokio",
- "windows 0.61.3",
+ "windows 0.62.2",
  "x11rb 0.14.0",
 ]
 
@@ -6614,7 +6614,7 @@ name = "revry-cli"
 version = "0.2.0"
 dependencies = [
  "clap",
- "jiff 0.2.46",
+ "jiff 1.1.1",
  "revry-core",
  "tempfile",
 ]
@@ -6634,7 +6634,7 @@ dependencies = [
 name = "revry-core"
 version = "0.2.0"
 dependencies = [
- "jiff 0.2.46",
+ "jiff 1.1.1",
  "libc",
  "log",
  "postcard",
@@ -6643,7 +6643,7 @@ dependencies = [
  "toml 0.8.23",
  "toml_edit 0.22.27",
  "uds_windows",
- "windows 0.61.3",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -6668,7 +6668,7 @@ dependencies = [
  "signal-hook",
  "tempfile",
  "tray-icon",
- "windows 0.61.3",
+ "windows 0.62.2",
  "x11rb 0.14.0",
 ]
 
@@ -6683,7 +6683,7 @@ dependencies = [
  "revry-core",
  "serde_json",
  "tempfile",
- "windows 0.61.3",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -6696,7 +6696,7 @@ dependencies = [
  "gpui-fast-platform",
  "gpui-kit",
  "image",
- "jiff 0.2.46",
+ "jiff 1.1.1",
  "libc",
  "log",
  "pipewire",
@@ -6713,7 +6713,7 @@ dependencies = [
  "toml 0.8.23",
  "trash",
  "ureq",
- "windows 0.61.3",
+ "windows 0.62.2",
  "winresource",
  "zbus 5.19.0",
 ]

@@ -40,7 +40,7 @@ x11rb = { version = "0.14", features = ["xkb", "randr"] }
 futures-util = { version = "0.3", default-features = false }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows = { version = "0.61", features = [
+windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_Threading",

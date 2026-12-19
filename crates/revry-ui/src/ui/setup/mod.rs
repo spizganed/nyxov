@@ -830,7 +830,7 @@ impl Setup {
                     };
                     let name = format!(
                         "revry-report-{}.txt",
-                        jiff::Zoned::now().strftime("%Y-%m-%d")
+                        jiff::ZonedDateTime::now().strftime("%Y-%m-%d")
                     );
                     let path = dir.join(name);
                     std::fs::write(&path, &text)

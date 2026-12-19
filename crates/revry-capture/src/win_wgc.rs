@@ -103,7 +103,7 @@ impl WgcCapture {
         // Borderless capture needs this once per process. Unpackaged apps
         // get it without a prompt; older Windows has no such call.
         match GraphicsCaptureAccess::RequestAccessAsync(GraphicsCaptureAccessKind::Borderless)
-            .and_then(|op| op.get())
+            .and_then(|op| op.join())
         {
             Ok(s) => log::debug!("wgc: borderless access {s:?}"),
             Err(e) => log::debug!("wgc: borderless access: {e}"),

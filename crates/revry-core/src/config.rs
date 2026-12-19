@@ -663,7 +663,7 @@ pub fn clip_file_name(time: &jiff::civil::DateTime, container: ContainerKind) ->
 /// suffix is added. The caller writes the clip over the empty file and
 /// removes it on failure.
 pub fn reserve_clip_path(dir: &Path, container: ContainerKind) -> io::Result<PathBuf> {
-    let now = jiff::Zoned::now().datetime();
+    let now = jiff::ZonedDateTime::now().datetime();
     let name = clip_file_name(&now, container);
     let ext = container.extension();
     let stem = name.trim_end_matches(&format!(".{ext}"));

@@ -19,7 +19,7 @@ clap = { version = "4", features = ["derive"] }
 signal-hook = "0.3"
 libc = "0.2"
 tempfile = "3"
-jiff = "0.2"
+jiff = "1"
 crossbeam-channel = "0.5"
 log = "0.4"
 revry-core = { path = "crates/revry-core" }
