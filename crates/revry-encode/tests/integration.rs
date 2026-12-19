@@ -6,7 +6,8 @@ use std::time::Instant;
 
 use common::*;
 use revry_encode::{
-    Container, EncodeError, PixelFormat, Plane, VideoFrame, mute_tracks, save, save_mkv, trim,
+    Container, EncodeError, PixelFormat, Plane, VideoFrame, mute_tracks, save, save_mkv,
+    save_tagged, trim,
 };
 
 #[test]
@@ -111,5 +112,44 @@ fn av1_padded_1080p_is_cropped_in_container() {
             matches!(sar.as_deref(), None | Some("1:1")),
             "{file}: SAR {sar:?}"
         );
+    }
+}
+
+#[test]
+fn saved_clip_has_fingerprint_tags() {
+    let dir = tempfile::tempdir().unwrap();
+    let (buf, mut params) = record(10, 5);
+    params.encoder = Some("libx264".into());
+    let tags = [("revry_version", "9.9.9"), ("revry_debug", "REVRY_NV12=1")];
+    for (name, container) in [("clip.mkv", Container::Mkv), ("clip.mp4", Container::Mp4)] {
+        let path = dir.path().join(name);
+        save_tagged(
+            &buf.snapshot(),
+            std::slice::from_ref(&params),
+            &path,
+            container,
+            &tags,
+        )
+        .unwrap();
+        let out = std::process::Command::new("ffprobe")
+            .args(["-v", "quiet", "-print_format", "json", "-show_format"])
+            .arg(&path)
+            .output()
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let t = &v["format"]["tags"];
+        // MKV upper-cases tag names in some ffprobe versions.
+        let get = |k: &str| {
+            t[k].as_str()
+                .or_else(|| t[k.to_uppercase()].as_str())
+                .map(str::to_string)
+        };
+        assert_eq!(get("revry_version").as_deref(), Some("9.9.9"), "{name}");
+        assert_eq!(
+            get("revry_debug").as_deref(),
+            Some("REVRY_NV12=1"),
+            "{name}"
+        );
+        assert_eq!(get("video_encoder").as_deref(), Some("libx264"), "{name}");
     }
 }

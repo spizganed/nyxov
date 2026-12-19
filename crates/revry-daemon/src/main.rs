@@ -40,9 +40,19 @@ struct Args {
 fn main() -> ExitCode {
     // SAFETY: no thread runs yet.
     unsafe { revry_core::appimage::restore_host_env() };
+    let args = Args::parse();
+    // The `[debug]` config table becomes REVRY_* variables before the
+    // logger reads REVRY_LOG. A bad config is reported by the real load below.
+    let config_path = args
+        .config
+        .clone()
+        .unwrap_or_else(revry_core::config::config_path);
+    if let Ok(c) = Config::load(&config_path) {
+        // SAFETY: no thread runs yet.
+        unsafe { revry_core::debug::apply_config(&c.debug) };
+    }
     revry_core::logger::init("revry-daemon");
     set_process_name();
-    let args = Args::parse();
     if args.shrink_job {
         return revry_daemon::shrink_job::run_child();
     }
@@ -62,7 +72,6 @@ fn main() -> ExitCode {
         log::warn!("debug modes: {}", debug.join(" "));
     }
     revry_core::i18n::set_language(revry_core::i18n::ui_language());
-    let config_path = args.config.unwrap_or_else(revry_core::config::config_path);
     let config = match Config::load(&config_path) {
         Ok(c) => c,
         Err(e) => {

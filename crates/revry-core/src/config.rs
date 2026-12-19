@@ -246,6 +246,37 @@ pub struct Config {
     /// Encoder values that replace the profile values.
     #[serde(skip_serializing_if = "EncodeOverrides::is_empty")]
     pub encode: EncodeOverrides,
+    /// Debug switches. Each one is the config form of a `REVRY_*`
+    /// variable; the variable wins when both are set. See [`crate::debug`].
+    #[serde(skip_serializing_if = "DebugConfig::is_empty")]
+    pub debug: DebugConfig,
+}
+
+/// The `[debug]` table. A key that is not set changes nothing.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DebugConfig {
+    /// Windows capture backend: `wgc` or `dxgi` (`REVRY_CAPTURE`).
+    pub capture: Option<String>,
+    /// `false` copies frames through the CPU (`REVRY_GPU_FRAMES=0`).
+    pub gpu_frames: Option<bool>,
+    /// `true` converts to NV12 on the GPU path (`REVRY_NV12=1`).
+    pub nv12: Option<bool>,
+    /// `key=value,...` encoder options (`REVRY_NVENC`).
+    pub nvenc: Option<String>,
+    /// `key=value,...` Opus options (`REVRY_OPUS`).
+    pub opus: Option<String>,
+    /// `capture=N,encode=N` thread priorities (`REVRY_PRIO`).
+    pub prio: Option<String>,
+    /// Log level (`REVRY_LOG`).
+    pub log_level: Option<String>,
+}
+
+impl DebugConfig {
+    /// True when no value is set.
+    pub fn is_empty(&self) -> bool {
+        self == &Self::default()
+    }
 }
 
 impl Default for Config {
@@ -267,6 +298,7 @@ impl Default for Config {
             gpu: None,
             buffer_seconds: None,
             encode: EncodeOverrides::default(),
+            debug: DebugConfig::default(),
         }
     }
 }
@@ -352,6 +384,12 @@ impl Config {
             "encode.rate_control",
             &e.rate_control,
             &["cqp", "vbr", "cbr"],
+        )?;
+        one_of("debug.capture", &self.debug.capture, &["wgc", "dxgi"])?;
+        one_of(
+            "debug.log_level",
+            &self.debug.log_level,
+            &["error", "warn", "info", "debug", "trace"],
         )
     }
 
@@ -449,6 +487,7 @@ fn known_keys(table: &str) -> &'static [&'static str] {
             "gpu",
             "buffer_seconds",
             "encode",
+            "debug",
         ],
         "capture" => &["mode", "monitor", "apps"],
         "hotkey" => &["save_clip", "toggle_buffer", "toggle_recording", "evdev"],
@@ -462,6 +501,15 @@ fn known_keys(table: &str) -> &'static [&'static str] {
             "keyframe_interval_sec",
             "fps",
             "software",
+        ],
+        "debug" => &[
+            "capture",
+            "gpu_frames",
+            "nv12",
+            "nvenc",
+            "opus",
+            "prio",
+            "log_level",
         ],
         _ => &[],
     }
@@ -642,6 +690,22 @@ pub fn reserve_clip_path(dir: &Path, container: ContainerKind) -> io::Result<Pat
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn debug_table_loads_validates_and_keeps_unknown_keys() {
+        let c = Config::from_toml(
+            "[debug]\ncapture = \"dxgi\"\nnv12 = true\nlog_level = \"debug\"\nfuture = 1\n",
+        )
+        .unwrap();
+        assert_eq!(c.debug.capture.as_deref(), Some("dxgi"));
+        assert_eq!(c.debug.nv12, Some(true));
+        assert!(c.validate().is_ok());
+        assert!(Config::default().debug.is_empty());
+        for bad in ["capture = \"x\"", "log_level = \"loud\""] {
+            let c = Config::from_toml(&format!("[debug]\n{bad}\n")).unwrap();
+            assert!(c.validate().unwrap_err().contains("debug."), "{bad}");
+        }
+    }
 
     #[test]
     fn empty_file_gives_defaults() {
@@ -850,6 +914,15 @@ mod tests {
                 keyframe_interval_sec: Some(1),
                 fps: Some(30),
                 software: true,
+            },
+            debug: DebugConfig {
+                capture: Some("dxgi".into()),
+                gpu_frames: Some(false),
+                nv12: Some(true),
+                nvenc: Some("preset=p4".into()),
+                opus: Some("application=audio".into()),
+                prio: Some("capture=-5".into()),
+                log_level: Some("debug".into()),
             },
         }
     }

@@ -748,7 +748,12 @@ impl Daemon {
                     ContainerKind::Mkv => Container::Mkv,
                     ContainerKind::Mp4 => Container::Mp4,
                 };
-                revry_encode::save(&snap, &streams, &path, c).map_err(|e| {
+                let debug = revry_core::debug::active().join(",");
+                let mut tags = vec![("revry_version", env!("CARGO_PKG_VERSION"))];
+                if !debug.is_empty() {
+                    tags.push(("revry_debug", debug.as_str()));
+                }
+                revry_encode::save_tagged(&snap, &streams, &path, c, &tags).map_err(|e| {
                     let _ = std::fs::remove_file(&path);
                     format!("save failed: {e}")
                 })?;

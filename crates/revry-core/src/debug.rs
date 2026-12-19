@@ -3,7 +3,8 @@
 //! `local/bench/DEBUG_MODES.md`.
 
 /// The debug variables of the capture and encode pipeline.
-const VARS: [&str; 6] = [
+const VARS: [&str; 7] = [
+    "REVRY_LOG",
     "REVRY_NV12",
     "REVRY_NVENC",
     "REVRY_OPUS",
@@ -11,6 +12,39 @@ const VARS: [&str; 6] = [
     "REVRY_GPU_FRAMES",
     "REVRY_CAPTURE",
 ];
+
+/// The `REVRY_*` variables that the `[debug]` config table sets. Env wins:
+/// the caller skips a name that is already set. `gpu_frames = true` and
+/// `nv12 = false` are the defaults and give nothing.
+pub fn env_from_config(d: &crate::config::DebugConfig) -> Vec<(&'static str, String)> {
+    let mut out = Vec::new();
+    let mut put = |k, v: Option<String>| out.extend(v.map(|v| (k, v)));
+    put("REVRY_CAPTURE", d.capture.clone());
+    put(
+        "REVRY_GPU_FRAMES",
+        (d.gpu_frames == Some(false)).then(|| "0".into()),
+    );
+    put("REVRY_NV12", (d.nv12 == Some(true)).then(|| "1".into()));
+    put("REVRY_NVENC", d.nvenc.clone());
+    put("REVRY_OPUS", d.opus.clone());
+    put("REVRY_PRIO", d.prio.clone());
+    put("REVRY_LOG", d.log_level.clone());
+    out
+}
+
+/// Copies [`env_from_config`] into the process environment, skipping a
+/// variable that is already set.
+///
+/// # Safety
+/// No other thread may read or write the environment.
+pub unsafe fn apply_config(d: &crate::config::DebugConfig) {
+    for (k, v) in env_from_config(d) {
+        if std::env::var_os(k).is_none() {
+            // SAFETY: the caller guarantees a single thread.
+            unsafe { std::env::set_var(k, v) };
+        }
+    }
+}
 
 /// `NAME=value` of each debug variable that is set.
 pub fn active() -> Vec<String> {
@@ -96,6 +130,37 @@ fn set_nice(_nice: i32) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn env_from_config_maps_set_values() {
+        use crate::config::DebugConfig;
+        assert!(env_from_config(&DebugConfig::default()).is_empty());
+        let d = DebugConfig {
+            capture: Some("dxgi".into()),
+            gpu_frames: Some(false),
+            nv12: Some(true),
+            nvenc: Some("preset=p4".into()),
+            opus: Some("application=audio".into()),
+            prio: Some("capture=-5".into()),
+            log_level: Some("debug".into()),
+        };
+        let m = env_from_config(&d);
+        let get = |k| m.iter().find(|(n, _)| *n == k).map(|(_, v)| v.as_str());
+        assert_eq!(get("REVRY_CAPTURE"), Some("dxgi"));
+        assert_eq!(get("REVRY_GPU_FRAMES"), Some("0"));
+        assert_eq!(get("REVRY_NV12"), Some("1"));
+        assert_eq!(get("REVRY_NVENC"), Some("preset=p4"));
+        assert_eq!(get("REVRY_OPUS"), Some("application=audio"));
+        assert_eq!(get("REVRY_PRIO"), Some("capture=-5"));
+        assert_eq!(get("REVRY_LOG"), Some("debug"));
+        // The defaults set nothing.
+        let d = DebugConfig {
+            gpu_frames: Some(true),
+            nv12: Some(false),
+            ..Default::default()
+        };
+        assert!(env_from_config(&d).is_empty());
+    }
 
     #[test]
     fn parse_kv_skips_bad_entries() {

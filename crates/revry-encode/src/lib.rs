@@ -30,7 +30,8 @@ pub use frame::{EncodedPacket, PixelFormat, Plane, TIME_BASE_DEN, VideoFrame};
 pub use gpu::{GpuFrame, ImportError, Importer};
 pub use mix::{ALL_TITLE, derived_all};
 pub use mux::{
-    Container, RemuxOptions, StreamWriter, mute_tracks, remux, save, save_mkv, stream_title, trim,
+    Container, RemuxOptions, StreamWriter, mute_tracks, remux, save, save_mkv, save_tagged,
+    stream_title, trim,
 };
 pub use probe::probe;
 
@@ -53,6 +54,9 @@ pub struct StreamParams {
     /// Track name in the container (for example "Game"). Audio tracks
     /// also get the language `und`.
     pub title: Option<String>,
+    /// Name of the encoder that made the stream (for example
+    /// `hevc_nvenc`). A clip save records it in the file.
+    pub encoder: Option<String>,
 }
 
 impl StreamParams {

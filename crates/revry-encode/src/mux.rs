@@ -170,6 +170,20 @@ pub fn save(
     path: &Path,
     container: Container,
 ) -> Result<(), EncodeError> {
+    save_tagged(snapshot, streams, path, container, &[])
+}
+
+/// [`save`] with container tags: each `(key, value)` goes into the file
+/// metadata. The `video_encoder` tag (the encoder of the first stream that
+/// names one) is added when `tags` has none. It is not `encoder`: libavformat
+/// and the Matroska demuxer use that name for the muxer itself.
+pub fn save_tagged(
+    snapshot: &Snapshot,
+    streams: &[StreamParams],
+    path: &Path,
+    container: Container,
+    tags: &[(&str, &str)],
+) -> Result<(), EncodeError> {
     let first = snapshot.packets.first().ok_or(EncodeError::Empty)?;
     if let Some(p) = snapshot
         .packets
@@ -178,7 +192,7 @@ pub fn save(
     {
         return Err(EncodeError::UnknownStream(p.stream_index));
     }
-    let mut w = StreamWriter::create(path, streams, container, first)?;
+    let mut w = StreamWriter::create_tagged(path, streams, container, first, tags)?;
     for p in &snapshot.packets {
         w.write(p)?;
     }
@@ -211,6 +225,17 @@ impl StreamWriter {
         container: Container,
         first: &EncodedPacket,
     ) -> Result<Self, EncodeError> {
+        Self::create_tagged(path, streams, container, first, &[])
+    }
+
+    /// [`create`](Self::create) with container tags (see [`save_tagged`]).
+    pub fn create_tagged(
+        path: &Path,
+        streams: &[StreamParams],
+        container: Container,
+        first: &EncodedPacket,
+        tags: &[(&str, &str)],
+    ) -> Result<Self, EncodeError> {
         init()?;
         let in_tb: Vec<Rational> = streams.iter().map(|s| s.time_base).collect();
         let first_tb = *in_tb
@@ -221,7 +246,25 @@ impl StreamWriter {
             add_copy_stream(&mut octx, s.parameters.clone(), stream_metadata(s))?;
         }
         mark_default_streams(&mut octx);
-        octx.write_header_with(container.header_options())?;
+        let mut meta = Dictionary::new();
+        for (k, v) in tags {
+            meta.set(k, v);
+        }
+        if !tags.iter().any(|(k, _)| *k == "video_encoder")
+            && let Some(e) = streams.iter().find_map(|s| s.encoder.as_deref())
+        {
+            meta.set("video_encoder", e);
+        }
+        let mut opts = container.header_options();
+        if container == Container::Mp4 && meta.iter().next().is_some() {
+            // MP4 drops tag names it has no atom for, unless asked.
+            opts.set(
+                "movflags",
+                "frag_keyframe+empty_moov+default_base_moof+use_metadata_tags",
+            );
+        }
+        octx.set_metadata(meta);
+        octx.write_header_with(opts)?;
         // The muxer sets the stream time bases in the header step.
         let out_tb = octx.streams().map(|s| s.time_base()).collect();
         Ok(Self {

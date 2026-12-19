@@ -84,6 +84,7 @@ impl AudioEncoder {
             parameters: codec::Parameters::from(&enc),
             time_base: Rational(1, TIME_BASE_DEN),
             title: Some(title.to_string()),
+            encoder: None,
         };
         Ok(Self {
             enc,

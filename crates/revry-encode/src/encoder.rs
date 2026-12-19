@@ -366,6 +366,7 @@ impl Encoder {
                             parameters: codec::Parameters::from(&enc),
                             time_base: Rational(1, TIME_BASE_DEN),
                             title: None,
+                            encoder: Some(c.encoder.to_string()),
                         };
                         // An AV1 encoder may code more than the requested
                         // size. The extradata tells how much. Without it,

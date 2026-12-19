@@ -156,6 +156,7 @@ pub fn av1_padded_clip(w: u32, h: u32, pad: u32) -> (ReplayBuffer, StreamParams)
         parameters: ffmpeg_next::codec::Parameters::from(&enc),
         time_base: ffmpeg_next::Rational(1, TIME_BASE_DEN),
         title: None,
+        encoder: None,
     };
     // The encoder reports the displayed height, as `av1_vaapi` does.
     // SAFETY: `params` owns a valid `AVCodecParameters`.
