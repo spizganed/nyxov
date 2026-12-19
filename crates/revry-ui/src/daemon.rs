@@ -338,7 +338,8 @@ pub fn run_doctor(full: bool) -> Result<String, String> {
     cmd.arg("doctor").stdin(Stdio::null());
     if full {
         // The UI adds the newest-clip section with its own FFmpeg libs.
-        cmd.args(["--report", "--stdout"]).env("REVRY_REPORT_NO_CLIP", "1");
+        cmd.args(["--report", "--stdout"])
+            .env("REVRY_REPORT_NO_CLIP", "1");
     }
     #[cfg(windows)]
     {
