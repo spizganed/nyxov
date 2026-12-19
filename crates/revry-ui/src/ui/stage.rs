@@ -1,7 +1,7 @@
 //! The editor: one screen. The left column holds the 16:9 picture, the
 //! scrubber, the transport row and the timeline (ruler and filmstrip with
 //! the kept parts). The right inspector holds the clip header, the action
-//! tiles, the audio tracks and the Export & Share box. Save, Save & Share
+//! tiles, the audio tracks and the Save & Share box. Save, Save & Share
 //! and Replace Original run as one job at a time.
 //!
 //! The decoder thread runs ahead into a small queue. On each display frame

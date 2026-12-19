@@ -205,7 +205,7 @@ impl Stage {
             .px(space::LG)
             .pb(space::LG)
             .child(
-                tile("star-clip", star, t("Fav").into(), self.starred)
+                tile("star-clip", star, t("Star").into(), self.starred)
                     .tooltip(if self.starred {
                         t("Remove favorite")
                     } else {
@@ -513,7 +513,7 @@ impl Stage {
                         .text_size(text::BODY)
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(look.c(|p| p.text))
-                        .child(t("Export & Share")),
+                        .child(t("Save & Share")),
                 )
                 .child(body),
         )

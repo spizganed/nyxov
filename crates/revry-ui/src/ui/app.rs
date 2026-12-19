@@ -2143,10 +2143,15 @@ impl RevryApp {
                     .font_features(crate::fonts::tnum())
                     .text_size(text::DETAIL)
                     .text_color(look.c(|p| p.text_muted))
-                    .child(tf(
-                        "{0} clips \u{b7} {1}",
-                        &[&self.shown_cache.len(), &library::format_size(total)],
-                    ))
+                    .child({
+                        let args: [&dyn std::fmt::Display; 2] =
+                            [&self.shown_cache.len(), &library::format_size(total)];
+                        if self.shown_cache.len() == 1 {
+                            tf("{0} clip \u{b7} {1}", &args)
+                        } else {
+                            tf("{0} clips \u{b7} {1}", &args)
+                        }
+                    })
                     .test_support(),
             )
             .test_support()
@@ -2234,7 +2239,11 @@ impl RevryApp {
                 )
             }
             None => (
-                tf("Delete {0} clips?", &[&self.picked.len()]),
+                if self.picked.len() == 1 {
+                    tf("Delete {0} clip?", &[&1])
+                } else {
+                    tf("Delete {0} clips?", &[&self.picked.len()])
+                },
                 t("The clips move to the Trash.").to_string(),
             ),
         };
@@ -2330,7 +2339,11 @@ impl RevryApp {
                 if failed > 0 {
                     this.show_toast(
                         true,
-                        tf("{0} clips could not be deleted", &[&failed]),
+                        if failed == 1 {
+                            tf("{0} clip could not be deleted", &[&failed])
+                        } else {
+                            tf("{0} clips could not be deleted", &[&failed])
+                        },
                         None,
                         cx,
                     );

@@ -323,7 +323,7 @@ impl Stage {
             .gap(space::MD)
             .child(warning(
                 tf(
-                    "This will overwrite {0} with your current cuts ({1} → {2}) and audio mix. The original file cannot be recovered.",
+                    "This will overwrite {0} with your current cuts (keeps {2} of {1}) and audio mix. The original file cannot be recovered.",
                     &[&name.unwrap_or_default(), &full, &kept],
                 ),
                 look,
@@ -777,7 +777,7 @@ impl Stage {
                 Button::new("share-run")
                     .primary()
                     .label(if sharing {
-                        t("Export & Share")
+                        t("Save & Share")
                     } else {
                         t("Export")
                     })
