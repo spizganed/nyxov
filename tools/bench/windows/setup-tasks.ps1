@@ -3,7 +3,7 @@
 #   cs2bench cs2win.ps1 | revryedge edge.ps1 | revryfeat features.ps1 | revrysoak soakwin.ps1
 #   revrymem memwin.ps1 | revryui uistart.ps1 | revryshot shot.ps1 | revrypm pm.ps1 (elevated) | revryhdrq hdrapi.ps1 off
 # Game tasks must NOT run headless: a game launched from a windowless task loses foreground.
-# Only revryshot and revryhdrq use conhost --headless, so they never steal focus mid-run.
+# revryshot, revrypm and revryhdrq use conhost --headless, so they never steal focus mid-run.
 $ErrorActionPreference = "Stop"
 $B = "$env:USERPROFILE\revry-bench"
 $me = "$env:USERDOMAIN\$env:USERNAME"
@@ -23,5 +23,5 @@ Register "revrysoak" "soakwin.ps1"
 Register "revrymem"  "memwin.ps1"
 Register "revryui"   "uistart.ps1"
 Register "revryshot" "shot.ps1" "" $true
-Register "revrypm"   "pm.ps1" "" $false "Highest"
+Register "revrypm"   "pm.ps1" "" $true "Highest"
 Register "revryhdrq" "hdrapi.ps1" "off" $true
