@@ -781,6 +781,19 @@ struct VideoSink<'a> {
     encoder: Option<Encoder>,
     handle: &'a BufferHandle,
     err_log: RateLog,
+    /// Encode errors in a row since the last good frame.
+    fail_run: u32,
+}
+
+/// Seconds of nothing but encode errors before the pipeline fails and the
+/// buffer starts it again with a backoff. A GPU that fell off the bus
+/// (NVIDIA Xid 79) failed every frame for hours before (2026-12-18).
+const ENCODE_FAIL_SECONDS: u32 = 5;
+
+/// True when `run` encode errors in a row at `fps` cover
+/// `ENCODE_FAIL_SECONDS`. Pure.
+fn encoder_is_stuck(run: u32, fps: u32) -> bool {
+    run >= ENCODE_FAIL_SECONDS * fps.max(1)
 }
 
 /// The result of one encode.
@@ -861,6 +874,7 @@ impl VideoSink<'_> {
         };
         match encoded {
             Ok(packets) => {
+                self.fail_run = 0;
                 // The AV1 crop is known only after the first packet.
                 if let Some(p) = enc.take_changed_params() {
                     lock(&self.handle.streams)[0] = Some(p);
@@ -875,6 +889,13 @@ impl VideoSink<'_> {
             Err(e) => {
                 self.err_log
                     .log(|n| log::warn!("video: encode: {e} (+{n} more)"));
+                self.fail_run += 1;
+                if encoder_is_stuck(self.fail_run, self.fps) {
+                    log::error!(
+                        "video: every frame failed for {ENCODE_FAIL_SECONDS} s ({e}); the pipeline starts again"
+                    );
+                    return Encoded::Fatal;
+                }
                 return Encoded::Dropped;
             }
         }
@@ -1165,6 +1186,7 @@ fn video_loop(
             encoder: None,
             handle,
             err_log: RateLog::new(Duration::from_secs(5)),
+            fail_run: 0,
         },
         importer,
         flags,
@@ -1675,6 +1697,7 @@ mod tests {
                 encoder: None,
                 handle,
                 err_log: RateLog::new(Duration::from_secs(5)),
+                fail_run: 0,
             },
             importer: None,
             flags,
@@ -1842,6 +1865,15 @@ mod tests {
             import_action(false, TRANSIENT_FAILURES),
             ImportAction::DropAll
         );
+    }
+
+    #[test]
+    fn five_seconds_of_encode_errors_stop_the_pipeline() {
+        assert!(!encoder_is_stuck(299, 60));
+        assert!(encoder_is_stuck(300, 60));
+        assert!(encoder_is_stuck(150, 30));
+        // A bad fps value still ends.
+        assert!(encoder_is_stuck(5, 0));
     }
 
     #[test]
