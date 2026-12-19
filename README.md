@@ -54,7 +54,7 @@ It uses the network only for:
 
 ## Benchmarks
 
-How much in-game FPS each recorder costs while its replay buffer runs, and what it uses itself. Lower cost is better.
+How much in-game FPS each recorder costs while its replay buffer runs, and what it uses itself. Lower cost is better. Full method and how the runs stay fair: [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
 Test PC: Ryzen 5 5600X, RTX 2060, 16 GB RAM, 1920x1080 monitor. Game: Counter-Strike 2, the "CS2 FPS BENCHMARK DUST2" workshop map (a fixed flythrough, the same on both systems), Medium settings, uncapped FPS. Revry and OBS record with the same settings: HEVC NVENC, constant QP 22, preset p5, 2 B-frames, 30 s buffer, Opus audio, MKV. Runs alternate between no recorder, Revry and OBS. Both run in the tray with their windows closed (with the Revry window open, add about 120 MB for the UI). CPU is the share of one core.
 
