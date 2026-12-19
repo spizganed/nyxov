@@ -54,20 +54,27 @@ It uses the network only for:
 
 ## Benchmarks
 
-**These are v0.1.0 results** (old method, Valorant and Deadlock). v0.2.0 numbers (CS2 FPS benchmark map, same settings on Linux and Windows, against OBS) will be added before release.
+How much in-game FPS each recorder costs while its replay buffer runs, and what it uses itself. Lower cost is better.
 
-How much in-game FPS each recorder costs while its replay buffer runs. Every app records 1080p60 with its hardware encoder and keeps its own window open. Lower is better.
+Test PC: Ryzen 5 5600X, RTX 2060, 16 GB RAM, 1920x1080 monitor. Game: Counter-Strike 2, the "CS2 FPS BENCHMARK DUST2" workshop map (a fixed flythrough, the same on both systems), Medium settings, uncapped FPS. Revry and OBS record with the same settings: HEVC NVENC, constant QP 22, preset p5, 2 B-frames, 30 s buffer, Opus audio, MKV. Runs alternate between no recorder, Revry and OBS. CPU is the share of one core.
 
-Test PC: Ryzen 5 5600X, RTX 2060, 16 GB RAM, 1920x1080 monitor. Each run is 30 to 40 s of shooting bots with uncapped FPS, then a saved clip. CPU is the share of one core, RAM is the app's private memory. Each number is an average of 2 runs unless noted.
+**Windows 11** (no recorder: 360.5 FPS, 1% low 163.4)
 
-**Windows 11, Valorant Practice Range** (no recorder: 470.6 FPS, 1% low 326.6)
-
-| Recorder | FPS cost | 1% low cost | CPU | RAM |
+| Recorder | FPS cost | 1% low cost | CPU | RAM (private) |
 |---|---|---|---|---|
-| **Revry 0.1.0** | **-7.3%** | **-4.8%** | **7%** | **436 MB** |
-| OBS Studio 33 (in the tray, 1 run) | -8.8% | -7.7% | 14% | 502 MB |
+| **Revry 0.2.0** (7 runs) | **-8.7%** | **-13.9%** | **4-5%** | **472 MB** |
+| OBS Studio 33 (in the tray, 2 runs) | -9.2% | -13.8% | 12% | 544 MB |
 
-From an earlier round with some background apps still open (no recorder: 463 FPS):
+**Linux (CachyOS, KDE Plasma 6 Wayland)** (no recorder: 232.2 FPS, 1% low 99.6)
+
+| Recorder | FPS cost | 1% low cost | CPU | RAM (PSS) |
+|---|---|---|---|---|
+| **Revry 0.2.0** (3 runs) | **-10.0%** | **-9.0%** | **5%** | **389 MB** |
+| OBS Studio 33 (in the tray, 3 runs) | -15.0% | -13.5% | 46% | 590 MB |
+
+On Windows both recorders capture through Windows.Graphics.Capture and encode on NVENC, so their FPS cost is the same; Revry uses less than half the CPU and less memory. On Linux both capture through the desktop's screen-sharing portal, which accounts for most of the cost there. Saving a clip in the middle of a run costs no measurable FPS. A 2-hour run with a save every 10 minutes keeps memory flat.
+
+Older round (v0.1.0, Windows 11, Valorant Practice Range with some background apps open, no recorder: 463 FPS), the only numbers for these apps so far:
 
 | Recorder | FPS cost | 1% low cost | CPU | RAM |
 |---|---|---|---|---|
@@ -76,14 +83,7 @@ From an earlier round with some background apps still open (no recorder: 463 FPS
 | OBS Studio 33 (window open) | -10.9% | -15.7% | 20% | 495 MB |
 | SteelSeries GG Moments (H.264) | -18.2% | -27.7% | 12% | 1897 MB |
 
-**Linux (CachyOS, KDE Plasma 6 Wayland), Deadlock under Proton** (no recorder: 140.2 FPS, 1% low 92.7)
-
-| Recorder | FPS cost | 1% low cost | CPU | RAM |
-|---|---|---|---|---|
-| **Revry 0.1.0** | **-12.2%** | **-12.6%** | **6%** | **351 MB** |
-| OBS Studio 33 (in the tray) | -16.4% | -17.8% | 48% | 520 MB |
-
-Revry and OBS use the same settings: HEVC NVENC, constant QP 22, preset p5, 2 B-frames, Opus audio, MKV. On Linux both capture through the desktop's screen-sharing portal, which accounts for most of the cost there. Game Bar was not measured: its background recording never started with Valorant.
+Game Bar was not measured: its background recording never started with Valorant.
 
 ## Screenshots
 

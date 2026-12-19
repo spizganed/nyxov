@@ -87,30 +87,35 @@
 
 <section id="benchmarks"><div class="wrap">
 <h2>Benchmarks</h2>
-<p class="sub">In-game FPS, CPU and memory cost against other recorders. Numbers below are v0.1.0 results.</p>
+<p class="sub">In-game FPS, CPU and memory cost against other recorders, on the same PC and game on Windows and Linux.</p>
 <!-- BENCH:START -->
-<p class="fine">v0.1.0 results (old method). v0.2.0 numbers (CS2 FPS benchmark map, same settings on Linux and Windows, against OBS) come before release.</p>
-<p style="margin:0 0 12px">In-game FPS cost of each recorder while its replay buffer runs. Every app records 1080p60 with its hardware encoder. Test PC: Ryzen 5 5600X, RTX 2060, 16 GB RAM. 30 to 40 s of shooting bots, uncapped FPS, average of 2 runs. CPU is the share of one core.</p>
-<h3>Windows 11, Valorant Practice Range</h3>
+<p style="margin:0 0 12px">In-game FPS cost of each recorder while its replay buffer runs. Test PC: Ryzen 5 5600X, RTX 2060, 16 GB RAM, 1080p. Counter-Strike 2, "CS2 FPS BENCHMARK DUST2" workshop map (fixed flythrough), Medium, uncapped FPS. Revry and OBS use the same settings: HEVC NVENC, CQP 22, p5, 2 B-frames, 30 s buffer, Opus, MKV. CPU is the share of one core.</p>
+<h3>Windows 11</h3>
 <div class="tw"><table style="min-width:560px">
 <thead><tr><th>Recorder</th><th>FPS cost</th><th>1% low cost</th><th>CPU</th><th>RAM</th></tr></thead>
 <tbody>
-<tr><td class="me">Revry 0.1.0</td><td class="me">-7.3%</td><td class="me">-4.8%</td><td class="me">7%</td><td class="me">436 MB</td></tr>
-<tr><td>OBS Studio 33 (tray, 1 run)</td><td>-8.8%</td><td>-7.7%</td><td>14%</td><td>502 MB</td></tr>
-<tr><td>Medal.tv*</td><td>-5.9%</td><td>-9.5%</td><td>27%</td><td>1525 MB</td></tr>
-<tr><td>NVIDIA App (H.264)*</td><td>-6.7%</td><td>-8.9%</td><td>6%</td><td>892 MB</td></tr>
-<tr><td>OBS Studio 33 (window open)*</td><td>-10.9%</td><td>-15.7%</td><td>20%</td><td>495 MB</td></tr>
-<tr><td>SteelSeries GG Moments (H.264)*</td><td>-18.2%</td><td>-27.7%</td><td>12%</td><td>1897 MB</td></tr>
+<tr><td class="me">Revry 0.2.0 (7 runs)</td><td class="me">-8.7%</td><td class="me">-13.9%</td><td class="me">4-5%</td><td class="me">472 MB</td></tr>
+<tr><td>OBS Studio 33 (tray, 2 runs)</td><td>-9.2%</td><td>-13.8%</td><td>12%</td><td>544 MB</td></tr>
 </tbody></table></div>
-<p class="fine">No recorder: 470.6 FPS (1% low 326.6). * Earlier round with some background apps open (no recorder: 463 FPS). Game Bar not measured: its background recording never started with Valorant.</p>
-<h3>Linux (KDE Plasma 6 Wayland), Deadlock under Proton</h3>
+<p class="fine">No recorder: 360.5 FPS (1% low 163.4). Both capture through Windows.Graphics.Capture and encode on NVENC, so the FPS cost is the same; Revry uses less than half the CPU and less memory.</p>
+<h3>Linux (KDE Plasma 6 Wayland)</h3>
 <div class="tw"><table style="min-width:560px">
 <thead><tr><th>Recorder</th><th>FPS cost</th><th>1% low cost</th><th>CPU</th><th>RAM</th></tr></thead>
 <tbody>
-<tr><td class="me">Revry 0.1.0</td><td class="me">-12.2%</td><td class="me">-12.6%</td><td class="me">6%</td><td class="me">351 MB</td></tr>
-<tr><td>OBS Studio 33 (tray)</td><td>-16.4%</td><td>-17.8%</td><td>48%</td><td>520 MB</td></tr>
+<tr><td class="me">Revry 0.2.0 (3 runs)</td><td class="me">-10.0%</td><td class="me">-9.0%</td><td class="me">5%</td><td class="me">389 MB</td></tr>
+<tr><td>OBS Studio 33 (tray, 3 runs)</td><td>-15.0%</td><td>-13.5%</td><td>46%</td><td>590 MB</td></tr>
 </tbody></table></div>
-<p class="fine">No recorder: 140.2 FPS (1% low 92.7). Revry and OBS use the same settings (HEVC NVENC, CQP 22, p5, 2 B-frames, Opus, MKV). On Linux both capture through the screen-sharing portal, which accounts for most of the cost.</p>
+<p class="fine">No recorder: 232.2 FPS (1% low 99.6). On Linux both capture through the screen-sharing portal, which accounts for most of the cost. Saving a clip mid-run costs no measurable FPS.</p>
+<h3>Older round: other recorders (v0.1.0, Valorant)</h3>
+<div class="tw"><table style="min-width:560px">
+<thead><tr><th>Recorder</th><th>FPS cost</th><th>1% low cost</th><th>CPU</th><th>RAM</th></tr></thead>
+<tbody>
+<tr><td>Medal.tv (HEVC, 25 Mb/s)</td><td>-5.9%</td><td>-9.5%</td><td>27%</td><td>1525 MB</td></tr>
+<tr><td>NVIDIA App (H.264)</td><td>-6.7%</td><td>-8.9%</td><td>6%</td><td>892 MB</td></tr>
+<tr><td>OBS Studio 33 (window open)</td><td>-10.9%</td><td>-15.7%</td><td>20%</td><td>495 MB</td></tr>
+<tr><td>SteelSeries GG Moments (H.264)</td><td>-18.2%</td><td>-27.7%</td><td>12%</td><td>1897 MB</td></tr>
+</tbody></table></div>
+<p class="fine">Windows 11, Valorant Practice Range with some background apps open (no recorder: 463 FPS). Game Bar not measured: its background recording never started with Valorant.</p>
 <!-- BENCH:END -->
 </div></section>
 
