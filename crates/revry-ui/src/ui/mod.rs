@@ -353,17 +353,7 @@ pub fn window_options(custom_titlebar: bool, cx: &App) -> WindowOptions {
     }
 }
 
-static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-
-/// Log the time since the first call (the start of `main`) for a startup
-/// phase.
-pub fn startup_mark(phase: &str) {
-    let ms = START
-        .get_or_init(std::time::Instant::now)
-        .elapsed()
-        .as_millis();
-    log::info!("startup: {phase} {ms} ms");
-}
+pub use revry_core::logger::startup_mark;
 
 /// Run the GUI until the window closes.
 pub fn run(opts: AppOptions) {

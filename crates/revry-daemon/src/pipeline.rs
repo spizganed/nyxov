@@ -463,6 +463,7 @@ impl Pipeline {
                 importer = open_importer(spec, &mut cap);
                 cap.start(frame_tx, cancel)?;
                 log::info!("capture: {:?} backend", cap.kind());
+                revry_core::logger::startup_mark("capture open");
                 p.capture = Some(Arc::new(Mutex::new(cap)));
                 let (routing, f) = (spec.routing.clone(), Arc::clone(&flags));
                 p.spawn("revry-audio-run", move || {
@@ -855,6 +856,7 @@ impl VideoSink<'_> {
                         e.candidate().encoder,
                         if e.is_gpu() { " (GPU frames)" } else { "" }
                     );
+                    revry_core::logger::startup_mark("encoder open");
                     lock(&self.handle.streams)[0] = Some(e.stream_params().clone());
                     self.encoder = Some(e);
                 }

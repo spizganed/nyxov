@@ -232,6 +232,19 @@ fn os() -> String {
     )
 }
 
+static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+/// Log the time since the first call (the start of `main`) for a startup
+/// phase. The daemon and the UI use it; a bug report shows where a slow
+/// start spends its time.
+pub fn startup_mark(phase: &str) {
+    let ms = START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_millis();
+    log::info!("startup: {phase} {ms} ms");
+}
+
 #[cfg(test)]
 mod tests {
     use super::{redact, redact_folded};

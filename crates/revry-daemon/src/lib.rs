@@ -190,7 +190,9 @@ pub fn pipeline_spec(opts: &Options) -> (Result<PipelineSpec, String>, DaemonInf
             );
             // The probe opens real encoders: run it once here, before the
             // recording encoder opens. Both profiles below use this result.
+            revry_core::logger::startup_mark("gpus");
             let caps = gpu.and_then(|g| g.vendor()).and_then(revry_encode::probe);
+            revry_core::logger::startup_mark("encoder probe");
             let max = caps.as_ref().map(|c| c.max_bframes);
             let chosen = gpu.map(std::slice::from_ref).unwrap_or_default();
             let resolve = |forced: Option<&str>| {
@@ -564,6 +566,7 @@ impl Daemon {
                 match started {
                     Ok(p) => {
                         log::info!("buffer: started ({} s)", spec.buffer_seconds);
+                        revry_core::logger::startup_mark("buffer started");
                         g.pipeline = Some(p);
                     }
                     Err(StartError::Cancelled(e)) => {

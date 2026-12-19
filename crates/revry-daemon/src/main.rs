@@ -38,6 +38,7 @@ struct Args {
 }
 
 fn main() -> ExitCode {
+    revry_core::logger::startup_mark("main");
     // SAFETY: no thread runs yet.
     unsafe { revry_core::appimage::restore_host_env() };
     let args = Args::parse();
@@ -65,6 +66,7 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     revry_core::logger::to_file("revry-daemon.log");
+    revry_core::logger::startup_mark("logger");
     revry_core::crash::install("revry-daemon");
     log::info!("FFmpeg: libavcodec {}", revry_encode::avcodec_version());
     let debug = revry_core::debug::active();
@@ -137,6 +139,7 @@ fn main() -> ExitCode {
         path.display(),
         daemon.save_dir().display()
     );
+    revry_core::logger::startup_mark("listening");
     run(&listener, &daemon, opts.desktop);
     let _ = std::fs::remove_file(&path);
     log::info!("stopped");
