@@ -1,6 +1,6 @@
 pkgbase = revry
 	pkgdesc = Instant replay clips with hardware encoding
-	pkgver = 0.1.0
+	pkgver = 0.2.0
 	pkgrel = 1
 	url = https://github.com/spizganed/revry
 	arch = x86_64
@@ -16,7 +16,7 @@ pkgbase = revry
 	depends = xdg-desktop-portal
 	conflicts = revry-git
 	options = !lto
-	source = revry-0.1.0.tar.gz::https://github.com/spizganed/revry/archive/refs/tags/v0.1.0.tar.gz
+	source = revry-0.2.0.tar.gz::https://github.com/spizganed/revry/archive/refs/tags/v0.2.0.tar.gz
 	sha256sums = SKIP
 
 pkgname = revry

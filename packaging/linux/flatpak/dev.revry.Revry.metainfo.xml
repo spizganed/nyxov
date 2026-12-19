@@ -19,15 +19,15 @@
   <screenshots>
     <screenshot type="default">
       <caption>The clip library</caption>
-      <image>https://raw.githubusercontent.com/spizganed/revry/v0.1.0/docs/media/library-oled.png</image>
+      <image>https://raw.githubusercontent.com/spizganed/revry/v0.2.0/docs/media/library-oled.png</image>
     </screenshot>
     <screenshot>
       <caption>The clip editor: trim and audio tracks</caption>
-      <image>https://raw.githubusercontent.com/spizganed/revry/v0.1.0/docs/media/editor-oled.png</image>
+      <image>https://raw.githubusercontent.com/spizganed/revry/v0.2.0/docs/media/editor-oled.png</image>
     </screenshot>
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
-    <release version="0.1.0" date="2026-12-16"/>
+    <release version="0.2.0" date="2026-12-19"/>
   </releases>
 </component>

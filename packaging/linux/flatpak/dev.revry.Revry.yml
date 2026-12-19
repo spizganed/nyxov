@@ -55,7 +55,7 @@ modules:
     sources:
       - type: git
         url: https://github.com/spizganed/revry.git
-        tag: v0.1.0
+        tag: v0.2.0
       # Flathub needs vendored crates: generate cargo-sources.json from
       # Cargo.lock before running flatpak-builder:
       #   flatpak-cargo-generator.py Cargo.lock -o packaging/linux/flatpak/cargo-sources.json

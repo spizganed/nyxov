@@ -3,7 +3,7 @@
 #   cargo packager --release --config packaging/linux/Packager.toml
 name = "revry"
 product-name = "Revry"
-version = "0.1.0"
+version = "0.2.0"
 identifier = "dev.revry.Revry"
 description = "Instant replay clips with hardware encoding."
 authors = ["Revry contributors"]

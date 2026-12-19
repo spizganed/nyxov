@@ -10,7 +10,7 @@ on:
     inputs:
       version:
         description: Version to stamp (draft release, no tag until published)
-        default: 0.1.0-rc.14
+        default: 0.2.0-rc.1
 
 permissions:
   contents: read
