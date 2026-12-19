@@ -211,6 +211,10 @@ pub fn nvenc_options(rec: &Recommended, b_frames: u32) -> Result<EncoderOptions,
         o.push(("temporal-aq", flag(v)));
     }
     o.push(("bf", b_frames.to_string()));
+    // No output queue: each packet is fetched as soon as it is ready. The
+    // default queue holds about one output buffer per surface (~80 MB at
+    // 1080p with bf 2) and adds ~200 ms of video lag before the replay ring.
+    o.push(("delay", "0".into()));
     o.push(("g", gop_frames(rec).to_string()));
     Ok(o)
 }
@@ -508,6 +512,7 @@ mod tests {
         assert_eq!(get(&o, "spatial-aq"), Some("1"));
         assert_eq!(get(&o, "temporal-aq"), Some("1"));
         assert_eq!(get(&o, "bf"), Some("2"));
+        assert_eq!(get(&o, "delay"), Some("0"));
         assert_eq!(get(&o, "g"), Some("120"));
         assert_eq!(get(&o, "multipass"), None);
     }
