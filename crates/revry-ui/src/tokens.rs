@@ -317,6 +317,8 @@ pub mod size {
     pub const ACCENT_EDGE: Pixels = px(2.);
     /// Width of the Shortcuts & Help modal.
     pub const HELP_W: Rems = rems(40.);
+    /// Key column of the help dialog: three keycaps wide.
+    pub const HELP_KEYS_W: Rems = rems(7.75);
     /// Width of a toast.
     pub const TOAST_W: Rems = rems(26.);
     /// Smallest width of a clip card. The grid fits as many columns as

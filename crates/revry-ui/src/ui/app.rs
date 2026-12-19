@@ -3185,7 +3185,9 @@ impl RevryApp {
                 .gap(space::MD)
                 .child(
                     h_flex()
-                        .min_w(size::SEGMENT_WIDE_W)
+                        // Fits three keycaps (Ctrl + Shift + S), so every
+                        // label in a column starts at the same x.
+                        .min_w(size::HELP_KEYS_W)
                         .flex_shrink_0()
                         .gap(space::XXS)
                         .children(caps),
@@ -3227,18 +3229,14 @@ impl RevryApp {
                 })
         };
         let pair = |a: &str, b: &str| format!("{} / {}", key(a), key(b));
+        let (undo, redo) = (key("undo"), key("redo"));
         let (play, seek, in_out, split) = (
             key("play"),
             pair("seek-back", "seek-forward"),
             pair("set-in", "set-out"),
             key("split"),
         );
-        let (save, share, undo_redo, format) = (
-            key("save"),
-            key("share"),
-            pair("undo", "redo"),
-            key("format"),
-        );
+        let (save, share, format) = (key("save"), key("share"), key("format"));
         let playback = column(
             t("Playback & Trim"),
             &[
@@ -3246,7 +3244,8 @@ impl RevryApp {
                 (&seek, t("Seek 5 s")),
                 (&in_out, t("Set In / Out")),
                 (&split, t("Split")),
-                (&undo_redo, t("Undo / Redo")),
+                (&undo, t("Undo")),
+                (&redo, t("Redo")),
                 ("F", t("Full screen")),
                 ("M", t("Mute")),
                 ("Alt + 1..9", t("Mute track")),
