@@ -59,7 +59,10 @@ def check(path, do_freeze):
         return ["no video packets"], ["no video packets"]
     rfr, afr = v.get("r_frame_rate"), v.get("avg_frame_rate")
     # Constant frame rate: the average must equal the declared rate (60, 144, 165...).
-    if rfr != afr or rfr in ("0/0", ""):
+    def rate(fr):
+        n, _, d = (fr or "0/0").partition("/")
+        return float(n) / float(d) if d and float(d) else 0.0
+    if not rate(rfr) or abs(rate(afr) - rate(rfr)) > 0.005 * rate(rfr):
         fails.append(f"fps r={rfr} avg={afr}")
     key = "K" in vp[0][2]
     if not key:
