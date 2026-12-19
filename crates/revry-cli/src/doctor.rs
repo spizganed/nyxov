@@ -254,14 +254,19 @@ fn global_shortcuts_line(exported: bool, desktop: &str) -> String {
     if line != "available" || !gnome::is_gnome(desktop) {
         return line;
     }
-    let key = Config::load(&config::config_path())
+    let keys = Config::load(&config::config_path())
         .unwrap_or_default()
-        .hotkey
-        .save_clip;
-    let taken = gnome::installed_conflict(&key);
-    match taken {
-        Some(by) => format!("available, but {key} is taken by GNOME ({by})"),
-        None => line,
+        .hotkey;
+    let keys = [keys.save_clip, keys.toggle_buffer, keys.toggle_recording];
+    let taken: Vec<String> = gnome::installed_conflicts(&keys.each_ref().map(String::as_str))
+        .into_iter()
+        .zip(&keys)
+        .filter_map(|(by, key)| by.map(|by| format!("{key} is taken by GNOME ({by})")))
+        .collect();
+    if taken.is_empty() {
+        line
+    } else {
+        format!("available, but {}", taken.join("; "))
     }
 }
 

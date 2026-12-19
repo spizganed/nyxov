@@ -113,9 +113,11 @@ pub struct HotkeyConfig {
     /// Save-clip key, for example `Alt+F10`. The default is Alt+F9 on
     /// GNOME (see `gnome::default_save_key`), else Alt+F10.
     pub save_clip: String,
-    /// Pause or resume the replay buffer. Empty: no key.
+    /// Pause or resume the replay buffer. Empty: no key. The default is
+    /// Alt+F11 on GNOME (it uses Alt+F8 to resize), else Alt+F8.
     pub toggle_buffer: String,
-    /// Start or stop a full recording. Empty: no key.
+    /// Start or stop a full recording. Empty: no key. The default is
+    /// Alt+F12 on GNOME (it uses Alt+F7 to move), else Alt+F7.
     pub toggle_recording: String,
     /// Read keys from `/dev/input/event*`. The user must be in the
     /// `input` group. Off by default.
@@ -124,13 +126,11 @@ pub struct HotkeyConfig {
 
 impl Default for HotkeyConfig {
     fn default() -> Self {
+        let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
         Self {
-            save_clip: crate::gnome::default_save_key(
-                &std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default(),
-            )
-            .into(),
-            toggle_buffer: "Alt+F8".into(),
-            toggle_recording: "Alt+F7".into(),
+            save_clip: crate::gnome::default_save_key(&desktop).into(),
+            toggle_buffer: crate::gnome::default_toggle_buffer_key(&desktop).into(),
+            toggle_recording: crate::gnome::default_toggle_recording_key(&desktop).into(),
             evdev: false,
         }
     }
@@ -713,12 +713,14 @@ mod tests {
         assert_eq!(c, Config::default());
         let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
         assert_eq!(c.hotkey.save_clip, crate::gnome::default_save_key(&desktop));
-        assert_eq!(c.hotkey.toggle_buffer, "Alt+F8");
+        let want = crate::gnome::default_toggle_buffer_key(&desktop);
+        assert_eq!(c.hotkey.toggle_buffer, want);
         let parsed = crate::hotkey::Hotkey::parse(&c.hotkey.toggle_buffer).unwrap();
-        assert!(parsed.mods.alt && parsed.key == "F8");
-        assert_eq!(c.hotkey.toggle_recording, "Alt+F7");
+        assert!(parsed.mods.alt && parsed.key == want.strip_prefix("Alt+").unwrap());
+        let want = crate::gnome::default_toggle_recording_key(&desktop);
+        assert_eq!(c.hotkey.toggle_recording, want);
         let parsed = crate::hotkey::Hotkey::parse(&c.hotkey.toggle_recording).unwrap();
-        assert!(parsed.mods.alt && parsed.key == "F7");
+        assert!(parsed.mods.alt && parsed.key == want.strip_prefix("Alt+").unwrap());
         assert!(c.save_cue && c.audio_split && !c.notify && !c.hotkey.evdev);
         // An old config with only `save_cue` keeps the old sound.
         assert_eq!(c.cue_sound, CueSound::Chime);

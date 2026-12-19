@@ -22,16 +22,33 @@ use revry_core::ipc::{HotkeyBackend, HotkeyInfo};
 /// The bound key state. A backend writes it when it binds.
 pub type SharedInfo = Arc<Mutex<HotkeyInfo>>;
 
+/// The labels of every bound key, set by `start`. `set_info` checks them
+/// all for a GNOME clash.
+#[cfg(target_os = "linux")]
+static BOUND_KEYS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+
 /// Mark `hotkey` as bound. On GNOME, warn if a GNOME key binding uses
-/// the same key: GNOME then takes the key before the backend sees it.
+/// the save key or another bound key: GNOME then takes the key before
+/// the backend sees it.
 fn set_info(info: &SharedInfo, backend: HotkeyBackend, trigger: Option<String>, hotkey: &Hotkey) {
     #[cfg(target_os = "linux")]
     let hint = {
         let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
-        revry_core::gnome::is_gnome(&desktop)
-            .then(|| revry_core::gnome::installed_conflict(&hotkey.label()))
-            .flatten()
-            .map(|by| clash_hint(&hotkey.label(), &by))
+        let keys = BOUND_KEYS
+            .get()
+            .cloned()
+            .unwrap_or_else(|| vec![hotkey.label()]);
+        let refs: Vec<&str> = keys.iter().map(String::as_str).collect();
+        let hints: Vec<String> = if revry_core::gnome::is_gnome(&desktop) {
+            revry_core::gnome::installed_conflicts(&refs)
+                .into_iter()
+                .zip(&keys)
+                .filter_map(|(by, key)| by.map(|by| clash_hint(key, &by)))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        (!hints.is_empty()).then(|| hints.join(" "))
     };
     #[cfg(not(target_os = "linux"))]
     let hint: Option<String> = {
@@ -45,7 +62,7 @@ fn set_info(info: &SharedInfo, backend: HotkeyBackend, trigger: Option<String>, 
     (info.backend, info.trigger, info.hint) = (backend, trigger, hint);
 }
 
-/// The warning for a save key that the GNOME binding `by` (`schema key`)
+/// The warning for a key that the GNOME binding `by` (`schema key`)
 /// also uses.
 #[cfg(any(target_os = "linux", test))]
 fn clash_hint(key: &str, by: &str) -> String {
@@ -61,10 +78,20 @@ fn clash_hint(key: &str, by: &str) -> String {
 /// `backend` is the one that runs without a key (`None`: no backend).
 fn set_unbound(info: &SharedInfo, backend: HotkeyBackend, hotkey: &Hotkey) {
     let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
-    let hint = bind_hint(&desktop, hotkey, portal_app_id());
+    let hint = bind_hint(&desktop, hotkey, portal_app_id(), hyprland_lua());
     let mut info = info.lock().unwrap_or_else(|e| e.into_inner());
     (info.backend, info.trigger) = (backend, None);
     info.hint = Some(tf("Save key not bound. {0}", &[&hint]));
+}
+
+/// Hyprland 0.57+ reads `hyprland.lua` when it exists.
+#[cfg(target_os = "linux")]
+fn hyprland_lua() -> bool {
+    let dir = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| std::path::Path::new(&h).join(".config")));
+    dir.is_some_and(|d| d.join("hypr/hyprland.lua").exists())
 }
 
 #[cfg(target_os = "linux")]
@@ -74,8 +101,8 @@ fn portal_app_id() -> &'static str {
 
 /// How the user binds the save key by hand on this desktop.
 /// `desktop` is `XDG_CURRENT_DESKTOP`; `app_id` is the portal app id
-/// (empty: the default).
-pub fn bind_hint(desktop: &str, hotkey: &Hotkey, app_id: &str) -> String {
+/// (empty: the default). `lua`: the Hyprland config is `hyprland.lua`.
+pub fn bind_hint(desktop: &str, hotkey: &Hotkey, app_id: &str, lua: bool) -> String {
     let lower = desktop.to_ascii_lowercase();
     let is = |name: &str| lower.split(':').any(|d| d == name);
     if is("sway") {
@@ -117,6 +144,20 @@ pub fn bind_hint(desktop: &str, hotkey: &Hotkey, app_id: &str) -> String {
         } else {
             app_id
         };
+        if lua {
+            return tf(
+                "Add to hyprland.lua: hl.bind(\"{0}\", hl.dsp.global(\"{1}:save-clip\"))",
+                &[
+                    &mods
+                        .iter()
+                        .copied()
+                        .chain([hotkey.key.as_str()])
+                        .collect::<Vec<_>>()
+                        .join(" + "),
+                    &id,
+                ],
+            );
+        }
         tf(
             "Add to hyprland.conf: bind = {0}, {1}, global, {2}:save-clip",
             &[&mods.join(" "), &hotkey.key, &id],
@@ -240,6 +281,7 @@ pub fn start(
     }
     #[cfg(target_os = "linux")]
     {
+        let _ = BOUND_KEYS.set(binds.iter().map(|b| b.hotkey.label()).collect());
         let env = |n: &str| std::env::var_os(n).is_some_and(|v| !v.is_empty());
         let fallback: Fallback = if evdev {
             let (b, i) = (binds.clone(), Arc::clone(&info));
@@ -1043,6 +1085,9 @@ mod tests {
 
     #[test]
     fn parses_the_toggle_defaults() {
+        for key in ["Alt+F11", "Alt+F12"] {
+            assert!(Hotkey::parse(key).is_ok(), "{key}");
+        }
         let buffer = Hotkey::parse("Alt+F8").unwrap();
         assert_eq!(
             (
@@ -1257,27 +1302,45 @@ mod tests {
     fn hint_for_each_desktop() {
         let k = Hotkey::parse("Ctrl+Alt+S").unwrap();
         assert_eq!(
-            bind_hint("sway", &k, ""),
+            bind_hint("sway", &k, "", false),
             "Add to the sway config: bindsym Ctrl+Alt+s exec revry clip"
         );
         let super_f = Hotkey::parse("Super+F10").unwrap();
         assert_eq!(
-            bind_hint("sway", &super_f, ""),
+            bind_hint("sway", &super_f, "", false),
             "Add to the sway config: bindsym Mod4+F10 exec revry clip"
         );
         assert_eq!(
-            bind_hint("Hyprland", &Hotkey::parse("Alt+F10").unwrap(), ""),
+            bind_hint("Hyprland", &Hotkey::parse("Alt+F10").unwrap(), "", false),
             "Add to hyprland.conf: bind = ALT, F10, global, dev.revry.Revry:save-clip"
         );
         assert_eq!(
-            bind_hint("Hyprland", &Hotkey::parse("Ctrl+Shift+F9").unwrap(), "x.Y"),
+            bind_hint(
+                "Hyprland",
+                &Hotkey::parse("Ctrl+Shift+F9").unwrap(),
+                "x.Y",
+                false
+            ),
             "Add to hyprland.conf: bind = CTRL SHIFT, F9, global, x.Y:save-clip"
         );
+        assert_eq!(
+            bind_hint("Hyprland", &Hotkey::parse("Alt+F10").unwrap(), "", true),
+            "Add to hyprland.lua: hl.bind(\"ALT + F10\", hl.dsp.global(\"dev.revry.Revry:save-clip\"))"
+        );
+        assert_eq!(
+            bind_hint(
+                "Hyprland",
+                &Hotkey::parse("Ctrl+Shift+F9").unwrap(),
+                "x.Y",
+                true
+            ),
+            "Add to hyprland.lua: hl.bind(\"CTRL + SHIFT + F9\", hl.dsp.global(\"x.Y:save-clip\"))"
+        );
         let want = "Install gnome-control-center, or bind revry clip in Settings > Keyboard";
-        assert_eq!(bind_hint("GNOME", &k, ""), want);
-        assert_eq!(bind_hint("ubuntu:GNOME", &k, ""), want);
+        assert_eq!(bind_hint("GNOME", &k, "", false), want);
+        assert_eq!(bind_hint("ubuntu:GNOME", &k, "", false), want);
         let other = "Bind revry clip in your desktop's shortcut settings";
-        assert_eq!(bind_hint("KDE", &k, ""), other);
-        assert_eq!(bind_hint("", &k, ""), other);
+        assert_eq!(bind_hint("KDE", &k, "", false), other);
+        assert_eq!(bind_hint("", &k, "", false), other);
     }
 }

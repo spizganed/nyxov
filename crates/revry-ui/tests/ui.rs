@@ -1253,7 +1253,10 @@ async fn saving_card_phase_3_3_keys_round_trip(cx: &mut TestAppContext) {
     assert!(!saved.organize_by_game && saved.save_cue);
     assert_eq!(saved.cue_sound, revry_core::CueSound::SoftPop);
     assert_eq!(saved.hotkey.toggle_buffer, "Home");
-    assert_eq!(saved.hotkey.toggle_recording, "Alt+F7");
+    assert_eq!(
+        saved.hotkey.toggle_recording,
+        revry_core::HotkeyConfig::default().toggle_recording
+    );
     cx.update(|cx| assert!(app.read(cx).config().save_cue));
 }
 

@@ -1,5 +1,5 @@
-//! GNOME key facts: the default save key on GNOME and the check for a
-//! GNOME key binding that takes the save key before the portal.
+//! GNOME key facts: the default keys on GNOME and the check for a GNOME
+//! key binding that takes one of Revry's keys before the portal.
 
 use std::process::Command;
 
@@ -9,6 +9,20 @@ pub const DEFAULT_SAVE_KEY: &str = "Alt+F10";
 /// The default save key on GNOME. GNOME binds Alt+F10 to "Toggle
 /// maximization"; no GNOME 51 default binding uses Alt+F9.
 pub const GNOME_SAVE_KEY: &str = "Alt+F9";
+
+/// The default buffer toggle key on desktops other than GNOME.
+pub const DEFAULT_TOGGLE_BUFFER_KEY: &str = "Alt+F8";
+
+/// The default buffer toggle key on GNOME. GNOME binds Alt+F8 to resize
+/// a window; no GNOME 51 default binding uses Alt+F11.
+pub const GNOME_TOGGLE_BUFFER_KEY: &str = "Alt+F11";
+
+/// The default recording toggle key on desktops other than GNOME.
+pub const DEFAULT_TOGGLE_RECORDING_KEY: &str = "Alt+F7";
+
+/// The default recording toggle key on GNOME. GNOME binds Alt+F7 to move
+/// a window; no GNOME 51 default binding uses Alt+F12.
+pub const GNOME_TOGGLE_RECORDING_KEY: &str = "Alt+F12";
 
 /// True if `desktop` (`XDG_CURRENT_DESKTOP`, a `:` list) names GNOME.
 pub fn is_gnome(desktop: &str) -> bool {
@@ -24,18 +38,40 @@ pub fn default_save_key(desktop: &str) -> &'static str {
     }
 }
 
-/// The `schema key` of the GNOME binding that uses `save_key` in the
-/// current user settings, if any. Runs `gsettings`; `None` if it is not
-/// installed.
-pub fn installed_conflict(save_key: &str) -> Option<String> {
-    KEY_SCHEMAS.iter().find_map(|schema| {
-        let out = Command::new("gsettings")
-            .args(["list-recursively", schema])
-            .output()
-            .ok()
-            .filter(|o| o.status.success())?;
-        find_conflict(&String::from_utf8_lossy(&out.stdout), save_key)
-    })
+/// The default buffer toggle key for `desktop` (`XDG_CURRENT_DESKTOP`).
+pub fn default_toggle_buffer_key(desktop: &str) -> &'static str {
+    if is_gnome(desktop) {
+        GNOME_TOGGLE_BUFFER_KEY
+    } else {
+        DEFAULT_TOGGLE_BUFFER_KEY
+    }
+}
+
+/// The default recording toggle key for `desktop` (`XDG_CURRENT_DESKTOP`).
+pub fn default_toggle_recording_key(desktop: &str) -> &'static str {
+    if is_gnome(desktop) {
+        GNOME_TOGGLE_RECORDING_KEY
+    } else {
+        DEFAULT_TOGGLE_RECORDING_KEY
+    }
+}
+
+/// For each of `keys`, the `schema key` of the GNOME binding that uses it
+/// in the current user settings, if any. Runs `gsettings` once per
+/// schema; all `None` if it is not installed.
+pub fn installed_conflicts(keys: &[&str]) -> Vec<Option<String>> {
+    let text: String = KEY_SCHEMAS
+        .iter()
+        .filter_map(|schema| {
+            Command::new("gsettings")
+                .args(["list-recursively", schema])
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+        })
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .collect();
+    keys.iter().map(|k| find_conflict(&text, k)).collect()
 }
 
 /// The GNOME schemas whose keys can take a global key before the portal.
@@ -113,6 +149,10 @@ mod tests {
         assert_eq!(default_save_key(""), "Alt+F10");
         assert_eq!(default_save_key("GNOME-Flashback:GNOME"), "Alt+F9");
         assert!(!is_gnome("GNOME-Flashback"));
+        assert_eq!(default_toggle_buffer_key("ubuntu:GNOME"), "Alt+F11");
+        assert_eq!(default_toggle_recording_key("ubuntu:GNOME"), "Alt+F12");
+        assert_eq!(default_toggle_buffer_key("KDE"), "Alt+F8");
+        assert_eq!(default_toggle_recording_key(""), "Alt+F7");
     }
 
     #[test]
@@ -129,6 +169,8 @@ mod tests {
         );
         assert_eq!(find("alt+f10").as_deref(), find("Alt+F10").as_deref());
         assert_eq!(find("Alt+F9"), None);
+        assert_eq!(find("Alt+F11"), None);
+        assert_eq!(find("Alt+F12"), None);
         assert_eq!(find("F10"), None);
         assert_eq!(
             find("Ctrl+Shift+S").as_deref(),
