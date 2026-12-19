@@ -22,6 +22,16 @@ Revry keeps the last few minutes of your screen and sound in memory. When someth
 
 Linux and Windows are both first-class: one codebase, native capture on each, the same app and the same features.
 
+## Our goal
+
+Fast and light on every system, by using what each platform already does best, without cutting features or a polished UI to get there.
+
+- **Native paths everywhere.** Windows: Windows.Graphics.Capture, WASAPI per-app audio, RegisterHotKey. Linux: the desktop's ScreenCast portal with zero-copy DMA-BUF frames, PipeWire per-app audio, the GlobalShortcuts portal (X11 and evdev as fallbacks).
+- **Hardware encoding.** NVENC on NVIDIA, VA-API on Linux and AMF or Quick Sync on Windows for AMD and Intel. The replay buffer stays in memory as encoded video, not raw frames.
+- **Nothing in the game.** No overlay, no injection, no hooks: Revry records the screen the way the desktop shares it.
+- **A real app, not a debug panel.** Clip editor, per-app audio tracks, shrink to size, share links, a library, themes and 18 languages, on a GPU-drawn UI that costs nothing when its window is closed.
+- **Measured, not claimed.** Every performance number comes from a repeatable benchmark on both systems ([method](docs/BENCHMARKS.md)).
+
 ## Privacy
 
 Revry works fully offline. It has no account, no telemetry and no ads, and your clips stay on your PC.
