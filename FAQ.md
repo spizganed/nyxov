@@ -6,7 +6,7 @@ Overlays can trigger anti-cheat systems. Wayland, X11 and each desktop handle ov
 
 ## Which Linux distros and desktop environments are supported?
 
-Revry is developed on CachyOS with KDE Plasma. It uses standard `xdg-desktop-portal` and PipeWire, and it has an X11 capture path. It is tested on KDE Plasma 6.8, GNOME 51, Hyprland 0.57, sway 1.12 and Cinnamon 6.8 (X11), all on CachyOS with an NVIDIA GPU. Other desktops are not tested yet, so please report problems. The prebuilt packages need FFmpeg 8 (`libavcodec` 62), which Ubuntu 26.04 and Fedora 43 ship. On Arch and CachyOS, use the AppImage or build the release `revry.PKGBUILD`, which links the FFmpeg your system has. Some compositors have no `GlobalShortcuts` portal. See the next section.
+Revry is developed on CachyOS with KDE Plasma. It uses standard `xdg-desktop-portal` and PipeWire, and it has an X11 capture path. It is tested on KDE Plasma 6.8, GNOME 51, Hyprland 0.57, sway 1.12 and Cinnamon 6.8 (X11), all on CachyOS with an NVIDIA GPU. Other desktops are not tested yet, so please report problems. The prebuilt packages need FFmpeg 8 (`libavcodec` 62), which Ubuntu 26.04 and Fedora 44 (RPM Fusion) ship. On Arch and CachyOS, use the AppImage or build the release `revry.PKGBUILD`, which links the FFmpeg your system has. Some compositors have no `GlobalShortcuts` portal. See the next section.
 
 ## How do I set the save key on my desktop?
 

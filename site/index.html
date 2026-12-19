@@ -128,10 +128,10 @@
 <tbody>
 <tr><td>Windows 11</td><td><code>Revry-&lt;ver&gt;-windows-x64-setup.exe</code></td><td>Run the installer</td></tr>
 <tr><td>Linux (recommended)</td><td><code>Revry-&lt;ver&gt;-x86_64.AppImage</code></td><td><code>chmod +x Revry-*.AppImage &amp;&amp; ./Revry-*.AppImage</code></td></tr>
-<tr><td>Ubuntu 26.04+, Debian testing (not tested yet)</td><td><code>revry_&lt;ver&gt;_amd64.deb</code></td><td><code>sudo apt install ./revry_&lt;ver&gt;_amd64.deb</code></td></tr>
-<tr><td>Fedora 43–44 (RPM Fusion) (not tested yet)</td><td><code>revry-&lt;ver&gt;-1.x86_64.rpm</code></td><td><code>sudo dnf install ./revry-&lt;ver&gt;-1.x86_64.rpm</code></td></tr>
+<tr><td>Ubuntu 26.04</td><td><code>revry_&lt;ver&gt;_amd64.deb</code></td><td><code>sudo apt install ./revry_&lt;ver&gt;_amd64.deb</code></td></tr>
+<tr><td>Fedora 44 (RPM Fusion)</td><td><code>revry-&lt;ver&gt;-1.x86_64.rpm</code></td><td><code>sudo dnf install ./revry-&lt;ver&gt;-1.x86_64.rpm</code></td></tr>
 </tbody></table></div>
-<p class="fine">The AppImage needs a recent glibc and bundles FFmpeg 8. Ubuntu 24.04 and Debian 13 are too old for it. Packages are not in distribution repositories, so your system updater will not update them.</p>
+<p class="fine">The AppImage bundles FFmpeg 8 and needs glibc 2.43. Ubuntu 24.04, Linux Mint 22 and Debian 13 are too old for it. Packages are not in distribution repositories, so your system updater will not update them.</p>
 <p>Arch, CachyOS, EndeavourOS and Manjaro build a native package from the latest release:</p>
 <pre><code>mkdir -p ~/revry-pkg &amp;&amp; cd ~/revry-pkg &amp;&amp; curl -fLo PKGBUILD https://github.com/spizganed/revry/releases/latest/download/revry.PKGBUILD &amp;&amp; makepkg -si</code></pre>
 <p>More options (Flatpak build, tarball, save key per desktop, <code>config.toml</code>): <a href="https://github.com/spizganed/revry/blob/main/docs/INSTALL.md">docs/INSTALL.md</a>. Questions: <a href="https://github.com/spizganed/revry/blob/main/FAQ.md">FAQ</a>.</p>

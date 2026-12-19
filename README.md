@@ -110,15 +110,15 @@ Get the file for your system from [GitHub Releases](https://github.com/spizganed
 | **Windows 11** | `Revry-<ver>-windows-x64-setup.exe` | Run the installer |
 | **Linux** (recommended) | `Revry-<ver>-x86_64.AppImage` | `chmod +x Revry-*.AppImage && ./Revry-*.AppImage` |
 
-Both update themselves from inside the app. The AppImage runs on most distributions and adds Revry to your app menu on the first start. Ubuntu 24.04 and Debian 13 are too old for it (it needs FFmpeg 8 and a newer glibc).
+Both update themselves from inside the app. The AppImage runs on most distributions and adds Revry to your app menu on the first start. Ubuntu 24.04, Linux Mint 22 and Debian 13 are too old for it: its bundled libraries need glibc 2.43.
 
 **Prefer a package?** These show up in your package manager, but they are in no distribution repository, so your system updater does not update them. When a release is out, Revry shows the exact command to run.
 
 | System | Download | Install |
 | --- | --- | --- |
 | Arch, CachyOS, EndeavourOS, Manjaro | `revry.PKGBUILD` | The command below |
-| Ubuntu 26.04+, Debian testing / sid (not tested yet) | `revry_<ver>_amd64.deb` | `sudo apt install ./revry_<ver>_amd64.deb` |
-| Fedora 43–44 (with [RPM Fusion](https://rpmfusion.org/Configuration)) (not tested yet) | `revry-<ver>-1.x86_64.rpm` | `sudo dnf install ./revry-<ver>-1.x86_64.rpm` |
+| Ubuntu 26.04 | `revry_<ver>_amd64.deb` | `sudo apt install ./revry_<ver>_amd64.deb` |
+| Fedora 44 (with [RPM Fusion](https://rpmfusion.org/Configuration)) | `revry-<ver>-1.x86_64.rpm` | `sudo dnf install ./revry-<ver>-1.x86_64.rpm` |
 
 - **Arch:** there is no AUR package yet (AUR sign-ups are locked). This builds a pacman package from the latest release with its dependencies; run it again to update:
   ```sh

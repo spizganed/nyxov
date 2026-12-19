@@ -31,15 +31,15 @@ chmod +x Revry-<ver>-x86_64.AppImage
 ```
 
 - Bundles FFmpeg 8 and core runtime libraries, so it works on distros shipping newer or older FFmpeg versions (including Arch and Fedora 45+).
-- Built on Ubuntu 26.04: it needs that glibc or newer, so it does not start on Ubuntu 24.04 or Debian 13.
+- Built on Ubuntu 26.04: its bundled libraries need glibc 2.43, so the app and the daemon do not start on Ubuntu 24.04, Linux Mint 22 or Debian 13.
 - Opening the app starts the background daemon automatically.
 - The setup wizard asks whether the daemon starts at login. You can change it later under **Settings → Recording → Start with system**.
 - On each start, the AppImage adds Revry to your app menu (`~/.local/share/applications/dev.revry.Revry.desktop`) and links the `revry` command (`~/.local/bin/revry`), so `revry clip` and `revry doctor` work in a terminal. The save key needs the menu entry on Wayland. To remove Revry, delete the AppImage, those two files, and `~/.config/autostart/dev.revry.Revry.Daemon.desktop`.
 - To run the daemon in the foreground manually, use `revry daemon`.
 
-### Ubuntu 26.04 / Debian (`.deb`)
+### Ubuntu 26.04 (`.deb`)
 
-> Not tested yet.
+The `.deb` needs FFmpeg 8 (`libavcodec62`). Debian testing and sid moved to FFmpeg 9, so use the AppImage there.
 
 ```sh
 sudo apt install ./revry_<ver>_amd64.deb
@@ -47,9 +47,7 @@ sudo apt install ./revry_<ver>_amd64.deb
 
 `apt` pulls all required runtime dependencies automatically.
 
-### Fedora 43–44 (`.rpm`)
-
-> Not tested yet.
+### Fedora 44 (`.rpm`)
 
 Enable [RPM Fusion](https://rpmfusion.org/Configuration) (`rpmfusion-free` and `rpmfusion-nonfree`) so `dnf` can install `ffmpeg-libs`, then install the package:
 
@@ -57,7 +55,7 @@ Enable [RPM Fusion](https://rpmfusion.org/Configuration) (`rpmfusion-free` and `
 sudo dnf install ./revry-<ver>-1.x86_64.rpm
 ```
 
-> **Note:** Fedora 43–44 ship FFmpeg 8 (`libavcodec.so.62`). Fedora 45+ ships FFmpeg 9 (`libavcodec.so.63`), so on Fedora 45+ use the AppImage, Flatpak, or [build from source](BUILD.md).
+> **Note:** the `.rpm` needs FFmpeg 8 (`libavcodec.so.62`), which RPM Fusion ships for Fedora 44. Fedora 43 has FFmpeg 7.1 and Fedora 45+ has FFmpeg 9 (`libavcodec.so.63`), so there use the AppImage, Flatpak, or [build from source](BUILD.md).
 
 ### Arch / CachyOS / EndeavourOS
 
@@ -123,7 +121,7 @@ You do **not** need to install these manually when using the Windows installer, 
 Revry links against FFmpeg 8 (`libavcodec` 62) in prebuilt Linux binaries:
 
 - **Ubuntu 26.04:** `libavcodec62`, `libavformat62`, `libavfilter11`, `libavutil60`, `libswscale9`, `libswresample6`, `libpipewire-0.3-0t64`, `libasound2t64`, `libxkbcommon0`, `libxkbcommon-x11-0`, `libxcb1`, `libva2`, `libdrm2`, `libfontconfig1`, `libfreetype6`, `libwayland-client0`, `xdg-desktop-portal`.
-- **Fedora 43–44:** `ffmpeg-libs` (RPM Fusion free), `pipewire-libs`, `alsa-lib`, `libva`, `libdrm`, `libxkbcommon`, `libxkbcommon-x11`, `libxcb`, `libwayland-client`, `fontconfig`, `freetype`, `xdg-desktop-portal`.
+- **Fedora 44:** `ffmpeg-libs` (RPM Fusion free), `pipewire-libs`, `alsa-lib`, `libva`, `libdrm`, `libxkbcommon`, `libxkbcommon-x11`, `libxcb`, `libwayland-client`, `fontconfig`, `freetype`, `xdg-desktop-portal`.
 - **Arch / CachyOS / EndeavourOS:** `ffmpeg` (8 or newer), `pipewire`, `libva`, `libxkbcommon`, `libxkbcommon-x11`, `xdg-desktop-portal`.
 
 ---
