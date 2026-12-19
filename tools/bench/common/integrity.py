@@ -2,7 +2,6 @@
 """Replay clip integrity check. Usage: integrity.py [--freeze] <clip.mkv>..."""
 import json, os, re, subprocess, sys
 
-FPS = "60/1"
 VIDEO_MAX_GAP_MS = 35.0
 VIDEO_WARN_GAP_MS = 20.0
 AUDIO_MAX_GAP_MS = 25.0
@@ -59,7 +58,8 @@ def check(path, do_freeze):
     if not vp:
         return ["no video packets"], ["no video packets"]
     rfr, afr = v.get("r_frame_rate"), v.get("avg_frame_rate")
-    if rfr != FPS or afr != FPS:
+    # Constant frame rate: the average must equal the declared rate (60, 144, 165...).
+    if rfr != afr or rfr in ("0/0", ""):
         fails.append(f"fps r={rfr} avg={afr}")
     key = "K" in vp[0][2]
     if not key:
