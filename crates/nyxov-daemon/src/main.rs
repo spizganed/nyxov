@@ -42,7 +42,17 @@ fn main() -> ExitCode {
     // SAFETY: no thread runs yet.
     unsafe { nyxov_core::appimage::restore_host_env() };
     let args = Args::parse();
-    let legacy = nyxov_core::legacy::migrate();
+    // Only a daemon on the default paths migrates. Shrink jobs and cue
+    // players are its children; --config or --socket is a test or dev run.
+    let default_run = !args.shrink_job
+        && args.play_cue.is_none()
+        && args.config.is_none()
+        && args.socket.is_none();
+    let legacy = if default_run {
+        nyxov_core::legacy::migrate()
+    } else {
+        Vec::new()
+    };
     // The `[debug]` config table becomes NYXOV_* variables before the
     // logger reads NYXOV_LOG. A bad config is reported by the real load below.
     let config_path = args
