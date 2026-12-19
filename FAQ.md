@@ -57,4 +57,4 @@ Revry is MIT. The Windows installer bundles the FFmpeg 8 DLLs from BtbN's GPL bu
 
 ## How do I report a bug?
 
-Open Settings > System & About and press **Copy report** (or **Save report**). The same report comes from `revry doctor --report`. It redacts your home path and user name. Paste it into a [GitHub issue](https://github.com/spizganed/revry/issues).
+Open Settings > System & About and press **Copy report** (or **Save report**). The same report comes from `revry doctor --report`. It redacts your home path and user name. Paste it into a [GitHub issue](https://github.com/spizganed/revry/issues). Check [KNOWN_ISSUES.md](KNOWN_ISSUES.md) first.

@@ -155,6 +155,7 @@ Setting the save key on Wayland desktops: see [docs/INSTALL.md](docs/INSTALL.md#
 ## Help and contributing
 
 - Common questions: [FAQ.md](FAQ.md)
+- Known issues: [KNOWN_ISSUES.md](KNOWN_ISSUES.md)
 - Bug reports: in the app use **Settings → System & About → Copy report** or **Save report** (same as `revry doctor --report`). It hides your home path and user name. Add the log files from **Open logs folder** if asked
 - Contributing guide: [CONTRIBUTING.md](CONTRIBUTING.md)
 - Architecture and internals: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
