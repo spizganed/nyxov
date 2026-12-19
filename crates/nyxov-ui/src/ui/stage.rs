@@ -284,6 +284,8 @@ pub struct Stage {
     /// Last pointer movement, for the hide of the controls.
     last_motion: Instant,
     hide_task: Option<Task<()>>,
+    /// Redraw when the next video frame is due (see `frame_due`).
+    wake: Option<Task<()>>,
 }
 
 impl EventEmitter<StageEvent> for Stage {}
@@ -353,6 +355,7 @@ impl Stage {
             fullscreen_seen: false,
             last_motion: Instant::now(),
             hide_task: None,
+            wake: None,
         }
     }
 
@@ -1246,6 +1249,25 @@ impl Stage {
 
     /// Remove images from the atlas two frames after they left the screen,
     /// so a frame in flight never loses its texture.
+    /// While playing with the next frame decoded: the time until it is
+    /// due. The window then redraws at the video rate (60 fps), not at the
+    /// display rate (165 Hz would redraw the whole window 165 times).
+    fn frame_due(&self) -> Option<Duration> {
+        if !self.playing || self.seeking {
+            return None;
+        }
+        let next = self.next.as_ref()?;
+        Some(next.pts.saturating_sub(self.media_now()))
+    }
+
+    /// Redraw after `wait`. A newer call replaces (cancels) the older one.
+    fn wake_after(&mut self, wait: Duration, cx: &mut Context<Self>) {
+        self.wake = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        }));
+    }
+
     fn release(&mut self, window: &mut Window) {
         for entry in &mut self.retired {
             entry.1 += 1;
@@ -1849,7 +1871,10 @@ impl Render for Stage {
             || matches!(self.phase, Phase::Opening { .. })
             || !self.retired.is_empty();
         if self.decoder.is_some() && live {
-            window.request_animation_frame();
+            match self.frame_due() {
+                Some(wait) if !wait.is_zero() => self.wake_after(wait, cx),
+                _ => window.request_animation_frame(),
+            }
         }
         if self.current.is_some() && !self.current_drawn {
             self.current_drawn = true;

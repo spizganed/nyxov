@@ -111,3 +111,17 @@ The current tables are in the [README](../README.md#benchmarks) and on the [site
 | UI minimized | 38.6 % | 42.7 W | 1466 MHz | < 1 % | 15 % |
 
 An idle window costs no measurable GPU or CPU, in focus or not. Playback and scrolling are not measured yet. Windows is not measured yet.
+
+### Player cost (Linux)
+
+2026-12-20, same PC, replay buffer off. 60 s clips at 60 fps: H.264 1080p 20 Mbit/s and HEVC 1440p 30 Mbit/s, decoded with NVDEC. CPU is % of one core of the Ryzen 5 5600X (30 s, `/proc`). mpv 0.41 with `--hwdec=auto` is the reference. The Nyxov player shows every frame at 60 fps (0 drops, 1 in full screen).
+
+| Case | Nyxov CPU | mpv CPU | Nyxov power | mpv power |
+| :--- | ---: | ---: | ---: | ---: |
+| 1080p H.264, window | 21 % | 3 % | 41.5 W | 43.4 W |
+| 1080p H.264, full screen | 32 % | 3 % | 41.6 W | 42.9 W |
+| 1440p HEVC, window | 24 % | 3 % | 41.4 W | 43.5 W |
+
+Idle desktop: 35.6 W. The player redraws when the next frame is due. Before that change it redrew at the display rate (165 Hz) and took 30 %, 40 % and 34 %. The rest of the cost is the copy of each frame to memory, swscale, and a rebuild of the whole window per frame (see `local/bench/ui/`).
+
+Library with 200 clips: list after 0.84 s, visible thumbnails after 1.0 s, all after 3.1 s. Memory 362 MB with 200 clips, 198 MB with 3. Moving the window costs the UI nothing (the compositor moves it). A window resized 85 times a second costs 33 % of a core while it resizes.
