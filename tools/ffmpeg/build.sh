@@ -133,7 +133,10 @@ if [ "$OS" = linux ]; then
     ENCODERS+=(h264_vaapi hevc_vaapi av1_vaapi)
     HWACCELS+=(h264_vaapi hevc_vaapi av1_vaapi)
     FILTERS+=(hwmap scale_vaapi)
-    OS_FLAGS=(--enable-vaapi --enable-libdrm --enable-zlib --extra-cflags=-fPIC)
+    # -nyxov: libavcodec-nyxov.so.63 never clashes with a distro FFmpeg of
+    # the same major, not even in one process.
+    OS_FLAGS=(--enable-vaapi --enable-libdrm --enable-zlib --extra-cflags=-fPIC
+        --build-suffix=-nyxov)
 else
     ENCODERS+=(h264_amf hevc_amf av1_amf h264_qsv hevc_qsv av1_qsv h264_mf)
     # The d3d11va2 hwaccels live in objects that only the d3d11va ones build.
@@ -193,6 +196,11 @@ for f in tools/*; do
     strip --strip-unneeded "$f"
     patchelf --set-rpath '$ORIGIN/../lib' "$f"
 done
+# Relative paths: the bundle works from any folder.
+# shellcheck disable=SC2016
+sed -i "s#$OUT#\${pcfiledir}/../..#g" lib/pkgconfig/*.pc
+# ffmpeg-sys-next asks pkg-config for libavcodec, not libavcodec-nyxov.
+for f in lib/pkgconfig/*-nyxov.pc; do ln -sf "$(basename "$f")" "${f%-nyxov.pc}.pc"; done
 fi
 
 cp "$WORK/src/ffmpeg/"COPYING.* "$WORK/src/ffmpeg/LICENSE.md" licenses/

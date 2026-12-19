@@ -379,8 +379,8 @@ async fn theme_action_changes_the_look(cx: &mut TestAppContext) {
     cx.update(|cx| assert_eq!(Look::global(cx).theme, ThemeName::Light));
 }
 
-/// A real clip: `secs` of 320x180 MPEG-4 video at 30 fps with a keyframe
-/// each 0.5 s, in MKV. No audio.
+/// A real clip: `secs` of 320x180 H.264 (libx264, no B-frames) at 30 fps
+/// with a keyframe each 0.5 s, in MKV. No audio.
 fn video_clip(path: &Path, secs: u32) {
     use ff::format::Pixel;
     use ffmpeg_next as ff;
@@ -388,7 +388,8 @@ fn video_clip(path: &Path, secs: u32) {
     let (w, h) = (320, 180);
     ff::init().unwrap();
     let mut octx = ff::format::output(path).unwrap();
-    let codec = ff::encoder::find(ff::codec::Id::MPEG4).expect("mpeg4 encoder");
+    // libx264: the bundled FFmpeg has no MPEG-4 encoder.
+    let codec = ff::encoder::find_by_name("libx264").expect("libx264 encoder");
     let global = octx
         .format()
         .flags()
@@ -406,7 +407,10 @@ fn video_clip(path: &Path, secs: u32) {
     if global {
         enc.set_flags(ff::codec::Flags::GLOBAL_HEADER);
     }
-    let mut enc = enc.open_as(codec).unwrap();
+    let mut opts = ff::Dictionary::new();
+    opts.set("preset", "ultrafast");
+    opts.set("tune", "zerolatency");
+    let mut enc = enc.open_as_with(codec, opts).unwrap();
     let index = {
         let mut ost = octx.add_stream(codec).unwrap();
         ost.set_parameters(&enc);
