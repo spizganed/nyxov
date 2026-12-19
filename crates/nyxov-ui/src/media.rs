@@ -2,12 +2,14 @@
 //! the video decoder of the player. Everything here runs off the UI thread.
 //!
 //! The player decodes with the GPU when it can (NVDEC through CUDA, else
-//! VA-API) and copies each frame to memory. Then swscale scales it to the
-//! size on screen and converts it to BGRA, and GPUI gets one image for each
-//! frame. Without a GPU decoder the CPU decodes. The audio of the player
-//! is in `playback`.
+//! VA-API). The GPU also scales each frame to the size on screen and
+//! converts it to BGRA (`scale_cuda`, `scale_vaapi`), so only that picture
+//! is copied to memory; GPUI gets one image for each frame. Without that
+//! (CPU decode, D3D11VA, a filter that fails) the frame is copied to memory
+//! and swscale scales and converts it. The audio of the player is in
+//! `playback`.
 
-use std::ffi::{c_int, c_void};
+use std::ffi::{CString, c_int, c_void};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Once};
@@ -337,6 +339,185 @@ impl VideoInput {
     }
 }
 
+/// Scales GPU frames to the size on screen and converts them to BGRA on
+/// the GPU, then copies only that picture to memory.
+struct GpuScale {
+    api: HwDecode,
+    /// Source size and the largest output size of `graph`.
+    key: (u32, u32, (u32, u32)),
+    graph: Option<HwGraph>,
+    hw_out: frame::Video,
+    /// The BGRA picture in memory, reused for every frame.
+    out: frame::Video,
+}
+
+impl GpuScale {
+    /// `None` for an API without a GPU scaler that gives BGRA.
+    fn new(api: Option<HwDecode>) -> Option<Self> {
+        match api? {
+            HwDecode::Cuda | HwDecode::Vaapi => Some(Self {
+                api: api?,
+                key: (0, 0, (0, 0)),
+                graph: None,
+                hw_out: frame::Video::empty(),
+                out: frame::Video::empty(),
+            }),
+            HwDecode::D3d11va => None,
+        }
+    }
+
+    fn run(&mut self, f: &frame::Video, max: (u32, u32)) -> Result<&frame::Video, MediaError> {
+        let key = (f.width(), f.height(), max);
+        if self.graph.is_none() || self.key != key {
+            let (w, h) = fit((key.0, key.1), max);
+            let chain = match self.api {
+                HwDecode::Cuda => format!("scale_cuda=w={w}:h={h}:format=bgra"),
+                _ => format!("scale_vaapi=w={w}:h={h}:format=bgra"),
+            };
+            self.graph = None;
+            self.graph = Some(HwGraph::new(f, &chain)?);
+            self.key = key;
+        }
+        let graph = self.graph.as_ref().expect("graph set above");
+        // SAFETY: `f` is a valid GPU frame of the frames context the graph
+        // was made for (the key covers its size). KEEP_REF leaves `f` to the
+        // caller. The frames are unreffed before reuse.
+        unsafe {
+            av_ok(
+                ffi::av_buffersrc_add_frame_flags(
+                    graph.src,
+                    f.as_ptr().cast_mut(),
+                    ffi::AV_BUFFERSRC_FLAG_KEEP_REF as c_int,
+                ),
+                "av_buffersrc_add_frame_flags",
+            )?;
+            ffi::av_frame_unref(self.hw_out.as_mut_ptr());
+            av_ok(
+                ffi::av_buffersink_get_frame(graph.sink, self.hw_out.as_mut_ptr()),
+                "av_buffersink_get_frame",
+            )?;
+            ffi::av_frame_unref(self.out.as_mut_ptr());
+            let rc = ffi::av_hwframe_transfer_data(self.out.as_mut_ptr(), self.hw_out.as_ptr(), 0);
+            ffi::av_frame_unref(self.hw_out.as_mut_ptr());
+            av_ok(rc, "av_hwframe_transfer_data")?;
+        }
+        if self.out.format() != Pixel::BGRA {
+            return Err(err("the GPU scaler gave no BGRA"));
+        }
+        Ok(&self.out)
+    }
+}
+
+fn av_ok(rc: c_int, what: &str) -> Result<(), MediaError> {
+    if rc < 0 {
+        return Err(err(&format!("{what}: {}", ff::Error::from(rc))));
+    }
+    Ok(())
+}
+
+/// A filter graph from the GPU frames of `f` through `chain`.
+struct HwGraph {
+    graph: *mut ffi::AVFilterGraph,
+    src: *mut ffi::AVFilterContext,
+    sink: *mut ffi::AVFilterContext,
+}
+
+impl HwGraph {
+    fn new(f: &frame::Video, chain: &str) -> Result<Self, MediaError> {
+        // SAFETY: plain libavfilter setup. The graph owns the filters, and
+        // `Drop` frees it, also on an early error return. `f` is a valid
+        // GPU frame; the buffer source takes its own reference to the
+        // frames context.
+        unsafe {
+            let graph = ffi::avfilter_graph_alloc();
+            if graph.is_null() {
+                return Err(err("avfilter_graph_alloc failed"));
+            }
+            let mut g = Self {
+                graph,
+                src: std::ptr::null_mut(),
+                sink: std::ptr::null_mut(),
+            };
+            g.src = ffi::avfilter_graph_alloc_filter(
+                graph,
+                ffi::avfilter_get_by_name(c"buffer".as_ptr()),
+                c"in".as_ptr(),
+            );
+            if g.src.is_null() {
+                return Err(err("no buffer filter"));
+            }
+            let par = ffi::av_buffersrc_parameters_alloc();
+            if par.is_null() {
+                return Err(err("av_buffersrc_parameters_alloc failed"));
+            }
+            let raw = f.as_ptr();
+            (*par).format = (*raw).format;
+            (*par).width = (*raw).width;
+            (*par).height = (*raw).height;
+            (*par).time_base = ffi::AVRational {
+                num: 1,
+                den: 1_000_000,
+            };
+            (*par).sample_aspect_ratio = ffi::AVRational { num: 1, den: 1 };
+            (*par).color_space = (*raw).colorspace;
+            (*par).color_range = (*raw).color_range;
+            (*par).hw_frames_ctx = (*raw).hw_frames_ctx;
+            let rc = ffi::av_buffersrc_parameters_set(g.src, par);
+            ffi::av_free(par.cast());
+            av_ok(rc, "av_buffersrc_parameters_set")?;
+            av_ok(
+                ffi::avfilter_init_str(g.src, std::ptr::null()),
+                "buffer init",
+            )?;
+            av_ok(
+                ffi::avfilter_graph_create_filter(
+                    &mut g.sink,
+                    ffi::avfilter_get_by_name(c"buffersink".as_ptr()),
+                    c"out".as_ptr(),
+                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                    graph,
+                ),
+                "buffersink",
+            )?;
+            let mut outputs = ffi::avfilter_inout_alloc();
+            let mut inputs = ffi::avfilter_inout_alloc();
+            if outputs.is_null() || inputs.is_null() {
+                ffi::avfilter_inout_free(&mut outputs);
+                ffi::avfilter_inout_free(&mut inputs);
+                return Err(err("avfilter_inout_alloc failed"));
+            }
+            (*outputs).name = ffi::av_strdup(c"in".as_ptr());
+            (*outputs).filter_ctx = g.src;
+            (*inputs).name = ffi::av_strdup(c"out".as_ptr());
+            (*inputs).filter_ctx = g.sink;
+            let chain = CString::new(chain).map_err(|_| err("bad filter chain"))?;
+            let rc = ffi::avfilter_graph_parse_ptr(
+                graph,
+                chain.as_ptr(),
+                &mut inputs,
+                &mut outputs,
+                std::ptr::null_mut(),
+            );
+            ffi::avfilter_inout_free(&mut outputs);
+            ffi::avfilter_inout_free(&mut inputs);
+            av_ok(rc, "avfilter_graph_parse_ptr")?;
+            av_ok(
+                ffi::avfilter_graph_config(graph, std::ptr::null_mut()),
+                "avfilter_graph_config",
+            )?;
+            Ok(g)
+        }
+    }
+}
+
+impl Drop for HwGraph {
+    fn drop(&mut self) {
+        // SAFETY: the graph and its filters belong to this value.
+        unsafe { ffi::avfilter_graph_free(&mut self.graph) };
+    }
+}
+
 /// Converts decoded frames to packed pixels of one size.
 struct Converter {
     /// Source format and size, and the largest output size.
@@ -363,7 +544,8 @@ impl Converter {
                 format,
                 out.0,
                 out.1,
-                scaling::Flags::BILINEAR,
+                // Area: cheaper than bilinear for a smaller picture, and sharper.
+                scaling::Flags::AREA,
             )?;
             let dst = frame::Video::new(format, out.0, out.1);
             *slot = Some(Converter { key, ctx, dst });
@@ -600,6 +782,7 @@ fn decode_loop(
         max,
     };
     let mut conv = None;
+    let mut gpu = GpuScale::new(info.hw);
     let mut f = frame::Video::empty();
     let mut opened = false;
 
@@ -617,6 +800,7 @@ fn decode_loop(
                 log::warn!("GPU decode failed ({e}); using the CPU");
                 input = VideoInput::open(path, 0, &[])?;
                 info.hw = None;
+                gpu = None;
                 st.eof = false;
                 // Keep a seek that came before the fallback. If it fails, the
                 // frames before `skip_before` are still skipped.
@@ -657,9 +841,24 @@ fn decode_loop(
             continue;
         }
         let max = st.max;
-        let bgra = {
-            let src = input.in_memory(&f)?;
-            Converter::run(&mut conv, src, Pixel::BGRA, max)?
+        let on_gpu = input.hw.is_some_and(|(_, format)| f.format() == format);
+        let scaled = match gpu.as_mut().filter(|_| on_gpu).map(|g| g.run(&f, max)) {
+            Some(Err(e)) => {
+                log::warn!("GPU scaling failed ({}); using swscale", e.0);
+                false
+            }
+            Some(Ok(_)) => true,
+            None => false,
+        };
+        if !scaled && on_gpu {
+            gpu = None;
+        }
+        let bgra = match gpu.as_ref().filter(|_| scaled) {
+            Some(g) => &g.out,
+            None => {
+                let src = input.in_memory(&f)?;
+                Converter::run(&mut conv, src, Pixel::BGRA, max)?
+            }
         };
         let Some(buffer) = image::RgbaImage::from_raw(bgra.width(), bgra.height(), packed(bgra, 4))
         else {

@@ -25,7 +25,8 @@ export PKG_CONFIG_PATH=$DEPS/lib/pkgconfig
 export CFLAGS="-O2 -fPIC"
 
 echo "== build deps"
-PKGS=(build-essential ca-certificates cmake curl meson nasm ninja-build pkg-config xz-utils)
+# clang: --enable-cuda-llvm compiles the scale_cuda kernels to PTX.
+PKGS=(build-essential ca-certificates clang cmake curl meson nasm ninja-build pkg-config xz-utils)
 if [ "$OS" = linux ]; then
     PKGS+=(libdrm-dev libva-dev patchelf zlib1g-dev)
 else
@@ -127,8 +128,9 @@ DECODERS=(h264 hevc av1 libdav1d opus aac vp9)
 HWACCELS=(h264_nvdec hevc_nvdec av1_nvdec)
 PARSERS=(h264 hevc av1 opus aac vp9)
 BSFS=(extract_extradata aac_adtstoasc vp9_superframe)
-# testsrc2: test clips (`ffmpeg -filter_complex testsrc2=...`).
-FILTERS=(buffer buffersink format null scale aresample testsrc2)
+# testsrc2: test clips (`ffmpeg -filter_complex testsrc2=...`). scale_cuda:
+# the player scales and converts NVDEC frames on the GPU.
+FILTERS=(buffer buffersink format null scale aresample testsrc2 scale_cuda)
 if [ "$OS" = linux ]; then
     ENCODERS+=(h264_vaapi hevc_vaapi av1_vaapi)
     HWACCELS+=(h264_vaapi hevc_vaapi av1_vaapi)
@@ -139,6 +141,7 @@ if [ "$OS" = linux ]; then
         --build-suffix=-nyxov)
 else
     ENCODERS+=(h264_amf hevc_amf av1_amf h264_qsv hevc_qsv av1_qsv h264_mf)
+    FILTERS+=(scale_d3d11)
     # The d3d11va2 hwaccels live in objects that only the d3d11va ones build.
     HWACCELS+=(h264_d3d11va h264_d3d11va2 hevc_d3d11va hevc_d3d11va2 av1_d3d11va av1_d3d11va2)
     # -static: libgcc, libstdc++ (libvpl) and winpthread go into the DLLs.
@@ -163,7 +166,7 @@ CONFIGURE=(
     --enable-bsf="$(csv "${BSFS[@]}")"
     --enable-filter="$(csv "${FILTERS[@]}")"
     --enable-libx264 --enable-libdav1d --enable-libsvtav1 --enable-libopus
-    --enable-ffnvcodec --enable-cuda --enable-nvenc --enable-nvdec
+    --enable-ffnvcodec --enable-cuda --enable-nvenc --enable-nvdec --enable-cuda-llvm
     "${OS_FLAGS[@]}"
 )
 fetch FFMPEG
