@@ -56,20 +56,20 @@ It uses the network only for:
 
 How much in-game FPS each recorder costs while its replay buffer runs, and what it uses itself. Lower cost is better.
 
-Test PC: Ryzen 5 5600X, RTX 2060, 16 GB RAM, 1920x1080 monitor. Game: Counter-Strike 2, the "CS2 FPS BENCHMARK DUST2" workshop map (a fixed flythrough, the same on both systems), Medium settings, uncapped FPS. Revry and OBS record with the same settings: HEVC NVENC, constant QP 22, preset p5, 2 B-frames, 30 s buffer, Opus audio, MKV. Runs alternate between no recorder, Revry and OBS. CPU is the share of one core.
+Test PC: Ryzen 5 5600X, RTX 2060, 16 GB RAM, 1920x1080 monitor. Game: Counter-Strike 2, the "CS2 FPS BENCHMARK DUST2" workshop map (a fixed flythrough, the same on both systems), Medium settings, uncapped FPS. Revry and OBS record with the same settings: HEVC NVENC, constant QP 22, preset p5, 2 B-frames, 30 s buffer, Opus audio, MKV. Runs alternate between no recorder, Revry and OBS. Both run in the tray with their windows closed (with the Revry window open, add about 120 MB for the UI). CPU is the share of one core.
 
 **Windows 11** (no recorder: 360.5 FPS, 1% low 163.4)
 
 | Recorder | FPS cost | 1% low cost | CPU | RAM (private) |
 |---|---|---|---|---|
-| **Revry 0.2.0** (7 runs) | **-8.7%** | **-13.9%** | **4-5%** | **472 MB** |
+| **Revry 0.2.0** (in the tray, 7 runs) | **-8.7%** | **-13.9%** | **4-5%** | **472 MB** |
 | OBS Studio 33 (in the tray, 2 runs) | -9.2% | -13.8% | 12% | 544 MB |
 
 **Linux (CachyOS, KDE Plasma 6 Wayland)** (no recorder: 232.2 FPS, 1% low 99.6)
 
 | Recorder | FPS cost | 1% low cost | CPU | RAM (PSS) |
 |---|---|---|---|---|
-| **Revry 0.2.0** (3 runs) | **-10.0%** | **-9.0%** | **5%** | **389 MB** |
+| **Revry 0.2.0** (in the tray, 3 runs) | **-10.0%** | **-9.0%** | **5%** | **389 MB** |
 | OBS Studio 33 (in the tray, 3 runs) | -15.0% | -13.5% | 46% | 590 MB |
 
 On Windows both recorders capture through Windows.Graphics.Capture and encode on NVENC, so their FPS cost is the same; Revry uses less than half the CPU and less memory. On Linux both capture through the desktop's screen-sharing portal, which accounts for most of the cost there. Saving a clip in the middle of a run costs no measurable FPS. A 2-hour run with a save every 10 minutes keeps memory flat.
