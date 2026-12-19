@@ -98,3 +98,16 @@ The automation for both systems is in [tools/bench](../tools/bench/README.md): t
 ## Results
 
 The current tables are in the [README](../README.md#benchmarks) and on the [site](https://spizganed.github.io/nyxov/#benchmarks).
+
+### UI window cost (Linux)
+
+2026-12-19, CachyOS, KDE Plasma Wayland, RTX 2060 (driver 620), FFmpeg 9.1 bundle. The library shows 3 clips and nobody touches it. Each state is 30 s of `nvidia-smi` samples every 0.5 s, plus CPU time from `/proc`. The baseline already includes a running replay buffer.
+
+| State | GPU | Power | GPU clock | UI CPU | KWin CPU |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| No UI | 38.4 % | 42.8 W | 1467 MHz | - | 15 % |
+| UI focused | 38.6 % | 42.8 W | 1464 MHz | < 1 % | 16 % |
+| UI behind another window | 38.5 % | 42.9 W | 1465 MHz | < 1 % | 16 % |
+| UI minimized | 38.6 % | 42.7 W | 1466 MHz | < 1 % | 15 % |
+
+An idle window costs no measurable GPU or CPU, in focus or not. Playback and scrolling are not measured yet. Windows is not measured yet.
