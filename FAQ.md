@@ -27,6 +27,8 @@ When no key is bound, `revry-ui` shows "Save key not bound" and the bind line fo
 
 Per-GPU defaults live in `profiles/gpus/`. Pull requests are welcome. See `CONTRIBUTING.md`.
 
+All benchmark numbers so far come from one PC: Ryzen 5 5600X, RTX 2060, Windows 11 and CachyOS with KDE Plasma. AMD and Intel GPUs have not been measured yet. If you run one, a `revry doctor --report` file in an issue helps the most.
+
 ## Why does Revry save as MKV by default?
 
 MKV survives a crash during a buffer flush. It also holds many Opus audio tracks. Trim and track mute use stream copy, so they do not re-encode. Use Shrink to make a small MP4, MKV or WebM file for sharing.
@@ -38,6 +40,20 @@ Revry is local-first. It sends no data to Revry servers. Clips leave your PC onl
 ## How does Revry work on Windows?
 
 Windows 11 is fully supported, from the same codebase and with the same features as Linux. Revry captures with Windows Graphics Capture by default (DXGI Desktop Duplication as a fallback), records per-app audio with WASAPI process loopback plus your mic, and registers the save key with `RegisterHotKey`. It finds running games with a Toolhelp process scan: no DLL injection, no hooks and no `OpenProcess`, so it is anti-cheat safe. The per-user installer (`Revry-<ver>-windows-x64-setup.exe`) bundles the FFmpeg 8 DLLs.
+
+## How does Revry compare to Medal, the NVIDIA App, SteelSeries GG and OBS?
+
+On Windows 11 in Counter-Strike 2, Revry and OBS Studio 33 cost about the same FPS (-8.7 % and -9.2 %). Revry uses 4-5 % of one CPU core against 12 % and 472 MB of memory against 544 MB, both in the tray. The Revry window adds about 120 MB while it is open and nothing once you close it, because the UI is a separate process.
+
+An older round (Revry 0.1.0, Valorant) measured the others: SteelSeries GG Moments 1897 MB, Medal.tv 1525 MB, NVIDIA App 892 MB. Those runs used another game and setup, so compare them with care. The method and all numbers are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+
+## Can Revry save clips on kills, or name clips after the game event?
+
+No. That needs game memory reads, injected code or a game-specific API, and Revry stays outside the game so anti-cheat has nothing to flag. Clips are named by date and time. You can rename and star them in the library.
+
+## What is the license?
+
+Revry is MIT. The Windows installer bundles the FFmpeg 8 DLLs from BtbN's GPL build, with their license (`FFmpeg-LICENSE.txt`) and source link (`FFmpeg-SOURCE.txt`) in the install folder. On Linux, Revry links the FFmpeg your system provides.
 
 ## How do I report a bug?
 
