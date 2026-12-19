@@ -199,10 +199,17 @@ pub fn pipeline_spec(opts: &Options) -> (Result<PipelineSpec, String>, DaemonInf
             let active = resolve(opts.config.profile.as_deref())
                 .map(|p| finalize_profile(p, &opts.config.encode, max))
                 .ok_or_else(|| {
+                    let path = revry_core::config::config_path();
+                    if gpus.is_empty() {
+                        return format!(
+                            "no GPU found (turn on software encoding, or set `profile` in {})",
+                            path.display()
+                        );
+                    }
                     format!(
                         "no GPU profile for {:?} (set `profile` in {})",
                         gpus.iter().map(|g| g.pci_id()).collect::<Vec<_>>(),
-                        revry_core::config::config_path().display()
+                        path.display()
                     )
                 });
             if let Ok(p) = &active {
