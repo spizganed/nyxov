@@ -27,7 +27,7 @@ Linux and Windows are both first-class: one codebase, native capture on each, th
 Fast and light on every system, by using what each platform already does best, without cutting features or a polished UI to get there.
 
 - **Native paths everywhere.** Windows: Windows.Graphics.Capture, WASAPI per-app audio, RegisterHotKey. Linux: the desktop's ScreenCast portal with zero-copy DMA-BUF frames, PipeWire per-app audio, the GlobalShortcuts portal (X11 and evdev as fallbacks).
-- **Hardware encoding.** NVENC on NVIDIA, VA-API on Linux and AMF or Quick Sync on Windows for AMD and Intel. The replay buffer stays in memory as encoded video, not raw frames.
+- **Hardware encoding.** NVENC on NVIDIA, VA-API on Linux and AMF or Quick Sync on Windows for AMD and Intel (AMD and Intel not tested yet). The replay buffer stays in memory as encoded video, not raw frames.
 - **Nothing in the game.** No overlay, no injection, no hooks: Revry records the screen the way the desktop shares it.
 - **A real app, not a debug panel.** Clip editor, per-app audio tracks, shrink to size, share links, a library, themes and 18 languages, on a GPU-drawn UI that costs nothing when its window is closed.
 - **Measured, not claimed.** Every performance number comes from a repeatable benchmark on both systems ([method](docs/BENCHMARKS.md)).
@@ -43,7 +43,7 @@ It uses the network only for:
 ## Features
 
 **Recording**
-- **Hardware encoding on any GPU:** NVIDIA (NVENC), AMD and Intel. H.264, HEVC or AV1, with tuned defaults for your GPU.
+- **Hardware encoding on any GPU:** NVIDIA (NVENC), AMD and Intel (AMD and Intel not tested yet). H.264, HEVC or AV1, with tuned defaults for your GPU.
 - **Native capture:** PipeWire screen capture on Wayland, X11 capture, and Windows Graphics Capture on Windows by default (DXGI Desktop Duplication as a fallback). No DLL injection or hooks, so anti-cheat stays happy.
 - **Per-app audio tracks:** game, voice chat, mic and background apps each get their own track, on Linux (PipeWire) and Windows 11 (WASAPI process loopback). Exclude any app you never want recorded. Each track stays continuous through silence, so audio and video stay in sync.
 - **Global save key:** `Alt+F10` by default (`Alt+F9` on GNOME). A short chime and a notification confirm each clip.
@@ -117,14 +117,14 @@ Both update themselves from inside the app. The AppImage runs on most distributi
 | System | Download | Install |
 | --- | --- | --- |
 | Arch, CachyOS, EndeavourOS, Manjaro | `revry.PKGBUILD` | The command below |
-| Ubuntu 26.04+, Debian testing / sid | `revry_<ver>_amd64.deb` | `sudo apt install ./revry_<ver>_amd64.deb` |
-| Fedora 43–44 (with [RPM Fusion](https://rpmfusion.org/Configuration)) | `revry-<ver>-1.x86_64.rpm` | `sudo dnf install ./revry-<ver>-1.x86_64.rpm` |
+| Ubuntu 26.04+, Debian testing / sid (not tested yet) | `revry_<ver>_amd64.deb` | `sudo apt install ./revry_<ver>_amd64.deb` |
+| Fedora 43–44 (with [RPM Fusion](https://rpmfusion.org/Configuration)) (not tested yet) | `revry-<ver>-1.x86_64.rpm` | `sudo dnf install ./revry-<ver>-1.x86_64.rpm` |
 
 - **Arch:** there is no AUR package yet (AUR sign-ups are locked). This builds a pacman package from the latest release with its dependencies; run it again to update:
   ```sh
   mkdir -p ~/revry-pkg && cd ~/revry-pkg && curl -fLo PKGBUILD https://github.com/spizganed/revry/releases/latest/download/revry.PKGBUILD && makepkg -si
   ```
-- **Flatpak:** not on Flathub yet. Build it locally with [docs/INSTALL.md](docs/INSTALL.md#flatpak).
+- **Flatpak:** not on Flathub yet, not tested yet. Build it locally with [docs/INSTALL.md](docs/INSTALL.md#flatpak).
 - **More:** [docs/INSTALL.md](docs/INSTALL.md) covers RPM Fusion on Fedora, the Linux tarball, the save key per desktop and `config.toml`. [docs/BUILD.md](docs/BUILD.md) covers building from source.
 
 ## Uninstall

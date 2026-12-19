@@ -39,6 +39,8 @@ chmod +x Revry-<ver>-x86_64.AppImage
 
 ### Ubuntu 26.04 / Debian (`.deb`)
 
+> Not tested yet.
+
 ```sh
 sudo apt install ./revry_<ver>_amd64.deb
 ```
@@ -46,6 +48,8 @@ sudo apt install ./revry_<ver>_amd64.deb
 `apt` pulls all required runtime dependencies automatically.
 
 ### Fedora 43–44 (`.rpm`)
+
+> Not tested yet.
 
 Enable [RPM Fusion](https://rpmfusion.org/Configuration) (`rpmfusion-free` and `rpmfusion-nonfree`) so `dnf` can install `ffmpeg-libs`, then install the package:
 
@@ -80,6 +84,8 @@ makepkg -si
 ```
 
 ### Flatpak
+
+> Not tested yet.
 
 A Flatpak manifest lives in `packaging/linux/flatpak/dev.revry.Revry.yml`. To build and install it locally:
 
@@ -125,12 +131,12 @@ Revry links against FFmpeg 8 (`libavcodec` 62) in prebuilt Linux binaries:
 ## Save key per desktop
 
 - **KDE Plasma:** The `GlobalShortcuts` portal binds `Alt+F10`. Click **Change shortcut** in Revry Settings (or change it in Plasma System Settings).
-- **GNOME:** The portal binds the key (requires `gnome-control-center`; without it, bind `revry clip` in **Settings → Keyboard**). Because GNOME uses `Alt+F10` for "Toggle maximization", the default save key on GNOME is `Alt+F9`. If your save key conflicts with a GNOME shortcut, the app footer and `revry doctor` will warn you.
-- **Hyprland:** Add to `hyprland.conf`:
+- **GNOME** (not tested yet): The portal binds the key (requires `gnome-control-center`; without it, bind `revry clip` in **Settings → Keyboard**). Because GNOME uses `Alt+F10` for "Toggle maximization", the default save key on GNOME is `Alt+F9`. If your save key conflicts with a GNOME shortcut, the app footer and `revry doctor` will warn you.
+- **Hyprland** (not tested yet): Add to `hyprland.conf`:
   ```conf
   bind = ALT, F10, global, dev.revry.Revry:save-clip
   ```
-- **sway:** Add to your sway config (sway has no `GlobalShortcuts` portal):
+- **sway** (not tested yet): Add to your sway config (sway has no `GlobalShortcuts` portal):
   ```conf
   bindsym Alt+F10 exec revry clip
   ```

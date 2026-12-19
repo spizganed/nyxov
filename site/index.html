@@ -53,7 +53,7 @@
 <h2>Features</h2>
 <p class="sub">A ShadowPlay-style replay buffer that runs the same on Linux and Windows, written in Rust.</p>
 <div class="grid">
-<div class="card"><h3>Hardware encoding on any GPU</h3><p>NVIDIA (NVENC), AMD and Intel. H.264, HEVC or AV1, with tuned defaults for your GPU.</p></div>
+<div class="card"><h3>Hardware encoding on any GPU</h3><p>NVIDIA (NVENC), AMD and Intel (AMD and Intel not tested yet). H.264, HEVC or AV1, with tuned defaults for your GPU.</p></div>
 <div class="card"><h3>Native capture, no injection</h3><p>PipeWire screen capture on Wayland, X11 capture, and Windows Graphics Capture on Windows by default (DXGI Desktop Duplication as a fallback). No DLL injection or hooks, so anti-cheat stays happy.</p></div>
 <div class="card"><h3>Per-app audio tracks</h3><p>Game, voice chat, mic and background apps each get their own track, through PipeWire on Linux and WASAPI process loopback on Windows 11. Exclude any app you never want recorded. Tracks stay continuous through silence, so audio and video stay in sync.</p></div>
 <div class="card"><h3>One global save key</h3><p><code>Alt+F10</code> by default (<code>Alt+F9</code> on GNOME). A short chime and a notification confirm each clip.</p></div>
@@ -77,7 +77,7 @@
 <tr><td>Linux</td><td class="me">Yes (Wayland, X11)</td><td>No</td><td>No</td><td>No</td><td>Yes</td></tr>
 <tr><td>Windows</td><td class="me">Yes (Windows 11)</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
 <tr><td>Open source</td><td class="me">Yes (MIT)</td><td>No</td><td>No</td><td>No</td><td>Yes (GPL)</td></tr>
-<tr><td>Works on any GPU</td><td class="me">Yes (NVIDIA, AMD, Intel)</td><td>Yes</td><td>Yes</td><td>NVIDIA only</td><td>Yes</td></tr>
+<tr><td>Works on any GPU</td><td class="me">Yes (NVIDIA; AMD and Intel not tested yet)</td><td>Yes</td><td>Yes</td><td>NVIDIA only</td><td>Yes</td></tr>
 <tr><td>Account required</td><td class="me">No</td><td>No (optional login)</td><td>Yes</td><td>No (optional login)</td><td>No</td></tr>
 <tr><td>In-game overlay or injection</td><td class="me">None</td><td>Game capture hook</td><td>Overlay</td><td>Overlay</td><td>Game capture hook (optional)</td></tr>
 <tr><td>Per-app audio tracks</td><td class="me">Built in</td><td>Game, chat and mic only</td><td>Game, mic and Discord only</td><td>Game and mic only</td><td>Manual source setup</td></tr>
@@ -128,8 +128,8 @@
 <tbody>
 <tr><td>Windows 11</td><td><code>Revry-&lt;ver&gt;-windows-x64-setup.exe</code></td><td>Run the installer</td></tr>
 <tr><td>Linux (recommended)</td><td><code>Revry-&lt;ver&gt;-x86_64.AppImage</code></td><td><code>chmod +x Revry-*.AppImage &amp;&amp; ./Revry-*.AppImage</code></td></tr>
-<tr><td>Ubuntu 26.04+, Debian testing</td><td><code>revry_&lt;ver&gt;_amd64.deb</code></td><td><code>sudo apt install ./revry_&lt;ver&gt;_amd64.deb</code></td></tr>
-<tr><td>Fedora 43–44 (RPM Fusion)</td><td><code>revry-&lt;ver&gt;-1.x86_64.rpm</code></td><td><code>sudo dnf install ./revry-&lt;ver&gt;-1.x86_64.rpm</code></td></tr>
+<tr><td>Ubuntu 26.04+, Debian testing (not tested yet)</td><td><code>revry_&lt;ver&gt;_amd64.deb</code></td><td><code>sudo apt install ./revry_&lt;ver&gt;_amd64.deb</code></td></tr>
+<tr><td>Fedora 43–44 (RPM Fusion) (not tested yet)</td><td><code>revry-&lt;ver&gt;-1.x86_64.rpm</code></td><td><code>sudo dnf install ./revry-&lt;ver&gt;-1.x86_64.rpm</code></td></tr>
 </tbody></table></div>
 <p class="fine">The AppImage needs a recent glibc and bundles FFmpeg 8. Ubuntu 24.04 and Debian 13 are too old for it. Packages are not in distribution repositories, so your system updater will not update them.</p>
 <p>Arch, CachyOS, EndeavourOS and Manjaro build a native package from the latest release:</p>
