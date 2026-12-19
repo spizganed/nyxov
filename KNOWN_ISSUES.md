@@ -11,7 +11,6 @@ Problems we know about in the current version, and what to do about them. Found 
 
 ## Linux
 
-- **Switching HDR on or off while Revry records may crash KWin on NVIDIA.** We are testing this. Until then, change HDR with Revry stopped.
 - **Fedora 45 and newer ship FFmpeg 9, which the `.rpm` does not support.** Use the AppImage or build from source.
 - **Ubuntu 24.04 and Debian 13 are too old** for the AppImage and the `.deb`.
 - **No AUR or Flathub package yet.** Use the `revry.PKGBUILD` from the release or build the Flatpak locally ([docs/INSTALL.md](docs/INSTALL.md)).
