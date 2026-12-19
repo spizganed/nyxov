@@ -131,12 +131,16 @@ Revry links against FFmpeg 8 (`libavcodec` 62) in prebuilt Linux binaries:
 ## Save key per desktop
 
 - **KDE Plasma:** The `GlobalShortcuts` portal binds `Alt+F10`. Click **Change shortcut** in Revry Settings (or change it in Plasma System Settings).
-- **GNOME** (not tested yet): The portal binds the key (requires `gnome-control-center`; without it, bind `revry clip` in **Settings → Keyboard**). Because GNOME uses `Alt+F10` for "Toggle maximization", the default save key on GNOME is `Alt+F9`. If your save key conflicts with a GNOME shortcut, the app footer and `revry doctor` will warn you.
-- **Hyprland** (not tested yet): Add to `hyprland.conf`:
+- **GNOME:** The portal binds the key (requires `gnome-control-center`; without it, bind `revry clip` in **Settings → Keyboard**). Because GNOME uses `Alt+F10` for "Toggle maximization", the default save key on GNOME is `Alt+F9`. GNOME also uses `Alt+F7` and `Alt+F8` for move and resize, so the toggle keys default to `Alt+F11` (buffer) and `Alt+F12` (recording) there. If your save key conflicts with a GNOME shortcut, the app footer and `revry doctor` will warn you. In our GNOME 51 test the portal bound the keys but GNOME did not pass the key presses on; a shortcut that runs `revry clip` in Settings > Keyboard worked.
+- **Hyprland:** Add to `hyprland.lua` (Hyprland 0.57 and newer):
+  ```lua
+  hl.bind("ALT + F10", hl.dsp.global("dev.revry.Revry:save-clip"))
+  ```
+  or to `hyprland.conf` (older versions):
   ```conf
   bind = ALT, F10, global, dev.revry.Revry:save-clip
   ```
-- **sway** (not tested yet): Add to your sway config (sway has no `GlobalShortcuts` portal):
+- **sway:** Add to your sway config (sway has no `GlobalShortcuts` portal):
   ```conf
   bindsym Alt+F10 exec revry clip
   ```

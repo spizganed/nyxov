@@ -6,11 +6,13 @@ Problems we know about in the current version, and what to do about them. Found 
 
 - **AMD and Intel GPUs are not tested yet.** All testing so far ran on an NVIDIA RTX 2060. On Linux, the VA-API encoder does not yet use the GPU that captures the screen, so a PC with two GPUs (for example a laptop with integrated and dedicated graphics) may encode on the wrong one.
 - **AV1 hardware encoding is not tested yet.** It needs an RTX 40, RX 7000 or Intel Arc GPU.
-- **Desktops other than KDE Plasma are not tested yet:** GNOME, Hyprland, sway and X11 sessions.
+- **Only some desktops are tested:** KDE Plasma, GNOME, Hyprland, sway and Cinnamon (X11), all on CachyOS with NVIDIA.
 - **Windows 10 is not supported.** Per-app audio tracks need Windows 11.
 
 ## Linux
 
+- **Hyprland sends no frames while nothing on the screen changes.** A clip saved from a still desktop can have sound but no picture. In a game or a video it works.
+- **GNOME: the save key from the portal did not fire in our test** (GNOME 51). Revry shows the binding, but GNOME did not pass the key presses on. Bind a shortcut that runs `revry clip` in Settings > Keyboard instead.
 - **Fedora 45 and newer ship FFmpeg 9, which the `.rpm` does not support.** Use the AppImage or build from source.
 - **Ubuntu 24.04 and Debian 13 are too old** for the AppImage and the `.deb`.
 - **No AUR or Flathub package yet.** Use the `revry.PKGBUILD` from the release or build the Flatpak locally ([docs/INSTALL.md](docs/INSTALL.md)).
