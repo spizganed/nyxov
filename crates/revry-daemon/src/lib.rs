@@ -191,7 +191,8 @@ pub fn pipeline_spec(opts: &Options) -> (Result<PipelineSpec, String>, DaemonInf
             // The probe opens real encoders: run it once here, before the
             // recording encoder opens. Both profiles below use this result.
             revry_core::logger::startup_mark("gpus");
-            let caps = gpu.and_then(|g| g.vendor()).and_then(revry_encode::probe);
+            let caps = gpu
+                .and_then(|g| revry_encode::probe_cached(g.vendor()?, (g.vendor_id, g.device_id)));
             revry_core::logger::startup_mark("encoder probe");
             let max = caps.as_ref().map(|c| c.max_bframes);
             let chosen = gpu.map(std::slice::from_ref).unwrap_or_default();

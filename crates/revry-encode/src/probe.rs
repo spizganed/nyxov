@@ -9,6 +9,7 @@
 //! the recording encoder opens. This keeps at most one NVENC session open,
 //! which the NVIDIA 620 driver needs (see the lock in `tests/hardware.rs`).
 
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use revry_core::Vendor;
@@ -42,6 +43,78 @@ pub fn probe(vendor: Vendor) -> Option<EncoderCaps> {
         }
         caps
     })
+}
+
+const CACHE_FILE: &str = "encoder-caps.txt";
+
+fn cache_path() -> PathBuf {
+    revry_core::config::state_dir().join(CACHE_FILE)
+}
+
+/// Driver version where reading it is cheap: the kernel release and the
+/// What the cached caps depend on. Any change makes the cache a miss.
+fn cache_key(pci: (u16, u16)) -> String {
+    format!(
+        "revry={}\navcodec={}\ngpu={:04x}:{:04x}\ndriver={}",
+        env!("CARGO_PKG_VERSION"),
+        crate::avcodec_version(),
+        pci.0,
+        pci.1,
+        revry_core::gpu::driver_version(pci)
+    )
+}
+
+fn encode_caps(key: &str, c: &EncoderCaps) -> String {
+    format!(
+        "{key}\nh264={}\nhevc={}\nav1={}\nmax_bframes={}\n",
+        c.h264, c.hevc, c.av1, c.max_bframes
+    )
+}
+
+/// `None` on a key mismatch or any malformed content.
+fn decode_caps(key: &str, text: &str) -> Option<EncoderCaps> {
+    let rest = text.strip_prefix(key)?.strip_prefix('\n')?;
+    let mut lines = rest.lines();
+    let mut field = |name: &str| lines.next()?.strip_prefix(name)?.strip_prefix('=');
+    let h264 = field("h264")?.parse().ok()?;
+    let hevc = field("hevc")?.parse().ok()?;
+    let av1 = field("av1")?.parse().ok()?;
+    let max_bframes = field("max_bframes")?.parse().ok()?;
+    Some(EncoderCaps {
+        h264,
+        hevc,
+        av1,
+        max_bframes,
+    })
+}
+
+fn read_cache(path: &Path, key: &str) -> Option<EncoderCaps> {
+    decode_caps(key, &std::fs::read_to_string(path).ok()?)
+}
+
+/// [`probe`] with a cache in the state folder, keyed by GPU PCI id
+/// `(vendor, device)`, driver, libavcodec and Revry version. A miss probes
+/// and rewrites the cache. A probe with no result is not cached.
+pub fn probe_cached(vendor: Vendor, pci: (u16, u16)) -> Option<EncoderCaps> {
+    let (path, key) = (cache_path(), cache_key(pci));
+    if let Some(caps) = read_cache(&path, &key) {
+        log::info!("encoder probe: cached {caps:?}");
+        return Some(caps);
+    }
+    let caps = probe(vendor)?;
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Err(e) = std::fs::write(&path, encode_caps(&key, &caps)) {
+        log::warn!("encoder probe: cache not written: {e}");
+    }
+    Some(caps)
+}
+
+/// Delete the cache so the next start probes again. Call when the
+/// recording encoder fails to open.
+pub fn forget_cached() {
+    let _ = std::fs::remove_file(cache_path());
 }
 
 /// Build the caps from `opens(codec, b_frames)`. Pure: the tests give it a
@@ -94,6 +167,50 @@ fn opens(vendor: Vendor, backend: Backend, codec: Codec, b_frames: u32) -> bool 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const CAPS: EncoderCaps = EncoderCaps {
+        h264: true,
+        hevc: true,
+        av1: false,
+        max_bframes: 2,
+    };
+
+    #[test]
+    fn cache_round_trip_hits_on_same_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(CACHE_FILE);
+        let key = cache_key((0x10de, 0x2684));
+        std::fs::write(&path, encode_caps(&key, &CAPS)).unwrap();
+        assert_eq!(read_cache(&path, &key), Some(CAPS));
+    }
+
+    #[test]
+    fn cache_misses_on_other_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(CACHE_FILE);
+        std::fs::write(&path, encode_caps(&cache_key((0x10de, 0x2684)), &CAPS)).unwrap();
+        assert_eq!(read_cache(&path, &cache_key((0x10de, 0x2204))), None);
+        assert_eq!(read_cache(&path, "revry=0.0.0"), None);
+    }
+
+    #[test]
+    fn cache_misses_on_corrupt_or_missing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(CACHE_FILE);
+        let key = cache_key((1, 2));
+        assert_eq!(read_cache(&path, &key), None);
+        for bad in [
+            String::new(),
+            "garbage".into(),
+            format!("{key}\nh264=maybe\n"),
+            format!("{key}\nh264=true\nhevc=true\n"),
+        ] {
+            std::fs::write(&path, bad).unwrap();
+            assert_eq!(read_cache(&path, &key), None);
+        }
+        std::fs::write(&path, [0xff, 0xfe, 0x00]).unwrap();
+        assert_eq!(read_cache(&path, &key), None);
+    }
 
     #[test]
     fn nothing_opens_gives_none() {

@@ -33,7 +33,7 @@ pub use mux::{
     Container, RemuxOptions, StreamWriter, mute_tracks, remux, save, save_mkv, save_tagged,
     stream_title, trim,
 };
-pub use probe::probe;
+pub use probe::{forget_cached, probe, probe_cached};
 
 /// The libavcodec version Revry runs with: `major.minor.micro`.
 pub fn avcodec_version() -> String {

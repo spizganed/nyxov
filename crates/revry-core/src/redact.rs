@@ -50,15 +50,11 @@ impl Identity {
                 .and_then(|h| Path::new(h).file_name())
                 .map(|n| n.to_string_lossy().into_owned()),
         );
-        let mut hosts: Vec<String> = ["COMPUTERNAME", "HOSTNAME"]
+        let hosts: Vec<String> = ["COMPUTERNAME", "HOSTNAME"]
             .iter()
             .filter_map(|k| env(k))
+            .chain(unix_hostnames())
             .collect();
-        #[cfg(unix)]
-        {
-            hosts.extend(std::fs::read_to_string("/etc/hostname").ok());
-            hosts.extend(os_hostname());
-        }
         let mut id = Identity { home, users, hosts };
         id.clean();
         id
@@ -90,6 +86,23 @@ impl Identity {
                 }
             });
         }
+    }
+}
+
+/// The host name from `/etc/hostname` and the OS on Unix; none elsewhere
+/// (Windows has `COMPUTERNAME`).
+fn unix_hostnames() -> Vec<String> {
+    #[cfg(unix)]
+    {
+        std::fs::read_to_string("/etc/hostname")
+            .ok()
+            .into_iter()
+            .chain(os_hostname())
+            .collect()
+    }
+    #[cfg(not(unix))]
+    {
+        Vec::new()
     }
 }
 

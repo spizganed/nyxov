@@ -866,6 +866,8 @@ impl VideoSink<'_> {
                 }
                 Err(e) => {
                     log::error!("video: {e}");
+                    // The caps may be stale (driver update): probe next start.
+                    revry_encode::forget_cached();
                     return Encoded::Fatal;
                 }
             }

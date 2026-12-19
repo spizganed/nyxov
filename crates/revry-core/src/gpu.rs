@@ -200,6 +200,67 @@ fn dxgi_adapters() -> Vec<(u32, PciGpu)> {
     out
 }
 
+/// The graphics driver version of the PCI GPU `(vendor, device)`, for
+/// caches that must reset after a driver update. Windows: the user-mode
+/// driver version of its DXGI adapter (`a.b.c.d`). Linux: the kernel
+/// release and the GPU module version. Empty when unknown.
+pub fn driver_version(gpu: (u16, u16)) -> String {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIDevice, IDXGIFactory1};
+        use windows::core::Interface;
+        let Ok(factory) = (unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }) else {
+            return String::new();
+        };
+        for idx in 0.. {
+            let Ok(adapter) = (unsafe { factory.EnumAdapters1(idx) }) else {
+                break;
+            };
+            let Ok(desc) = (unsafe { adapter.GetDesc1() }) else {
+                continue;
+            };
+            if (desc.VendorId as u16, desc.DeviceId as u16) != gpu {
+                continue;
+            }
+            // SAFETY: a live adapter and the IID of a DXGI interface.
+            return match unsafe { adapter.CheckInterfaceSupport(&IDXGIDevice::IID) } {
+                Ok(v) => {
+                    let v = v as u64;
+                    format!(
+                        "{}.{}.{}.{}",
+                        v >> 48,
+                        (v >> 32) & 0xffff,
+                        (v >> 16) & 0xffff,
+                        v & 0xffff
+                    )
+                }
+                Err(_) => String::new(),
+            };
+        }
+        String::new()
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = gpu;
+        let read = |p: &str| {
+            std::fs::read_to_string(p)
+                .map(|s| s.trim().to_string())
+                .unwrap_or_default()
+        };
+        let module = ["nvidia", "amdgpu", "i915", "xe"]
+            .iter()
+            .map(|m| read(&format!("/sys/module/{m}/version")))
+            .find(|v| !v.is_empty())
+            .unwrap_or_default();
+        format!("{}+{module}", read("/proc/sys/kernel/osrelease"))
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    {
+        let _ = gpu;
+        String::new()
+    }
+}
+
 /// The DXGI adapter index (`EnumAdapters` order, what FFmpeg's D3D11VA and
 /// QSV devices take) of the PCI GPU `(vendor, device)`: the first adapter
 /// with these IDs.
