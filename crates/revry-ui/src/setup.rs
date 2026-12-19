@@ -333,17 +333,17 @@ impl From<&DaemonInfo> for GpuReport {
 /// and closes a small encoder), the profile pick and the B-frame limit.
 pub fn probe_gpu() -> GpuReport {
     let gpus = revry_core::gpu::probe_system();
-    let picked = revry_core::gpu::pick_gpu(&gpus).copied();
+    let (picked, caps) = revry_encode::select_gpu(&gpus, revry_core::gpu::pick_gpu(&gpus), false);
     let vendor = picked.and_then(|g| g.vendor());
-    let caps = vendor.and_then(revry_encode::probe);
     let set = revry_core::ProfileSet::builtin();
-    let recommended = revry_core::gpu::resolve_profile(&set, &gpus, None, caps.as_ref()).map(|p| {
-        let mut p = p.clone();
-        if let Some(c) = &caps {
-            p.recommended.b_frames = revry_core::effective_b_frames(&p, c.max_bframes);
-        }
-        p
-    });
+    let recommended =
+        revry_core::gpu::resolve_profile(&set, picked.as_slice(), None, caps.as_ref()).map(|p| {
+            let mut p = p.clone();
+            if let Some(c) = &caps {
+                p.recommended.b_frames = revry_core::effective_b_frames(&p, c.max_bframes);
+            }
+            p
+        });
     let error = recommended.is_none().then(|| {
         crate::i18n::t("No supported GPU found. Revry needs an NVIDIA (GTX 16 or newer), AMD (RX 5000 or newer) or Intel GPU with a hardware encoder.").to_string()
     });

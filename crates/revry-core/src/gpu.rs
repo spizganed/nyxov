@@ -43,9 +43,39 @@ impl PciGpu {
     }
 }
 
-/// GPUs without a video encoder: Navi 24 (RX 6300, 6400, 6500 XT) and
-/// GP108 (GT 1030).
-const NO_ENCODER: &[(u16, u16)] = &[(0x1002, 0x743f), (0x10de, 0x1d01)];
+/// GPUs without a video encoder (AMF hardware table, NVIDIA support
+/// matrix; IDs from pci.ids). Other parts without one (Oland, other GM108
+/// laptop chips, GK107 GT 1030) fail the live probe, and
+/// `revry_encode::select_gpu` then moves on to the next GPU.
+const NO_ENCODER: &[(u16, u16)] = &[
+    // Navi 24: RX 6300, 6400, 6500 XT, 6500M, PRO W6300, W6400, W6500M.
+    (0x1002, 0x7421),
+    (0x1002, 0x7422),
+    (0x1002, 0x7423),
+    (0x1002, 0x7424),
+    (0x1002, 0x743f),
+    // GM108M: MX130, MX110.
+    (0x10de, 0x174d),
+    (0x10de, 0x174e),
+    // GP107M with NVENC fused off: MX350.
+    (0x10de, 0x1c94),
+    (0x10de, 0x1c96),
+    // GP108: GT 1030; GP108M: MX150, MX230, MX250, MX330.
+    (0x10de, 0x1d01),
+    (0x10de, 0x1d10),
+    (0x10de, 0x1d11),
+    (0x10de, 0x1d12),
+    (0x10de, 0x1d13),
+    (0x10de, 0x1d16),
+    (0x10de, 0x1d52),
+    (0x10de, 0x1d56),
+    // TU117M with NVENC disabled: MX450.
+    (0x10de, 0x1f97),
+    (0x10de, 0x1f98),
+    (0x10de, 0x1f9c),
+    // GA107M: MX570 A.
+    (0x10de, 0x25aa),
+];
 
 /// The config `gpu` key: which GPU encodes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -288,18 +318,26 @@ impl EncoderCaps {
     /// Generation that these caps show, or `None` when they do not tell
     /// (the caller then uses the vendor baseline).
     ///
-    /// - NVIDIA: AV1 encode is Ada or newer. Else HEVC with B-frames is
-    ///   Turing or newer (Ampere has the same encoder as Turing, so only a
-    ///   PCI override or the config picks `ampere`). HEVC without B-frames
-    ///   is the `volta_tu117` encoder (also Pascal).
-    /// - AMD: AV1 encode is VCN4 or newer, `rdna3`.
-    /// - Intel: no caps change the profile.
+    /// - NVIDIA: AV1 encode is Ada or Blackwell, `ada`. HEVC with B-frames
+    ///   is Turing TU10x/TU116 or Ampere (one encoder; only a PCI override
+    ///   or the config picks `ampere`), `turing`. HEVC without B-frames is
+    ///   Maxwell 2, Pascal, Volta and TU117, `volta_tu117` (Maxwell 2 lacks
+    ///   HEVC 10-bit, which Revry does not use). H.264 only is Kepler or
+    ///   Maxwell 1, `kepler`.
+    /// - AMD: AV1 encode is VCN4 (RDNA3, Phoenix and later APUs) or VCN5,
+    ///   `rdna3`; a PCI override picks `rdna4` (VA-API and AMF cannot tell
+    ///   VCN4 from VCN5). H.264 only is VCE 1 to 3.1 (GCN 1 to 3), `gcn`.
+    /// - Intel: AV1 encode is the Arc media block (Arc cards, Meteor Lake
+    ///   and later iGPUs), `qsv`. Without AV1 the baseline decides.
     pub fn generation(&self, vendor: Vendor) -> Option<&'static str> {
         match vendor {
             Vendor::Nvidia if self.av1 => Some("ada"),
             Vendor::Nvidia if self.hevc && self.max_bframes == 0 => Some("volta_tu117"),
             Vendor::Nvidia if self.hevc => Some("turing"),
+            Vendor::Nvidia if self.h264 => Some("kepler"),
             Vendor::Amd if self.av1 => Some("rdna3"),
+            Vendor::Amd if self.h264 && !self.hevc => Some("gcn"),
+            Vendor::Intel if self.av1 => Some("qsv"),
             _ => None,
         }
     }
@@ -307,7 +345,7 @@ impl EncoderCaps {
 
 /// Generation to try when no PCI override matches and no live probe ran.
 /// These are the reference baselines of each vendor. An AMD APU or an
-/// Intel iGPU gets a 1080p60 H.264 profile, which older ones can run.
+/// Intel iGPU gets a 1080p60 profile, which older ones can run.
 fn baseline_generation(gpu: &PciGpu, vendor: Vendor) -> &'static str {
     match vendor {
         Vendor::Nvidia => "turing",
@@ -324,16 +362,23 @@ fn baseline_generation(gpu: &PciGpu, vendor: Vendor) -> &'static str {
 /// (an RX 6500 XT loses to the iGPU), then a discrete GPU, then NVIDIA,
 /// then the most dedicated VRAM, then the lowest card number.
 pub fn pick_gpu(gpus: &[PciGpu]) -> Option<&PciGpu> {
-    gpus.iter()
-        .filter(|g| g.vendor().is_some())
-        .min_by_key(|g| {
-            (
-                !g.has_encoder(),
-                !g.is_discrete(),
-                g.vendor() != Some(Vendor::Nvidia),
-                std::cmp::Reverse(g.vram_bytes.unwrap_or(0)),
-            )
-        })
+    ranked_gpus(gpus).into_iter().next()
+}
+
+/// The GPUs of a known vendor in [`pick_gpu`] order. When the first one
+/// has no encoder that opens, the next one encodes.
+pub fn ranked_gpus(gpus: &[PciGpu]) -> Vec<&PciGpu> {
+    let mut out: Vec<_> = gpus.iter().filter(|g| g.vendor().is_some()).collect();
+    // A stable sort: equal ranks keep the card order.
+    out.sort_by_key(|g| {
+        (
+            !g.has_encoder(),
+            !g.is_discrete(),
+            g.vendor() != Some(Vendor::Nvidia),
+            std::cmp::Reverse(g.vram_bytes.unwrap_or(0)),
+        )
+    });
+    out
 }
 
 /// The GPU of the config `choice`. A choice that matches no GPU of a known
@@ -457,13 +502,137 @@ mod tests {
             caps(true, true, false, 0).generation(Nvidia),
             Some("volta_tu117")
         );
-        assert_eq!(caps(true, false, false, 0).generation(Nvidia), None);
+        // Kepler and Maxwell 1: H.264 only.
+        assert_eq!(
+            caps(true, false, false, 0).generation(Nvidia),
+            Some("kepler")
+        );
+        assert_eq!(caps(false, false, false, 0).generation(Nvidia), None);
+        // AMD VCN4 and VCN5 (desktop and APU): AV1.
         assert_eq!(
             caps(true, true, true, u32::MAX).generation(Amd),
             Some("rdna3")
         );
+        // Polaris to RDNA2 and VCN 1-3 APUs: the baseline decides.
         assert_eq!(caps(true, true, false, u32::MAX).generation(Amd), None);
-        assert_eq!(caps(true, true, true, u32::MAX).generation(Intel), None);
+        // VCE 1-3.1: H.264 only.
+        assert_eq!(
+            caps(true, false, false, u32::MAX).generation(Amd),
+            Some("gcn")
+        );
+        // Intel Arc media block (Arc cards, Meteor Lake and newer iGPUs).
+        assert_eq!(
+            caps(true, true, true, u32::MAX).generation(Intel),
+            Some("qsv")
+        );
+        // Gen 7 to Xe-LP: the baseline decides.
+        assert_eq!(caps(true, true, false, u32::MAX).generation(Intel), None);
+        assert_eq!(caps(true, false, false, u32::MAX).generation(Intel), None);
+    }
+
+    #[test]
+    fn every_caps_generation_has_a_profile() {
+        let set = ProfileSet::builtin();
+        for vendor in [Vendor::Nvidia, Vendor::Amd, Vendor::Intel] {
+            for bits in 0..8u32 {
+                for bf in [0, 2, u32::MAX] {
+                    let c = caps(bits & 1 != 0, bits & 2 != 0, bits & 4 != 0, bf);
+                    if let Some(g) = c.generation(vendor) {
+                        assert!(set.resolve(vendor, g, None).is_some(), "{vendor:?} {g}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn caps_pick_profiles_for_every_class() {
+        let set = ProfileSet::builtin();
+        let pick = |g: PciGpu, c: EncoderCaps| {
+            let p = resolve_profile(&set, &[g], None, Some(&c)).unwrap();
+            (
+                p.architecture.generation.as_str(),
+                p.recommended.codec.as_str(),
+                p.recommended.b_frames,
+            )
+        };
+        let nv = gpu(0x10de, 0xffff, None);
+        // GTX 980 / GTX 1080 / GTX 1650 TU117: HEVC, no B-frames.
+        assert_eq!(
+            pick(nv, caps(true, true, false, 0)),
+            ("volta_tu117", "hevc", 0)
+        );
+        // GTX 750 Ti: H.264.
+        assert_eq!(pick(nv, caps(true, false, false, 2)).0, "kepler");
+        // RTX 3060: the Turing encoder.
+        assert_eq!(pick(nv, caps(true, true, false, 2)), ("turing", "hevc", 2));
+        // RTX 5080: AV1.
+        assert_eq!(pick(nv, caps(true, true, true, 2)).0, "ada");
+        // RX 9070 XT: AV1 like VCN4, the PCI ID makes it rdna4.
+        let rx9070 = gpu(0x1002, 0x7550, Some(16 << 30));
+        assert_eq!(pick(rx9070, caps(true, true, true, u32::MAX)).0, "rdna4");
+        assert_eq!(
+            resolve_profile(&set, &[rx9070], None, None)
+                .unwrap()
+                .architecture
+                .generation,
+            "rdna4"
+        );
+        // RX 7900 XTX and a Radeon 780M APU: rdna3.
+        let rx7900 = gpu(0x1002, 0x744c, Some(24 << 30));
+        assert_eq!(pick(rx7900, caps(true, true, true, u32::MAX)).0, "rdna3");
+        let apu = gpu(0x1002, 0x15bf, Some(512 << 20));
+        assert_eq!(pick(apu, caps(true, true, true, u32::MAX)).0, "rdna3");
+        // Cezanne: HEVC on the APU profile.
+        assert_eq!(
+            pick(apu, caps(true, true, false, u32::MAX)),
+            ("apu", "hevc", 0)
+        );
+        // R9 290 / Carrizo: H.264 only.
+        let hawaii = gpu(0x1002, 0x67b1, Some(4 << 30));
+        assert_eq!(
+            pick(hawaii, caps(true, false, false, u32::MAX)),
+            ("gcn", "h264", 0)
+        );
+        assert_eq!(pick(apu, caps(true, false, false, u32::MAX)).0, "gcn");
+        // RX 580: HEVC, the discrete baseline.
+        let rx580 = gpu(0x1002, 0x67df, Some(8 << 30));
+        assert_eq!(pick(rx580, caps(true, true, false, u32::MAX)).0, "rdna2");
+        // Intel Meteor Lake iGPU: the Arc profile. Raptor Lake UHD 770: igpu.
+        let mtl = gpu(0x8086, 0x7d55, None);
+        assert_eq!(
+            pick(mtl, caps(true, true, true, u32::MAX)),
+            ("qsv", "hevc", 0)
+        );
+        let uhd770 = gpu(0x8086, 0xa780, None);
+        assert_eq!(
+            pick(uhd770, caps(true, true, false, u32::MAX)),
+            ("igpu", "h264", 0)
+        );
+        // DG1 (Xe-LP card, no AV1): the discrete baseline.
+        let dg1 = gpu(0x8086, 0x4905, None);
+        assert_eq!(pick(dg1, caps(true, true, false, u32::MAX)).0, "qsv");
+    }
+
+    #[test]
+    fn known_parts_without_an_encoder_rank_last() {
+        let uhd = gpu(0x8086, 0x9a49, None);
+        for (v, d) in [
+            (0x10de, 0x1f97), // MX450
+            (0x10de, 0x25aa), // MX570 A
+            (0x10de, 0x1d13), // MX250
+            (0x10de, 0x1c94), // MX350
+            (0x1002, 0x7424), // RX 6300
+        ] {
+            let g = gpu(v, d, None);
+            assert!(!g.has_encoder(), "{v:04x}:{d:04x}");
+            assert_eq!(pick_gpu(&[g, uhd]), Some(&uhd));
+            assert_eq!(ranked_gpus(&[g, uhd]), [&uhd, &g]);
+        }
+        // MX550 and MX570 have NVENC.
+        for d in [0x1f9f, 0x25a6] {
+            assert!(gpu(0x10de, d, None).has_encoder());
+        }
     }
 
     #[test]
@@ -480,7 +649,7 @@ mod tests {
         assert_eq!(pick(caps(true, true, true, 2)), "ada");
         assert_eq!(pick(caps(true, true, false, 0)), "volta_tu117");
         // No signal: the baseline.
-        assert_eq!(pick(caps(true, false, false, 0)), "turing");
+        assert_eq!(pick(caps(false, false, false, 0)), "turing");
         // A PCI override still wins over the caps.
         let tu117 = gpu(0x10de, 0x1f82, None);
         let p = resolve_profile(&set, &[tu117], None, Some(&caps(true, true, true, 2))).unwrap();
@@ -591,7 +760,7 @@ mod tests {
     }
 
     #[test]
-    fn integrated_gpus_fall_back_to_1080p60_h264() {
+    fn integrated_gpus_fall_back_to_1080p60() {
         let set = ProfileSet::builtin();
         let gen_of = |g: PciGpu, c: Option<EncoderCaps>| {
             let p = resolve_profile(&set, &[g], None, c.as_ref()).unwrap();
@@ -605,7 +774,7 @@ mod tests {
         let uhd = gpu(0x8086, 0x9bc5, None);
         assert_eq!(gen_of(uhd, None), ("igpu", "h264", "1080p", 60));
         let apu = gpu(0x1002, 0x1638, Some(512 << 20));
-        assert_eq!(gen_of(apu, None), ("apu", "h264", "1080p", 60));
+        assert_eq!(gen_of(apu, None), ("apu", "hevc", "1080p", 60));
         // An APU without AV1 encode keeps the APU profile.
         assert_eq!(
             gen_of(apu, Some(caps(true, true, false, u32::MAX))).0,

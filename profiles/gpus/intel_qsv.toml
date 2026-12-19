@@ -1,5 +1,7 @@
-# Intel QuickSync through VA-API (iHD).
-# AV1 encode exists only on Arc. Use codec = "av1" for Arc only after a probe.
+# Intel Arc media block: Arc A and B cards, and the Meteor, Arrow, Lunar and
+# Panther Lake iGPUs (the live probe picks it when AV1 opens). Also the
+# baseline for DG1 (Xe-LP, HEVC, no AV1). VA-API (iHD) on Linux, QSV on Windows.
+# Keep HEVC until AV1 is benched on these.
 [architecture]
 vendor = "intel"
 generation = "qsv"

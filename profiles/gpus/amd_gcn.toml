@@ -1,0 +1,19 @@
+# VCE 1 to 3.1: GCN 1 to 3 cards (HD 7000, R7/R9 200/300, Fury) and APUs
+# up to Carrizo and Stoney. H.264 only. The live probe picks it when H.264
+# opens and HEVC does not.
+[architecture]
+vendor = "amd"
+generation = "gcn"
+min_release_year = 2012
+pci_id_overrides = []
+
+[recommended]
+codec = "h264"
+rate_control = "cqp"
+cqp_value = 24
+b_frames = 0
+keyframe_interval_sec = 2
+max_resolution = "1080p"
+fps = 60
+buffer_seconds = 60
+buffer_storage = "ram"

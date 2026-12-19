@@ -1,4 +1,7 @@
-# RTX 2060 reference baseline. Also GTX 1650 Super and 1660.
+# NVENC gen 7: Turing TU10x and TU116 (RTX 20, GTX 1660, GTX 1650 SUPER) and
+# Ampere (RTX 30, RTX 2050, MX570), which has the same encoder. HEVC with
+# B-frames, no AV1. The live probe picks it when HEVC opens with B-frames.
+# RTX 2060 is the reference baseline.
 [architecture]
 vendor = "nvidia"
 generation = "turing"

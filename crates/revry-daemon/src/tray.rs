@@ -512,7 +512,9 @@ fn health_tooltip(s: &StatusInfo) -> String {
     } else if s.paused {
         t("Revry · Recording stopped").to_string()
     } else if s.buffering {
-        if s.hotkey_hint.is_some() {
+        if s.cpu_encode() {
+            tf("Revry · Recording ({0}s) — warning", &[&s.buffer_seconds])
+        } else if s.hotkey_hint.is_some() {
             tf(
                 "Revry · Recording ({0}s) — hotkey warning",
                 &[&s.buffer_seconds],
@@ -557,6 +559,14 @@ mod tests {
         s.paused = false;
         s.halted = true;
         assert!(status_line(&s).starts_with("Stopped"));
+        s.halted = false;
+        s.buffering = true;
+        s.hotkey_hint = Some("Bind revry clip".into());
+        assert!(health_tooltip(&s).ends_with("hotkey warning"));
+        s.hotkey_hint =
+            Some("No GPU encoder opened, so Revry records on the CPU (libx264).".into());
+        assert!(s.cpu_encode());
+        assert!(health_tooltip(&s).ends_with("— warning"));
     }
 
     #[cfg(target_os = "linux")]

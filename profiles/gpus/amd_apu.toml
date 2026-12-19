@@ -1,6 +1,8 @@
-# Ryzen APU (integrated Radeon). VA-API on Linux, AMF on Windows. H.264 at
-# 1080p60 runs on every VCN generation. APUs with AV1 encode (VCN4) get the
-# rdna3 profile from the live probe.
+# Ryzen APU (integrated Radeon) with VCN 1 to 3: Raven, Picasso, Renoir,
+# Cezanne, Rembrandt, Raphael, Granite Ridge, Van Gogh. VA-API on Linux, AMF on
+# Windows. Every VCN has HEVC at 1080p60; H.264 is the fallback. APUs with AV1
+# encode (VCN4: Phoenix, Strix, Krackan, Strix Halo) get the rdna3 profile
+# from the live probe, H.264-only APUs (Carrizo, Stoney) get gcn.
 [architecture]
 vendor = "amd"
 generation = "apu"
@@ -8,7 +10,7 @@ min_release_year = 2018
 pci_id_overrides = []
 
 [recommended]
-codec = "h264"
+codec = "hevc"
 rate_control = "cqp"
 cqp_value = 24
 b_frames = 0

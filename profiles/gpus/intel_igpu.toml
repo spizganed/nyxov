@@ -1,5 +1,7 @@
-# Intel integrated GPU (UHD, Iris Xe, Arc iGPU). VA-API on Linux, QSV on
-# Windows. H.264 at 1080p60 runs on older UHD too. Arc cards use intel_qsv.
+# Intel integrated GPU without AV1 encode: Gen 7 to Gen 9.5 (HD, UHD 600),
+# Gen 11 and Xe-LP (11th to 14th gen Core, Iris Xe). VA-API on Linux, QSV on
+# Windows. H.264 at 1080p60 runs on all of them. Meteor Lake and newer iGPUs
+# have the Arc media block: the live probe picks intel_qsv when AV1 opens.
 [architecture]
 vendor = "intel"
 generation = "igpu"

@@ -1,4 +1,5 @@
-# RTX 40xx and newer. AV1 is the default here only.
+# NVENC gen 8 and 9: Ada (RTX 40) and Blackwell (RTX 50). AV1 is the default
+# here only. The live probe picks it when AV1 opens.
 [architecture]
 vendor = "nvidia"
 generation = "ada"

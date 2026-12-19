@@ -10,10 +10,10 @@
 //! which the NVIDIA 620 driver needs (see the lock in `tests/hardware.rs`).
 
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, PoisonError};
 
 use revry_core::Vendor;
-use revry_core::gpu::EncoderCaps;
+use revry_core::gpu::{EncoderCaps, PciGpu, ranked_gpus};
 
 use crate::backend::{Backend, Candidate, Codec, EncoderOptions, encoder_name, hw_backend};
 use crate::encoder::Encoder;
@@ -23,26 +23,93 @@ const SIZE: u32 = 256;
 /// The most B-frames that a profile asks for. The probe tests up to here.
 const MAX_PROBED_BFRAMES: u32 = 2;
 
-static CACHE: OnceLock<Option<EncoderCaps>> = OnceLock::new();
+/// Probe results of this process, per vendor and render GPU.
+type ProbeKey = (Vendor, Option<(u16, u16)>);
+static CACHE: Mutex<Vec<(ProbeKey, Option<EncoderCaps>)>> = Mutex::new(Vec::new());
 
-/// Probe the encoders of the GPU `vendor`.
+/// Probe the encoders of the GPU `vendor` on the GPU from
+/// [`crate::gpu::set_render_gpu`].
 ///
-/// Runs the probe once per process and keeps the result. `None` when no
-/// hardware encoder opens (no GPU, no driver, or an FFmpeg without the
-/// encoders). Call it before the first recording encoder opens. The first
-/// call decides the result: a process has one encoding GPU.
+/// Runs the probe once per process and GPU and keeps the result. `None`
+/// when no hardware encoder opens (no encoder on the chip, no driver, or
+/// an FFmpeg without the encoders). Call it before the first recording
+/// encoder opens.
 pub fn probe(vendor: Vendor) -> Option<EncoderCaps> {
-    *CACHE.get_or_init(|| {
-        let backend = hw_backend(vendor);
-        let caps = caps_from(vendor, |codec, bframes| {
-            opens(vendor, backend, codec, bframes)
-        });
-        match &caps {
-            Some(c) => log::info!("encoder probe: {c:?}"),
-            None => log::warn!("encoder probe: no hardware encoder opened"),
+    let key = (vendor, crate::gpu::render_gpu());
+    let mut cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((_, caps)) = cache.iter().find(|(k, _)| *k == key) {
+        return *caps;
+    }
+    let backend = hw_backend(vendor);
+    let caps = caps_from(vendor, |codec, bframes| {
+        opens(vendor, backend, codec, bframes)
+    });
+    match &caps {
+        Some(c) => log::info!("encoder probe: {c:?}"),
+        None => log::warn!("encoder probe: no hardware encoder opened"),
+    }
+    cache.push((key, caps));
+    caps
+}
+
+/// The GPU that encodes, and its caps. `first` (the config `gpu` pick) goes
+/// first, then the other GPUs in [`revry_core::gpu::pick_gpu`] order. A GPU
+/// known to have no encoder is skipped, and so is one where no encoder
+/// opens (NVENC fused off on an MX laptop chip, a driver older than the
+/// NVENC API of FFmpeg). `cached` uses [`probe_cached`]. Sets the render
+/// GPU to the result.
+///
+/// `(first, None)` when no GPU encodes: the caller then encodes in
+/// software.
+pub fn select_gpu(
+    gpus: &[PciGpu],
+    first: Option<&PciGpu>,
+    cached: bool,
+) -> (Option<PciGpu>, Option<EncoderCaps>) {
+    let (gpu, caps) = select_from(gpus, first, |g| {
+        let vendor = g.vendor()?;
+        let pci = (g.vendor_id, g.device_id);
+        crate::gpu::set_render_gpu(Some(pci));
+        if cached {
+            probe_cached(vendor, pci)
+        } else {
+            probe(vendor)
         }
-        caps
-    })
+    });
+    crate::gpu::set_render_gpu(gpu.map(|g| (g.vendor_id, g.device_id)));
+    (gpu, caps)
+}
+
+/// [`select_gpu`] with the probe as a parameter. Pure: the tests give it a
+/// fake.
+fn select_from(
+    gpus: &[PciGpu],
+    first: Option<&PciGpu>,
+    mut probe: impl FnMut(&PciGpu) -> Option<EncoderCaps>,
+) -> (Option<PciGpu>, Option<EncoderCaps>) {
+    let mut order: Vec<&PciGpu> = first.into_iter().collect();
+    order.extend(ranked_gpus(gpus).into_iter().filter(|&g| Some(g) != first));
+    for &g in &order {
+        if !g.has_encoder() {
+            log::info!("encoder probe: {} has no video encoder", g.pci_id());
+            continue;
+        }
+        if let Some(caps) = probe(g) {
+            if let Some(f) = first.filter(|&f| f != g) {
+                log::warn!(
+                    "encoder probe: no encoder on {}; {} encodes",
+                    f.pci_id(),
+                    g.pci_id()
+                );
+            }
+            return (Some(*g), Some(caps));
+        }
+        log::warn!("encoder probe: no encoder opened on {}", g.pci_id());
+    }
+    if !order.is_empty() {
+        log::warn!("encoder probe: no GPU encoder opened; software encoding (libx264)");
+    }
+    (first.copied(), None)
 }
 
 const CACHE_FILE: &str = "encoder-caps.txt";
@@ -126,8 +193,10 @@ fn caps_from(vendor: Vendor, mut opens: impl FnMut(Codec, u32) -> bool) -> Optio
     if !(h264 || hevc || av1) {
         return None;
     }
-    // Only NVENC has a B-frame limit that profiles depend on. VA-API
-    // profiles use no B-frames.
+    // Only NVENC has a B-frame limit that profiles depend on. FFmpeg's
+    // VA-API encoders open with `bf` > 0 also when the driver has no
+    // B-frames (they fall back to I and P frames), so an open tells
+    // nothing there; VA-API profiles use no B-frames.
     let max_bframes = if vendor == Vendor::Nvidia {
         let codec = if hevc { Codec::Hevc } else { Codec::H264 };
         (1..=MAX_PROBED_BFRAMES)
@@ -239,6 +308,58 @@ mod tests {
         assert_eq!(c.max_bframes, 2);
         assert!(seen.contains(&(Codec::H264, 2)));
         assert!(!seen.contains(&(Codec::Hevc, 2)));
+    }
+
+    fn gpu(vendor_id: u16, device_id: u16, vram_bytes: Option<u64>) -> PciGpu {
+        PciGpu {
+            vendor_id,
+            device_id,
+            vram_bytes,
+        }
+    }
+
+    #[test]
+    fn a_gpu_without_an_encoder_hands_over_to_the_next() {
+        // Laptop: Intel iGPU + an NVIDIA chip whose NVENC does not open
+        // (unknown ID, so it ranks first and the probe decides).
+        let uhd = gpu(0x8086, 0x9a49, None);
+        let nv = gpu(0x10de, 0x1c90, None);
+        let gpus = [uhd, nv];
+        let mut probed = Vec::new();
+        let (g, c) = select_from(&gpus, Some(&nv), |g| {
+            probed.push(g.vendor_id);
+            (g.vendor_id == 0x8086).then_some(CAPS)
+        });
+        assert_eq!((g, c), (Some(uhd), Some(CAPS)));
+        assert_eq!(probed, [0x10de, 0x8086]);
+        // A known part without NVENC (MX450) is not probed at all.
+        let mx450 = gpu(0x10de, 0x1f97, None);
+        let mut probed = Vec::new();
+        let (g, _) = select_from(&[mx450, uhd], Some(&mx450), |g| {
+            probed.push(g.device_id);
+            Some(CAPS)
+        });
+        assert_eq!(g, Some(uhd));
+        assert_eq!(probed, [0x9a49]);
+        // The first GPU that opens wins; the rest are not probed.
+        let mut n = 0;
+        let (g, _) = select_from(&gpus, Some(&nv), |_| {
+            n += 1;
+            Some(CAPS)
+        });
+        assert_eq!((g, n), (Some(nv), 1));
+    }
+
+    #[test]
+    fn no_encoder_anywhere_keeps_the_gpu_without_caps() {
+        // RX 6500 XT alone: software encoding on it.
+        let navi24 = gpu(0x1002, 0x743f, Some(4 << 30));
+        let (g, c) = select_from(&[navi24], Some(&navi24), |_| Some(CAPS));
+        assert_eq!((g, c), (Some(navi24), None));
+        let nv = gpu(0x10de, 0x1c90, None);
+        let (g, c) = select_from(&[nv], Some(&nv), |_| None);
+        assert_eq!((g, c), (Some(nv), None));
+        assert_eq!(select_from(&[], None, |_| Some(CAPS)), (None, None));
     }
 
     #[test]

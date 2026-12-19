@@ -152,6 +152,7 @@ macro_rules! builtin {
 /// The files of `profiles/gpus`, sorted by name.
 const BUILTIN: &[(&str, &str)] = builtin!(
     "amd_apu.toml",
+    "amd_gcn.toml",
     "amd_rdna1.toml",
     "amd_rdna2.toml",
     "amd_rdna3.toml",
@@ -160,6 +161,7 @@ const BUILTIN: &[(&str, &str)] = builtin!(
     "intel_qsv.toml",
     "nvidia_ada.toml",
     "nvidia_ampere.toml",
+    "nvidia_kepler.toml",
     "nvidia_turing.toml",
     "nvidia_volta_tu117.toml",
 );
@@ -256,7 +258,7 @@ mod tests {
     #[test]
     fn all_profiles_parse() {
         let set = load();
-        assert_eq!(set.profiles().len(), 11);
+        assert_eq!(set.profiles().len(), 13);
     }
 
     #[test]

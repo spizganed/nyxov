@@ -1092,15 +1092,15 @@ fn detect_profile() -> Option<(GpuProfile, BackendPreference)> {
         .unwrap_or_default();
     let gpus = revry_core::gpu::probe_system();
     let choice = revry_core::gpu::GpuChoice::parse(config.gpu.as_deref());
-    let gpu = revry_core::gpu::choose_gpu(&gpus, choice);
-    crate::gpu::set_render_gpu(gpu.map(|g| (g.vendor_id, g.device_id)));
-    let caps = gpu.and_then(|g| g.vendor()).and_then(crate::probe);
+    let first = revry_core::gpu::choose_gpu(&gpus, choice);
+    let (gpu, caps) = crate::select_gpu(&gpus, first, false);
     let set = revry_core::ProfileSet::builtin();
-    let chosen = gpu.map(std::slice::from_ref).unwrap_or_default();
+    let chosen = gpu.as_slice();
     let profile =
         revry_core::gpu::resolve_profile(&set, chosen, config.profile.as_deref(), caps.as_ref())
             .cloned()?;
-    let backend = if config.encode.software {
+    // No GPU encoder opened: software, as in the daemon.
+    let backend = if config.encode.software || caps.is_none() {
         BackendPreference::Software
     } else {
         BackendPreference::Auto

@@ -138,6 +138,17 @@ pub struct StatusInfo {
     pub recording_path: Option<PathBuf>,
 }
 
+impl StatusInfo {
+    /// The hint carries the daemon warning that no GPU encoder opened and
+    /// the capture encodes with libx264. Every translation keeps
+    /// `(libx264)`; no hotkey hint names it.
+    pub fn cpu_encode(&self) -> bool {
+        self.hotkey_hint
+            .as_deref()
+            .is_some_and(|h| h.contains("(libx264)"))
+    }
+}
+
 /// Which hotkey backend runs.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HotkeyBackend {

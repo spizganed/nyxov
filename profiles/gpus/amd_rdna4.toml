@@ -1,11 +1,13 @@
-# RX 9000. VA-API H.264, HEVC and AV1.
+# VCN 5: RX 9000 (Navi 44, Navi 48). VA-API H.264, HEVC and AV1, no AV1
+# 1082-line padding. The probe cannot tell VCN 5 from VCN 4, so the PCI IDs
+# (pci.ids) pick this profile.
 # The encoder must probe VA-API config attributes and fall back to minimal options.
 # The default stays HEVC until AV1 is verified on this generation.
 [architecture]
 vendor = "amd"
 generation = "rdna4"
 min_release_year = 2025
-pci_id_overrides = []
+pci_id_overrides = ["1002:7550", "1002:7551", "1002:7590"]
 
 [recommended]
 codec = "hevc"

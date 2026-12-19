@@ -1,4 +1,5 @@
-# RTX 30xx.
+# RTX 30xx. Same encoder and settings as turing: the live probe picks
+# turing for Ampere. Kept for configs with profile = "ampere".
 [architecture]
 vendor = "nvidia"
 generation = "ampere"

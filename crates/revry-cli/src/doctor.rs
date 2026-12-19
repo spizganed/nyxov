@@ -60,6 +60,8 @@ pub struct DoctorReport {
     pub gpus: Vec<String>,
     pub profile: String,
     pub encoder_backend: String,
+    /// The daemon encodes on the CPU because no GPU encoder opened.
+    pub encoder_warning: Option<String>,
     pub ffmpeg_version: String,
     pub ffmpeg_encoders: Option<FfmpegEncoders>,
     pub pipewire_version: Option<String>,
@@ -91,6 +93,9 @@ impl DoctorReport {
         }
         let _ = writeln!(out, "Profile: {}", self.profile);
         let _ = writeln!(out, "Encoder backend: {}", self.encoder_backend);
+        if let Some(w) = &self.encoder_warning {
+            let _ = writeln!(out, "Warning: {w}");
+        }
         let _ = writeln!(out, "FFmpeg: {}", self.ffmpeg_version);
         if let Some(ref enc) = self.ffmpeg_encoders {
             #[cfg(target_os = "windows")]
@@ -183,7 +188,15 @@ fn collect() -> DoctorReport {
         None
     };
 
-    let (profile, encoder_backend) = summarize_profile(&gpu_entries, daemon_info_res.as_ref());
+    let (profile, mut encoder_backend) = summarize_profile(&gpu_entries, daemon_info_res.as_ref());
+    // The status hint carries the daemon warning: no GPU encoder opened.
+    let cpu_encode = daemon_status_res.as_ref().is_ok_and(StatusInfo::cpu_encode);
+    if cpu_encode {
+        encoder_backend = "software (libx264)".into();
+    }
+    let encoder_warning = cpu_encode.then(|| {
+        "No GPU encoder opened, so Revry records on the CPU (libx264). This costs game FPS. Report your GPU with this output.".to_string()
+    });
 
     let ffmpeg = probe_ffmpeg();
 
@@ -237,6 +250,7 @@ fn collect() -> DoctorReport {
         gpus,
         profile,
         encoder_backend,
+        encoder_warning,
         ffmpeg_version: ffmpeg.version,
         ffmpeg_encoders: ffmpeg.encoders,
         pipewire_version,
@@ -1707,6 +1721,7 @@ mod tests {
             gpus: vec!["card0: 10de:1f08 (nvidia)".into()],
             profile: "nvidia/turing (hevc, vbr)".into(),
             encoder_backend: "nvenc".into(),
+            encoder_warning: None,
             ffmpeg_version: "8.0.1".into(),
             ffmpeg_encoders: Some(FfmpegEncoders {
                 nvenc: "h264, hevc".into(),
@@ -1732,6 +1747,14 @@ mod tests {
         assert!(text.contains("PipeWire: 1.4.1"));
         assert!(text.contains("Portals: ScreenCast=available, GlobalShortcuts=available"));
         assert!(!text.contains("/home/"));
+        assert!(!text.contains("Warning:"));
+        let cpu = DoctorReport {
+            encoder_backend: "software (libx264)".into(),
+            encoder_warning: Some("costs game FPS".into()),
+            ..report
+        };
+        let text = cpu.format_paste_ready();
+        assert!(text.contains("Encoder backend: software (libx264)\nWarning: costs game FPS\n"));
     }
 
     #[test]
@@ -1767,6 +1790,7 @@ mod tests {
             gpus: vec!["gpu0: 10de:2684 (dxgi)".into()],
             profile: "nvidia/ada (hevc, vbr)".into(),
             encoder_backend: "nvenc".into(),
+            encoder_warning: None,
             ffmpeg_version: "bundled (avcodec-62.dll)".into(),
             ffmpeg_encoders: None,
             pipewire_version: None,

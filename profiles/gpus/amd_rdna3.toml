@@ -1,4 +1,5 @@
-# RX 7000. VA-API H.264, HEVC and AV1.
+# VCN 4: RX 7000 and the Phoenix, Hawk Point, Strix, Krackan and Strix Halo
+# APUs. VA-API H.264, HEVC and AV1. The live probe picks it when AV1 opens.
 # VCN4 pads 1080p AV1 to 1920x1082 or 1920x1088 and writes no crop metadata.
 # The default is HEVC at 1080p until container cropping is verified in M2.
 [architecture]

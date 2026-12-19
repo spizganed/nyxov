@@ -173,9 +173,15 @@ pub fn pipeline_spec(opts: &Options) -> (Result<PipelineSpec, String>, DaemonInf
             let set = ProfileSet::builtin();
             let gpus = revry_core::gpu::probe_system();
             let choice = revry_core::gpu::GpuChoice::parse(opts.config.gpu.as_deref());
-            let gpu = revry_core::gpu::choose_gpu(&gpus, choice);
-            // VA-API import, upload and probe open this GPU.
-            revry_encode::gpu::set_render_gpu(gpu.map(|g| (g.vendor_id, g.device_id)));
+            // The probe opens real encoders: run it once here, before the
+            // recording encoder opens. Both profiles below use this result.
+            // A GPU where no encoder opens hands over to the next one; VA-API
+            // import, upload and encode then open the GPU that encodes.
+            let first = revry_core::gpu::choose_gpu(&gpus, choice);
+            revry_core::logger::startup_mark("gpus");
+            let (gpu, caps) = revry_encode::select_gpu(&gpus, first, true);
+            revry_core::logger::startup_mark("encoder probe");
+            let gpu = gpu.as_ref();
             let list: Vec<String> = gpus
                 .iter()
                 .map(|g| match g.vram_bytes {
@@ -188,12 +194,6 @@ pub fn pipeline_spec(opts: &Options) -> (Result<PipelineSpec, String>, DaemonInf
                 list.join(", "),
                 gpu.map_or_else(|| "none".into(), |g| g.pci_id())
             );
-            // The probe opens real encoders: run it once here, before the
-            // recording encoder opens. Both profiles below use this result.
-            revry_core::logger::startup_mark("gpus");
-            let caps = gpu
-                .and_then(|g| revry_encode::probe_cached(g.vendor()?, (g.vendor_id, g.device_id)));
-            revry_core::logger::startup_mark("encoder probe");
             let max = caps.as_ref().map(|c| c.max_bframes);
             let chosen = gpu.map(std::slice::from_ref).unwrap_or_default();
             let resolve = |forced: Option<&str>| {
@@ -228,8 +228,8 @@ pub fn pipeline_spec(opts: &Options) -> (Result<PipelineSpec, String>, DaemonInf
                 profile_error: active.as_ref().err().cloned(),
                 hotkey: HotkeyInfo::default(),
             };
-            // `[encode] software = true`: libx264 for GPUs without an encoder.
-            let preference = if opts.config.encode.software {
+            // `[encode] software = true`, or no GPU encoder opened: libx264.
+            let preference = if opts.config.encode.software || (gpu.is_some() && caps.is_none()) {
                 BackendPreference::Software
             } else {
                 BackendPreference::Auto
@@ -697,6 +697,25 @@ impl Daemon {
         }
     }
 
+    /// `StatusInfo::hotkey_hint`: the hotkey hint, after a warning when
+    /// no GPU encoder opened and the capture encodes on the CPU.
+    fn status_hint(&self) -> Option<String> {
+        let hotkey = lock(&self.hotkey).hint.clone();
+        let cpu = matches!(&self.spec, Ok(s) if s.preference == BackendPreference::Software
+            && matches!(s.source, Source::Capture))
+            && !self.config.encode.software;
+        if !cpu {
+            return hotkey;
+        }
+        let warn = revry_core::i18n::t(
+            "No GPU encoder opened, so Revry records on the CPU (libx264). This costs game FPS. Run revry doctor and report your GPU.",
+        );
+        Some(match hotkey {
+            Some(h) => format!("{warn} {h}"),
+            None => warn.to_string(),
+        })
+    }
+
     pub fn status(&self) -> StatusInfo {
         let (recording, recording_seconds, recording_path) = match &*lock(&self.recording) {
             Some(r) if !r.ended() => (true, r.seconds(), r.path()),
@@ -717,7 +736,7 @@ impl Daemon {
                 .fresh_retained(Instant::now(), self.max_age())
                 .map_or(0, |h| h.seconds().min(cap)),
             drops: g.old_drops + g.pipeline.as_ref().map_or(0, Pipeline::drops),
-            hotkey_hint: lock(&self.hotkey).hint.clone(),
+            hotkey_hint: self.status_hint(),
             recording,
             recording_seconds,
             recording_path,

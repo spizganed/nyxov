@@ -1,4 +1,6 @@
-# RX 5000. VA-API H.264 and HEVC (8-bit and 10-bit). No AV1.
+# RX 5000 (VCN 2). VA-API H.264 and HEVC (8-bit and 10-bit). No AV1.
+# Same settings as rdna2, which the baseline picks for every discrete AMD GPU
+# with HEVC and no AV1. Kept for configs with profile = "rdna1".
 [architecture]
 vendor = "amd"
 generation = "rdna1"

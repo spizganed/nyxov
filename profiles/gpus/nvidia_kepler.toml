@@ -1,0 +1,25 @@
+# NVENC gen 1 to 4: Kepler (GTX 600/700) and Maxwell 1 (GTX 750, 900M,
+# 940MX). H.264 only. The live probe picks it when H.264 opens and HEVC
+# does not. These cards need a legacy driver (470 or 580) and an FFmpeg
+# built with old NVENC headers. No AQ: NVIDIA recommends AQ from Maxwell 2.
+[architecture]
+vendor = "nvidia"
+generation = "kepler"
+min_release_year = 2012
+# PCI IDs are for overrides and quirks only.
+pci_id_overrides = []
+
+[recommended]
+codec = "h264"
+rate_control = "cqp"
+cqp_value = 22
+nvenc_preset = "p4"
+two_pass = "disabled"
+spatial_aq = false
+temporal_aq = false
+b_frames = 0
+keyframe_interval_sec = 2
+max_resolution = "1080p"
+fps = 60
+buffer_seconds = 60
+buffer_storage = "ram"
