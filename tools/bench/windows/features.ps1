@@ -39,7 +39,7 @@ try {
     $before = @(Get-ChildItem $OUT -File).Count
     $c = (RevryCli clip).Trim(); Start-Sleep 3
     Check "clip" ((Test-Path $c) -and (Dur $c) -gt 10) "$c $(if (Test-Path $c) { '{0:N1} s' -f (Dur $c) })"
-    $s = St; Check "retained after clip" ([double]$s.retained_seconds -gt 10) "retained=$($s.retained_seconds)"
+    $s = St; Check "buffer kept after clip" ([double]$s.buffer_seconds -gt 10) "buffer=$($s.buffer_seconds)"
     RevryCli record start | Out-Null; Start-Sleep 10; $s = St
     Check "record start" ($s.recording -eq "true") "recording=$($s.recording) seconds=$($s.recording_seconds) path=$($s.recording_path)"
     $rp = $s.recording_path; RevryCli record stop | Out-Null; Start-Sleep 4; $s = St

@@ -32,7 +32,7 @@ check "toggle twice" "$([ "$a1" = true ] && [ "$a2" = false ] && echo 1 || echo 
 sleep 15
 c=$(rv clip | tail -1); sleep 3
 check "clip" "$([ -f "$c" ] && gt "$(dur "$c")" 10 && echo 1 || echo 0)" "$c $(dur "$c") s"
-check "retained after clip" "$(gt "$(st retained_seconds)" 10 && echo 1 || echo 0)" "retained=$(st retained_seconds)"
+check "buffer kept after clip" "$(gt "$(st buffer_seconds)" 10 && echo 1 || echo 0)" "buffer=$(st buffer_seconds)"
 rv record start >/dev/null; sleep 10; rp=$(st recording_path)
 check "record start" "$([ "$(st recording)" = true ] && echo 1 || echo 0)" "path=$rp"
 rv record stop >/dev/null; sleep 4
