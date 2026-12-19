@@ -1,0 +1,5 @@
+# Same flags as CI (RUSTFLAGS in ci.yml/release.yml), for local Windows
+# builds: ffmpeg-sys-next's build script overflows the default 1 MB stack
+# on the bundled FFmpeg headers, and releases link the CRT statically.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "link-arg=/STACK:16777216", "-C", "target-feature=+crt-static"]

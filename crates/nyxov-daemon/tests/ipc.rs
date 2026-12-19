@@ -255,7 +255,8 @@ fn shrink_rejects_bad_requests() {
 
 fn make_input(path: &Path, size: &str, seconds: &str) {
     let ok = Command::new("ffmpeg")
-        .args(["-v", "error", "-f", "lavfi", "-i"])
+        // A source filter, not `-f lavfi`: the bundled FFmpeg has no avdevice.
+        .args(["-v", "error", "-filter_complex"])
         .arg(format!("testsrc2=size={size}:rate=30"))
         .args([
             "-t",

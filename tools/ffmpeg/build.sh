@@ -109,7 +109,7 @@ fetch OPUS
 if [ "$OS" = windows ]; then
     fetch AMF # headers only; the runtime comes with the AMD driver
     mkdir -p "$DEPS/include/AMF"
-    cp -r "$WORK/src/amf/amf/public/include/." "$DEPS/include/AMF/"
+    cp -r "$WORK/src/amf/AMF/." "$DEPS/include/AMF/"
     fetch LIBVPL # static dispatcher; the runtime comes with the Intel driver
     cmake -S "$WORK/src/libvpl" -B "$WORK/src/libvpl/b" -G Ninja "${CMAKE_CROSS[@]}" \
         -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$DEPS" -DCMAKE_INSTALL_LIBDIR=lib \
@@ -127,7 +127,8 @@ DECODERS=(h264 hevc av1 libdav1d opus aac vp9)
 HWACCELS=(h264_nvdec hevc_nvdec av1_nvdec)
 PARSERS=(h264 hevc av1 opus aac vp9)
 BSFS=(extract_extradata aac_adtstoasc vp9_superframe)
-FILTERS=(buffer buffersink format null scale aresample)
+# testsrc2: test clips (`ffmpeg -filter_complex testsrc2=...`).
+FILTERS=(buffer buffersink format null scale aresample testsrc2)
 if [ "$OS" = linux ]; then
     ENCODERS+=(h264_vaapi hevc_vaapi av1_vaapi)
     HWACCELS+=(h264_vaapi hevc_vaapi av1_vaapi)
@@ -196,12 +197,13 @@ fi
 
 cp "$WORK/src/ffmpeg/"COPYING.* "$WORK/src/ffmpeg/LICENSE.md" licenses/
 LICS=(x264:COPYING dav1d:COPYING opus:COPYING svtav1:LICENSE.md svtav1:LICENSE-BSD2.md svtav1:PATENTS.md)
-[ "$OS" = windows ] && LICS+=(amf:LICENSE.txt libvpl:LICENSE)
+[ "$OS" = windows ] && LICS+=(libvpl:LICENSE)
 for d in "${LICS[@]}"; do
     cp "$WORK/src/${d%%:*}/${d##*:}" "licenses/${d%%:*}-${d##*:}"
 done
 # nv-codec-headers ships no license file; the MIT text is the header comment.
 sed -n '1,/\*\//p' "$WORK/src/nvcodec/include/ffnvcodec/dynlink_cuda.h" > licenses/nvcodec-MIT.txt
+[ "$OS" = windows ] && sed -n '1,/\*\//p' "$WORK/src/amf/AMF/core/Version.h" > licenses/amf-MIT.txt
 
 {
     echo "ffmpeg $FFMPEG_VERSION, x264 $X264_VERSION, dav1d $DAV1D_VERSION, SVT-AV1 $SVTAV1_VERSION," \
