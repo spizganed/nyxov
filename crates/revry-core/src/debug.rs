@@ -3,9 +3,10 @@
 //! `local/bench/DEBUG_MODES.md`.
 
 /// The debug variables of the capture and encode pipeline.
-const VARS: [&str; 5] = [
+const VARS: [&str; 6] = [
     "REVRY_NV12",
     "REVRY_NVENC",
+    "REVRY_OPUS",
     "REVRY_PRIO",
     "REVRY_GPU_FRAMES",
     "REVRY_CAPTURE",

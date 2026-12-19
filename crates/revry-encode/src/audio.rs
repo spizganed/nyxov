@@ -35,9 +35,26 @@ fn sample_tb() -> Rational {
 }
 
 impl AudioEncoder {
-    /// Open libopus. `stream_index` goes into each packet; `title` goes
-    /// into the container track name.
+    /// Open libopus at its default compression level (10), for exports.
+    /// `stream_index` goes into each packet; `title` goes into the
+    /// container track name.
     pub fn open(bitrate: u32, stream_index: usize, title: &str) -> Result<Self, EncodeError> {
+        Self::open_at(bitrate, stream_index, title, None)
+    }
+
+    /// Open libopus for the live replay tracks: compression level 5. The
+    /// CS2 bench (2026-12-19, 6 tracks) cut Opus CPU by 31% against level
+    /// 10; at the live bitrate the two sound the same.
+    pub fn open_live(bitrate: u32, stream_index: usize, title: &str) -> Result<Self, EncodeError> {
+        Self::open_at(bitrate, stream_index, title, Some(5))
+    }
+
+    fn open_at(
+        bitrate: u32,
+        stream_index: usize,
+        title: &str,
+        compression_level: Option<u8>,
+    ) -> Result<Self, EncodeError> {
         init()?;
         let codec = encoder::find_by_name("libopus").ok_or(ff::Error::EncoderNotFound)?;
         let mut enc = codec::context::Context::new_with_codec(codec)
@@ -53,6 +70,15 @@ impl AudioEncoder {
         let mut dict = Dictionary::new();
         dict.set("frame_duration", "20");
         dict.set("application", "audio");
+        if let Some(level) = compression_level {
+            dict.set("compression_level", &level.to_string());
+        }
+        // Debug switch for the A/B bench, e.g. REVRY_OPUS="compression_level=0".
+        if let Ok(spec) = std::env::var("REVRY_OPUS") {
+            for (k, v) in revry_core::debug::parse_kv(&spec) {
+                dict.set(&k, &v);
+            }
+        }
         let enc = enc.open_with(dict)?;
         let params = StreamParams {
             parameters: codec::Parameters::from(&enc),

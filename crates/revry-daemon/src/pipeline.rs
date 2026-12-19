@@ -411,7 +411,7 @@ impl Pipeline {
         let mut audio_encoders = Vec::new();
         let mut streams = vec![None];
         for (i, t) in tracks.iter().enumerate() {
-            let enc = AudioEncoder::open(spec.audio_bitrate, i + 1, t.title())
+            let enc = AudioEncoder::open_live(spec.audio_bitrate, i + 1, t.title())
                 .map_err(|e| format!("audio encoder: {e}"))?;
             streams.push(Some(enc.stream_params().clone()));
             audio_encoders.push((t.clone(), enc));
@@ -1345,7 +1345,7 @@ fn open_dynamic(
     let mut streams = lock(&handle.streams);
     let next = streams.len();
     let stream_index = *stream_of.get(track).unwrap_or(&next);
-    let enc = AudioEncoder::open(bitrate, stream_index, track.title())?;
+    let enc = AudioEncoder::open_live(bitrate, stream_index, track.title())?;
     if stream_index == next {
         streams.push(Some(enc.stream_params().clone()));
         lock(&handle.audible).push(i64::MIN);
