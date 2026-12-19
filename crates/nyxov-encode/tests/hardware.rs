@@ -237,8 +237,12 @@ fn turing_shrinks_to_targets() {
         assert!(size as f64 <= mb * 1_000_000.0, "output {size} bytes");
         assert!(r.encoder.contains("nvenc"), "encoder {}", r.encoder);
         let (codec, w, h, _) = probe_video(&out);
-        assert_eq!((w, h), (u64::from(W), u64::from(H)));
-        println!("  output codec {codec}");
+        // Tight targets downscale (`plan_resolution`), keeping the aspect.
+        assert!(
+            h <= u64::from(H) && w * u64::from(H) == h * u64::from(W),
+            "{w}x{h}"
+        );
+        println!("  output codec {codec} {w}x{h}");
     }
 }
 
