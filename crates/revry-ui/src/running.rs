@@ -8,12 +8,11 @@
 //! Sources, in order:
 //! 1. Steam games: a process tree under Steam's `reaper` (`SteamLaunch AppId=<id>`)
 //!    or a process whose command line sits under `steamapps/common/<installdir>`.
-//!    The title comes from `appmanifest_<id>.acf`
-//!    and the icon from Steam's `appcache/librarycache`.
+//!    The title comes from `appmanifest_<id>.acf`.
 //!    The game process is the helper-free descendant with the most CPU time.
 //! 2. Wine and Proton programs outside Steam: a process named `*.exe`.
 //! 3. Desktop apps: a process that a `.desktop` file names (`Exec`,
-//!    `StartupWMClass` or the file name). Gives the title and the icon.
+//!    `StartupWMClass` or the file name). Gives the title.
 //! 4. Apps that play sound now (PipeWire, see `pwapps`).
 //!
 //! Not done: Lutris and Heroic (the library is an SQLite file or an
@@ -36,7 +35,6 @@ pub struct RunningApp {
     pub name: String,
     /// What the user reads.
     pub title: String,
-    pub icon: Option<PathBuf>,
     /// A Steam game or a Wine program.
     pub game: bool,
     /// The app plays sound now.
@@ -48,7 +46,7 @@ pub struct RunningApp {
 pub struct ScanRoots {
     pub proc: PathBuf,
     pub home: PathBuf,
-    /// Folders with `applications/`, `icons/` and `pixmaps/` inside.
+    /// Folders with `applications/` inside.
     pub data_dirs: Vec<PathBuf>,
 }
 
@@ -416,67 +414,10 @@ fn steamapps_common_dir(path: &str) -> Option<String> {
     (!dir.is_empty()).then(|| dir.to_string())
 }
 
-/// Find a Steam game's icon in `appcache/librarycache`. Checks both the
-/// nested `<appid>/` layout (hash icon, `icon.*`, header) and the flat
-/// `<appid>_icon.jpg` layout.
-#[cfg(target_os = "linux")]
-fn steam_icon(roots: &[PathBuf], id: &str) -> Option<PathBuf> {
-    for root in roots {
-        let cache = root.join("appcache/librarycache");
-        let dir = cache.join(id);
-        if dir.is_dir() {
-            for name in ["icon.png", "icon.jpg"] {
-                let p = dir.join(name);
-                if p.is_file() {
-                    return Some(p);
-                }
-            }
-            if let Ok(entries) = std::fs::read_dir(&dir) {
-                let mut hashes: Vec<PathBuf> = entries
-                    .flatten()
-                    .map(|e| e.path())
-                    .filter(|p| {
-                        p.is_file()
-                            && p.extension().and_then(|x| x.to_str()).is_some_and(|x| {
-                                x.eq_ignore_ascii_case("jpg") || x.eq_ignore_ascii_case("png")
-                            })
-                            && p.file_stem().and_then(|s| s.to_str()).is_some_and(|s| {
-                                s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit())
-                            })
-                    })
-                    .collect();
-                hashes.sort();
-                if let Some(p) = hashes.into_iter().next() {
-                    return Some(p);
-                }
-            }
-            for name in [
-                "logo.png",
-                "header.jpg",
-                "library_600x900.jpg",
-                "library_capsule.jpg",
-            ] {
-                let p = dir.join(name);
-                if p.is_file() {
-                    return Some(p);
-                }
-            }
-        }
-        for suffix in ["_icon.jpg", "_icon.png", "_logo.png", "_header.jpg"] {
-            let p = cache.join(format!("{id}{suffix}"));
-            if p.is_file() {
-                return Some(p);
-            }
-        }
-    }
-    None
-}
-
 #[derive(Debug, Clone)]
 #[cfg(target_os = "linux")]
 struct Desktop {
     title: String,
-    icon: Option<String>,
 }
 
 /// The `.desktop` files, by the lower case names that a process can have.
@@ -511,7 +452,7 @@ fn desktop_index(data_dirs: &[PathBuf]) -> HashMap<String, Desktop> {
 
 #[cfg(target_os = "linux")]
 fn parse_desktop(text: &str, path: &Path) -> Option<(Desktop, Vec<String>)> {
-    let (mut name, mut exec, mut icon, mut wm) = (None, None, None, None);
+    let (mut name, mut exec, mut wm) = (None, None, None);
     let (mut app, mut hidden) = (false, false);
     let mut in_entry = false;
     for line in text.lines() {
@@ -526,7 +467,6 @@ fn parse_desktop(text: &str, path: &Path) -> Option<(Desktop, Vec<String>)> {
         match k {
             "Name" => name = Some(v.to_string()),
             "Exec" => exec = Some(v.to_string()),
-            "Icon" => icon = Some(v.to_string()),
             "StartupWMClass" => wm = Some(v.to_string()),
             "Type" => app = v == "Application",
             "NoDisplay" | "Hidden" => hidden |= v == "true",
@@ -548,7 +488,7 @@ fn parse_desktop(text: &str, path: &Path) -> Option<(Desktop, Vec<String>)> {
     keys.push(stem.rsplit('.').next().unwrap_or(&stem).to_string());
     keys.push(stem);
     keys.retain(|k| !k.is_empty());
-    Some((Desktop { title: name?, icon }, keys))
+    Some((Desktop { title: name? }, keys))
 }
 
 /// The program of an `Exec` line, lower case. Skips `env A=b`; a Flatpak
@@ -570,45 +510,6 @@ fn exec_binary(exec: &str) -> Option<String> {
     }
     let id = rest.iter().find(|t| !t.starts_with('-') && **t != "run")?;
     Some(id.rsplit('.').next()?.to_lowercase())
-}
-
-/// Find an icon file: an absolute path, else the hicolor theme (48 and
-/// 64 px first, then any size, then scalable), else pixmaps.
-#[cfg(target_os = "linux")]
-fn find_icon(data_dirs: &[PathBuf], icon: &str) -> Option<PathBuf> {
-    if icon.starts_with('/') {
-        return Path::new(icon).is_file().then(|| icon.into());
-    }
-    const SIZES: [&str; 6] = ["48x48", "64x64", "128x128", "256x256", "32x32", "512x512"];
-    for dir in data_dirs {
-        let theme = dir.join("icons/hicolor");
-        let png = |size: &str| theme.join(size).join("apps").join(format!("{icon}.png"));
-        if let Some(p) = SIZES.iter().map(|s| png(s)).find(|p| p.is_file()) {
-            return Some(p);
-        }
-        if let Ok(sizes) = std::fs::read_dir(&theme) {
-            let mut sizes: Vec<_> = sizes.flatten().map(|e| e.file_name()).collect();
-            sizes.sort();
-            let any = sizes.iter().filter_map(|s| s.to_str()).find_map(|s| {
-                let p = png(s);
-                p.is_file().then_some(p)
-            });
-            if any.is_some() {
-                return any;
-            }
-        }
-        let svg = theme.join("scalable/apps").join(format!("{icon}.svg"));
-        if svg.is_file() {
-            return Some(svg);
-        }
-        for ext in ["png", "svg"] {
-            let p = dir.join("pixmaps").join(format!("{icon}.{ext}"));
-            if p.is_file() {
-                return Some(p);
-            }
-        }
-    }
-    None
 }
 
 /// Scan for running apps. `audio` is the PipeWire list (empty when
@@ -668,14 +569,12 @@ pub fn scan(roots: &ScanRoots, audio: &[AudioApp]) -> Vec<RunningApp> {
         let Some((p, _)) = best else { continue };
         let name = strip_exe(&p.name());
         let title = steam.title(id).unwrap_or_else(|| name.clone());
-        let icon = steam_icon(&sroots, id);
         let sound = sound_of(&name, &title);
         push(
             &mut out,
             RunningApp {
                 name,
                 title,
-                icon,
                 game: true,
                 sound,
             },
@@ -704,7 +603,6 @@ pub fn scan(roots: &ScanRoots, audio: &[AudioApp]) -> Vec<RunningApp> {
                 RunningApp {
                     title: name.clone(),
                     name,
-                    icon: None,
                     game: true,
                     sound,
                 },
@@ -717,10 +615,6 @@ pub fn scan(roots: &ScanRoots, audio: &[AudioApp]) -> Vec<RunningApp> {
             push(
                 &mut out,
                 RunningApp {
-                    icon: d
-                        .icon
-                        .as_deref()
-                        .and_then(|i| find_icon(&roots.data_dirs, i)),
                     title: d.title.clone(),
                     name,
                     game: false,
@@ -735,16 +629,11 @@ pub fn scan(roots: &ScanRoots, audio: &[AudioApp]) -> Vec<RunningApp> {
         if let Some(bin) = a.binary.as_deref().filter(|b| !b.trim().is_empty()) {
             let bin = bin.rsplit('/').next().unwrap_or(bin);
             let name = strip_exe(bin);
-            let icon = index
-                .get(&norm(&name))
-                .and_then(|d| d.icon.as_deref())
-                .and_then(|i| find_icon(&roots.data_dirs, i));
             push(
                 &mut out,
                 RunningApp {
                     name,
                     title: a.name.clone(),
-                    icon,
                     game: false,
                     sound: true,
                 },
@@ -831,7 +720,6 @@ pub fn scan(_roots: &ScanRoots, _audio: &[AudioApp]) -> Vec<RunningApp> {
                 out.push(RunningApp {
                     title: name.clone(),
                     name,
-                    icon: None,
                     game: false,
                     sound: false,
                 });
@@ -951,7 +839,6 @@ mod tests {
             [RunningApp {
                 name: "cs2".into(),
                 title: "Counter-Strike 2".into(),
-                icon: None,
                 game: true,
                 sound: false,
             }]
@@ -1002,11 +889,11 @@ mod tests {
     }
 
     #[test]
-    fn desktop_files_give_title_icon_and_filter_the_rest() {
+    fn desktop_files_give_title_and_filter_the_rest() {
         let f = Fixture::new();
         f.write(
             "share/applications/firefox.desktop",
-            "[Desktop Entry]\nType=Application\nName=Firefox\nName[de]=Feuerfuchs\nExec=env MOZ=1 /usr/lib/firefox/firefox %u\nIcon=firefox\n",
+            "[Desktop Entry]\nType=Application\nName=Firefox\nName[de]=Feuerfuchs\nExec=env MOZ=1 /usr/lib/firefox/firefox %u\n",
         );
         f.write(
             "share/applications/hidden.desktop",
@@ -1014,14 +901,12 @@ mod tests {
         );
         f.write(
             "share/applications/org.gnome.Files.desktop",
-            "[Desktop Entry]\nType=Application\nName=Files\nExec=nautilus --new-window\nIcon=/nonexistent.png\n\n[Desktop Action x]\nName=No\n",
+            "[Desktop Entry]\nType=Application\nName=Files\nExec=nautilus --new-window\n\n[Desktop Action x]\nName=No\n",
         );
         f.write(
             "share/applications/app.desktop",
             "[Desktop Entry]\nType=Application\nName=Flat\nExec=flatpak run --branch=stable --command=flatapp org.x.Flat\n",
         );
-        f.write("share/icons/hicolor/256x256/apps/firefox.png", "x");
-        f.write("share/icons/hicolor/48x48/apps/firefox.png", "x");
         f.proc(1, 0, "systemd", &["/sbin/init"], 1);
         f.proc(2, 1, "bash", &["-bash"], 1);
         f.proc(
@@ -1065,21 +950,7 @@ mod tests {
         assert_eq!(apps[3].title, "Steam");
         let ff = apps.iter().find(|a| a.name == "firefox").unwrap();
         assert_eq!(ff.title, "Firefox");
-        assert_eq!(
-            ff.icon.as_deref(),
-            Some(
-                f.dir
-                    .path()
-                    .join("share/icons/hicolor/48x48/apps/firefox.png")
-                    .as_path()
-            )
-        );
         assert!(!ff.game);
-        // An absolute icon path that does not exist gives no icon.
-        assert_eq!(
-            apps.iter().find(|a| a.name == "nautilus").unwrap().icon,
-            None
-        );
     }
 
     #[test]
@@ -1094,26 +965,6 @@ mod tests {
             exec_binary("flatpak run --branch=stable org.a.Slack").as_deref(),
             Some("slack")
         );
-    }
-
-    #[test]
-    fn icon_falls_back_to_any_size_then_svg_then_pixmaps() {
-        let f = Fixture::new();
-        let dirs = f.roots().data_dirs;
-        f.write("share/icons/hicolor/16x16/apps/a.png", "x");
-        f.write("share/icons/hicolor/scalable/apps/b.svg", "x");
-        f.write("share/pixmaps/c.png", "x");
-        let d = f.dir.path().join("share");
-        assert_eq!(
-            find_icon(&dirs, "a"),
-            Some(d.join("icons/hicolor/16x16/apps/a.png"))
-        );
-        assert_eq!(
-            find_icon(&dirs, "b"),
-            Some(d.join("icons/hicolor/scalable/apps/b.svg"))
-        );
-        assert_eq!(find_icon(&dirs, "c"), Some(d.join("pixmaps/c.png")));
-        assert_eq!(find_icon(&dirs, "none"), None);
     }
 
     #[test]
@@ -1156,7 +1007,7 @@ mod tests {
     }
 
     #[test]
-    fn steam_launcher_matches_reaper_and_secondary_library_with_nested_icon() {
+    fn steam_launcher_matches_reaper_and_secondary_library() {
         let f = Fixture::new();
         let extra = f.dir.path().join("extra-steam");
         f.write(
@@ -1170,12 +1021,6 @@ mod tests {
             "extra-steam/steamapps/appmanifest_230410.acf",
             "\"AppState\"\n{\n\t\"appid\"\t\t\"230410\"\n\t\"name\"\t\t\"Warframe\"\n\t\"installdir\"\t\t\"Warframe\"\n}\n",
         );
-        let hash_icon = "home/.local/share/Steam/appcache/librarycache/230410/6b0312cda02f5f777efa2f3318c307ff9acafbb5.jpg";
-        f.write(hash_icon, "jpg");
-        f.write(
-            "home/.local/share/Steam/appcache/librarycache/230410/header.jpg",
-            "jpg",
-        );
         // Launcher under Steam reaper, matched against the secondary library manifest.
         f.proc(
             49,
@@ -1186,13 +1031,11 @@ mod tests {
         );
         f.proc(50, 49, "Launcher.exe", &["C:\\Tools\\Launcher.exe"], 40);
 
-        // Second game matched via steamapps/common/ in cmdline, with flat librarycache icon.
+        // Second game matched via steamapps/common/ in cmdline.
         f.write(
             "extra-steam/steamapps/appmanifest_730.acf",
             "\"AppState\"\n{\n\t\"appid\"\t\t\"730\"\n\t\"name\"\t\t\"Counter-Strike 2\"\n\t\"installdir\"\t\t\"Counter-Strike Global Offensive\"\n}\n",
         );
-        let flat_icon = "home/.local/share/Steam/appcache/librarycache/730_icon.jpg";
-        f.write(flat_icon, "jpg");
         f.proc(
             51,
             1,
@@ -1205,17 +1048,9 @@ mod tests {
         assert_eq!(apps.len(), 2);
         let cs2 = apps.iter().find(|a| a.name == "cs2").unwrap();
         assert_eq!(cs2.title, "Counter-Strike 2");
-        assert_eq!(
-            cs2.icon.as_deref(),
-            Some(f.dir.path().join(flat_icon).as_path())
-        );
         let wf = apps.iter().find(|a| a.name == "Launcher").unwrap();
         assert_eq!(wf.title, "Warframe");
         assert!(wf.game);
-        assert_eq!(
-            wf.icon.as_deref(),
-            Some(f.dir.path().join(hash_icon).as_path())
-        );
     }
 
     #[test]

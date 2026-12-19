@@ -21,9 +21,9 @@ use gpui_kit::component::{Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, AppContext, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle,
-    FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ObjectFit, ParentElement,
-    PathPromptOptions, Render, SharedString, Stateful, StatefulInteractiveElement, Styled,
-    StyledImage, Subscription, Task, Window, WindowAppearance, div, img,
+    FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, PathPromptOptions,
+    Render, SharedString, Stateful, StatefulInteractiveElement, Styled, Subscription, Task, Window,
+    WindowAppearance, div,
 };
 use revry_core::gpu::PciGpu;
 use revry_core::ipc::{self, DaemonInfo, HotkeyBackend};
@@ -2287,22 +2287,10 @@ fn letter_icon(title: &str, look: &Look) -> AnyElement {
         .into_any_element()
 }
 
-/// One row of the Pick Running App list without its button: icon, title and process
+/// One row of the Pick Running App list without its button: letter badge, title and process
 /// name, and a Game tag.
 fn running_row(app: &RunningApp, ix: usize, added: bool, look: &Look) -> Stateful<Div> {
-    let icon: AnyElement = match &app.icon {
-        Some(path) => {
-            let title = app.title.clone();
-            let look = *look;
-            img(path.clone())
-                .size(size::TARGET)
-                .rounded(size::RADIUS)
-                .object_fit(ObjectFit::Contain)
-                .with_fallback(move || letter_icon(&title, &look))
-                .into_any_element()
-        }
-        None => letter_icon(&app.title, look),
-    };
+    let icon = letter_icon(&app.title, look);
     h_flex()
         .id(("running-row", ix))
         .py(space::XS)

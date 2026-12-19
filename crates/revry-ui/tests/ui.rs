@@ -1915,7 +1915,6 @@ async fn running_app_picker_adds_an_app_to_the_allowlist(cx: &mut TestAppContext
     let fake = |name: &str, title: &str, game: bool| RunningApp {
         name: name.into(),
         title: title.into(),
-        icon: None,
         game,
         sound: false,
     };
