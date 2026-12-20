@@ -33,8 +33,8 @@ It records in the background while you play. It adds no overlay to your game, ne
 
 ## Get it
 
-- **Windows 11:** download `Nyxov-<ver>-windows-x64-setup.exe` from [GitHub Releases](https://github.com/spizganed/nyxov/releases/latest) and run it.
-- **Linux:** download the AppImage, the `.deb`, the `.rpm` or the Arch `PKGBUILD` from [GitHub Releases](https://github.com/spizganed/nyxov/releases/latest). [Install](#install) below has the exact commands.
+- **Windows 11:** download [`nyxov-windows-x64-setup.exe`](https://github.com/spizganed/nyxov/releases/latest/download/nyxov-windows-x64-setup.exe) and run it. [Older versions](https://github.com/spizganed/nyxov/releases).
+- **Linux:** download the [AppImage](https://github.com/spizganed/nyxov/releases/latest/download/nyxov-x86_64.AppImage), the [`.deb`](https://github.com/spizganed/nyxov/releases/latest/download/nyxov_amd64.deb), the [`.rpm`](https://github.com/spizganed/nyxov/releases/latest/download/nyxov.x86_64.rpm) or the Arch `PKGBUILD` from [GitHub Releases](https://github.com/spizganed/nyxov/releases/latest). [Install](#install) below has the exact commands.
 
 ## The three keys
 
@@ -144,12 +144,12 @@ It uses the network only for:
 
 ## Install
 
-Get the file for your system from [GitHub Releases](https://github.com/spizganed/nyxov/releases/latest):
+Click the file for your system to download it ([all files and older versions](https://github.com/spizganed/nyxov/releases)). The direct links work from the next release on (not tested yet); until then use [GitHub Releases](https://github.com/spizganed/nyxov/releases/latest).
 
 | Your system | Download | Install |
 | --- | --- | --- |
-| **Windows 11** | `Nyxov-<ver>-windows-x64-setup.exe` | Run the installer |
-| **Linux** (recommended) | `Nyxov-<ver>-x86_64.AppImage` | `chmod +x Nyxov-*.AppImage && ./Nyxov-*.AppImage` |
+| **Windows 11** | [`nyxov-windows-x64-setup.exe`](https://github.com/spizganed/nyxov/releases/latest/download/nyxov-windows-x64-setup.exe) | Run the installer |
+| **Linux** (recommended) | [`nyxov-x86_64.AppImage`](https://github.com/spizganed/nyxov/releases/latest/download/nyxov-x86_64.AppImage) | `chmod +x nyxov-*.AppImage && ./nyxov-*.AppImage` |
 
 Both update themselves from inside the app. The AppImage runs on most distributions and adds Nyxov to your app menu on the first start. It needs glibc 2.36 or newer and PipeWire 0.3.65 or newer (Debian 12 level). Ubuntu 22.04 and Linux Mint 21 are too old.
 
@@ -158,8 +158,8 @@ Both update themselves from inside the app. The AppImage runs on most distributi
 | System | Download | Install |
 | --- | --- | --- |
 | Arch, CachyOS, EndeavourOS, Manjaro | `nyxov.PKGBUILD` | The command below |
-| Debian 12 and testing, Ubuntu 24.04 and 26.04, Linux Mint 22 | `nyxov_<ver>_amd64.deb` | `sudo apt install ./nyxov_<ver>_amd64.deb` |
-| Fedora 40, 44 and 45 | `nyxov-<ver>-1.x86_64.rpm` | `sudo dnf install ./nyxov-<ver>-1.x86_64.rpm` |
+| Debian 12 and testing, Ubuntu 24.04 and 26.04, Linux Mint 22 | [`nyxov_amd64.deb`](https://github.com/spizganed/nyxov/releases/latest/download/nyxov_amd64.deb) | `sudo apt install ./nyxov_amd64.deb` |
+| Fedora 40, 44 and 45 | [`nyxov.x86_64.rpm`](https://github.com/spizganed/nyxov/releases/latest/download/nyxov.x86_64.rpm) | `sudo dnf install ./nyxov.x86_64.rpm` |
 
 The Linux packages bundle Nyxov's own FFmpeg build, so you need no distribution FFmpeg or RPM Fusion. We tested install, a daemon with a synthetic source, save, shrink and `nyxov doctor` in containers on these distributions. Capture on a real desktop is tested on CachyOS and on Ubuntu 24.04 with GNOME 46 (in a virtual machine, so encoding on the CPU); not tested yet on the others. Other versions with glibc 2.36+ and PipeWire 0.3.65+ should work too (not tested yet).
 

@@ -79,7 +79,8 @@ Filename: "{app}\nyxov-ui.exe"; Flags: nowait postinstall; Check: ShouldRelaunch
 Filename: "{sys}\reg.exe"; Parameters: "delete HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v Nyxov /f"; Flags: runhidden; RunOnceId: "NyxovAutostart"
 
 [CustomMessages]
-en.DeleteSettings=Delete your Nyxov settings too?%n%nYour saved clips in Videos\Nyxov are kept. Select No to keep settings for a later install.
+en.DeleteSettings=Delete your Nyxov settings too?%n%nYour saved clips are kept (you are asked about them next). Select No to keep settings for a later install.
+en.DeleteClips=Also delete your clips?%n%nThis permanently deletes the folder and everything in it:%n%n%1%n%nSelect No to keep your clips.
 
 [Code]
 function NormalizePathEntry(const S: String): String;
@@ -226,9 +227,110 @@ begin
   end;
 end;
 
+// Expand %VAR% parts of a registry path (REG_EXPAND_SZ is returned raw).
+function ExpandPercentVars(const S: String): String;
+var
+  P, Q: Integer;
+  Rest: String;
+begin
+  Result := '';
+  Rest := S;
+  repeat
+    P := Pos('%', Rest);
+    if P = 0 then
+      Break;
+    Result := Result + Copy(Rest, 1, P - 1);
+    Rest := Copy(Rest, P + 1, Length(Rest));
+    Q := Pos('%', Rest);
+    if Q = 0 then
+    begin
+      Result := Result + '%';
+      Break;
+    end;
+    Result := Result + GetEnv(Copy(Rest, 1, Q - 1));
+    Rest := Copy(Rest, Q + 1, Length(Rest));
+  until False;
+  Result := Result + Rest;
+end;
+
+// The Videos known folder (follows a moved Videos folder), else %USERPROFILE%\Videos.
+function VideosFolder: String;
+var
+  V: String;
+begin
+  V := '';
+  if not RegQueryStringValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders',
+      '{18989B1D-99B5-455B-841C-AB7C74E4DDFC}', V) or (Trim(V) = '') then
+    if not RegQueryStringValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders',
+        'My Video', V) then
+      V := '';
+  V := ExpandPercentVars(Trim(V));
+  if V = '' then
+    V := GetEnv('USERPROFILE') + '\Videos';
+  Result := RemoveBackslashUnlessRoot(V);
+end;
+
+// The clips folder: save_dir from config.toml, else Videos\Nyxov.
+function ClipsFolder: String;
+var
+  Lines: TArrayOfString;
+  I, P: Integer;
+  L, Val: String;
+begin
+  Result := '';
+  if LoadStringsFromFile(ExpandConstant('{userappdata}\nyxov\config.toml'), Lines) then
+    for I := 0 to GetArrayLength(Lines) - 1 do
+    begin
+      L := Trim(Lines[I]);
+      // save_dir is a top-level key: stop at the first table.
+      if (L <> '') and (L[1] = '[') then
+        Break;
+      P := Pos('=', L);
+      if (P = 0) or (Trim(Copy(L, 1, P - 1)) <> 'save_dir') then
+        Continue;
+      Val := Trim(Copy(L, P + 1, Length(L)));
+      if (Length(Val) >= 2) and ((Val[1] = '"') or (Val[1] = '''')) then
+      begin
+        P := Pos(Val[1], Copy(Val, 2, Length(Val)));
+        if P > 0 then
+          Result := Trim(Copy(Val, 2, P - 1));
+        // Basic strings escape backslashes; literal strings do not.
+        if Val[1] = '"' then
+          StringChangeEx(Result, '\\', '\', True);
+      end;
+      Break;
+    end;
+  if Result = '' then
+    Result := VideosFolder + '\Nyxov'
+  else
+  begin
+    StringChangeEx(Result, '/', '\', True);
+    if (Result = '~') or (Copy(Result, 1, 2) = '~\') then
+      Result := GetEnv('USERPROFILE') + Copy(Result, 2, Length(Result));
+  end;
+  Result := RemoveBackslashUnlessRoot(Result);
+end;
+
+// True when Dir may be deleted as the clips folder: absolute, not a drive
+// root, not the user profile or Videos, not a parent of either, and named Nyxov.
+function SafeToDeleteClips(const Dir: String): Boolean;
+var
+  D, Prof, Vid: String;
+begin
+  D := Lowercase(Dir);
+  Prof := Lowercase(RemoveBackslashUnlessRoot(GetEnv('USERPROFILE')));
+  Vid := Lowercase(VideosFolder);
+  Result := (Length(D) > 3) and (Copy(D, 2, 2) = ':\')
+    and (Prof <> '') and (D <> Prof) and (D <> Vid)
+    and (Pos(D + '\', Prof + '\') <> 1) and (Pos(D + '\', Vid + '\') <> 1)
+    // Only a folder of its own: a save_dir like Documents is never offered.
+    and (ExtractFileName(D) = 'nyxov');
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
-  DeleteAll: Boolean;
+  DeleteAll, DeleteClips: Boolean;
+  Clips: String;
 begin
   if CurUninstallStep = usUninstall then
     StopNyxovProcesses;
@@ -241,6 +343,16 @@ begin
     DeleteAll := False;
     if not UninstallSilent then
       DeleteAll := SuppressibleMsgBox(CustomMessage('DeleteSettings'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES;
+    // Then ask about the clips folder (read before the config goes away).
+    DeleteClips := False;
+    if not UninstallSilent then
+    begin
+      Clips := ClipsFolder;
+      if SafeToDeleteClips(Clips) and DirExists(Clips) then
+        DeleteClips := SuppressibleMsgBox(FmtMessage(CustomMessage('DeleteClips'), [Clips]), mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES;
+    end;
+    if DeleteClips then
+      DelTree(Clips, True, True, True);
     if DeleteAll then
     begin
       DelTree(ExpandConstant('{localappdata}\nyxov'), True, True, True);

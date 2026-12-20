@@ -44,10 +44,10 @@
 <p class="lead">Nyxov keeps the last few minutes of your screen and sound in memory. Press one key and it becomes a clip. Free, open source, and no account.</p>
 <p class="lead">Fast and light on every system: it uses each platform's own capture, audio and hardware encoders, without cutting features or a polished UI to get there.</p>
 <div class="cta">
-<a class="btn p" href="https://github.com/spizganed/nyxov/releases/latest">Download for Linux (AppImage)</a>
-<a class="btn p" href="https://github.com/spizganed/nyxov/releases/latest">Download for Windows 11</a>
+<a class="btn p" id="dl-linux" href="https://github.com/spizganed/nyxov/releases/latest/download/nyxov-x86_64.AppImage">Download for Linux (AppImage)</a>
+<a class="btn p" id="dl-win" href="https://github.com/spizganed/nyxov/releases/latest/download/nyxov-windows-x64-setup.exe">Download for Windows 11</a>
 </div>
-<p class="note"><a href="https://github.com/spizganed/nyxov/releases/latest" id="rel">Latest release on GitHub</a> · MIT license · <a href="#install">Other install options</a></p>
+<p class="note"><a href="https://github.com/spizganed/nyxov/releases/latest" id="rel">Latest release on GitHub</a> · <a href="https://github.com/spizganed/nyxov/releases">Older versions</a> · MIT license · <a href="#install">Other install options</a></p>
 <div class="shot"><img src="library-oled.webp" width="1570" height="1038" alt="Nyxov clip library in the OLED theme"></div>
 </div>
 </div>
@@ -125,14 +125,15 @@
 
 <section id="install"><div class="wrap">
 <h2>Install</h2>
-<p class="sub">Get the file for your system from <a href="https://github.com/spizganed/nyxov/releases/latest">GitHub Releases</a>. Both update themselves from inside the app.</p>
+<p class="sub">Click the file for your system to download it. Both update themselves from inside the app. <a href="https://github.com/spizganed/nyxov/releases">All files and older versions</a>.</p>
+<p class="fine">The direct links work from the next release on (not tested yet); until then use <a href="https://github.com/spizganed/nyxov/releases/latest">the releases page</a>.</p>
 <div class="tw"><table style="min-width:560px">
 <thead><tr><th>System</th><th>Download</th><th>Install</th></tr></thead>
 <tbody>
-<tr><td>Windows 11</td><td><code>Nyxov-&lt;ver&gt;-windows-x64-setup.exe</code></td><td>Run the installer</td></tr>
-<tr><td>Linux (recommended)</td><td><code>Nyxov-&lt;ver&gt;-x86_64.AppImage</code></td><td><code>chmod +x Nyxov-*.AppImage &amp;&amp; ./Nyxov-*.AppImage</code></td></tr>
-<tr><td>Debian 12 and testing, Ubuntu 24.04 and 26.04, Linux Mint 22</td><td><code>nyxov_&lt;ver&gt;_amd64.deb</code></td><td><code>sudo apt install ./nyxov_&lt;ver&gt;_amd64.deb</code></td></tr>
-<tr><td>Fedora 40, 44 and 45</td><td><code>nyxov-&lt;ver&gt;-1.x86_64.rpm</code></td><td><code>sudo dnf install ./nyxov-&lt;ver&gt;-1.x86_64.rpm</code></td></tr>
+<tr><td>Windows 11</td><td><a href="https://github.com/spizganed/nyxov/releases/latest/download/nyxov-windows-x64-setup.exe"><code>nyxov-windows-x64-setup.exe</code></a></td><td>Run the installer</td></tr>
+<tr><td>Linux (recommended)</td><td><a href="https://github.com/spizganed/nyxov/releases/latest/download/nyxov-x86_64.AppImage"><code>nyxov-x86_64.AppImage</code></a></td><td><code>chmod +x nyxov-*.AppImage &amp;&amp; ./nyxov-*.AppImage</code></td></tr>
+<tr><td>Debian 12 and testing, Ubuntu 24.04 and 26.04, Linux Mint 22</td><td><a href="https://github.com/spizganed/nyxov/releases/latest/download/nyxov_amd64.deb"><code>nyxov_amd64.deb</code></a></td><td><code>sudo apt install ./nyxov_amd64.deb</code></td></tr>
+<tr><td>Fedora 40, 44 and 45</td><td><a href="https://github.com/spizganed/nyxov/releases/latest/download/nyxov.x86_64.rpm"><code>nyxov.x86_64.rpm</code></a></td><td><code>sudo dnf install ./nyxov.x86_64.rpm</code></td></tr>
 </tbody></table></div>
 <p class="fine">The Linux packages bundle their own FFmpeg. They need glibc 2.36 or newer and PipeWire 0.3.65 or newer. Ubuntu 22.04 and Linux Mint 21 are too old. Packages are not in distribution repositories, so your system updater will not update them.</p>
 <p>Arch, CachyOS, EndeavourOS and Manjaro build a native package from the latest release:</p>
@@ -162,6 +163,7 @@ Nyxov is <a href="https://github.com/spizganed/nyxov/blob/main/LICENSE">MIT lice
 </div></footer>
 <!-- /site-footer -->
 <script>
+(function(){var u=(navigator.userAgentData&&navigator.userAgentData.platform)||navigator.userAgent,w=/Win/i.test(u),l=/Linux|X11/i.test(u)&&!/Android/i.test(u);if(w||l){var a=document.getElementById(w?"dl-win":"dl-linux"),c=a&&a.parentNode;if(c)c.insertBefore(a,c.firstChild)}})();
 fetch("https://api.github.com/repos/spizganed/nyxov/releases/latest").then(function(r){return r.ok?r.json():null}).then(function(j){if(j&&j.tag_name)document.getElementById("rel").textContent="Latest release: "+j.tag_name}).catch(function(){});
 </script>
 </body>

@@ -262,6 +262,21 @@ jobs:
             | cmp - src/crates/nyxov-ui/src/update_key.bin \
             || { echo "NYXOV_SIGNING_KEY does not match update_key.bin"; exit 1; }
           openssl pkeyutl -sign -rawin -inkey "$key" -in out/SHA256SUMS -out out/SHA256SUMS.sig
+      - name: Fixed-name copies for direct download links
+        run: |
+          # After the signing step: SHA256SUMS lists only the versioned files
+          # (the updater uses those); the copies are the same bytes.
+          cd out
+          for pair in "Nyxov-*-windows-x64-setup.exe:nyxov-windows-x64-setup.exe" \
+                      "Nyxov-*-x86_64.AppImage:nyxov-x86_64.AppImage" \
+                      "nyxov-*-x86_64-linux.tar.gz:nyxov-x86_64-linux.tar.gz" \
+                      "nyxov_*_amd64.deb:nyxov_amd64.deb" \
+                      "nyxov-*-1.x86_64.rpm:nyxov.x86_64.rpm"; do
+            pat=${pair%%:*}; dst=${pair##*:}
+            set -- $pat
+            [ "$#" = 1 ] && [ -f "$1" ] || { echo "no single match for $pat"; exit 1; }
+            cp -- "$1" "$dst"
+          done
       - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           files: out/*

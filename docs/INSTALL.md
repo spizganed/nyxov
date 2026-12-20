@@ -2,7 +2,7 @@
 
 This guide covers detailed installation steps, platform-specific notes, runtime dependencies, desktop hotkeys, and manual configuration. For the quick overview, see the [README](../README.md).
 
-All release files and `SHA256SUMS` are published on [GitHub Releases](https://github.com/spizganed/nyxov/releases/latest).
+All release files and `SHA256SUMS` are published on [GitHub Releases](https://github.com/spizganed/nyxov/releases/latest) ([older versions](https://github.com/spizganed/nyxov/releases)). The direct links below (`.../releases/latest/download/<name>`) work from the next release on (not tested yet); until then download from the releases page.
 
 ## Verify downloads
 
@@ -16,18 +16,18 @@ sha256sum -c --ignore-missing SHA256SUMS
 
 ### Windows 11
 
-Download `Nyxov-<ver>-windows-x64-setup.exe` and run it.
+Download [`nyxov-windows-x64-setup.exe`](https://github.com/spizganed/nyxov/releases/latest/download/nyxov-windows-x64-setup.exe) and run it.
 
 - Per-user Inno Setup installer (no admin rights required).
 - Bundles `nyxov.exe`, `nyxov-daemon.exe`, `nyxov-ui.exe`, and the DLLs of Nyxov's own FFmpeg 9.1 build, so it needs no extra dependencies.
 
 ### AppImage (Universal Linux)
 
-Download `Nyxov-<ver>-x86_64.AppImage`, make it executable, and run it (or double-click it in your file manager):
+Download [`nyxov-x86_64.AppImage`](https://github.com/spizganed/nyxov/releases/latest/download/nyxov-x86_64.AppImage), make it executable, and run it (or double-click it in your file manager):
 
 ```sh
-chmod +x Nyxov-<ver>-x86_64.AppImage
-./Nyxov-<ver>-x86_64.AppImage
+chmod +x nyxov-x86_64.AppImage
+./nyxov-x86_64.AppImage
 ```
 
 - Bundles Nyxov's own FFmpeg 9.1 build and core runtime libraries, so it works whatever FFmpeg your distro ships (including Arch and Fedora 45+).
@@ -42,7 +42,7 @@ chmod +x Nyxov-<ver>-x86_64.AppImage
 The `.deb` bundles Nyxov's own FFmpeg in `/usr/lib/nyxov` (libraries suffixed `-nyxov`), so it does not touch the system FFmpeg. It needs glibc 2.36+ and PipeWire 0.3.65+.
 
 ```sh
-sudo apt install ./nyxov_<ver>_amd64.deb
+sudo apt install ./nyxov_amd64.deb
 ```
 
 `apt` pulls all required runtime dependencies automatically.
@@ -54,7 +54,7 @@ We tested this install in containers on Debian 12, Debian testing, Ubuntu 24.04,
 The `.rpm` bundles Nyxov's own FFmpeg in `/usr/lib/nyxov`, so you need no RPM Fusion. Install the package:
 
 ```sh
-sudo dnf install ./nyxov-<ver>-1.x86_64.rpm
+sudo dnf install ./nyxov.x86_64.rpm
 ```
 
 We tested this install in containers on Fedora 40, 44 and 45 (daemon with a synthetic source, save, shrink, `nyxov doctor`). Capture on a real desktop there is not tested yet.
@@ -65,7 +65,7 @@ We tested this install in containers on Fedora 40, 44 and 45 (daemon with a synt
 
 You have two easy options:
 
-1. **AppImage (fastest, no build step):** Download `Nyxov-<ver>-x86_64.AppImage`, run `chmod +x Nyxov-*.AppImage && ./Nyxov-*.AppImage`.
+1. **AppImage (fastest, no build step):** Download [`nyxov-x86_64.AppImage`](https://github.com/spizganed/nyxov/releases/latest/download/nyxov-x86_64.AppImage), run `chmod +x nyxov-*.AppImage && ./nyxov-*.AppImage`.
 2. **Native package via `makepkg`:** Arch moves to new FFmpeg majors before a prebuilt package can follow. The tarball and AppImage bundle their own FFmpeg and also run on Arch (container test), but the PKGBUILD links the FFmpeg you have. Build a native package from the `nyxov.PKGBUILD` of the latest release. It shows up in pacman and your package manager. Copy and paste this (bash and fish). It installs the build dependencies and asks for your password once:
 
 ```sh
@@ -106,7 +106,7 @@ A Flatpak manifest lives in `packaging/linux/flatpak/io.github.spizganed.Nyxov.y
 
 ### Linux Tarball (`.tar.gz`)
 
-Download `nyxov-<ver>-x86_64-linux.tar.gz` (bundles Nyxov's own FFmpeg in `lib/` next to the binaries; needs glibc 2.36+ and PipeWire 0.3.65+):
+Download [`nyxov-x86_64-linux.tar.gz`](https://github.com/spizganed/nyxov/releases/latest/download/nyxov-x86_64-linux.tar.gz) (bundles Nyxov's own FFmpeg in `lib/` next to the binaries; needs glibc 2.36+ and PipeWire 0.3.65+):
 
 1. Extract the whole tarball into one folder (for example `~/.local/bin`, or anywhere on your `PATH`). Keep `nyxov-daemon.service` next to the binaries: the in-app updater and launcher installer use it to tell a tarball install apart.
 2. On start, Nyxov installs its launcher (`~/.local/share/applications/io.github.spizganed.Nyxov.desktop`) and icon itself with the absolute path to `nyxov`, so the screen-share and shortcut portals accept the app ID (not tested yet).
