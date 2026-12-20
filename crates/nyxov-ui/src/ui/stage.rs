@@ -120,7 +120,7 @@ pub enum StageEvent {
 
 struct Bench {
     length: Duration,
-    started: Option<(Instant, f64)>,
+    started: Option<(Instant, f64, u64)>,
 }
 
 /// A fact that a background thread finds.
@@ -1379,8 +1379,12 @@ impl Stage {
         if self.phase != Phase::Ready {
             return;
         }
-        let Some((start, cpu0)) = bench.started else {
-            bench.started = Some((Instant::now(), cpu_seconds()));
+        let Some((start, cpu0, vsync0)) = bench.started else {
+            bench.started = Some((
+                Instant::now(),
+                cpu_seconds(),
+                nyxov_core::logger::extra_trace_hits(),
+            ));
             self.stats.set(PlayStats::default());
             return;
         };
@@ -1389,6 +1393,7 @@ impl Stage {
             return;
         }
         let cpu = cpu_seconds() - cpu0;
+        let vsync_fallbacks = nyxov_core::logger::extra_trace_hits().saturating_sub(vsync0);
         let secs = wall.as_secs_f64();
         let stats = self.stats.get();
         let fps = stats.presented as f64 / secs;
@@ -1402,7 +1407,7 @@ impl Stage {
             .map_or((0, 0), |f| (f.picture.width, f.picture.height));
         println!(
             "bench: {secs:.1} s, presented {} ({fps:.1} fps), dropped {}, cpu {:.1} % of one core, \
-             decoder {decoder}, picture {w}x{h}",
+             decoder {decoder}, picture {w}x{h}, vsync_fallbacks {vsync_fallbacks}",
             stats.presented,
             stats.dropped,
             cpu / secs * 100.0
