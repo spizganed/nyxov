@@ -584,11 +584,11 @@ fn share_frame(f: &VideoFrame<'_>, owner: &Arc<Vec<u8>>) -> Option<frame::Video>
     if f.format != PixelFormat::Bgra || h == 0 || plane.stride < w * 4 {
         return None;
     }
-    let len = plane.stride * (h - 1) + w * 4;
+    let len = plane.stride.checked_mul(h - 1)?.checked_add(w * 4)?;
     let stride = i32::try_from(plane.stride).ok()?;
     let start = plane.data.as_ptr() as usize;
     let base = owner.as_ptr() as usize;
-    if plane.data.len() < len || start < base || start + len > base + owner.len() {
+    if plane.data.len() < len || start < base || start.checked_add(len)? > base + owner.len() {
         return None;
     }
     let mut out = frame::Video::empty();
@@ -638,7 +638,11 @@ fn fill_frame(f: &VideoFrame<'_>) -> Result<frame::Video, EncodeError> {
     }
     let mut out = frame::Video::new(to_pixel(f.format), f.width, f.height);
     for (i, (plane, &(row, rows))) in f.planes.iter().zip(&layout).enumerate() {
-        if plane.stride < row || plane.data.len() < plane.stride * (rows - 1) + row {
+        let need = plane
+            .stride
+            .checked_mul(rows.saturating_sub(1))
+            .and_then(|n| n.checked_add(row));
+        if plane.stride < row || need.is_none_or(|n| plane.data.len() < n) {
             return Err(EncodeError::BadFrame(format!("plane {i} is too small")));
         }
         let dst_stride = out.stride(i);

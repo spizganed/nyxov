@@ -306,7 +306,7 @@ fn whole_range(input: &Path, range_ns: Option<(i64, i64)>) -> Result<(i64, i64),
     if let Some(r) = range_ns {
         return Ok(r);
     }
-    let us = format::input(input)?.duration();
+    let us = crate::open_local(input)?.duration();
     if us <= 0 {
         return Err(EncodeError::Empty.into());
     }
@@ -345,7 +345,7 @@ pub fn video_plan(
     let Some(start) = start else {
         return Ok(VideoPlan::Copy);
     };
-    let video = format::input(input)?
+    let video = crate::open_local(input)?
         .streams()
         .best(media::Type::Video)
         .map(|s| s.index());
@@ -586,7 +586,7 @@ fn run(
     progress: &mut dyn FnMut(f64),
     cancel: &AtomicBool,
 ) -> Result<(), ExportError> {
-    let mut ictx = format::input(input)?;
+    let mut ictx = crate::open_local(input)?;
     let mut octx = open_output(part, container)?;
 
     for e in &opts.audio {
@@ -818,7 +818,7 @@ fn run_multi(
     progress: &mut dyn FnMut(f64),
     cancel: &AtomicBool,
 ) -> Result<(), ExportError> {
-    let mut ictx = format::input(input)?;
+    let mut ictx = crate::open_local(input)?;
     let mut octx = open_output(part, container)?;
 
     for e in &opts.audio {
@@ -1041,7 +1041,7 @@ fn run_multi(
 /// Whether the video of `input` has a keyframe at `in_ns`: the keyframe at
 /// or before it is at most `KEY_TOLERANCE_NS` earlier.
 fn starts_on_keyframe(input: &Path, video: usize, in_ns: i64) -> Result<bool, ExportError> {
-    let mut ictx = format::input(input)?;
+    let mut ictx = crate::open_local(input)?;
     let ts = in_ns / 1000;
     ictx.seek(ts, ..ts)?;
     let tb = ictx

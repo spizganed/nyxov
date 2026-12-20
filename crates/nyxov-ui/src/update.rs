@@ -322,6 +322,11 @@ pub fn distro(os_release: &str) -> Distro {
     }
 }
 
+/// `s` as one POSIX shell word. The URL comes from the release JSON.
+fn sh_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
 /// The command that installs the package of `release` for `distro`.
 /// `None` when the release has no package for it.
 pub fn update_command(distro: Distro, release: &Release) -> Option<String> {
@@ -330,7 +335,7 @@ pub fn update_command(distro: Distro, release: &Release) -> Option<String> {
             .assets
             .iter()
             .find(|a| wanted(&a.name))
-            .map(|a| a.url.clone())
+            .map(|a| sh_quote(&a.url))
     };
     match distro {
         Distro::Arch => url(|n| n == "nyxov.PKGBUILD").map(|u| {
@@ -338,8 +343,12 @@ pub fn update_command(distro: Distro, release: &Release) -> Option<String> {
                 "mkdir -p ~/nyxov-pkg && cd ~/nyxov-pkg && curl -fLo PKGBUILD {u} && makepkg -si"
             )
         }),
-        Distro::Debian => url(|n| n.ends_with("_amd64.deb"))
-            .map(|u| format!("curl -fLo /tmp/nyxov.deb {u} && sudo apt install /tmp/nyxov.deb")),
+        // A private folder, not a predictable file in the shared /tmp.
+        Distro::Debian => url(|n| n.ends_with("_amd64.deb")).map(|u| {
+            format!(
+                "mkdir -p ~/nyxov-pkg && cd ~/nyxov-pkg && curl -fLo nyxov.deb {u} && sudo apt install ./nyxov.deb"
+            )
+        }),
         Distro::Fedora => {
             url(|n| n.ends_with(".x86_64.rpm")).map(|u| format!("sudo dnf install {u}"))
         }
@@ -883,19 +892,27 @@ mod tests {
         };
         assert_eq!(
             update_command(Distro::Fedora, &r).unwrap(),
-            "sudo dnf install https://x/nyxov-0.2.0-1.x86_64.rpm"
+            "sudo dnf install 'https://x/nyxov-0.2.0-1.x86_64.rpm'"
         );
         assert!(
             update_command(Distro::Debian, &r)
                 .unwrap()
-                .contains("apt install /tmp/nyxov.deb")
+                .contains("apt install ./nyxov.deb")
         );
         assert!(
             update_command(Distro::Arch, &r)
                 .unwrap()
-                .contains("curl -fLo PKGBUILD https://x/nyxov.PKGBUILD")
+                .contains("curl -fLo PKGBUILD 'https://x/nyxov.PKGBUILD'")
         );
         assert_eq!(update_command(Distro::Other, &r), None);
+    }
+
+    #[test]
+    fn update_command_quotes_the_url() {
+        assert_eq!(
+            sh_quote("https://x/a b;$(c)'d"),
+            "'https://x/a b;$(c)'\\''d'"
+        );
     }
 
     use super::*;

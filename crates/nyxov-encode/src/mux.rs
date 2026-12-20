@@ -672,7 +672,7 @@ pub fn remux(input: &Path, output: &Path, opts: &RemuxOptions) -> Result<(), Enc
 
 fn remux_inner(input: &Path, output: &Path, opts: &RemuxOptions) -> Result<(), EncodeError> {
     init()?;
-    let mut ictx = format::input(input)?;
+    let mut ictx = crate::open_local(input)?;
     let container = Container::from_path(output);
     let mut octx = open_output(output, container)?;
 
@@ -832,7 +832,7 @@ fn merge_inner(inputs: &[&Path], output: &Path) -> Result<(), EncodeError> {
     let mut octx = open_output(output, container)?;
     let mut ins = Vec::with_capacity(inputs.len());
     for path in inputs {
-        let ictx = format::input(path)?;
+        let ictx = crate::open_local(path)?;
         let base = octx.nb_streams() as usize;
         let (mut tb, mut fill) = (Vec::new(), Vec::new());
         for ist in ictx.streams() {

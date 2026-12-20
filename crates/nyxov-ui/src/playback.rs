@@ -545,7 +545,7 @@ fn fill_all(
 
 fn mix_loop(path: &Path, streams: &[usize], sh: &Shared) {
     crate::media::init();
-    let mut ictx = match ff::format::input(path) {
+    let mut ictx = match nyxov_encode::open_local(path) {
         Ok(ictx) => ictx,
         Err(e) => {
             log::warn!("preview audio: {e}");

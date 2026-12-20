@@ -1201,7 +1201,13 @@ pub fn run_full(stdout: bool) -> Result<(), String> {
         .map(|h| PathBuf::from(h).join("Desktop"))
         .filter(|d| d.is_dir());
     let path = desktop.unwrap_or_default().join(name);
-    std::fs::write(&path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    nyxov_core::config::private_options()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(&path)
+        .and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes()))
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     println!("Report written to {}", path.display());
     Ok(())
 }

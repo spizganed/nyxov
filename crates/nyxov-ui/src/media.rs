@@ -59,7 +59,7 @@ fn err(msg: &str) -> MediaError {
 /// Container duration. `None` if the container does not say.
 pub fn probe_duration(path: &Path) -> Option<Duration> {
     init();
-    let ictx = ff::format::input(path).ok()?;
+    let ictx = nyxov_encode::open_local(path).ok()?;
     let us = ictx.duration();
     (us > 0).then(|| Duration::from_micros(us as u64))
 }
@@ -202,7 +202,7 @@ impl VideoInput {
     /// Open the best video stream. `hw` lists the GPU APIs to try; the
     /// first that opens is used, else the CPU decodes with `threads`.
     fn open(path: &Path, threads: usize, hw: &[HwDecode]) -> Result<Self, MediaError> {
-        let ictx = ff::format::input(path)?;
+        let ictx = nyxov_encode::open_local(path)?;
         let stream = ictx
             .streams()
             .best(media::Type::Video)
@@ -980,7 +980,7 @@ pub struct ClipFacts {
 /// Read the audio tracks and the duration of a clip.
 pub fn clip_facts(path: &Path) -> Result<ClipFacts, MediaError> {
     init();
-    let ictx = ff::format::input(path)?;
+    let ictx = nyxov_encode::open_local(path)?;
     let duration = Duration::from_micros(ictx.duration().max(0) as u64);
     let audio = ictx
         .streams()
@@ -1009,7 +1009,7 @@ pub fn clip_facts(path: &Path) -> Result<ClipFacts, MediaError> {
 pub fn clip_report(path: &Path) -> String {
     init();
     let mut out = path.display().to_string();
-    let ictx = match ff::format::input(path) {
+    let ictx = match nyxov_encode::open_local(path) {
         Ok(i) => i,
         Err(e) => return format!("{out}\ncannot open: {e}"),
     };
@@ -1125,7 +1125,7 @@ fn ts_to_duration(ts: i64, start: i64, tb: ff::Rational) -> Duration {
 /// are read. `cancel` stops a long read and gives what is known.
 pub fn keyframes(path: &Path, cancel: &AtomicBool) -> Result<Vec<Duration>, MediaError> {
     init();
-    let mut ictx = ff::format::input(path)?;
+    let mut ictx = nyxov_encode::open_local(path)?;
     let (index, tb, start) = {
         let s = ictx
             .streams()

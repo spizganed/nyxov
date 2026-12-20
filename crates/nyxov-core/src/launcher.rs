@@ -43,6 +43,16 @@ pub fn quote(arg: &str) -> String {
 }
 
 #[cfg(not(target_os = "windows"))]
+/// `s` as a plain string value (Desktop Entry spec): `\`, line breaks and
+/// tabs are escaped, so a path cannot end the key and start another.
+fn string_value(s: &str) -> String {
+    s.replace('\\', "\\\\")
+        .replace('\n', "\\n")
+        .replace('\r', "\\r")
+        .replace('\t', "\\t")
+}
+
+#[cfg(not(target_os = "windows"))]
 /// `$XDG_DATA_HOME`, else `~/.local/share`.
 pub fn data_home() -> Option<PathBuf> {
     std::env::var_os("XDG_DATA_HOME")
@@ -62,11 +72,12 @@ fn entry(exec: &str) -> String {
          Name=Nyxov\n\
          Comment=Instant replay clips with hardware encoding\n\
          Exec={}\n\
-         TryExec={exec}\n\
+         TryExec={}\n\
          Icon=nyxov\n\
          Terminal=false\n\
          Categories=AudioVideo;Video;Recorder;\n",
-        quote(exec)
+        quote(exec),
+        string_value(exec)
     )
 }
 
@@ -196,6 +207,13 @@ mod tests {
         );
         assert!(text.contains(&format!("TryExec={nyxov_s}\n")), "{text}");
         assert_eq!(std::fs::read(data.path().join(ICON_DEST)).unwrap(), b"png");
+    }
+
+    #[test]
+    fn try_exec_cannot_start_another_key() {
+        let text = entry("/a\nExec=x\\b");
+        assert!(text.contains("TryExec=/a\\nExec=x\\\\b\n"), "{text}");
+        assert_eq!(text.matches("\nExec=").count(), 1, "{text}");
     }
 
     #[test]

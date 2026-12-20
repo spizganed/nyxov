@@ -501,7 +501,7 @@ impl Stage {
 pub(super) fn peaks(path: &Path, buckets: usize, cancel: &AtomicBool) -> Vec<f32> {
     let read = || -> Result<Vec<f32>, ff::Error> {
         crate::media::init();
-        let mut ictx = ff::format::input(path)?;
+        let mut ictx = nyxov_encode::open_local(path)?;
         // The container duration is in microseconds.
         let secs = ictx.duration().max(0) as f64 / 1e6;
         let (index, tb, start, mut dec) = {

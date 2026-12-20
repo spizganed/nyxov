@@ -324,7 +324,7 @@ fn measure_mix(
     kbps: u32,
     cancel: &AtomicBool,
 ) -> Result<f64, ShrinkError> {
-    let mut ictx = format::input(input)?;
+    let mut ictx = crate::open_local(input)?;
     let Some(mut mixer) = open_mixer(&ictx, probe, kbps)? else {
         return Ok(0.0);
     };
@@ -588,7 +588,7 @@ pub(crate) fn stream_fps(st: &format::stream::Stream<'_>) -> Rational {
 }
 
 fn scan(input: &Path) -> Result<Probe, ShrinkError> {
-    let mut ictx = format::input(input)?;
+    let mut ictx = crate::open_local(input)?;
     let video = ictx
         .streams()
         .best(media::Type::Video)
@@ -1171,7 +1171,7 @@ fn run_pass(
     cancel: &AtomicBool,
     prog: &mut Progress<'_>,
 ) -> Result<(), ShrinkError> {
-    let mut ictx = format::input(input)?;
+    let mut ictx = crate::open_local(input)?;
     let (mut vpipe, mut out, mut mixer) = {
         let vst = ictx
             .stream(probe.video)
@@ -1564,7 +1564,7 @@ fn shrink_inner(
         opts.container,
     )?;
     let ((cw0, ch0), tags) = {
-        let ictx = format::input(input)?;
+        let ictx = crate::open_local(input)?;
         let st = ictx
             .stream(probe.video)
             .ok_or_else(|| ShrinkError::BadInput("video stream vanished".into()))?;

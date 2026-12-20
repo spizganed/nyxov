@@ -214,7 +214,13 @@ fn record(name: &str, pid: u32) -> bool {
     };
     match toml::to_string(&report) {
         Ok(s) => {
-            if let Err(e) = std::fs::write(state_dir().join(REPORT), s) {
+            let write = crate::config::private_options()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .open(state_dir().join(REPORT))
+                .and_then(|mut f| std::io::Write::write_all(&mut f, s.as_bytes()));
+            if let Err(e) = write {
                 log::warn!("cannot write {REPORT}: {e}");
             }
         }
@@ -288,7 +294,7 @@ impl std::fmt::Write for Buf {
 /// minidump on Windows. Call after `logger::to_file`.
 pub fn install(name: &'static str) {
     let dir = state_dir();
-    if let Ok(f) = File::options()
+    if let Ok(f) = crate::config::private_options()
         .create(true)
         .append(true)
         .open(dir.join(format!("{name}.log")))

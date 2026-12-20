@@ -214,7 +214,14 @@ impl Va {
         // whose `hwctx` is an `AVVAAPIDeviceContext` with the `VADisplay`.
         let ret = unsafe {
             let fr = f.as_ptr();
-            let frames = (*(*fr).hw_frames_ctx).data.cast::<ffi::AVHWFramesContext>();
+            let buf = (*fr).hw_frames_ctx;
+            if buf.is_null() || (*buf).data.is_null() {
+                return err("the VA-API frame has no frames context");
+            }
+            let frames = (*buf).data.cast::<ffi::AVHWFramesContext>();
+            if (*frames).device_ctx.is_null() || (*(*frames).device_ctx).hwctx.is_null() {
+                return err("the VA-API frames context has no device");
+            }
             let dev = (*(*frames).device_ctx)
                 .hwctx
                 .cast::<ffi::AVVAAPIDeviceContext>();

@@ -177,12 +177,15 @@ pub fn to_file(name: &str) {
     let path = crate::config::state_dir().join(name);
     let open = |path: &Path| -> std::io::Result<File> {
         if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
+            crate::config::create_private_dir(dir)?;
         }
         if std::fs::metadata(path).is_ok_and(|m| m.len() > ROTATE_BYTES) {
             std::fs::rename(path, path.with_extension("log.old"))?;
         }
-        File::options().create(true).append(true).open(path)
+        crate::config::private_options()
+            .create(true)
+            .append(true)
+            .open(path)
     };
     match open(&path) {
         Ok(file) => {

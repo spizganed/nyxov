@@ -189,13 +189,22 @@ impl Drop for Current {
 ///
 /// # Safety
 /// `f` must be a valid frame with a CUDA `hw_frames_ctx`.
-unsafe fn device_of(f: *const ffi::AVFrame) -> (*mut ffi::AVBufferRef, CuContext, CuStream) {
+unsafe fn device_of(
+    f: *const ffi::AVFrame,
+) -> Result<(*mut ffi::AVBufferRef, CuContext, CuStream), String> {
     // SAFETY: the caller's guarantee; the device context of a CUDA frames
-    // context holds an `AVCUDADeviceContext`.
+    // context holds an `AVCUDADeviceContext`. Each link is checked for null.
     unsafe {
-        let frames = (*(*f).hw_frames_ctx).data.cast::<ffi::AVHWFramesContext>();
+        let buf = (*f).hw_frames_ctx;
+        if buf.is_null() || (*buf).data.is_null() {
+            return Err("the frame has no frames context".into());
+        }
+        let frames = (*buf).data.cast::<ffi::AVHWFramesContext>();
+        if (*frames).device_ctx.is_null() || (*(*frames).device_ctx).hwctx.is_null() {
+            return Err("the frames context has no CUDA device".into());
+        }
         let hw = (*(*frames).device_ctx).hwctx.cast::<AvCudaDeviceContext>();
-        ((*frames).device_ref, (*hw).cuda_ctx, (*hw).stream)
+        Ok(((*frames).device_ref, (*hw).cuda_ctx, (*hw).stream))
     }
 }
 
@@ -221,11 +230,21 @@ impl CudaFrame {
             {
                 return Err("not a CUDA frame".into());
             }
+            let (_, ctx, stream) = device_of(f)?;
             let frames = (*(*f).hw_frames_ctx).data.cast::<ffi::AVHWFramesContext>();
             if (*frames).sw_format != ffi::AVPixelFormat::AV_PIX_FMT_BGRA {
                 return Err("the GPU scaler gave no BGRA".into());
             }
-            let (_, ctx, stream) = device_of(f);
+            // The copy in `Target::show` reads `height` rows of `width * 4`
+            // bytes at `linesize` from `data[0]`.
+            let row = i64::from((*f).width).checked_mul(4);
+            if (*f).width <= 0
+                || (*f).height <= 0
+                || (*f).data[0].is_null()
+                || row.is_none_or(|row| i64::from((*f).linesize[0]) < row)
+            {
+                return Err("the CUDA frame has a bad size or pitch".into());
+            }
             let current = Current::push(cu, ctx)?;
             check((cu.stream_sync)(stream), "cuStreamSynchronize")?;
             drop(current);
@@ -321,13 +340,16 @@ impl Target {
             ));
         }
         let (w, h) = (frame.width(), frame.height());
-        let pitch = (w * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let pitch = w
+            .checked_mul(4)
+            .map(|row| row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT))
+            .ok_or("the frame is too wide")?;
         let bytes = u64::from(pitch) * u64::from(h);
         let cu = cuda()?;
         // SAFETY: `frame` is a CUDA frame. `Import` owns each handle as soon
         // as it exists, so an early return frees it.
         unsafe {
-            let (device, ctx, _) = device_of(frame.0);
+            let (device, ctx, _) = device_of(frame.0)?;
             let mut cuda = Import {
                 cu,
                 device: ffi::av_buffer_ref(device),
@@ -407,7 +429,9 @@ impl Target {
     /// and the device still draws the windows.
     pub fn fits(&self, frame: &CudaFrame) -> bool {
         // SAFETY: both are valid buffer references.
-        let same_device = unsafe { (*device_of(frame.0).0).data == (*self.cuda.device).data };
+        let same_device = unsafe {
+            device_of(frame.0).is_ok_and(|(d, ..)| (*d).data == (*self.cuda.device).data)
+        };
         self.size.width.0 as u32 == frame.width()
             && self.size.height.0 as u32 == frame.height()
             && same_device

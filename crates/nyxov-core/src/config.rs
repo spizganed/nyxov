@@ -600,6 +600,35 @@ fn merge(old: &mut Table, new: &Table, name: &str) {
     }
 }
 
+/// Create `dir` and its parents. On Unix a folder this makes, and `dir`
+/// itself, is closed to other users: it holds logs and crash reports.
+pub fn create_private_dir(dir: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)?;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+    }
+    #[cfg(not(unix))]
+    std::fs::create_dir_all(dir)
+}
+
+/// File options that make a new file readable by its owner only (Unix).
+pub fn private_options() -> std::fs::OpenOptions {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut options = std::fs::OpenOptions::new();
+        options.mode(0o600);
+        options
+    }
+    #[cfg(not(unix))]
+    std::fs::OpenOptions::new()
+}
+
 /// Folder for Nyxov state and the daemon log: `%LOCALAPPDATA%\nyxov` on
 /// Windows, `$XDG_STATE_HOME/nyxov` (else `$HOME/.local/state/nyxov`) on
 /// Unix. `NYXOV_STATE_DIR` overrides it (tests use it to keep off the real
@@ -735,6 +764,24 @@ pub fn reserve_clip_path(dir: &Path, container: ContainerKind) -> io::Result<Pat
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn private_dir_and_file_are_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = tempfile::tempdir().unwrap();
+        let dir = base.path().join("a/b");
+        create_private_dir(&dir).unwrap();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&dir), 0o700);
+        let file = dir.join("x.log");
+        private_options()
+            .create(true)
+            .append(true)
+            .open(&file)
+            .unwrap();
+        assert_eq!(mode(&file), 0o600);
+    }
 
     #[test]
     fn debug_table_loads_validates_and_keeps_unknown_keys() {

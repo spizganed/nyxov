@@ -35,6 +35,17 @@ pub use mux::{
 };
 pub use probe::{forget_cached, probe, probe_cached, select_gpu};
 
+/// Open a media file for reading. Only the `file` protocol is allowed, so a
+/// crafted playlist or container cannot make FFmpeg read other files over
+/// the network or through other protocols.
+pub fn open_local<P: AsRef<std::path::Path> + ?Sized>(
+    path: &P,
+) -> Result<ffmpeg_next::format::context::Input, ffmpeg_next::Error> {
+    let mut options = ffmpeg_next::Dictionary::new();
+    options.set("protocol_whitelist", "file");
+    ffmpeg_next::format::input_with_dictionary(path, options)
+}
+
 /// The libavcodec version Nyxov runs with: `major.minor.micro`.
 pub fn avcodec_version() -> String {
     let v = ffmpeg_next::codec::version();
