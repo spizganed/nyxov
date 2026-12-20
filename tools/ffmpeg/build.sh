@@ -123,7 +123,7 @@ fi
 
 echo "== configure ffmpeg"
 csv() { local IFS=,; echo "$*"; }
-ENCODERS=(libx264 libsvtav1 libopus h264_nvenc hevc_nvenc av1_nvenc)
+ENCODERS=(libx264 libsvtav1 libopus aac h264_nvenc hevc_nvenc av1_nvenc)
 DECODERS=(h264 hevc av1 libdav1d opus aac vp9)
 HWACCELS=(h264_nvdec hevc_nvdec av1_nvdec)
 PARSERS=(h264 hevc av1 opus aac vp9)
