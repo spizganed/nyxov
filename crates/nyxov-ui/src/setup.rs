@@ -149,6 +149,7 @@ pub fn reset_recommended(category: Category, config: &mut Config) {
         Category::Audio => {
             config.audio_split = d.audio_split;
             config.record_mic = d.record_mic;
+            config.mic_noise_suppression = d.mic_noise_suppression;
             config.audio_exclude = d.audio_exclude;
         }
         Category::Clips => {

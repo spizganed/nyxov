@@ -1092,6 +1092,35 @@ impl Setup {
         .into_any_element()
     }
 
+    pub(super) fn mic_noise_suppression_row(
+        &self,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let on = self.draft.mic_noise_suppression;
+        let default = Config::default().mic_noise_suppression;
+        setting_row(
+            t("Mic noise suppression"),
+            Some(t("Reduce background noise on the microphone (RNNoise).").into()),
+            self.with_revert(
+                Switch::new("mic-noise-suppression")
+                    .checked(on)
+                    .label(on_off(on))
+                    .tooltip(t("Reduce background noise on the microphone (RNNoise)."))
+                    .on_click(cx.listener(|this, on: &bool, _, cx| {
+                        let on = *on;
+                        this.edit(cx, |c| c.mic_noise_suppression = on);
+                    })),
+                "mic-noise-suppression",
+                on != default,
+                move |this, cx| this.edit(cx, |c| c.mic_noise_suppression = default),
+                cx,
+            ),
+            look,
+        )
+        .into_any_element()
+    }
+
     pub(super) fn mic_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let control: AnyElement = match &self.sources {
             Sources::Loading => h_flex()
@@ -2224,7 +2253,11 @@ impl Setup {
                 card(
                     "input-card",
                     t("Microphone"),
-                    vec![self.record_mic_row(look, cx), self.mic_row(look, cx)],
+                    vec![
+                        self.record_mic_row(look, cx),
+                        self.mic_noise_suppression_row(look, cx),
+                        self.mic_row(look, cx),
+                    ],
                     look,
                 ),
             ],

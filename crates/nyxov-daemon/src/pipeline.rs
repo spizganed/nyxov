@@ -92,6 +92,7 @@ pub struct PipelineSpec {
     pub preference: BackendPreference,
     pub buffer_seconds: u32,
     pub routing: RoutingRules,
+    pub mic_noise_suppression: bool,
     pub audio_bitrate: u32,
     pub source: Source,
     /// X11 monitor selection from `capture.monitor`. Ignored on Wayland.
@@ -498,22 +499,17 @@ impl Pipeline {
                 cap.as_deref(),
             )
         })?;
-        let (h, f, bitrate, dynamic_audio) = (
+        let (h, f, audio_opts) = (
             handle,
             Arc::clone(&flags),
-            spec.audio_bitrate,
-            spec.routing.split,
+            AudioOpts {
+                bitrate: spec.audio_bitrate,
+                dynamic: spec.routing.split,
+                mic_noise_suppression: spec.mic_noise_suppression,
+            },
         );
         p.spawn("nyxov-audio-enc", move || {
-            audio_loop(
-                &chunk_rx,
-                &tracks,
-                audio_encoders,
-                bitrate,
-                dynamic_audio,
-                &h,
-                &f,
-            )
+            audio_loop(&chunk_rx, &tracks, audio_encoders, audio_opts, &h, &f)
         })?;
         Ok(p)
     }
@@ -1386,17 +1382,25 @@ fn open_dynamic(
     Ok(enc)
 }
 
+struct AudioOpts {
+    bitrate: u32,
+    dynamic: bool,
+    mic_noise_suppression: bool,
+}
+
 fn audio_loop(
     rx: &Receiver<AudioChunk>,
     tracks: &[Track],
     encoders: Vec<(Track, AudioEncoder)>,
-    bitrate: u32,
-    dynamic: bool,
+    opts: AudioOpts,
     handle: &BufferHandle,
     flags: &Flags,
 ) {
     let mut mixer =
-        Mixer::new(tracks, nyxov_audio::monotonic_ns(), MIX_LATENCY_NS).with_dynamic(dynamic);
+        Mixer::new(tracks, nyxov_audio::monotonic_ns(), MIX_LATENCY_NS).with_dynamic(opts.dynamic);
+    let mut denoiser = opts
+        .mic_noise_suppression
+        .then(nyxov_audio::MicDenoiser::new);
     let mut outs: Vec<AudioTrack> = encoders
         .into_iter()
         .map(|(track, enc)| AudioTrack::new(track, Some(enc)))
@@ -1411,7 +1415,12 @@ fn audio_loop(
         // source, the tracks stay silent but continuous.
         let wait = mixer.next_ready_ns() - nyxov_audio::monotonic_ns();
         std::thread::sleep(Duration::from_nanos(wait.clamp(0, 200_000_000) as u64));
-        while let Ok(c) = rx.try_recv() {
+        while let Ok(mut c) = rx.try_recv() {
+            if c.track == Track::Mic
+                && let Some(d) = denoiser.as_mut()
+            {
+                d.process(&mut c.samples);
+            }
             mixer.push(c.node_id, c.track, c.pts_ns, &c.samples);
         }
         for block in mixer.pop_ready(nyxov_audio::monotonic_ns()) {
@@ -1419,7 +1428,7 @@ fn audio_loop(
             let ix = match outs.iter().position(|t| t.track == block.track) {
                 Some(ix) => ix,
                 // A dynamic track starts on its first sound.
-                None if dynamic && audible => {
+                None if opts.dynamic && audible => {
                     outs.push(AudioTrack::new(block.track.clone(), None));
                     outs.len() - 1
                 }
@@ -1427,7 +1436,7 @@ fn audio_loop(
             };
             // A dynamic track opens its encoder (again) on sound.
             if audible && outs[ix].enc.is_none() {
-                match open_dynamic(handle, &mut stream_of, &block.track, bitrate) {
+                match open_dynamic(handle, &mut stream_of, &block.track, opts.bitrate) {
                     Ok(enc) => outs[ix].enc = Some(enc),
                     Err(e) => err_log.log(|n| {
                         log::warn!(
@@ -1437,7 +1446,7 @@ fn audio_loop(
                     }),
                 }
             }
-            if dynamic {
+            if opts.dynamic {
                 let ms = if audible {
                     block.samples.iter().map(|s| s * s).sum::<f32>() / block.samples.len() as f32
                 } else {

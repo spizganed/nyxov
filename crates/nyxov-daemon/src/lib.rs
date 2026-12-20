@@ -283,6 +283,7 @@ pub fn pipeline_spec(opts: &Options) -> (Result<PipelineSpec, String>, DaemonInf
             preference,
             buffer_seconds,
             routing,
+            mic_noise_suppression: opts.config.mic_noise_suppression,
             audio_bitrate: DEFAULT_AUDIO_BITRATE,
             source,
             monitor: match &opts.config.capture {
