@@ -68,6 +68,7 @@ const MIC_NODE_ID: u32 = 2;
 /// notifications pick up new apps at once; the rescan closes the streams
 /// of apps that exited.
 const SESSION_RESCAN_INTERVAL: Duration = Duration::from_secs(5);
+const DEVICE_RETRY_INTERVAL: Duration = Duration::from_secs(1);
 /// Longest wait for a stream event. Bounds the time to see a stop, and
 /// drains a stream whose events do not come before its 100 ms buffer fills.
 const WAIT_MS: u32 = 50;
@@ -250,10 +251,12 @@ impl IMMNotificationClient_Impl for Notifier_Impl {
     }
 
     fn OnDeviceAdded(&self, _id: &PCWSTR) -> WinResult<()> {
+        self.0.set(&self.0.devices);
         Ok(())
     }
 
     fn OnDeviceRemoved(&self, _id: &PCWSTR) -> WinResult<()> {
+        self.0.set(&self.0.devices);
         Ok(())
     }
 
@@ -748,16 +751,25 @@ fn follow_default(
     open: impl FnOnce() -> Result<WasapiStream, AudioError>,
 ) {
     let id = default_device_id(enumerator, if loopback { eRender } else { eCapture });
-    if id == *last_id {
+    if stream.is_some() && id == *last_id {
         return;
     }
     let what = if loopback { "output" } else { "input" };
-    log::info!("WASAPI default {what} device changed; reopening");
-    *last_id = id;
+    if stream.is_some() {
+        log::info!("WASAPI default {what} device changed; reopening");
+    }
     *stream = None;
-    *stream = open()
-        .map_err(|e| log::warn!("WASAPI {what} reopen failed: {e}"))
-        .ok();
+    match open() {
+        Ok(s) => {
+            *last_id = id;
+            *stream = Some(s);
+        }
+        Err(e) => {
+            // Clear `last_id` so the next device event or retry tries again.
+            *last_id = None;
+            log::warn!("WASAPI {what} reopen failed: {e}");
+        }
+    }
 }
 
 impl Drop for WasapiStream {
@@ -1176,8 +1188,13 @@ fn run_wasapi(
     let mut mic_id = default_device_id(&enumerator, eCapture);
     let mut current_rules = rules.lock().unwrap_or_else(|p| p.into_inner()).clone();
     let mut mic = if current_rules.mic {
-        open_mic(&enumerator, event)
+        let s = open_mic(&enumerator, event);
+        if s.is_none() {
+            mic_id = None;
+        }
+        s
     } else {
+        mic_id = None;
         None
     };
     rules_dirty.store(false, Ordering::Release);
@@ -1212,16 +1229,15 @@ fn run_wasapi(
             match WasapiStream::open_endpoint(&enumerator, true, DESKTOP_NODE_ID, event) {
                 Ok(s) => Some(s),
                 Err(e) => {
+                    desktop_id = None;
                     log::warn!("WASAPI loopback unavailable: {e}");
                     None
                 }
             };
-        if desktop_loopback.is_none() && mic.is_none() {
-            return Err(AudioError::Wasapi("no audio endpoints available".into()));
-        }
     }
 
     let mut last_scan = Instant::now();
+    let mut last_device_retry = Instant::now();
 
     while !stop.load(Ordering::Relaxed) {
         let dirty = rules_dirty.swap(false, Ordering::AcqRel);
@@ -1230,16 +1246,26 @@ fn run_wasapi(
             // Mic switched on or off live.
             if !current_rules.mic {
                 mic = None;
+                mic_id = None;
             } else if mic.is_none() {
                 mic = open_mic(&enumerator, event);
+                mic_id = if mic.is_some() {
+                    default_device_id(&enumerator, eCapture)
+                } else {
+                    None
+                };
             }
         }
 
         // A device change can also add a render device with sessions.
         let devices_changed = wake.devices.swap(false, Ordering::AcqRel);
-        if devices_changed {
-            watch.watch_sessions();
-            if !per_app {
+        let retry_missing = last_device_retry.elapsed() >= DEVICE_RETRY_INTERVAL
+            && ((!per_app && desktop_loopback.is_none()) || (current_rules.mic && mic.is_none()));
+        if devices_changed || retry_missing {
+            if devices_changed {
+                watch.watch_sessions();
+            }
+            if !per_app && (devices_changed || desktop_loopback.is_none()) {
                 follow_default(
                     &enumerator,
                     true,
@@ -1248,11 +1274,12 @@ fn run_wasapi(
                     || WasapiStream::open_endpoint(&enumerator, true, DESKTOP_NODE_ID, event),
                 );
             }
-            if current_rules.mic {
+            if current_rules.mic && (devices_changed || mic.is_none()) {
                 follow_default(&enumerator, false, &mut mic_id, &mut mic, || {
                     WasapiStream::open_endpoint(&enumerator, false, MIC_NODE_ID, event)
                 });
             }
+            last_device_retry = Instant::now();
         }
 
         let sessions_changed = wake.sessions.swap(false, Ordering::AcqRel);
@@ -1276,16 +1303,23 @@ fn run_wasapi(
         }
         poll_pending(&mut pending, &mut app_streams, &mut failed_pids, event);
 
-        // A failed desktop or mic stream ends the thread, so `is_running`
-        // turns false and the caller starts the capture again.
+        // Drop a failed desktop or mic stream and retry without tearing down
+        // healthy per-app loopback streams.
+        let mut desktop_failed = false;
         if let Some(ref lb) = desktop_loopback {
             match lb.drain(&Track::Desktop, &chunks, false) {
                 DrainStatus::Ok => {}
                 DrainStatus::Disconnected => break,
                 DrainStatus::Failed(e) => {
-                    return Err(AudioError::Wasapi(format!("desktop loopback: {e}")));
+                    log::warn!("WASAPI desktop loopback failed: {e}; will retry");
+                    desktop_failed = true;
                 }
             }
+        }
+        if desktop_failed {
+            desktop_loopback = None;
+            desktop_id = None;
+            last_device_retry = Instant::now();
         }
         let mut failed_apps = Vec::new();
         for (pid, app) in &app_streams {
@@ -1302,14 +1336,21 @@ fn run_wasapi(
             app_streams.remove(&pid);
             failed_pids.insert(pid, Instant::now() + ACTIVATION_RETRY);
         }
+        let mut mic_failed = false;
         if let Some(ref m) = mic {
             match m.drain(&Track::Mic, &chunks, false) {
                 DrainStatus::Ok => {}
                 DrainStatus::Disconnected => break,
                 DrainStatus::Failed(e) => {
-                    return Err(AudioError::Wasapi(format!("microphone: {e}")));
+                    log::warn!("WASAPI microphone failed: {e}; will retry");
+                    mic_failed = true;
                 }
             }
+        }
+        if mic_failed {
+            mic = None;
+            mic_id = None;
+            last_device_retry = Instant::now();
         }
         unsafe { WaitForSingleObject(event, WAIT_MS) };
     }

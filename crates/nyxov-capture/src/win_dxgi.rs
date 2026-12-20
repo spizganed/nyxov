@@ -35,10 +35,11 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::{
-    CreateDXGIFactory1, DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_NOT_CURRENTLY_AVAILABLE,
-    DXGI_ERROR_NOT_FOUND, DXGI_ERROR_SESSION_DISCONNECTED, DXGI_ERROR_WAIT_TIMEOUT,
-    DXGI_OUTDUPL_FRAME_INFO, DXGI_OUTDUPL_POINTER_SHAPE_INFO, IDXGIAdapter, IDXGIFactory1,
-    IDXGIOutput, IDXGIOutput1, IDXGIOutput5, IDXGIOutput6, IDXGIOutputDuplication,
+    CreateDXGIFactory1, DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET,
+    DXGI_ERROR_NOT_CURRENTLY_AVAILABLE, DXGI_ERROR_NOT_FOUND, DXGI_ERROR_SESSION_DISCONNECTED,
+    DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO, DXGI_OUTDUPL_POINTER_SHAPE_INFO,
+    IDXGIAdapter, IDXGIFactory1, IDXGIOutput, IDXGIOutput1, IDXGIOutput5, IDXGIOutput6,
+    IDXGIOutputDuplication,
 };
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTOPRIMARY, MonitorFromWindow};
 use windows::Win32::UI::HiDpi::{
@@ -48,13 +49,16 @@ use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 use windows::core::Interface;
 
 use crate::diagnostics::{BackendKind, CapturePath, Diagnostics};
-use crate::dxgi_util::{self, Cursor, PointerShape, is_transient};
+use crate::dxgi_util::{self, Cursor, PointerShape, is_device_lost, is_transient};
 use crate::frame::{BufferHold, CapturedFrame, FrameData, drm, monotonic_ns};
 use crate::pacer::FramePacer;
 use crate::pool::{POOL_MAX, pool_take};
 use crate::{CaptureError, ErrorSlot, report_error, take_error};
 
 const _: () = {
+    assert!(dxgi_util::HR_NOT_FOUND == DXGI_ERROR_NOT_FOUND.0);
+    assert!(dxgi_util::HR_DEVICE_REMOVED == DXGI_ERROR_DEVICE_REMOVED.0);
+    assert!(dxgi_util::HR_DEVICE_RESET == DXGI_ERROR_DEVICE_RESET.0);
     assert!(dxgi_util::HR_ACCESS_LOST == DXGI_ERROR_ACCESS_LOST.0);
     assert!(dxgi_util::HR_NOT_CURRENTLY_AVAILABLE == DXGI_ERROR_NOT_CURRENTLY_AVAILABLE.0);
     assert!(dxgi_util::HR_SESSION_DISCONNECTED == DXGI_ERROR_SESSION_DISCONNECTED.0);
@@ -284,7 +288,7 @@ pub(crate) fn find_output(
         .or_else(|| outputs.first().cloned())
         .map(|(a, o, m, _)| (a, o, m))
         .ok_or_else(|| {
-            OpenError::Fatal(CaptureError::Windows(
+            OpenError::Transient(CaptureError::Windows(
                 "no DXGI display outputs found on any adapter".into(),
             ))
         })
@@ -845,8 +849,18 @@ fn run_loop(
                 let _ = unsafe { d.dupl.ReleaseFrame() };
                 match copied {
                     Some(Err(e)) => {
-                        report_error(&error, e);
-                        return;
+                        log::warn!(
+                            "dxgi: frame copy failed ({e}); rebuilding duplication in {} ms",
+                            RETRY.as_millis()
+                        );
+                        dup = None;
+                        spare = None;
+                        staging = None;
+                        textures = TexturePool::default();
+                        cursor = Cursor::default();
+                        dirty = false;
+                        got_first = false;
+                        continue;
                     }
                     Some(Ok(())) => dirty = true,
                     None => {}
@@ -871,11 +885,17 @@ fn run_loop(
                     "dxgi: desktop duplication lost ({e}); retrying every {} ms",
                     RETRY.as_millis()
                 );
-                spare = dup.take().map(|d| d.d3d);
+                let prev = dup.take().map(|d| d.d3d);
+                spare = if is_device_lost(e.code().0) {
+                    None
+                } else {
+                    prev
+                };
                 staging = None;
                 textures = TexturePool::default();
                 cursor = Cursor::default();
                 dirty = false;
+                got_first = false;
                 continue;
             }
             Err(e) => {
@@ -930,8 +950,18 @@ fn run_loop(
                 }
             }
             Err(e) => {
-                report_error(&error, e);
-                return;
+                log::warn!(
+                    "dxgi: frame readback failed ({e}); rebuilding duplication in {} ms",
+                    RETRY.as_millis()
+                );
+                dup = None;
+                spare = None;
+                staging = None;
+                textures = TexturePool::default();
+                cursor = Cursor::default();
+                dirty = false;
+                got_first = false;
+                continue;
             }
         }
     }

@@ -16,6 +16,8 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "windows")]
+use std::sync::atomic::AtomicU64;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -660,14 +662,64 @@ fn format_pod() -> Vec<u8> {
     .into_inner()
 }
 
+const RETRY_BASE: Duration = Duration::from_millis(250);
+const RETRY_MAX: Duration = Duration::from_secs(2);
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+const RODIO_STALL_TIMEOUT: Duration = Duration::from_millis(500);
+
+#[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
+fn retry_delay(attempt: u32) -> Duration {
+    let factor = 1u32.checked_shl(attempt.min(4)).unwrap_or(16);
+    RETRY_BASE.saturating_mul(factor).min(RETRY_MAX)
+}
+
+#[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
+fn sleep_or_stop(sh: &Shared, delay: Duration) {
+    let mut left = delay;
+    let step = Duration::from_millis(20);
+    while !left.is_zero() && !sh.stop.load(Ordering::Relaxed) {
+        let s = left.min(step);
+        std::thread::sleep(s);
+        left = left.saturating_sub(s);
+    }
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn stream_stalled(stalled_for: Duration, limit: Duration) -> bool {
+    stalled_for >= limit
+}
+
 #[cfg(target_os = "linux")]
 fn pw_loop(sh: &Arc<Shared>, quit_rx: pw::channel::Receiver<()>) -> Result<(), pw::Error> {
     pw::init();
     let mainloop = pw::main_loop::MainLoopRc::new(None)?;
-    let context = pw::context::ContextRc::new(&mainloop, None)?;
-    let core = context.connect_rc(None)?;
     let quit = mainloop.clone();
     let _attached = quit_rx.attach(mainloop.loop_(), move |()| quit.quit());
+    let mut attempt = 0u32;
+    while !sh.stop.load(Ordering::Relaxed) {
+        match pw_session(sh, &mainloop) {
+            Ok(()) => {
+                // Core error or stop request exited the loop.
+                if sh.stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                attempt = 0;
+            }
+            Err(e) => {
+                log::warn!("preview audio: {e}");
+                attempt = attempt.saturating_add(1);
+            }
+        }
+        sh.streaming.store(false, Ordering::Relaxed);
+        sleep_or_stop(sh, retry_delay(attempt));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn pw_session(sh: &Arc<Shared>, mainloop: &pw::main_loop::MainLoopRc) -> Result<(), pw::Error> {
+    let context = pw::context::ContextRc::new(mainloop, None)?;
+    let core = context.connect_rc(None)?;
     let err_quit = mainloop.clone();
     let _core_listener = core
         .add_listener_local()
@@ -686,13 +738,16 @@ fn pw_loop(sh: &Arc<Shared>, quit_rx: pw::channel::Receiver<()>) -> Result<(), p
         *pw::keys::APP_NAME => "Nyxov",
     };
     let stream = pw::stream::StreamRc::new(core.clone(), "nyxov-preview", props)?;
+    let err_stream_quit = mainloop.clone();
     let _listener = stream
         .add_local_listener_with_user_data(sh.clone())
-        .state_changed(|_, sh, _old, new| {
-            sh.streaming.store(
-                matches!(new, pw::stream::StreamState::Streaming),
-                Ordering::Relaxed,
-            );
+        .state_changed(move |_, sh, _old, new| {
+            let streaming = matches!(new, pw::stream::StreamState::Streaming);
+            sh.streaming.store(streaming, Ordering::Relaxed);
+            if matches!(new, pw::stream::StreamState::Error(_)) {
+                log::warn!("preview audio: stream error state; reconnecting");
+                err_stream_quit.quit();
+            }
         })
         .process(on_process)
         .register()?;
@@ -762,6 +817,7 @@ fn on_process(stream: &pw::stream::Stream, sh: &mut Arc<Shared>) {
 #[cfg(target_os = "windows")]
 struct RingSource {
     shared: Arc<Shared>,
+    pulls: Arc<AtomicU64>,
     channel: usize,
     /// Samples taken from the ring in one lock, so the mixer thread does
     /// not lock per sample.
@@ -779,6 +835,7 @@ impl Iterator for RingSource {
         if self.shared.stop.load(Ordering::Relaxed) {
             return None;
         }
+        self.pulls.fetch_add(1, Ordering::Relaxed);
         // Keep the chunk while paused: dropping an odd count would swap
         // the stereo channels.
         if !self.shared.playing.load(Ordering::Relaxed) {
@@ -821,19 +878,55 @@ impl rodio::Source for RingSource {
 
 #[cfg(target_os = "windows")]
 fn rodio_loop(sh: &Arc<Shared>) -> Result<(), String> {
-    let sink = rodio::DeviceSinkBuilder::open_default_sink().map_err(|e| e.to_string())?;
-    let player = rodio::Player::connect_new(sink.mixer());
-    player.append(RingSource {
-        shared: sh.clone(),
-        channel: 0,
-        chunk: Default::default(),
-    });
-    sh.streaming.store(true, Ordering::Relaxed);
+    let mut attempt = 0u32;
+    let mut warned = false;
     while !sh.stop.load(Ordering::Relaxed) {
-        std::thread::sleep(Duration::from_millis(20));
+        let sink = match rodio::DeviceSinkBuilder::open_default_sink() {
+            Ok(s) => s,
+            Err(e) => {
+                sh.streaming.store(false, Ordering::Relaxed);
+                if !warned {
+                    log::warn!("preview audio: output unavailable ({e}); retrying");
+                    warned = true;
+                }
+                sleep_or_stop(sh, retry_delay(attempt));
+                attempt = attempt.saturating_add(1);
+                continue;
+            }
+        };
+        if warned {
+            log::info!("preview audio: output recovered");
+            warned = false;
+        }
+        attempt = 0;
+        let pulls = Arc::new(AtomicU64::new(0));
+        let player = rodio::Player::connect_new(sink.mixer());
+        player.append(RingSource {
+            shared: sh.clone(),
+            pulls: pulls.clone(),
+            channel: 0,
+            chunk: Default::default(),
+        });
+        sh.streaming.store(true, Ordering::Relaxed);
+        let mut last_count = 0u64;
+        let mut last_pull = Instant::now();
+        while !sh.stop.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(20));
+            let count = pulls.load(Ordering::Relaxed);
+            if count != last_count {
+                last_count = count;
+                last_pull = Instant::now();
+            } else if player.empty() || stream_stalled(last_pull.elapsed(), RODIO_STALL_TIMEOUT) {
+                sh.streaming.store(false, Ordering::Relaxed);
+                log::warn!("preview audio: output stream stalled; reopening default device");
+                warned = true;
+                break;
+            }
+        }
+        sh.streaming.store(false, Ordering::Relaxed);
+        drop(player);
+        drop(sink);
     }
-    drop(player);
-    drop(sink);
     Ok(())
 }
 
@@ -975,5 +1068,21 @@ mod smooth_tests {
         assert_eq!(c.at(ms(5000), true, t0 + ms(10)), ms(5000));
         assert_eq!(c.at(ms(700), false, t0 + ms(20)), ms(700));
         assert_eq!(c.at(ms(700), true, t0 + ms(30)), ms(700));
+    }
+
+    #[test]
+    fn retry_delay_backs_off_and_caps() {
+        assert_eq!(retry_delay(0), ms(250));
+        assert_eq!(retry_delay(1), ms(500));
+        assert_eq!(retry_delay(2), ms(1000));
+        assert_eq!(retry_delay(3), ms(2000));
+        assert_eq!(retry_delay(99), ms(2000));
+    }
+
+    #[test]
+    fn stream_stalled_triggers_at_limit() {
+        assert!(!stream_stalled(ms(499), ms(500)));
+        assert!(stream_stalled(ms(500), ms(500)));
+        assert!(stream_stalled(ms(900), ms(500)));
     }
 }
