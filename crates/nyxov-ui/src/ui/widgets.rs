@@ -205,16 +205,19 @@ pub fn segmented(
             None => s.tooltip.clone(),
         };
         let on = selected == Some(ix);
+        // A disabled choice keeps its muted text, so its thumb is muted too:
+        // muted text on the accent fill could not be read.
+        let thumb = if disabled {
+            look.c(|p| p.hover)
+        } else {
+            look.accent()
+        };
         choice(Button::new((id, ix)).small(), on, disabled, look)
             // The thumb is the selected segment's own fill and edge, so it
             // always matches the segment, whatever width the grid gave it.
             .border_1()
-            .border_color(if on {
-                look.accent()
-            } else {
-                transparent_black()
-            })
-            .when(on, |b| b.bg(look.accent()))
+            .border_color(if on { thumb } else { transparent_black() })
+            .when(on, |b| b.bg(thumb))
             .h_full()
             .label(s.label)
             .tooltip(tip)
