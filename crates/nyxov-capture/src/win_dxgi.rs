@@ -287,11 +287,7 @@ pub(crate) fn find_output(
         .or_else(|| outputs.iter().find(|o| o.3).cloned())
         .or_else(|| outputs.first().cloned())
         .map(|(a, o, m, _)| (a, o, m))
-        .ok_or_else(|| {
-            OpenError::Transient(CaptureError::Windows(
-                "no DXGI display outputs found on any adapter".into(),
-            ))
-        })
+        .ok_or_else(|| OpenError::Transient("no DXGI display outputs found on any adapter".into()))
 }
 
 /// Duplicates an output. `reuse`: a device to keep when the output is on
