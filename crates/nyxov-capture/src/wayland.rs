@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::thread::JoinHandle;
 
@@ -264,6 +265,8 @@ pub struct WaylandCapture {
     /// Drops the frames above the maximum frame rate before a copy.
     gate: PaceGate,
     diagnostics: Arc<Mutex<Diagnostics>>,
+    /// DRM `dev_t` reported via `SPA_FORMAT_VIDEO_deviceId` (0 = unknown).
+    drm_device: Arc<AtomicU64>,
     dmabuf: DmaBufFormats,
     error: ErrorSlot,
     token_path: Option<PathBuf>,
@@ -281,6 +284,7 @@ impl WaylandCapture {
         Self {
             gate: PaceGate::new(fps),
             diagnostics: Arc::new(Mutex::new(diag)),
+            drm_device: Arc::new(AtomicU64::new(0)),
             dmabuf: DmaBufFormats::default(),
             error: ErrorSlot::default(),
             token_path: token::restore_token_path(),
@@ -294,6 +298,13 @@ impl WaylandCapture {
             .lock()
             .map(|d| d.clone())
             .unwrap_or_default()
+    }
+
+    /// The DRM device (`dev_t`) that produces the stream's DMA-BUFs, if the
+    /// compositor reported `SPA_FORMAT_VIDEO_deviceId` during negotiation.
+    pub fn drm_device(&self) -> Option<u64> {
+        let dev = self.drm_device.load(Ordering::Relaxed);
+        (dev != 0).then_some(dev)
     }
 
     /// Sets the DMA-BUF formats and modifiers to offer at the next start.
@@ -342,8 +353,10 @@ impl WaylandCapture {
         // slot until a new start.
         self.stop();
         *self.error.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        self.drm_device.store(0, Ordering::Relaxed);
         let (ready_tx, ready_rx) = mpsc::channel();
         let diag = self.diagnostics.clone();
+        let drm_device = self.drm_device.clone();
         let dmabuf = self.dmabuf.clone();
         let error = self.error.clone();
         let token_path = self.token_path.clone();
@@ -358,7 +371,7 @@ impl WaylandCapture {
                     cancel,
                     ready: ready_tx,
                 };
-                capture_thread(start, gate, frames, diag, dmabuf, error);
+                capture_thread(start, gate, frames, diag, drm_device, dmabuf, error);
             })
             .map_err(CaptureError::Io)?;
         match ready_rx.recv() {
@@ -408,6 +421,7 @@ fn capture_thread(
     gate: PaceGate,
     frames: Sender<CapturedFrame>,
     diag: Arc<Mutex<Diagnostics>>,
+    drm_device: Arc<AtomicU64>,
     dmabuf: DmaBufFormats,
     error: ErrorSlot,
 ) {
@@ -458,7 +472,16 @@ fn capture_thread(
     // the closed channel at once. Keep one sender until the error is stored,
     // so the consumer finds the cause (`ShareEnded`).
     let keep_open = frames.clone();
-    if let Err(e) = run_stream((fd, node_id), gate, frames, diag, dmabuf, channel, &ready) {
+    if let Err(e) = run_stream(
+        (fd, node_id),
+        gate,
+        frames,
+        diag,
+        drm_device,
+        dmabuf,
+        channel,
+        &ready,
+    ) {
         // Before connect, `start` waits for the error. After connect, the
         // receiver is gone: store the error for the owner.
         if let Err(mpsc::SendError(Err(e))) = ready.send(Err(e)) {
@@ -499,6 +522,7 @@ struct StreamState {
     /// SHM copy buffers that the consumer has released, for reuse.
     pool: Vec<Arc<Vec<u8>>>,
     diag: Arc<Mutex<Diagnostics>>,
+    drm_device: Arc<AtomicU64>,
     cmd: pw::channel::Sender<Cmd>,
     mainloop: pw::main_loop::MainLoopRc,
     /// Signals and waits on the explicit sync timelines. `None`: no DRM
@@ -515,11 +539,13 @@ fn pods(bytes: &[Vec<u8>]) -> Vec<&Pod> {
 
 /// Runs the PipeWire stream of the portal node `remote` (the remote fd and
 /// the node ID) until stop or failure.
+#[allow(clippy::too_many_arguments)]
 fn run_stream(
     (fd, node_id): (OwnedFd, u32),
     gate: PaceGate,
     frames: Sender<CapturedFrame>,
     diag: Arc<Mutex<Diagnostics>>,
+    drm_device: Arc<AtomicU64>,
     dmabuf: DmaBufFormats,
     (cmd_tx, cmd_rx): (pw::channel::Sender<Cmd>, pw::channel::Receiver<Cmd>),
     ready: &Ready,
@@ -560,6 +586,7 @@ fn run_stream(
         frames,
         pool: Vec::new(),
         diag: diag.clone(),
+        drm_device,
         cmd: cmd_tx.clone(),
         mainloop: mainloop.clone(),
         syncobj,
@@ -715,6 +742,16 @@ fn on_param_changed(
     st.params.modifier = modifier;
     st.reneg.borrow_mut().on_format(modifier);
     st.has_format = true;
+    if let Some(dev) = pw_params::parse_format_device_id(param) {
+        let prev = st.drm_device.swap(dev, Ordering::Relaxed);
+        if prev != dev {
+            log::info!(
+                "negotiated DRM device: {}:{}",
+                libc::major(dev as libc::dev_t),
+                libc::minor(dev as libc::dev_t)
+            );
+        }
+    }
     if let Ok(mut d) = st.diag.lock() {
         d.set_format(
             Some(spa_raw),

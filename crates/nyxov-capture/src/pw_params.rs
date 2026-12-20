@@ -221,6 +221,42 @@ pub fn serialize(obj: Object) -> Vec<u8> {
         .into_inner()
 }
 
+/// `SPA_FORMAT_VIDEO_deviceId` from newer PipeWire/SPA headers (`dev_t` as
+/// `Bytes`). Kept local so older `libspa-sys` bindings still build.
+pub(crate) const SPA_FORMAT_VIDEO_DEVICE_ID: u32 = 0x20016;
+
+/// Decodes a native-endian `dev_t` from `SPA_FORMAT_VIDEO_deviceId` bytes.
+/// Returns `None` when the length does not match `dev_t` or the value is 0.
+pub fn parse_device_id_bytes(bytes: &[u8]) -> Option<u64> {
+    if bytes.len() != std::mem::size_of::<libc::dev_t>() {
+        return None;
+    }
+    let dev = match bytes.len() {
+        8 => u64::from_ne_bytes(bytes.try_into().ok()?),
+        4 => u64::from(u32::from_ne_bytes(bytes.try_into().ok()?)),
+        _ => return None,
+    };
+    (dev != 0).then_some(dev)
+}
+
+/// Extracts `SPA_FORMAT_VIDEO_deviceId` (`dev_t`) from a negotiated
+/// `SPA_PARAM_Format` pod, if the producer included it.
+pub fn parse_format_device_id(pod: &spa::pod::Pod) -> Option<u64> {
+    let (_, Value::Object(obj)) =
+        spa::pod::deserialize::PodDeserializer::deserialize_any_from(pod.as_bytes()).ok()?
+    else {
+        return None;
+    };
+    let prop = obj
+        .properties
+        .iter()
+        .find(|p| p.key == SPA_FORMAT_VIDEO_DEVICE_ID)?;
+    let Value::Bytes(bytes) = &prop.value else {
+        return None;
+    };
+    parse_device_id_bytes(bytes)
+}
+
 /// All EnumFormat params, best first: one DMA-BUF object for each format
 /// that has modifiers in `dmabuf`, then one SHM object for all formats.
 /// An empty `dmabuf` gives the SHM object only. `fps` is the maximum
@@ -349,5 +385,36 @@ mod tests {
         assert_eq!(meta.value, Value::Int(1 << spa::sys::SPA_META_SyncTimeline));
         let m = roundtrip(&serialize(meta_sync_timeline_param()));
         assert_eq!(m.id, ParamType::Meta.as_raw());
+    }
+
+    #[test]
+    fn parse_format_device_id_extracts_dev_t() {
+        let dev: libc::dev_t = (226 << 8) | 129; // major 226, minor 129 (renderD129)
+        let bytes = dev.to_ne_bytes().to_vec();
+        let obj = Object {
+            type_: SpaTypes::ObjectParamFormat.as_raw(),
+            id: ParamType::Format.as_raw(),
+            properties: vec![Property::new(
+                SPA_FORMAT_VIDEO_DEVICE_ID,
+                Value::Bytes(bytes),
+            )],
+        };
+        let raw = serialize(obj);
+        let pod = Pod::from_bytes(&raw).expect("valid pod");
+        assert_eq!(parse_format_device_id(pod), Some(dev));
+    }
+
+    #[test]
+    fn parse_format_device_id_missing_or_invalid_returns_none() {
+        // Format pod without deviceId property.
+        let raw = serialize(enum_format(&OFFERED_FORMATS, None, 60));
+        let pod = Pod::from_bytes(&raw).expect("valid pod");
+        assert_eq!(parse_format_device_id(pod), None);
+
+        // Wrong byte length.
+        assert_eq!(parse_device_id_bytes(&[1, 2, 3]), None);
+        // Zero dev_t (major 0, minor 0) is treated as unknown.
+        let zero = (0 as libc::dev_t).to_ne_bytes();
+        assert_eq!(parse_device_id_bytes(&zero), None);
     }
 }

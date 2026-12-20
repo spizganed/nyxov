@@ -286,6 +286,15 @@ impl CaptureSource {
         }
     }
 
+    /// The DRM device (`dev_t`) that produces the stream's DMA-BUFs, when
+    /// reported by the compositor. Always `None` on X11.
+    pub fn drm_device(&self) -> Option<u64> {
+        match self {
+            Self::Wayland(c) => c.drm_device(),
+            Self::X11(_) => None,
+        }
+    }
+
     /// The gate that drops, in the capture thread, the frames that the
     /// consumer's pacer drops. The consumer commits its pacer to it. Only
     /// the Wayland stream has one.
@@ -403,6 +412,10 @@ impl CaptureSource {
 
     /// Both backends keep an exact copy of the consumer's pacer.
     pub fn pace_gate(&self) -> Option<PaceGate> {
+        None
+    }
+
+    pub fn drm_device(&self) -> Option<u64> {
         None
     }
 

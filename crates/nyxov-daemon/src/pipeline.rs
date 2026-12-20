@@ -487,12 +487,14 @@ impl Pipeline {
         };
 
         let (h, f, cap) = (handle.clone(), Arc::clone(&flags), p.capture.clone());
+        let vendor = spec.profile.architecture.vendor;
         p.spawn("nyxov-video-enc", move || {
             video_loop(
                 &frame_rx,
                 &candidates,
                 fps,
                 max_resolution,
+                vendor,
                 importer,
                 &h,
                 &f,
@@ -580,7 +582,8 @@ fn open_importer(spec: &PipelineSpec, cap: &mut CaptureSource) -> Option<Importe
             return None;
         }
         let vendor = spec.profile.architecture.vendor;
-        let mut importer = match Importer::open(vendor) {
+        let capture_device = cap.drm_device();
+        let mut importer = match Importer::open_on(vendor, capture_device) {
             Ok(i) => i,
             Err(e) => {
                 log::info!("DMA-BUF import is off ({vendor:?}: {e}); capture uses SHM");
@@ -933,6 +936,10 @@ struct VideoLoop<'a> {
     sink: VideoSink<'a>,
     #[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
     importer: Option<Importer>,
+    #[cfg(target_os = "linux")]
+    vendor: nyxov_core::profile::Vendor,
+    #[cfg(target_os = "linux")]
+    importer_device: Option<u64>,
     flags: &'a Flags,
     capture: Option<&'a Mutex<CaptureSource>>,
     pacer: FramePacer,
@@ -1010,6 +1017,32 @@ impl VideoLoop<'_> {
         }
         #[cfg(target_os = "linux")]
         let held = if matches!(frame.data, FrameData::DmaBuf { .. }) {
+            // Re-open the VA-API importer on the capture GPU's DRM render node
+            // if PipeWire reported one during stream negotiation.
+            if self.importer.is_some()
+                && matches!(
+                    self.vendor,
+                    nyxov_core::profile::Vendor::Amd | nyxov_core::profile::Vendor::Intel
+                )
+                && nyxov_encode::gpu::render_gpu().is_none()
+                && let Some(dev) = self.capture.and_then(|c| lock(c).drm_device())
+                && self.importer_device != Some(dev)
+            {
+                self.importer_device = Some(dev);
+                match Importer::open_on(self.vendor, Some(dev)) {
+                    Ok(mut next) => {
+                        next.set_max_resolution(self.sink.max_resolution);
+                        log::info!("DMA-BUF import: switched to capture DRM device {dev:#x}");
+                        self.importer = Some(next);
+                    }
+                    Err(e) => {
+                        log::warn!(
+                            "DMA-BUF import: cannot open {:?} importer on DRM device {dev:#x}: {e}; keeping current node",
+                            self.vendor
+                        );
+                    }
+                }
+            }
             let slot_pts = i64::try_from(self.pacer.slot_ns(slot)).unwrap_or(i64::MAX);
             let gpu = import_dmabuf(
                 &frame,
@@ -1173,6 +1206,8 @@ fn video_loop(
     candidates: &[nyxov_encode::Candidate],
     fps: u32,
     max_resolution: Option<(u32, u32)>,
+    #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+    vendor: nyxov_core::profile::Vendor,
     importer: Option<Importer>,
     handle: &BufferHandle,
     flags: &Flags,
@@ -1190,6 +1225,10 @@ fn video_loop(
             fail_run: 0,
         },
         importer,
+        #[cfg(target_os = "linux")]
+        vendor,
+        #[cfg(target_os = "linux")]
+        importer_device: capture.and_then(|c| lock(c).drm_device()),
         flags,
         capture,
         pacer: FramePacer::new(fps),
@@ -1830,6 +1869,10 @@ mod tests {
                 fail_run: 0,
             },
             importer: None,
+            #[cfg(target_os = "linux")]
+            vendor: nyxov_core::profile::Vendor::Nvidia,
+            #[cfg(target_os = "linux")]
+            importer_device: None,
             flags,
             capture: None,
             pacer: FramePacer::new(60),
