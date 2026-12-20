@@ -1484,6 +1484,50 @@ async fn audio_card_record_mic_switch_round_trips(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn wizard_audio_presets_update_config(cx: &mut TestAppContext) {
+    use nyxov_core::AudioPreset;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let mut opts = options(dir.path(), cache.path());
+    opts.first_launch = true;
+    let (handle, app) = open(opts, cx).await;
+    let setup = setup_of(&app, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("wizard-next", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+
+        // GameOnly sets split=true, record_mic=false.
+        window.click(("audio-preset", 3usize), cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.update(|cx| {
+        let d = setup.read(cx).draft();
+        assert_eq!(d.audio_preset, AudioPreset::GameOnly);
+        assert!(d.audio_split);
+        assert!(!d.record_mic);
+    });
+    cx.update_window(handle, |_, window, cx| {
+        // SingleTrack sets split=false, record_mic=true.
+        window.click(("audio-preset", 4usize), cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.update(|cx| {
+        let d = setup.read(cx).draft();
+        assert_eq!(d.audio_preset, AudioPreset::SingleTrack);
+        assert!(!d.audio_split);
+        assert!(d.record_mic);
+    });
+}
+
+#[gpui_kit::test]
 async fn the_save_bar_shows_only_with_unsaved_changes(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();

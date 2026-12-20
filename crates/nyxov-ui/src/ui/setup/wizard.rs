@@ -388,6 +388,7 @@ impl Setup {
                 rows
             }
             Step::Audio => vec![
+                self.audio_preset_row(look, cx),
                 self.split_row(look, cx),
                 self.playing_now(look, cx),
                 self.record_mic_row(look, cx),
