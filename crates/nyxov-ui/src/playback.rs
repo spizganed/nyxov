@@ -19,6 +19,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
+#[cfg(target_os = "windows")]
+use std::time::Instant;
 
 use ff::format::Sample;
 use ff::format::sample::Type as SampleType;
@@ -123,6 +125,12 @@ struct Ring {
     base: Duration,
     /// Frames that PipeWire took since `base`.
     played: u64,
+    /// Anchor of the last chunk pull on Windows so callers between 8 ms
+    /// pulls see a smooth clock instead of steps.
+    #[cfg(target_os = "windows")]
+    clock_frames: u64,
+    #[cfg(target_os = "windows")]
+    clock_at: Option<Instant>,
     /// Counts the seeks. The mixer drops work of an older epoch.
     epoch: u64,
 }
@@ -165,6 +173,10 @@ impl Player {
                 buf: VecDeque::new(),
                 base: start,
                 played: 0,
+                #[cfg(target_os = "windows")]
+                clock_frames: 0,
+                #[cfg(target_os = "windows")]
+                clock_at: None,
                 epoch: 1,
             }),
             room: Condvar::new(),
@@ -226,6 +238,17 @@ impl Player {
     /// frames that PipeWire took, so the output delay is subtracted.
     pub fn position(&self) -> Duration {
         let ring = self.shared.ring.lock().expect("ring lock");
+        #[cfg(target_os = "windows")]
+        let played = {
+            let extra = if self.shared.playing.load(Ordering::Relaxed) {
+                ring.clock_at
+                    .map_or(0.0, |t| t.elapsed().as_secs_f64().min(0.05))
+            } else {
+                0.0
+            };
+            ring.clock_frames as f64 / f64::from(RATE) + extra
+        };
+        #[cfg(not(target_os = "windows"))]
         let played = ring.played as f64 / f64::from(RATE);
         let delay = self.shared.out_delay_ns.load(Ordering::Relaxed) as f64 / 1e9;
         ring.base + Duration::from_secs_f64((played - delay).max(0.0))
@@ -241,6 +264,11 @@ impl Player {
         ring.buf.clear();
         ring.base = to;
         ring.played = 0;
+        #[cfg(target_os = "windows")]
+        {
+            ring.clock_frames = 0;
+            ring.clock_at = None;
+        }
         ring.epoch += 1;
         self.shared.room.notify_all();
     }
@@ -730,6 +758,8 @@ impl Iterator for RingSource {
             let frames = (self.channel + take) / CHANNELS;
             self.channel = (self.channel + take) % CHANNELS;
             if frames > 0 {
+                ring.clock_frames = ring.played;
+                ring.clock_at = Some(Instant::now());
                 ring.played += frames as u64;
                 self.shared.room.notify_one();
             }

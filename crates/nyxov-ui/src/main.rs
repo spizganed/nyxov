@@ -51,6 +51,10 @@ fn main() -> ExitCode {
         eprintln!("nyxov-ui: --bench needs --open <clip>");
         return ExitCode::FAILURE;
     }
+    let _display_awake = opts.bench.map(|_| {
+        nyxov_core::logger::allow_trace_target("gpui_fast_windows::vsync");
+        DisplayAwake::keep()
+    });
     #[cfg(target_os = "windows")]
     if opts.bench.is_none() && focus_running_instance() {
         return ExitCode::SUCCESS;
@@ -58,6 +62,33 @@ fn main() -> ExitCode {
     let _crash_marker = nyxov_core::crash::begin("nyxov-ui");
     nyxov_ui::run(opts);
     ExitCode::SUCCESS
+}
+
+/// Keeps the display awake during `--bench` on Windows so a sleeping monitor
+/// does not send `DwmFlush` into its 60 Hz fallback sleep.
+struct DisplayAwake;
+
+impl DisplayAwake {
+    fn keep() -> Self {
+        #[cfg(target_os = "windows")]
+        unsafe {
+            use windows::Win32::System::Power::{
+                ES_CONTINUOUS, ES_DISPLAY_REQUIRED, SetThreadExecutionState,
+            };
+            SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED);
+        }
+        Self
+    }
+}
+
+#[cfg(target_os = "windows")]
+impl Drop for DisplayAwake {
+    fn drop(&mut self) {
+        unsafe {
+            use windows::Win32::System::Power::{ES_CONTINUOUS, SetThreadExecutionState};
+            SetThreadExecutionState(ES_CONTINUOUS);
+        }
+    }
 }
 
 /// When another nyxov-ui of this user runs and shows its window, bring it

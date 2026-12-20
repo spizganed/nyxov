@@ -11,6 +11,7 @@
 use std::fs::File;
 use std::io::Write as _;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use log::{LevelFilter, Log, Metadata, Record};
@@ -21,6 +22,9 @@ const ROTATE_BYTES: u64 = 1024 * 1024;
 static FILE: OnceLock<Mutex<File>> = OnceLock::new();
 static PREFIX: OnceLock<&'static str> = OnceLock::new();
 static HOME: OnceLock<Option<String>> = OnceLock::new();
+static BASE_LEVEL: OnceLock<LevelFilter> = OnceLock::new();
+static EXTRA_TRACE: OnceLock<&'static str> = OnceLock::new();
+static EXTRA_TRACE_HITS: AtomicU64 = AtomicU64::new(0);
 
 thread_local! {
     /// This thread is writing a record to the file.
@@ -31,10 +35,13 @@ struct Logger;
 
 impl Log for Logger {
     fn enabled(&self, m: &Metadata<'_>) -> bool {
+        let base = BASE_LEVEL.get().copied().unwrap_or(LevelFilter::Info);
         let max = if m.target().starts_with("nyxov") {
-            log::max_level()
+            base
+        } else if EXTRA_TRACE.get().is_some_and(|p| m.target().starts_with(p)) {
+            LevelFilter::Trace
         } else {
-            log::max_level().min(LevelFilter::Warn)
+            base.min(LevelFilter::Warn)
         };
         m.level() <= max
     }
@@ -42,6 +49,11 @@ impl Log for Logger {
     fn log(&self, r: &Record<'_>) {
         if !self.enabled(r.metadata()) {
             return;
+        }
+        if r.level() == log::Level::Trace
+            && EXTRA_TRACE.get().is_some_and(|p| r.target().starts_with(p))
+        {
+            EXTRA_TRACE_HITS.fetch_add(1, Ordering::Relaxed);
         }
         let prefix = PREFIX.get().copied().unwrap_or("nyxov");
         eprintln!("{prefix}: {} {}: {}", r.level(), r.target(), r.args());
@@ -132,6 +144,7 @@ pub fn init(prefix: &'static str) {
         return;
     }
     let _ = PREFIX.set(prefix);
+    let _ = BASE_LEVEL.set(level);
     log::set_max_level(level);
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -142,6 +155,18 @@ pub fn init(prefix: &'static str) {
         crate::crash::note_panic();
         default(info);
     }));
+}
+
+/// Allow `trace` records from a dependency target prefix (used by `--bench`
+/// to observe `gpui_fast_windows::vsync` fallback events).
+pub fn allow_trace_target(prefix: &'static str) {
+    let _ = EXTRA_TRACE.set(prefix);
+    log::set_max_level(LevelFilter::Trace);
+}
+
+/// Number of `trace` records seen from the target passed to [`allow_trace_target`].
+pub fn extra_trace_hits() -> u64 {
+    EXTRA_TRACE_HITS.load(Ordering::Relaxed)
 }
 
 /// Also write records to `name` in the state folder (a Windows program
