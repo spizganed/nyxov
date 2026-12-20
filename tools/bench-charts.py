@@ -230,8 +230,8 @@ def render_player_history(data: dict, theme_name: str) -> str:
         f'stroke="{t["ref"]}" stroke-width="1.5" stroke-dasharray="5,4"/>'
     )
     lines.append(
-        f'<text x="{WIDTH - right}" y="{my - 5:.1f}" fill="{t["ref_text"]}" '
-        f'font-size="10.5" font-weight="600" text-anchor="end">mpv 0.41 (hwdec=auto): 3 %</text>'
+        f'<text x="{left + 6}" y="{my - 5:.1f}" fill="{t["ref_text"]}" '
+        f'font-size="10.5" font-weight="600" text-anchor="start">mpv 0.41 (hwdec=auto): 3 %</text>'
     )
 
     # Area fill under Nyxov line

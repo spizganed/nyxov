@@ -20,7 +20,7 @@
 <line x1="54" y1="82.0" x2="686" y2="82.0" stroke="#27272a" stroke-width="1"/>
 <text x="46" y="86.0" fill="#71717a" font-size="10.5" text-anchor="end">35%</text>
 <line x1="54" y1="231.9" x2="686" y2="231.9" stroke="#22c55e" stroke-width="1.5" stroke-dasharray="5,4"/>
-<text x="686" y="226.9" fill="#4ade80" font-size="10.5" font-weight="600" text-anchor="end">mpv 0.41 (hwdec=auto): 3 %</text>
+<text x="60" y="226.9" fill="#4ade80" font-size="10.5" font-weight="600" text-anchor="start">mpv 0.41 (hwdec=auto): 3 %</text>
 <path d="M 54.0 246.0 L 54.0 105.4 L 159.3 147.6 L 264.7 186.5 L 370.0 192.6 L 475.3 209.9 L 580.7 215.5 L 686.0 222.6 L 686.0 246.0 Z" fill="#ff453a" fill-opacity="0.12"/>
 <path d="M 54.0 105.4 L 159.3 147.6 L 264.7 186.5 L 370.0 192.6 L 475.3 209.9 L 580.7 215.5 L 686.0 222.6" fill="none" stroke="#ff453a" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
 <circle cx="54.0" cy="105.4" r="4" fill="#ff453a"/>
