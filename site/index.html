@@ -26,13 +26,16 @@
 </script>
 </head>
 <body>
+<!-- site-header -->
 <header class="top"><div class="wrap">
 <a class="brand" href="#"><img src="icon.png" width="28" height="28" alt=""><img class="wm" src="wordmark.svg" width="86" height="16" alt="Nyxov"></a>
 <a class="l" href="#features">Features</a>
 <a class="l" href="#compare">Compare</a>
 <a class="l" href="#install">Install</a>
+<a class="l" href="faq.html">FAQ</a>
 <a class="l" href="https://github.com/spizganed/nyxov">GitHub</a>
 </div></header>
+<!-- /site-header -->
 
 <main>
 <div class="wrap">
@@ -152,10 +155,12 @@ nyxov quit                          # stop the daemon</code></pre>
 </div></section>
 </main>
 
+<!-- site-footer -->
 <footer><div class="wrap">
 Nyxov is <a href="https://github.com/spizganed/nyxov/blob/main/LICENSE">MIT licensed</a>. The Windows installer and the Linux packages bundle FFmpeg (GPL).
-<br><a href="https://github.com/spizganed/nyxov">Source</a> · <a href="https://github.com/spizganed/nyxov/releases">Releases</a> · <a href="https://github.com/spizganed/nyxov/issues">Issues</a> · <a href="https://github.com/spizganed/nyxov/blob/main/SECURITY.md">Security</a> · <a href="https://github.com/spizganed/nyxov/blob/main/CONTRIBUTING.md">Contributing</a> · <a href="https://github.com/spizganed/nyxov/blob/main/docs/OPTIMIZATIONS.md#help-wanted">Help make it faster</a>
+<br><a href="faq.html">FAQ</a> · <a href="https://github.com/spizganed/nyxov">Source</a> · <a href="https://github.com/spizganed/nyxov/releases">Releases</a> · <a href="https://github.com/spizganed/nyxov/issues">Issues</a> · <a href="https://github.com/spizganed/nyxov/blob/main/SECURITY.md">Security</a> · <a href="https://github.com/spizganed/nyxov/blob/main/CONTRIBUTING.md">Contributing</a> · <a href="https://github.com/spizganed/nyxov/blob/main/docs/OPTIMIZATIONS.md#help-wanted">Help make it faster</a>
 </div></footer>
+<!-- /site-footer -->
 <script>
 fetch("https://api.github.com/repos/spizganed/nyxov/releases/latest").then(function(r){return r.ok?r.json():null}).then(function(j){if(j&&j.tag_name)document.getElementById("rel").textContent="Latest release: "+j.tag_name}).catch(function(){});
 </script>
