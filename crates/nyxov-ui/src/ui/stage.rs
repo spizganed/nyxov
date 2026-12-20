@@ -32,8 +32,8 @@ use gpui_kit::{
     Animation, AnimationExt, AnyElement, App, AppContext, Bounds, ClickEvent, Context, ElementId,
     Entity, EventEmitter, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement, Pixels, Rems, Render, RenderImage,
-    SharedString, StatefulInteractiveElement, Styled, StyledImage, Subscription, Task, Window,
-    canvas, div, img, relative, rems,
+    SharedString, StatefulInteractiveElement, Styled, StyledImage, Subscription, Task, WeakEntity,
+    Window, canvas, div, img, relative, rems,
 };
 
 use dialogs::{Modal, ShareOpts};
@@ -233,11 +233,12 @@ pub struct Stage {
     position: Duration,
     ended: bool,
     current: Option<VideoFrame>,
-    current_drawn: bool,
+    /// Set when the picture view drew `current` (it only reads the stage).
+    current_drawn: Cell<bool>,
     next: Option<VideoFrame>,
     /// Images to remove from the GPU atlas after they left the screen.
     retired: Vec<(Arc<RenderImage>, u8)>,
-    stats: PlayStats,
+    stats: Cell<PlayStats>,
     /// The picture area on screen, and the size last sent to the decoder.
     picture_bounds: Rc<Cell<Bounds<Pixels>>>,
     picture_px: (u32, u32),
@@ -284,8 +285,12 @@ pub struct Stage {
     /// Last pointer movement, for the hide of the controls.
     last_motion: Instant,
     hide_task: Option<Task<()>>,
-    /// Redraw when the next video frame is due (see `frame_due`).
+    /// Tick when the next video frame is due (see `frame_due`).
     wake: Option<Task<()>>,
+    /// A tick waits for the next display frame.
+    tick_queued: bool,
+    /// The views redrawn on each video frame, in `LivePart` order.
+    live: Vec<Entity<Live>>,
 }
 
 impl EventEmitter<StageEvent> for Stage {}
@@ -319,10 +324,10 @@ impl Stage {
             position: Duration::ZERO,
             ended: false,
             current: None,
-            current_drawn: false,
+            current_drawn: Cell::new(false),
             next: None,
             retired: Vec::new(),
-            stats: PlayStats::default(),
+            stats: Cell::default(),
             picture_bounds: Rc::default(),
             picture_px: (0, 0),
             bench: None,
@@ -356,6 +361,8 @@ impl Stage {
             last_motion: Instant::now(),
             hide_task: None,
             wake: None,
+            tick_queued: false,
+            live: Vec::new(),
         }
     }
 
@@ -513,7 +520,7 @@ impl Stage {
     }
 
     pub fn stats(&self) -> PlayStats {
-        self.stats
+        self.stats.get()
     }
 
     pub fn position(&self) -> Duration {
@@ -581,7 +588,7 @@ impl Stage {
         self.seeking = true;
         self.playing = self.bench.is_some();
         self.position = Duration::ZERO;
-        self.stats = PlayStats::default();
+        self.stats.set(PlayStats::default());
         self.shrink_error = None;
         cx.notify();
     }
@@ -1218,12 +1225,14 @@ impl Stage {
 
     fn show(&mut self, frame: VideoFrame) {
         if let Some(old) = self.current.replace(frame) {
-            if !self.current_drawn {
-                self.stats.dropped += 1;
+            if !self.current_drawn.get() {
+                let mut stats = self.stats.get();
+                stats.dropped += 1;
+                self.stats.set(stats);
             }
             self.retired.push((old.image, 0));
         }
-        self.current_drawn = false;
+        self.current_drawn.set(false);
     }
 
     /// Send the picture size on screen to the decoder, so it scales each
@@ -1247,8 +1256,6 @@ impl Stage {
         }
     }
 
-    /// Remove images from the atlas two frames after they left the screen,
-    /// so a frame in flight never loses its texture.
     /// While playing with the next frame decoded: the time until it is
     /// due. The window then redraws at the video rate (60 fps), not at the
     /// display rate (165 Hz would redraw the whole window 165 times).
@@ -1260,14 +1267,101 @@ impl Stage {
         Some(next.pts.saturating_sub(self.media_now()))
     }
 
-    /// Redraw after `wait`. A newer call replaces (cancels) the older one.
-    fn wake_after(&mut self, wait: Duration, cx: &mut Context<Self>) {
-        self.wake = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(wait).await;
-            let _ = this.update(cx, |_, cx| cx.notify());
-        }));
+    /// Take decoder events, free old images, size the decoder, count the
+    /// bench.
+    fn pump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.advance();
+        self.release(window);
+        self.fit_decoder(window);
+        self.bench_tick(cx);
     }
 
+    /// While the clip plays, opens or seeks: tick when the next video frame
+    /// is due, or on the next display frame. One tick waits at a time; a
+    /// newer timer replaces (cancels) the older one.
+    fn schedule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let live = self.playing
+            || self.seeking
+            || matches!(self.phase, Phase::Opening { .. })
+            || !self.retired.is_empty();
+        if self.decoder.is_none() || !live || self.tick_queued {
+            return;
+        }
+        match self.frame_due() {
+            Some(wait) if !wait.is_zero() => {
+                self.wake = Some(cx.spawn_in(window, async move |this, cx| {
+                    cx.background_executor().timer(wait).await;
+                    let _ = this.update_in(cx, |s, window, cx| s.tick(window, cx));
+                }));
+            }
+            _ => {
+                self.wake = None;
+                self.tick_queued = true;
+                let this = cx.entity().downgrade();
+                window.on_next_frame(move |window, cx| {
+                    let _ = this.update(cx, |s, cx| s.tick(window, cx));
+                });
+            }
+        }
+    }
+
+    /// One playback step, outside drawing. It notifies only the live views
+    /// that changed, so the rest of the stage is drawn from the last frame;
+    /// the whole stage only when the step changed what it shows.
+    fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.tick_queued = false;
+        let (coarse, position) = (self.coarse(), self.position);
+        self.pump(window, cx);
+        if self.coarse() != coarse {
+            cx.notify();
+        } else {
+            let moved = self.position != position;
+            let shown = self.current.is_some() && !self.current_drawn.get();
+            for (view, part) in self.live.iter().zip(LivePart::ALL) {
+                let changed = if part == LivePart::Picture {
+                    shown
+                } else {
+                    moved
+                };
+                if changed {
+                    view.update(cx, |_, cx| cx.notify());
+                }
+            }
+        }
+        self.schedule(window, cx);
+    }
+
+    /// The state a tick changes that the stage shows outside the live views.
+    fn coarse(&self) -> (Phase, bool, bool, bool, bool, Duration, bool) {
+        (
+            self.phase.clone(),
+            self.opening_long(),
+            self.playing,
+            self.seeking,
+            self.ended,
+            self.duration(),
+            self.can_split(),
+        )
+    }
+
+    fn opening_long(&self) -> bool {
+        matches!(self.phase, Phase::Opening { since } if since.elapsed() >= PROGRESS_DELAY)
+    }
+
+    /// Split works here: the playhead is inside a kept part with room.
+    fn can_split(&self) -> bool {
+        self.phase == Phase::Ready
+            && self.job.is_none()
+            && !self.fullscreen
+            && self
+                .editor
+                .as_ref()
+                .and_then(|e| e.trim.as_ref())
+                .is_some_and(|t| t.can_split_at(self.position))
+    }
+
+    /// Remove images from the atlas two ticks after they left the screen,
+    /// so a frame in flight never loses its texture.
     fn release(&mut self, window: &mut Window) {
         for entry in &mut self.retired {
             entry.1 += 1;
@@ -1288,7 +1382,7 @@ impl Stage {
         }
         let Some((start, cpu0)) = bench.started else {
             bench.started = Some((Instant::now(), cpu_seconds()));
-            self.stats = PlayStats::default();
+            self.stats.set(PlayStats::default());
             return;
         };
         let wall = start.elapsed();
@@ -1297,7 +1391,8 @@ impl Stage {
         }
         let cpu = cpu_seconds() - cpu0;
         let secs = wall.as_secs_f64();
-        let fps = self.stats.presented as f64 / secs;
+        let stats = self.stats.get();
+        let fps = stats.presented as f64 / secs;
         let decoder = self
             .info
             .and_then(|i| i.hw)
@@ -1309,8 +1404,8 @@ impl Stage {
         println!(
             "bench: {secs:.1} s, presented {} ({fps:.1} fps), dropped {}, cpu {:.1} % of one core, \
              decoder {decoder}, picture {w}x{h}",
-            self.stats.presented,
-            self.stats.dropped,
+            stats.presented,
+            stats.dropped,
             cpu / secs * 100.0
         );
         self.bench = None;
@@ -1318,8 +1413,7 @@ impl Stage {
     }
 
     fn render_picture(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
-        let opening_long =
-            matches!(self.phase, Phase::Opening { since } if since.elapsed() >= PROGRESS_DELAY);
+        let opening_long = self.opening_long();
         let bounds = self.picture_bounds.clone();
         div()
             .id("stage-picture")
@@ -1337,16 +1431,7 @@ impl Stage {
                     .absolute()
                     .size_full(),
             )
-            .when_some(self.current.as_ref(), |el, frame| {
-                el.child(
-                    img(frame.image.clone())
-                        .id("video-frame")
-                        .absolute()
-                        .inset_0()
-                        .size_full()
-                        .object_fit(ObjectFit::Contain),
-                )
-            })
+            .child(self.live_view(LivePart::Picture))
             .when(opening_long, |el| {
                 el.child(reveal(
                     div()
@@ -1419,13 +1504,6 @@ impl Stage {
     /// time under the pointer floats over it.
     fn render_scrubber(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
         let ready = self.phase == Phase::Ready;
-        let duration = self.duration();
-        let played = edit::fraction(self.position, duration);
-        let tip = if self.scrubbing {
-            Some(played)
-        } else {
-            self.scrub_hover
-        };
         let bounds = self.scrub_bounds.clone();
         let scrubbing = self.scrubbing;
         let this = cx.entity().downgrade();
@@ -1510,21 +1588,40 @@ impl Stage {
             )
             .child(
                 div()
-                    .relative()
                     .w_full()
                     .h(SCRUB_BAR)
                     .rounded_full()
-                    .bg(look.c(|p| p.border))
-                    .child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .top_0()
-                            .bottom_0()
-                            .w(relative(played))
-                            .rounded_full()
-                            .bg(look.accent()),
-                    ),
+                    .bg(look.c(|p| p.border)),
+            )
+            .child(self.live_view(LivePart::Scrubber))
+    }
+
+    /// Over the scrubber: the played part, the thumb and the time tip.
+    fn render_scrub_live(&self, look: &Look) -> AnyElement {
+        let ready = self.phase == Phase::Ready;
+        let duration = self.duration();
+        let played = edit::fraction(self.position, duration);
+        let tip = if self.scrubbing {
+            Some(played)
+        } else {
+            self.scrub_hover
+        };
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .child(
+                div().relative().w_full().h(SCRUB_BAR).child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .bottom_0()
+                        .w(relative(played))
+                        .rounded_full()
+                        .bg(look.accent()),
+                ),
             )
             .when(ready, |el| {
                 el.child(
@@ -1561,13 +1658,13 @@ impl Stage {
                         ),
                 )
             })
+            .into_any_element()
     }
 
     /// Play, the timecode, the trim tools, the preview volume and full
     /// screen.
     fn render_transport(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
         let duration = self.duration();
-        let now = self.position;
         let ready = self.phase == Phase::Ready;
         let (icon, label) = if self.playing {
             (IconName::Pause, t("Pause (Space)"))
@@ -1577,7 +1674,7 @@ impl Stage {
         let trim = self.trim();
         let busy = self.job.is_some();
         let editable = ready && !busy && trim.is_some() && !self.fullscreen;
-        let can_split = editable && trim.as_ref().is_some_and(|t| t.can_split_at(now));
+        let can_split = self.can_split();
         let (can_undo, can_redo) = self
             .editor
             .as_ref()
@@ -1611,11 +1708,7 @@ impl Stage {
                     .mr(space::SM)
                     .font_features(crate::fonts::tnum())
                     .text_size(text::BODY)
-                    .child(
-                        div()
-                            .text_color(look.c(|p| p.text))
-                            .child(format_timecode(now)),
-                    )
+                    .child(self.live_view(LivePart::Time))
                     .child(
                         div()
                             .text_color(look.c(|p| p.text_muted))
@@ -1856,29 +1949,109 @@ fn cpu_seconds() -> f64 {
     0.0
 }
 
+/// A part of the stage that changes on each video frame. It reads the
+/// stage and draws again alone when the stage ticks (see `Stage::tick`).
+#[derive(Clone, Copy, PartialEq)]
+enum LivePart {
+    Picture,
+    Scrubber,
+    Time,
+    StripPlayhead,
+    RulerPlayhead,
+}
+
+impl LivePart {
+    const ALL: [Self; 5] = [
+        Self::Picture,
+        Self::Scrubber,
+        Self::Time,
+        Self::StripPlayhead,
+        Self::RulerPlayhead,
+    ];
+}
+
+struct Live {
+    stage: WeakEntity<Stage>,
+    part: LivePart,
+}
+
+impl Render for Live {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = *Look::global(cx);
+        match self.stage.upgrade() {
+            Some(stage) => stage.read(cx).render_live(self.part, &look),
+            None => div().into_any_element(),
+        }
+    }
+}
+
+impl Stage {
+    fn live_view(&self, part: LivePart) -> Entity<Live> {
+        self.live[part as usize].clone()
+    }
+
+    fn render_live(&self, part: LivePart, look: &Look) -> AnyElement {
+        let playhead = |id: &'static str| {
+            div()
+                .absolute()
+                .inset_0()
+                .child(
+                    div()
+                        .id(id)
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left(relative(edit::fraction(self.position, self.duration())))
+                        .w(size::STRIP_PLAYHEAD_W)
+                        .bg(look.accent()),
+                )
+                .into_any_element()
+        };
+        match part {
+            LivePart::Picture => match &self.current {
+                Some(frame) => {
+                    if !self.current_drawn.replace(true) {
+                        let mut stats = self.stats.get();
+                        stats.presented += 1;
+                        self.stats.set(stats);
+                    }
+                    img(frame.image.clone())
+                        .id("video-frame")
+                        .absolute()
+                        .inset_0()
+                        .size_full()
+                        .object_fit(ObjectFit::Contain)
+                        .into_any_element()
+                }
+                None => div().absolute().into_any_element(),
+            },
+            LivePart::Scrubber => self.render_scrub_live(look),
+            LivePart::Time => div()
+                .text_color(look.c(|p| p.text))
+                .child(format_timecode(self.position))
+                .into_any_element(),
+            LivePart::StripPlayhead => playhead("strip-playhead"),
+            LivePart::RulerPlayhead => playhead("playhead"),
+        }
+    }
+}
+
 impl Render for Stage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.advance();
-        self.release(window);
-        self.fit_decoder(window);
-        self.bench_tick(cx);
+        if self.live.is_empty() {
+            let stage = cx.entity().downgrade();
+            self.live = LivePart::ALL
+                .map(|part| {
+                    let stage = stage.clone();
+                    cx.new(|_| Live { stage, part })
+                })
+                .to_vec();
+        }
+        self.pump(window, cx);
+        self.schedule(window, cx);
         self.ensure_shrink_input(window, cx);
         if let Some(ix) = self.snap.take() {
             self.snap_to_unity(ix, window, cx);
-        }
-        let live = self.playing
-            || self.seeking
-            || matches!(self.phase, Phase::Opening { .. })
-            || !self.retired.is_empty();
-        if self.decoder.is_some() && live {
-            match self.frame_due() {
-                Some(wait) if !wait.is_zero() => self.wake_after(wait, cx),
-                _ => window.request_animation_frame(),
-            }
-        }
-        if self.current.is_some() && !self.current_drawn {
-            self.current_drawn = true;
-            self.stats.presented += 1;
         }
         let look = *Look::global(cx);
         let has_clip = self.clip.is_some();

@@ -340,14 +340,15 @@ impl VideoInput {
 }
 
 /// Scales GPU frames to the size on screen and converts them to BGRA on
-/// the GPU, then copies only that picture to memory.
+/// the GPU, then copies only that picture to memory, straight into the
+/// buffer of the image.
 struct GpuScale {
     api: HwDecode,
     /// Source size and the largest output size of `graph`.
     key: (u32, u32, (u32, u32)),
     graph: Option<HwGraph>,
     hw_out: frame::Video,
-    /// The BGRA picture in memory, reused for every frame.
+    /// Frame shell around the image buffer for the copy.
     out: frame::Video,
 }
 
@@ -366,7 +367,12 @@ impl GpuScale {
         }
     }
 
-    fn run(&mut self, f: &frame::Video, max: (u32, u32)) -> Result<&frame::Video, MediaError> {
+    /// The picture of `f` on screen: width, height and tight BGRA rows.
+    fn run(
+        &mut self,
+        f: &frame::Video,
+        max: (u32, u32),
+    ) -> Result<(u32, u32, Vec<u8>), MediaError> {
         let key = (f.width(), f.height(), max);
         if self.graph.is_none() || self.key != key {
             let (w, h) = fit((key.0, key.1), max);
@@ -396,15 +402,54 @@ impl GpuScale {
                 ffi::av_buffersink_get_frame(graph.sink, self.hw_out.as_mut_ptr()),
                 "av_buffersink_get_frame",
             )?;
-            ffi::av_frame_unref(self.out.as_mut_ptr());
-            let rc = ffi::av_hwframe_transfer_data(self.out.as_mut_ptr(), self.hw_out.as_ptr(), 0);
-            ffi::av_frame_unref(self.hw_out.as_mut_ptr());
+        }
+        let pixels = self.download();
+        // SAFETY: `hw_out` is a valid frame.
+        unsafe { ffi::av_frame_unref(self.hw_out.as_mut_ptr()) };
+        pixels
+    }
+
+    /// Copy the BGRA frame `hw_out` into a new tight buffer.
+    fn download(&mut self) -> Result<(u32, u32, Vec<u8>), MediaError> {
+        // No-op free: the Vec owns the memory, the frame only borrows it.
+        unsafe extern "C" fn keep(_: *mut c_void, _: *mut u8) {}
+        // SAFETY: `hw_out` is a GPU frame from the sink, so it has a frames
+        // context. `out` gets the Vec's memory as its only plane, with rows
+        // of exactly `row` bytes; the copy writes all `row * h` bytes before
+        // `set_len`, and the unref drops the frame's hold before the Vec
+        // leaves.
+        unsafe {
+            let hw = self.hw_out.as_ptr();
+            let frames = (*(*hw).hw_frames_ctx).data.cast::<ffi::AVHWFramesContext>();
+            if (*frames).sw_format != ffi::AVPixelFormat::AV_PIX_FMT_BGRA {
+                return Err(err("the GPU scaler gave no BGRA"));
+            }
+            let (w, h) = ((*hw).width as usize, (*hw).height as usize);
+            let row = w * 4;
+            let mut pixels = Vec::<u8>::with_capacity(row * h);
+            let dst = self.out.as_mut_ptr();
+            ffi::av_frame_unref(dst);
+            (*dst).format = ffi::AVPixelFormat::AV_PIX_FMT_BGRA as c_int;
+            (*dst).width = w as c_int;
+            (*dst).height = h as c_int;
+            (*dst).data[0] = pixels.as_mut_ptr();
+            (*dst).linesize[0] = row as c_int;
+            (*dst).buf[0] = ffi::av_buffer_create(
+                pixels.as_mut_ptr(),
+                row * h,
+                Some(keep),
+                std::ptr::null_mut(),
+                0,
+            );
+            if (*dst).buf[0].is_null() {
+                return Err(err("av_buffer_create failed"));
+            }
+            let rc = ffi::av_hwframe_transfer_data(dst, hw, 0);
+            ffi::av_frame_unref(dst);
             av_ok(rc, "av_hwframe_transfer_data")?;
+            pixels.set_len(row * h);
+            Ok((w as u32, h as u32, pixels))
         }
-        if self.out.format() != Pixel::BGRA {
-            return Err(err("the GPU scaler gave no BGRA"));
-        }
-        Ok(&self.out)
     }
 }
 
@@ -843,25 +888,23 @@ fn decode_loop(
         let max = st.max;
         let on_gpu = input.hw.is_some_and(|(_, format)| f.format() == format);
         let scaled = match gpu.as_mut().filter(|_| on_gpu).map(|g| g.run(&f, max)) {
+            Some(Ok(picture)) => Some(picture),
             Some(Err(e)) => {
                 log::warn!("GPU scaling failed ({}); using swscale", e.0);
-                false
+                gpu = None;
+                None
             }
-            Some(Ok(_)) => true,
-            None => false,
+            None => None,
         };
-        if !scaled && on_gpu {
-            gpu = None;
-        }
-        let bgra = match gpu.as_ref().filter(|_| scaled) {
-            Some(g) => &g.out,
+        let (w, h, pixels) = match scaled {
+            Some(picture) => picture,
             None => {
                 let src = input.in_memory(&f)?;
-                Converter::run(&mut conv, src, Pixel::BGRA, max)?
+                let bgra = Converter::run(&mut conv, src, Pixel::BGRA, max)?;
+                (bgra.width(), bgra.height(), packed(bgra, 4))
             }
         };
-        let Some(buffer) = image::RgbaImage::from_raw(bgra.width(), bgra.height(), packed(bgra, 4))
-        else {
+        let Some(buffer) = image::RgbaImage::from_raw(w, h, pixels) else {
             return Err(err("bad frame buffer"));
         };
         let image = Arc::new(RenderImage::new([image::Frame::new(buffer)]));

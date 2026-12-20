@@ -17,7 +17,7 @@ use gpui_kit::{
     StatefulInteractiveElement, Styled, StyledImage, canvas, div, img, relative, rems,
 };
 
-use super::{Stage, reveal, tick_steps};
+use super::{LivePart, Stage, reveal, tick_steps};
 use crate::edit::{self, DragMode, Handle};
 use crate::i18n::t;
 use crate::library::format_duration;
@@ -177,7 +177,6 @@ impl Stage {
         if cursor < 1.0 {
             gaps.push((cursor, 1.0));
         }
-        let playhead = edit::fraction(self.position, self.duration());
         let bounds = self.strip_bounds.clone();
         let dragging = ed.drag.is_some();
         let moving = match ed.drag {
@@ -370,16 +369,7 @@ impl Stage {
                         .bg(dim)
                 }))
                 .children(seg_fracs.iter().enumerate().map(|(ix, &f)| part(ix, f)))
-                .child(
-                    div()
-                        .id("strip-playhead")
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .left(relative(playhead))
-                        .w(size::STRIP_PLAYHEAD_W)
-                        .bg(accent),
-                )
+                .child(self.live_view(LivePart::StripPlayhead))
                 .child(handle("handle-in", true))
                 .child(handle("handle-out", false))
             });
@@ -417,20 +407,14 @@ impl Stage {
             .gap(space::XXS)
             .border_t_1()
             .border_color(look.c(|p| p.border))
-            .child(self.render_ruler(playhead, ready, look, cx))
+            .child(self.render_ruler(ready, look, cx))
             .child(strip)
             .into_any_element()
     }
 
     /// Time labels and ticks over the strip. The ruler is a scrub bar too:
     /// a press or a drag moves the playhead. The playhead knob sits on it.
-    fn render_ruler(
-        &self,
-        playhead: f32,
-        ready: bool,
-        look: &Look,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    fn render_ruler(&self, ready: bool, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
         let duration = self.duration();
         let secs = duration.as_secs_f32();
         let (major, minor) = tick_steps(duration);
@@ -506,16 +490,7 @@ impl Stage {
             }))
             // The playhead runs on into the strip below.
             .when(ready, |el| {
-                el.child(
-                    div()
-                        .id("playhead")
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .left(relative(playhead))
-                        .w(size::STRIP_PLAYHEAD_W)
-                        .bg(look.accent()),
-                )
+                el.child(self.live_view(LivePart::RulerPlayhead))
             })
     }
 }
