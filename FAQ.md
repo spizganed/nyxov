@@ -40,7 +40,7 @@ Nyxov is local-first. It sends no data to Nyxov servers. Clips leave your PC onl
 
 ## How does Nyxov work on Windows?
 
-Windows 11 is fully supported, from the same codebase and with the same features as Linux. Nyxov captures with Windows Graphics Capture by default (DXGI Desktop Duplication as a fallback), records per-app audio with WASAPI process loopback plus your mic, and registers the save key with `RegisterHotKey`. It finds running games with a Toolhelp process scan: no DLL injection, no hooks and no `OpenProcess`, so it is anti-cheat safe. The per-user installer (`Nyxov-<ver>-windows-x64-setup.exe`) bundles the FFmpeg 8 DLLs.
+Windows 11 is fully supported, from the same codebase and with the same features as Linux. Nyxov captures with Windows Graphics Capture by default (DXGI Desktop Duplication as a fallback), records per-app audio with WASAPI process loopback plus your mic, and registers the save key with `RegisterHotKey`. It finds running games with a Toolhelp process scan: no DLL injection, no hooks and no `OpenProcess`, so it is anti-cheat safe. The per-user installer (`Nyxov-<ver>-windows-x64-setup.exe`) bundles the DLLs of Nyxov's own FFmpeg 9.1 build.
 
 ## How does Nyxov compare to Medal, the NVIDIA App, SteelSeries GG and OBS?
 
@@ -54,7 +54,7 @@ No. That needs game memory reads, injected code or a game-specific API, and Nyxo
 
 ## What is the license?
 
-Nyxov is MIT. The Windows installer bundles the FFmpeg 8 DLLs from BtbN's GPL build, with their license (`FFmpeg-LICENSE.txt`) and source link (`FFmpeg-SOURCE.txt`) in the install folder. The Linux packages (AppImage, deb, rpm, tarball) bundle Nyxov's own GPL FFmpeg build, with licences and build info in the package. Libraries carry a `-nyxov` suffix, so they never clash with the system FFmpeg.
+Nyxov is MIT. The Windows installer and the Linux packages (AppImage, deb, rpm, tarball) bundle Nyxov's own GPL FFmpeg build, with its licences, build info and source link (`FFmpeg-SOURCE.txt`). Libraries carry a `-nyxov` suffix, so they never clash with the system FFmpeg.
 
 ## How do I report a bug?
 

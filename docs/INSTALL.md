@@ -19,7 +19,7 @@ sha256sum -c --ignore-missing SHA256SUMS
 Download `Nyxov-<ver>-windows-x64-setup.exe` and run it.
 
 - Per-user Inno Setup installer (no admin rights required).
-- Bundles `nyxov.exe`, `nyxov-daemon.exe`, `nyxov-ui.exe`, and FFmpeg 8 DLLs, so it needs no extra dependencies.
+- Bundles `nyxov.exe`, `nyxov-daemon.exe`, `nyxov-ui.exe`, and the DLLs of Nyxov's own FFmpeg 9.1 build, so it needs no extra dependencies.
 
 ### AppImage (Universal Linux)
 

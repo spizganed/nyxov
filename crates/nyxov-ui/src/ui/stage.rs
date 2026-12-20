@@ -1944,9 +1944,30 @@ fn cpu_seconds() -> f64 {
     tv(usage.ru_utime) + tv(usage.ru_stime)
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
 fn cpu_seconds() -> f64 {
-    0.0
+    use windows::Win32::Foundation::FILETIME;
+    use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+    let [mut created, mut exited, mut kernel, mut user] = [FILETIME::default(); 4];
+    // SAFETY: the pseudo handle of this process and four FILETIMEs we own.
+    if unsafe {
+        GetProcessTimes(
+            GetCurrentProcess(),
+            &mut created,
+            &mut exited,
+            &mut kernel,
+            &mut user,
+        )
+    }
+    .is_err()
+    {
+        return 0.0;
+    }
+    // 100 ns units.
+    let t = |f: FILETIME| {
+        ((u64::from(f.dwHighDateTime) << 32) | u64::from(f.dwLowDateTime)) as f64 / 1e7
+    };
+    t(kernel) + t(user)
 }
 
 /// A part of the stage that changes on each video frame. It reads the

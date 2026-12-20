@@ -99,22 +99,27 @@ impl Frames {
 // alive. The importer uses it from one thread at a time.
 unsafe impl Send for Frames {}
 
-/// Copies D3D11 capture textures into NVENC frames on the GPU.
+/// Copies D3D11 capture textures into BGRA encoder frames on the GPU.
 pub struct Importer {
     frames: Option<Frames>,
     max_resolution: Option<(u32, u32)>,
+    backend: Backend,
 }
 
 impl Importer {
-    /// Only NVENC takes the BGRA frames. AMF and QSV need NV12.
+    /// NVENC and AMF take the BGRA frames and convert them on the GPU
+    /// (AMF on VCN, "EFC"). QSV needs NV12.
     pub fn open(vendor: Vendor) -> Result<Self, ImportError> {
         crate::init().map_err(|e| ImportError::new(e.to_string()))?;
-        if vendor != Vendor::Nvidia {
-            return err(format!("D3D11 frames need NVENC ({vendor:?} GPU)"));
-        }
+        let backend = match vendor {
+            Vendor::Nvidia => Backend::Nvenc,
+            Vendor::Amd => Backend::Amf,
+            _ => return err(format!("D3D11 frames need NVENC or AMF ({vendor:?} GPU)")),
+        };
         Ok(Self {
             frames: None,
             max_resolution: None,
+            backend,
         })
     }
 
@@ -124,7 +129,7 @@ impl Importer {
     }
 
     pub fn backend(&self) -> Backend {
-        Backend::Nvenc
+        self.backend
     }
 
     /// A new frame with a copy of `texture` (BGRA8) and the time `pts_ns`.

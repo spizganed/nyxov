@@ -56,39 +56,32 @@ jobs:
   windows:
     runs-on: windows-latest
     env:
+      # Our FFmpeg bundle (ffmpeg.yml): bin\*.dll, lib\*.lib, include, licenses.
       FFMPEG_DIR: C:\ffmpeg
-      FFMPEG_TAG: autobuild-2026-12-14-12-45
-      FFMPEG_ZIP: ffmpeg-n8.1.4-24-ge1b5b997de-win64-gpl-shared-8.1.zip
-      FFMPEG_SHA256: 10952B81BB45C69772EAE396F747CC707619A1009734E041F05F17D572EFE473
+      FFMPEG_ZIP: nyxov-ffmpeg-9.1-r1-windows-x86_64.zip
+      FFMPEG_SHA256: 4484754CF3EA01BD3D71B5B2480CB19CC9A74F36D28E976098D3ACF6A28E1DD5
       LIBCLANG_PATH: C:\Program Files\LLVM\bin
       # The C runtime is linked in: a fresh Windows without the VC++
       # redistributable still starts Nyxov.
       RUSTFLAGS: -C link-arg=/STACK:16777216 -C target-feature=+crt-static
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Cache FFmpeg 8.1
+      - name: Cache FFmpeg
         id: ffmpeg-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: C:\ffmpeg
           key: ffmpeg-${{ env.FFMPEG_ZIP }}-${{ env.FFMPEG_SHA256 }}
-      - name: Install FFmpeg 8.1
+      - name: Install FFmpeg
         if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
-          # Our mirror first (BtbN prunes old autobuilds), then BtbN. The hash
-          # check below holds for both.
-          $mirror = "https://github.com/spizganed/nyxov/releases/download/deps-ffmpeg-win64-n8.1.4/$env:FFMPEG_ZIP"
-          $url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/$env:FFMPEG_TAG/$env:FFMPEG_ZIP"
           $zip = "$env:RUNNER_TEMP\ffmpeg.zip"
-          $extract = "$env:RUNNER_TEMP\ffmpeg-extract"
-          curl.exe -fsSL -o $zip $mirror
-          if ($LASTEXITCODE -ne 0) { curl.exe -fsSL -o $zip $url }
+          curl.exe -fsSL -o $zip "https://github.com/$env:GITHUB_REPOSITORY/releases/download/deps-nyxov-ffmpeg-9.1-r1/$env:FFMPEG_ZIP"
+          if ($LASTEXITCODE -ne 0) { throw "FFmpeg download failed" }
           $got = (Get-FileHash -Algorithm SHA256 $zip).Hash
           if ($got -ne $env:FFMPEG_SHA256) { throw "FFmpeg zip hash mismatch: $got" }
-          Expand-Archive -Path $zip -DestinationPath $extract -Force
-          $root = Get-ChildItem -Path $extract -Directory | Select-Object -First 1
-          Move-Item -Path $root.FullName -Destination $env:FFMPEG_DIR
+          Expand-Archive -Path $zip -DestinationPath $env:FFMPEG_DIR -Force
       - name: Add FFmpeg DLLs to PATH
         shell: pwsh
         run: echo "$env:FFMPEG_DIR\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append

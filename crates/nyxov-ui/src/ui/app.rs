@@ -3526,7 +3526,7 @@ impl NyxovApp {
     }
 }
 
-/// The `R` mark in the accent (or default red with icon tint off).
+/// The owl mark in the accent (or default red with icon tint off).
 pub(super) fn brand_mark(look: &Look) -> gpui_kit::Svg {
     gpui_kit::svg()
         .path(NYXOV_MARK)

@@ -10,6 +10,7 @@ header.top{border-bottom:1px solid var(--border)}
 header.top .wrap{display:flex;align-items:center;gap:20px;height:56px}
 .brand{display:flex;align-items:center;gap:10px;font-weight:700;text-decoration:none;margin-right:auto}
 .brand img{width:28px;height:28px}
+.brand img.wm{width:86px;height:16px}
 header.top a.l{color:var(--muted);text-decoration:none;font-size:14px}
 header.top a.l:hover{color:var(--text)}
 .hero{padding:72px 0 40px;text-align:center}

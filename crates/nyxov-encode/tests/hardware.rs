@@ -254,6 +254,12 @@ fn every_option_set_opens() {
     let mut failed = Vec::new();
     let mut opened = 0;
     for c in &cands {
+        // The Nyxov FFmpeg bundle has no libx265; the encoder then falls
+        // through to the next candidate.
+        if ffmpeg_next::encoder::find_by_name(c.encoder).is_none() {
+            println!("skipped {}: not in this FFmpeg", c.encoder);
+            continue;
+        }
         for set in &c.option_sets {
             let one = [nyxov_encode::Candidate {
                 option_sets: vec![set.clone()],

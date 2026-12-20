@@ -50,13 +50,13 @@ pub struct Encoder {
 }
 
 /// Pixel format of the CPU frames for the encoder. VA-API gets them
-/// uploaded into NV12 surfaces. NVENC takes BGRA and converts it on the
-/// GPU, so a BGRA source needs no CPU conversion. AMF and QSV take NV12.
+/// uploaded into NV12 surfaces. NVENC and AMF take BGRA and convert it on
+/// the GPU, so a BGRA source needs no CPU conversion. QSV takes NV12.
 fn encoder_input(backend: Backend, source: PixelFormat) -> Pixel {
     match (backend, source) {
         // libx265 has no NV12 input. YUV420P works for both software encoders.
         (Backend::Software, _) => Pixel::YUV420P,
-        (Backend::Nvenc, PixelFormat::Bgra) => Pixel::BGRA,
+        (Backend::Nvenc | Backend::Amf, PixelFormat::Bgra) => Pixel::BGRA,
         (Backend::Nvenc | Backend::Vaapi | Backend::Amf | Backend::Qsv, _) => Pixel::NV12,
     }
 }

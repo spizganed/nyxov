@@ -2,7 +2,12 @@
   <img src="assets/icons/hicolor/256x256.png" alt="Nyxov icon" width="128">
 </p>
 
-<h1 align="center">Nyxov</h1>
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/icons/svg/nyxov-wordmark.svg">
+    <img src="assets/icons/svg/nyxov-wordmark-dark.svg" alt="Nyxov" width="240">
+  </picture>
+</h1>
 
 <p align="center">Fast, lightweight instant-replay clip recorder for Linux and Windows.</p>
 

@@ -1,6 +1,6 @@
 Nyxov bundles its own FFmpeg build (GPL: FFmpeg with libx264; also dav1d,
-SVT-AV1, Opus and nv-codec-headers). BUILDINFO next to this file lists the
-versions and the configure line; the licences are in licenses/.
+SVT-AV1, Opus, nv-codec-headers; on Windows also the AMF headers and libvpl). BUILDINFO lists the versions and the
+configure line; it and the licences ship with this file.
 
 The build script and the pinned sources (URL and SHA-256 of every tarball):
 https://github.com/spizganed/nyxov/tree/main/tools/ffmpeg

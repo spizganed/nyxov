@@ -267,7 +267,9 @@ pub fn vaapi_option_sets(
 /// AMD AMF rate control and quality options. Every set includes these.
 fn amf_core(rec: &Recommended, codec: Codec) -> Result<EncoderOptions, EncodeError> {
     let rc = rate_control(rec)?;
-    let mut o: EncoderOptions = vec![("quality", "balanced".into())];
+    // async_depth: frames in flight. FFmpeg's 16 holds about 130 MB of
+    // 1080p BGRA textures; 4 keeps the encoder busy.
+    let mut o: EncoderOptions = vec![("quality", "balanced".into()), ("async_depth", "4".into())];
     match rc {
         RateControl::Cqp => {
             o.push(("rc", "cqp".into()));

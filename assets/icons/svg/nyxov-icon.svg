@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <clipPath id="right-eye-opening">
+      <path d="M 824 434 C 756 456 690 480 650 508 C 622 528 608 552 610 574 C 614 606 662 638 716 640 C 782 642 838 598 850 540 C 858 502 846 462 824 434 Z"/>
+    </clipPath>
+    <filter id="pupil-glow" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="20" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+  <rect x="0" y="0" width="1024" height="1024" rx="205" ry="205" fill="#0B0B0D"/>
+  <g clip-path="url(#right-eye-opening)">
+    <circle cx="738" cy="552" r="64" fill="#FF3B30" filter="url(#pupil-glow)"/>
+  </g>
+  <path d="M 104 338 L 126 398 L 158 412 C 122 474 118 552 154 612 C 192 674 268 698 338 684 C 378 676 410 656 432 632 L 484 686 C 484 590 460 508 402 458 C 368 430 330 416 286 400 Z M 200 434 C 268 456 334 480 374 508 C 402 528 416 552 414 574 C 410 606 362 638 308 640 C 242 642 186 598 174 540 C 166 502 178 462 200 434 Z" fill="#F2F2F2" fill-rule="evenodd"/>
+  <path d="M 920 338 L 898 398 L 866 412 C 902 474 906 552 870 612 C 832 674 756 698 686 684 C 646 676 614 656 592 632 L 540 686 C 540 590 564 508 622 458 C 656 430 694 416 738 400 Z M 824 434 C 756 456 690 480 650 508 C 622 528 608 552 610 574 C 614 606 662 638 716 640 C 782 642 838 598 850 540 C 858 502 846 462 824 434 Z" fill="#F2F2F2" fill-rule="evenodd"/>
+</svg>
