@@ -428,13 +428,21 @@ pub(crate) fn download_bgra(hw: *const ffi::AVFrame) -> Result<(u32, u32, Vec<u8
     // `set_len`, and the unref drops the frame's hold before the Vec
     // leaves.
     unsafe {
+        if hw.is_null() || (*hw).hw_frames_ctx.is_null() {
+            return Err(err("the GPU frame has no frames context"));
+        }
         let frames = (*(*hw).hw_frames_ctx).data.cast::<ffi::AVHWFramesContext>();
         if (*frames).sw_format != ffi::AVPixelFormat::AV_PIX_FMT_BGRA {
             return Err(err("the GPU scaler gave no BGRA"));
         }
-        let (w, h) = ((*hw).width as usize, (*hw).height as usize);
+        let (Ok(w), Ok(h)) = (usize::try_from((*hw).width), usize::try_from((*hw).height)) else {
+            return Err(err("the GPU frame has a negative size"));
+        };
+        let Some(size) = w.checked_mul(4).and_then(|row| row.checked_mul(h)) else {
+            return Err(err("the GPU frame is too large"));
+        };
         let row = w * 4;
-        let mut pixels = Vec::<u8>::with_capacity(row * h);
+        let mut pixels = Vec::<u8>::with_capacity(size);
         let dst = out.as_mut_ptr();
         (*dst).format = ffi::AVPixelFormat::AV_PIX_FMT_BGRA as c_int;
         (*dst).width = w as c_int;
@@ -1041,12 +1049,18 @@ pub fn clip_report(path: &Path) -> String {
                 // SAFETY: the name getters accept any value.
                 let (pix, prim, trc, space, range) = unsafe {
                     (
-                        name(ffi::av_get_pix_fmt_name(std::mem::transmute::<
-                            i32,
-                            ffi::AVPixelFormat,
-                        >(
-                            cp.format
-                        ))),
+                        // The value comes from the file: only a known one
+                        // becomes the enum (any other is UB as a Rust enum).
+                        if (-1..ffi::AVPixelFormat::AV_PIX_FMT_NB as i32).contains(&cp.format) {
+                            name(ffi::av_get_pix_fmt_name(std::mem::transmute::<
+                                i32,
+                                ffi::AVPixelFormat,
+                            >(
+                                cp.format
+                            )))
+                        } else {
+                            format!("unknown ({})", cp.format)
+                        },
                         name(ffi::av_color_primaries_name(cp.color_primaries)),
                         name(ffi::av_color_transfer_name(cp.color_trc)),
                         name(ffi::av_color_space_name(cp.color_space)),
