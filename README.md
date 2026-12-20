@@ -100,32 +100,46 @@ How much in-game FPS each recorder costs while its replay buffer runs, and what 
 
 Test PC: Ryzen 5 5600X, RTX 2060, 16 GB RAM, 1920x1080 monitor. Game: Counter-Strike 2, the "CS2 FPS BENCHMARK DUST2" workshop map (a fixed flythrough, the same on both systems), Medium settings, uncapped FPS. Nyxov and OBS record with the same settings: HEVC NVENC, constant QP 22, preset p5, 2 B-frames, 30 s buffer, Opus audio, MKV. Runs alternate between no recorder, Nyxov and OBS. Both run in the tray with their windows closed (with the Nyxov window open, add about 120 MB for the UI). CPU is the share of one core.
 
-**Windows 11** (no recorder: 360.5 FPS, 1% low 163.4)
+**Windows 11** (no recorder: 360.5 FPS, 1% low 163.4) and **Linux (CachyOS, KDE Plasma 6 Wayland)** (no recorder: 232.2 FPS, 1% low 99.6), plus the older v0.1.0 Valorant round (no recorder: 463 FPS):
 
-| Recorder | FPS cost | 1% low cost | CPU | RAM (private) |
-|---|---|---|---|---|
-| **Nyxov 0.2.0** (in the tray, 7 runs) | **-8.7%** | **-13.9%** | **4-5%** | **472 MB** |
-| OBS Studio 33 (in the tray, 2 runs) | -9.2% | -13.8% | 12% | 544 MB |
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/charts/fps-cost-dark.svg">
+  <img src="docs/media/charts/fps-cost-light.svg" alt="In-game FPS cost vs no recorder: Windows 11 CS2 Nyxov 0.2.0 -8.7% (1% low -13.9%) vs OBS 33 -9.2% (-13.8%); Linux CS2 Nyxov 0.2.0 -10.0% (-9.0%) vs OBS 33 -15.0% (-13.5%); older Valorant round Medal.tv -5.9%, NVIDIA App -6.7%, OBS 33 -10.9%, SteelSeries GG Moments -18.2%" width="720">
+</picture>
 
-**Linux (CachyOS, KDE Plasma 6 Wayland)** (no recorder: 232.2 FPS, 1% low 99.6)
+[Exact numbers and method](docs/BENCHMARKS.md#results)
 
-| Recorder | FPS cost | 1% low cost | CPU | RAM (PSS) |
-|---|---|---|---|---|
-| **Nyxov 0.2.0** (in the tray, 3 runs) | **-10.0%** | **-9.0%** | **5%** | **389 MB** |
-| OBS Studio 33 (in the tray, 3 runs) | -15.0% | -13.5% | 46% | 590 MB |
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/charts/recorder-cpu-dark.svg">
+  <img src="docs/media/charts/recorder-cpu-light.svg" alt="Recorder CPU (% of one core): Windows 11 CS2 Nyxov 0.2.0 4-5% vs OBS 33 12%; Linux CS2 Nyxov 0.2.0 5% vs OBS 33 46%; older Valorant round NVIDIA App 6%, SteelSeries GG Moments 12%, OBS 33 20%, Medal.tv 27%" width="720">
+</picture>
 
-On Windows both recorders capture through Windows.Graphics.Capture and encode on NVENC, so their FPS cost is the same; Nyxov uses less than half the CPU and less memory. On Linux both capture through the desktop's screen-sharing portal, which accounts for most of the cost there. Saving a clip in the middle of a run costs no measurable FPS. A 2-hour run with a save every 10 minutes keeps memory flat.
+[Exact numbers and method](docs/BENCHMARKS.md#results)
 
-Older round (v0.1.0, Windows 11, Valorant Practice Range with some background apps open, no recorder: 463 FPS), the only numbers for these apps so far:
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/charts/recorder-ram-dark.svg">
+  <img src="docs/media/charts/recorder-ram-light.svg" alt="Recorder peak RAM: Windows 11 CS2 (private) Nyxov 0.2.0 472 MB vs OBS 33 544 MB; Linux CS2 (PSS) Nyxov 0.2.0 389 MB vs OBS 33 590 MB; older Valorant round OBS 33 495 MB, NVIDIA App 892 MB, Medal.tv 1525 MB, SteelSeries GG Moments 1897 MB" width="720">
+</picture>
 
-| Recorder | FPS cost | 1% low cost | CPU | RAM |
-|---|---|---|---|---|
-| Medal.tv (HEVC, 25 Mb/s) | -5.9% | -9.5% | 27% | 1525 MB |
-| NVIDIA App (H.264) | -6.7% | -8.9% | 6% | 892 MB |
-| OBS Studio 33 (window open) | -10.9% | -15.7% | 20% | 495 MB |
-| SteelSeries GG Moments (H.264) | -18.2% | -27.7% | 12% | 1897 MB |
+[Exact numbers and method](docs/BENCHMARKS.md#results)
 
-Game Bar was not measured: its background recording never started with Valorant.
+On Windows both recorders capture through Windows.Graphics.Capture and encode on NVENC, so their FPS cost is the same; Nyxov uses less than half the CPU and less memory. On Linux both capture through the desktop's screen-sharing portal, which accounts for most of the cost there. Saving a clip in the middle of a run costs no measurable FPS. A 2-hour run with a save every 10 minutes keeps memory flat. Game Bar was not measured in the older Valorant round: its background recording never started with Valorant.
+
+### Player CPU (Linux)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/charts/player-history-dark.svg">
+  <img src="docs/media/charts/player-history-light.svg" alt="Nyxov Linux player CPU over time (1080p60 H.264 window, NVDEC): 30% -> 21% -> 12.7% -> 11.4% -> 7.7% -> 6.5% -> GPU-to-GPU 5.0%, vs mpv 0.41 at 3%" width="720">
+</picture>
+
+[Exact numbers and method](docs/BENCHMARKS.md#player-cost-linux)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/charts/player-modes-dark.svg">
+  <img src="docs/media/charts/player-modes-light.svg" alt="Linux player CPU by mode: 1080p H.264 window 6.5% CPU-copy vs 5.0% GPU-to-GPU vs 3% mpv; 1080p H.264 full screen 11.5% vs 4.9% vs 3%; 1440p HEVC window 6.7% vs 5.3% vs 3%; 1440p HEVC full screen 13.7% vs 5.1%" width="720">
+</picture>
+
+[Exact numbers and method](docs/BENCHMARKS.md#player-cost-linux)
 
 ## Supported systems
 

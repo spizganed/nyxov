@@ -1,0 +1,160 @@
+{
+  "meta": {
+    "source": "docs/BENCHMARKS.md",
+    "pc": "Ryzen 5 5600X, RTX 2060 6 GB, 16 GB RAM, 1080p",
+    "date": "2026-12-20",
+    "accent_dark": "#ff453a",
+    "accent_light": "#ff453a"
+  },
+  "windows_cs2": {
+    "section": "Windows 11 (CS2)",
+    "label": "Windows 11 — CS2 (no recorder: 360.5 fps, 1% low 163.4)",
+    "baseline_fps": 360.5,
+    "baseline_p1": 163.4,
+    "ram_kind": "private",
+    "rows": [
+      {
+        "name": "Nyxov 0.2.0",
+        "note": "tray, 7 runs",
+        "is_nyxov": true,
+        "fps_cost_pct": -8.7,
+        "p1_cost_pct": -13.9,
+        "cpu_pct": 4.5,
+        "cpu_label": "4-5%",
+        "ram_mb": 472
+      },
+      {
+        "name": "OBS Studio 33",
+        "note": "tray, 2 runs",
+        "is_nyxov": false,
+        "fps_cost_pct": -9.2,
+        "p1_cost_pct": -13.8,
+        "cpu_pct": 12,
+        "cpu_label": "12%",
+        "ram_mb": 544
+      }
+    ]
+  },
+  "linux_cs2": {
+    "section": "Linux (CachyOS, KDE Plasma 6 Wayland, CS2)",
+    "label": "Linux (KDE Plasma 6 Wayland) — CS2 (no recorder: 232.2 fps, 1% low 99.6)",
+    "baseline_fps": 232.2,
+    "baseline_p1": 99.6,
+    "ram_kind": "PSS",
+    "rows": [
+      {
+        "name": "Nyxov 0.2.0",
+        "note": "tray, 3 runs",
+        "is_nyxov": true,
+        "fps_cost_pct": -10.0,
+        "p1_cost_pct": -9.0,
+        "cpu_pct": 5,
+        "cpu_label": "5%",
+        "ram_mb": 389
+      },
+      {
+        "name": "OBS Studio 33",
+        "note": "tray, 3 runs",
+        "is_nyxov": false,
+        "fps_cost_pct": -15.0,
+        "p1_cost_pct": -13.5,
+        "cpu_pct": 46,
+        "cpu_label": "46%",
+        "ram_mb": 590
+      }
+    ]
+  },
+  "older_valorant": {
+    "section": "Older round (v0.1.0, Windows 11, Valorant)",
+    "label": "Older round — Windows 11, Valorant (v0.1.0, no recorder: 463 fps)",
+    "baseline_fps": 463,
+    "ram_kind": "RAM",
+    "rows": [
+      {
+        "name": "Medal.tv",
+        "note": "HEVC, 25 Mb/s",
+        "is_nyxov": false,
+        "fps_cost_pct": -5.9,
+        "p1_cost_pct": -9.5,
+        "cpu_pct": 27,
+        "cpu_label": "27%",
+        "ram_mb": 1525
+      },
+      {
+        "name": "NVIDIA App",
+        "note": "H.264",
+        "is_nyxov": false,
+        "fps_cost_pct": -6.7,
+        "p1_cost_pct": -8.9,
+        "cpu_pct": 6,
+        "cpu_label": "6%",
+        "ram_mb": 892
+      },
+      {
+        "name": "OBS Studio 33",
+        "note": "window open",
+        "is_nyxov": false,
+        "fps_cost_pct": -10.9,
+        "p1_cost_pct": -15.7,
+        "cpu_pct": 20,
+        "cpu_label": "20%",
+        "ram_mb": 495
+      },
+      {
+        "name": "SteelSeries GG Moments",
+        "note": "H.264",
+        "is_nyxov": false,
+        "fps_cost_pct": -18.2,
+        "p1_cost_pct": -27.7,
+        "cpu_pct": 12,
+        "cpu_label": "12%",
+        "ram_mb": 1897
+      }
+    ]
+  },
+  "player_linux_history": {
+    "section": "Player cost (Linux)",
+    "caption": "Ryzen 5 5600X, RTX 2060, 1080p60 H.264 window, NVDEC, % of one core · 2026-12-20",
+    "mpv_cpu_pct": 3.0,
+    "steps": [
+      { "label": "Redraw at 165 Hz", "short": "165 Hz", "cpu_pct": 30.0, "label_text": "30 %" },
+      { "label": "Due-frame redraw", "short": "Due frame", "cpu_pct": 21.0, "label_text": "21 %" },
+      { "label": "scale_cuda (GPU)", "short": "scale_cuda", "cpu_pct": 12.7, "label_text": "12.7 %" },
+      { "label": "Direct copy", "short": "Direct copy", "cpu_pct": 11.4, "label_text": "11.4 %" },
+      { "label": "Partial rebuild", "short": "Partial UI", "cpu_pct": 7.7, "label_text": "7.7 %" },
+      { "label": "One GPU texture", "short": "1 texture", "cpu_pct": 6.5, "label_text": "6.5 %" },
+      { "label": "GPU-to-GPU*", "short": "GPU path*", "cpu_pct": 5.0, "label_text": "5.0 %" }
+    ]
+  },
+  "player_linux_modes": {
+    "section": "Player cost (Linux)",
+    "caption": "Ryzen 5 5600X, RTX 2060, 60 fps clips, NVDEC, % of one core · 2026-12-20",
+    "cases": [
+      {
+        "label": "1080p H.264, window",
+        "nyxov_cpu_copy": 6.5,
+        "nyxov_gpu_path": 5.0,
+        "mpv": 3.0
+      },
+      {
+        "label": "1080p H.264, full screen",
+        "nyxov_cpu_copy": 11.5,
+        "nyxov_gpu_path": 4.9,
+        "mpv": 3.0
+      },
+      {
+        "label": "1440p HEVC, window",
+        "nyxov_cpu_copy": 6.7,
+        "nyxov_gpu_path": 5.3,
+        "mpv": 3.0
+      },
+      {
+        "label": "1440p HEVC, full screen",
+        "nyxov_cpu_copy": 13.7,
+        "nyxov_gpu_path": 5.1,
+        "mpv": null,
+        "note": "A/B run (no mpv row)"
+      }
+    ]
+  }
+}
