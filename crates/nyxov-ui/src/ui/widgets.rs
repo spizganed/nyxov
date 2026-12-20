@@ -383,6 +383,84 @@ pub fn error_line(
         .child(div().flex_1().min_w_0().child(text_.into()))
 }
 
+/// The notices the user closed. "Dismiss" hides one until the next start
+/// or [`Notices::reset_dismissed`]; "Don't show again" hides it for good
+/// (`hidden` goes to `ui.toml`, `Prefs::hidden_notices`).
+#[derive(Debug, Clone, Default)]
+pub struct Notices {
+    hidden: Vec<String>,
+    dismissed: Vec<String>,
+}
+
+impl Notices {
+    pub fn new(hidden: Vec<String>) -> Self {
+        Self {
+            hidden,
+            dismissed: Vec::new(),
+        }
+    }
+
+    pub fn shown(&self, id: &str) -> bool {
+        !self.hidden.iter().chain(&self.dismissed).any(|n| n == id)
+    }
+
+    pub fn dismiss(&mut self, id: &str) {
+        self.dismissed.push(id.to_string());
+    }
+
+    pub fn hide(&mut self, id: &str) {
+        if !self.hidden.iter().any(|n| n == id) {
+            self.hidden.push(id.to_string());
+        }
+    }
+
+    /// Show the dismissed notices again (the thing they warn about changed).
+    pub fn reset_dismissed(&mut self) {
+        self.dismissed.clear();
+    }
+
+    pub fn hidden(&self) -> &[String] {
+        &self.hidden
+    }
+
+    pub fn set_hidden(&mut self, hidden: Vec<String>) {
+        self.hidden = hidden;
+    }
+}
+
+/// A one-line warning with Dismiss and Don't show again. `id` names the
+/// notice for [`Notices`] and keys its elements: `notice-<id>`,
+/// `notice-<id>-dismiss`, `notice-<id>-hide`.
+pub fn notice(
+    id: &'static str,
+    text_: impl Into<SharedString>,
+    look: &Look,
+    on_dismiss: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_hide: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let button = |suffix: &str, label: &'static str| {
+        Button::new(SharedString::from(format!("notice-{id}-{suffix}")))
+            .ghost()
+            .label(label)
+    };
+    v_flex()
+        .id(SharedString::from(format!("notice-{id}")))
+        .gap(space::XS)
+        .child(error_line(
+            SharedString::from(format!("notice-{id}-text")),
+            text_,
+            look,
+        ))
+        .child(
+            h_flex()
+                .gap(space::SM)
+                .child(button("dismiss", t("Dismiss")).on_click(on_dismiss))
+                .child(button("hide", t("Don't show again")).on_click(on_hide)),
+        )
+        .test_support()
+        .into_any_element()
+}
+
 /// Star icon for a clip's favorite state: filled with the accent when
 /// favorited, muted high-contrast outline when not.
 pub fn favorite_icon(favorited: bool, look: &Look) -> Icon {

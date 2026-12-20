@@ -26,11 +26,13 @@ use gpui_kit::{
     WindowAppearance, div,
 };
 use nyxov_core::gpu::PciGpu;
+use nyxov_core::hotkey::Hotkey;
 use nyxov_core::ipc::{self, DaemonInfo, HotkeyBackend};
 use nyxov_core::{CaptureMode, Config, ContainerKind, CueSound};
 
 use super::widgets::{
-    Segment, error_line, keycap, modal, note, segmented, setting_block, setting_row,
+    Notices, Segment, error_line, keycap, modal, note, notice, segmented, setting_block,
+    setting_row,
 };
 use crate::assets::Lucide;
 use crate::i18n::{Language, t, tf};
@@ -74,6 +76,9 @@ pub enum SetupEvent {
     CustomTitlebar(bool),
     /// The rebound in-app shortcuts (`Prefs::shortcuts`). `ui.toml` keeps them.
     Shortcuts(BTreeMap<String, String>),
+    /// The user chose "Don't show again" for a notice. `ui.toml` keeps the
+    /// ids (`Prefs::hidden_notices`).
+    HiddenNotices(Vec<String>),
     /// Reset category of App & Appearance: those `ui.toml` values go back
     /// to the defaults. The app sends them back with `set_prefs`.
     ResetApp,
@@ -125,6 +130,8 @@ pub struct SetupOptions {
     pub tint_icons: bool,
     pub custom_titlebar: bool,
     pub shortcuts: BTreeMap<String, String>,
+    /// Ids of the notices the user hid for good.
+    pub hidden_notices: Vec<String>,
 }
 
 /// The hotkey a row edits.
@@ -355,6 +362,7 @@ pub struct Setup {
     tint_icons: bool,
     custom_titlebar: bool,
     shortcuts: BTreeMap<String, String>,
+    notices: Notices,
     gpu: Gpu,
     /// The GPUs of this PC, for the GPU selector.
     gpus: Vec<PciGpu>,
@@ -507,6 +515,7 @@ impl Setup {
             tint_icons: opts.tint_icons,
             custom_titlebar: opts.custom_titlebar,
             shortcuts: opts.shortcuts.clone(),
+            notices: Notices::new(opts.hidden_notices.clone()),
             gpu,
             gpus: Vec::new(),
             info,
@@ -592,6 +601,7 @@ impl Setup {
         self.tint_icons = prefs.tint_icons;
         self.custom_titlebar = prefs.custom_titlebar;
         self.shortcuts = prefs.shortcuts.clone();
+        self.notices.set_hidden(prefs.hidden_notices.clone());
         self.sync_inputs = true;
         cx.notify();
     }
@@ -1264,6 +1274,40 @@ impl Setup {
         cx.notify();
     }
 
+    /// The warnings for the key of `field`: id and text. A bare key, a
+    /// combo the desktop keeps, a key another app holds.
+    fn key_warnings(&self, field: HotkeyField) -> Vec<(&'static str, String)> {
+        let text = field.key(&self.draft.hotkey);
+        let Ok(hotkey) = Hotkey::parse(text) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        if hotkey.types_text_bare() {
+            out.push((
+                "bare-key",
+                t("Typing this key in a game or chat also saves a clip.").to_string(),
+            ));
+        }
+        if hotkey.desktop_reserved() {
+            out.push((
+                "reserved-key",
+                tf("Your desktop may keep {0} for itself.", &[&hotkey.label()]),
+            ));
+        }
+        let busy = self.info.as_ref().is_some_and(|i| i.hotkey.busy);
+        if busy && field == HotkeyField::Save && *text == self.saved.hotkey.save_clip {
+            out.push((
+                "busy-key",
+                tf(
+                    "Another app uses {0} (maybe NVIDIA Instant Replay).",
+                    &[&hotkey.label()],
+                ),
+            ));
+        }
+        out.retain(|(id, _)| self.notices.shown(id));
+        out
+    }
+
     fn stop_key_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.recording_key = None;
         self.key_error = None;
@@ -1298,7 +1342,11 @@ impl Setup {
             },
         };
         match result {
-            Ok(()) => self.stop_key_recording(window, cx),
+            Ok(()) => {
+                // A new pick gets its warnings again.
+                self.notices.reset_dismissed();
+                self.stop_key_recording(window, cx)
+            }
             Err(e) => {
                 self.key_error = Some(e);
                 cx.notify();
@@ -2050,6 +2098,31 @@ impl Setup {
                 t("Recording key"),
                 t("Starts or stops a full recording. Empty: no key."),
             ),
+        };
+        let warnings = self.key_warnings(field);
+        let control = if warnings.is_empty() {
+            control
+        } else {
+            v_flex()
+                .gap(space::SM)
+                .child(control)
+                .children(warnings.into_iter().map(|(id, text)| {
+                    notice(
+                        id,
+                        text,
+                        look,
+                        cx.listener(move |this, _, _, cx| {
+                            this.notices.dismiss(id);
+                            cx.notify();
+                        }),
+                        cx.listener(move |this, _, _, cx| {
+                            this.notices.hide(id);
+                            cx.emit(SetupEvent::HiddenNotices(this.notices.hidden().to_vec()));
+                            cx.notify();
+                        }),
+                    )
+                }))
+                .into_any_element()
         };
         let default = field
             .key(&nyxov_core::config::HotkeyConfig::default())

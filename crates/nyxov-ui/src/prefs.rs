@@ -73,6 +73,10 @@ pub struct Prefs {
     /// default key.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub shortcuts: BTreeMap<String, String>,
+    /// Ids of the notices the user chose "Don't show again" for
+    /// (`widgets::Notices`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden_notices: Vec<String>,
 }
 
 impl Default for Prefs {
@@ -96,6 +100,7 @@ impl Default for Prefs {
             muted_tracks: Vec::new(),
             track_gains: BTreeMap::new(),
             shortcuts: BTreeMap::new(),
+            hidden_notices: Vec::new(),
         }
     }
 }
@@ -264,6 +269,7 @@ mod tests {
             starred: vec!["clip.mkv".into()],
             muted_tracks: vec!["Spotify".into()],
             track_gains: [("mic".to_string(), 40)].into(),
+            hidden_notices: vec!["bare-key".into()],
             shortcuts: [("play".to_string(), "ctrl-p".to_string())].into(),
         };
         prefs.save(&path).unwrap();

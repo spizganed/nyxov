@@ -99,6 +99,7 @@ Defaults: `Alt+F10` saves a clip, `Alt+F8` pauses or resumes the replay buffer, 
 
 - **Windows:** these defaults, changed in Settings.
 - **Linux:** the same on KDE, Hyprland, sway, Cinnamon and X11. On GNOME they are `Alt+F9`, `Alt+F11` and `Alt+F12`. On Wayland your desktop owns global keys, so each desktop needs its own steps: [the next question](#how-do-i-set-the-save-key-on-my-desktop).
+- **Any key works**, with or without modifiers: `Home`, `F9`, `Ctrl+Shift+K`. Letters, digits, F1 to F24, Space, Print, Pause, Insert, Delete, Home, End, Page Up, Page Down and the arrows (bare-key binding on a real desktop: not tested yet). A key without a modifier also fires while you type it in a game or chat, so Settings shows a warning (**Dismiss** hides it until the next change, **Don't show again** for good). If another app holds the key (for example NVIDIA Instant Replay on `Alt+F10`), Settings says so.
 
 ### How do I set the save key on my desktop?
 

@@ -121,7 +121,7 @@ pub fn bind_hint(desktop: &str, hotkey: &Hotkey, app_id: &str, lua: bool) -> Str
         let key = match hotkey.key.as_str() {
             "Space" => "space".to_string(),
             k if k.len() == 1 => k.to_ascii_lowercase(),
-            k => k.to_string(),
+            _ => hotkey.xkb_name(),
         };
         keys.push(&key);
         tf(
@@ -151,7 +151,7 @@ pub fn bind_hint(desktop: &str, hotkey: &Hotkey, app_id: &str, lua: bool) -> Str
                     &mods
                         .iter()
                         .copied()
-                        .chain([hotkey.key.as_str()])
+                        .chain([hotkey.xkb_name().as_str()])
                         .collect::<Vec<_>>()
                         .join(" + "),
                     &id,
@@ -160,7 +160,7 @@ pub fn bind_hint(desktop: &str, hotkey: &Hotkey, app_id: &str, lua: bool) -> Str
         }
         tf(
             "Add to hyprland.conf: bind = {0}, {1}, global, {2}:save-clip",
-            &[&mods.join(" "), &hotkey.key, &id],
+            &[&mods.join(" "), &hotkey.xkb_name(), &id],
         )
     } else if is("gnome") {
         t("Install gnome-control-center, or bind nyxov clip in Settings > Keyboard").into()
@@ -321,7 +321,7 @@ mod win {
     use windows::Win32::System::Threading::GetCurrentThreadId;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey,
-        UnregisterHotKey, VK_END, VK_F1, VK_HOME, VK_INSERT, VK_PAUSE, VK_SNAPSHOT, VK_SPACE,
+        UnregisterHotKey,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         GetMessageW, MSG, PostThreadMessageW, WM_HOTKEY, WM_QUIT,
@@ -367,29 +367,6 @@ mod win {
         out
     }
 
-    fn win32_vk(key: &str) -> Option<u32> {
-        if let Some(n) = key.strip_prefix('F').and_then(|n| n.parse::<u32>().ok())
-            && (1..=24).contains(&n)
-        {
-            return Some(u32::from(VK_F1.0) + n - 1);
-        }
-        if key.len() == 1 {
-            let b = key.as_bytes()[0];
-            if b.is_ascii_alphanumeric() {
-                return Some(u32::from(b.to_ascii_uppercase()));
-            }
-        }
-        match key {
-            "Space" => Some(u32::from(VK_SPACE.0)),
-            "Print" => Some(u32::from(VK_SNAPSHOT.0)),
-            "Pause" => Some(u32::from(VK_PAUSE.0)),
-            "Insert" => Some(u32::from(VK_INSERT.0)),
-            "Home" => Some(u32::from(VK_HOME.0)),
-            "End" => Some(u32::from(VK_END.0)),
-            _ => None,
-        }
-    }
-
     /// The hotkey id of `binds[i]` is `i + 1`. `binds[0]` is the save key.
     pub(super) fn spawn(
         binds: Vec<Binding>,
@@ -397,7 +374,7 @@ mod win {
         slot: Arc<Mutex<Option<WinHotkey>>>,
     ) {
         let save = binds[0].hotkey.clone();
-        if win32_vk(&save.key).is_none() {
+        if save.win_vk().is_none() {
             log::warn!("hotkey: unsupported Windows key {}", save.key);
             *info.lock().unwrap_or_else(|e| e.into_inner()) = HotkeyInfo {
                 backend: HotkeyBackend::None,
@@ -415,7 +392,7 @@ mod win {
                 let busy = windows::core::HRESULT::from_win32(ERROR_HOTKEY_ALREADY_REGISTERED.0);
                 let mut ids = Vec::new();
                 for (i, b) in binds.iter().enumerate() {
-                    let Some(vk) = win32_vk(&b.hotkey.key) else {
+                    let Some(vk) = b.hotkey.win_vk() else {
                         if i > 0 {
                             log::warn!("hotkey: {}: unsupported Windows key", b.id);
                         }
@@ -444,13 +421,24 @@ mod win {
                             let msg = format!("RegisterHotKey({}) failed: {e}", b.hotkey.label());
                             log::warn!("hotkey: {msg}");
                             if i == 0 {
+                                // Another app holds the key (after the retries).
+                                let taken = e.code() == busy;
+                                let hint = if taken {
+                                    tf(
+                                        "Another app uses {0} (maybe NVIDIA Instant Replay).",
+                                        &[&save.label()],
+                                    )
+                                } else {
+                                    tf(
+                                        "Save key not bound ({0}). Pick another key in Nyxov setup.",
+                                        &[&msg],
+                                    )
+                                };
                                 *info.lock().unwrap_or_else(|e| e.into_inner()) = HotkeyInfo {
                                     backend: HotkeyBackend::None,
                                     trigger: None,
-                                    hint: Some(tf(
-                                        "Save key not bound ({0}). Pick another key in Nyxov setup.",
-                                        &[&msg],
-                                    )),
+                                    hint: Some(hint),
+                                    busy: taken,
                                     ..Default::default()
                                 };
                             }

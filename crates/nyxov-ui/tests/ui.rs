@@ -1192,6 +1192,7 @@ async fn wayland_portal_owns_the_keys_it_bound(cx: &mut TestAppContext) {
             backend: nyxov_core::ipc::HotkeyBackend::Portal,
             trigger: Some("Alt+F10".into()),
             hint: None,
+            busy: false,
             buffer_trigger: Some("Ctrl+F8".into()),
             recording_trigger: None,
         },
@@ -1313,6 +1314,78 @@ async fn saving_card_phase_3_3_keys_round_trip(cx: &mut TestAppContext) {
         nyxov_core::HotkeyConfig::default().toggle_recording
     );
     cx.update(|cx| assert!(app.read(cx).config().save_cue));
+}
+
+#[gpui_kit::test]
+async fn a_bare_key_warns_and_the_notice_can_be_dismissed_or_hidden(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let prefs_path = cache.path().join("ui.toml");
+    let mut opts = options(dir.path(), cache.path());
+    opts.prefs_path = Some(prefs_path.clone());
+    let (handle, _app) = open(opts, cx).await;
+    let record = |key: &'static str, cx: &mut TestAppContext| {
+        cx.update_window(handle, |_, window, cx| {
+            window.click("change-key-buffer", cx);
+            window.render_frame(cx);
+            window.press(key, cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+    };
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-,", cx);
+        window.render_frame(cx);
+        window.click(("settings-category", 2usize), cx);
+        window.render_frame(cx);
+        // A combo has no warning.
+        assert!(window.try_find("notice-bare-key").is_none());
+    })
+    .unwrap();
+    record("home", cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.find("notice-bare-key");
+        window.click("notice-bare-key-dismiss", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("notice-bare-key").is_none());
+    })
+    .unwrap();
+    // Dismiss lasts until the next change.
+    assert!(Prefs::load(&prefs_path).hidden_notices.is_empty());
+    record("k", cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.find("notice-bare-key");
+        window.click("notice-bare-key-hide", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("notice-bare-key").is_none());
+    })
+    .unwrap();
+    record("end", cx);
+    cx.update_window(handle, |_, window, _cx| {
+        assert!(window.try_find("notice-bare-key").is_none());
+    })
+    .unwrap();
+    assert_eq!(Prefs::load(&prefs_path).hidden_notices, ["bare-key"]);
+    // A new window loads the file and keeps the notice hidden.
+    let mut opts = options(dir.path(), cache.path());
+    opts.prefs = Prefs::load(&prefs_path);
+    opts.prefs_path = Some(prefs_path);
+    let (handle, _app) = open(opts, cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-,", cx);
+        window.render_frame(cx);
+        window.click(("settings-category", 2usize), cx);
+        window.render_frame(cx);
+        window.click("change-key-buffer", cx);
+        window.render_frame(cx);
+        window.press("home", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("notice-bare-key").is_none());
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]
