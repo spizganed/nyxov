@@ -211,7 +211,9 @@ pub struct StreamWriter {
     out_tb: Vec<Rational>,
     /// The start in the time base of each stream.
     offsets: Vec<i64>,
-    first_index: usize,
+    /// The stream of the first packet, which keeps its packets from
+    /// before the start (B-frame reordering). `None`: no stream does.
+    first_index: Option<usize>,
     first_ns: i64,
     last_dts: Vec<Option<i64>>,
 }
@@ -236,11 +238,43 @@ impl StreamWriter {
         first: &EncodedPacket,
         tags: &[(&str, &str)],
     ) -> Result<Self, EncodeError> {
+        let first_tb = streams
+            .get(first.stream_index)
+            .ok_or(EncodeError::UnknownStream(first.stream_index))?
+            .time_base;
+        Self::open(
+            path,
+            streams,
+            container,
+            (first.pts, first_tb),
+            Some(first.stream_index),
+            tags,
+        )
+    }
+
+    /// Create `path` for `streams` with the start at `start_ns`, for
+    /// packets that join a file written by another writer with that start
+    /// (see [`merge`]). Packets from before the start are left out.
+    pub fn create_at(
+        path: &Path,
+        streams: &[StreamParams],
+        container: Container,
+        start_ns: i64,
+    ) -> Result<Self, EncodeError> {
+        let ns = Rational(1, 1_000_000_000);
+        Self::open(path, streams, container, (start_ns, ns), None, &[])
+    }
+
+    fn open(
+        path: &Path,
+        streams: &[StreamParams],
+        container: Container,
+        (start, start_tb): (i64, Rational),
+        first_index: Option<usize>,
+        tags: &[(&str, &str)],
+    ) -> Result<Self, EncodeError> {
         init()?;
         let in_tb: Vec<Rational> = streams.iter().map(|s| s.time_base).collect();
-        let first_tb = *in_tb
-            .get(first.stream_index)
-            .ok_or(EncodeError::UnknownStream(first.stream_index))?;
         let mut octx = open_output(path, container)?;
         for s in streams {
             add_copy_stream(&mut octx, s.parameters.clone(), stream_metadata(s))?;
@@ -269,9 +303,9 @@ impl StreamWriter {
         let out_tb = octx.streams().map(|s| s.time_base()).collect();
         Ok(Self {
             octx,
-            offsets: stream_offsets(first.pts, first_tb, &in_tb),
-            first_index: first.stream_index,
-            first_ns: first.pts.rescale(first_tb, Rational(1, 1_000_000_000)),
+            offsets: stream_offsets(start, start_tb, &in_tb),
+            first_index,
+            first_ns: start.rescale(start_tb, Rational(1, 1_000_000_000)),
             last_dts: vec![None; in_tb.len()],
             in_tb,
             out_tb,
@@ -284,7 +318,7 @@ impl StreamWriter {
             return Ok(());
         };
         if p.data.is_empty()
-            || (p.stream_index != self.first_index
+            || (Some(p.stream_index) != self.first_index
                 && p.pts.rescale(tb, Rational(1, 1_000_000_000)) < self.first_ns)
         {
             return Ok(());
@@ -751,6 +785,102 @@ pub fn mute_tracks(input: &Path, output: &Path, tracks: &[usize]) -> Result<(), 
             drop_streams: tracks.to_vec(),
         },
     )
+}
+
+/// Copy the streams of all `inputs` into one `output`, in input order, by
+/// stream copy. Timestamps stay as they are, so the inputs must share a
+/// start (see [`StreamWriter::create_at`]). The `video_encoder` tag of the
+/// first input stays.
+pub fn merge(inputs: &[&Path], output: &Path) -> Result<(), EncodeError> {
+    let res = merge_inner(inputs, output);
+    if res.is_err() {
+        let _ = std::fs::remove_file(output);
+    }
+    res
+}
+
+/// One input of [`merge`] and its next packet.
+struct MergeInput {
+    ictx: format::context::Input,
+    /// The output index of its first stream.
+    base: usize,
+    tb: Vec<Rational>,
+    fill: Vec<DtsFill>,
+    /// `(dts in ns, stream, packet)`.
+    next: Option<(i64, usize, ff::Packet)>,
+}
+
+impl MergeInput {
+    fn read(&mut self) -> Result<(), EncodeError> {
+        let mut pkt = ff::Packet::empty();
+        self.next = match pkt.read(&mut self.ictx) {
+            Ok(()) => {
+                let s = pkt.stream();
+                self.fill[s].apply(&mut pkt);
+                Some((to_ns(pkt.dts().unwrap_or(0), self.tb[s]), s, pkt))
+            }
+            Err(ff::Error::Eof) => None,
+            Err(e) => return Err(e.into()),
+        };
+        Ok(())
+    }
+}
+
+fn merge_inner(inputs: &[&Path], output: &Path) -> Result<(), EncodeError> {
+    init()?;
+    let container = Container::from_path(output);
+    let mut octx = open_output(output, container)?;
+    let mut ins = Vec::with_capacity(inputs.len());
+    for path in inputs {
+        let ictx = format::input(path)?;
+        let base = octx.nb_streams() as usize;
+        let (mut tb, mut fill) = (Vec::new(), Vec::new());
+        for ist in ictx.streams() {
+            tb.push(ist.time_base());
+            fill.push(DtsFill::new(&ist));
+            add_copy_stream(&mut octx, ist.parameters(), copied_metadata(&ist))?;
+        }
+        ins.push(MergeInput {
+            ictx,
+            base,
+            tb,
+            fill,
+            next: None,
+        });
+    }
+    let first = ins.first().ok_or(EncodeError::Empty)?;
+    let mut meta = Dictionary::new();
+    if let Some((_, v)) = first
+        .ictx
+        .metadata()
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("video_encoder"))
+    {
+        meta.set("video_encoder", v);
+    }
+    octx.set_metadata(meta);
+    mark_default_streams(&mut octx);
+    octx.write_header_with(container.header_options())?;
+    let out_tb: Vec<Rational> = octx.streams().map(|s| s.time_base()).collect();
+    for i in &mut ins {
+        i.read()?;
+    }
+    // Always the input with the earliest next packet, so the muxer
+    // interleaves without a large queue.
+    while let Some(i) = ins
+        .iter_mut()
+        .filter(|i| i.next.is_some())
+        .min_by_key(|i| i.next.as_ref().map(|n| n.0))
+    {
+        let Some((_, s, pkt)) = i.next.take() else {
+            break;
+        };
+        let o = i.base + s;
+        write_remuxed(&mut octx, pkt, &mut i.fill[s], 0, i.tb[s], Some(o), &out_tb)?;
+        i.read()?;
+    }
+    octx.write_trailer()?;
+    Ok(())
 }
 
 #[cfg(test)]

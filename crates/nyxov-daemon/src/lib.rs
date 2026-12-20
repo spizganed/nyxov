@@ -415,6 +415,8 @@ pub struct Daemon {
     jobs_done: Condvar,
     /// The full recording, if one runs.
     recording: Mutex<Option<record::Recording>>,
+    /// Tracks background late-track merges so shutdown can wait for them.
+    record_merges: Arc<record::Merges>,
 }
 
 /// A running Shrink job or clip save. The drop ends it and wakes shutdown.
@@ -460,6 +462,7 @@ impl Daemon {
             jobs: Mutex::new(0),
             jobs_done: Condvar::new(),
             recording: Mutex::new(None),
+            record_merges: Arc::new(record::Merges::default()),
         })
     }
 
@@ -695,8 +698,10 @@ impl Daemon {
             let g = lock(&d.inner);
             g.pipeline.as_ref().map(|p| p.handle().clone())
         });
-        *rec =
-            Some(record::Recording::start(dir, live).map_err(|e| format!("record thread: {e}"))?);
+        *rec = Some(
+            record::Recording::start(dir, live, Arc::clone(&self.record_merges))
+                .map_err(|e| format!("record thread: {e}"))?,
+        );
         drop(rec);
         let s = self.status();
         if s.paused || s.halted {
@@ -977,14 +982,15 @@ impl Daemon {
             });
     }
 
-    /// Stop the pipeline for exit. Wait for the clip saves to finish and
-    /// the Shrink jobs to clean up.
+    /// Stop the pipeline for exit. Wait for the clip saves to finish,
+    /// the Shrink jobs to clean up, and late-track merges to finish.
     pub fn shutdown(&self) {
         // Before the pipeline stops, so the file gets the last packets.
         self.stop_recording();
         self.request_stop();
         self.reconcile();
         self.wait_jobs();
+        self.record_merges.wait(JOB_WAIT);
     }
 
     /// Apply one request.

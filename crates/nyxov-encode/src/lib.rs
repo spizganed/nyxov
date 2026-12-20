@@ -30,7 +30,7 @@ pub use frame::{EncodedPacket, PixelFormat, Plane, TIME_BASE_DEN, VideoFrame};
 pub use gpu::{GpuFrame, ImportError, Importer};
 pub use mix::{ALL_TITLE, derived_all};
 pub use mux::{
-    Container, RemuxOptions, StreamWriter, mute_tracks, remux, save, save_mkv, save_tagged,
+    Container, RemuxOptions, StreamWriter, merge, mute_tracks, remux, save, save_mkv, save_tagged,
     stream_title, trim,
 };
 pub use probe::{forget_cached, probe, probe_cached, select_gpu};
