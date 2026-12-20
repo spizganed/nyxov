@@ -59,6 +59,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@fb72c7dba8678c49f2203198a77b99871dcab9f6 # 1.100.0
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          key: ${{ env.FF_TAR }}
           # A cache saved on a tag is only visible to that tag: saving costs
           # minutes and helps no later run.
           save-if: false
@@ -146,6 +147,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@fb72c7dba8678c49f2203198a77b99871dcab9f6 # 1.100.0
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          key: ${{ env.FFMPEG_ZIP }}
           # A cache saved on a tag is only visible to that tag: saving costs
           # minutes and helps no later run.
           save-if: false
