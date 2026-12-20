@@ -536,6 +536,7 @@
 "The archive has no {0}. Not installing." = "Archiv neobsahuje {0}. Neinstaluje se."
 "The archive is damaged. Not installing." = "Archiv je poškozený. Neinstaluje se."
 "The audio tracks are mixed into one Opus track." = "Zvukové stopy se smíchají do jedné stopy Opus."
+"The audio tracks are mixed into one AAC track." = "Zvukové stopy se smíchají do jedné stopy AAC."
 "The buffer starts when capture starts." = "Buffer se spustí, když se spustí zachytávání."
 "The clip already fits under this size. Original Quality is enough." = "Klip se už do této velikosti vejde. Stačí původní kvalita."
 "The clip cannot be read." = "Klip nelze přečíst."

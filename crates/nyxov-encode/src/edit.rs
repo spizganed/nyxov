@@ -24,7 +24,7 @@ use ff::{Rational, Rescale, codec, format, media};
 use ffmpeg_next as ff;
 use nyxov_core::GpuProfile;
 
-use crate::audio::DEFAULT_AUDIO_BITRATE;
+use crate::audio::{AudioCodec, DEFAULT_AUDIO_BITRATE};
 use crate::backend::{BackendPreference, Codec, candidates};
 use crate::encoder::ColorTags;
 use crate::frame::{EncodedPacket, TIME_BASE_DEN};
@@ -100,6 +100,9 @@ pub struct ExportOptions {
     pub segments: Vec<TrimSegment>,
     /// Audio streams not listed enter the mix at gain 1.0.
     pub audio: Vec<TrackEdit>,
+    /// Audio codec of the mixed "All" track. `None` picks the container
+    /// default: AAC-LC for MP4, Opus for MKV and WebM. WebM always uses Opus.
+    pub audio_codec: Option<AudioCodec>,
     /// The GPU profile for an encode of the video. `None`: `export` detects
     /// the GPU when it needs the profile.
     pub profile: Option<GpuProfile>,
@@ -633,7 +636,11 @@ fn run(
         None => (None, None, Pixel::NV12),
     };
     let mut video_pipe = None;
-    let mut mixer = Mixer::open(DEFAULT_AUDIO_BITRATE, ALL_TITLE)?;
+    let mut mixer = Mixer::open_with(
+        AudioCodec::resolve(container, opts.audio_codec),
+        DEFAULT_AUDIO_BITRATE,
+        ALL_TITLE,
+    )?;
     let mut lanes = Vec::new();
     let mut map: Vec<Option<usize>> = Vec::new();
     let mut in_tb = Vec::new();
@@ -860,7 +867,11 @@ fn run_multi(
 
     let first = segments[0];
     let mut video_pipe = None;
-    let mut mixer = Mixer::open(DEFAULT_AUDIO_BITRATE, ALL_TITLE)?;
+    let mut mixer = Mixer::open_with(
+        AudioCodec::resolve(container, opts.audio_codec),
+        DEFAULT_AUDIO_BITRATE,
+        ALL_TITLE,
+    )?;
     let mut lanes = Vec::new();
     let mut map: Vec<Option<usize>> = Vec::new();
     let mut in_tb = Vec::new();

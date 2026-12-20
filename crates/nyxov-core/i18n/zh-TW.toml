@@ -536,6 +536,7 @@
 "The archive has no {0}. Not installing." = "壓縮檔中沒有 {0}。不安裝。"
 "The archive is damaged. Not installing." = "壓縮檔已損毀。不安裝。"
 "The audio tracks are mixed into one Opus track." = "音軌會混合為一條 Opus 音軌。"
+"The audio tracks are mixed into one AAC track." = "音軌會混合為一條 AAC 音軌。"
 "The buffer starts when capture starts." = "緩衝區會在開始擷取時啟動。"
 "The clip already fits under this size. Original Quality is enough." = "片段已小於此大小，使用原始畫質即可。"
 "The clip cannot be read." = "無法讀取該片段。"

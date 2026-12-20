@@ -536,6 +536,7 @@
 "The archive has no {0}. Not installing." = "Das Archiv enthält kein {0}. Installation abgebrochen."
 "The archive is damaged. Not installing." = "Das Archiv ist beschädigt. Installation abgebrochen."
 "The audio tracks are mixed into one Opus track." = "Die Tonspuren werden zu einer Opus-Spur gemischt."
+"The audio tracks are mixed into one AAC track." = "Die Tonspuren werden zu einer AAC-Spur gemischt."
 "The buffer starts when capture starts." = "Der Puffer startet, wenn die Aufnahme startet."
 "The clip already fits under this size. Original Quality is enough." = "Der Clip passt schon unter diese Größe. Originalqualität reicht."
 "The clip cannot be read." = "Der Clip kann nicht gelesen werden."

@@ -19,7 +19,7 @@ use ff::software::resampling;
 use ff::{ChannelLayout, Rational, Rescale, codec, decoder, frame};
 use ffmpeg_next as ff;
 
-use crate::audio::{AUDIO_CHANNELS, AUDIO_FRAME, AUDIO_RATE, AudioEncoder};
+use crate::audio::{AUDIO_CHANNELS, AUDIO_FRAME, AUDIO_RATE, AudioCodec, AudioEncoder};
 use crate::frame::EncodedPacket;
 use crate::{EncodeError, StreamParams};
 
@@ -280,7 +280,7 @@ struct Track {
     in_tb: Rational,
 }
 
-/// Mixes input audio streams into one Opus stream.
+/// Mixes input audio streams into one Opus or AAC-LC stream.
 pub(crate) struct Mixer {
     /// `tracks[i]` fills `timeline.lines[i]`.
     tracks: Vec<Track>,
@@ -289,13 +289,17 @@ pub(crate) struct Mixer {
 }
 
 impl Mixer {
-    /// `title` is the track name in the output.
-    pub(crate) fn open(bitrate: u32, title: &str) -> Result<Self, EncodeError> {
+    /// Open a mixer that encodes the summed tracks with `codec`.
+    pub(crate) fn open_with(
+        codec: AudioCodec,
+        bitrate: u32,
+        title: &str,
+    ) -> Result<Self, EncodeError> {
         Ok(Self {
             tracks: Vec::new(),
             timeline: Timeline::new(),
             // The caller writes each packet to its own output stream.
-            enc: AudioEncoder::open(bitrate, 0, title)?,
+            enc: AudioEncoder::open_with_codec(codec, bitrate, 0, title)?,
         })
     }
 

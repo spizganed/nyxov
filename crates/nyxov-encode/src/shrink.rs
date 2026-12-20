@@ -14,8 +14,10 @@
 //!   video bitrate would starve native resolution.
 //!
 //! The video is H.264 in MP4 or MKV (it plays in Discord, browsers and
-//! phones) and AV1 in WebM (`video_candidates`). The audio is one Opus
-//! track "All" that adds all input tracks (`mix.rs`).
+//! phones) and AV1 in WebM (`video_candidates`). The audio is one mixed
+//! track "All" that adds all input tracks (`mix.rs`): AAC-LC 128 kbit/s in
+//! MP4 by default (broadest playback on Discord, Safari and phones), Opus
+//! 96 kbit/s in MKV and WebM.
 //!
 //! Kept parts and track gains (`segments`, `audio`) go through the editor
 //! export first (`edit::export`: stream copy where the cuts allow) into a
@@ -40,6 +42,7 @@ use ff::{Dictionary, Rational, Rescale, codec, decoder, encoder, format, frame, 
 use ffmpeg_next as ff;
 use nyxov_core::GpuProfile;
 
+use crate::audio::AudioCodec;
 use crate::backend::{Backend, BackendPreference, Candidate, Codec, EncoderOptions, candidates};
 use crate::edit::{ExportError, ExportOptions, TrackEdit, TrimSegment};
 use crate::encoder::ColorTags;
@@ -70,6 +73,11 @@ pub const MIX_AUDIO_KBPS: u32 = 96;
 /// Opus bitrate of the mix when `MIX_AUDIO_KBPS` is more than a quarter of
 /// the stream budget.
 pub const FALLBACK_AUDIO_KBPS: u32 = 48;
+/// AAC-LC bitrate of the mixed audio track in kbit/s (default for MP4).
+pub const AAC_AUDIO_KBPS: u32 = 128;
+/// AAC-LC bitrate of the mix when `AAC_AUDIO_KBPS` is more than a quarter of
+/// the stream budget.
+pub const FALLBACK_AAC_KBPS: u32 = 64;
 /// The mix gets `MIX_AUDIO_KBPS` only when it uses at most this share of the
 /// stream budget.
 const MAX_MIX_SHARE: f64 = 0.25;
@@ -152,7 +160,7 @@ impl From<ff::Error> for ShrinkError {
     }
 }
 
-/// Video and audio bitrates for a size target. Pure.
+/// Video and audio bitrates for a size target using Opus audio. Pure.
 ///
 /// The streams may use 97 % of `target_bytes`. The audio is one mixed Opus
 /// track (`has_audio`): 96 kbit/s, or 48 kbit/s when 96 is more than a
@@ -163,18 +171,32 @@ pub fn plan_bitrate(
     duration_s: f64,
     has_audio: bool,
 ) -> Result<BitratePlan, ShrinkError> {
+    plan_bitrate_for(target_bytes, duration_s, has_audio, AudioCodec::Opus)
+}
+
+/// Video and audio bitrates for a size target using `audio_codec`. Pure.
+///
+/// Uses `MIX_AUDIO_KBPS`/`FALLBACK_AUDIO_KBPS` (96/48 kbit/s) for Opus and
+/// `AAC_AUDIO_KBPS`/`FALLBACK_AAC_KBPS` (128/64 kbit/s) for AAC-LC.
+pub fn plan_bitrate_for(
+    target_bytes: u64,
+    duration_s: f64,
+    has_audio: bool,
+    audio_codec: AudioCodec,
+) -> Result<BitratePlan, ShrinkError> {
     if !duration_s.is_finite() || duration_s <= 0.0 {
         return Err(ShrinkError::BadInput("duration is not positive".into()));
     }
+    let (full, fallback) = match audio_codec {
+        AudioCodec::Opus => (MIX_AUDIO_KBPS, FALLBACK_AUDIO_KBPS),
+        AudioCodec::Aac => (AAC_AUDIO_KBPS, FALLBACK_AAC_KBPS),
+    };
     let budget = target_bytes as f64 * 8.0 * SIZE_MARGIN / duration_s / 1000.0;
     let floor = f64::from(MIN_VIDEO_KBPS);
-    let audio = match (
-        has_audio,
-        f64::from(MIX_AUDIO_KBPS) <= budget * MAX_MIX_SHARE,
-    ) {
+    let audio = match (has_audio, f64::from(full) <= budget * MAX_MIX_SHARE) {
         (false, _) => 0,
-        (true, true) => MIX_AUDIO_KBPS,
-        (true, false) => FALLBACK_AUDIO_KBPS,
+        (true, true) => full,
+        (true, false) => fallback,
     };
     if budget - f64::from(audio) >= floor {
         return Ok(BitratePlan {
@@ -300,12 +322,13 @@ pub fn video_kbps_after_audio(
 fn open_mixer(
     ictx: &format::context::Input,
     probe: &Probe,
+    audio_codec: AudioCodec,
     kbps: u32,
 ) -> Result<Option<Mixer>, ShrinkError> {
     if probe.audio.is_empty() {
         return Ok(None);
     }
-    let mut mixer = Mixer::open(kbps * 1000, ALL_TITLE)?;
+    let mut mixer = Mixer::open_with(audio_codec, kbps * 1000, ALL_TITLE)?;
     // An "All" track of the input is derived: the mix adds the others.
     let derived = derived_streams(ictx, &probe.audio);
     for &ai in probe.audio.iter().filter(|i| !derived.contains(i)) {
@@ -317,15 +340,16 @@ fn open_mixer(
     Ok(Some(mixer))
 }
 
-/// Bitrate in kbit/s of the Opus mix of the audio tracks.
+/// Bitrate in kbit/s of the mixed audio track.
 fn measure_mix(
     input: &Path,
     probe: &Probe,
+    audio_codec: AudioCodec,
     kbps: u32,
     cancel: &AtomicBool,
 ) -> Result<f64, ShrinkError> {
     let mut ictx = crate::open_local(input)?;
-    let Some(mut mixer) = open_mixer(&ictx, probe, kbps)? else {
+    let Some(mut mixer) = open_mixer(&ictx, probe, audio_codec, kbps)? else {
         return Ok(0.0);
     };
     let mut bytes = 0u64;
@@ -467,6 +491,9 @@ pub struct ShrinkOptions {
     pub target: ShrinkTarget,
     /// MP4 by default, for sharing. MP4 and MKV get H.264, WebM gets AV1.
     pub container: Container,
+    /// Audio codec of the mixed "All" track. `None` picks the container
+    /// default: AAC-LC for MP4, Opus for MKV and WebM. WebM always uses Opus.
+    pub audio_codec: Option<AudioCodec>,
     /// Picks the encoder backend and codec order.
     pub profile: GpuProfile,
     pub backend: BackendPreference,
@@ -485,6 +512,7 @@ impl ShrinkOptions {
         Self {
             target,
             container: Container::Mp4,
+            audio_codec: None,
             profile,
             backend: BackendPreference::Auto,
             high_efficiency: false,
@@ -1166,6 +1194,7 @@ fn run_pass(
     venc: encoder::Video,
     upload: Option<&BufRef>,
     output: Option<(&Path, Container)>,
+    audio_codec: AudioCodec,
     audio_kbps: u32,
     vfmt: Pixel,
     cancel: &AtomicBool,
@@ -1199,7 +1228,7 @@ fn run_pass(
                     (*ost.parameters().as_mut_ptr()).codec_tag = 0;
                 }
                 // The mix is output stream 1.
-                mixer = open_mixer(&ictx, probe, audio_kbps)?;
+                mixer = open_mixer(&ictx, probe, audio_codec, audio_kbps)?;
                 if let Some(m) = &mixer {
                     add_copy_stream(
                         &mut octx,
@@ -1544,9 +1573,10 @@ fn shrink_inner(
         return Err(ShrinkError::BadTarget(format!("{mb} MB")));
     }
     let target = (mb * MB) as u64;
-    let mut plan = plan_bitrate(target, probe.duration_s, has_audio)?;
-    // Opus runs in VBR mode, so measure the real size of the mix.
-    let measured = measure_mix(input, &probe, plan.audio_kbps, cancel)?;
+    let audio_codec = AudioCodec::resolve(opts.container, opts.audio_codec);
+    let mut plan = plan_bitrate_for(target, probe.duration_s, has_audio, audio_codec)?;
+    // Opus and AAC run in VBR mode, so measure the real size of the mix.
+    let measured = measure_mix(input, &probe, audio_codec, plan.audio_kbps, cancel)?;
     let budget_kbps = video_kbps_after_audio(target, probe.duration_s, measured)?;
     plan.video_kbps = cap_video_kbps(
         budget_kbps,
@@ -1664,6 +1694,7 @@ fn shrink_inner(
                         venc,
                         upload.as_ref(),
                         None,
+                        audio_codec,
                         audio_kbps,
                         fmt,
                         cancel,
@@ -1681,6 +1712,7 @@ fn shrink_inner(
                         venc2,
                         upload.as_ref(),
                         Some((output, opts.container)),
+                        audio_codec,
                         audio_kbps,
                         fmt,
                         cancel,
@@ -1693,6 +1725,7 @@ fn shrink_inner(
                         venc,
                         upload.as_ref(),
                         Some((output, opts.container)),
+                        audio_codec,
                         audio_kbps,
                         fmt,
                         cancel,
@@ -1824,6 +1857,17 @@ mod tests {
         let p = plan_bitrate(2_000_000, 60.0, true).unwrap();
         assert_eq!(p.audio_kbps, FALLBACK_AUDIO_KBPS);
         assert_eq!(p.video_kbps, 258 - 48);
+    }
+
+    #[test]
+    fn aac_plan_uses_128_kbps_and_falls_back_to_64() {
+        let p = plan_bitrate_for(TEN_MB, 60.0, true, AudioCodec::Aac).unwrap();
+        assert_eq!(p.audio_kbps, AAC_AUDIO_KBPS);
+        assert_eq!(p.video_kbps, 1293 - 128);
+        // 60 s, 3 MB: budget 388 kbit/s, a quarter is 97 kbit/s (< 128).
+        let p = plan_bitrate_for(3_000_000, 60.0, true, AudioCodec::Aac).unwrap();
+        assert_eq!(p.audio_kbps, FALLBACK_AAC_KBPS);
+        assert_eq!(p.video_kbps, 388 - 64);
     }
 
     #[test]

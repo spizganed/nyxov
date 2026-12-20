@@ -190,7 +190,12 @@ fn save_mixes_all_tracks_into_one() {
         let s = streams(&out);
         assert_eq!(s.len(), 2, "{s:?}");
         assert_eq!(s[0].0, "H264");
-        assert_eq!(s[1], ("OPUS".into(), Some("All".into())));
+        let want_audio = if name.ends_with(".mp4") {
+            "AAC"
+        } else {
+            "OPUS"
+        };
+        assert_eq!(s[1], (want_audio.into(), Some("All".into())));
         // Both 0.3 sines are in the mix: the peak is above one track.
         let p = peak(&out, 1);
         assert!((0.45..=0.7).contains(&p), "{name} peak {p}");
@@ -577,7 +582,12 @@ fn multi_segment_cut_concatenates_video_and_audio() {
         let s = streams(&out);
         assert_eq!(s.len(), 2, "{name} {s:?}");
         assert_eq!(s[0].0, "H264");
-        assert_eq!(s[1], ("OPUS".into(), Some("All".into())));
+        let want_audio = if name.ends_with(".mp4") {
+            "AAC"
+        } else {
+            "OPUS"
+        };
+        assert_eq!(s[1], (want_audio.into(), Some("All".into())));
         let (first, defaults) = first_video_pts_and_defaults(&out);
         assert!(first.abs() < 0.05, "{name} first video pts {first}");
         assert_eq!(defaults, [true, true]);
@@ -813,5 +823,25 @@ fn webm_export_writes_av1_and_opus() {
     assert_eq!(s.len(), 2, "{s:?}");
     assert_eq!(s[0].0, "AV1");
     assert_eq!(s[1].0, "OPUS");
+    no_part_files(dir.path());
+}
+
+/// MP4 export defaults to AAC-LC for the mixed "All" track alongside H.264.
+#[test]
+fn mp4_export_writes_h264_and_aac() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src.mkv");
+    make_source(&src);
+    let out = dir.path().join("out.mp4");
+    let opts = ExportOptions {
+        range_ns: Some((1_000_000_000, 4_000_000_000)),
+        profile: Some(dev_profile(10)),
+        backend: BackendPreference::Software,
+        ..Default::default()
+    };
+    run(&src, &out, &opts).expect("export");
+    let (dur, codecs) = probe(&out);
+    assert!((2.8..=3.2).contains(&dur), "duration {dur}");
+    assert_eq!(codecs, ["h264", "aac"]);
     no_part_files(dir.path());
 }

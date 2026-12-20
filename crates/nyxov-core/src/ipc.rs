@@ -82,7 +82,7 @@ pub struct ShrinkEdit {
 /// Container and codecs of a Shrink output.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ShrinkFormat {
-    /// H.264 + Opus in MP4: plays in Discord, browsers and phones.
+    /// H.264 + AAC-LC in MP4: plays in Discord, Safari and phones.
     #[default]
     Mp4,
     /// H.264 + Opus in Matroska.
