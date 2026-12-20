@@ -93,12 +93,12 @@ impl Setup {
         let cards = [
             (
                 t("Desktop"),
-                t("Buffer the desktop all the time"),
+                t("Record the desktop all the time"),
                 matches!(self.draft.capture, CaptureMode::Desktop { .. }),
             ),
             (
                 t("Specific apps"),
-                t("Buffer only while an app from the list runs"),
+                t("Record only while a listed app runs"),
                 matches!(self.draft.capture, CaptureMode::Allowlist { .. }),
             ),
         ];

@@ -24,13 +24,13 @@ const ICON_REC: &[u8] = include_bytes!("../../../assets/icons/tray/nyxov-tray-re
 pub fn status_line(s: &StatusInfo) -> String {
     let n = &s.buffer_seconds;
     if s.paused {
-        tf("Recording stopped: {0} s in buffer", &[n])
+        tf("Paused: last {0} s kept", &[n])
     } else if s.halted {
-        tf("Stopped (no screen share): {0} s in buffer", &[n])
+        tf("Stopped (no screen share): last {0} s kept", &[n])
     } else if s.buffering {
-        tf("Buffering: {0} s in buffer", &[n])
+        tf("Recording: last {0} s kept", &[n])
     } else {
-        tf("Waiting: {0} s in buffer", &[n])
+        tf("Waiting: last {0} s kept", &[n])
     }
 }
 
@@ -545,17 +545,17 @@ mod tests {
             recording_seconds: 0,
             recording_path: None,
         };
-        assert_eq!(status_line(&s), "Buffering: 42 s in buffer");
+        assert_eq!(status_line(&s), "Recording: last 42 s kept");
         assert_eq!(record_line(&s), "◉  Start full recording");
         s.recording = true;
         s.recording_seconds = 3725;
         assert_eq!(record_line(&s), "■  Stop full recording (62:05)");
         s.drops = 3;
-        assert_eq!(status_line(&s), "Buffering: 42 s in buffer");
+        assert_eq!(status_line(&s), "Recording: last 42 s kept");
         s.paused = true;
         s.buffering = false;
         s.drops = 0;
-        assert!(status_line(&s).starts_with("Recording stopped"));
+        assert!(status_line(&s).starts_with("Paused"));
         s.paused = false;
         s.halted = true;
         assert!(status_line(&s).starts_with("Stopped"));

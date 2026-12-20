@@ -1356,6 +1356,25 @@ async fn the_save_bar_shows_only_with_unsaved_changes(cx: &mut TestAppContext) {
     cx.update(|cx| assert!(!setup.read(cx).is_dirty()));
 }
 
+/// The Encoder setting explains Auto and the CPU cost in a tooltip, in plain
+/// words and in one short line.
+#[gpui_kit::test]
+async fn the_encoder_setting_has_a_plain_description(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let (handle, _app) = recording_settings(dir.path(), cache.path(), cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let hint =
+            nyxov_ui::i18n::t("Auto picks the GPU that shows your game. CPU can lower game FPS.");
+        assert!(hint.chars().count() <= 70);
+        let picker = window.find("encoder-picker");
+        assert!(picker.visible());
+        assert_eq!(picker.description(), Some(hint));
+    })
+    .unwrap();
+}
+
 #[gpui_kit::test]
 async fn the_encoder_dropdown_writes_the_gpu_and_software_keys(cx: &mut TestAppContext) {
     use nyxov_core::gpu::PciGpu;

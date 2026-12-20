@@ -24,12 +24,12 @@ use crate::i18n::{Language, t, tf};
 use crate::prefs::{CloseAction, Prefs};
 use crate::setup::{self, BUFFER_CHOICES, Category, FPS_CHOICES, Quality};
 use crate::tokens::{self, Look, ThemeName, UiScale, size, space, text};
-use crate::ui::SHORTCUTS;
 use crate::ui::stage::reveal;
 use crate::ui::widgets::{
     Eased, Segment, command_box, error_line, keycap, modal, note, segmented, setting_block,
     setting_row,
 };
+use crate::ui::{FAQ, FAQ_ENCODER, SHORTCUTS, SITE};
 use crate::update::{self, UpdateMode, UpdateState};
 
 const RELEASES: &str = "https://github.com/spizganed/nyxov/releases";
@@ -111,14 +111,11 @@ impl Setup {
         let mode = segmented(
             "capture-mode",
             vec![
-                Segment::new(t("Desktop"), t("Buffer the desktop all the time")),
-                Segment::new(
-                    t("Specific apps"),
-                    t("Buffer only while an app from the list runs"),
-                ),
+                Segment::new(t("Desktop"), t("Record the desktop all the time")),
+                Segment::new(t("Specific apps"), t("Record only while a listed app runs")),
                 Segment::new(
                     t("Manual"),
-                    t("Buffer only after you press Start recording"),
+                    t("Record only after you press Start recording"),
                 ),
             ],
             Some(mode_ix),
@@ -140,7 +137,7 @@ impl Setup {
         );
         let hint = match mode_ix {
             0 => t("Clip Discord jokes and browser moments too, no game needed."),
-            1 => t("The encoder runs only while one of these apps runs."),
+            1 => t("Records only while one of these apps runs."),
             _ => t(
                 "Nothing records until you resume from the tray, the status bar or `nyxov resume`.",
             ),
@@ -244,7 +241,7 @@ impl Setup {
             "quality",
             vec![
                 Segment::new(t("High"), t("Better picture, bigger files")),
-                Segment::new(t("Balanced"), t("The GPU profile value")),
+                Segment::new(t("Balanced"), t("Best fit for your GPU")),
                 Segment::new(t("Small"), t("Smaller files, softer picture")),
             ],
             quality.map(|q| q as usize),
@@ -258,10 +255,10 @@ impl Setup {
         let buffer_hint: SharedString =
             match setup::video_bitrate_kbps(self.recommended(), &self.draft.encode) {
                 Some(kbps) => tf(
-                    "The buffer lives in RAM. {0}",
+                    "Kept in memory (RAM). {0}",
                     &[&setup::buffer_ram_text(kbps, buffer)],
                 ),
-                None => t("The buffer lives in RAM. Longer needs more memory.").to_string(),
+                None => t("Kept in memory (RAM). Longer uses more.").to_string(),
             }
             .into();
         let quality_hint: SharedString = match (quality, self.draft.encode.quality) {
@@ -306,7 +303,7 @@ impl Setup {
             )
             .into_any_element(),
             setting_row(
-                t("Frame rate"),
+                t("Frame rate (FPS)"),
                 Some(t("Match your game or monitor.").into()),
                 self.with_revert(
                     fps_control,
@@ -340,6 +337,21 @@ impl Setup {
         ]
     }
 
+    /// A small "More" link to a section of the FAQ.
+    pub(super) fn more_link(
+        &self,
+        id: &'static str,
+        url: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Button {
+        Button::new(id)
+            .ghost()
+            .small()
+            .label(t("More"))
+            .tooltip(url)
+            .on_click(cx.listener(move |_, _, _, cx| cx.open_url(url)))
+    }
+
     /// The Encoder dropdown: Auto, each GPU, or the CPU.
     fn encoder_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let gpu = self.draft.gpu.clone();
@@ -350,9 +362,7 @@ impl Setup {
             .map(|ix| choices[ix].1.clone())
             .unwrap_or_default()
             .into();
-        let hint = t(
-            "Auto uses the GPU that shows your game. Pick one to keep another free, or CPU for software encoding.",
-        );
+        let hint = t("Auto picks the GPU that shows your game. CPU can lower game FPS.");
         let setup = cx.entity();
         let entity = setup.clone();
         let look_copy = *look;
@@ -423,16 +433,20 @@ impl Setup {
                     ))
                     .test_support()
             });
+        let control = self.with_revert(
+            picker,
+            "encoder",
+            gpu.is_some() || software,
+            |this, cx| this.edit(cx, |c| setup::set_encoder(c, None, false)),
+            cx,
+        );
         setting_row(
             t("Encoder"),
             Some(hint.into()),
-            self.with_revert(
-                picker,
-                "encoder",
-                gpu.is_some() || software,
-                |this, cx| this.edit(cx, |c| setup::set_encoder(c, None, false)),
-                cx,
-            ),
+            h_flex()
+                .gap(space::SM)
+                .child(self.more_link("encoder-more", FAQ_ENCODER, cx))
+                .child(control),
             look,
         )
         .into_any_element()
@@ -455,7 +469,7 @@ impl Setup {
                     } else {
                         IconName::ChevronRight
                     })
-                    .label(t("Advanced Encoder (Codec, CQP, NVENC Preset)"))
+                    .label(t("Advanced video settings"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.advanced = !open;
                         cx.notify();
@@ -685,25 +699,25 @@ impl Setup {
         let r = profile.as_ref();
         vec![
             setting_row(
-                t("Codec"),
-                Some(t("HEVC is the safe default.").into()),
+                t("Video format (codec)"),
+                Some(t("H.264 plays everywhere. HEVC makes smaller files.").into()),
                 codec_control,
                 look,
             )
             .into_any_element(),
             setting_row(
-                t("Rate control"),
-                Some(t("CQP keeps the quality; VBR and CBR keep the size.").into()),
+                t("Quality mode (rate control)"),
+                Some(t("CQP keeps quality steady. VBR and CBR keep size steady.").into()),
                 rc_control,
                 look,
             )
             .into_any_element(),
             self.num_row(
                 Num::Quality,
-                t("Quality value"),
+                t("Quality number (QP)"),
                 "QP",
                 tf(
-                    "CQP value or VBR target. Profile: {0}.",
+                    "Lower is better quality. Profile: {0}.",
                     &[&profile_value(
                         r.and_then(|r| r.cqp_value.or(r.target_quality)),
                     )],
@@ -714,7 +728,7 @@ impl Setup {
             ),
             self.num_row(
                 Num::Bitrate,
-                t("Bitrate"),
+                t("Data rate (bitrate)"),
                 "kbit/s",
                 tf(
                     "VBR and CBR only. Profile: {0}.",
@@ -728,9 +742,9 @@ impl Setup {
                 cx,
             ),
             setting_row(
-                t("NVENC preset"),
+                t("Speed preset (NVENC)"),
                 Some(if nvenc {
-                    t("p1 is the fastest, p7 the best.").into()
+                    t("p1 is fastest. p7 looks best.").into()
                 } else {
                     t("VA-API has no presets.").into()
                 }),
@@ -740,10 +754,10 @@ impl Setup {
             .into_any_element(),
             self.num_row(
                 Num::BFrames,
-                t("B-frames"),
+                t("B-frames (smaller files)"),
                 t("frames"),
                 tf(
-                    "Nyxov keeps it within what the GPU supports. Profile: {0}.",
+                    "Smaller files, a little more load. Profile: {0}.",
                     &[&r.map_or("2".to_string(), |r| r.b_frames.to_string())],
                 ),
                 None,
@@ -752,10 +766,10 @@ impl Setup {
             ),
             self.num_row(
                 Num::Gop,
-                t("Keyframe interval"),
+                t("Keyframes (jump points)"),
                 "s",
                 tf(
-                    "Shorter makes trims more exact, files bigger. Profile: {0} s.",
+                    "Shorter: exact trims, bigger files. Profile: {0} s.",
                     &[&r.map_or("2".to_string(), |r| r.keyframe_interval_sec.to_string())],
                 ),
                 None,
@@ -1742,15 +1756,14 @@ impl Setup {
     }
 
     fn about_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let link =
-            |id: &'static str, icon: &'static str, label: &'static str, url: &'static str| {
-                Button::new(id)
-                    .outline()
-                    .icon(Icon::empty().path(icon))
-                    .label(label)
-                    .tooltip(url)
-                    .on_click(cx.listener(move |_, _, _, cx| cx.open_url(url)))
-            };
+        let link = |id: &'static str, icon: Icon, label: &'static str, url: &'static str| {
+            Button::new(id)
+                .outline()
+                .icon(icon)
+                .label(label)
+                .tooltip(url)
+                .on_click(cx.listener(move |_, _, _, cx| cx.open_url(url)))
+        };
         let identity = h_flex()
             .id("about-identity")
             .gap(space::MD)
@@ -1778,11 +1791,28 @@ impl Setup {
                 .gap(space::SM)
                 .child(link(
                     "about-releases",
-                    BRAND_GITHUB,
+                    Icon::empty().path(BRAND_GITHUB),
                     t("GitHub Releases"),
                     RELEASES,
                 ))
-                .child(link("about-kofi", BRAND_KOFI, t("Support on Ko-fi"), KOFI))
+                .child(link(
+                    "about-kofi",
+                    Icon::empty().path(BRAND_KOFI),
+                    t("Support on Ko-fi"),
+                    KOFI,
+                ))
+                .child(link(
+                    "about-site",
+                    Icon::new(Lucide::Link),
+                    t("Website"),
+                    SITE,
+                ))
+                .child(link(
+                    "about-faq",
+                    Icon::new(Lucide::CircleQuestionMark),
+                    t("FAQ"),
+                    FAQ,
+                ))
                 .into_any_element(),
             note(
                 tf("Powered by {0}", &[&"FFmpeg · PipeWire · GPUI · gpui-kit"]),
@@ -1883,7 +1913,7 @@ impl Setup {
                 ),
                 card(
                     "gpu-card",
-                    t("GPU & Encoder"),
+                    t("Graphics card (GPU)"),
                     self.gpu_rows(look, cx),
                     look,
                 ),

@@ -3319,13 +3319,33 @@ impl NyxovApp {
                     })),
             )
             .child(
-                Button::new("help-done")
-                    .outline()
-                    .label(t("Close"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.help_open = false;
-                        cx.notify();
-                    })),
+                h_flex()
+                    .gap(space::SM)
+                    .child(
+                        Button::new("help-site")
+                            .outline()
+                            .icon(Icon::new(Lucide::Link))
+                            .label(t("Website"))
+                            .tooltip(crate::ui::SITE)
+                            .on_click(cx.listener(|_, _, _, cx| cx.open_url(crate::ui::SITE))),
+                    )
+                    .child(
+                        Button::new("help-faq")
+                            .outline()
+                            .icon(Icon::new(Lucide::CircleQuestionMark))
+                            .label(t("FAQ"))
+                            .tooltip(crate::ui::FAQ)
+                            .on_click(cx.listener(|_, _, _, cx| cx.open_url(crate::ui::FAQ))),
+                    )
+                    .child(
+                        Button::new("help-done")
+                            .outline()
+                            .label(t("Close"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.help_open = false;
+                                cx.notify();
+                            })),
+                    ),
             );
         Some(modal(
             "help-dialog",
