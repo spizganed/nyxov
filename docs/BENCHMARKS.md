@@ -124,6 +124,8 @@ An idle window costs no measurable GPU or CPU, in focus or not. Playback and scr
 
 Idle desktop: 35.6 W. How it got there, 1080p window: 30 % (whole window redrawn at the display rate, 165 Hz) → 21 % (redraw when the next frame is due) → 12.7 % (scale and convert to BGRA on the GPU with `scale_cuda`, copy only the picture on screen) → 11.4 % (copy straight into the image buffer) → 7.7 % (per frame only the picture, timecode, played bar and playheads are built again; the rest of the editor comes from the last frame) → 6.5 % (the picture is one GPU texture written in place, not a new image per frame; 2026-12-20, A B B A against the build before: window 7.1 → 6.5 %, full screen 13.4 → 11.5 %, 1440p HEVC 7.8 → 6.7 %; power and drops unchanged, so the power column is from the run before). What is left: the copy of each picture to memory and its upload to the GPU.
 
+gpui-fast PRs #269 and #270 on top (2026-12-20, A B B A, 2 passes each, `--bench` CPU): 1080p window 7.0 vs 7.0 %, full screen 13.6 vs 13.6 %, 1440p HEVC 7.6 vs 7.5 %. A tie, so Nyxov does not carry them. This run had the replay buffer on, so its absolute numbers sit above the table.
+
 Library with 200 clips: list after 0.84 s, visible thumbnails after 1.0 s, all after 3.1 s. Memory 362 MB with 200 clips, 198 MB with 3. Moving the window costs the UI nothing (the compositor moves it). A window resized 85 times a second costs 33 % of a core while it resizes.
 
 ### Player cost (Windows)

@@ -88,7 +88,7 @@
 
 <section id="benchmarks"><div class="wrap">
 <h2>Benchmarks</h2>
-<p class="sub">In-game FPS, CPU and memory cost against other recorders, on the same PC and game on Windows and Linux. <a href="https://github.com/spizganed/nyxov/blob/main/docs/BENCHMARKS.md">How we measure and keep it fair</a>.</p>
+<p class="sub">In-game FPS, CPU and memory cost against other recorders, on the same PC and game on Windows and Linux. <a href="https://github.com/spizganed/nyxov/blob/main/docs/BENCHMARKS.md">How we measure and keep it fair</a>. <a href="https://github.com/spizganed/nyxov/blob/main/docs/OPTIMIZATIONS.md">What we optimized and dropped</a>.</p>
 <!-- BENCH:START -->
 <p style="margin:0 0 12px">In-game FPS cost of each recorder while its replay buffer runs. Test PC: Ryzen 5 5600X, RTX 2060, 16 GB RAM, 1080p. Counter-Strike 2, "CS2 FPS BENCHMARK DUST2" workshop map (fixed flythrough), Medium, uncapped FPS. Nyxov and OBS use the same settings: HEVC NVENC, CQP 22, p5, 2 B-frames, 30 s buffer, Opus, MKV. CPU is the share of one core.</p>
 <h3>Windows 11</h3>
@@ -154,7 +154,7 @@ nyxov quit                          # stop the daemon</code></pre>
 
 <footer><div class="wrap">
 Nyxov is <a href="https://github.com/spizganed/nyxov/blob/main/LICENSE">MIT licensed</a>. The Windows installer and the Linux packages bundle FFmpeg (GPL).
-<br><a href="https://github.com/spizganed/nyxov">Source</a> · <a href="https://github.com/spizganed/nyxov/releases">Releases</a> · <a href="https://github.com/spizganed/nyxov/issues">Issues</a> · <a href="https://github.com/spizganed/nyxov/blob/main/SECURITY.md">Security</a> · <a href="https://github.com/spizganed/nyxov/blob/main/CONTRIBUTING.md">Contributing</a>
+<br><a href="https://github.com/spizganed/nyxov">Source</a> · <a href="https://github.com/spizganed/nyxov/releases">Releases</a> · <a href="https://github.com/spizganed/nyxov/issues">Issues</a> · <a href="https://github.com/spizganed/nyxov/blob/main/SECURITY.md">Security</a> · <a href="https://github.com/spizganed/nyxov/blob/main/CONTRIBUTING.md">Contributing</a> · <a href="https://github.com/spizganed/nyxov/blob/main/docs/OPTIMIZATIONS.md#help-wanted">Help make it faster</a>
 </div></footer>
 <script>
 fetch("https://api.github.com/repos/spizganed/nyxov/releases/latest").then(function(r){return r.ok?r.json():null}).then(function(j){if(j&&j.tag_name)document.getElementById("rel").textContent="Latest release: "+j.tag_name}).catch(function(){});

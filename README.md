@@ -69,7 +69,7 @@ It uses the network only for:
 
 ## Benchmarks
 
-How much in-game FPS each recorder costs while its replay buffer runs, and what it uses itself. Lower cost is better. Full method and how the runs stay fair: [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+How much in-game FPS each recorder costs while its replay buffer runs, and what it uses itself. Lower cost is better. Full method and how the runs stay fair: [docs/BENCHMARKS.md](docs/BENCHMARKS.md). What we optimized, and what we dropped: [docs/OPTIMIZATIONS.md](docs/OPTIMIZATIONS.md).
 
 Test PC: Ryzen 5 5600X, RTX 2060, 16 GB RAM, 1920x1080 monitor. Game: Counter-Strike 2, the "CS2 FPS BENCHMARK DUST2" workshop map (a fixed flythrough, the same on both systems), Medium settings, uncapped FPS. Nyxov and OBS record with the same settings: HEVC NVENC, constant QP 22, preset p5, 2 B-frames, 30 s buffer, Opus audio, MKV. Runs alternate between no recorder, Nyxov and OBS. Both run in the tray with their windows closed (with the Nyxov window open, add about 120 MB for the UI). CPU is the share of one core.
 
@@ -165,6 +165,7 @@ Setting the save key on Wayland desktops: see [docs/INSTALL.md](docs/INSTALL.md#
 - Known issues: [KNOWN_ISSUES.md](KNOWN_ISSUES.md)
 - Bug reports: in the app use **Settings → System & About → Copy report** or **Save report** (same as `nyxov doctor --report`). It hides your home path and user name. Add the log files from **Open logs folder** if asked
 - Contributing guide: [CONTRIBUTING.md](CONTRIBUTING.md)
+- Help make it faster: review our [optimizations](docs/OPTIMIZATIONS.md#help-wanted), propose new ones, and report performance or compatibility problems (OS, desktop, GPU, driver, `nyxov doctor --report`, numbers) in [issues](https://github.com/spizganed/nyxov/issues).
 - Architecture and internals: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - Security reports: [SECURITY.md](SECURITY.md)
 

@@ -16,6 +16,10 @@ cargo test --workspace
 - Update `docs/ARCHITECTURE.md` in the same pull request when you change the structure.
 - When you add or update a dependency, regenerate `THIRD-PARTY-LICENSES.txt` with `cargo about generate --locked about.hbs -o THIRD-PARTY-LICENSES.txt` (`cargo install --locked cargo-about --features cli`). A licence outside `about.toml` fails on purpose: ask in the pull request first.
 
+## Performance
+
+Read [docs/OPTIMIZATIONS.md](docs/OPTIMIZATIONS.md) first. It lists what we optimized, what we dropped and the open ideas. A performance change needs a number from an A/B run (see [docs/BENCHMARKS.md](docs/BENCHMARKS.md)). Ideas and reports are welcome; the file says what a report should hold.
+
 ## Build
 
 The toolchain is pinned in `rust-toolchain.toml` (Rust 1.100.0). The build needs the FFmpeg 8 development files, `libclang`, PipeWire and D-Bus headers. The list of Ubuntu 26.04 packages is in `docs/BUILD.md` and in `.github/workflows/ci.yml`. Release builds use the bundled FFmpeg through `tools/build-linux.sh`. Tests do not need a GPU. The hardware tests are ignored by default. Run them with `cargo test -p nyxov-encode --test hardware -- --ignored`.
