@@ -845,3 +845,87 @@ fn mp4_export_writes_h264_and_aac() {
     assert_eq!(codecs, ["h264", "aac"]);
     no_part_files(dir.path());
 }
+
+#[test]
+fn video_effects_export_censor_crop_and_slowmo() {
+    use nyxov_encode::{CensorRegion, CensorStyle, CropRect, VideoEffects};
+
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src.mkv");
+    make_source(&src);
+
+    // Source video dimensions.
+    let (src_w, src_h) = {
+        let ictx = nyxov_encode::open_local(&src).unwrap();
+        let vs = ictx.streams().best(ff::media::Type::Video).unwrap();
+        let dec = ff::codec::context::Context::from_parameters(vs.parameters())
+            .unwrap()
+            .decoder()
+            .video()
+            .unwrap();
+        (dec.width(), dec.height())
+    };
+    assert_eq!(
+        video_plan(&src, Container::Mp4, &ExportOptions::default()).unwrap(),
+        VideoPlan::Copy
+    );
+
+    let out = dir.path().join("fx.mp4");
+    let opts = ExportOptions {
+        range_ns: Some((0, 2_000_000_000)),
+        profile: Some(dev_profile(10)),
+        backend: BackendPreference::Software,
+        effects: VideoEffects {
+            censors: vec![CensorRegion {
+                x: 0.25,
+                y: 0.25,
+                w: 0.5,
+                h: 0.5,
+                start_ns: 0,
+                end_ns: 2_000_000_000,
+                style: CensorStyle::Solid { rgb: 0xDC2626 },
+            }],
+            crop: Some(CropRect {
+                x: 0.25,
+                y: 0.25,
+                w: 0.5,
+                h: 0.5,
+            }),
+            speed: 0.5,
+        },
+        ..Default::default()
+    };
+    assert_eq!(
+        video_plan(&src, Container::Mp4, &opts).unwrap(),
+        VideoPlan::Reencode
+    );
+    run(&src, &out, &opts).expect("export with effects");
+
+    let (dur, codecs) = probe(&out);
+    assert!(
+        (3.6..=4.5).contains(&dur),
+        "expected ~4s at 0.5x speed, got {dur}"
+    );
+    assert_eq!(codecs, ["h264", "aac"]);
+
+    let (out_w, out_h) = {
+        let ictx = nyxov_encode::open_local(&out).unwrap();
+        let vs = ictx.streams().best(ff::media::Type::Video).unwrap();
+        let dec = ff::codec::context::Context::from_parameters(vs.parameters())
+            .unwrap()
+            .decoder()
+            .video()
+            .unwrap();
+        (dec.width(), dec.height())
+    };
+    let (_, _, exp_w, exp_h) = CropRect {
+        x: 0.25,
+        y: 0.25,
+        w: 0.5,
+        h: 0.5,
+    }
+    .to_even_pixels(src_w, src_h)
+    .unwrap();
+    assert_eq!((out_w, out_h), (exp_w, exp_h));
+    no_part_files(dir.path());
+}

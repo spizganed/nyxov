@@ -26,6 +26,7 @@ use nyxov_core::GpuProfile;
 
 use crate::audio::{AudioCodec, DEFAULT_AUDIO_BITRATE};
 use crate::backend::{BackendPreference, Codec, candidates};
+use crate::effects::VideoEffects;
 use crate::encoder::ColorTags;
 use crate::frame::{EncodedPacket, TIME_BASE_DEN};
 use crate::mix::{ALL_TITLE, Mixer, derived_streams};
@@ -108,6 +109,8 @@ pub struct ExportOptions {
     pub profile: Option<GpuProfile>,
     /// Which encoder backend an encode of the video uses.
     pub backend: BackendPreference,
+    /// Video effects (censors, crop/zoom, speed). Empty: preserves stream-copy fast path.
+    pub effects: VideoEffects,
 }
 
 /// Export error.
@@ -265,7 +268,7 @@ fn export_to(
             progress,
             cancel,
         )
-    } else if container == Container::WebM {
+    } else if container == Container::WebM || !opts.effects.is_empty() {
         // The video is encoded again in any case: the exact path of a
         // multi-part export does it, with one part.
         whole_range(input, range_ns).and_then(|(a, b)| {
@@ -338,7 +341,7 @@ pub fn video_plan(
     opts: &ExportOptions,
 ) -> Result<VideoPlan, ExportError> {
     init()?;
-    if container == Container::WebM || opts.segments.len() >= 2 {
+    if container == Container::WebM || opts.segments.len() >= 2 || !opts.effects.is_empty() {
         return Ok(VideoPlan::Reencode);
     }
     let start = match opts.segments.first() {
@@ -641,6 +644,9 @@ fn run(
         DEFAULT_AUDIO_BITRATE,
         ALL_TITLE,
     )?;
+    if opts.effects.has_speed_change() {
+        mixer.set_speed(opts.effects.effective_speed());
+    }
     let mut lanes = Vec::new();
     let mut map: Vec<Option<usize>> = Vec::new();
     let mut in_tb = Vec::new();
@@ -872,6 +878,9 @@ fn run_multi(
         DEFAULT_AUDIO_BITRATE,
         ALL_TITLE,
     )?;
+    if opts.effects.has_speed_change() {
+        mixer.set_speed(opts.effects.effective_speed());
+    }
     let mut lanes = Vec::new();
     let mut map: Vec<Option<usize>> = Vec::new();
     let mut in_tb = Vec::new();
@@ -906,7 +915,7 @@ fn run_multi(
                 };
                 let crop = Crop::from_parameters(&ist.parameters());
                 let index = octx.nb_streams() as usize;
-                let pipe = VideoPipe::open(
+                let mut pipe = VideoPipe::open(
                     &ist,
                     e,
                     upload.as_ref(),
@@ -916,6 +925,9 @@ fn run_multi(
                     Some((0, first.duration_ns())),
                     index,
                 )?;
+                if !opts.effects.is_empty() {
+                    pipe.set_effects(opts.effects.clone());
+                }
                 map.push(Some(index));
                 add_copy_stream(
                     &mut octx,
@@ -1185,6 +1197,11 @@ fn open_video_encoder(
         .map(|(w, h)| (w & !1, h & !1))
         .filter(|&(w, h)| w >= 2 && h >= 2)
         .ok_or_else(|| EncodeError::Profile("crop leaves no picture".into()))?;
+    let (w, h) = opts
+        .effects
+        .crop
+        .and_then(|c| c.to_even_pixels(w, h))
+        .map_or((w, h), |(_, _, cw, ch)| (cw, ch));
     let rate = Rate::Vbr {
         kbps: source_video_kbps(ictx, st, audio),
     };

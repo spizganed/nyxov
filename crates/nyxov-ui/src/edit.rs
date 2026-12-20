@@ -587,6 +587,7 @@ pub fn shrink_edit(opts: &ExportOptions, high_efficiency: bool) -> ShrinkEdit {
             .collect(),
         high_efficiency,
         format: ShrinkFormat::Mp4,
+        ..Default::default()
     }
 }
 

@@ -7,6 +7,7 @@ mod av1;
 pub mod backend;
 pub mod buffer;
 pub mod edit;
+pub mod effects;
 pub mod encoder;
 pub mod frame;
 pub mod gpu;
@@ -26,6 +27,10 @@ pub use buffer::{ReplayBuffer, Snapshot};
 pub use edit::{
     ExportError, ExportOptions, TrackEdit, TrimSegment, VideoPlan, export, export_replace,
     video_plan,
+};
+pub use effects::{
+    CensorRegion, CensorStyle, CropRect, DEFAULT_TAPE_RGB, MAX_SPEED, MIN_SPEED, VideoEffects,
+    apply_censors_rgba, crop_rgba,
 };
 pub use encoder::{Encoder, apply_nvenc_overrides};
 pub use frame::{EncodedPacket, PixelFormat, Plane, TIME_BASE_DEN, VideoFrame};

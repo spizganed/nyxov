@@ -45,6 +45,7 @@ use nyxov_core::GpuProfile;
 use crate::audio::AudioCodec;
 use crate::backend::{Backend, BackendPreference, Candidate, Codec, EncoderOptions, candidates};
 use crate::edit::{ExportError, ExportOptions, TrackEdit, TrimSegment};
+use crate::effects::{VideoEffects, apply_censors_rgba, crop_rgba};
 use crate::encoder::ColorTags;
 use crate::frame::{EncodedPacket, TIME_BASE_DEN};
 use crate::gpu::{self, BufRef};
@@ -505,6 +506,8 @@ pub struct ShrinkOptions {
     pub segments: Vec<TrimSegment>,
     /// Track gains, as in `ExportOptions::audio`.
     pub audio: Vec<TrackEdit>,
+    /// Video effects (censors, crop/zoom, speed).
+    pub effects: VideoEffects,
 }
 
 impl ShrinkOptions {
@@ -518,6 +521,7 @@ impl ShrinkOptions {
             high_efficiency: false,
             segments: Vec::new(),
             audio: Vec::new(),
+            effects: VideoEffects::default(),
         }
     }
 }
@@ -733,6 +737,12 @@ pub(crate) struct VideoPipe<'a> {
     last_in_pts: Option<i64>,
     /// Last written output DTS in `o.tb` units for monotonic clamping.
     last_dts: Option<i64>,
+    /// Optional video effects (censors, crop, speed). Empty: zero overhead.
+    effects: VideoEffects,
+    /// Cached scaler from decoded pixel format to RGBA for effect processing.
+    fx_to_rgba: Option<((Pixel, u32, u32), scaling::Context)>,
+    /// Reusable buffer for cropped RGBA rows.
+    fx_crop_buf: Vec<u8>,
 }
 
 impl<'a> VideoPipe<'a> {
@@ -776,7 +786,15 @@ impl<'a> VideoPipe<'a> {
             out_offset_ns: 0,
             last_in_pts: None,
             last_dts: None,
+            effects: VideoEffects::default(),
+            fx_to_rgba: None,
+            fx_crop_buf: Vec::new(),
         })
+    }
+
+    /// Attach video effects (censors, crop, speed) to this pipe.
+    pub(crate) fn set_effects(&mut self, effects: VideoEffects) {
+        self.effects = effects;
     }
 
     /// Start a new input segment `[from_ns, to_ns)` placed at `out_offset_ns`
@@ -869,7 +887,8 @@ impl<'a> VideoPipe<'a> {
 
     fn encode(&mut self, f: &mut frame::Video, out: &mut Option<Out>) -> Result<(), EncodeError> {
         let ts = f.timestamp().or(f.pts()).unwrap_or(0);
-        self.last_ns = ts.rescale(self.in_tb, NS) - self.origin_pts.rescale(self.in_tb, NS);
+        let src_pts_ns = ts.rescale(self.in_tb, NS);
+        self.last_ns = src_pts_ns - self.origin_pts.rescale(self.in_tb, NS);
         if let Some((from, to)) = self.window_ns {
             if self.last_ns < from {
                 self.held = Some(f.clone());
@@ -883,15 +902,28 @@ impl<'a> VideoPipe<'a> {
                 return Ok(());
             }
         }
-        let pts = (ts - self.origin_pts).rescale(self.in_tb, ENC_TB)
-            + self.out_offset_ns.rescale(NS, ENC_TB);
-        self.emit(f, pts, out)
+        let pts = if self.effects.has_speed_change() {
+            let speed = f64::from(self.effects.effective_speed());
+            let base_ns = (ts - self.origin_pts).rescale(self.in_tb, NS) + self.out_offset_ns;
+            ((base_ns as f64 / speed).round() as i64).rescale(NS, ENC_TB)
+        } else {
+            (ts - self.origin_pts).rescale(self.in_tb, ENC_TB)
+                + self.out_offset_ns.rescale(NS, ENC_TB)
+        };
+        self.emit(f, pts, src_pts_ns, out)
     }
 
     /// Encode the held frame at the start of the window.
     fn flush_held(&mut self, out: &mut Option<Out>) -> Result<(), EncodeError> {
         if let (Some(mut f), Some((from, _))) = (self.held.take(), self.window_ns) {
-            self.emit(&mut f, (from + self.out_offset_ns).rescale(NS, ENC_TB), out)?;
+            let pts_ns = if self.effects.has_speed_change() {
+                let speed = f64::from(self.effects.effective_speed());
+                ((from + self.out_offset_ns) as f64 / speed).round() as i64
+            } else {
+                from + self.out_offset_ns
+            };
+            let src_pts_ns = (self.origin_pts.rescale(self.in_tb, NS)) + from;
+            self.emit(&mut f, pts_ns.rescale(NS, ENC_TB), src_pts_ns, out)?;
         }
         Ok(())
     }
@@ -900,6 +932,7 @@ impl<'a> VideoPipe<'a> {
         &mut self,
         f: &mut frame::Video,
         pts: i64,
+        src_pts_ns: i64,
         out: &mut Option<Out>,
     ) -> Result<(), EncodeError> {
         let pts = match self.last_in_pts {
@@ -908,23 +941,90 @@ impl<'a> VideoPipe<'a> {
         };
         self.last_in_pts = Some(pts);
         let cropped = self.cut_padding(f)?;
+
+        // Fast path: apply pixel effects only when censors are active or crop applies.
+        let need_censors = self.effects.censors.iter().any(|c| c.is_active(src_pts_ns));
+        let crop_px = self
+            .effects
+            .crop
+            .and_then(|c| c.to_even_pixels(f.width(), f.height()));
+        let mut fx_frame = None;
+        if need_censors || crop_px.is_some() {
+            let key = (f.format(), f.width(), f.height());
+            if self.fx_to_rgba.as_ref().is_none_or(|(k, _)| *k != key) {
+                let ctx = scaling::Context::get(
+                    key.0,
+                    key.1,
+                    key.2,
+                    Pixel::RGBA,
+                    key.1,
+                    key.2,
+                    scaling::Flags::BILINEAR,
+                )?;
+                self.fx_to_rgba = Some((key, ctx));
+            }
+            let mut rgba = frame::Video::empty();
+            if let Some((_, s)) = self.fx_to_rgba.as_mut() {
+                s.run(f, &mut rgba)?;
+            }
+            if need_censors {
+                let stride = rgba.stride(0);
+                let (rw, rh) = (rgba.width(), rgba.height());
+                apply_censors_rgba(
+                    rgba.data_mut(0),
+                    stride,
+                    rw,
+                    rh,
+                    src_pts_ns,
+                    &self.effects.censors,
+                );
+            }
+            if let Some((cx, cy, cw, ch)) = crop_px {
+                let src_stride = rgba.stride(0);
+                crop_rgba(
+                    rgba.data(0),
+                    src_stride,
+                    cx,
+                    cy,
+                    cw,
+                    ch,
+                    &mut self.fx_crop_buf,
+                );
+                let mut cf = frame::Video::new(Pixel::RGBA, cw, ch);
+                let dst_stride = cf.stride(0);
+                let row_bytes = cw as usize * 4;
+                let dst_data = cf.data_mut(0);
+                for ly in 0..ch as usize {
+                    let s_start = ly * row_bytes;
+                    let d_start = ly * dst_stride;
+                    dst_data[d_start..d_start + row_bytes]
+                        .copy_from_slice(&self.fx_crop_buf[s_start..s_start + row_bytes]);
+                }
+                fx_frame = Some(cf);
+            } else {
+                fx_frame = Some(rgba);
+            }
+        }
+        let has_fx = fx_frame.is_some();
+        let work_frame: &mut frame::Video = fx_frame.as_mut().unwrap_or(f);
         let same = !cropped
-            && f.format() == self.fmt
-            && f.width() == self.width
-            && f.height() == self.height;
+            && !has_fx
+            && work_frame.format() == self.fmt
+            && work_frame.width() == self.width
+            && work_frame.height() == self.height;
         if same {
             if let Some(frames) = self.upload {
-                let mut hw = gpu::upload(frames, f).map_err(|e| EncodeError::Hw(e.msg))?;
+                let mut hw = gpu::upload(frames, work_frame).map_err(|e| EncodeError::Hw(e.msg))?;
                 hw.set_pts(Some(pts));
                 self.enc.send_frame(&hw)?;
             } else {
-                f.set_pts(Some(pts));
+                work_frame.set_pts(Some(pts));
                 // The decoder picture type would force the frame type.
-                f.set_kind(ff::picture::Type::None);
-                self.enc.send_frame(&*f)?;
+                work_frame.set_kind(ff::picture::Type::None);
+                self.enc.send_frame(&*work_frame)?;
             }
         } else {
-            let key = (f.format(), f.width(), f.height());
+            let key = (work_frame.format(), work_frame.width(), work_frame.height());
             if self.scaler.as_ref().is_none_or(|(k, _)| *k != key) {
                 let flags = if key.1 != self.width || key.2 != self.height {
                     scaling::Flags::LANCZOS
@@ -944,7 +1044,7 @@ impl<'a> VideoPipe<'a> {
             }
             let mut dst = frame::Video::empty();
             if let Some((_, s)) = self.scaler.as_mut() {
-                s.run(f, &mut dst)?;
+                s.run(work_frame, &mut dst)?;
             }
             if let Some(frames) = self.upload {
                 let mut hw = gpu::upload(frames, &dst).map_err(|e| EncodeError::Hw(e.msg))?;
@@ -1490,7 +1590,7 @@ fn shrink_edited(
     progress: &mut dyn FnMut(f32),
     cancel: &AtomicBool,
 ) -> Result<ShrinkReport, ShrinkError> {
-    if opts.segments.is_empty() && opts.audio.is_empty() {
+    if opts.segments.is_empty() && opts.audio.is_empty() && opts.effects.is_empty() {
         return shrink_inner(input, tmp, opts, progress, cancel);
     }
     // `export` makes its own file and refuses an existing one: take a free
@@ -1503,6 +1603,7 @@ fn shrink_edited(
         audio: opts.audio.clone(),
         profile: Some(opts.profile.clone()),
         backend: opts.backend,
+        effects: opts.effects.clone(),
         ..ExportOptions::default()
     };
     let r = crate::edit::export(

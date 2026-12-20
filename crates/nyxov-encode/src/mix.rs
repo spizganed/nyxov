@@ -280,12 +280,85 @@ struct Track {
     in_tb: Rational,
 }
 
+/// Streaming linear-interpolation stereo speed resampler.
+struct SpeedResampler {
+    speed: f64,
+    in_buf: Vec<f32>,
+    phase: f64,
+    out_buf: Vec<f32>,
+    out_frame: i64,
+    started: bool,
+}
+
+impl SpeedResampler {
+    fn new(speed: f32) -> Self {
+        Self {
+            speed: f64::from(speed.clamp(
+                nyxov_core::effects::MIN_SPEED,
+                nyxov_core::effects::MAX_SPEED,
+            )),
+            in_buf: Vec::new(),
+            phase: 0.0,
+            out_buf: Vec::new(),
+            out_frame: 0,
+            started: false,
+        }
+    }
+
+    fn push(&mut self, start_frame: i64, block: &[f32]) {
+        if !self.started {
+            self.out_frame = (start_frame as f64 / self.speed).round() as i64;
+            self.started = true;
+        }
+        self.in_buf.extend_from_slice(block);
+        let in_frames = self.in_buf.len() / AUDIO_CHANNELS;
+        while self.phase + 1.0 < in_frames as f64 {
+            let i0 = self.phase as usize;
+            let frac = (self.phase - i0 as f64) as f32;
+            let p0 = i0 * AUDIO_CHANNELS;
+            let p1 = (i0 + 1) * AUDIO_CHANNELS;
+            for ch in 0..AUDIO_CHANNELS {
+                let s = self.in_buf[p0 + ch] + (self.in_buf[p1 + ch] - self.in_buf[p0 + ch]) * frac;
+                self.out_buf.push(s);
+            }
+            self.phase += self.speed;
+        }
+        let consumed = (self.phase.floor() as usize).min(in_frames.saturating_sub(1));
+        if consumed > 0 {
+            self.in_buf.drain(0..consumed * AUDIO_CHANNELS);
+            self.phase -= consumed as f64;
+        }
+    }
+
+    fn pop_block(&mut self) -> Option<(i64, Vec<f32>)> {
+        if self.out_buf.len() < BLOCK {
+            return None;
+        }
+        let block: Vec<f32> = self.out_buf.drain(0..BLOCK).collect();
+        let at = self.out_frame;
+        self.out_frame += AUDIO_FRAME as i64;
+        Some((at, block))
+    }
+
+    fn flush_tail(&mut self) -> Option<(i64, Vec<f32>)> {
+        if self.out_buf.is_empty() {
+            return None;
+        }
+        let mut block = std::mem::take(&mut self.out_buf);
+        block.resize(BLOCK, 0.0);
+        let at = self.out_frame;
+        self.out_frame += AUDIO_FRAME as i64;
+        Some((at, block))
+    }
+}
+
 /// Mixes input audio streams into one Opus or AAC-LC stream.
 pub(crate) struct Mixer {
     /// `tracks[i]` fills `timeline.lines[i]`.
     tracks: Vec<Track>,
     timeline: Timeline,
     enc: AudioEncoder,
+    speed: Option<SpeedResampler>,
 }
 
 impl Mixer {
@@ -300,7 +373,25 @@ impl Mixer {
             timeline: Timeline::new(),
             // The caller writes each packet to its own output stream.
             enc: AudioEncoder::open_with_codec(codec, bitrate, 0, title)?,
+            speed: None,
         })
+    }
+
+    /// Enable playback speed scaling when `speed` differs from `1.0`.
+    pub(crate) fn set_speed(&mut self, speed: f32) {
+        let clamped = if speed.is_finite() {
+            speed.clamp(
+                nyxov_core::effects::MIN_SPEED,
+                nyxov_core::effects::MAX_SPEED,
+            )
+        } else {
+            1.0
+        };
+        if (clamped - 1.0).abs() > 1e-3 {
+            self.speed = Some(SpeedResampler::new(clamped));
+        } else {
+            self.speed = None;
+        }
     }
 
     pub(crate) fn stream_params(&self) -> &StreamParams {
@@ -418,6 +509,11 @@ impl Mixer {
             line.done = true;
         }
         let mut out = self.mix()?;
+        if let Some(sr) = self.speed.as_mut()
+            && let Some((n, block)) = sr.flush_tail()
+        {
+            out.extend(self.enc.encode(n.rescale(FRAME_TB, NS), &block)?);
+        }
         out.extend(self.enc.finish()?);
         Ok(out)
     }
@@ -438,6 +534,11 @@ impl Mixer {
             line.done = true;
         }
         let mut out = self.mix()?;
+        if let Some(sr) = self.speed.as_mut()
+            && let Some((n, block)) = sr.flush_tail()
+        {
+            out.extend(self.enc.encode(n.rescale(FRAME_TB, NS), &block)?);
+        }
         out.extend(self.enc.finish()?);
         Ok(out)
     }
@@ -446,7 +547,14 @@ impl Mixer {
     fn mix(&mut self) -> Result<Vec<EncodedPacket>, EncodeError> {
         let mut out = Vec::new();
         while let Some((n, block)) = self.timeline.pop() {
-            out.extend(self.enc.encode(n.rescale(FRAME_TB, NS), &block)?);
+            if let Some(sr) = self.speed.as_mut() {
+                sr.push(n, &block);
+                while let Some((sn, sblock)) = sr.pop_block() {
+                    out.extend(self.enc.encode(sn.rescale(FRAME_TB, NS), &sblock)?);
+                }
+            } else {
+                out.extend(self.enc.encode(n.rescale(FRAME_TB, NS), &block)?);
+            }
         }
         Ok(out)
     }

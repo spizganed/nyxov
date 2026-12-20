@@ -136,6 +136,7 @@ pub fn run_child() -> ExitCode {
             gain: f32::from(pct.min(200)) / 100.0,
         })
         .collect();
+    opts.effects = spec.edit.effects.clone();
     let mut last = -1.0f32;
     let mut progress = |p: f32| {
         if p - last >= 0.01 || p >= 1.0 {

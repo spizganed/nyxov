@@ -19,7 +19,7 @@ pub const MAX_FRAME_SIZE: u32 = 1024 * 1024;
 /// The frame format version. `postcard` is not self-describing, so bump
 /// this when `Request` or `Response` change. A peer with another version
 /// gets a clear error, not a garbled message.
-pub const PROTOCOL_VERSION: u8 = 4;
+pub const PROTOCOL_VERSION: u8 = 5;
 
 /// A command from a client to the daemon. Add new variants at the end:
 /// `stop_outdated` relies on `Shutdown` keeping its index.
@@ -77,6 +77,9 @@ pub struct ShrinkEdit {
     /// Container and codecs of the output.
     #[serde(default)]
     pub format: ShrinkFormat,
+    /// Video effects (censors, crop/zoom, speed).
+    #[serde(default)]
+    pub effects: crate::effects::VideoEffects,
 }
 
 /// Container and codecs of a Shrink output.
@@ -650,6 +653,26 @@ mod tests {
                     tracks: vec![(1, 0), (2, 150)],
                     high_efficiency: true,
                     format: ShrinkFormat::WebM,
+                    effects: crate::effects::VideoEffects {
+                        censors: vec![crate::effects::CensorRegion {
+                            x: 0.1,
+                            y: 0.2,
+                            w: 0.3,
+                            h: 0.15,
+                            start_ns: 0,
+                            end_ns: 1_000_000_000,
+                            style: crate::effects::CensorStyle::Tape {
+                                rgb: crate::effects::DEFAULT_TAPE_RGB,
+                            },
+                        }],
+                        crop: Some(crate::effects::CropRect {
+                            x: 0.1,
+                            y: 0.1,
+                            w: 0.8,
+                            h: 0.8,
+                        }),
+                        speed: 0.5,
+                    },
                 },
             },
         ] {
