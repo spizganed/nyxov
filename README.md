@@ -11,7 +11,7 @@
 
 <p align="center">Fast, lightweight instant-replay clip recorder for Linux and Windows.</p>
 
-<p align="center"><a href="https://spizganed.github.io/nyxov/"><b>Website</b></a> · <a href="https://github.com/spizganed/nyxov/releases/latest"><b>Download</b></a></p>
+<p align="center"><a href="https://spizganed.github.io/nyxov/"><b>Website</b></a> · <a href="https://github.com/spizganed/nyxov/releases/latest"><b>Download</b></a> · <a href="https://ko-fi.com/spizganed"><b>Support on Ko-fi</b></a></p>
 
 <p align="center">
   <a href="https://github.com/spizganed/nyxov/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/spizganed/nyxov"></a>
@@ -197,6 +197,7 @@ Setting the save key on Wayland desktops: see [docs/INSTALL.md](docs/INSTALL.md#
 
 ## Help and contributing
 
+- Support the project: [Ko-fi](https://ko-fi.com/spizganed). Nyxov stays free and open source either way.
 - Common questions: [FAQ.md](FAQ.md)
 - Known issues: [KNOWN_ISSUES.md](KNOWN_ISSUES.md)
 - Bug reports: in the app use **Settings → System & About → Copy report** or **Save report** (same as `nyxov doctor --report`). It hides your home path and user name. Add the log files from **Open logs folder** if asked
