@@ -193,8 +193,15 @@ pub fn nvenc_options(rec: &Recommended, b_frames: u32) -> Result<EncoderOptions,
             if let Some(q) = rec.target_quality {
                 o.push(("cq", q.to_string()));
             }
-            // `b = 0` with VBR lets `cq` drive quality.
-            o.push(("b", bitrate(rec).unwrap_or_else(|| "0".into())));
+            // `b = 0` with VBR lets `cq` drive quality. Without maxrate,
+            // NVENC caps at ~16 Mbit/s and starves hard scenes; 200M leaves
+            // `cq` in charge.
+            let b = bitrate(rec);
+            o.push(("b", b.clone().unwrap_or_else(|| "0".into())));
+            if rc == RateControl::Vbr && b.is_none() {
+                o.push(("maxrate", "200M".into()));
+                o.push(("bufsize", "200M".into()));
+            }
             // Constant QP disables multipass, so only VBR and CBR set it.
             let mp = match rec.two_pass.as_deref() {
                 Some("quarter_res") => "qres",
@@ -530,8 +537,21 @@ mod tests {
         assert_eq!(get(&o, "rc"), Some("vbr"));
         assert_eq!(get(&o, "cq"), Some("22"));
         assert_eq!(get(&o, "b"), Some("0"));
+        assert_eq!(get(&o, "maxrate"), Some("200M"));
+        assert_eq!(get(&o, "bufsize"), Some("200M"));
         assert_eq!(get(&o, "multipass"), Some("qres"));
         assert_eq!(get(&o, "qp"), None);
+    }
+
+    #[test]
+    fn nvenc_vbr_with_bitrate_skips_uncapped_maxrate() {
+        let mut p = turing();
+        p.recommended.rate_control = "vbr".into();
+        p.recommended.average_bitrate = Some(15000);
+        let o = nvenc_options(&p.recommended, 2).unwrap();
+        assert_eq!(get(&o, "b"), Some("15000k"));
+        assert_eq!(get(&o, "maxrate"), None);
+        assert_eq!(get(&o, "bufsize"), None);
     }
 
     #[test]
