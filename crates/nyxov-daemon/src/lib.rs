@@ -24,14 +24,14 @@ use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
-use nyxov_audio::RoutingRules;
+use nyxov_audio::{AudioScope, RoutingRules};
 use nyxov_core::ipc::{
     self, DaemonInfo, HotkeyInfo, IpcListener, IpcStream, RecordAction, Request, Response,
     ShrinkEdit, StatusInfo,
 };
 use nyxov_core::{
-    CaptureMode, Config, ContainerKind, CueSound, EncodeOverrides, GpuProfile, LiveSettings,
-    ProfileSet,
+    AudioPreset, CaptureMode, Config, ContainerKind, CueSound, EncodeOverrides, GpuProfile,
+    LiveSettings, ProfileSet,
 };
 use nyxov_encode::{BackendPreference, Container, DEFAULT_AUDIO_BITRATE, Snapshot, StreamParams};
 
@@ -273,10 +273,34 @@ pub fn pipeline_spec(opts: &Options) -> (Result<PipelineSpec, String>, DaemonInf
             .or(opts.config.buffer_seconds)
             .unwrap_or(profile.recommended.buffer_seconds)
             .max(1);
+        let (split, mic, scope, single_track) = match opts.config.audio_preset {
+            AudioPreset::Separate => (
+                opts.config.audio_split,
+                opts.config.record_mic,
+                AudioScope::All,
+                false,
+            ),
+            AudioPreset::GameDiscordMic => (
+                opts.config.audio_split,
+                opts.config.record_mic,
+                AudioScope::GameAndVoice,
+                false,
+            ),
+            AudioPreset::GameMic => (
+                opts.config.audio_split,
+                opts.config.record_mic,
+                AudioScope::GameOnly,
+                false,
+            ),
+            AudioPreset::GameOnly => (opts.config.audio_split, false, AudioScope::GameOnly, false),
+            AudioPreset::SingleTrack => (false, opts.config.record_mic, AudioScope::All, true),
+        };
         let routing = RoutingRules {
-            split: opts.config.audio_split,
-            mic: opts.config.record_mic,
+            split,
+            mic,
             exclude: opts.config.audio_exclude.clone(),
+            scope,
+            single_track,
         };
         PipelineSpec {
             profile,

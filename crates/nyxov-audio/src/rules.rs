@@ -32,6 +32,70 @@ impl Track {
     }
 }
 
+/// Which classes of desktop apps are kept by routing rules.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AudioScope {
+    /// Keep all non-excluded apps.
+    #[default]
+    All,
+    /// Keep games and voice chat; drop browsers and music/media players.
+    GameAndVoice,
+    /// Keep games only; drop voice chat, browsers and music/media players.
+    GameOnly,
+}
+
+const BROWSER_APPS: &[&str] = &[
+    "firefox",
+    "chrome",
+    "chromium",
+    "brave",
+    "msedge",
+    "edge",
+    "opera",
+    "vivaldi",
+    "zen",
+    "librewolf",
+    "waterfox",
+];
+
+const MEDIA_APPS: &[&str] = &[
+    "spotify",
+    "spotifast",
+    "tidal",
+    "rhythmbox",
+    "elisa",
+    "amberol",
+    "foobar2000",
+    "vlc",
+    "mpv",
+    "audacious",
+    "clementine",
+    "strawberry",
+    "deadbeef",
+    "ytmdesktop",
+];
+
+const VOICE_APPS: &[&str] = &[
+    "discord",
+    "vesktop",
+    "vencord",
+    "webcord",
+    "armcord",
+    "legcord",
+    "teamspeak",
+    "ts3client",
+    "ts5client",
+    "mumble",
+    "telegram",
+    "slack",
+    "zoom",
+    "skype",
+    "element",
+    "guilded",
+    "revolt",
+];
+
 /// User routing rules. A pattern matches an app when the lowercase
 /// process binary or application name is equal to the pattern, or starts
 /// with the pattern followed by a character that is not a letter or digit
@@ -46,6 +110,10 @@ pub struct RoutingRules {
     pub mic: bool,
     /// Apps that Nyxov never captures (e.g. copyrighted music or private calls).
     pub exclude: Vec<String>,
+    /// App scope filter for audio presets.
+    pub scope: AudioScope,
+    /// `true` mixes everything into one single `Track::All` track.
+    pub single_track: bool,
 }
 
 impl Default for RoutingRules {
@@ -54,6 +122,8 @@ impl Default for RoutingRules {
             split: true,
             mic: true,
             exclude: Vec::new(),
+            scope: AudioScope::All,
+            single_track: false,
         }
     }
 }
@@ -63,6 +133,9 @@ impl RoutingRules {
     /// When `split` is true, per-app [`Track::App`] tracks are added
     /// dynamically as apps play audio.
     pub fn tracks(&self) -> Vec<Track> {
+        if self.single_track {
+            return vec![Track::All];
+        }
         let base = if self.split {
             Track::All
         } else {
@@ -113,6 +186,26 @@ fn any_match(list: &[String], node: &NodeInfo) -> bool {
     let names = [node.binary.as_deref(), node.app_name.as_deref()];
     list.iter()
         .any(|p| names.iter().flatten().any(|n| matches(p, n)))
+}
+
+fn any_match_static(list: &[&str], node: &NodeInfo) -> bool {
+    let names = [node.binary.as_deref(), node.app_name.as_deref()];
+    list.iter()
+        .any(|p| names.iter().flatten().any(|n| matches(p, n)))
+}
+
+fn excluded_by_scope(scope: AudioScope, node: &NodeInfo) -> bool {
+    match scope {
+        AudioScope::All => false,
+        AudioScope::GameAndVoice => {
+            any_match_static(BROWSER_APPS, node) || any_match_static(MEDIA_APPS, node)
+        }
+        AudioScope::GameOnly => {
+            any_match_static(BROWSER_APPS, node)
+                || any_match_static(MEDIA_APPS, node)
+                || any_match_static(VOICE_APPS, node)
+        }
+    }
 }
 
 fn is_nyxov_token(token: &str) -> bool {
@@ -245,10 +338,13 @@ pub fn classify(
     match node.kind {
         NodeKind::Source { is_default } => (is_default && rules.mic).then_some(Track::Mic),
         NodeKind::AppOutput => {
-            if is_self_node(node) || any_match(&rules.exclude, node) {
+            if is_self_node(node)
+                || any_match(&rules.exclude, node)
+                || excluded_by_scope(rules.scope, node)
+            {
                 return None;
             }
-            if !rules.split {
+            if rules.single_track || !rules.split {
                 return Some(Track::Desktop);
             }
             Some(Track::App(display_app_name(node)))
@@ -439,5 +535,64 @@ mod tests {
         let c: AudioConfig = toml::from_str("bitrate_kbps = 96\n").unwrap();
         assert_eq!(c.bitrate_kbps, 96);
         assert!(c.routing.split);
+        assert_eq!(c.routing.scope, AudioScope::All);
+        assert!(!c.routing.single_track);
+    }
+
+    #[test]
+    fn scope_filters_browsers_media_and_voice() {
+        let all = RoutingRules {
+            scope: AudioScope::All,
+            ..RoutingRules::default()
+        };
+        let gv = RoutingRules {
+            scope: AudioScope::GameAndVoice,
+            ..RoutingRules::default()
+        };
+        let game = RoutingRules {
+            scope: AudioScope::GameOnly,
+            ..RoutingRules::default()
+        };
+
+        let cs2 = app("cs2", "cs2");
+        let discord = app("Discord", "WEBRTC VoiceEngine");
+        let vesktop = app("vesktop", "Vesktop");
+        let firefox = app("firefox-bin", "Firefox");
+        let spotify = app("/opt/spotify/spotify", "spotify");
+
+        // All keeps everything.
+        assert!(classify(&cs2, &all, None).is_some());
+        assert!(classify(&discord, &all, None).is_some());
+        assert!(classify(&vesktop, &all, None).is_some());
+        assert!(classify(&firefox, &all, None).is_some());
+        assert!(classify(&spotify, &all, None).is_some());
+
+        // GameAndVoice keeps game and voice, drops browsers & music/media.
+        assert!(classify(&cs2, &gv, None).is_some());
+        assert!(classify(&discord, &gv, None).is_some());
+        assert!(classify(&vesktop, &gv, None).is_some());
+        assert_eq!(classify(&firefox, &gv, None), None);
+        assert_eq!(classify(&spotify, &gv, None), None);
+
+        // GameOnly keeps game, drops voice, browsers & music/media.
+        assert!(classify(&cs2, &game, None).is_some());
+        assert_eq!(classify(&discord, &game, None), None);
+        assert_eq!(classify(&vesktop, &game, None), None);
+        assert_eq!(classify(&firefox, &game, None), None);
+        assert_eq!(classify(&spotify, &game, None), None);
+    }
+
+    #[test]
+    fn single_track_routes_to_desktop_and_mic_with_one_all_track() {
+        let r = RoutingRules {
+            split: false,
+            mic: true,
+            single_track: true,
+            ..RoutingRules::default()
+        };
+        assert_eq!(r.tracks(), vec![Track::All]);
+        assert_eq!(classify(&app("cs2", "cs2"), &r, None), Some(Track::Desktop));
+        assert_eq!(classify(&source(true), &r, None), Some(Track::Mic));
+        assert_eq!(classify(&source(false), &r, None), None);
     }
 }

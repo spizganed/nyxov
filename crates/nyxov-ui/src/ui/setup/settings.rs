@@ -16,7 +16,7 @@ use gpui_kit::{
     SharedString, StatefulInteractiveElement, Styled, div,
 };
 use nyxov_core::profile::Vendor;
-use nyxov_core::{CaptureMode, Config};
+use nyxov_core::{AudioPreset, CaptureMode, Config};
 
 use super::{Confirm, Diagnostics, HotkeyField, KeyTarget, Num, Setup, SetupEvent, Sources};
 use crate::assets::{BRAND_GITHUB, BRAND_KOFI, Lucide, VOLUME_ON};
@@ -1066,6 +1066,105 @@ impl Setup {
     }
 
     // Audio.
+
+    pub(super) fn audio_preset_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+        let current = self.draft.audio_preset;
+        let presets = [
+            (
+                AudioPreset::Separate,
+                t("Separate tracks"),
+                t("Every app and your mic on its own track."),
+            ),
+            (
+                AudioPreset::GameDiscordMic,
+                t("Game + Discord + Mic"),
+                t("Game, voice chat and mic. Skips browsers and music."),
+            ),
+            (
+                AudioPreset::GameMic,
+                t("Game + Mic"),
+                t("Game and mic only. Skips Discord, browsers and music."),
+            ),
+            (
+                AudioPreset::GameOnly,
+                t("Game only"),
+                t("Only game sound. No mic, chat, browser or music."),
+            ),
+            (
+                AudioPreset::SingleTrack,
+                t("One track"),
+                t("Everything mixed into a single audio track."),
+            ),
+        ];
+        let options = presets
+            .into_iter()
+            .enumerate()
+            .map(|(ix, (preset, title, desc))| {
+                let on = current == preset;
+                v_flex()
+                    .id(("audio-preset", ix))
+                    .w_full()
+                    .gap(space::XXS)
+                    .px(space::MD)
+                    .py(space::SM)
+                    .cursor_pointer()
+                    .bg(look.c(|p| p.canvas))
+                    .border_1()
+                    .border_color(if on {
+                        look.accent()
+                    } else {
+                        look.c(|p| p.border)
+                    })
+                    .rounded(size::RADIUS_LG)
+                    .child(
+                        div()
+                            .text_size(text::BODY)
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(look.c(|p| p.text))
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_size(text::DETAIL)
+                            .text_color(look.c(|p| p.text_muted))
+                            .child(desc),
+                    )
+                    .hover(|s| {
+                        s.bg(if on {
+                            look.c(|p| p.canvas)
+                        } else {
+                            look.c(|p| p.hover)
+                        })
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.edit(cx, |c| {
+                            c.audio_preset = preset;
+                            let (split, mic) = match preset {
+                                AudioPreset::Separate
+                                | AudioPreset::GameDiscordMic
+                                | AudioPreset::GameMic => (true, true),
+                                AudioPreset::GameOnly => (true, false),
+                                AudioPreset::SingleTrack => (false, true),
+                            };
+                            c.audio_split = split;
+                            c.record_mic = mic;
+                        });
+                    }))
+                    .test_support()
+            });
+        v_flex()
+            .w_full()
+            .gap(space::SM)
+            .child(
+                div()
+                    .text_size(text::DETAIL)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(look.c(|p| p.text))
+                    .child(t("Audio tracks")),
+            )
+            .child(v_flex().w_full().gap(space::XS).children(options))
+            .into_any_element()
+    }
 
     pub(super) fn record_mic_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let on = self.draft.record_mic;
@@ -2244,6 +2343,7 @@ impl Setup {
                     "tracks-card",
                     t("Audio Tracks"),
                     vec![
+                        self.audio_preset_row(look, cx),
                         self.split_row(look, cx),
                         self.playing_now(look, cx),
                         self.exclude_apps_row(look, cx),

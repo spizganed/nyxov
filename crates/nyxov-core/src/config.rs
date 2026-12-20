@@ -66,6 +66,33 @@ impl ContainerKind {
     }
 }
 
+/// Audio track preset for routing and mixer setup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AudioPreset {
+    /// Separate track per app + Mic + All.
+    #[default]
+    Separate,
+    /// Game + Discord/voice chat + Mic (excludes browsers & music/media).
+    GameDiscordMic,
+    /// Game + Mic only (excludes voice chat, browsers & music/media).
+    GameMic,
+    /// Game audio only (no Mic, excludes voice chat, browsers & music/media).
+    GameOnly,
+    /// One single combined audio track (Desktop + Mic mixed into one `All` track).
+    SingleTrack,
+}
+
+impl AudioPreset {
+    pub const ALL: [Self; 5] = [
+        Self::Separate,
+        Self::GameDiscordMic,
+        Self::GameMic,
+        Self::GameOnly,
+        Self::SingleTrack,
+    ];
+}
+
 /// The built-in save sound. All are synthesized; `Off` plays nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -220,6 +247,8 @@ pub struct Config {
     pub organize_by_game: bool,
     pub capture: CaptureMode,
     pub container: ContainerKind,
+    /// Audio track preset (default: separate tracks per app).
+    pub audio_preset: AudioPreset,
     /// Split app audio into one track per active application (plus All and Mic).
     pub audio_split: bool,
     /// Record the default microphone as the Mic track.
@@ -305,6 +334,7 @@ impl Default for Config {
             organize_by_game: false,
             capture: CaptureMode::default(),
             container: ContainerKind::default(),
+            audio_preset: AudioPreset::default(),
             audio_split: true,
             record_mic: true,
             mic_noise_suppression: false,
@@ -525,6 +555,7 @@ fn known_keys(table: &str) -> &'static [&'static str] {
             "organize_by_game",
             "capture",
             "container",
+            "audio_preset",
             "audio_split",
             "record_mic",
             "mic_noise_suppression",
@@ -856,6 +887,7 @@ mod tests {
         // An old config with only `save_cue` keeps the old sound.
         assert_eq!(c.cue_sound, CueSound::Chime);
         assert_eq!(c.container, ContainerKind::Mp4);
+        assert_eq!(c.audio_preset, AudioPreset::Separate);
         assert_eq!(
             c.capture,
             CaptureMode::Desktop {
@@ -892,6 +924,7 @@ mod tests {
             save_dir = "/data/clips"
             organize_by_game = true
             container = "mp4"
+            audio_preset = "game-discord-mic"
             audio_split = false
             record_mic = false
             mic_noise_suppression = true
@@ -914,6 +947,7 @@ mod tests {
         assert_eq!(c.save_dir, PathBuf::from("/data/clips"));
         assert!(c.organize_by_game && !Config::default().organize_by_game);
         assert_eq!(c.container, ContainerKind::Mp4);
+        assert_eq!(c.audio_preset, AudioPreset::GameDiscordMic);
         assert!(!c.audio_split && !c.record_mic && !c.save_cue && c.notify && c.hotkey.evdev);
         assert!(Config::default().record_mic);
         assert!(c.mic_noise_suppression && !Config::default().mic_noise_suppression);
@@ -1023,6 +1057,7 @@ mod tests {
                 apps: vec!["cs2".into()],
             },
             container: ContainerKind::Mp4,
+            audio_preset: AudioPreset::SingleTrack,
             audio_split: false,
             record_mic: false,
             mic_noise_suppression: true,

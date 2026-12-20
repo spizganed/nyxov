@@ -152,7 +152,7 @@ impl Mixer {
     /// samples go into it too.
     pub fn push(&mut self, id: u32, track: Track, pts_ns: i64, samples: &[f32]) {
         let t = match self.tracks.iter().position(|m| m.track == track) {
-            Some(ix) => ix,
+            Some(ix) => Some(ix),
             None if self.dynamic && matches!(track, Track::App(_) | Track::Desktop) => {
                 let sync_block = self
                     .tracks
@@ -164,7 +164,13 @@ impl Mixer {
                     next_block: sync_block,
                     acc: VecDeque::new(),
                 });
-                self.tracks.len() - 1
+                Some(self.tracks.len() - 1)
+            }
+            None if !self.dynamic
+                && self.tracks.len() == 1
+                && self.tracks[0].track == Track::All =>
+            {
+                None
             }
             None => return,
         };
@@ -182,7 +188,9 @@ impl Mixer {
         }
         let first = src.next_frame;
         src.next_frame += frames;
-        self.tracks[t].add(first, samples);
+        if let Some(ix) = t {
+            self.tracks[ix].add(first, samples);
+        }
         if track != Track::All
             && let Some(all) = self.tracks.iter_mut().find(|m| m.track == Track::All)
         {
@@ -493,5 +501,16 @@ mod tests {
                 .iter()
                 .all(|s| (*s - 0.5).abs() < 1e-6)
         );
+    }
+
+    #[test]
+    fn single_track_all_sums_desktop_and_mic() {
+        let mut m = Mixer::new(&[Track::All], ORIGIN, 0);
+        m.push(1, Track::Desktop, ORIGIN, &constant(0.25, BLOCK_FRAMES));
+        m.push(2, Track::Mic, ORIGIN, &constant(0.5, BLOCK_FRAMES));
+        let b = m.pop_ready(ORIGIN + BLOCK_NS);
+        assert_eq!(b.len(), 1);
+        assert_eq!(b[0].track, Track::All);
+        assert!(b[0].samples.iter().all(|s| (*s - 0.75).abs() < 1e-6));
     }
 }

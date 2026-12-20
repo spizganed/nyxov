@@ -147,6 +147,7 @@ pub fn reset_recommended(category: Category, config: &mut Config) {
             config.debug = Default::default();
         }
         Category::Audio => {
+            config.audio_preset = d.audio_preset;
             config.audio_split = d.audio_split;
             config.record_mic = d.record_mic;
             config.mic_noise_suppression = d.mic_noise_suppression;
