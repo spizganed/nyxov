@@ -23,27 +23,38 @@
   <img src="docs/media/library-oled.png" alt="Nyxov clip library (OLED theme)" width="800">
 </p>
 
-Nyxov keeps the last few minutes of your screen and sound in memory. When something great happens, press one key and it becomes a clip. No in-game overlay, no account, and nothing runs in the UI when the window is closed.
+## What it does
 
-Linux and Windows are both first-class: one codebase, native capture on each, the same app and the same features.
+Nyxov keeps the last minute of your screen and sound. Press a key and that minute becomes a clip.
 
-## Our goal
+It records in the background while you play. It adds no overlay to your game, needs no account and sends nothing anywhere unless you ask it to, except a check for updates that you can turn off.
 
-Fast and light on every system, by using what each platform already does best, without cutting features or a polished UI to get there.
+**Who it is for:** anyone who wants to save a great moment after it happened: gamers, streamers and people who share clips with friends. You do not need to know how video works. The defaults are tuned for your graphics card (GPU).
 
-- **Native paths everywhere.** Windows: Windows.Graphics.Capture, WASAPI per-app audio, RegisterHotKey. Linux: the desktop's ScreenCast portal with zero-copy DMA-BUF frames, PipeWire per-app audio, the GlobalShortcuts portal (X11 and evdev as fallbacks).
-- **Hardware encoding.** NVENC on NVIDIA, VA-API on Linux and AMF or Quick Sync on Windows for AMD and Intel (AMD and Intel not tested yet). The replay buffer stays in memory as encoded video, not raw frames.
-- **Nothing in the game.** No overlay, no injection, no hooks: Nyxov records the screen the way the desktop shares it.
-- **A real app, not a debug panel.** Clip editor, per-app audio tracks, shrink to size, share links, a library, themes and 18 languages, on a GPU-drawn UI that costs nothing when its window is closed.
-- **Measured, not claimed.** Every performance number comes from a repeatable benchmark on both systems ([method](docs/BENCHMARKS.md)).
+## Get it
 
-## Privacy
+- **Windows 11:** download `Nyxov-<ver>-windows-x64-setup.exe` from [GitHub Releases](https://github.com/spizganed/nyxov/releases/latest) and run it.
+- **Linux:** download the AppImage, the `.deb`, the `.rpm` or the Arch `PKGBUILD` from [GitHub Releases](https://github.com/spizganed/nyxov/releases/latest). [Install](#install) below has the exact commands.
 
-Nyxov works fully offline. It has no account, no telemetry and no ads, and your clips stay on your PC.
+## The three keys
 
-It uses the network only for:
-- **Update checks:** one request a day to the GitHub API. Pick **Never check** in Settings to turn them off.
-- **Uploads you start:** a Litterbox, Catbox or Gofile link.
+| Key | What it does |
+|---|---|
+| `Alt+F10` | Save a clip |
+| `Alt+F8` | Pause or resume the replay buffer |
+| `Alt+F7` | Start or stop a full recording |
+
+On GNOME the keys are `Alt+F9`, `Alt+F11` and `Alt+F12`, because GNOME already uses the others. You can change all of them in Settings. Setup per desktop: [docs/INSTALL.md](docs/INSTALL.md#save-key-per-desktop).
+
+## Where clips go
+
+Clips go to the `Nyxov` folder inside your Videos folder (`Videos/Nyxov`). Open the Nyxov window to browse, trim, shrink and share them. Clips are MP4 by default, full recordings are MKV.
+
+## Questions
+
+Start with the [FAQ](FAQ.md). Known problems are in [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
+
+Below: goals, features, benchmarks, privacy, install options, the command line and how to help. For how it works inside (capture, encoders, FFmpeg build, crates, dependencies) see [docs/TECH.md](docs/TECH.md).
 
 ## Features
 
@@ -66,6 +77,22 @@ It uses the network only for:
 - **3 themes:** OLED, Dark (the default) and Light, with an accent colour of your choice. Settings has 5 categories.
 - **Tray icon**, start with your desktop session, and signed in-app updates.
 - **CLI** for scripts and compositor keybinds.
+
+## Screenshots
+
+<p align="center">
+  <img src="docs/media/editor-oled.png" alt="Nyxov clip editor (OLED theme)" width="800">
+</p>
+
+## Goals
+
+Fast and light on every system, by using what each platform already does best, without cutting features or a polished UI to get there.
+
+- **Native paths everywhere.** Windows: Windows.Graphics.Capture, WASAPI per-app audio, RegisterHotKey. Linux: the desktop's ScreenCast portal with zero-copy DMA-BUF frames, PipeWire per-app audio, the GlobalShortcuts portal (X11 and evdev as fallbacks).
+- **Hardware encoding.** NVENC on NVIDIA, VA-API on Linux and AMF or Quick Sync on Windows for AMD and Intel (AMD and Intel not tested yet). The replay buffer stays in memory as encoded video, not raw frames.
+- **Nothing in the game.** No overlay, no injection, no hooks: Nyxov records the screen the way the desktop shares it.
+- **A real app, not a debug panel.** Clip editor, per-app audio tracks, shrink to size, share links, a library, themes and 18 languages, on a GPU-drawn UI that costs nothing when its window is closed.
+- **Measured, not claimed.** Every performance number comes from a repeatable benchmark on both systems ([method](docs/BENCHMARKS.md)).
 
 ## Benchmarks
 
@@ -100,11 +127,20 @@ Older round (v0.1.0, Windows 11, Valorant Practice Range with some background ap
 
 Game Bar was not measured: its background recording never started with Valorant.
 
-## Screenshots
+## Supported systems
 
-<p align="center">
-  <img src="docs/media/editor-oled.png" alt="Nyxov clip editor (OLED theme)" width="800">
-</p>
+- **Windows 11:** fully supported, same features as Linux. Tested on one PC (RTX 2060). AMD and Intel encoding (AMF, Quick Sync) is not tested yet.
+- **Linux desktops:** developed on CachyOS with KDE Plasma. Tested on KDE Plasma 6.8, GNOME 51, Hyprland 0.57, sway 1.12 and Cinnamon 6.8 (X11), all on CachyOS with an NVIDIA GPU. Other desktops are not tested yet. Distributions: see [Install](#install).
+- **GPUs:** NVIDIA GTX 16xx and RTX 20xx and newer (NVENC, tested). AMD RX 5000 and newer and Intel (VA-API on Linux) are not tested yet. A PC with no supported GPU records on the CPU (libx264) and shows a warning.
+- **More detail:** [FAQ](FAQ.md#which-gpus-are-supported) and [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
+
+## Privacy
+
+Nyxov works fully offline. It has no account, no telemetry and no ads, and your clips stay on your PC.
+
+It uses the network only for:
+- **Update checks:** one request a day to the GitHub API. Pick **Never check** in Settings to turn them off.
+- **Uploads you start:** a Litterbox, Catbox or Gofile link.
 
 ## Install
 
@@ -144,7 +180,7 @@ Clips and settings are never deleted: they stay in your clips folder and in `~/.
 
 ## CLI
 
-Clips go to `Videos/Nyxov` in your home folder. You can also drive Nyxov from a terminal or PowerShell:
+You can drive Nyxov from a terminal or PowerShell:
 
 ```sh
 nyxov clip                          # save the buffer as a clip
@@ -166,6 +202,7 @@ Setting the save key on Wayland desktops: see [docs/INSTALL.md](docs/INSTALL.md#
 - Bug reports: in the app use **Settings → System & About → Copy report** or **Save report** (same as `nyxov doctor --report`). It hides your home path and user name. Add the log files from **Open logs folder** if asked
 - Contributing guide: [CONTRIBUTING.md](CONTRIBUTING.md)
 - Help make it faster: review our [optimizations](docs/OPTIMIZATIONS.md#help-wanted), propose new ones, and report performance or compatibility problems (OS, desktop, GPU, driver, `nyxov doctor --report`, numbers) in [issues](https://github.com/spizganed/nyxov/issues).
+- How it works, tech stack and goals: [docs/TECH.md](docs/TECH.md)
 - Architecture and internals: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - Security reports: [SECURITY.md](SECURITY.md)
 

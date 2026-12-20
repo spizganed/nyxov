@@ -30,9 +30,9 @@ Per-GPU defaults live in `profiles/gpus/`. Pull requests are welcome. See `CONTR
 
 All benchmark numbers so far come from one PC: Ryzen 5 5600X, RTX 2060, Windows 11 and CachyOS with KDE Plasma. AMD and Intel GPUs have not been measured yet. If you run one, a `nyxov doctor --report` file in an issue helps the most.
 
-## Why does Nyxov save as MKV by default?
+## Why are clips MP4 and recordings MKV?
 
-MKV survives a crash during a buffer flush. It also holds many Opus audio tracks. Trim and track mute use stream copy, so they do not re-encode. Use Shrink to make a small MP4, MKV or WebM file for sharing.
+Clips get shared, and MP4 plays almost everywhere. They are fragmented MP4, so a clip still plays if the save is cut off. Full recordings are MKV: a recording cut off by a crash or a power loss still plays. Both hold many Opus audio tracks, and trim and track mute do not re-encode. You can switch clips to MKV in Settings. Use Shrink to make a small file for sharing.
 
 ## Privacy and uploads
 
