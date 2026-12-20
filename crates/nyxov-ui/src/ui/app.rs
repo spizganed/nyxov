@@ -35,8 +35,9 @@ use crate::daemon::{self, DaemonState, FooterAction, Tone};
 use crate::files;
 use crate::i18n::{self, Language, t, tf};
 use crate::library::{
-    self, Arrow, Clip, Filter, ScanError, SortKey, card_detail, card_width, detail_line,
-    format_duration, grid_columns, grid_rows, grid_step,
+    self, Arrow, Clip, DatePreset, Filter, Format, LengthRange, LibraryFilters, ScanError,
+    SizeRange, SortKey, card_detail, card_width, detail_line, format_duration, grid_columns,
+    grid_rows, grid_step,
 };
 use crate::prefs::{CloseAction, Prefs};
 use crate::setup::{Category, Step};
@@ -154,6 +155,13 @@ pub struct NyxovApp {
     search: Entity<InputState>,
     query: String,
     filter: Filter,
+    filters: LibraryFilters,
+    filters_open: bool,
+    date_from_input: Entity<InputState>,
+    date_to_input: Entity<InputState>,
+    /// Distinct game labels from clips in the library, sorted by count desc.
+    /// Rebuilt when clips or game tags change (never per keystroke or frame).
+    game_counts: Vec<(String, usize)>,
     /// The title field of the clip that is being renamed.
     rename_input: Entity<InputState>,
     rename: Option<Rename>,
@@ -206,7 +214,7 @@ pub struct NyxovApp {
     _setup_events: Option<gpui_kit::Subscription>,
     _tasks: Vec<Task<()>>,
     _stage_events: gpui_kit::Subscription,
-    _field_events: [gpui_kit::Subscription; 2],
+    _field_events: [gpui_kit::Subscription; 4],
     _focus_lost: gpui_kit::Subscription,
 }
 
@@ -284,6 +292,34 @@ impl NyxovApp {
                 _ => {}
             },
         );
+        let date_from_input = cx.new(|cx| InputState::new(window, cx).placeholder("YYYY-MM-DD"));
+        let date_from_events = cx.subscribe_in(
+            &date_from_input,
+            window,
+            |this, input, ev: &InputEvent, _, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    let parsed = library::parse_date(&input.read(cx).value());
+                    if this.filters.date_from != parsed {
+                        this.filters.date_from = parsed;
+                        this.refilter(cx);
+                    }
+                }
+            },
+        );
+        let date_to_input = cx.new(|cx| InputState::new(window, cx).placeholder("YYYY-MM-DD"));
+        let date_to_events = cx.subscribe_in(
+            &date_to_input,
+            window,
+            |this, input, ev: &InputEvent, _, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    let parsed = library::parse_date(&input.read(cx).value());
+                    if this.filters.date_to != parsed {
+                        this.filters.date_to = parsed;
+                        this.refilter(cx);
+                    }
+                }
+            },
+        );
         let rename_input = cx.new(|cx| InputState::new(window, cx));
         let rename_events = cx.subscribe_in(
             &rename_input,
@@ -341,8 +377,12 @@ impl NyxovApp {
                             crate::ui::startup_mark("all thumbs done");
                         }
                         let has_duration = meta.duration.is_some();
+                        let has_game = meta.game.is_some();
                         this.meta.insert(meta.path.clone(), meta);
-                        if has_duration {
+                        if has_game {
+                            this.refresh_game_counts();
+                        }
+                        if has_duration || has_game {
                             this.refresh_shown(cx);
                         }
                         this.refresh_stage_title(cx);
@@ -415,6 +455,11 @@ impl NyxovApp {
             search,
             query: String::new(),
             filter: Filter::All,
+            filters: LibraryFilters::default(),
+            filters_open: false,
+            date_from_input,
+            date_to_input,
+            game_counts: Vec::new(),
             rename_input,
             rename: None,
             toast: None,
@@ -450,7 +495,12 @@ impl NyxovApp {
             _setup_events: None,
             _tasks: tasks,
             _stage_events: stage_events,
-            _field_events: [search_events, rename_events],
+            _field_events: [
+                search_events,
+                rename_events,
+                date_from_events,
+                date_to_events,
+            ],
             _focus_lost: focus_lost,
             opts,
         };
@@ -501,11 +551,22 @@ impl NyxovApp {
         library::game_label(clip, tag, &self.opts.save_dir)
     }
 
+    /// Rebuild cached game label counts from current clips and metadata.
+    fn refresh_game_counts(&mut self) {
+        let save_dir = &self.opts.save_dir;
+        self.game_counts = library::game_counts(&self.clips, |clip| {
+            let tag = self.meta.get(&clip.path).and_then(|m| m.game.as_deref());
+            library::game_label(clip, tag, save_dir)
+        });
+    }
+
     fn refresh_shown(&mut self, cx: &mut Context<Self>) {
         let mut shown = library::arrange(
             &self.clips,
             self.prefs.sort,
             &self.query,
+            &self.filters,
+            SystemTime::now(),
             |c| self.meta.get(&c.path).and_then(|m| m.duration),
             |c| self.game_of(c),
         );
@@ -1253,6 +1314,7 @@ impl NyxovApp {
         };
         self.meta.retain(|p, _| same(p));
         self.requested.retain(|p| same(p));
+        self.refresh_game_counts();
         // What is on screen first (the thumbnails queue is FIFO), then the rest.
         let first_scan = self.thumb_counts.0 == 0;
         let mut shown = vec![false; self.clips.len()];
@@ -1620,6 +1682,39 @@ impl NyxovApp {
         self.refilter(cx);
     }
 
+    fn toggle_game_filter(&mut self, game: String, cx: &mut Context<Self>) {
+        if !self.filters.games.remove(&game) {
+            self.filters.games.insert(game);
+        }
+        self.refilter(cx);
+    }
+
+    fn clear_game_filters(&mut self, cx: &mut Context<Self>) {
+        if !self.filters.games.is_empty() {
+            self.filters.games.clear();
+            self.refilter(cx);
+        }
+    }
+
+    fn clear_advanced_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.filters.clear_advanced();
+        self.date_from_input
+            .update(cx, |s, cx| s.set_value("", window, cx));
+        self.date_to_input
+            .update(cx, |s, cx| s.set_value("", window, cx));
+        self.refilter(cx);
+    }
+
+    fn clear_all_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.filter = Filter::All;
+        self.filters.clear_all();
+        self.date_from_input
+            .update(cx, |s, cx| s.set_value("", window, cx));
+        self.date_to_input
+            .update(cx, |s, cx| s.set_value("", window, cx));
+        self.clear_search(window, cx);
+    }
+
     pub fn set_sort(&mut self, sort: SortKey, cx: &mut Context<Self>) {
         self.prefs.sort = sort;
         self.refilter(cx);
@@ -1842,6 +1937,7 @@ impl NyxovApp {
         self.clips.retain(|c| c.path != path);
         self.meta.remove(&path);
         self.requested.remove(&path);
+        self.refresh_game_counts();
         if self.rename.as_ref().is_some_and(|r| r.path == path) {
             self.rename = None;
         }
@@ -1998,6 +2094,7 @@ impl NyxovApp {
         if self.selected.as_deref() == Some(old) {
             self.selected = Some(new.clone());
         }
+        self.refresh_game_counts();
         self.refresh_shown(cx);
         self.rescan(cx);
         if self.stage_shows(old, cx) {
@@ -2130,6 +2227,26 @@ impl NyxovApp {
             Segment::new(t("Starred"), t("Show favorite clips only")),
             Segment::new(t("Edits"), t("Show saved edits only")),
         ];
+        let adv_count = self.filters.advanced_count();
+        let filters_label = if adv_count > 0 {
+            tf("Filters ({0})", &[&adv_count])
+        } else {
+            t("Filters").to_string()
+        };
+        let filters_btn = Button::new("filters-toggle")
+            .outline()
+            .label(filters_label)
+            .icon(IconName::ChevronDown)
+            .text_color(if adv_count > 0 || self.filters_open {
+                look.c(|p| p.text)
+            } else {
+                look.c(|p| p.text_muted)
+            })
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.filters_open = !this.filters_open;
+                cx.notify();
+            }));
+        let has_any_filter = !self.filters.is_empty();
         h_flex()
             .id("library-header")
             .flex_shrink_0()
@@ -2153,6 +2270,18 @@ impl NyxovApp {
                 move |ix, _, cx| entity.update(cx, |this, cx| this.set_filter(filters[ix], cx)),
             ))
             .child(div().flex_1())
+            .when(has_any_filter, |el| {
+                el.child(
+                    Button::new("filters-clear-bar")
+                        .ghost()
+                        .label(t("Clear"))
+                        .text_color(look.c(|p| p.text_muted))
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.clear_all_filters(window, cx)),
+                        ),
+                )
+            })
+            .child(filters_btn)
             .child(sort)
             .child(
                 div()
@@ -2172,6 +2301,266 @@ impl NyxovApp {
                     .test_support(),
             )
             .test_support()
+    }
+
+    /// Game/app filter row built strictly from clip labels in the library.
+    /// Shows chips (up to 8) or a compact multi-select dropdown when many.
+    fn render_game_chips(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.game_counts.is_empty() {
+            return None;
+        }
+        let all_active = self.filters.games.is_empty();
+        if self.game_counts.len() > 8 {
+            let selected_n = self.filters.games.len();
+            let label = if selected_n > 0 {
+                tf("Games ({0})", &[&selected_n])
+            } else {
+                t("Games").to_string()
+            };
+            let entity = cx.entity();
+            let items = self.game_counts.clone();
+            let selected = self.filters.games.clone();
+            let dropdown = Button::new("games-dropdown")
+                .outline()
+                .small()
+                .label(label)
+                .icon(IconName::ChevronDown)
+                .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
+                    let entity = entity.clone();
+                    let items = items.clone();
+                    let selected = selected.clone();
+                    let menu = menu.item(
+                        gpui_kit::component::menu::PopupMenuItem::element({
+                            let all_active = selected.is_empty();
+                            move |_, cx| {
+                                let look = *Look::global(cx);
+                                h_flex()
+                                    .gap(space::SM)
+                                    .py(space::XS)
+                                    .text_size(text::BODY)
+                                    .text_color(look.c(|p| p.text))
+                                    .child(
+                                        div()
+                                            .w(size::ICON)
+                                            .flex_shrink_0()
+                                            .when(all_active, |el| {
+                                                el.child(Icon::new(IconName::Check).small())
+                                            }),
+                                    )
+                                    .child(t("All"))
+                            }
+                        })
+                        .on_click({
+                            let entity = entity.clone();
+                            move |_, _, cx| {
+                                entity.update(cx, |this, cx| this.clear_game_filters(cx))
+                            }
+                        }),
+                    );
+                    items.into_iter().fold(menu, |menu, (name, count)| {
+                        let checked = selected.contains(&name);
+                        let toggle_name = name.clone();
+                        let entity = entity.clone();
+                        menu.item(
+                            gpui_kit::component::menu::PopupMenuItem::element(move |_, cx| {
+                                let look = *Look::global(cx);
+                                h_flex()
+                                    .gap(space::SM)
+                                    .py(space::XS)
+                                    .text_size(text::BODY)
+                                    .text_color(look.c(|p| p.text))
+                                    .child(
+                                        div().w(size::ICON).flex_shrink_0().when(checked, |el| {
+                                            el.child(Icon::new(IconName::Check).small())
+                                        }),
+                                    )
+                                    .child(format!("{name} \u{b7} {count}"))
+                            })
+                            .on_click(move |_, _, cx| {
+                                let n = toggle_name.clone();
+                                entity.update(cx, |this, cx| this.toggle_game_filter(n, cx));
+                            }),
+                        )
+                    })
+                });
+            return Some(
+                h_flex()
+                    .id("game-chips")
+                    .flex_shrink_0()
+                    .px(space::XL)
+                    .pb(space::SM)
+                    .gap(space::XS)
+                    .child(dropdown)
+                    .when(!all_active, |el| {
+                        el.child(
+                            filter_chip("game-chip-all", t("All").into(), false, look).on_click(
+                                cx.listener(|this, _, _, cx| this.clear_game_filters(cx)),
+                            ),
+                        )
+                    })
+                    .test_support()
+                    .into_any_element(),
+            );
+        }
+        let mut row = h_flex()
+            .id("game-chips")
+            .flex_shrink_0()
+            .flex_wrap()
+            .px(space::XL)
+            .pb(space::SM)
+            .gap(space::XS)
+            .child(
+                filter_chip("game-chip-all", t("All").into(), all_active, look)
+                    .on_click(cx.listener(|this, _, _, cx| this.clear_game_filters(cx)))
+                    .test_support(),
+            );
+        for (ix, (name, count)) in self.game_counts.iter().enumerate() {
+            let active = self.filters.games.contains(name);
+            let toggle_name = name.clone();
+            row = row.child(
+                filter_chip(
+                    ("game-chip", ix),
+                    format!("{name} \u{b7} {count}"),
+                    active,
+                    look,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.toggle_game_filter(toggle_name.clone(), cx);
+                }))
+                .test_support(),
+            );
+        }
+        Some(row.test_support().into_any_element())
+    }
+
+    /// Collapsed advanced filters panel (Date, Length, Size, Format).
+    fn render_filters_panel(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.filters_open {
+            return None;
+        }
+        let mut date_row = h_flex()
+            .gap(space::XS)
+            .items_center()
+            .flex_wrap()
+            .child(filter_group_label(t("Date"), look));
+        for (ix, &preset) in DatePreset::ALL.iter().enumerate() {
+            let active = self.filters.dates.contains(&preset);
+            date_row = date_row.child(
+                filter_chip(("date-chip", ix), preset.label().into(), active, look).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        if !this.filters.dates.remove(&preset) {
+                            this.filters.dates.insert(preset);
+                        }
+                        this.refilter(cx);
+                    }),
+                ),
+            );
+        }
+        date_row = date_row
+            .child(
+                div()
+                    .w(rems(7.2))
+                    .child(Input::new(&self.date_from_input).id("date-from")),
+            )
+            .child(
+                div()
+                    .text_size(text::DETAIL)
+                    .text_color(look.c(|p| p.text_muted))
+                    .child(t("To")),
+            )
+            .child(
+                div()
+                    .w(rems(7.2))
+                    .child(Input::new(&self.date_to_input).id("date-to")),
+            );
+
+        let mut length_row = h_flex()
+            .gap(space::XS)
+            .items_center()
+            .child(filter_group_label(t("Length"), look));
+        for (ix, &range) in LengthRange::ALL.iter().enumerate() {
+            let active = self.filters.lengths.contains(&range);
+            length_row = length_row.child(
+                filter_chip(("length-chip", ix), range.label().into(), active, look).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        if !this.filters.lengths.remove(&range) {
+                            this.filters.lengths.insert(range);
+                        }
+                        this.refilter(cx);
+                    }),
+                ),
+            );
+        }
+
+        let mut size_row = h_flex()
+            .gap(space::XS)
+            .items_center()
+            .child(filter_group_label(t("Size"), look));
+        for (ix, &range) in SizeRange::ALL.iter().enumerate() {
+            let active = self.filters.sizes.contains(&range);
+            size_row = size_row.child(
+                filter_chip(("size-chip", ix), range.label().into(), active, look).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        if !this.filters.sizes.remove(&range) {
+                            this.filters.sizes.insert(range);
+                        }
+                        this.refilter(cx);
+                    }),
+                ),
+            );
+        }
+
+        let mut format_row = h_flex()
+            .gap(space::XS)
+            .items_center()
+            .child(filter_group_label(t("Format"), look));
+        for (ix, &fmt) in Format::ALL.iter().enumerate() {
+            let active = self.filters.formats.contains(&fmt);
+            format_row = format_row.child(
+                filter_chip(("format-chip", ix), fmt.label().into(), active, look).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        if !this.filters.formats.remove(&fmt) {
+                            this.filters.formats.insert(fmt);
+                        }
+                        this.refilter(cx);
+                    }),
+                ),
+            );
+        }
+
+        let clear_disabled = self.filters.advanced_count() == 0;
+        Some(
+            h_flex()
+                .id("filters-panel")
+                .flex_shrink_0()
+                .flex_wrap()
+                .mx(space::XL)
+                .mb(space::SM)
+                .px(space::MD)
+                .py(space::SM)
+                .gap(space::MD)
+                .bg(look.c(|p| p.panel))
+                .border_1()
+                .border_color(look.c(|p| p.tick))
+                .rounded(size::RADIUS_LG)
+                .child(date_row)
+                .child(length_row)
+                .child(size_row)
+                .child(format_row)
+                .when(!clear_disabled, |el| {
+                    el.child(
+                        Button::new("filters-clear")
+                            .ghost()
+                            .small()
+                            .label(t("Clear"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.clear_advanced_filters(window, cx);
+                            })),
+                    )
+                })
+                .test_support()
+                .into_any_element(),
+        )
     }
 
     /// The bar of a multi-selection. It floats over the bottom of the
@@ -2341,6 +2730,7 @@ impl NyxovApp {
                         Ok(()) => {
                             this.clips.retain(|c| c.path != path);
                             this.meta.remove(&path);
+                            this.refresh_game_counts();
                             this.requested.remove(&path);
                             if this.rename.as_ref().is_some_and(|r| r.path == path) {
                                 this.rename = None;
@@ -2447,23 +2837,24 @@ impl NyxovApp {
                     Button::new("clear-filters")
                         .outline()
                         .label(t("Clear filters"))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.filter = Filter::All;
-                            this.clear_search(window, cx)
-                        })),
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.clear_all_filters(window, cx)),
+                        ),
                 )
                 .test_support()
                 .into_any_element(),
             _ => self.render_grid(look, window, cx),
         };
+        let show_controls = self.library == Library::Ready && !self.clips.is_empty();
         v_flex()
             .id("library")
             .relative()
             .size_full()
-            .when(
-                self.library == Library::Ready && !self.clips.is_empty(),
-                |el| el.child(self.render_library_toolbar(look, cx)),
-            )
+            .when(show_controls, |el| {
+                el.child(self.render_library_toolbar(look, cx))
+                    .children(self.render_game_chips(look, cx))
+                    .children(self.render_filters_panel(look, cx))
+            })
             .child(body)
             .children(self.render_pick_bar(look, cx))
             .into_any_element()
@@ -3642,6 +4033,42 @@ fn card_thumb(
 }
 
 /// Size and date under the title of a card.
+fn filter_group_label(label: &'static str, look: &Look) -> impl IntoElement {
+    div()
+        .text_size(text::DETAIL)
+        .text_color(look.c(|p| p.text_muted))
+        .mr(space::XXS)
+        .child(label)
+}
+
+fn filter_chip(
+    id: impl Into<gpui_kit::ElementId>,
+    label: String,
+    active: bool,
+    look: &Look,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let accent = look.c(|p| p.signal);
+    let bg = if active { accent } else { look.c(|p| p.panel) };
+    let border = if active { accent } else { look.c(|p| p.tick) };
+    let fg = if active {
+        look.on_accent()
+    } else {
+        look.c(|p| p.text)
+    };
+    div()
+        .id(id)
+        .px(space::SM)
+        .py(space::XXS)
+        .rounded(size::RADIUS)
+        .border_1()
+        .border_color(border)
+        .bg(bg)
+        .text_size(text::DETAIL)
+        .text_color(fg)
+        .cursor_pointer()
+        .child(label)
+}
+
 fn card_detail_line(clip: &Clip, game: Option<&str>, look: &Look) -> impl IntoElement {
     div()
         .truncate()
