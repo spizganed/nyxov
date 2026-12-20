@@ -289,9 +289,11 @@ Nyxov is MIT. The Windows installer and the Linux packages (AppImage, deb, rpm, 
 
 ### How do I report a bug?
 
-**TL;DR:** Open Settings > System & About, press **Copy report**, and paste it into a GitHub issue.
+**TL;DR:** Open Settings > System & About, press **Copy report**, and paste it into a GitHub issue. For more detail, use Troubleshooting under Capture & Video.
 
 Open Settings > System & About and press **Copy report** (or **Save report**). The same report comes from `nyxov doctor --report`. It redacts your home path and user name. Paste it into a [GitHub issue](https://github.com/spizganed/nyxov/issues). Check [KNOWN_ISSUES.md](KNOWN_ISSUES.md) first.
+
+For a bug that needs more detail, open Settings > Capture & Video > **Troubleshooting**, raise **Log detail**, reproduce the problem, then press **Copy debug report**. These switches can make recording slower or fail. Press the reset arrow next to each one when you are done. (Not tested yet on every OS.)
 
 ## 9. Engineering decisions
 

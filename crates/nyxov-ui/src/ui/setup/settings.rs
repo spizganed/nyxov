@@ -495,6 +495,273 @@ impl Setup {
         ]
     }
 
+    /// A `[debug]` switch. The default position clears the key.
+    #[allow(clippy::too_many_arguments)]
+    fn debug_switch(
+        &self,
+        id: &'static str,
+        title: &'static str,
+        desc: &'static str,
+        on: bool,
+        set: fn(&mut nyxov_core::config::DebugConfig, bool),
+        default: bool,
+        is_set: bool,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let switch = Switch::new(id)
+            .checked(on)
+            .label(on_off(on))
+            .on_click(cx.listener(move |this, on: &bool, _, cx| {
+                let on = *on;
+                this.edit(cx, |c| set(&mut c.debug, on));
+            }));
+        setting_row(
+            title,
+            Some(desc.into()),
+            self.with_revert(
+                switch,
+                id,
+                is_set,
+                move |this, cx| this.edit(cx, |c| set(&mut c.debug, default)),
+                cx,
+            ),
+            look,
+        )
+        .into_any_element()
+    }
+
+    /// The error of a free-text `[debug]` key, if it is not `key=value,...`.
+    pub(super) fn debug_text_error(&self, key: &str) -> Option<&'static str> {
+        let text = match key {
+            "nvenc" => &self.draft.debug.nvenc,
+            "opus" => &self.draft.debug.opus,
+            _ => &self.draft.debug.prio,
+        };
+        let bad = text.as_deref().is_some_and(|t| {
+            t.split(',')
+                .map(str::trim)
+                .filter(|e| !e.is_empty())
+                .any(|e| e.split_once('=').is_none_or(|(k, _)| k.trim().is_empty()))
+        });
+        bad.then_some(t("Use key=value, separated by commas."))
+    }
+
+    /// The collapsed Troubleshooting group: the `[debug]` table and the
+    /// debug report.
+    fn troubleshooting_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let open = self.troubleshooting;
+        let d = &self.draft.debug;
+        let entity = cx.entity();
+        let levels = ["error", "warn", "info", "debug", "trace"];
+        let level = segmented(
+            "log-level",
+            levels
+                .iter()
+                .map(|l| Segment::new(*l, t("Log detail")))
+                .collect(),
+            levels
+                .iter()
+                .position(|l| d.log_level.as_deref() == Some(*l)),
+            size::SEGMENT_WIDE_W,
+            look,
+            move |ix, _, cx| {
+                entity.update(cx, |this, cx| {
+                    this.edit(cx, |c| c.debug.log_level = Some(levels[ix].into()))
+                });
+            },
+        );
+        let level = self.with_revert(
+            level,
+            "log-level",
+            d.log_level.is_some(),
+            |this, cx| this.edit(cx, |c| c.debug.log_level = None),
+            cx,
+        );
+        let mut rows = vec![
+            note(
+                t("For bug reports. Can make recording slower or fail."),
+                look,
+            )
+            .into_any_element(),
+            setting_row(
+                t("Log detail"),
+                Some(t("More detail fills the log faster.").into()),
+                level,
+                look,
+            )
+            .into_any_element(),
+        ];
+        if cfg!(windows) {
+            let entity = cx.entity();
+            let backends = ["wgc", "dxgi"];
+            let capture = segmented(
+                "debug-capture",
+                vec![
+                    Segment::new("WGC", t("Windows Graphics Capture")),
+                    Segment::new("DXGI", t("Desktop Duplication")),
+                ],
+                backends
+                    .iter()
+                    .position(|b| d.capture.as_deref() == Some(*b)),
+                size::SEGMENT_W,
+                look,
+                move |ix, _, cx| {
+                    entity.update(cx, |this, cx| {
+                        this.edit(cx, |c| c.debug.capture = Some(backends[ix].into()))
+                    });
+                },
+            );
+            let capture = self.with_revert(
+                capture,
+                "debug-capture",
+                d.capture.is_some(),
+                |this, cx| this.edit(cx, |c| c.debug.capture = None),
+                cx,
+            );
+            rows.push(
+                setting_row(
+                    t("Capture method"),
+                    Some(t("Windows only.").into()),
+                    capture,
+                    look,
+                )
+                .into_any_element(),
+            );
+        }
+        rows.push(self.debug_switch(
+            "debug-gpu-frames",
+            t("Keep frames on the GPU"),
+            t("Off copies every frame through the CPU."),
+            d.gpu_frames.unwrap_or(true),
+            |d, on| d.gpu_frames = (!on).then_some(false),
+            true,
+            d.gpu_frames.is_some(),
+            look,
+            cx,
+        ));
+        rows.push(self.debug_switch(
+            "debug-nv12",
+            t("Convert to NV12 on the GPU"),
+            t("Experimental colour path."),
+            d.nv12 == Some(true),
+            |d, on| d.nv12 = on.then_some(true),
+            false,
+            d.nv12.is_some(),
+            look,
+            cx,
+        ));
+        for (key, title, desc) in [
+            (
+                "nvenc",
+                t("Encoder options"),
+                t("key=value list for the encoder."),
+            ),
+            (
+                "opus",
+                t("Audio codec options"),
+                t("key=value list for Opus."),
+            ),
+            (
+                "prio",
+                t("Thread priority"),
+                t("For example capture=-5,encode=-5."),
+            ),
+        ] {
+            let Some((_, input)) = self.inputs.debug_text.iter().find(|(k, _)| *k == key) else {
+                continue;
+            };
+            let set = match key {
+                "nvenc" => d.nvenc.is_some(),
+                "opus" => d.opus.is_some(),
+                _ => d.prio.is_some(),
+            };
+            let error = self.debug_text_error(key);
+            let control = v_flex()
+                .items_end()
+                .gap(space::XS)
+                .child(
+                    div()
+                        .w(size::SEGMENT_WIDE_W)
+                        .child(Input::new(input).id(SharedString::from(format!("debug-{key}")))),
+                )
+                .when_some(error, |el, e| {
+                    el.child(error_line(
+                        SharedString::from(format!("debug-{key}-error")),
+                        e,
+                        look,
+                    ))
+                });
+            let control = self.with_revert(
+                control,
+                match key {
+                    "nvenc" => "debug-nvenc",
+                    "opus" => "debug-opus",
+                    _ => "debug-prio",
+                },
+                set,
+                move |this, cx| {
+                    this.edit(cx, |c| *super::debug_text(&mut c.debug, key) = None);
+                    this.sync_inputs = true;
+                },
+                cx,
+            );
+            rows.push(setting_row(title, Some(desc.into()), control, look).into_any_element());
+        }
+        rows.push(
+            h_flex()
+                .flex_wrap()
+                .gap(space::SM)
+                .child(
+                    Button::new("copy-debug-report")
+                        .outline()
+                        .icon(IconName::Copy)
+                        .label(if self.diagnostics_copied {
+                            t("Copied")
+                        } else {
+                            t("Copy debug report")
+                        })
+                        .tooltip(t(
+                            "Copy the full report (logs, config, GPU, newest clip) to the clipboard",
+                        ))
+                        .disabled(self.diagnostics_busy)
+                        .on_click(cx.listener(|this, _, _, cx| this.export_report(false, cx))),
+                )
+                .when_some(self.diagnostics_error.clone(), |el, e| {
+                    el.child(error_line("debug-report-error", e, look))
+                })
+                .into_any_element(),
+        );
+        vec![
+            Button::new("troubleshooting-toggle")
+                .ghost()
+                .small()
+                .icon(if open {
+                    IconName::ChevronDown
+                } else {
+                    IconName::ChevronRight
+                })
+                .label(t("Troubleshooting"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.troubleshooting = !open;
+                    cx.notify();
+                }))
+                .into_any_element(),
+            Collapsible::new()
+                .motion_id("troubleshooting-drawer")
+                .open(open)
+                .content(
+                    v_flex()
+                        .id("troubleshooting-body")
+                        .w_full()
+                        .gap(space::MD)
+                        .children(rows)
+                        .test_support(),
+                )
+                .into_any_element(),
+        ]
+    }
+
     /// A number field with its unit and, after the user left it, its error.
     fn num_input(
         &self,
@@ -1915,6 +2182,12 @@ impl Setup {
                     "gpu-card",
                     t("Graphics card (GPU)"),
                     self.gpu_rows(look, cx),
+                    look,
+                ),
+                card(
+                    "troubleshooting-card",
+                    t("Troubleshooting"),
+                    self.troubleshooting_rows(look, cx),
                     look,
                 ),
             ],
