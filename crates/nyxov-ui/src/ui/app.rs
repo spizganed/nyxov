@@ -1057,7 +1057,8 @@ impl NyxovApp {
 
     /// Set the daemon state (the poller and tests call it).
     pub fn on_daemon(&mut self, state: DaemonState, cx: &mut Context<Self>) {
-        if matches!(state, DaemonState::Outdated(_)) {
+        // A `--bench` run only measures: it never stops or starts a daemon.
+        if matches!(state, DaemonState::Outdated(_)) && self.opts.bench.is_none() {
             match self.replacing_daemon {
                 None => return self.replace_outdated_daemon(cx),
                 Some(true) => return,
