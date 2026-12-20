@@ -1,0 +1,72 @@
+name: ffmpeg
+
+# Builds the Nyxov FFmpeg bundle (tools/ffmpeg) and uploads it to the
+# prerelease deps-nyxov-ffmpeg-<rev>. Run by hand after changing
+# tools/ffmpeg/versions.env or build.sh. ci.yml and release.yml do not use it yet.
+on:
+  workflow_dispatch:
+    inputs:
+      rev:
+        description: "Bundle revision, for example 9.1-r1"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        os: [linux, windows]
+    runs-on: ubuntu-latest
+    container: public.ecr.aws/docker/library/debian:12@sha256:33fc44453a598baa52b37ff6508fda79efcf6a2accca7c211eb59251ced5c300
+    env:
+      OUT: /tmp/nyxov-ffmpeg
+      REV: ${{ inputs.rev }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: tools/ffmpeg/build.sh ${{ matrix.os }}
+      - name: Pack
+        run: |
+          case "$REV" in *[!0-9A-Za-z.+-]*|"") echo "bad rev $REV"; exit 1;; esac
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends zstd zip
+          name="nyxov-ffmpeg-$REV-${{ matrix.os }}-x86_64"
+          mkdir -p assets
+          if [ "${{ matrix.os }}" = linux ]; then
+            tar -C "$OUT" --zstd -cf "assets/$name.tar.zst" .
+          else
+            (cd "$OUT" && zip -qr "$GITHUB_WORKSPACE/assets/$name.zip" .)
+          fi
+          # The GPL source offer: every pinned source tarball plus the build script.
+          tar -C /tmp/rffmpeg-work -cf "assets/$name-source.tar" dl
+          tar -rf "assets/$name-source.tar" tools/ffmpeg
+          xz -T0 "assets/$name-source.tar"
+          cp "$OUT/BUILDINFO" "assets/$name-BUILDINFO.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ffmpeg-${{ matrix.os }}
+          path: assets/
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REV: ${{ inputs.rev }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Upload to the prerelease
+        run: |
+          cd assets
+          sha256sum -- * > SHA256SUMS
+          tag="deps-nyxov-ffmpeg-$REV"
+          gh release view "$tag" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1 ||
+            gh release create "$tag" -R "$GITHUB_REPOSITORY" --prerelease --latest=false \
+              --target "$GITHUB_SHA" --title "FFmpeg bundle $REV" \
+              --notes "Built by tools/ffmpeg/build.sh at $GITHUB_SHA. Not an app release."
+          gh release upload "$tag" -R "$GITHUB_REPOSITORY" --clobber -- *
