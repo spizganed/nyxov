@@ -193,7 +193,7 @@ impl Importer {
         }
         Ok(GpuFrame {
             frame,
-            backend: Backend::Nvenc,
+            backend: self.backend,
             pts_ns,
         })
     }
@@ -201,6 +201,6 @@ impl Importer {
 
 impl std::fmt::Debug for Importer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Importer(D3D11 -> NVENC)")
+        write!(f, "Importer(D3D11 -> {:?})", self.backend)
     }
 }

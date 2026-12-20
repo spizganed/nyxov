@@ -37,6 +37,10 @@ pub const UPDATE_KEY: &[u8; 32] = include_bytes!("update_key.bin");
 const DAEMON_STOP_WAIT: Duration = Duration::from_secs(60);
 /// The binaries of the tarball. The install replaces them as a set.
 pub const BINARIES: [&str; 3] = ["nyxov-daemon", "nyxov-ui", "nyxov"];
+/// The folder of the tarball with the bundled FFmpeg libraries.
+const BUNDLE_LIBS: &str = "lib";
+/// The folder of the tarball with the licences, FFmpeg's among them.
+const BUNDLE_LICENSES: &str = "licenses";
 /// A file of the tarball that no package or build tree has next to the
 /// binaries.
 const TARBALL_MARK: &str = "nyxov-daemon.service";
@@ -783,10 +787,28 @@ fn swap_binaries_with<F>(out: &Path, dir: &Path, stage: &Path, mut rename: F) ->
 where
     F: FnMut(&Path, &Path) -> std::io::Result<()>,
 {
+    // Since 0.2.0 the binaries load the bundled FFmpeg from `lib/` next to
+    // them (RUNPATH), and `licenses/` holds its GPL licences: both belong to
+    // the set. Older archives have neither.
+    let names: Vec<&str> = BINARIES
+        .into_iter()
+        .chain(
+            [BUNDLE_LIBS, BUNDLE_LICENSES]
+                .into_iter()
+                .filter(|d| out.join(d).is_dir()),
+        )
+        .collect();
+    let remove = |path: &Path| {
+        let _ = if path.is_dir() {
+            fs::remove_dir_all(path)
+        } else {
+            fs::remove_file(path)
+        };
+    };
     let backup = stage.join("old");
     fs::create_dir(&backup).map_err(|e| tf("Cannot prepare backup: {0}", &[&e]))?;
     let mut backed_up = Vec::new();
-    for name in BINARIES {
+    for &name in &names {
         let dst = dir.join(name);
         match fs::rename(&dst, backup.join(name)) {
             Ok(()) => backed_up.push(name),
@@ -800,10 +822,10 @@ where
         }
     }
     let mut installed = Vec::new();
-    for name in BINARIES {
+    for &name in &names {
         if let Err(e) = rename(&out.join(name), &dir.join(name)) {
             for prev in installed.into_iter().rev() {
-                let _ = fs::remove_file(dir.join(prev));
+                remove(&dir.join(prev));
             }
             for prev in backed_up.into_iter().rev() {
                 let _ = fs::rename(backup.join(prev), dir.join(prev));
@@ -1395,6 +1417,36 @@ mod tests {
                 fs::read_to_string(dir.path().join(name)).unwrap(),
                 format!("{name} old")
             );
+        }
+    }
+
+    #[test]
+    fn tarball_swap_takes_the_bundled_libs_and_rolls_them_back() {
+        let lib = |root: &Path| root.join(BUNDLE_LIBS).join("libavcodec-nyxov.so.63");
+        for fail in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let stage = create_stage_dir(dir.path()).unwrap();
+            let out = stage.join("new");
+            fs::create_dir_all(out.join(BUNDLE_LIBS)).unwrap();
+            fs::create_dir(dir.path().join(BUNDLE_LIBS)).unwrap();
+            fs::write(lib(dir.path()), "old").unwrap();
+            fs::write(lib(&out), "new").unwrap();
+            for name in BINARIES {
+                fs::write(dir.path().join(name), "old").unwrap();
+                fs::write(out.join(name), "new").unwrap();
+            }
+            let r = swap_binaries_with(&out, dir.path(), &stage, |src, dst| {
+                if fail && dst.ends_with(BUNDLE_LIBS) {
+                    return Err(std::io::Error::other("blocked"));
+                }
+                fs::rename(src, dst)
+            });
+            assert_eq!(r.is_err(), fail);
+            let want = if fail { "old" } else { "new" };
+            assert_eq!(fs::read_to_string(lib(dir.path())).unwrap(), want);
+            for name in BINARIES {
+                assert_eq!(fs::read_to_string(dir.path().join(name)).unwrap(), want);
+            }
         }
     }
 

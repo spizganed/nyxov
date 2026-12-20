@@ -122,10 +122,10 @@ Both update themselves from inside the app. The AppImage runs on most distributi
 | System | Download | Install |
 | --- | --- | --- |
 | Arch, CachyOS, EndeavourOS, Manjaro | `nyxov.PKGBUILD` | The command below |
-| Debian 12+, Ubuntu 24.04+, Linux Mint 22 | `nyxov_<ver>_amd64.deb` | `sudo apt install ./nyxov_<ver>_amd64.deb` |
-| Fedora 40+ | `nyxov-<ver>-1.x86_64.rpm` | `sudo dnf install ./nyxov-<ver>-1.x86_64.rpm` |
+| Debian 12 and testing, Ubuntu 24.04 and 26.04, Linux Mint 22 | `nyxov_<ver>_amd64.deb` | `sudo apt install ./nyxov_<ver>_amd64.deb` |
+| Fedora 40, 44 and 45 | `nyxov-<ver>-1.x86_64.rpm` | `sudo dnf install ./nyxov-<ver>-1.x86_64.rpm` |
 
-The Linux packages bundle Nyxov's own FFmpeg build, so you need no distribution FFmpeg or RPM Fusion. We tested install, a daemon with a synthetic source, save, shrink and `nyxov doctor` in containers on these distributions. Capture on a real desktop is tested on CachyOS only (not tested yet on the others).
+The Linux packages bundle Nyxov's own FFmpeg build, so you need no distribution FFmpeg or RPM Fusion. We tested install, a daemon with a synthetic source, save, shrink and `nyxov doctor` in containers on these distributions. Capture on a real desktop is tested on CachyOS only (not tested yet on the others). Other versions with glibc 2.36+ and PipeWire 0.3.65+ should work too (not tested yet).
 
 - **Arch:** there is no AUR package yet (AUR sign-ups are locked). This builds a pacman package from the latest release with its dependencies; run it again to update:
   ```sh

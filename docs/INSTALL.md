@@ -37,7 +37,7 @@ chmod +x Nyxov-<ver>-x86_64.AppImage
 - On each start, the AppImage adds Nyxov to your app menu (`~/.local/share/applications/io.github.spizganed.Nyxov.desktop`) and links the `nyxov` command (`~/.local/bin/nyxov`), so `nyxov clip` and `nyxov doctor` work in a terminal. The save key needs the menu entry on Wayland. To remove Nyxov, delete the AppImage, those two files, and `~/.config/autostart/io.github.spizganed.Nyxov.Daemon.desktop`.
 - To run the daemon in the foreground manually, use `nyxov daemon`.
 
-### Debian 12+, Ubuntu 24.04+, Linux Mint 22 (`.deb`)
+### Debian 12 and testing, Ubuntu 24.04 and 26.04, Linux Mint 22 (`.deb`)
 
 The `.deb` bundles Nyxov's own FFmpeg in `/usr/lib/nyxov` (libraries suffixed `-nyxov`), so it does not touch the system FFmpeg. It needs glibc 2.36+ and PipeWire 0.3.65+.
 
@@ -49,7 +49,7 @@ sudo apt install ./nyxov_<ver>_amd64.deb
 
 We tested this install in containers on Debian 12, Debian testing, Ubuntu 24.04, Ubuntu 26.04 and Mint 22 (daemon with a synthetic source, save, shrink, `nyxov doctor`). Capture on a real desktop there is not tested yet.
 
-### Fedora 40+ (`.rpm`)
+### Fedora 40, 44 and 45 (`.rpm`)
 
 The `.rpm` bundles Nyxov's own FFmpeg in `/usr/lib/nyxov`, so you need no RPM Fusion. Install the package:
 

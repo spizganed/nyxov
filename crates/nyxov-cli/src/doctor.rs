@@ -505,19 +505,21 @@ fn probe_ffmpeg() -> FfmpegInfo {
             Some(dir) => (list_dir_sonames(&Path::new(&dir).join("usr/lib")), true),
             None => (ldconfig_sonames(), false),
         };
-        let mismatch = (!in_image)
+        let ldd = (!in_image)
             .then(|| {
                 let daemon = std::env::current_exe().ok()?.with_file_name("nyxov-daemon");
-                let ldd = run_cmd_path(Path::new("ldd"), &[daemon.to_str()?])?;
-                ffmpeg_mismatch(&ldd, &sonames)
+                run_cmd_path(Path::new("ldd"), &[daemon.to_str()?])
             })
-            .flatten();
-        let libs = mismatch.or_else(|| {
-            ffmpeg_libs_line(&sonames).map(|l| match in_image {
-                true => format!("{l} (bundled in the AppImage)"),
-                false => l,
-            })
-        });
+            .flatten()
+            .unwrap_or_default();
+        let libs = ffmpeg_mismatch(&ldd, &sonames)
+            .or_else(|| bundled_line(&ldd))
+            .or_else(|| {
+                ffmpeg_libs_line(&sonames).map(|l| match in_image {
+                    true => format!("{l} (bundled in the AppImage)"),
+                    false => l,
+                })
+            });
         match (libs, cli) {
             (Some(l), Some(c)) => FfmpegInfo {
                 version: format!("{l}; ffmpeg CLI {}", c.version),
@@ -568,11 +570,18 @@ const FFMPEG_LIBS: [&str; 6] = [
     "libswresample",
 ];
 
+/// After the library name: `.so.N`, or `-nyxov.so.N` for our bundle.
+#[cfg(any(not(target_os = "windows"), test))]
+fn so_suffix<'a>(name: &'a str, base: &str) -> Option<&'a str> {
+    let rest = name.strip_prefix(base)?;
+    rest.strip_prefix("-nyxov")
+        .unwrap_or(rest)
+        .strip_prefix(".so.")
+}
+
 #[cfg(any(not(target_os = "windows"), test))]
 fn is_av_lib(name: &str) -> bool {
-    FFMPEG_LIBS
-        .iter()
-        .any(|b| name.strip_prefix(b).is_some_and(|r| r.starts_with(".so.")))
+    FFMPEG_LIBS.iter().any(|b| so_suffix(name, b).is_some())
 }
 
 /// FFmpeg and PipeWire sonames from `ldconfig -p` output. 32-bit entries
@@ -594,10 +603,9 @@ fn parse_ldconfig(text: &str) -> Vec<String> {
 /// The highest `base.so.N` in `sonames`.
 #[cfg(any(not(target_os = "windows"), test))]
 fn newest_soname<'a>(sonames: &'a [String], base: &str) -> Option<&'a str> {
-    let prefix = format!("{base}.so.");
     sonames
         .iter()
-        .filter_map(|n| Some((n.strip_prefix(&prefix)?.parse::<u32>().ok()?, n.as_str())))
+        .filter_map(|n| Some((so_suffix(n, base)?.parse::<u32>().ok()?, n.as_str())))
         .max()
         .map(|(_, n)| n)
 }
@@ -612,7 +620,20 @@ fn ffmpeg_release(avcodec_major: u32) -> Option<u32> {
 
 #[cfg(any(not(target_os = "windows"), test))]
 fn avcodec_release(soname: &str) -> Option<u32> {
-    ffmpeg_release(soname.strip_prefix("libavcodec.so.")?.parse().ok()?)
+    ffmpeg_release(so_suffix(soname, "libavcodec")?.parse().ok()?)
+}
+
+/// The bundled FFmpeg that `ldd` resolved for the daemon (deb, rpm,
+/// tarball): `libavcodec-nyxov.so.63 (FFmpeg 9), bundled in /usr/lib/nyxov`.
+#[cfg(any(not(target_os = "windows"), test))]
+fn bundled_line(ldd: &str) -> Option<String> {
+    ldd.lines().find_map(|line| {
+        let (name, path) = line.trim().split_once(" => ")?;
+        name.starts_with("libavcodec-nyxov.so.").then_some(())?;
+        let dir = Path::new(path.split_whitespace().next()?).parent()?;
+        let release = avcodec_release(name).map_or(String::new(), |r| format!(" (FFmpeg {r})"));
+        Some(format!("{name}{release}, bundled in {}", dir.display()))
+    })
 }
 
 /// What the system offers: `libavcodec.so.62 (FFmpeg 8), libavformat.so.62, ...`.
@@ -639,9 +660,15 @@ fn ffmpeg_libs_line(sonames: &[String]) -> Option<String> {
 fn ffmpeg_mismatch(ldd: &str, sonames: &[String]) -> Option<String> {
     let mut parts = Vec::new();
     let mut release = None;
+    let mut bundle = false;
     for line in ldd.lines().filter(|l| l.contains("not found")) {
         let needed = line.split_whitespace().next()?;
         if !is_av_lib(needed) {
+            continue;
+        }
+        if needed.contains("-nyxov.so.") {
+            bundle = true;
+            parts.push(format!("needs {needed}"));
             continue;
         }
         let base = needed.split(".so.").next()?;
@@ -651,6 +678,12 @@ fn ffmpeg_mismatch(ldd: &str, sonames: &[String]) -> Option<String> {
     }
     if parts.is_empty() {
         return None;
+    }
+    if bundle {
+        return Some(format!(
+            "nyxov-daemon {} (the bundled FFmpeg is missing: reinstall Nyxov)",
+            parts.join("; ")
+        ));
     }
     let fix = match release {
         Some(r) => format!("install FFmpeg {r}"),
@@ -1516,6 +1549,34 @@ mod tests {
         assert_eq!(ffmpeg_release(64), None);
         assert_eq!(avcodec_release("libavcodec.so.62"), Some(8));
         assert_eq!(avcodec_release("libavutil.so.60"), None);
+    }
+
+    #[test]
+    fn reports_the_bundled_ffmpeg() {
+        let ldd = "\tlibavcodec-nyxov.so.63 => /usr/bin/../lib/nyxov/libavcodec-nyxov.so.63 (0x00007f)\n\
+\tlibz.so.1 => /usr/lib/libz.so.1 (0x00007f)\n";
+        assert_eq!(
+            bundled_line(ldd).as_deref(),
+            Some("libavcodec-nyxov.so.63 (FFmpeg 9), bundled in /usr/bin/../lib/nyxov")
+        );
+        assert_eq!(
+            bundled_line("\tlibavcodec.so.62 => /usr/lib/libavcodec.so.62\n"),
+            None
+        );
+        let missing = "\tlibavcodec-nyxov.so.63 => not found\n";
+        assert_eq!(
+            ffmpeg_mismatch(missing, &[]).as_deref(),
+            Some(
+                "nyxov-daemon needs libavcodec-nyxov.so.63 (the bundled FFmpeg is missing: reinstall Nyxov)"
+            )
+        );
+        let image = vec!["libavcodec-nyxov.so.63".to_string()];
+        assert_eq!(
+            newest_soname(&image, "libavcodec"),
+            Some("libavcodec-nyxov.so.63")
+        );
+        assert!(is_av_lib("libswscale-nyxov.so.10"));
+        assert!(!is_av_lib("libavcodec-other.so.1"));
     }
 
     #[test]
