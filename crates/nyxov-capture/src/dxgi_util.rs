@@ -1,6 +1,12 @@
 //! Platform-free parts of the DXGI backend: error classes and the mouse
 //! cursor overlay. Unit tests run on any host.
 
+/// `DXGI_ERROR_NOT_FOUND`: output disappeared during hot-swap.
+pub(crate) const HR_NOT_FOUND: i32 = 0x887A_0002_u32 as i32;
+/// `DXGI_ERROR_DEVICE_REMOVED`: GPU reset or driver restart.
+pub(crate) const HR_DEVICE_REMOVED: i32 = 0x887A_0005_u32 as i32;
+/// `DXGI_ERROR_DEVICE_RESET`: GPU command reset.
+pub(crate) const HR_DEVICE_RESET: i32 = 0x887A_0007_u32 as i32;
 /// `DXGI_ERROR_ACCESS_LOST`: mode switch, secure desktop, fullscreen app.
 pub(crate) const HR_ACCESS_LOST: i32 = 0x887A_0026_u32 as i32;
 /// `DXGI_ERROR_NOT_CURRENTLY_AVAILABLE`: too many duplications or the
@@ -12,12 +18,24 @@ pub(crate) const HR_SESSION_DISCONNECTED: i32 = 0x887A_0028_u32 as i32;
 pub(crate) const HR_E_ACCESSDENIED: i32 = 0x8007_0005_u32 as i32;
 
 /// `true` for errors that end when the user unlocks, answers the UAC
-/// prompt or the machine wakes. The backend retries them and does not stop.
+/// prompt, reconnects a monitor, or the machine wakes. The backend retries
+/// them and does not stop.
 pub(crate) fn is_transient(hr: i32) -> bool {
     matches!(
         hr,
-        HR_ACCESS_LOST | HR_NOT_CURRENTLY_AVAILABLE | HR_SESSION_DISCONNECTED | HR_E_ACCESSDENIED
+        HR_NOT_FOUND
+            | HR_DEVICE_REMOVED
+            | HR_DEVICE_RESET
+            | HR_ACCESS_LOST
+            | HR_NOT_CURRENTLY_AVAILABLE
+            | HR_SESSION_DISCONNECTED
+            | HR_E_ACCESSDENIED
     )
+}
+
+/// `true` when the existing D3D11 device cannot be reused and must be dropped.
+pub(crate) fn is_device_lost(hr: i32) -> bool {
+    matches!(hr, HR_DEVICE_REMOVED | HR_DEVICE_RESET)
 }
 
 /// `DXGI_OUTDUPL_POINTER_SHAPE_TYPE`.
@@ -181,6 +199,9 @@ mod tests {
     #[test]
     fn transient_errors() {
         for hr in [
+            HR_NOT_FOUND,
+            HR_DEVICE_REMOVED,
+            HR_DEVICE_RESET,
             HR_ACCESS_LOST,
             HR_NOT_CURRENTLY_AVAILABLE,
             HR_SESSION_DISCONNECTED,
@@ -188,10 +209,14 @@ mod tests {
         ] {
             assert!(is_transient(hr), "{hr:#x}");
         }
-        // DXGI_ERROR_DEVICE_REMOVED, E_INVALIDARG, S_OK.
-        for hr in [0x887A_0005_u32 as i32, 0x8007_0057_u32 as i32, 0] {
+        // E_INVALIDARG, S_OK.
+        for hr in [0x8007_0057_u32 as i32, 0] {
             assert!(!is_transient(hr), "{hr:#x}");
         }
+        assert!(is_device_lost(HR_DEVICE_REMOVED));
+        assert!(is_device_lost(HR_DEVICE_RESET));
+        assert!(!is_device_lost(HR_ACCESS_LOST));
+        assert!(!is_device_lost(HR_NOT_FOUND));
     }
 
     fn frame(w: usize, h: usize, px: [u8; 4]) -> Vec<u8> {
