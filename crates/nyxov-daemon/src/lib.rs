@@ -417,6 +417,29 @@ pub struct Daemon {
     recording: Mutex<Option<record::Recording>>,
     /// Tracks background late-track merges so shutdown can wait for them.
     record_merges: Arc<record::Merges>,
+    /// The focused app once per second, for the game of a clip.
+    focus: Mutex<focus::FocusRing>,
+}
+
+/// Encoded bytes per app audio track in `snap`: the cheapest measure of
+/// how much an app played (silence encodes small). The `All`, `Mic` and
+/// `Desktop` tracks are no app.
+fn audio_share(snap: &Snapshot, streams: &[StreamParams]) -> Vec<(String, u64)> {
+    let mut out: Vec<(String, u64)> = Vec::new();
+    for p in snap.packets.iter().filter(|p| p.stream_index > 0) {
+        let Some(title) = streams.get(p.stream_index).and_then(|s| s.title.as_deref()) else {
+            continue;
+        };
+        if ["All", "Mic", "Desktop"].contains(&title) {
+            continue;
+        }
+        let n = p.data.len() as u64;
+        match out.iter_mut().find(|(t, _)| t == title) {
+            Some((_, b)) => *b += n,
+            None => out.push((title.to_string(), n)),
+        }
+    }
+    out
 }
 
 /// A running Shrink job or clip save. The drop ends it and wakes shutdown.
@@ -463,6 +486,10 @@ impl Daemon {
             jobs_done: Condvar::new(),
             recording: Mutex::new(None),
             record_merges: Arc::new(record::Merges::default()),
+            // The longest buffer there is: about 3.6k samples, under 100 kB.
+            focus: Mutex::new(focus::FocusRing::new(Duration::from_secs(u64::from(
+                *nyxov_core::config::BUFFER_SECONDS.end(),
+            )))),
         })
     }
 
@@ -510,18 +537,37 @@ impl Daemon {
     }
 
     /// The folder for a new clip or recording: `save_dir`, or with
-    /// `organize_by_game` its game subfolder. The game is the focused
-    /// window's app, else the running allowlist app, else the loudest app
-    /// track of `buffer`, else `Desktop`.
-    fn target_dir(&self, buffer: Option<&BufferHandle>) -> PathBuf {
+    /// `organize_by_game` its subfolder for `game` (`Desktop` if none).
+    fn target_dir(&self, game: Option<&str>) -> PathBuf {
         let (save_dir, organize) = {
             let live = lock(&self.live);
             (live.save_dir.clone(), live.organize_by_game)
         };
-        if !organize {
-            return save_dir;
+        if organize {
+            save_dir.join(focus::folder_name(game.unwrap_or_default()))
+        } else {
+            save_dir
         }
-        let game = focus::focused_game()
+    }
+
+    /// The app that owned the last `span` of the live `buffer`: the
+    /// winner of the focus samples and the audio of `clip` (see
+    /// [`focus::clip_winner`]); else the focused app now, the running
+    /// allowlist app, the loudest app track.
+    fn game(
+        &self,
+        buffer: Option<&BufferHandle>,
+        span: Duration,
+        clip: Option<(&Snapshot, &[StreamParams])>,
+    ) -> Option<String> {
+        let end = Instant::now();
+        let focus = match (buffer, end.checked_sub(span)) {
+            (Some(_), Some(from)) => lock(&self.focus).counts(from, end),
+            _ => Vec::new(),
+        };
+        let audio = clip.map(|(s, st)| audio_share(s, st)).unwrap_or_default();
+        let game = focus::clip_winner(&focus, &audio)
+            .or_else(focus::focused_game)
             .or_else(|| match &self.config.capture {
                 CaptureMode::Allowlist { apps } => {
                     let names = allowlist::system_process_names();
@@ -533,7 +579,7 @@ impl Daemon {
             })
             .or_else(|| buffer.and_then(BufferHandle::loudest_app));
         log::info!("game: {}", game.as_deref().unwrap_or("none"));
-        save_dir.join(focus::folder_name(game.as_deref().unwrap_or_default()))
+        game
     }
 
     /// True when the state wants a running pipeline.
@@ -691,7 +737,8 @@ impl Daemon {
             .pipeline
             .as_ref()
             .map(|p| p.handle().clone());
-        let dir = self.target_dir(live.as_ref());
+        let game = self.game(live.as_ref(), self.max_age(), None);
+        let dir = self.target_dir(game.as_deref());
         let me = self.me.clone();
         let live: record::Live = Box::new(move || {
             let d = me.upgrade()?;
@@ -699,7 +746,7 @@ impl Daemon {
             g.pipeline.as_ref().map(|p| p.handle().clone())
         });
         *rec = Some(
-            record::Recording::start(dir, live, Arc::clone(&self.record_merges))
+            record::Recording::start(dir, game, live, Arc::clone(&self.record_merges))
                 .map_err(|e| format!("record thread: {e}"))?,
         );
         drop(rec);
@@ -799,7 +846,12 @@ impl Daemon {
         };
         let (snap, streams) =
             first_snapshot(live.as_ref(), retained.as_ref()).ok_or("the replay buffer is empty")?;
-        let dir = self.target_dir(live.as_ref().or(retained.as_ref()));
+        let game = self.game(
+            live.as_ref().or(retained.as_ref()),
+            Duration::from_micros(u64::try_from(snap.duration()).unwrap_or(0)),
+            Some((&snap, &streams)),
+        );
+        let dir = self.target_dir(game.as_deref());
         let container = lock(&self.live).container;
         let started = Instant::now();
         let worker = std::thread::Builder::new()
@@ -817,6 +869,9 @@ impl Daemon {
                 let mut tags = vec![("nyxov_version", env!("CARGO_PKG_VERSION"))];
                 if !debug.is_empty() {
                     tags.push(("nyxov_debug", debug.as_str()));
+                }
+                if let Some(g) = &game {
+                    tags.push(("game", g));
                 }
                 nyxov_encode::save_tagged(&snap, &streams, &path, c, &tags).map_err(|e| {
                     let _ = std::fs::remove_file(&path);
@@ -1098,6 +1153,16 @@ fn reserve_shrunk_path(input: &Path, target_mb: u32, ext: &str) -> io::Result<Pa
 /// `/proc` every [`ALLOWLIST_POLL`] in allowlist mode.
 pub fn spawn_controller(daemon: &Arc<Daemon>) -> io::Result<std::thread::JoinHandle<()>> {
     let d = Arc::clone(daemon);
+    let sampler = Arc::clone(daemon);
+    std::thread::Builder::new()
+        .name("nyxov-focus".into())
+        .spawn(move || {
+            while !sampler.stop.load(Ordering::Relaxed) {
+                let app = focus::focused_game();
+                lock(&sampler.focus).push(Instant::now(), app.as_deref());
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        })?;
     std::thread::Builder::new()
         .name("nyxov-control".into())
         .spawn(move || {

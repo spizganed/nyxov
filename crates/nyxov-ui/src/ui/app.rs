@@ -495,10 +495,20 @@ impl NyxovApp {
         &self.shown_cache
     }
 
+    /// The game of a clip: its tag, else its game folder.
+    fn game_of(&self, clip: &Clip) -> Option<String> {
+        let tag = self.meta.get(&clip.path).and_then(|m| m.game.as_deref());
+        library::game_label(clip, tag, &self.opts.save_dir)
+    }
+
     fn refresh_shown(&mut self, cx: &mut Context<Self>) {
-        let mut shown = library::arrange(&self.clips, self.prefs.sort, &self.query, |c| {
-            self.meta.get(&c.path).and_then(|m| m.duration)
-        });
+        let mut shown = library::arrange(
+            &self.clips,
+            self.prefs.sort,
+            &self.query,
+            |c| self.meta.get(&c.path).and_then(|m| m.duration),
+            |c| self.game_of(c),
+        );
         match self.filter {
             Filter::All => {}
             Filter::Starred => shown.retain(|&ix| self.prefs.is_starred(&self.clips[ix].path)),
@@ -2632,6 +2642,7 @@ impl NyxovApp {
             this.set_hover(Hover::Card(id), *hovered, cx)
         });
         let app = cx.entity();
+        let game = self.game_of(clip);
         let clip = clip.clone();
         // `pick` eases the selected look in and out.
         Eased::new(("card-pick", id), selected, move |pick| {
@@ -2657,7 +2668,9 @@ impl NyxovApp {
                             Some(e) => error_line("rename-error", e, &look)
                                 .test_support()
                                 .into_any_element(),
-                            None => card_detail_line(&clip, &look).into_any_element(),
+                            None => {
+                                card_detail_line(&clip, game.as_deref(), &look).into_any_element()
+                            }
                         })
                         .into_any_element(),
                     None => v_flex()
@@ -2671,7 +2684,7 @@ impl NyxovApp {
                                 .text_color(look.c(|p| p.text))
                                 .child(clip.title.clone()),
                         )
-                        .child(card_detail_line(&clip, &look))
+                        .child(card_detail_line(&clip, game.as_deref(), &look))
                         .into_any_element(),
                 };
                 let overlay = hovered.then(|| {
@@ -3629,13 +3642,13 @@ fn card_thumb(
 }
 
 /// Size and date under the title of a card.
-fn card_detail_line(clip: &Clip, look: &Look) -> impl IntoElement {
+fn card_detail_line(clip: &Clip, game: Option<&str>, look: &Look) -> impl IntoElement {
     div()
         .truncate()
         .font_features(crate::fonts::tnum())
         .text_size(text::DETAIL)
         .text_color(look.c(|p| p.text_muted))
-        .child(card_detail(clip))
+        .child(card_detail(clip, game))
 }
 
 impl NyxovApp {

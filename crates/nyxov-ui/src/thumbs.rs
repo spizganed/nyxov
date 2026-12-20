@@ -18,6 +18,8 @@ pub const WORKERS: usize = 2;
 pub struct ClipMeta {
     pub path: PathBuf,
     pub duration: Option<Duration>,
+    /// The `game` tag of the file.
+    pub game: Option<String>,
     /// The PNG, or why it could not be made.
     pub thumb: Result<PathBuf, String>,
 }
@@ -72,6 +74,7 @@ pub fn make_meta(dir: &Path, clip: &Clip) -> ClipMeta {
     media::init();
     let out = cache_path(dir, clip);
     let dur_file = out.with_extension("dur");
+    let game_file = out.with_extension("game");
     let (duration, thumb) = if out.exists() {
         let cached = std::fs::read_to_string(&dur_file)
             .ok()
@@ -94,9 +97,19 @@ pub fn make_meta(dir: &Path, clip: &Clip) -> ClipMeta {
         }
         (duration, made.map(|()| out).map_err(|e| e.0))
     };
+    // The tag sits next to the PNG too (`<key>.game`, empty for none).
+    let game = match std::fs::read_to_string(&game_file) {
+        Ok(g) => Some(g).filter(|g| !g.is_empty()),
+        Err(_) => {
+            let g = media::probe_game(&clip.path);
+            let _ = std::fs::write(&game_file, g.as_deref().unwrap_or_default());
+            g
+        }
+    };
     ClipMeta {
         path: clip.path.clone(),
         duration,
+        game,
         thumb,
     }
 }
