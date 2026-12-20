@@ -9,6 +9,7 @@
 
 #[cfg(target_os = "linux")]
 pub mod capture;
+pub mod denoise;
 pub mod graph;
 pub mod mixer;
 #[cfg(any(target_os = "windows", test))]
@@ -19,6 +20,7 @@ pub mod win_wasapi;
 
 #[cfg(target_os = "linux")]
 pub use capture::{AudioCapture, AudioChunk, AudioError};
+pub use denoise::MicDenoiser;
 pub use graph::{CaptureTarget, Graph, NodeInfo, NodeKind, parse_default_source};
 pub use mixer::{BLOCK_FRAMES, BLOCK_NS, CHANNELS, MixedBlock, Mixer, SAMPLE_RATE, Samples};
 pub use rules::{AudioConfig, RoutingRules, Track, classify};

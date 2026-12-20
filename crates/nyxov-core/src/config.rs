@@ -224,6 +224,8 @@ pub struct Config {
     pub audio_split: bool,
     /// Record the default microphone as the Mic track.
     pub record_mic: bool,
+    /// Suppress background noise on the microphone (RNNoise).
+    pub mic_noise_suppression: bool,
     /// App names/binaries excluded from audio capture ("Never record").
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub audio_exclude: Vec<String>,
@@ -305,6 +307,7 @@ impl Default for Config {
             container: ContainerKind::default(),
             audio_split: true,
             record_mic: true,
+            mic_noise_suppression: false,
             audio_exclude: Vec::new(),
             hotkey: HotkeyConfig::default(),
             save_cue: true,
@@ -524,6 +527,7 @@ fn known_keys(table: &str) -> &'static [&'static str] {
             "container",
             "audio_split",
             "record_mic",
+            "mic_noise_suppression",
             "audio_exclude",
             "hotkey",
             "save_cue",
@@ -848,6 +852,7 @@ mod tests {
         let parsed = crate::hotkey::Hotkey::parse(&c.hotkey.toggle_recording).unwrap();
         assert!(parsed.mods.alt && parsed.key == want.strip_prefix("Alt+").unwrap());
         assert!(c.save_cue && c.audio_split && !c.notify && !c.hotkey.evdev);
+        assert!(!c.mic_noise_suppression);
         // An old config with only `save_cue` keeps the old sound.
         assert_eq!(c.cue_sound, CueSound::Chime);
         assert_eq!(c.container, ContainerKind::Mp4);
@@ -889,6 +894,7 @@ mod tests {
             container = "mp4"
             audio_split = false
             record_mic = false
+            mic_noise_suppression = true
             save_cue = false
             cue_sound = "soft_pop"
             notify = true
@@ -910,6 +916,7 @@ mod tests {
         assert_eq!(c.container, ContainerKind::Mp4);
         assert!(!c.audio_split && !c.record_mic && !c.save_cue && c.notify && c.hotkey.evdev);
         assert!(Config::default().record_mic);
+        assert!(c.mic_noise_suppression && !Config::default().mic_noise_suppression);
         assert_eq!(c.profile.as_deref(), Some("turing"));
         assert_eq!(c.buffer_seconds, Some(30));
         assert_eq!(c.hotkey.save_clip, "Ctrl+Shift+S");
@@ -1018,6 +1025,7 @@ mod tests {
             container: ContainerKind::Mp4,
             audio_split: false,
             record_mic: false,
+            mic_noise_suppression: true,
             audio_exclude: vec!["spotify".into()],
             hotkey: HotkeyConfig {
                 save_clip: "Ctrl+Shift+S".into(),
