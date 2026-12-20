@@ -18,9 +18,7 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
-#[cfg(target_os = "windows")]
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use ff::format::Sample;
 use ff::format::sample::Type as SampleType;
@@ -125,12 +123,6 @@ struct Ring {
     base: Duration,
     /// Frames that PipeWire took since `base`.
     played: u64,
-    /// Anchor of the last chunk pull on Windows so callers between 8 ms
-    /// pulls see a smooth clock instead of steps.
-    #[cfg(target_os = "windows")]
-    clock_frames: u64,
-    #[cfg(target_os = "windows")]
-    clock_at: Option<Instant>,
     /// Counts the seeks. The mixer drops work of an older epoch.
     epoch: u64,
 }
@@ -160,8 +152,55 @@ struct Shared {
 /// The audio of one open clip. Drop stops the threads.
 pub struct Player {
     shared: Arc<Shared>,
+    /// Turns the stepped audio position into a smooth clock (see `Smooth`).
+    clock: Mutex<Smooth>,
     #[cfg(target_os = "linux")]
     quit: Option<pw::channel::Sender<()>>,
+}
+
+/// The audio output takes samples in bursts (an 8 ms chunk on Windows, a
+/// PipeWire quantum of about 21 ms on Linux, several at once), so the
+/// counted position moves in steps. Video timed by the steps shows two
+/// frames between two paints and drops one. `Smooth` runs on the wall
+/// clock from the last anchor, pulls toward the audio by a tenth of the
+/// gap per call, never goes back while playing, and anchors again when
+/// the gap passes `RESYNC` (a seek, a stall, a start).
+#[derive(Default)]
+struct Smooth {
+    /// Wall time and media time of the anchor.
+    anchor: Option<(Instant, Duration)>,
+    /// The last time returned, so the clock never runs backwards.
+    last: Duration,
+}
+
+const RESYNC: f64 = 0.05;
+
+impl Smooth {
+    fn at(&mut self, raw: Duration, playing: bool, now: Instant) -> Duration {
+        let Some((at, pos)) = self.anchor.filter(|_| playing) else {
+            self.anchor = playing.then_some((now, raw));
+            self.last = raw;
+            return raw;
+        };
+        let smooth = pos + now.saturating_duration_since(at);
+        let gap = raw.as_secs_f64() - smooth.as_secs_f64();
+        if gap.abs() > RESYNC {
+            self.anchor = Some((now, raw));
+            self.last = raw;
+            return raw;
+        }
+        // Move the anchor a tenth of the gap toward the audio.
+        let nudge = gap / 10.0;
+        let pos = if nudge >= 0.0 {
+            pos + Duration::from_secs_f64(nudge)
+        } else {
+            pos.saturating_sub(Duration::from_secs_f64(-nudge))
+        };
+        self.anchor = Some((at, pos));
+        let out = (pos + now.saturating_duration_since(at)).max(self.last);
+        self.last = out;
+        out
+    }
 }
 
 impl Player {
@@ -173,10 +212,6 @@ impl Player {
                 buf: VecDeque::new(),
                 base: start,
                 played: 0,
-                #[cfg(target_os = "windows")]
-                clock_frames: 0,
-                #[cfg(target_os = "windows")]
-                clock_at: None,
                 epoch: 1,
             }),
             room: Condvar::new(),
@@ -207,6 +242,7 @@ impl Player {
                 });
             Self {
                 shared,
+                clock: Mutex::default(),
                 quit: spawned.is_ok().then_some(quit_tx),
             }
         }
@@ -221,11 +257,17 @@ impl Player {
                     }
                     s.streaming.store(false, Ordering::Relaxed);
                 });
-            Self { shared }
+            Self {
+                shared,
+                clock: Mutex::default(),
+            }
         }
         #[cfg(not(any(target_os = "linux", target_os = "windows")))]
         {
-            Self { shared }
+            Self {
+                shared,
+                clock: Mutex::default(),
+            }
         }
     }
 
@@ -237,21 +279,17 @@ impl Player {
     /// The audio clock: the media time at the speaker. The ring counts the
     /// frames that PipeWire took, so the output delay is subtracted.
     pub fn position(&self) -> Duration {
-        let ring = self.shared.ring.lock().expect("ring lock");
-        #[cfg(target_os = "windows")]
-        let played = {
-            let extra = if self.shared.playing.load(Ordering::Relaxed) {
-                ring.clock_at
-                    .map_or(0.0, |t| t.elapsed().as_secs_f64().min(0.05))
-            } else {
-                0.0
-            };
-            ring.clock_frames as f64 / f64::from(RATE) + extra
+        let raw = {
+            let ring = self.shared.ring.lock().expect("ring lock");
+            let played = ring.played as f64 / f64::from(RATE);
+            let delay = self.shared.out_delay_ns.load(Ordering::Relaxed) as f64 / 1e9;
+            ring.base + Duration::from_secs_f64((played - delay).max(0.0))
         };
-        #[cfg(not(target_os = "windows"))]
-        let played = ring.played as f64 / f64::from(RATE);
-        let delay = self.shared.out_delay_ns.load(Ordering::Relaxed) as f64 / 1e9;
-        ring.base + Duration::from_secs_f64((played - delay).max(0.0))
+        let playing = self.shared.playing.load(Ordering::Relaxed);
+        self.clock
+            .lock()
+            .expect("clock lock")
+            .at(raw, playing, Instant::now())
     }
 
     pub fn set_playing(&self, playing: bool) {
@@ -264,13 +302,9 @@ impl Player {
         ring.buf.clear();
         ring.base = to;
         ring.played = 0;
-        #[cfg(target_os = "windows")]
-        {
-            ring.clock_frames = 0;
-            ring.clock_at = None;
-        }
         ring.epoch += 1;
         self.shared.room.notify_all();
+        *self.clock.lock().expect("clock lock") = Smooth::default();
     }
 
     /// RMS level of each track in the order of `open`, from the samples
@@ -758,8 +792,6 @@ impl Iterator for RingSource {
             let frames = (self.channel + take) / CHANNELS;
             self.channel = (self.channel + take) % CHANNELS;
             if frames > 0 {
-                ring.clock_frames = ring.played;
-                ring.clock_at = Some(Instant::now());
                 ring.played += frames as u64;
                 self.shared.room.notify_one();
             }
@@ -906,5 +938,42 @@ mod tests {
         assert_eq!(volume_gain(0.5, false), 0.25);
         assert_eq!(volume_gain(1.0, true), 0.0);
         assert_eq!(volume_gain(2.0, false), 1.0);
+    }
+}
+
+#[cfg(test)]
+mod smooth_tests {
+    use super::*;
+
+    fn ms(v: u64) -> Duration {
+        Duration::from_millis(v)
+    }
+
+    #[test]
+    fn steps_become_a_smooth_clock_that_never_runs_back() {
+        let t0 = Instant::now();
+        let mut c = Smooth::default();
+        assert_eq!(c.at(ms(0), true, t0), ms(0));
+        let mut prev = Duration::ZERO;
+        // The audio jumps 24 ms every 24 ms, read every 4 ms.
+        for i in 1..=300u64 {
+            let wall = ms(i * 4);
+            let raw = ms((i * 4) / 24 * 24);
+            let out = c.at(raw, true, t0 + wall);
+            assert!(out >= prev, "ran back at {i}");
+            assert!(out.abs_diff(wall) <= ms(30), "{out:?} vs wall {wall:?}");
+            assert!(out - prev <= ms(8), "jumped {:?} at {i}", out - prev);
+            prev = out;
+        }
+    }
+
+    #[test]
+    fn a_big_gap_or_a_pause_anchors_again() {
+        let t0 = Instant::now();
+        let mut c = Smooth::default();
+        c.at(ms(0), true, t0);
+        assert_eq!(c.at(ms(5000), true, t0 + ms(10)), ms(5000));
+        assert_eq!(c.at(ms(700), false, t0 + ms(20)), ms(700));
+        assert_eq!(c.at(ms(700), true, t0 + ms(30)), ms(700));
     }
 }
