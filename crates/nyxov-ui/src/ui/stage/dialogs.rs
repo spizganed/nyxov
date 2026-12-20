@@ -515,7 +515,11 @@ impl Stage {
                 )
                 .when(mixes_tracks, |v| {
                     v.child(note(
-                        t("The audio tracks are mixed into one Opus track."),
+                        if opts.format == Format::Mp4 {
+                            t("The audio tracks are mixed into one AAC track.")
+                        } else {
+                            t("The audio tracks are mixed into one Opus track.")
+                        },
                         look,
                     ))
                 })
@@ -738,6 +742,11 @@ impl Stage {
             } else {
                 "H.264"
             };
+            let audio = if opts.format == Format::Mp4 {
+                "AAC"
+            } else {
+                "Opus"
+            };
             let target = match self.shrink_choice(estimate) {
                 Some(mb) => tf("{0} MB", &[&mb]),
                 None => self
@@ -746,7 +755,10 @@ impl Stage {
             };
             tf(
                 "Est. ≤ {0} · {1}",
-                &[&target, &format!("{codec} {}", opts.format.label())],
+                &[
+                    &target,
+                    &format!("{codec} + {audio} {}", opts.format.label()),
+                ],
             )
         } else {
             let size = estimate.map_or_else(|| "--".to_string(), format_size);

@@ -538,6 +538,7 @@
 "The archive has no {0}. Not installing." = "Arkivet innehåller ingen {0}. Installerar inte."
 "The archive is damaged. Not installing." = "Arkivet är skadat. Installerar inte."
 "The audio tracks are mixed into one Opus track." = "Ljudspåren mixas till ett Opus-spår."
+"The audio tracks are mixed into one AAC track." = "Ljudspåren mixas till ett AAC-spår."
 "The buffer starts when capture starts." = "Bufferten startar när inspelningen startar."
 "The clip already fits under this size. Original Quality is enough." = "Klippet ryms redan under den här storleken. Originalkvalitet räcker."
 "The clip cannot be read." = "Klippet kan inte läsas."

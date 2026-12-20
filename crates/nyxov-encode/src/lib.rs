@@ -18,7 +18,9 @@ pub mod shrink;
 use std::fmt;
 use std::sync::OnceLock;
 
-pub use audio::{AUDIO_CHANNELS, AUDIO_FRAME, AUDIO_RATE, AudioEncoder, DEFAULT_AUDIO_BITRATE};
+pub use audio::{
+    AUDIO_CHANNELS, AUDIO_FRAME, AUDIO_RATE, AudioCodec, AudioEncoder, DEFAULT_AUDIO_BITRATE,
+};
 pub use backend::{Backend, BackendPreference, Candidate, Codec, candidates};
 pub use buffer::{ReplayBuffer, Snapshot};
 pub use edit::{
@@ -52,8 +54,8 @@ pub fn avcodec_version() -> String {
     format!("{}.{}.{}", v >> 16, (v >> 8) & 0xff, v & 0xff)
 }
 pub use shrink::{
-    BitratePlan, ShrinkError, ShrinkOptions, ShrinkReport, ShrinkTarget, has_encoder, plan_bitrate,
-    shrink,
+    AAC_AUDIO_KBPS, BitratePlan, FALLBACK_AAC_KBPS, ShrinkError, ShrinkOptions, ShrinkReport,
+    ShrinkTarget, has_encoder, plan_bitrate, plan_bitrate_for, shrink,
 };
 
 /// Codec parameters and time base of one stream, for the muxer.

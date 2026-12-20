@@ -7,9 +7,9 @@ use std::sync::atomic::AtomicBool;
 
 use common::*;
 use nyxov_encode::{
-    AUDIO_CHANNELS, AUDIO_FRAME, AUDIO_RATE, AudioEncoder, BackendPreference, Container,
-    PixelFormat, Plane, ReplayBuffer, ShrinkError, ShrinkOptions, ShrinkTarget, StreamParams,
-    TrackEdit, TrimSegment, VideoFrame, save_mkv, shrink,
+    AUDIO_CHANNELS, AUDIO_FRAME, AUDIO_RATE, AudioCodec, AudioEncoder, BackendPreference,
+    Container, PixelFormat, Plane, ReplayBuffer, ShrinkError, ShrinkOptions, ShrinkTarget,
+    StreamParams, TrackEdit, TrimSegment, VideoFrame, save_mkv, shrink,
 };
 
 const SECONDS: u32 = 6;
@@ -121,11 +121,11 @@ fn shrink_to_one_mb() {
     assert_eq!(report.output_bytes, size);
     assert!(report.two_pass);
     assert_eq!(report.encoder, "libx264");
-    assert_eq!(report.plan.unwrap().audio_kbps, 96);
+    assert_eq!(report.plan.unwrap().audio_kbps, 128);
 
     let (dur, codecs) = probe(&out);
     assert!((dur - f64::from(SECONDS)).abs() <= 0.2, "duration {dur}");
-    assert_eq!(codecs, ["h264", "opus"]);
+    assert_eq!(codecs, ["h264", "aac"]);
     assert_eq!(audio_titles(&out), [Some("All".into())]);
 
     assert!(seen.windows(2).all(|w| w[0] <= w[1]), "not monotonic");
@@ -165,7 +165,7 @@ fn shrink_keeps_only_the_segments_and_the_mix() {
     assert_eq!(r.output_bytes, size);
     let (dur, codecs) = probe(&out);
     assert!((dur - 3.5).abs() <= 0.25, "duration {dur}");
-    assert_eq!(codecs, ["h264", "opus"]);
+    assert_eq!(codecs, ["h264", "aac"]);
     assert_eq!(audio_titles(&out), [Some("All".into())]);
     assert!(seen.windows(2).all(|w| w[0] <= w[1]), "not monotonic");
     assert_eq!(seen.last(), Some(&1.0));
@@ -190,7 +190,7 @@ fn shrink_to_mkv_and_small_target_mix() {
     assert_eq!(codecs, ["h264", "opus"]);
     assert_eq!(audio_titles(&out), [Some("All".into())]);
 
-    // A small target lowers the mix to 48 kbit/s (96 kbit/s is more than a
+    // A small target lowers the AAC mix to 64 kbit/s (128 kbit/s is more than a
     // quarter of the budget).
     let out = dir.path().join("small.mp4");
     let r = shrink(
@@ -201,12 +201,12 @@ fn shrink_to_mkv_and_small_target_mix() {
         &AtomicBool::new(false),
     )
     .expect("shrink");
-    assert_eq!(r.plan.unwrap().audio_kbps, 48);
+    assert_eq!(r.plan.unwrap().audio_kbps, 64);
     let size = std::fs::metadata(&out).unwrap().len();
     assert!(size <= 250_000, "output {size} bytes");
     let (dur, codecs) = probe(&out);
     assert!((dur - f64::from(SECONDS)).abs() <= 0.2, "duration {dur}");
-    assert_eq!(codecs, ["h264", "opus"]);
+    assert_eq!(codecs, ["h264", "aac"]);
     assert_eq!(audio_titles(&out), [Some("All".into())]);
 }
 
@@ -379,6 +379,21 @@ fn shrink_writes_h264_for_an_hevc_profile() {
     o.profile.recommended.codec = "hevc".into();
     let r = shrink(&src, &out, &o, &mut |_| {}, &AtomicBool::new(false)).expect("shrink");
     assert_eq!(r.encoder, "libx264");
+    let (_, codecs) = probe(&out);
+    assert_eq!(codecs, ["h264", "aac"]);
+}
+
+/// MP4 can still request Opus explicitly.
+#[test]
+fn shrink_mp4_supports_explicit_opus() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src.mkv");
+    make_source(&src);
+    let out = dir.path().join("out.mp4");
+    let mut o = options(ShrinkTarget::SizeMb(1.0));
+    o.audio_codec = Some(AudioCodec::Opus);
+    let r = shrink(&src, &out, &o, &mut |_| {}, &AtomicBool::new(false)).expect("shrink");
+    assert_eq!(r.plan.unwrap().audio_kbps, 96);
     let (_, codecs) = probe(&out);
     assert_eq!(codecs, ["h264", "opus"]);
 }

@@ -538,6 +538,7 @@
 "The archive has no {0}. Not installing." = "アーカイブに {0} がありません。インストールしません。"
 "The archive is damaged. Not installing." = "アーカイブが壊れています。インストールしません。"
 "The audio tracks are mixed into one Opus track." = "音声トラックは1本の Opus トラックにミックスされます。"
+"The audio tracks are mixed into one AAC track." = "音声トラックは1本の AAC トラックにミックスされます。"
 "The buffer starts when capture starts." = "キャプチャが始まるとバッファも始まります。"
 "The clip already fits under this size. Original Quality is enough." = "クリップはすでにこのサイズに収まっています。元の画質で十分です。"
 "The clip cannot be read." = "クリップを読み取れません。"

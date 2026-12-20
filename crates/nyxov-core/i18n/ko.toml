@@ -538,6 +538,7 @@
 "The archive has no {0}. Not installing." = "아카이브에 {0}이(가) 없습니다. 설치하지 않습니다."
 "The archive is damaged. Not installing." = "아카이브가 손상되었습니다. 설치하지 않습니다."
 "The audio tracks are mixed into one Opus track." = "오디오 트랙은 하나의 Opus 트랙으로 믹스됩니다."
+"The audio tracks are mixed into one AAC track." = "오디오 트랙은 하나의 AAC 트랙으로 믹스됩니다."
 "The buffer starts when capture starts." = "버퍼는 캡처가 시작될 때 시작됩니다."
 "The clip already fits under this size. Original Quality is enough." = "클립이 이미 이 크기 안에 들어갑니다. 원본 화질이면 충분합니다."
 "The clip cannot be read." = "클립을 읽을 수 없습니다."

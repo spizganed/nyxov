@@ -538,6 +538,7 @@
 "The archive has no {0}. Not installing." = "Arkistossa ei ole kohdetta {0}. Ei asenneta."
 "The archive is damaged. Not installing." = "Arkisto on vioittunut. Ei asenneta."
 "The audio tracks are mixed into one Opus track." = "Ääniraidat miksataan yhdeksi Opus-raidaksi."
+"The audio tracks are mixed into one AAC track." = "Ääniraidat miksataan yhdeksi AAC-raidaksi."
 "The buffer starts when capture starts." = "Puskuri käynnistyy, kun kaappaus käynnistyy."
 "The clip already fits under this size. Original Quality is enough." = "Leike mahtuu jo tähän kokoon. Alkuperäinen laatu riittää."
 "The clip cannot be read." = "Leikettä ei voi lukea."

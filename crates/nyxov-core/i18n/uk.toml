@@ -538,6 +538,7 @@
 "The archive has no {0}. Not installing." = "В архіві немає {0}. Встановлення скасовано."
 "The archive is damaged. Not installing." = "Архів пошкоджено. Встановлення скасовано."
 "The audio tracks are mixed into one Opus track." = "Звукові доріжки зводяться в одну доріжку Opus."
+"The audio tracks are mixed into one AAC track." = "Звукові доріжки зводяться в одну доріжку AAC."
 "The buffer starts when capture starts." = "Буфер запускається разом із захопленням."
 "The clip already fits under this size. Original Quality is enough." = "Кліп уже менший за цей розмір. Вистачить оригінальної якості."
 "The clip cannot be read." = "Не вдалося прочитати кліп."

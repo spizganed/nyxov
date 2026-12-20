@@ -538,6 +538,7 @@
 "The archive has no {0}. Not installing." = "O arquivo não tem {0}. Instalação cancelada."
 "The archive is damaged. Not installing." = "O arquivo está corrompido. Instalação cancelada."
 "The audio tracks are mixed into one Opus track." = "As faixas de áudio são mixadas em uma faixa Opus."
+"The audio tracks are mixed into one AAC track." = "As faixas de áudio são mixadas em uma faixa AAC."
 "The buffer starts when capture starts." = "O buffer inicia quando a captura inicia."
 "The clip already fits under this size. Original Quality is enough." = "O clipe já cabe neste tamanho. A qualidade original basta."
 "The clip cannot be read." = "Não foi possível ler o clipe."
