@@ -43,6 +43,10 @@ gpui-kit = { version = "=1.0.0", default-features = false, features = ["x11"] }
 # The file manager call (ShowItems). The same major version that GPUI uses.
 zbus = "5"
 pipewire = { version = "0.10", features = ["v0_3_65"] }
+# The player's GPU path: NVDEC frames go to GPUI's Vulkan device through CUDA
+# external memory (`video_gpu`). The versions that GPUI uses.
+gpui-fast-wgpu = "=0.1.23"
+ash = "0.38"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 rodio = { version = "0.23", default-features = false, features = ["playback"] }

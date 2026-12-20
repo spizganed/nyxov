@@ -2975,7 +2975,7 @@ dependencies = [
 [[package]]
 name = "gpui-fast-wgpu"
 version = "0.1.23"
-source = "git+https://github.com/spizganed/gpui-fast?rev=afd97d9d31c47a0c6baf481ef730db4124309c22#afd97d9d31c47a0c6baf481ef730db4124309c22"
+source = "git+https://github.com/spizganed/gpui-fast?rev=14b26da42a40ed0cbbd6446d13aacc0d0cbb3c86#14b26da42a40ed0cbbd6446d13aacc0d0cbb3c86"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3004,7 +3004,7 @@ dependencies = [
 [[package]]
 name = "gpui-fast-windows"
 version = "0.1.23"
-source = "git+https://github.com/spizganed/gpui-fast?rev=afd97d9d31c47a0c6baf481ef730db4124309c22#afd97d9d31c47a0c6baf481ef730db4124309c22"
+source = "git+https://github.com/spizganed/gpui-fast?rev=14b26da42a40ed0cbbd6446d13aacc0d0cbb3c86#14b26da42a40ed0cbbd6446d13aacc0d0cbb3c86"
 dependencies = [
  "accesskit 0.25.2",
  "accesskit_windows 0.35.3",
@@ -5186,10 +5186,12 @@ dependencies = [
 name = "nyxov-ui"
 version = "0.2.0"
 dependencies = [
+ "ash",
  "async-channel",
  "crossbeam-channel",
  "ffmpeg-next",
  "gpui-fast-platform",
+ "gpui-fast-wgpu",
  "gpui-kit",
  "image",
  "jiff 1.1.1",

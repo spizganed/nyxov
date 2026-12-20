@@ -44,7 +44,9 @@ use crate::assets::{Lucide, VOLUME_ON, VOLUME_X};
 use crate::edit::{self, DragMode, Format, MAX_GAIN, SaveBlock, SaveFacts, TrackMix, Trim};
 use crate::i18n::{t, tf};
 use crate::library::{Clip, format_timecode};
-use crate::media::{self, ClipFacts, Decoder, DecoderEvent, Picture, VideoFrame, VideoInfo};
+use crate::media::{
+    self, ClipFacts, Decoder, DecoderEvent, Picture, PictureData, VideoFrame, VideoInfo,
+};
 use crate::playback::{self, Player};
 use crate::tokens::{CONTROLS_HIDE, Look, Motion, PROGRESS_DELAY, player, size, space, text};
 
@@ -1360,8 +1362,14 @@ impl Stage {
         let (old, keep): (Vec<_>, Vec<_>) = screen.retired.drain(..).partition(|(_, age)| *age > 2);
         screen.retired = keep;
         for (texture, _) in old {
-            window.remove_dynamic_texture(texture);
+            match texture {
+                Retired::Bgra(texture) => window.remove_dynamic_texture(texture),
+                #[cfg(target_os = "linux")]
+                Retired::Gpu(_) => {}
+            }
         }
+        #[cfg(target_os = "linux")]
+        screen.drop_lost();
     }
 
     fn bench_tick(&mut self, cx: &mut Context<Self>) {
@@ -1985,6 +1993,7 @@ impl LivePart {
 /// One GPU texture that shows the video. Each new picture is written into
 /// it in place (no new image and atlas tile per frame). The upload runs
 /// while the picture view paints, so it does not redraw the whole window.
+/// On Linux a CUDA picture goes into its own texture on the GPU (`gpu`).
 #[derive(Default)]
 struct Screen {
     texture: Option<(DynamicTexture, Size<DevicePixels>)>,
@@ -1992,18 +2001,100 @@ struct Screen {
     shown: Option<Arc<Picture>>,
     /// Old textures and their age in ticks, removed after they left the
     /// screen.
-    retired: Vec<(DynamicTexture, u8)>,
+    retired: Vec<(Retired, u8)>,
+    #[cfg(target_os = "linux")]
+    gpu: Option<crate::video_gpu::Target>,
+}
+
+/// A texture that left the screen.
+enum Retired {
+    Bgra(DynamicTexture),
+    #[cfg(target_os = "linux")]
+    Gpu(Box<crate::video_gpu::Target>),
 }
 
 impl Screen {
     fn retire(&mut self) {
         if let Some((texture, _)) = self.texture.take() {
-            self.retired.push((texture, 0));
+            self.retired.push((Retired::Bgra(texture), 0));
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(target) = self.gpu.take() {
+            self.retired.push((Retired::Gpu(Box::new(target)), 0));
         }
         self.shown = None;
     }
 
+    /// Drop GPU targets of a lost device at once: they hold the device.
+    #[cfg(target_os = "linux")]
+    fn drop_lost(&mut self) {
+        if self.gpu.as_ref().is_some_and(|t| t.lost()) {
+            self.gpu = None;
+            self.shown = None;
+        }
+        self.retired
+            .retain(|(t, _)| !matches!(t, Retired::Gpu(t) if t.lost()));
+    }
+
     fn paint(&mut self, picture: &Arc<Picture>, bounds: Bounds<Pixels>, window: &mut Window) {
+        #[cfg(target_os = "linux")]
+        self.drop_lost();
+        match &picture.data {
+            PictureData::Bgra(bgra) => {
+                #[cfg(target_os = "linux")]
+                if self.gpu.is_some() {
+                    self.retire();
+                }
+                self.paint_bgra(picture, bgra, bounds, window);
+            }
+            #[cfg(target_os = "linux")]
+            PictureData::Cuda(frame) => {
+                if crate::video_gpu::enabled() {
+                    match self.paint_gpu(picture, frame, bounds, window) {
+                        Ok(()) => return,
+                        Err(e) => {
+                            crate::video_gpu::disable(&e);
+                            self.retire();
+                        }
+                    }
+                }
+                match frame.download() {
+                    Ok(bgra) => self.paint_bgra(picture, &bgra, bounds, window),
+                    Err(e) => log::warn!("video frame download failed: {}", e.0),
+                }
+            }
+        }
+    }
+
+    /// Show a CUDA picture without a copy through memory.
+    #[cfg(target_os = "linux")]
+    fn paint_gpu(
+        &mut self,
+        picture: &Arc<Picture>,
+        frame: &crate::video_gpu::CudaFrame,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+    ) -> Result<(), String> {
+        if !self.gpu.as_ref().is_some_and(|t| t.fits(frame)) {
+            self.retire();
+            self.gpu = Some(crate::video_gpu::Target::new(frame)?);
+        }
+        let target = self.gpu.as_mut().expect("target set above");
+        if !self.shown.as_ref().is_some_and(|p| Arc::ptr_eq(p, picture)) {
+            target.show(frame, window)?;
+            self.shown = Some(picture.clone());
+        }
+        let fit = ObjectFit::Contain.get_bounds(bounds, target.size());
+        target.paint(window, fit)
+    }
+
+    fn paint_bgra(
+        &mut self,
+        picture: &Arc<Picture>,
+        bgra: &[u8],
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+    ) {
         let size = Size {
             width: DevicePixels(picture.width as i32),
             height: DevicePixels(picture.height as i32),
@@ -2019,14 +2110,14 @@ impl Screen {
                         origin: Point::default(),
                         size,
                     };
-                    match window.update_dynamic_texture(texture, all, &picture.bgra, row) {
+                    match window.update_dynamic_texture(texture, all, bgra, row) {
                         Ok(()) => self.shown = Some(picture.clone()),
                         Err(e) => log::warn!("video texture update failed: {e:#}"),
                     }
                 }
                 texture
             }
-            None => match window.create_dynamic_texture(size, &picture.bgra, row) {
+            None => match window.create_dynamic_texture(size, bgra, row) {
                 Ok(texture) => {
                     self.texture = Some((texture, size));
                     self.shown = Some(picture.clone());
@@ -2049,7 +2140,11 @@ impl Drop for Screen {
     fn drop(&mut self) {
         self.retire();
         for (texture, _) in self.retired.drain(..) {
-            texture.remove();
+            match texture {
+                Retired::Bgra(texture) => texture.remove(),
+                #[cfg(target_os = "linux")]
+                Retired::Gpu(_) => {}
+            }
         }
     }
 }

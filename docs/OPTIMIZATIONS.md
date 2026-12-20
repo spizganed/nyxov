@@ -45,6 +45,7 @@ The player is the most measured part. Linux, 1080p60 H.264 in a window, CPU as a
 | Copy straight into the image buffer | 11.4 % |
 | Rebuild only the picture, timecode and bars per frame (5912ea9) | 7.7 % |
 | One GPU texture written in place, gpui-fast dynamic textures (ab25122) | 6.5 % |
+| CUDA frames copied on the GPU into a Vulkan buffer shared with GPUI, no copy through memory (A/B in a headless session: 7.4 → 5.0 %) | 5.0 % |
 
 Full screen: 13.4 -> 11.5 % in the last step. 1440p HEVC window: 7.8 -> 6.7 %. mpv takes 3 % in all three cases. The VA-API path is (not tested yet on hardware).
 
@@ -72,7 +73,7 @@ Full screen: 13.4 -> 11.5 % in the last step. 1440p HEVC window: 7.8 -> 6.7 %. m
 
 ## Open ideas
 
-- **Player zero-copy.** Full screen is 11.5 % against 3 % for mpv. What is left is the copy of each picture to memory and its upload. A zero-copy texture (CUDA, VA-API or D3D11 interop) in gpui-fast could close most of it. (Not tested yet.)
+- **Player GPU path on AMD, Intel and Windows.** NVIDIA on Linux now copies on the GPU only (full screen 13.5 → 4.9 %, mpv about 3 %). VA-API (DMA-BUF into Vulkan) and Windows (a D3D11 GPU copy) still copy through memory. (Not tested yet.)
 - **Replay buffer idle cost on KDE.** With the daemon on, KWin CPU was 15 % against 3 % with it off, and power was 7 W higher. Next: measure at 30 and 60 fps and compare OBS. Capture at 30 fps is capped by `maxFramerate`.
 - **UI cost not measured:** Windows, scrolling, a library with 1000 or more clips.
 - **AMD and Intel GPUs.** Encode and capture paths exist. They are (not tested yet) on hardware.

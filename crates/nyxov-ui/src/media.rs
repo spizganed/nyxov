@@ -4,7 +4,8 @@
 //! The player decodes with the GPU when it can (NVDEC through CUDA, else
 //! VA-API). The GPU also scales each frame to the size on screen and
 //! converts it to BGRA (`scale_cuda`, `scale_vaapi`), so only that picture
-//! is copied to memory; GPUI gets one image for each frame. Without that
+//! is copied to memory; GPUI gets one image for each frame. On Linux a CUDA
+//! picture is not copied to memory at all (`video_gpu`). Without that
 //! (CPU decode, D3D11VA, a filter that fails) the frame is copied to memory
 //! and swscale scales and converts it. The audio of the player is in
 //! `playback`.
@@ -339,16 +340,14 @@ impl VideoInput {
 }
 
 /// Scales GPU frames to the size on screen and converts them to BGRA on
-/// the GPU, then copies only that picture to memory, straight into the
-/// buffer of the image.
+/// the GPU. On Linux a CUDA frame stays on the GPU (`video_gpu`); else only
+/// that picture is copied to memory, straight into the buffer of the image.
 struct GpuScale {
     api: HwDecode,
     /// Source size and the largest output size of `graph`.
     key: (u32, u32, (u32, u32)),
     graph: Option<HwGraph>,
     hw_out: frame::Video,
-    /// Frame shell around the image buffer for the copy.
-    out: frame::Video,
 }
 
 impl GpuScale {
@@ -360,18 +359,17 @@ impl GpuScale {
                 key: (0, 0, (0, 0)),
                 graph: None,
                 hw_out: frame::Video::empty(),
-                out: frame::Video::empty(),
             }),
             HwDecode::D3d11va => None,
         }
     }
 
-    /// The picture of `f` on screen: width, height and tight BGRA rows.
+    /// The picture of `f` on screen: width, height and its pixels.
     fn run(
         &mut self,
         f: &frame::Video,
         max: (u32, u32),
-    ) -> Result<(u32, u32, Vec<u8>), MediaError> {
+    ) -> Result<(u32, u32, PictureData), MediaError> {
         let key = (f.width(), f.height(), max);
         if self.graph.is_none() || self.key != key {
             let (w, h) = fit((key.0, key.1), max);
@@ -402,53 +400,62 @@ impl GpuScale {
                 "av_buffersink_get_frame",
             )?;
         }
-        let pixels = self.download();
+        #[cfg(target_os = "linux")]
+        if self.api == HwDecode::Cuda && crate::video_gpu::enabled() {
+            match crate::video_gpu::CudaFrame::take(&mut self.hw_out) {
+                Ok(frame) => {
+                    return Ok((frame.width(), frame.height(), PictureData::Cuda(frame)));
+                }
+                Err(e) => crate::video_gpu::disable(&e),
+            }
+        }
+        // SAFETY: `hw_out` is a valid frame.
+        let pixels = download_bgra(unsafe { self.hw_out.as_ptr() });
         // SAFETY: `hw_out` is a valid frame.
         unsafe { ffi::av_frame_unref(self.hw_out.as_mut_ptr()) };
-        pixels
+        pixels.map(|(w, h, bgra)| (w, h, PictureData::Bgra(bgra)))
     }
+}
 
-    /// Copy the BGRA frame `hw_out` into a new tight buffer.
-    fn download(&mut self) -> Result<(u32, u32, Vec<u8>), MediaError> {
-        // No-op free: the Vec owns the memory, the frame only borrows it.
-        unsafe extern "C" fn keep(_: *mut c_void, _: *mut u8) {}
-        // SAFETY: `hw_out` is a GPU frame from the sink, so it has a frames
-        // context. `out` gets the Vec's memory as its only plane, with rows
-        // of exactly `row` bytes; the copy writes all `row * h` bytes before
-        // `set_len`, and the unref drops the frame's hold before the Vec
-        // leaves.
-        unsafe {
-            let hw = self.hw_out.as_ptr();
-            let frames = (*(*hw).hw_frames_ctx).data.cast::<ffi::AVHWFramesContext>();
-            if (*frames).sw_format != ffi::AVPixelFormat::AV_PIX_FMT_BGRA {
-                return Err(err("the GPU scaler gave no BGRA"));
-            }
-            let (w, h) = ((*hw).width as usize, (*hw).height as usize);
-            let row = w * 4;
-            let mut pixels = Vec::<u8>::with_capacity(row * h);
-            let dst = self.out.as_mut_ptr();
-            ffi::av_frame_unref(dst);
-            (*dst).format = ffi::AVPixelFormat::AV_PIX_FMT_BGRA as c_int;
-            (*dst).width = w as c_int;
-            (*dst).height = h as c_int;
-            (*dst).data[0] = pixels.as_mut_ptr();
-            (*dst).linesize[0] = row as c_int;
-            (*dst).buf[0] = ffi::av_buffer_create(
-                pixels.as_mut_ptr(),
-                row * h,
-                Some(keep),
-                std::ptr::null_mut(),
-                0,
-            );
-            if (*dst).buf[0].is_null() {
-                return Err(err("av_buffer_create failed"));
-            }
-            let rc = ffi::av_hwframe_transfer_data(dst, hw, 0);
-            ffi::av_frame_unref(dst);
-            av_ok(rc, "av_hwframe_transfer_data")?;
-            pixels.set_len(row * h);
-            Ok((w as u32, h as u32, pixels))
+/// Copy the BGRA GPU frame `hw` (from a GPU scaler) into a new tight buffer.
+pub(crate) fn download_bgra(hw: *const ffi::AVFrame) -> Result<(u32, u32, Vec<u8>), MediaError> {
+    // No-op free: the Vec owns the memory, the frame only borrows it.
+    unsafe extern "C" fn keep(_: *mut c_void, _: *mut u8) {}
+    let mut out = frame::Video::empty();
+    // SAFETY: `hw` is a GPU frame from the sink, so it has a frames
+    // context. `out` gets the Vec's memory as its only plane, with rows
+    // of exactly `row` bytes; the copy writes all `row * h` bytes before
+    // `set_len`, and the unref drops the frame's hold before the Vec
+    // leaves.
+    unsafe {
+        let frames = (*(*hw).hw_frames_ctx).data.cast::<ffi::AVHWFramesContext>();
+        if (*frames).sw_format != ffi::AVPixelFormat::AV_PIX_FMT_BGRA {
+            return Err(err("the GPU scaler gave no BGRA"));
         }
+        let (w, h) = ((*hw).width as usize, (*hw).height as usize);
+        let row = w * 4;
+        let mut pixels = Vec::<u8>::with_capacity(row * h);
+        let dst = out.as_mut_ptr();
+        (*dst).format = ffi::AVPixelFormat::AV_PIX_FMT_BGRA as c_int;
+        (*dst).width = w as c_int;
+        (*dst).height = h as c_int;
+        (*dst).data[0] = pixels.as_mut_ptr();
+        (*dst).linesize[0] = row as c_int;
+        (*dst).buf[0] = ffi::av_buffer_create(
+            pixels.as_mut_ptr(),
+            row * h,
+            Some(keep),
+            std::ptr::null_mut(),
+            0,
+        );
+        if (*dst).buf[0].is_null() {
+            return Err(err("av_buffer_create failed"));
+        }
+        let rc = ffi::av_hwframe_transfer_data(dst, hw, 0);
+        ffi::av_frame_unref(dst);
+        av_ok(rc, "av_hwframe_transfer_data")?;
+        pixels.set_len(row * h);
+        Ok((w as u32, h as u32, pixels))
     }
 }
 
@@ -668,11 +675,19 @@ pub struct VideoFrame {
     pub picture: Arc<Picture>,
 }
 
-/// The pixels of one video frame: tight BGRA rows.
+/// One video frame at the size on screen.
 pub struct Picture {
     pub width: u32,
     pub height: u32,
-    pub bgra: Vec<u8>,
+    pub data: PictureData,
+}
+
+pub enum PictureData {
+    /// Tight BGRA rows in memory.
+    Bgra(Vec<u8>),
+    /// BGRA in CUDA memory, for `video_gpu`.
+    #[cfg(target_os = "linux")]
+    Cuda(crate::video_gpu::CudaFrame),
 }
 
 pub enum DecoderEvent {
@@ -902,24 +917,25 @@ fn decode_loop(
             }
             None => None,
         };
-        let (w, h, pixels) = match scaled {
+        let (w, h, data) = match scaled {
             Some(picture) => picture,
             None => {
                 let src = input.in_memory(&f)?;
                 let bgra = Converter::run(&mut conv, src, Pixel::BGRA, max)?;
-                (bgra.width(), bgra.height(), packed(bgra, 4))
+                (
+                    bgra.width(),
+                    bgra.height(),
+                    PictureData::Bgra(packed(bgra, 4)),
+                )
             }
         };
-        if pixels.len() < w as usize * h as usize * 4 {
-            return Err(err("bad frame buffer"));
-        }
         let event = DecoderEvent::Frame(VideoFrame {
             generation: st.generation,
             pts,
             picture: Arc::new(Picture {
                 width: w,
                 height: h,
-                bgra: pixels,
+                data,
             }),
         });
         select! {
