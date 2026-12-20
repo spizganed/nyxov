@@ -128,6 +128,30 @@ pub fn dev_profile(fps: u32) -> GpuProfile {
     .expect("dev profile parses")
 }
 
+/// The profile without a known GPU (a VM, an unknown or very old GPU, no
+/// GPU): libx264 at 1080p30, so the replay buffer still runs. The status
+/// warns that it encodes on the CPU.
+fn cpu_profile() -> GpuProfile {
+    GpuProfile::from_toml(
+        r#"
+        [architecture]
+        vendor = "intel"
+        generation = "cpu"
+        [recommended]
+        codec = "h264"
+        rate_control = "cqp"
+        cqp_value = 24
+        b_frames = 0
+        keyframe_interval_sec = 2
+        max_resolution = "1080p"
+        fps = 30
+        buffer_seconds = 60
+        buffer_storage = "ram"
+        "#,
+    )
+    .expect("cpu profile parses")
+}
+
 /// The profile the recorder uses: the `[encode]` overrides first, then the
 /// B-frame clamp. The clamp comes last, so a user value never exceeds the
 /// probed limit. `max_bframes` is `None` when there is no probe.
@@ -196,23 +220,27 @@ pub fn pipeline_spec(opts: &Options) -> (Result<PipelineSpec, String>, DaemonInf
             );
             let max = caps.as_ref().map(|c| c.max_bframes);
             let chosen = gpu.map(std::slice::from_ref).unwrap_or_default();
-            let resolve = |forced: Option<&str>| {
-                nyxov_core::gpu::resolve_profile(&set, chosen, forced, caps.as_ref()).cloned()
+            let forced = opts.config.profile.as_deref();
+            // No profile for the GPU (a VM, an unknown vendor, no GPU) and
+            // none forced: record on the CPU instead of not at all.
+            let cpu_only = forced.is_none()
+                && nyxov_core::gpu::resolve_profile(&set, chosen, None, caps.as_ref()).is_none();
+            if cpu_only {
+                log::warn!("no GPU profile for {list:?}: recording with libx264 on the CPU");
+            }
+            let resolve = |forced: Option<&str>| match cpu_only {
+                true => Some(cpu_profile()),
+                false => {
+                    nyxov_core::gpu::resolve_profile(&set, chosen, forced, caps.as_ref()).cloned()
+                }
             };
-            let active = resolve(opts.config.profile.as_deref())
+            let active = resolve(forced)
                 .map(|p| finalize_profile(p, &opts.config.encode, max))
                 .ok_or_else(|| {
-                    let path = nyxov_core::config::config_path();
-                    if gpus.is_empty() {
-                        return format!(
-                            "no GPU found (turn on software encoding, or set `profile` in {})",
-                            path.display()
-                        );
-                    }
                     format!(
-                        "no GPU profile for {:?} (set `profile` in {})",
-                        gpus.iter().map(|g| g.pci_id()).collect::<Vec<_>>(),
-                        path.display()
+                        "no profile {:?} (see `profile` in {})",
+                        forced.unwrap_or_default(),
+                        nyxov_core::config::config_path().display()
                     )
                 });
             if let Ok(p) = &active {
@@ -229,11 +257,12 @@ pub fn pipeline_spec(opts: &Options) -> (Result<PipelineSpec, String>, DaemonInf
                 hotkey: HotkeyInfo::default(),
             };
             // `[encode] software = true`, or no GPU encoder opened: libx264.
-            let preference = if opts.config.encode.software || (gpu.is_some() && caps.is_none()) {
-                BackendPreference::Software
-            } else {
-                BackendPreference::Auto
-            };
+            let preference =
+                if opts.config.encode.software || cpu_only || (gpu.is_some() && caps.is_none()) {
+                    BackendPreference::Software
+                } else {
+                    BackendPreference::Auto
+                };
             (active, info, preference, Source::Capture)
         }
     };
@@ -1451,6 +1480,13 @@ mod tests {
             job_exe: None,
         };
         Daemon::new(&opts, Arc::new(AtomicBool::new(false)))
+    }
+
+    #[test]
+    fn cpu_profile_is_light_h264() {
+        let p = cpu_profile();
+        assert_eq!(p.architecture.generation, "cpu");
+        assert_eq!((p.recommended.fps, p.recommended.b_frames), (30, 0));
     }
 
     #[test]

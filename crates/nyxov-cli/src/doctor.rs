@@ -327,12 +327,14 @@ fn summarize_profile(gpu_entries: &[GpuEntry], info: Option<&DaemonInfo>) -> (St
 }
 
 fn format_profile(profile: &GpuProfile, note: Option<&str>) -> String {
+    // The daemon's CPU profile (no GPU profile matched) has no real vendor.
+    let name = match profile.architecture.generation.as_str() {
+        "cpu" => "cpu".to_string(),
+        g => format!("{}/{g}", vendor_name(profile.architecture.vendor)),
+    };
     let base = format!(
-        "{}/{} ({}, {})",
-        vendor_name(profile.architecture.vendor),
-        profile.architecture.generation,
-        profile.recommended.codec,
-        profile.recommended.rate_control
+        "{name} ({}, {})",
+        profile.recommended.codec, profile.recommended.rate_control
     );
     match note {
         Some(n) => format!("{base} [{n}]"),
