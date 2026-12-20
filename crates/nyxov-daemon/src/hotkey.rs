@@ -313,25 +313,36 @@ pub fn start(
 
 #[cfg(target_os = "windows")]
 mod win {
+    use std::mem::size_of;
     use std::sync::{Arc, Mutex, mpsc};
 
+    use nyxov_core::hotkey::MouseBtn;
     use nyxov_core::i18n::tf;
     use nyxov_core::ipc::{HotkeyBackend, HotkeyInfo};
-    use windows::Win32::Foundation::{ERROR_HOTKEY_ALREADY_REGISTERED, LPARAM, WPARAM};
+    use windows::Win32::Foundation::{ERROR_HOTKEY_ALREADY_REGISTERED, HWND, LPARAM, WPARAM};
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::Threading::GetCurrentThreadId;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey,
-        UnregisterHotKey,
+        GetAsyncKeyState, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT,
+        MOD_WIN, RegisterHotKey, UnregisterHotKey, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    };
+    use windows::Win32::UI::Input::{
+        GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RID_INPUT,
+        RIDEV_INPUTSINK, RIM_TYPEMOUSE, RegisterRawInputDevices,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetMessageW, MSG, PostThreadMessageW, WM_HOTKEY, WM_QUIT,
+        CreateWindowExW, DestroyWindow, GetMessageW, HWND_MESSAGE, MSG, PostThreadMessageW,
+        WINDOW_EX_STYLE, WINDOW_STYLE, WM_HOTKEY, WM_INPUT, WM_QUIT,
     };
+    use windows::core::w;
 
     use super::{Binding, Mods, SharedInfo, set_info};
 
     /// Retries while another process holds the key: 3 s in total.
     const REGISTER_TRIES: u32 = 12;
     const REGISTER_RETRY: std::time::Duration = std::time::Duration::from_millis(250);
+    const HID_USAGE_PAGE_GENERIC: u16 = 0x01;
+    const HID_USAGE_GENERIC_MOUSE: u16 = 0x02;
 
     pub(super) struct WinHotkey {
         thread_id: u32,
@@ -367,6 +378,88 @@ mod win {
         out
     }
 
+    fn current_mods() -> Mods {
+        // SAFETY: GetAsyncKeyState has no preconditions; high bit means pressed.
+        let down = |vk: u16| unsafe { (GetAsyncKeyState(i32::from(vk)) as u16 & 0x8000) != 0 };
+        Mods {
+            ctrl: down(VK_CONTROL.0),
+            alt: down(VK_MENU.0),
+            shift: down(VK_SHIFT.0),
+            logo: down(VK_LWIN.0) || down(VK_RWIN.0),
+        }
+    }
+
+    /// Create a hidden message-only window and register for raw mouse input
+    /// (no hooks, anti-cheat friendly).
+    unsafe fn register_raw_mouse() -> Result<HWND, String> {
+        let instance = unsafe { GetModuleHandleW(None) }.map_err(|e| format!("module: {e}"))?;
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("STATIC"),
+                w!("nyxov-raw-input"),
+                WINDOW_STYLE(0),
+                0,
+                0,
+                0,
+                0,
+                Some(HWND_MESSAGE),
+                None,
+                Some(instance.into()),
+                None,
+            )
+        }
+        .map_err(|e| format!("CreateWindowExW: {e}"))?;
+        let dev = RAWINPUTDEVICE {
+            usUsagePage: HID_USAGE_PAGE_GENERIC,
+            usUsage: HID_USAGE_GENERIC_MOUSE,
+            dwFlags: RIDEV_INPUTSINK,
+            hwndTarget: hwnd,
+        };
+        if let Err(e) =
+            unsafe { RegisterRawInputDevices(&[dev], size_of::<RAWINPUTDEVICE>() as u32) }
+        {
+            let _ = unsafe { DestroyWindow(hwnd) };
+            return Err(format!("RegisterRawInputDevices: {e}"));
+        }
+        Ok(hwnd)
+    }
+
+    fn read_raw_mouse_flags(lparam: LPARAM) -> Option<u16> {
+        let mut size = 0u32;
+        let hdr_size = size_of::<RAWINPUTHEADER>() as u32;
+        // SAFETY: querying required buffer size for a WM_INPUT handle.
+        let r = unsafe {
+            GetRawInputData(
+                HRAWINPUT(lparam.0 as *mut _),
+                RID_INPUT,
+                None,
+                &mut size,
+                hdr_size,
+            )
+        };
+        if r == u32::MAX || size == 0 || size as usize > size_of::<RAWINPUT>() * 2 {
+            return None;
+        }
+        let mut raw = RAWINPUT::default();
+        let mut copied = size_of::<RAWINPUT>() as u32;
+        // SAFETY: raw is properly aligned and large enough for RAWINPUT.
+        let r = unsafe {
+            GetRawInputData(
+                HRAWINPUT(lparam.0 as *mut _),
+                RID_INPUT,
+                Some((&mut raw as *mut RAWINPUT).cast()),
+                &mut copied,
+                hdr_size,
+            )
+        };
+        if r == u32::MAX || raw.header.dwType != RIM_TYPEMOUSE.0 {
+            return None;
+        }
+        // SAFETY: dwType == RIM_TYPEMOUSE means data.mouse is the active union field.
+        Some(unsafe { raw.data.mouse.Anonymous.Anonymous.usButtonFlags })
+    }
+
     /// The hotkey id of `binds[i]` is `i + 1`. `binds[0]` is the save key.
     pub(super) fn spawn(
         binds: Vec<Binding>,
@@ -374,7 +467,7 @@ mod win {
         slot: Arc<Mutex<Option<WinHotkey>>>,
     ) {
         let save = binds[0].hotkey.clone();
-        if save.win_vk().is_none() {
+        if save.win_vk().is_none() && save.mouse_button().is_none() {
             log::warn!("hotkey: unsupported Windows key {}", save.key);
             *info.lock().unwrap_or_else(|e| e.into_inner()) = HotkeyInfo {
                 backend: HotkeyBackend::None,
@@ -391,7 +484,12 @@ mod win {
                 // On a restart the old daemon may hold the key a moment longer.
                 let busy = windows::core::HRESULT::from_win32(ERROR_HOTKEY_ALREADY_REGISTERED.0);
                 let mut ids = Vec::new();
+                let mut mouse_binds: Vec<(MouseBtn, Mods, usize)> = Vec::new();
                 for (i, b) in binds.iter().enumerate() {
+                    if let Some(btn) = b.hotkey.mouse_button() {
+                        mouse_binds.push((btn, b.hotkey.mods, i));
+                        continue;
+                    }
                     let Some(vk) = b.hotkey.win_vk() else {
                         if i > 0 {
                             log::warn!("hotkey: {}: unsupported Windows key", b.id);
@@ -445,7 +543,35 @@ mod win {
                         }
                     }
                 }
-                if ids.is_empty() {
+                let raw_hwnd = if mouse_binds.is_empty() {
+                    None
+                } else {
+                    match unsafe { register_raw_mouse() } {
+                        Ok(hwnd) => {
+                            if save.mouse_button().is_some() {
+                                set_info(&info, HotkeyBackend::Windows, Some(save.label()), &save);
+                            }
+                            Some(hwnd)
+                        }
+                        Err(e) => {
+                            log::warn!("hotkey: raw mouse input failed: {e}");
+                            if save.mouse_button().is_some() {
+                                *info.lock().unwrap_or_else(|e| e.into_inner()) = HotkeyInfo {
+                                    backend: HotkeyBackend::None,
+                                    trigger: None,
+                                    hint: Some(tf(
+                                        "Save key not bound ({0}). Pick another key in Nyxov setup.",
+                                        &[&e],
+                                    )),
+                                    ..Default::default()
+                                };
+                            }
+                            mouse_binds.clear();
+                            None
+                        }
+                    }
+                };
+                if ids.is_empty() && raw_hwnd.is_none() {
                     let _ = tx.send(Err("no key registered".into()));
                     return;
                 }
@@ -455,15 +581,38 @@ mod win {
 
                 let mut msg = MSG::default();
                 loop {
-                    // SAFETY: msg is a valid stack MSG; NULL hwnd receives thread messages.
+                    // SAFETY: msg is a valid stack MSG; NULL hwnd receives thread and owned window messages.
                     let ret = unsafe { GetMessageW(&mut msg, None, 0, 0) };
                     if ret.0 <= 0 {
                         break;
                     }
-                    if msg.message == WM_HOTKEY
-                        && let Some(b) = msg.wParam.0.checked_sub(1).and_then(|i| binds.get(i))
-                    {
-                        (b.trigger)();
+                    match msg.message {
+                        WM_HOTKEY => {
+                            if let Some(b) = msg.wParam.0.checked_sub(1).and_then(|i| binds.get(i))
+                            {
+                                (b.trigger)();
+                            }
+                        }
+                        WM_INPUT => {
+                            if let Some(flags) = read_raw_mouse_flags(msg.lParam) {
+                                let held = current_mods();
+                                for (btn, want, idx) in &mouse_binds {
+                                    if (flags & btn.win_raw_down_flag()) != 0
+                                        && held == *want
+                                        && let Some(b) = binds.get(*idx)
+                                    {
+                                        (b.trigger)();
+                                    }
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if let Some(hwnd) = raw_hwnd {
+                    // SAFETY: hwnd was created on this thread and is destroyed once at exit.
+                    unsafe {
+                        let _ = DestroyWindow(hwnd);
                     }
                 }
                 for id in ids {
@@ -557,6 +706,14 @@ mod portal {
 
     pub fn spawn(binds: Vec<Binding>, info: SharedInfo, slot: SessionSlot, fallback: Fallback) {
         let hotkey = binds[0].hotkey.clone();
+        if binds.iter().all(|b| b.hotkey.is_mouse()) {
+            log::warn!(
+                "hotkey portal: mouse buttons are not supported by GlobalShortcuts portal; {FALLBACK_HINT}"
+            );
+            set_unbound(&info, HotkeyBackend::None, &hotkey);
+            fallback();
+            return;
+        }
         let r = std::thread::Builder::new()
             .name("nyxov-hotkey-portal".into())
             .spawn(move || {
@@ -664,11 +821,24 @@ mod portal {
             .await?;
         let shortcuts: Vec<NewShortcut> = binds
             .iter()
-            .map(|b| {
-                NewShortcut::new(b.id, description(b.id))
-                    .preferred_trigger(b.hotkey.portal_trigger().as_str())
+            .filter_map(|b| {
+                if b.hotkey.is_mouse() {
+                    log::warn!(
+                        "hotkey portal: {}: mouse button {} is not supported by GlobalShortcuts portal",
+                        b.id,
+                        b.hotkey.label()
+                    );
+                    return None;
+                }
+                Some(
+                    NewShortcut::new(b.id, description(b.id))
+                        .preferred_trigger(b.hotkey.portal_trigger().as_str()),
+                )
             })
             .collect();
+        if shortcuts.is_empty() {
+            return Err(ashpd::Error::Response(ashpd::desktop::ResponseError::Other));
+        }
         let bound = portal
             .bind_shortcuts(&session, &shortcuts, None, BindShortcutsOptions::default())
             .await?
@@ -702,7 +872,7 @@ mod x11 {
     use x11rb::connection::Connection;
     use x11rb::protocol::Event;
     use x11rb::protocol::xkb::{self, ConnectionExt as _};
-    use x11rb::protocol::xproto::{ConnectionExt, GrabMode, ModMask};
+    use x11rb::protocol::xproto::{ButtonIndex, ConnectionExt, EventMask, GrabMode, ModMask};
 
     use super::{Binding, FALLBACK_HINT, Fallback, SharedInfo, set_info, set_unbound};
     use nyxov_core::ipc::HotkeyBackend;
@@ -780,47 +950,74 @@ mod x11 {
         let (min, max) = (conn.setup().min_keycode, conn.setup().max_keycode);
         let map = conn.get_keyboard_mapping(min, max - min + 1)?.reply()?;
         let per = usize::from(map.keysyms_per_keycode).max(1);
-        // The keycode and modifiers of each binding that grabs.
-        let mut grabbed: Vec<(u8, ModMask, &Binding)> = Vec::new();
+        // Grabbed keycodes and mouse buttons.
+        enum Grab {
+            Key(u8),
+            Button(u8),
+        }
+        let mut grabbed: Vec<(Grab, ModMask, &Binding)> = Vec::new();
         for (i, b) in binds.iter().enumerate() {
-            let sym = b.hotkey.x11_keysym();
-            let grab = map
-                .keysyms
-                .chunks(per)
-                .position(|syms| syms.contains(&sym))
-                .ok_or_else(|| "the key has no keycode in this keymap".to_string())
-                .and_then(|index| {
-                    let keycode = min + index as u8;
-                    let mods = mod_mask(b.hotkey.mods);
-                    // Grab with and without Num Lock (M2) and Caps Lock.
+            let mods = mod_mask(b.hotkey.mods);
+            let grab = if let Some(btn) = b.hotkey.x11_button() {
+                (|| -> Result<Grab, String> {
+                    let button = ButtonIndex::from(btn);
                     for extra in [
                         ModMask::from(0u16),
                         ModMask::M2,
                         ModMask::LOCK,
                         ModMask::M2 | ModMask::LOCK,
                     ] {
-                        conn.grab_key(
+                        conn.grab_button(
                             false,
                             root,
+                            EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE,
+                            GrabMode::ASYNC,
+                            GrabMode::ASYNC,
+                            x11rb::NONE,
+                            x11rb::NONE,
+                            button,
                             mods | extra,
-                            keycode,
-                            GrabMode::ASYNC,
-                            GrabMode::ASYNC,
                         )
                         .map_err(|e| e.to_string())?
                         .check()
                         .map_err(|e| e.to_string())?;
                     }
-                    Ok((keycode, mods))
-                });
+                    Ok(Grab::Button(btn))
+                })()
+            } else {
+                let sym = b.hotkey.x11_keysym();
+                map.keysyms
+                    .chunks(per)
+                    .position(|syms| syms.contains(&sym))
+                    .ok_or_else(|| "the key has no keycode in this keymap".to_string())
+                    .and_then(|index| {
+                        let keycode = min + index as u8;
+                        // Grab with and without Num Lock (M2) and Caps Lock.
+                        for extra in [
+                            ModMask::from(0u16),
+                            ModMask::M2,
+                            ModMask::LOCK,
+                            ModMask::M2 | ModMask::LOCK,
+                        ] {
+                            conn.grab_key(
+                                false,
+                                root,
+                                mods | extra,
+                                keycode,
+                                GrabMode::ASYNC,
+                                GrabMode::ASYNC,
+                            )
+                            .map_err(|e| e.to_string())?
+                            .check()
+                            .map_err(|e| e.to_string())?;
+                        }
+                        Ok(Grab::Key(keycode))
+                    })
+            };
             match grab {
-                Ok((keycode, mods)) => {
-                    log::info!(
-                        "hotkey x11: grabbed {} ({})",
-                        b.hotkey.portal_trigger(),
-                        b.id
-                    );
-                    grabbed.push((keycode, mods, b));
+                Ok(target) => {
+                    log::info!("hotkey x11: grabbed {} ({})", b.hotkey.label(), b.id);
+                    grabbed.push((target, mods, b));
                 }
                 // The save key must bind; another key is left out.
                 Err(e) if i == 0 => return Err(e.into()),
@@ -841,15 +1038,42 @@ mod x11 {
             match conn.wait_for_event()? {
                 Event::KeyPress(e) => {
                     let state = ModMask::from(u16::from(e.state)) & wanted;
-                    for ((keycode, mods, b), f) in grabbed.iter().zip(&mut filters) {
-                        if *keycode == e.detail && *mods == state && f.press() {
+                    for ((target, mods, b), f) in grabbed.iter().zip(&mut filters) {
+                        if let Grab::Key(keycode) = target
+                            && *keycode == e.detail
+                            && *mods == state
+                            && f.press()
+                        {
                             (b.trigger)();
                         }
                     }
                 }
                 Event::KeyRelease(e) => {
-                    for ((keycode, ..), f) in grabbed.iter().zip(&mut filters) {
-                        if *keycode == e.detail {
+                    for ((target, ..), f) in grabbed.iter().zip(&mut filters) {
+                        if let Grab::Key(keycode) = target
+                            && *keycode == e.detail
+                        {
+                            f.release();
+                        }
+                    }
+                }
+                Event::ButtonPress(e) => {
+                    let state = ModMask::from(u16::from(e.state)) & wanted;
+                    for ((target, mods, b), f) in grabbed.iter().zip(&mut filters) {
+                        if let Grab::Button(btn) = target
+                            && *btn == e.detail
+                            && *mods == state
+                            && f.press()
+                        {
+                            (b.trigger)();
+                        }
+                    }
+                }
+                Event::ButtonRelease(e) => {
+                    for ((target, ..), f) in grabbed.iter().zip(&mut filters) {
+                        if let Grab::Button(btn) = target
+                            && *btn == e.detail
+                        {
                             f.release();
                         }
                     }
@@ -900,6 +1124,13 @@ mod evdev {
     /// A keyboard has the letter keys. Mice, pads and buttons do not.
     pub(super) fn is_keyboard(caps: &str) -> bool {
         has_key_bit(caps, KEY_A) && has_key_bit(caps, KEY_Z)
+    }
+
+    /// True if a device's `capabilities/key` mask exposes any of the bound
+    /// mouse buttons (`BTN_MIDDLE` / `BTN_SIDE` / `BTN_EXTRA`).
+    pub(super) fn has_bound_button(caps: &str, keys: &[(u16, Mods, Trigger)]) -> bool {
+        keys.iter()
+            .any(|(code, ..)| *code >= 272 && has_key_bit(caps, usize::from(*code)))
     }
 
     /// State of all device readers.
@@ -981,7 +1212,9 @@ mod evdev {
             // An unreadable mask keeps the device: better to open it than
             // to lose the hotkey.
             let caps = format!("/sys/class/input/{name}/device/capabilities/key");
-            if std::fs::read_to_string(caps).is_ok_and(|c| !is_keyboard(&c)) {
+            if std::fs::read_to_string(caps)
+                .is_ok_and(|c| !is_keyboard(&c) && !has_bound_button(&c, keys))
+            {
                 continue;
             }
             let Ok(file) = std::fs::File::open(&path) else {
@@ -1161,6 +1394,52 @@ mod tests {
         assert!(!f.press());
         f.release();
         assert!(f.press());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn evdev_opens_mouse_only_when_bound_button_is_present() {
+        // 0x1f0000 in word 4 (bits 272..=276: LEFT, RIGHT, MIDDLE, SIDE, EXTRA).
+        // Shift left from bit 256: 272 is bit 16 (1<<16 = 0x10000), 275 is 0x80000.
+        let mouse_caps = "1f0000 0 0 0 0";
+        let noop: Trigger = Arc::new(|| {});
+        let side = Hotkey::parse("Mouse4").unwrap();
+        let key_f10 = Hotkey::parse("F10").unwrap();
+        assert!(evdev::has_bound_button(
+            mouse_caps,
+            &[(
+                side.evdev_code().unwrap(),
+                Mods::default(),
+                Arc::clone(&noop)
+            )]
+        ));
+        assert!(!evdev::has_bound_button(
+            mouse_caps,
+            &[(
+                key_f10.evdev_code().unwrap(),
+                Mods::default(),
+                Arc::clone(&noop)
+            )]
+        ));
+        // Keyboard without mouse buttons should not match a mouse binding.
+        assert!(!evdev::has_bound_button(
+            "ffffffffffff",
+            &[(side.evdev_code().unwrap(), Mods::default(), noop)]
+        ));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn evdev_triggers_mouse_side_buttons_with_modifiers() {
+        let h = Hotkey::parse("Ctrl+Mouse5").unwrap();
+        let code = h.evdev_code().unwrap();
+        assert_eq!(code, 276);
+        let mut m = 0;
+        assert!(!evdev::on_key(&mut m, code, 1, code, h.mods));
+        assert!(!evdev::on_key(&mut m, 29, 1, code, h.mods)); // left Ctrl
+        assert!(evdev::on_key(&mut m, code, 1, code, h.mods));
+        assert!(!evdev::on_key(&mut m, code, 2, code, h.mods)); // repeat ignored
+        assert!(!evdev::on_key(&mut m, code, 0, code, h.mods));
     }
 
     #[cfg(target_os = "linux")]

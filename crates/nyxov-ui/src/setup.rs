@@ -848,6 +848,10 @@ mod tests {
         assert_eq!(hotkey_text(Mods::default(), "left").unwrap(), "Left");
         assert!(hotkey_text(alt, "tab").is_err());
         assert_eq!(hotkey_text(alt, "printscreen").unwrap(), "Alt+Print");
+        assert_eq!(hotkey_text(Mods::default(), "mouse3").unwrap(), "Mouse3");
+        assert_eq!(hotkey_text(Mods::default(), "mouse4").unwrap(), "Mouse4");
+        assert_eq!(hotkey_text(alt, "back").unwrap(), "Alt+Mouse4");
+        assert_eq!(hotkey_text(Mods::default(), "forward").unwrap(), "Mouse5");
         assert_eq!(parse_hotkey("Alt+F10").unwrap(), ["Alt", "F10"]);
         assert_eq!(
             parse_hotkey("ctrl+shift+s").unwrap(),

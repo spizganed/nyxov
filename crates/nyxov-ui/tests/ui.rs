@@ -1586,6 +1586,51 @@ async fn the_encoder_dropdown_writes_the_gpu_and_software_keys(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
+async fn cpu_encoder_notice_hides_and_persists(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let prefs_path = cache.path().join("ui.toml");
+    let mut opts = options(dir.path(), cache.path());
+    opts.prefs_path = Some(prefs_path.clone());
+    let (handle, _app) = open(opts, cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-,", cx);
+        window.render_frame(cx);
+        // No CPU notice before CPU encoding is picked.
+        assert!(window.try_find("notice-cpu-encoder").is_none());
+        window.click("encoder-picker", cx);
+        window.render_frame(cx);
+        // Auto (0), CPU (1) when no GPUs are listed.
+        window.click(("encoder-option", 1usize), cx);
+        window.render_frame(cx);
+        window.find("notice-cpu-encoder");
+        window.click("notice-cpu-encoder-hide", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("notice-cpu-encoder").is_none());
+    })
+    .unwrap();
+    assert_eq!(Prefs::load(&prefs_path).hidden_notices, ["cpu-encoder"]);
+    // A new window loads ui.toml and keeps the notice hidden.
+    let mut opts = options(dir.path(), cache.path());
+    opts.prefs = Prefs::load(&prefs_path);
+    opts.prefs_path = Some(prefs_path);
+    let (handle, _app) = open(opts, cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-,", cx);
+        window.render_frame(cx);
+        window.click("encoder-picker", cx);
+        window.render_frame(cx);
+        window.click(("encoder-option", 1usize), cx);
+        window.render_frame(cx);
+        assert!(window.try_find("notice-cpu-encoder").is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 async fn custom_replay_length_saves_and_rejects_out_of_range(cx: &mut TestAppContext) {
     // Num::Buffer is the field with index 4.
     let field = ("num-input", 4usize);

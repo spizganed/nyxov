@@ -440,7 +440,7 @@ impl Setup {
             |this, cx| this.edit(cx, |c| setup::set_encoder(c, None, false)),
             cx,
         );
-        setting_row(
+        let row = setting_row(
             t("Encoder"),
             Some(hint.into()),
             h_flex()
@@ -448,8 +448,23 @@ impl Setup {
                 .child(self.more_link("encoder-more", FAQ_ENCODER, cx))
                 .child(control),
             look,
-        )
-        .into_any_element()
+        );
+        if software
+            && let Some(n) = self.notice_el(
+                "cpu-encoder",
+                t("CPU encoding (libx264) can lower game FPS. Switch to Auto or a GPU encoder if games slow down."),
+                look,
+                cx,
+            )
+        {
+            return v_flex()
+                .w_full()
+                .gap(space::XS)
+                .child(row)
+                .child(n)
+                .into_any_element();
+        }
+        row.into_any_element()
     }
 
     /// The GPU summary, the Encoder dropdown and the Advanced Encoder
@@ -578,12 +593,16 @@ impl Setup {
             |this, cx| this.edit(cx, |c| c.debug.log_level = None),
             cx,
         );
-        let mut rows = vec![
-            note(
-                t("For bug reports. Can make recording slower or fail."),
-                look,
-            )
-            .into_any_element(),
+        let mut rows = Vec::new();
+        if let Some(n) = self.notice_el(
+            "debug-troubleshooting",
+            t("For bug reports. Can make recording slower or fail."),
+            look,
+            cx,
+        ) {
+            rows.push(n);
+        }
+        rows.push(
             setting_row(
                 t("Log detail"),
                 Some(t("More detail fills the log faster.").into()),
@@ -591,7 +610,7 @@ impl Setup {
                 look,
             )
             .into_any_element(),
-        ];
+        );
         if cfg!(windows) {
             let entity = cx.entity();
             let backends = ["wgc", "dxgi"];

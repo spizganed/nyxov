@@ -21,9 +21,9 @@ use gpui_kit::component::{Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, AppContext, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle,
-    FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, PathPromptOptions,
-    Render, SharedString, Stateful, StatefulInteractiveElement, Styled, Subscription, Task, Window,
-    WindowAppearance, div,
+    FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    NavigationDirection, ParentElement, PathPromptOptions, Render, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, Subscription, Task, Window, WindowAppearance, div,
 };
 use nyxov_core::gpu::PciGpu;
 use nyxov_core::hotkey::Hotkey;
@@ -1319,6 +1319,33 @@ impl Setup {
         cx.notify();
     }
 
+    /// Render a dismissable notice when `id` has not been dismissed or hidden.
+    pub(super) fn notice_el(
+        &self,
+        id: &'static str,
+        text: impl Into<SharedString>,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.notices.shown(id) {
+            return None;
+        }
+        Some(notice(
+            id,
+            text,
+            look,
+            cx.listener(move |this, _, _, cx| {
+                this.notices.dismiss(id);
+                cx.notify();
+            }),
+            cx.listener(move |this, _, _, cx| {
+                this.notices.hide(id);
+                cx.emit(SetupEvent::HiddenNotices(this.notices.hidden().to_vec()));
+                cx.notify();
+            }),
+        ))
+    }
+
     /// The warnings for the key of `field`: id and text. A bare key, a
     /// combo the desktop keeps, a key another app holds.
     fn key_warnings(&self, field: HotkeyField) -> Vec<(&'static str, String)> {
@@ -1327,6 +1354,12 @@ impl Setup {
             return Vec::new();
         };
         let mut out = Vec::new();
+        if self.opts.session == Session::Wayland && hotkey.is_mouse() {
+            out.push((
+                "wayland-mouse-hotkey",
+                t("Wayland's shortcut portal does not accept mouse buttons. Pick a keyboard key, or enable Input devices (evdev).").to_string(),
+            ));
+        }
         if hotkey.types_text_bare() {
             out.push((
                 "bare-key",
@@ -1358,6 +1391,42 @@ impl Setup {
         self.key_error = None;
         window.focus(&self.focus, cx);
         cx.notify();
+    }
+
+    fn on_mouse_key(
+        &mut self,
+        btn: MouseButton,
+        ev: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(KeyTarget::Daemon(field)) = self.recording_key else {
+            return;
+        };
+        let key = match btn {
+            MouseButton::Middle => "Mouse3",
+            MouseButton::Navigate(NavigationDirection::Back) => "Mouse4",
+            MouseButton::Navigate(NavigationDirection::Forward) => "Mouse5",
+            _ => return,
+        };
+        cx.stop_propagation();
+        let mods = Mods {
+            ctrl: ev.modifiers.control,
+            alt: ev.modifiers.alt,
+            shift: ev.modifiers.shift,
+            logo: ev.modifiers.platform,
+        };
+        match setup::hotkey_text(mods, key) {
+            Ok(text) => {
+                *field.key_mut(&mut self.draft.hotkey) = text;
+                self.notices.reset_dismissed();
+                self.stop_key_recording(window, cx);
+            }
+            Err(e) => {
+                self.key_error = Some(e);
+                cx.notify();
+            }
+        }
     }
 
     fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -1594,11 +1663,10 @@ impl Setup {
                 });
             },
         );
-        let hint: SharedString = if wayland {
-            crate::i18n::t("You pick the monitor in the screen share dialog when recording starts.")
-                .into()
+        let hint: Option<SharedString> = if wayland {
+            None
         } else {
-            crate::i18n::t("Active follows the focused window.").into()
+            Some(crate::i18n::t("Active follows the focused window.").into())
         };
         let control = self.with_revert(
             picker,
@@ -1607,7 +1675,20 @@ impl Setup {
             |this, cx| this.edit(cx, |c| c.capture = CaptureMode::default()),
             cx,
         );
-        setting_row(crate::i18n::t("Monitor"), Some(hint), control, look)
+        let row = setting_row(crate::i18n::t("Monitor"), hint, control, look);
+        if wayland
+            && let Some(n) = self.notice_el(
+                "wayland-screen-share",
+                crate::i18n::t(
+                    "You pick the monitor in the screen share dialog when recording starts.",
+                ),
+                look,
+                cx,
+            )
+        {
+            return v_flex().w_full().gap(space::XS).child(row).child(n);
+        }
+        v_flex().w_full().child(row)
     }
 
     /// Removable chips of app names and the button that opens the Pick
@@ -2049,21 +2130,24 @@ impl Setup {
                             })),
                     )
                 });
+            let portal_note = save.then(|| {
+                let text = if portal {
+                    crate::i18n::t(
+                        "Click Change shortcut to pick a new key in your desktop's shortcut dialog.",
+                    )
+                } else {
+                    crate::i18n::t(
+                        "On Wayland your desktop owns global keys, so Nyxov cannot record one. Change it in the shortcut settings of your desktop (Nyxov, Save a Nyxov clip), or bind `nyxov clip` in Sway, Hyprland or COSMIC.",
+                    )
+                };
+                self.notice_el("wayland-portal-shortcuts", text, look, cx)
+            }).flatten();
             v_flex()
                 .id(("hotkey-wayland", field as usize))
                 .gap(space::SM)
                 .child(caps_row)
                 .child(note(status, look))
-                .when(save, |el| {
-                    el.child(note(
-                        if portal {
-                            crate::i18n::t("Click Change shortcut to pick a new key in your desktop's shortcut dialog.")
-                        } else {
-                            crate::i18n::t("On Wayland your desktop owns global keys, so Nyxov cannot record one. Change it in the shortcut settings of your desktop (Nyxov, Save a Nyxov clip), or bind `nyxov clip` in Sway, Hyprland or COSMIC.")
-                        },
-                        look,
-                    ))
-                })
+                .when_some(portal_note, |el, n| el.child(n))
                 .test_support()
                 .into_any_element()
         } else if self.recording_key == Some(KeyTarget::Daemon(field)) {
@@ -2077,6 +2161,34 @@ impl Setup {
                         .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                             this.on_key(ev, window, cx)
                         }))
+                        .on_mouse_down(
+                            MouseButton::Middle,
+                            cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                                this.on_mouse_key(MouseButton::Middle, ev, window, cx)
+                            }),
+                        )
+                        .on_mouse_down(
+                            MouseButton::Navigate(NavigationDirection::Back),
+                            cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                                this.on_mouse_key(
+                                    MouseButton::Navigate(NavigationDirection::Back),
+                                    ev,
+                                    window,
+                                    cx,
+                                )
+                            }),
+                        )
+                        .on_mouse_down(
+                            MouseButton::Navigate(NavigationDirection::Forward),
+                            cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                                this.on_mouse_key(
+                                    MouseButton::Navigate(NavigationDirection::Forward),
+                                    ev,
+                                    window,
+                                    cx,
+                                )
+                            }),
+                        )
                         .w(size::FIELD_W)
                         .h(size::TARGET)
                         .px(space::MD)
@@ -2157,22 +2269,11 @@ impl Setup {
             v_flex()
                 .gap(space::SM)
                 .child(control)
-                .children(warnings.into_iter().map(|(id, text)| {
-                    notice(
-                        id,
-                        text,
-                        look,
-                        cx.listener(move |this, _, _, cx| {
-                            this.notices.dismiss(id);
-                            cx.notify();
-                        }),
-                        cx.listener(move |this, _, _, cx| {
-                            this.notices.hide(id);
-                            cx.emit(SetupEvent::HiddenNotices(this.notices.hidden().to_vec()));
-                            cx.notify();
-                        }),
-                    )
-                }))
+                .children(
+                    warnings
+                        .into_iter()
+                        .filter_map(|(id, text)| self.notice_el(id, text, look, cx)),
+                )
                 .into_any_element()
         };
         let default = field
@@ -2300,7 +2401,7 @@ impl Setup {
     /// Read the save key from `/dev/input`. Linux only.
     pub(super) fn evdev_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let evdev = self.draft.hotkey.evdev;
-        setting_row(
+        let row = setting_row(
             t("Input devices"),
             Some(t("For desktops without shortcut support. Not for anti-cheat games.").into()),
             self.with_revert(
@@ -2318,8 +2419,23 @@ impl Setup {
                 cx,
             ),
             look,
-        )
-        .into_any_element()
+        );
+        if evdev
+            && let Some(n) = self.notice_el(
+                "evdev-anticheat",
+                t("Reading input devices may conflict with some anti-cheat software."),
+                look,
+                cx,
+            )
+        {
+            return v_flex()
+                .w_full()
+                .gap(space::XS)
+                .child(row)
+                .child(n)
+                .into_any_element();
+        }
+        row.into_any_element()
     }
 
     pub(super) fn container_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {

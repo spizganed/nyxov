@@ -70,13 +70,75 @@ const NAMED: [Named; 13] = [
     named("Right", 0xff53, 106, 0x27, "Right"),
 ];
 
+/// A supported mouse button for global hotkeys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MouseBtn {
+    /// Middle mouse button (`Mouse3`, X11 button 2, `BTN_MIDDLE`).
+    Middle,
+    /// Back side button (`Mouse4`, X11 button 8, `BTN_SIDE`, `XBUTTON1`).
+    Back,
+    /// Forward side button (`Mouse5`, X11 button 9, `BTN_EXTRA`, `XBUTTON2`).
+    Forward,
+}
+
+impl MouseBtn {
+    /// Canonical hotkey key name.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Middle => "Mouse3",
+            Self::Back => "Mouse4",
+            Self::Forward => "Mouse5",
+        }
+    }
+
+    /// X11 button number for `XGrabButton`.
+    pub const fn x11_button(self) -> u8 {
+        match self {
+            Self::Middle => 2,
+            Self::Back => 8,
+            Self::Forward => 9,
+        }
+    }
+
+    /// Linux input button code (`BTN_MIDDLE`, `BTN_SIDE`, `BTN_EXTRA`).
+    pub const fn evdev_code(self) -> u16 {
+        match self {
+            Self::Middle => 274,
+            Self::Back => 275,
+            Self::Forward => 276,
+        }
+    }
+
+    /// Windows `RAWMOUSE::usButtonFlags` press bit (`RI_MOUSE_*_DOWN`).
+    pub const fn win_raw_down_flag(self) -> u16 {
+        match self {
+            Self::Middle => 0x0010,  // RI_MOUSE_MIDDLE_BUTTON_DOWN
+            Self::Back => 0x0040,    // RI_MOUSE_BUTTON_4_DOWN
+            Self::Forward => 0x0080, // RI_MOUSE_BUTTON_5_DOWN
+        }
+    }
+
+    /// Parse a canonical name or common alias.
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name.to_ascii_lowercase().as_str() {
+            "mouse3" | "middle" => Some(Self::Middle),
+            "mouse4" | "back" | "xbutton1" => Some(Self::Back),
+            "mouse5" | "forward" | "xbutton2" => Some(Self::Forward),
+            _ => None,
+        }
+    }
+}
+
 fn named_key(key: &str) -> Option<&'static Named> {
     NAMED.iter().find(|n| n.name == key)
 }
 
-/// The canonical key name for a name in any case (`pageup`, `F9`, `k`), or
-/// `None` when Nyxov cannot bind it.
+/// The canonical key name for a name in any case (`pageup`, `F9`, `k`,
+/// `mouse4`, `back`), or `None` when Nyxov cannot bind it.
 pub fn normalize_key(k: &str) -> Option<String> {
+    if let Some(btn) = MouseBtn::from_name(k) {
+        return Some(btn.name().to_string());
+    }
     let up = k.to_ascii_uppercase();
     if up.len() == 1 && up.chars().all(|c| c.is_ascii_alphanumeric()) {
         return Some(up);
@@ -133,7 +195,12 @@ impl Hotkey {
     }
 
     /// The trigger in the XDG "shortcuts" format, for example `ALT+F10`.
+    /// Empty for mouse buttons, which the GlobalShortcuts portal does not
+    /// accept.
     pub fn portal_trigger(&self) -> String {
+        if self.is_mouse() {
+            return String::new();
+        }
         let mut out = Vec::new();
         for (on, name) in [
             (self.mods.ctrl, "CTRL"),
@@ -154,6 +221,21 @@ impl Hotkey {
         out.join("+")
     }
 
+    /// The mouse button if this hotkey uses one.
+    pub fn mouse_button(&self) -> Option<MouseBtn> {
+        MouseBtn::from_name(&self.key)
+    }
+
+    /// True if this hotkey is a mouse button (`Mouse3`, `Mouse4`, `Mouse5`).
+    pub fn is_mouse(&self) -> bool {
+        self.mouse_button().is_some()
+    }
+
+    /// The X11 button number for mouse hotkeys (`XGrabButton`).
+    pub fn x11_button(&self) -> Option<u8> {
+        self.mouse_button().map(MouseBtn::x11_button)
+    }
+
     /// The key name in compositor configs and the portal (xkb keysym
     /// name): `Page_Up`, `F9`, `K`.
     pub fn xkb_name(&self) -> String {
@@ -161,9 +243,12 @@ impl Hotkey {
     }
 
     /// The key types text or moves the cursor, so a bare press in a game or
-    /// chat also saves a clip. False for any key with a modifier and for
-    /// keys that type nothing (`F1`..`F24`, `Print`, `Pause`).
+    /// chat also saves a clip. False for any key with a modifier, for mouse
+    /// buttons, and for keys that type nothing (`F1`..`F24`, `Print`, `Pause`).
     pub fn types_text_bare(&self) -> bool {
+        if self.is_mouse() {
+            return false;
+        }
         let m = self.mods;
         let bare = !(m.ctrl || m.alt || m.shift || m.logo);
         let silent = self.key.starts_with('F') || matches!(self.key.as_str(), "Print" | "Pause");
@@ -173,6 +258,9 @@ impl Hotkey {
     /// The combination is one a desktop keeps for itself (close window,
     /// lock, switch console).
     pub fn desktop_reserved(&self) -> bool {
+        if self.is_mouse() {
+            return false;
+        }
         let m = self.mods;
         let k = self.key.as_str();
         let fkey = k
@@ -184,8 +272,12 @@ impl Hotkey {
             || (m.logo && !(m.ctrl || m.alt || m.shift) && matches!(k, "L" | "D"))
     }
 
-    /// The Windows virtual-key code of the key.
+    /// The Windows virtual-key code of the key for `RegisterHotKey`.
+    /// `None` for mouse buttons (handled via Raw Input instead).
     pub fn win_vk(&self) -> Option<u32> {
+        if self.is_mouse() {
+            return None;
+        }
         let k = self.key.as_str();
         if let Some(n) = k.strip_prefix('F').and_then(|n| n.parse::<u32>().ok()) {
             return (1..=24).contains(&n).then_some(0x70 + n - 1);
@@ -196,8 +288,11 @@ impl Hotkey {
         named_key(k).map(|n| n.vk)
     }
 
-    /// The X11 keysym of the key.
+    /// The X11 keysym of the key. `0` for mouse buttons (use [`Self::x11_button`]).
     pub fn x11_keysym(&self) -> u32 {
+        if self.is_mouse() {
+            return 0;
+        }
         let k = self.key.as_str();
         if let Some(n) = k.strip_prefix('F').and_then(|n| n.parse::<u32>().ok()) {
             return 0xffbe + n - 1;
@@ -209,8 +304,11 @@ impl Hotkey {
         )
     }
 
-    /// The Linux input key code (`KEY_*`) of the key, if it has one.
+    /// The Linux input key code (`KEY_*` or `BTN_*`) of the key, if it has one.
     pub fn evdev_code(&self) -> Option<u16> {
+        if let Some(btn) = self.mouse_button() {
+            return Some(btn.evdev_code());
+        }
         let k = self.key.as_str();
         if let Some(n) = k.strip_prefix('F').and_then(|n| n.parse::<u16>().ok()) {
             return match n {
@@ -305,5 +403,37 @@ mod tests {
         for ok in ["F4", "Alt+F10", "Ctrl+Alt+K", "Super+K", "Ctrl+Shift+F4"] {
             assert!(!reserved(ok), "{ok}");
         }
+    }
+
+    #[test]
+    fn mouse_buttons_parse_and_map_for_each_backend() {
+        for (input, label, btn, x11_btn, evdev, raw_flag) in [
+            ("mouse3", "Mouse3", MouseBtn::Middle, 2, 274, 0x0010),
+            ("Middle", "Mouse3", MouseBtn::Middle, 2, 274, 0x0010),
+            ("mouse4", "Mouse4", MouseBtn::Back, 8, 275, 0x0040),
+            ("Back", "Mouse4", MouseBtn::Back, 8, 275, 0x0040),
+            ("xbutton1", "Mouse4", MouseBtn::Back, 8, 275, 0x0040),
+            ("mouse5", "Mouse5", MouseBtn::Forward, 9, 276, 0x0080),
+            ("Forward", "Mouse5", MouseBtn::Forward, 9, 276, 0x0080),
+            ("xbutton2", "Mouse5", MouseBtn::Forward, 9, 276, 0x0080),
+        ] {
+            let h = Hotkey::parse(input).unwrap();
+            assert_eq!(h.label(), label, "{input}");
+            assert!(h.is_mouse(), "{input}");
+            assert_eq!(h.mouse_button(), Some(btn), "{input}");
+            assert_eq!(h.x11_button(), Some(x11_btn), "{input}");
+            assert_eq!(h.x11_keysym(), 0, "{input}");
+            assert_eq!(h.evdev_code(), Some(evdev), "{input}");
+            assert_eq!(h.win_vk(), None, "{input}");
+            assert_eq!(btn.win_raw_down_flag(), raw_flag, "{input}");
+            assert_eq!(h.portal_trigger(), "", "{input}");
+            assert!(!h.types_text_bare(), "{input}");
+            assert!(!h.desktop_reserved(), "{input}");
+        }
+        let combo = Hotkey::parse("Ctrl+Back").unwrap();
+        assert_eq!(combo.label(), "Ctrl+Mouse4");
+        assert!(combo.mods.ctrl);
+        assert_eq!(combo.x11_button(), Some(8));
+        assert_eq!(combo.evdev_code(), Some(275));
     }
 }
