@@ -120,7 +120,11 @@ fn saved_clip_has_fingerprint_tags() {
     let dir = tempfile::tempdir().unwrap();
     let (buf, mut params) = record(10, 5);
     params.encoder = Some("libx264".into());
-    let tags = [("nyxov_version", "9.9.9"), ("nyxov_debug", "NYXOV_NV12=1")];
+    let tags = [
+        ("nyxov_version", "9.9.9"),
+        ("nyxov_debug", "NYXOV_NV12=1"),
+        ("game", "Elden Ring"),
+    ];
     for (name, container) in [("clip.mkv", Container::Mkv), ("clip.mp4", Container::Mp4)] {
         let path = dir.path().join(name);
         save_tagged(
@@ -150,6 +154,7 @@ fn saved_clip_has_fingerprint_tags() {
             Some("NYXOV_NV12=1"),
             "{name}"
         );
+        assert_eq!(get("game").as_deref(), Some("Elden Ring"), "{name}");
         assert_eq!(get("video_encoder").as_deref(), Some("libx264"), "{name}");
     }
 }

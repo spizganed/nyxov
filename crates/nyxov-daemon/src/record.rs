@@ -112,16 +112,22 @@ pub struct Recording {
 }
 
 impl Recording {
-    /// Start writing the buffers that `live` gives into files in `dir`.
+    /// Start writing the buffers that `live` gives into files in `dir`,
+    /// tagged `game` (the app that owned the time before the start).
     /// Late-track merge threads are tracked in `merges` so [`Self::stop`]
     /// returns as soon as the file is closed.
-    pub fn start(dir: PathBuf, live: Live, merges: Arc<Merges>) -> std::io::Result<Self> {
+    pub fn start(
+        dir: PathBuf,
+        game: Option<String>,
+        live: Live,
+        merges: Arc<Merges>,
+    ) -> std::io::Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let path = Arc::new(Mutex::new(None));
         let (s, p) = (Arc::clone(&stop), Arc::clone(&path));
         let thread = std::thread::Builder::new()
             .name("nyxov-record".into())
-            .spawn(move || run(&dir, &live, &s, &p, &merges))?;
+            .spawn(move || run(&dir, game.as_deref(), &live, &s, &p, &merges))?;
         log::info!("recording: started");
         Ok(Self {
             stop,
@@ -172,6 +178,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// Late-track merges keep running in the background (see [`Out::finish`]).
 fn run(
     dir: &Path,
+    game: Option<&str>,
     live: &Live,
     stop: &AtomicBool,
     path: &Mutex<Option<PathBuf>>,
@@ -189,7 +196,9 @@ fn run(
         handle.buffer.set_tap(Some(tx));
         let alive = || live().is_some_and(|h| Arc::ptr_eq(&h.buffer, &handle.buffer));
         let params = |i: usize| handle.stream_list()?.get(i).cloned();
-        let r = write_file(dir, &streams, &params, &rx, stop, &alive, path, merges);
+        let r = write_file(
+            dir, game, &streams, &params, &rx, stop, &alive, path, merges,
+        );
         handle.buffer.set_tap(None);
         if let Err(e) = r {
             log::error!("recording: {e}; recording stopped");
@@ -205,6 +214,7 @@ fn run(
 #[allow(clippy::too_many_arguments)]
 fn write_file(
     dir: &Path,
+    game: Option<&str>,
     streams: &[StreamParams],
     params: &dyn Fn(usize) -> Option<StreamParams>,
     rx: &Receiver<EncodedPacket>,
@@ -237,7 +247,7 @@ fn write_file(
                     if p.stream_index != 0 || !p.keyframe {
                         continue;
                     }
-                    let o = Out::open(dir, streams, &p)?;
+                    let o = Out::open(dir, game, streams, &p)?;
                     log::info!(
                         "recording: writing {} ({} streams)",
                         o.file.display(),
@@ -396,8 +406,13 @@ struct Out {
 }
 
 impl Out {
-    fn open(dir: &Path, streams: &[StreamParams], first: &EncodedPacket) -> Result<Self, String> {
-        let (main, file) = open_file(dir, streams, first)?;
+    fn open(
+        dir: &Path,
+        game: Option<&str>,
+        streams: &[StreamParams],
+        first: &EncodedPacket,
+    ) -> Result<Self, String> {
+        let (main, file) = open_file(dir, game, streams, first)?;
         Ok(Self {
             main,
             streams: streams.len(),
@@ -531,13 +546,15 @@ fn merge_late(file: &Path, late: &[PathBuf]) {
 /// Reserve a new file in `dir` and open the writer on it.
 fn open_file(
     dir: &Path,
+    game: Option<&str>,
     streams: &[StreamParams],
     first: &EncodedPacket,
 ) -> Result<(StreamWriter, PathBuf), String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     let file = nyxov_core::config::reserve_clip_path(dir, ContainerKind::Mkv)
         .map_err(|e| format!("cannot create a file in {}: {e}", dir.display()))?;
-    match StreamWriter::create(&file, streams, Container::Mkv, first) {
+    let tags: Vec<(&str, &str)> = game.map(|g| ("game", g)).into_iter().collect();
+    match StreamWriter::create_tagged(&file, streams, Container::Mkv, first, &tags) {
         Ok(w) => Ok((w, file)),
         Err(e) => {
             let _ = std::fs::remove_file(&file);
@@ -766,7 +783,7 @@ mod tests {
             let path = Mutex::new(None);
             let merges = Arc::new(Merges::default());
             let late = |i: usize| params.get(i).cloned();
-            let r = write_file(&d, &header, &late, &rx, &s, &|| true, &path, &merges);
+            let r = write_file(&d, None, &header, &late, &rx, &s, &|| true, &path, &merges);
             merges.wait(Duration::from_secs(30));
             assert_eq!(*lock(&merges.active), 0);
             r.map(|()| lock(&path).clone().expect("a file"))
@@ -819,7 +836,7 @@ mod tests {
         let (started_tx, started_rx) = mpsc::channel::<()>();
         let m = Arc::clone(&merges);
         let live: Live = Box::new(|| None);
-        let mut rec = Recording::start(dir.path().to_path_buf(), live, Arc::clone(&merges))
+        let mut rec = Recording::start(dir.path().to_path_buf(), None, live, Arc::clone(&merges))
             .expect("recording starts");
         spawn_merge(&m, move || {
             let _ = started_tx.send(());

@@ -3,7 +3,8 @@
 //! The daemon writes `Nyxov_YYYY-MM-DD_HH-MM-SS[_N].<ext>` and Shrink writes
 //! `<stem>_<N>mb.mp4`. Save in the editor writes `Edit of <stem>.<ext>`.
 //! The UI also lists other video files in the folder.
-//! The library has no game filter: nothing in a clip marks its game.
+//! A clip's game is its `game` tag, else its game folder; the search box
+//! matches it like the title.
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -195,16 +196,21 @@ impl SortKey {
 }
 
 /// Indices into `clips` (newest first) that match `query`, in the order of
-/// `key`. The query is a case-insensitive part of the title.
+/// `key`. The query is a case-insensitive part of the title or the game.
 pub fn arrange(
     clips: &[Clip],
     key: SortKey,
     query: &str,
     duration: impl Fn(&Clip) -> Option<Duration>,
+    game: impl Fn(&Clip) -> Option<String>,
 ) -> Vec<usize> {
     let query = query.trim().to_lowercase();
     let mut shown: Vec<usize> = (0..clips.len())
-        .filter(|&ix| query.is_empty() || clips[ix].title.to_lowercase().contains(&query))
+        .filter(|&ix| {
+            query.is_empty()
+                || clips[ix].title.to_lowercase().contains(&query)
+                || game(&clips[ix]).is_some_and(|g| g.to_lowercase().contains(&query))
+        })
         .collect();
     // The sort is stable: equal clips keep the newest-first order.
     match key {
@@ -347,13 +353,27 @@ pub fn format_date(t: SystemTime) -> String {
         .unwrap_or_default()
 }
 
-/// The line under a card title: size and date.
-pub fn card_detail(clip: &Clip) -> String {
-    format!(
+/// The line under a card title: the game (if known), size and date.
+pub fn card_detail(clip: &Clip, game: Option<&str>) -> String {
+    let rest = format!(
         "{} \u{b7} {}",
         format_size(clip.bytes),
         format_date(clip.modified)
-    )
+    );
+    match game {
+        Some(g) => format!("{g} \u{b7} {rest}"),
+        None => rest,
+    }
+}
+
+/// The game of a clip: its tag, else the name of its game folder (a clip
+/// directly in `root` has none).
+pub fn game_label(clip: &Clip, tag: Option<&str>, root: &Path) -> Option<String> {
+    tag.map(str::to_string).or_else(|| {
+        let dir = clip.path.parent().filter(|d| *d != root)?;
+        let name = dir.file_name()?.to_str()?;
+        (!name.starts_with('.')).then(|| name.to_string())
+    })
 }
 
 /// Columns of the clip grid for `avail` pixels: as many cards of at least
@@ -526,17 +546,33 @@ mod tests {
             clip_of("alpha", 30, 1),
             clip_of("Beta fight", 20, 2),
         ];
+        let none = |_: &Clip| None;
         let len = |c: &Clip| match c.title.as_str() {
             "Zed" => Some(Duration::from_secs(5)),
             "alpha" => None,
             _ => Some(Duration::from_secs(50)),
         };
-        assert_eq!(arrange(&clips, SortKey::Date, "", len), [0, 1, 2]);
-        assert_eq!(arrange(&clips, SortKey::Oldest, "", len), [2, 1, 0]);
-        assert_eq!(arrange(&clips, SortKey::Size, "", len), [1, 2, 0]);
-        assert_eq!(arrange(&clips, SortKey::Length, "", len), [2, 0, 1]);
-        assert_eq!(arrange(&clips, SortKey::Date, " FIGHT ", len), [2]);
-        assert!(arrange(&clips, SortKey::Date, "nope", len).is_empty());
+        assert_eq!(arrange(&clips, SortKey::Date, "", len, none), [0, 1, 2]);
+        assert_eq!(arrange(&clips, SortKey::Oldest, "", len, none), [2, 1, 0]);
+        assert_eq!(arrange(&clips, SortKey::Size, "", len, none), [1, 2, 0]);
+        assert_eq!(arrange(&clips, SortKey::Length, "", len, none), [2, 0, 1]);
+        assert_eq!(arrange(&clips, SortKey::Date, " FIGHT ", len, none), [2]);
+        assert!(arrange(&clips, SortKey::Date, "nope", len, none).is_empty());
+        let game = |c: &Clip| (c.title == "Zed").then(|| "Elden Ring".to_string());
+        assert_eq!(arrange(&clips, SortKey::Date, "elden", len, game), [0]);
+    }
+
+    #[test]
+    fn game_is_the_tag_else_the_folder() {
+        let root = Path::new("/c");
+        let mut c = clip_of("a", 1, 0);
+        assert_eq!(game_label(&c, None, root), None);
+        assert_eq!(game_label(&c, Some("Cs2"), root).as_deref(), Some("Cs2"));
+        c.path = "/c/Elden Ring/a.mkv".into();
+        assert_eq!(game_label(&c, None, root).as_deref(), Some("Elden Ring"));
+        assert_eq!(game_label(&c, Some("Cs2"), root).as_deref(), Some("Cs2"));
+        let line = card_detail(&c, Some("Cs2"));
+        assert!(line.starts_with("Cs2 \u{b7} "));
     }
 
     #[test]

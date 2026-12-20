@@ -1,7 +1,12 @@
-//! The game of a clip: the focused window's app at save time, for
-//! per-game clip folders (`organize_by_game`).
+//! The game of a clip: the app that had the focus for most of the clip's
+//! time (a once-per-second [`FocusRing`], with the per-app audio of the
+//! clip as the tie-break), for the clip folder (`organize_by_game`) and
+//! the `game` tag.
 
+use std::collections::VecDeque;
 use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use crate::allowlist;
 
@@ -59,7 +64,10 @@ pub fn running_allowlist_app<'a>(
 }
 
 /// The game of the focused window at this moment, as a friendly name
-/// (see [`game_name`]). One cheap query, made at save time:
+/// (see [`game_name`]). One cheap query, made once per second by the
+/// sampler:
+/// - Hyprland and sway: their IPC socket (the focused window and its
+///   pid), so native Wayland windows count. Tried first.
 /// - X11 and XWayland: `_NET_ACTIVE_WINDOW`, then `_NET_WM_PID` and the
 ///   process command line, else `WM_CLASS`. Under KWin Wayland this sees
 ///   XWayland windows, which covers Wine and Proton games. KWin has no
@@ -71,15 +79,125 @@ pub fn running_allowlist_app<'a>(
 /// Nyxov's own windows and the Windows shell give `None`.
 pub fn focused_game() -> Option<String> {
     #[cfg(target_os = "linux")]
-    let exe = std::env::var_os("DISPLAY")
-        .filter(|v| !v.is_empty())
-        .and_then(|_| X11Focus::connect())
-        .and_then(|x| x.active_app());
+    let exe = compositor_active_app().or_else(|| {
+        std::env::var_os("DISPLAY")
+            .filter(|v| !v.is_empty())
+            .and_then(|_| X11Focus::connect())
+            .and_then(|x| x.active_app())
+    });
     #[cfg(target_os = "windows")]
     let exe = win_active_exe().filter(|e| !e.eq_ignore_ascii_case("explorer.exe"));
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     let exe: Option<String> = None;
     exe.as_deref().and_then(game_name)
+}
+
+/// Most seconds of the game focus ring beyond the buffer length.
+const RING_MARGIN: u64 = 60;
+
+/// The app (a [`game_name`], `None` for no known app) that had the focus
+/// at each second, for about the last buffer length. Bounded: the oldest
+/// sample goes when it is full.
+pub struct FocusRing {
+    samples: VecDeque<(Instant, Option<Arc<str>>)>,
+    cap: usize,
+}
+
+impl FocusRing {
+    /// A ring for `span` of history plus a margin.
+    pub fn new(span: Duration) -> Self {
+        let cap = usize::try_from(span.as_secs() + RING_MARGIN).unwrap_or(usize::MAX);
+        Self {
+            samples: VecDeque::new(),
+            cap,
+        }
+    }
+
+    pub fn push(&mut self, at: Instant, app: Option<&str>) {
+        let app = app.map(|a| match self.samples.back() {
+            Some((_, Some(prev))) if **prev == *a => Arc::clone(prev),
+            _ => Arc::from(a),
+        });
+        if self.samples.len() >= self.cap {
+            self.samples.pop_front();
+        }
+        self.samples.push_back((at, app));
+    }
+
+    pub fn len(&self) -> usize {
+        self.samples.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.samples.is_empty()
+    }
+
+    /// Samples per app in `[from, to]`, most first. Unknown apps are not
+    /// counted.
+    pub fn counts(&self, from: Instant, to: Instant) -> Vec<(String, u64)> {
+        let mut out: Vec<(String, u64)> = Vec::new();
+        for (_, app) in self.samples.iter().filter(|(t, _)| (from..=to).contains(t)) {
+            let Some(app) = app else { continue };
+            match out.iter_mut().find(|(a, _)| **a == **app) {
+                Some((_, n)) => *n += 1,
+                None => out.push((app.to_string(), 1)),
+            }
+        }
+        out.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+        out
+    }
+}
+
+/// Lowercase letters and digits of a name, so `Elden Ring` and
+/// `eldenring` are one app.
+fn app_key(name: &str) -> String {
+    name.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// The app of a clip. `focus` is the focus samples per app in the clip's
+/// time range, `audio` the audio per app track (any unit, bigger is
+/// louder). The app with the most focus samples wins. With no samples,
+/// or a tie at the top, the tied apps (all audio apps if no samples)
+/// compete on audio, and a tie there is no winner. Nyxov itself never
+/// wins.
+pub fn clip_winner(focus: &[(String, u64)], audio: &[(String, u64)]) -> Option<String> {
+    let ok = |a: &str| !a.is_empty() && !app_key(a).starts_with("nyxov");
+    let focus: Vec<&(String, u64)> = focus.iter().filter(|(a, n)| ok(a) && *n > 0).collect();
+    let top = focus.iter().map(|(_, n)| *n).max();
+    let tied: Vec<&str> = focus
+        .iter()
+        .filter(|(_, n)| Some(*n) == top)
+        .map(|(a, _)| a.as_str())
+        .collect();
+    if let [only] = tied[..] {
+        return Some(only.to_string());
+    }
+    let loud = |a: &str| -> u64 {
+        audio
+            .iter()
+            .filter(|(t, _)| app_key(t) == app_key(a))
+            .map(|(_, n)| *n)
+            .sum()
+    };
+    let pool: Vec<&str> = if tied.is_empty() {
+        audio
+            .iter()
+            .map(|(a, _)| a.as_str())
+            .filter(|a| ok(a))
+            .collect()
+    } else {
+        tied
+    };
+    let best = pool.iter().map(|a| loud(a)).max().filter(|&n| n > 0)?;
+    let mut winners = pool.iter().filter(|a| loud(a) == best);
+    let first = winners.next()?;
+    // Two titles of one app are one winner.
+    winners
+        .all(|a| app_key(a) == app_key(first))
+        .then(|| (*first).to_string())
 }
 
 /// A friendly game name for an executable path or name: the folder under
@@ -204,6 +322,98 @@ fn win_active_exe() -> Option<String> {
     None
 }
 
+/// A focused window as a compositor reports it.
+#[cfg(target_os = "linux")]
+#[derive(Debug, PartialEq, Eq)]
+struct Win {
+    pid: Option<u32>,
+    class: Option<String>,
+}
+
+#[cfg(target_os = "linux")]
+impl Win {
+    /// The executable of the window's process, else its class.
+    fn app(&self) -> Option<String> {
+        self.pid
+            .filter(|&p| p > 0)
+            .and_then(|p| proc_exe(Path::new("/proc"), p))
+            .or_else(|| {
+                self.class
+                    .as_deref()
+                    .and_then(|c| parse_wm_class(c.as_bytes()))
+            })
+    }
+}
+
+/// `hyprctl -j activewindow` JSON. `{}` (no window) gives `None`.
+#[cfg(target_os = "linux")]
+fn parse_hyprland(json: &str) -> Option<Win> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    let pid = v["pid"].as_u64().and_then(|p| u32::try_from(p).ok());
+    let class = v["class"].as_str().map(str::to_string);
+    (pid.is_some() || class.is_some()).then_some(Win { pid, class })
+}
+
+/// The focused leaf of a sway `get_tree` answer.
+#[cfg(target_os = "linux")]
+fn parse_sway(tree: &serde_json::Value) -> Option<Win> {
+    if tree["focused"].as_bool() == Some(true) && tree["pid"].is_u64() {
+        let class = tree["app_id"]
+            .as_str()
+            .or_else(|| tree["window_properties"]["class"].as_str())
+            .map(str::to_string);
+        let pid = tree["pid"].as_u64().and_then(|p| u32::try_from(p).ok());
+        return Some(Win { pid, class });
+    }
+    ["nodes", "floating_nodes"]
+        .iter()
+        .filter_map(|k| tree[*k].as_array())
+        .flatten()
+        .find_map(parse_sway)
+}
+
+/// The active app from Hyprland or sway over their IPC socket, when one
+/// runs. A socket read only: no handle to any other process.
+#[cfg(target_os = "linux")]
+fn compositor_active_app() -> Option<String> {
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixStream;
+
+    let timeout = Some(Duration::from_millis(500));
+    let connect = |path: std::path::PathBuf| -> Option<UnixStream> {
+        let s = UnixStream::connect(path).ok()?;
+        s.set_read_timeout(timeout).ok()?;
+        s.set_write_timeout(timeout).ok()?;
+        Some(s)
+    };
+    if let (Some(sig), Some(run)) = (
+        std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE"),
+        std::env::var_os("XDG_RUNTIME_DIR"),
+    ) {
+        let mut s = connect(Path::new(&run).join("hypr").join(sig).join(".socket.sock"))?;
+        s.write_all(b"j/activewindow").ok()?;
+        let mut out = String::new();
+        s.read_to_string(&mut out).ok()?;
+        return parse_hyprland(&out)?.app();
+    }
+    let sock = std::env::var_os("SWAYSOCK")?;
+    let mut s = connect(sock.into())?;
+    // i3 IPC: "i3-ipc", payload length, message type (4 = GET_TREE).
+    let mut msg = b"i3-ipc".to_vec();
+    msg.extend(0u32.to_ne_bytes());
+    msg.extend(4u32.to_ne_bytes());
+    s.write_all(&msg).ok()?;
+    let mut head = [0u8; 14];
+    s.read_exact(&mut head).ok()?;
+    let len = u32::from_ne_bytes(head[6..10].try_into().ok()?) as usize;
+    if &head[..6] != b"i3-ipc" || len > 16 << 20 {
+        return None;
+    }
+    let mut body = vec![0u8; len];
+    s.read_exact(&mut body).ok()?;
+    parse_sway(&serde_json::from_slice(&body).ok()?)?.app()
+}
+
 #[cfg(target_os = "linux")]
 struct X11Focus {
     conn: x11rb::rust_connection::RustConnection,
@@ -284,6 +494,81 @@ impl X11Focus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn c(v: &[(&str, u64)]) -> Vec<(String, u64)> {
+        v.iter().map(|(a, n)| ((*a).to_string(), *n)).collect()
+    }
+
+    #[test]
+    fn winner_is_the_most_focused_app() {
+        let w = clip_winner(&c(&[("Cs2", 20), ("Firefox", 10)]), &c(&[("Firefox", 99)]));
+        assert_eq!(w.as_deref(), Some("Cs2"));
+    }
+
+    #[test]
+    fn winner_ignores_nyxov_and_empty() {
+        let w = clip_winner(&c(&[("Nyxov", 50), ("", 40), ("Cs2", 2)]), &[]);
+        assert_eq!(w.as_deref(), Some("Cs2"));
+        assert_eq!(
+            clip_winner(&c(&[("Nyxov", 5)]), &c(&[("Nyxov UI", 9)])),
+            None
+        );
+    }
+
+    #[test]
+    fn tie_goes_to_audio_among_the_tied_apps() {
+        let focus = c(&[("Cs2", 5), ("Firefox", 5), ("Code", 1)]);
+        let audio = c(&[("Code", 900), ("Firefox", 10), ("Cs2", 30), ("Mic", 1)]);
+        assert_eq!(clip_winner(&focus, &audio).as_deref(), Some("Cs2"));
+        // Names match without case and spaces.
+        let audio = c(&[("cs 2", 30)]);
+        assert_eq!(clip_winner(&focus, &audio).as_deref(), Some("Cs2"));
+    }
+
+    #[test]
+    fn no_focus_uses_audio_and_a_tie_is_none() {
+        let audio = c(&[("Eldenring", 40), ("Spotify", 10)]);
+        assert_eq!(clip_winner(&[], &audio).as_deref(), Some("Eldenring"));
+        assert_eq!(clip_winner(&[], &c(&[("A", 5), ("B", 5)])), None);
+        assert_eq!(clip_winner(&[], &[]), None);
+        assert_eq!(clip_winner(&c(&[("A", 3), ("B", 3)]), &[]), None);
+    }
+
+    #[test]
+    fn ring_is_bounded_and_counts_a_range() {
+        let t0 = Instant::now();
+        let mut r = FocusRing::new(Duration::from_secs(10));
+        assert!(r.is_empty());
+        for i in 0..1000u64 {
+            r.push(t0 + Duration::from_secs(i), (i % 4 != 0).then_some("Cs2"));
+        }
+        assert_eq!(r.len(), 70);
+        let n = r.counts(t0 + Duration::from_secs(990), t0 + Duration::from_secs(999));
+        assert_eq!(n, vec![("Cs2".to_string(), 8)]);
+        assert!(r.counts(t0, t0 + Duration::from_secs(5)).is_empty());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn parses_compositor_answers() {
+        let h = parse_hyprland(r#"{"class":"steam_app_730","pid":4242,"title":"x"}"#).unwrap();
+        assert_eq!(h.pid, Some(4242));
+        assert_eq!(h.class.as_deref(), Some("steam_app_730"));
+        assert!(parse_hyprland("{}").is_none());
+        assert!(parse_hyprland("").is_none());
+        let tree: serde_json::Value = serde_json::from_str(
+            r#"{"focused":false,"nodes":[{"focused":false,"nodes":[
+                {"focused":true,"pid":77,"app_id":"foot","nodes":[]}]}]}"#,
+        )
+        .unwrap();
+        let w = parse_sway(&tree).unwrap();
+        assert_eq!((w.pid, w.class.as_deref()), (Some(77), Some("foot")));
+        let x11: serde_json::Value =
+            serde_json::from_str(r#"{"focused":true,"pid":9,"window_properties":{"class":"Cs2"}}"#)
+                .unwrap();
+        assert_eq!(parse_sway(&x11).unwrap().class.as_deref(), Some("Cs2"));
+        assert!(parse_sway(&serde_json::json!({"focused":false,"nodes":[]})).is_none());
+    }
 
     #[test]
     fn normalizes_paths_and_exe() {

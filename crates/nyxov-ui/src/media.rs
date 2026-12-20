@@ -64,6 +64,14 @@ pub fn probe_duration(path: &Path) -> Option<Duration> {
     (us > 0).then(|| Duration::from_micros(us as u64))
 }
 
+/// The `game` tag of a clip (the app that owned it), if it has one.
+pub fn probe_game(path: &Path) -> Option<String> {
+    init();
+    let ictx = nyxov_encode::open_local(path).ok()?;
+    let game = ictx.metadata().get("game")?.trim().to_string();
+    (!game.is_empty()).then_some(game)
+}
+
 /// Fit `src` into `max`, keep the aspect ratio, round to even numbers.
 pub fn fit(src: (u32, u32), max: (u32, u32)) -> (u32, u32) {
     let (sw, sh) = (src.0.max(1) as f64, src.1.max(1) as f64);
