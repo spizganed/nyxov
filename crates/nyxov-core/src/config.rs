@@ -48,9 +48,11 @@ impl Default for CaptureMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ContainerKind {
-    #[default]
+    /// Matroska. Recordings always use it (a cut-off file still plays).
     Mkv,
-    /// Fragmented MP4.
+    /// Fragmented MP4, the default for clips: they get shared, and MP4
+    /// plays almost everywhere.
+    #[default]
     Mp4,
 }
 
@@ -848,7 +850,7 @@ mod tests {
         assert!(c.save_cue && c.audio_split && !c.notify && !c.hotkey.evdev);
         // An old config with only `save_cue` keeps the old sound.
         assert_eq!(c.cue_sound, CueSound::Chime);
-        assert_eq!(c.container, ContainerKind::Mkv);
+        assert_eq!(c.container, ContainerKind::Mp4);
         assert_eq!(
             c.capture,
             CaptureMode::Desktop {

@@ -159,7 +159,7 @@ Nyxov reads `$XDG_CONFIG_HOME/nyxov/config.toml` (usually `~/.config/nyxov/confi
 
 ```toml
 save_dir = "~/Videos/Nyxov"
-container = "mkv"          # or "mp4"
+container = "mp4"          # or "mkv"; recordings are always MKV
 audio_split = true
 # audio_exclude = ["spotify"]  # optional: apps never captured into clips
 save_cue = true

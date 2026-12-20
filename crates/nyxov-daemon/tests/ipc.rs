@@ -82,15 +82,20 @@ fn synthetic_clip_round_trip() {
     assert!(path.starts_with(&clips));
     let name = path.file_name().unwrap().to_str().unwrap();
     assert!(
-        name.starts_with("Nyxov_") && name.ends_with(".mkv"),
+        name.starts_with("Nyxov_") && name.ends_with(".mp4"),
         "{name}"
     );
     let codecs = ffprobe(&path, "stream=codec_name");
     // The "All" mix is the first audio track, followed by Mic (per-app tracks
     // are added dynamically when apps play audio).
     assert_eq!(codecs, ["h264", "opus", "opus"]);
-    let titles = ffprobe(&path, "stream_tags=title");
-    assert_eq!(titles, ["All", "Mic"]);
+    // MP4 keeps a track name as `handler_name` (it drops `title`); the
+    // video track has the muxer's own handler name first.
+    let titles = ffprobe(&path, "stream_tags=handler_name");
+    assert!(
+        titles.ends_with(&["All".to_string(), "Mic".to_string()]),
+        "{titles:?}"
+    );
     let dur: f64 = ffprobe(&path, "format=duration")[0].parse().unwrap();
     // The end is cut to the shorter of audio and video (audio lags the
     // clock by the mixer latency), so a clip can be ~0.1 s under the buffer.

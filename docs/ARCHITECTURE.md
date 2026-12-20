@@ -135,7 +135,7 @@ Flows:
 
 - The daemon and the UI are separate processes. The UI costs nothing when closed.
 - New cards in a known generation work without a code change.
-- MKV is the default container. A partial MKV file stays playable after a crash or a power loss, it holds many audio tracks, and trim and track mute use stream copy. Export for sharing remuxes to MP4 with stream copy.
+- Clips default to fragmented MP4: clips get shared, MP4 plays almost everywhere, and a fragmented file still plays when the save is cut off. Recordings always use MKV: a partial MKV file stays playable after a crash or a power loss. Both hold many audio tracks, and trim and track mute use stream copy. Export for sharing remuxes to MP4 with stream copy.
 - Encode and mux use the system FFmpeg libraries (`ffmpeg-next`), not direct NVENC and VA-API code. One code path covers both backends, FFmpeg handles driver quirks, and tests run on any machine with `libx264`. Nyxov is not an OBS fork. The cost is a dependency on FFmpeg (8 or 9 development files) and on `libclang` at build time.
 - DMA-BUF import exists because some compositors (sway with the GLES renderer and `xdg-desktop-portal-wlr`) offer no shared memory buffers, and a CPU copy of each frame costs time. `libEGL` and `libcuda` load with `dlopen`, so the binary runs without NVIDIA.
 - The UI uses `gpui-kit` with the GPUI Fast engine, because its retained mode redraws only the views that changed. The player redraws the stage at the video frame rate and the rest of the window must cost no CPU then. `gpui-fast` needs Rust 1.100, so `rust-toolchain.toml` pins it.
