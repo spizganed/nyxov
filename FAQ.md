@@ -209,7 +209,7 @@ The default microphone goes on a separate **Mic** track, so you can mute it in t
 
 **TL;DR:** It depends on the picture: busy scenes make bigger files. Shrink makes any clip small enough to send.
 
-Nyxov keeps the quality steady instead of the file size (see [Why constant quality instead of a fixed bitrate?](#why-constant-quality-instead-of-a-fixed-bitrate)), so a calm menu is small and an explosion is big. The default NVIDIA profiles use constant QP 22. We have no measured average clip size yet (not measured yet). The simple encoder control offers quality High, Balanced or Small and frame rate 30, 60 or 120. Recording at 165 fps costs about twice as much as 60 fps ([KNOWN_ISSUES.md](KNOWN_ISSUES.md)).
+Nyxov keeps the quality steady instead of the file size (see [Why constant quality instead of a fixed bitrate?](#why-constant-quality-instead-of-a-fixed-bitrate)), so a calm menu is small and an explosion is big. The default NVIDIA profiles use constant QP 20: the lowest setting that kept fireworks and fast snow visually clean in our quality test (VMAF 95, worst 1 % of frames 90; QP 22 missed on both). AMD and Intel profiles use 24 (not tested yet). We have no measured average clip size yet (not measured yet). The simple encoder control offers quality High, Balanced or Small and frame rate 30, 60 or 120. Recording at 165 fps costs about twice as much as 60 fps ([KNOWN_ISSUES.md](KNOWN_ISSUES.md)).
 
 ### How do I share a clip on Discord?
 

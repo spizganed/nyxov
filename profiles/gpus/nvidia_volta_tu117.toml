@@ -14,9 +14,9 @@ pci_id_overrides = ["10de:1f82"]
 [recommended]
 codec = "hevc"
 # NVENC constant QP disables multiPass. For two_pass = "quarter_res",
-# use rate_control = "vbr", target_quality = 22, average_bitrate = 0.
+# use rate_control = "vbr", target_quality = 20, average_bitrate = 0.
 rate_control = "cqp"
-cqp_value = 22
+cqp_value = 20
 nvenc_preset = "p5"
 two_pass = "disabled"
 spatial_aq = true

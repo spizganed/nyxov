@@ -171,3 +171,18 @@ Library with 200 clips: list after 0.84 s, visible thumbnails after 1.0 s, all a
 | 1080p HEVC, window | 8 to 15 % | 86 to 97 % |
 
 Every mode shows about 52 of 60 fps (about 14 % of the frames replaced before they were drawn); on Linux it is 1 of 2700. Not explained yet: a 1 ms timer resolution did not change it, and the run was at night with the monitor possibly asleep. D3D11VA with `scale_d3d11` is not used: on this NVIDIA driver the filter cannot create its output textures (E_INVALIDARG), so D3D11VA playback scales with swscale.
+
+### Clip quality vs size (NVENC HEVC, Linux)
+
+2026-12-20, RTX 2060 (Turing NVENC, driver 620.85.02), ffmpeg 9.1 with the daemon's NVENC options (p5, constant QP, spatial and temporal AQ, 2 B-frames, 2 s keyframes). 20 s of 1080p60 per clip, decoded YouTube sources (so absolute sizes run high). VMAF 3.2.0 default model; "worst 1 %" is the mean VMAF of the worst 1 % of frames. Pass line: VMAF ≥ 95 and worst 1 % ≥ 90.
+
+| Clip | QP 22: MB/min · VMAF · worst 1 % | QP 20: MB/min · VMAF · worst 1 % |
+| :--- | ---: | ---: |
+| Steep (snow, fast) | 101 · 95.7 · 88.5 | 126 · 96.6 · 91.3 |
+| Fireworks (simulation) | 133 · 93.3 · 86.6 | 164 · 95.0 · 90.9 |
+| Rocket League (boost trails) | 181 · 99.9 · 95.7 | 227 · 99.9 · 97.2 |
+| Foliage, moving camera | 137 · 96.7 · 92.1 | 175 · 98.2 · 93.4 |
+| Counter-Strike 2 | 112 · 98.7 · 94.3 | 141 · 99.3 · 95.7 |
+| Alan Wake 2 (dark) | 17 · 95.7 · 91.4 | 22 · 96.1 · 92.6 |
+
+QP 22 misses on fireworks and fast snow; QP 20 passes on all six, at 20-30 % more size, so the NVIDIA profiles default to QP 20. Preset p7 is within 0.2 VMAF and 1-3 % size of p5 (not worth it). H.264 at equal quality is about the same size as HEVC on this encoder. Opus: 128 kbit/s per track kept (music and game audio need 96-128, speech is fine at 96; sizes only, no listening test).

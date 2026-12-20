@@ -912,6 +912,6 @@ mod tests {
             .iter()
             .find(|p| p.architecture.generation == "turing")
             .unwrap();
-        assert_eq!(profile_summary(p), "HEVC · CQP 22 · 60 fps · 60 s buffer");
+        assert_eq!(profile_summary(p), "HEVC · CQP 20 · 60 fps · 60 s buffer");
     }
 }

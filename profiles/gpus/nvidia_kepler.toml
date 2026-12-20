@@ -12,7 +12,7 @@ pci_id_overrides = []
 [recommended]
 codec = "h264"
 rate_control = "cqp"
-cqp_value = 22
+cqp_value = 20
 nvenc_preset = "p4"
 two_pass = "disabled"
 spatial_aq = false
