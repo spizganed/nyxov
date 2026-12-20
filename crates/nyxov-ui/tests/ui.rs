@@ -262,6 +262,39 @@ async fn cards_are_one_flat_grid_with_a_toolbar(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn game_chip_narrows_the_grid_and_all_clears(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let cs2 = dir.path().join("CS2");
+    let er = dir.path().join("Elden Ring");
+    std::fs::create_dir_all(&cs2).unwrap();
+    std::fs::create_dir_all(&er).unwrap();
+    clip(&cs2, "ace.mkv", 10);
+    clip(&cs2, "clutch.mkv", 20);
+    clip(&er, "boss.mp4", 30);
+    let (handle, app) = open(options(dir.path(), cache.path()), cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(app.read(cx).shown().len(), 3);
+        assert!(window.find("game-chips").visible());
+        assert!(window.try_find("filters-panel").is_none());
+        // CS2 has 2 clips, Elden Ring has 1, so CS2 is chip 0.
+        window.click(("game-chip", 0usize), cx);
+        window.render_frame(cx);
+        assert_eq!(app.read(cx).shown().len(), 2);
+        // Clicking All clears the game filter.
+        window.click("game-chip-all", cx);
+        window.render_frame(cx);
+        assert_eq!(app.read(cx).shown().len(), 3);
+        // Filters button opens the collapsed panel.
+        window.click("filters-toggle", cx);
+        window.render_frame(cx);
+        assert!(window.find("filters-panel").visible());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 async fn daemon_states_change_the_footer(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();

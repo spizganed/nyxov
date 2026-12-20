@@ -6,10 +6,13 @@
 //! A clip's game is its `game` tag, else its game folder; the search box
 //! matches it like the title.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 
 /// File extensions that the library lists.
@@ -171,45 +174,337 @@ pub fn is_edit(path: &Path) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SortKey {
-    /// Newest first. The old A to Z sort (`name`) falls back to this.
+    /// Newest first.
     #[default]
-    #[serde(alias = "name")]
     Date,
     Oldest,
     /// Largest first.
     Size,
+    /// Smallest first.
+    Smallest,
     /// Longest first. A clip with no known length goes last.
     Length,
+    /// Shortest first. A clip with no known length goes last.
+    Shortest,
+    /// Title A to Z (case-insensitive).
+    Name,
+    /// Game label A to Z (clips with no game go last).
+    Game,
 }
 
 impl SortKey {
-    pub const ALL: [Self; 4] = [Self::Date, Self::Oldest, Self::Size, Self::Length];
+    pub const ALL: [Self; 8] = [
+        Self::Date,
+        Self::Oldest,
+        Self::Size,
+        Self::Smallest,
+        Self::Length,
+        Self::Shortest,
+        Self::Name,
+        Self::Game,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Date => crate::i18n::t("Newest"),
             Self::Oldest => crate::i18n::t("Oldest"),
             Self::Size => crate::i18n::t("Largest"),
+            Self::Smallest => crate::i18n::t("Smallest"),
             Self::Length => crate::i18n::t("Longest"),
+            Self::Shortest => crate::i18n::t("Shortest"),
+            Self::Name => crate::i18n::t("Name"),
+            Self::Game => crate::i18n::t("Game"),
         }
     }
 }
 
-/// Indices into `clips` (newest first) that match `query`, in the order of
-/// `key`. The query is a case-insensitive part of the title or the game.
+/// Quick date windows for library filtering.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum DatePreset {
+    Today,
+    Last7Days,
+    Last30Days,
+}
+
+impl DatePreset {
+    pub const ALL: [Self; 3] = [Self::Today, Self::Last7Days, Self::Last30Days];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Today => crate::i18n::t("Today"),
+            Self::Last7Days => crate::i18n::t("7 days"),
+            Self::Last30Days => crate::i18n::t("30 days"),
+        }
+    }
+}
+
+/// Duration buckets for library filtering.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum LengthRange {
+    Under30s,
+    Between30sAnd2m,
+    Over2m,
+}
+
+impl LengthRange {
+    pub const ALL: [Self; 3] = [Self::Under30s, Self::Between30sAnd2m, Self::Over2m];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Under30s => crate::i18n::t("Under 30 s"),
+            Self::Between30sAnd2m => crate::i18n::t("30 s–2 min"),
+            Self::Over2m => crate::i18n::t("Over 2 min"),
+        }
+    }
+
+    pub fn matches(self, d: Duration) -> bool {
+        let secs = d.as_secs();
+        match self {
+            Self::Under30s => secs < 30,
+            Self::Between30sAnd2m => (30..=120).contains(&secs),
+            Self::Over2m => secs > 120,
+        }
+    }
+}
+
+/// File size buckets for library filtering (decimal MB, matching `format_size`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SizeRange {
+    Under25Mb,
+    Between25And100Mb,
+    Over100Mb,
+}
+
+impl SizeRange {
+    pub const ALL: [Self; 3] = [Self::Under25Mb, Self::Between25And100Mb, Self::Over100Mb];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Under25Mb => crate::i18n::t("Under 25 MB"),
+            Self::Between25And100Mb => crate::i18n::t("25–100 MB"),
+            Self::Over100Mb => crate::i18n::t("Over 100 MB"),
+        }
+    }
+
+    pub fn matches(self, bytes: u64) -> bool {
+        match self {
+            Self::Under25Mb => bytes < 25_000_000,
+            Self::Between25And100Mb => (25_000_000..=100_000_000).contains(&bytes),
+            Self::Over100Mb => bytes > 100_000_000,
+        }
+    }
+}
+
+/// Container formats exposed in the library filter bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Format {
+    Mp4,
+    Mkv,
+}
+
+impl Format {
+    pub const ALL: [Self; 2] = [Self::Mp4, Self::Mkv];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Mp4 => "MP4",
+            Self::Mkv => "MKV",
+        }
+    }
+
+    pub fn matches(self, path: &Path) -> bool {
+        let ext = path.extension().and_then(|e| e.to_str());
+        match self {
+            Self::Mp4 => ext.is_some_and(|e| e.eq_ignore_ascii_case("mp4")),
+            Self::Mkv => ext.is_some_and(|e| e.eq_ignore_ascii_case("mkv")),
+        }
+    }
+}
+
+/// Parse a `YYYY-MM-DD` string into a calendar date.
+pub fn parse_date(s: &str) -> Option<Date> {
+    let s = s.trim();
+    if s.len() != 10 {
+        return None;
+    }
+    s.parse::<Date>().ok()
+}
+
+/// Local calendar date for a `SystemTime`.
+fn local_date(t: SystemTime) -> Option<Date> {
+    jiff::Timestamp::try_from(t)
+        .ok()
+        .map(|ts| ts.to_zoned_datetime(TimeZone::system()).date())
+}
+
+/// Active facet filters in the library.
+/// Groups combine with AND; selections inside a group combine with OR.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LibraryFilters {
+    pub games: BTreeSet<String>,
+    pub dates: BTreeSet<DatePreset>,
+    pub date_from: Option<Date>,
+    pub date_to: Option<Date>,
+    pub lengths: BTreeSet<LengthRange>,
+    pub sizes: BTreeSet<SizeRange>,
+    pub formats: BTreeSet<Format>,
+}
+
+impl LibraryFilters {
+    /// Active selections inside the collapsed Filters panel (excludes game chips).
+    pub fn advanced_count(&self) -> usize {
+        self.dates.len()
+            + usize::from(self.date_from.is_some() || self.date_to.is_some())
+            + self.lengths.len()
+            + self.sizes.len()
+            + self.formats.len()
+    }
+
+    /// True when no game chip or advanced filter is active.
+    pub fn is_empty(&self) -> bool {
+        self.games.is_empty() && self.advanced_count() == 0
+    }
+
+    /// Clear everything inside the collapsed Filters panel, keeping game chips.
+    pub fn clear_advanced(&mut self) {
+        self.dates.clear();
+        self.date_from = None;
+        self.date_to = None;
+        self.lengths.clear();
+        self.sizes.clear();
+        self.formats.clear();
+    }
+
+    /// Clear all game and advanced filters.
+    pub fn clear_all(&mut self) {
+        self.games.clear();
+        self.clear_advanced();
+    }
+
+    fn matches_date(&self, modified: SystemTime, today: Option<Date>, now: SystemTime) -> bool {
+        let has_custom = self.date_from.is_some() || self.date_to.is_some();
+        if self.dates.is_empty() && !has_custom {
+            return true;
+        }
+        let preset_hit = self.dates.iter().any(|preset| match preset {
+            DatePreset::Today => {
+                if let (Some(clip_d), Some(now_d)) = (local_date(modified), today) {
+                    clip_d == now_d
+                } else {
+                    now.duration_since(modified)
+                        .is_ok_and(|age| age < Duration::from_secs(86_400))
+                }
+            }
+            DatePreset::Last7Days => now
+                .duration_since(modified)
+                .is_ok_and(|age| age <= Duration::from_secs(7 * 86_400)),
+            DatePreset::Last30Days => now
+                .duration_since(modified)
+                .is_ok_and(|age| age <= Duration::from_secs(30 * 86_400)),
+        });
+        if preset_hit {
+            return true;
+        }
+        if has_custom {
+            let Some(clip_d) = local_date(modified) else {
+                return false;
+            };
+            let after_from = self.date_from.is_none_or(|f| clip_d >= f);
+            let before_to = self.date_to.is_none_or(|t| clip_d <= t);
+            return after_from && before_to;
+        }
+        false
+    }
+
+    /// Whether one clip matches all active filter groups.
+    pub fn matches(
+        &self,
+        clip: &Clip,
+        duration: Option<Duration>,
+        game: Option<&str>,
+        today: Option<Date>,
+        now: SystemTime,
+    ) -> bool {
+        if !self.games.is_empty() && !game.is_some_and(|g| self.games.contains(g)) {
+            return false;
+        }
+        if !self.matches_date(clip.modified, today, now) {
+            return false;
+        }
+        if !self.lengths.is_empty()
+            && !duration.is_some_and(|d| self.lengths.iter().any(|r| r.matches(d)))
+        {
+            return false;
+        }
+        if !self.sizes.is_empty() && !self.sizes.iter().any(|r| r.matches(clip.bytes)) {
+            return false;
+        }
+        if !self.formats.is_empty() && !self.formats.iter().any(|f| f.matches(&clip.path)) {
+            return false;
+        }
+        true
+    }
+}
+
+/// Distinct game labels present in `clips` with their counts, sorted by
+/// count descending then name ascending (case-insensitive).
+pub fn game_counts(clips: &[Clip], game: impl Fn(&Clip) -> Option<String>) -> Vec<(String, usize)> {
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for clip in clips {
+        if let Some(label) = game(clip) {
+            *counts.entry(label).or_insert(0) += 1;
+        }
+    }
+    let mut out: Vec<(String, usize)> = counts.into_iter().collect();
+    out.sort_by(|(na, ca), (nb, cb)| {
+        cb.cmp(ca)
+            .then_with(|| na.to_lowercase().cmp(&nb.to_lowercase()))
+            .then_with(|| na.cmp(nb))
+    });
+    out
+}
+
+/// Indices into `clips` (newest first) that match `query` and `filters`, in
+/// the order of `key`. The query is a case-insensitive part of the title or
+/// the game. All reads go through caller-provided cached metadata.
 pub fn arrange(
     clips: &[Clip],
     key: SortKey,
     query: &str,
+    filters: &LibraryFilters,
+    now: SystemTime,
     duration: impl Fn(&Clip) -> Option<Duration>,
     game: impl Fn(&Clip) -> Option<String>,
 ) -> Vec<usize> {
     let query = query.trim().to_lowercase();
+    let today = (!filters.dates.is_empty())
+        .then(|| local_date(now))
+        .flatten();
+    let games: Vec<Option<String>> =
+        if !query.is_empty() || !filters.games.is_empty() || key == SortKey::Game {
+            clips.iter().map(&game).collect()
+        } else {
+            Vec::new()
+        };
     let mut shown: Vec<usize> = (0..clips.len())
         .filter(|&ix| {
-            query.is_empty()
-                || clips[ix].title.to_lowercase().contains(&query)
-                || game(&clips[ix]).is_some_and(|g| g.to_lowercase().contains(&query))
+            let clip = &clips[ix];
+            let g = games.get(ix).and_then(Option::as_deref);
+            let query_ok = query.is_empty()
+                || clip.title.to_lowercase().contains(&query)
+                || g.is_some_and(|label| label.to_lowercase().contains(&query));
+            if !query_ok {
+                return false;
+            }
+            if filters.is_empty() {
+                return true;
+            }
+            let dur = if filters.lengths.is_empty() {
+                None
+            } else {
+                duration(clip)
+            };
+            filters.matches(clip, dur, g, today, now)
         })
         .collect();
     // The sort is stable: equal clips keep the newest-first order.
@@ -217,7 +512,21 @@ pub fn arrange(
         SortKey::Date => {}
         SortKey::Oldest => shown.reverse(),
         SortKey::Size => shown.sort_by_key(|&ix| std::cmp::Reverse(clips[ix].bytes)),
+        SortKey::Smallest => shown.sort_by_key(|&ix| clips[ix].bytes),
         SortKey::Length => shown.sort_by_key(|&ix| std::cmp::Reverse(duration(&clips[ix]))),
+        SortKey::Shortest => {
+            shown.sort_by_key(|&ix| {
+                let d = duration(&clips[ix]);
+                (d.is_none(), d)
+            });
+        }
+        SortKey::Name => shown.sort_by_cached_key(|&ix| clips[ix].title.to_lowercase()),
+        SortKey::Game => {
+            shown.sort_by_cached_key(|&ix| {
+                let g = games.get(ix).and_then(Option::as_deref);
+                (g.is_none(), g.map(str::to_lowercase).unwrap_or_default())
+            });
+        }
     }
     shown
 }
@@ -552,14 +861,161 @@ mod tests {
             "alpha" => None,
             _ => Some(Duration::from_secs(50)),
         };
-        assert_eq!(arrange(&clips, SortKey::Date, "", len, none), [0, 1, 2]);
-        assert_eq!(arrange(&clips, SortKey::Oldest, "", len, none), [2, 1, 0]);
-        assert_eq!(arrange(&clips, SortKey::Size, "", len, none), [1, 2, 0]);
-        assert_eq!(arrange(&clips, SortKey::Length, "", len, none), [2, 0, 1]);
-        assert_eq!(arrange(&clips, SortKey::Date, " FIGHT ", len, none), [2]);
-        assert!(arrange(&clips, SortKey::Date, "nope", len, none).is_empty());
-        let game = |c: &Clip| (c.title == "Zed").then(|| "Elden Ring".to_string());
-        assert_eq!(arrange(&clips, SortKey::Date, "elden", len, game), [0]);
+        let game = |c: &Clip| match c.title.as_str() {
+            "Zed" => Some("Elden Ring".to_string()),
+            "Beta fight" => Some("CS2".to_string()),
+            _ => None,
+        };
+        let no_f = LibraryFilters::default();
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1000);
+        assert_eq!(
+            arrange(&clips, SortKey::Date, "", &no_f, now, len, none),
+            [0, 1, 2]
+        );
+        assert_eq!(
+            arrange(&clips, SortKey::Oldest, "", &no_f, now, len, none),
+            [2, 1, 0]
+        );
+        assert_eq!(
+            arrange(&clips, SortKey::Size, "", &no_f, now, len, none),
+            [1, 2, 0]
+        );
+        assert_eq!(
+            arrange(&clips, SortKey::Smallest, "", &no_f, now, len, none),
+            [0, 2, 1]
+        );
+        assert_eq!(
+            arrange(&clips, SortKey::Length, "", &no_f, now, len, none),
+            [2, 0, 1]
+        );
+        assert_eq!(
+            arrange(&clips, SortKey::Shortest, "", &no_f, now, len, none),
+            [0, 2, 1]
+        );
+        assert_eq!(
+            arrange(&clips, SortKey::Name, "", &no_f, now, len, none),
+            [1, 2, 0]
+        );
+        assert_eq!(
+            arrange(&clips, SortKey::Game, "", &no_f, now, len, game),
+            [2, 0, 1]
+        );
+        assert_eq!(
+            arrange(&clips, SortKey::Date, " FIGHT ", &no_f, now, len, none),
+            [2]
+        );
+        assert!(arrange(&clips, SortKey::Date, "nope", &no_f, now, len, none).is_empty());
+        assert_eq!(
+            arrange(&clips, SortKey::Date, "elden", &no_f, now, len, game),
+            [0]
+        );
+    }
+
+    #[test]
+    fn game_counts_sorted_by_count_then_name() {
+        let clips = [
+            clip_of("a", 1, 0),
+            clip_of("b", 1, 1),
+            clip_of("c", 1, 2),
+            clip_of("d", 1, 3),
+            clip_of("e", 1, 4),
+        ];
+        let game = |c: &Clip| match c.title.as_str() {
+            "a" | "b" => Some("Valorant".into()),
+            "c" => Some("Apex".into()),
+            "d" => Some("CS2".into()),
+            _ => None,
+        };
+        assert_eq!(
+            game_counts(&clips, game),
+            vec![
+                ("Valorant".into(), 2),
+                ("Apex".into(), 1),
+                ("CS2".into(), 1),
+            ]
+        );
+    }
+
+    #[test]
+    fn library_filters_or_within_group_and_across_groups() {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_765_000_000);
+        let make = |name: &str, bytes: u64, age_secs: u64| Clip {
+            path: format!("/c/{name}").into(),
+            title: name.into(),
+            bytes,
+            modified: now - Duration::from_secs(age_secs),
+        };
+        let clips = [
+            make("a.mp4", 10_000_000, 60),
+            make("b.mkv", 50_000_000, 3 * 86_400),
+            make("c.mp4", 150_000_000, 20 * 86_400),
+            make("d.mkv", 5_000_000, 45 * 86_400),
+        ];
+        let len = |c: &Clip| match c.title.as_str() {
+            "a.mp4" => Some(Duration::from_secs(15)),
+            "b.mkv" => Some(Duration::from_secs(60)),
+            "c.mp4" => Some(Duration::from_secs(180)),
+            _ => None,
+        };
+        let game = |c: &Clip| match c.title.as_str() {
+            "a.mp4" => Some("CS2".into()),
+            "b.mkv" => Some("Elden Ring".into()),
+            "c.mp4" => Some("CS2".into()),
+            _ => Some("Hades".into()),
+        };
+
+        // Multi-select games (OR).
+        let mut f = LibraryFilters::default();
+        f.games.insert("CS2".into());
+        f.games.insert("Hades".into());
+        assert_eq!(
+            arrange(&clips, SortKey::Date, "", &f, now, len, game),
+            [0, 2, 3]
+        );
+        assert_eq!(f.advanced_count(), 0);
+
+        // AND across groups: game CS2 AND format mp4 AND length over 2 min.
+        f.formats.insert(Format::Mp4);
+        f.lengths.insert(LengthRange::Over2m);
+        assert_eq!(arrange(&clips, SortKey::Date, "", &f, now, len, game), [2]);
+        assert_eq!(f.advanced_count(), 2);
+
+        // OR within size group.
+        let mut fs = LibraryFilters::default();
+        fs.sizes.insert(SizeRange::Under25Mb);
+        fs.sizes.insert(SizeRange::Over100Mb);
+        assert_eq!(
+            arrange(&clips, SortKey::Date, "", &fs, now, len, game),
+            [0, 2, 3]
+        );
+
+        // Date presets: 7 days matches clips 0 and 1.
+        let mut fd = LibraryFilters::default();
+        fd.dates.insert(DatePreset::Last7Days);
+        assert_eq!(
+            arrange(&clips, SortKey::Date, "", &fd, now, len, game),
+            [0, 1]
+        );
+
+        // Custom date bounds: inclusive on local calendar dates.
+        let fc = LibraryFilters {
+            date_from: local_date(clips[2].modified),
+            date_to: local_date(clips[1].modified),
+            ..Default::default()
+        };
+        assert_eq!(
+            arrange(&clips, SortKey::Date, "", &fc, now, len, game),
+            [1, 2]
+        );
+        assert_eq!(parse_date("2026-12-20").unwrap().year(), 2026);
+        assert!(parse_date("not-a-date").is_none());
+
+        // Clear advanced keeps games; clear all clears everything.
+        f.clear_advanced();
+        assert_eq!(f.advanced_count(), 0);
+        assert_eq!(f.games.len(), 2);
+        f.clear_all();
+        assert!(f.is_empty());
     }
 
     #[test]
@@ -655,7 +1111,13 @@ mod tests {
             assert!(!is_edit(Path::new(&format!("/c/{no}.mkv"))), "{no}");
         }
         let old: SortKey = serde_json::from_str("\"name\"").unwrap();
-        assert_eq!(old, SortKey::Date);
+        assert_eq!(old, SortKey::Name);
+        let game: SortKey = serde_json::from_str("\"game\"").unwrap();
+        assert_eq!(game, SortKey::Game);
+        let smallest: SortKey = serde_json::from_str("\"smallest\"").unwrap();
+        assert_eq!(smallest, SortKey::Smallest);
+        let shortest: SortKey = serde_json::from_str("\"shortest\"").unwrap();
+        assert_eq!(shortest, SortKey::Shortest);
     }
 
     #[test]
