@@ -15,7 +15,7 @@ mod inspector;
 mod jobs;
 mod timeline;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -29,11 +29,11 @@ use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, App, AppContext, Bounds, ClickEvent, Context, ElementId,
-    Entity, EventEmitter, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement, Pixels, Rems, Render, RenderImage,
-    SharedString, StatefulInteractiveElement, Styled, StyledImage, Subscription, Task, WeakEntity,
-    Window, canvas, div, img, relative, rems,
+    Animation, AnimationExt, AnyElement, App, AppContext, Bounds, ClickEvent, Context,
+    DevicePixels, DynamicTexture, ElementId, Entity, EventEmitter, InteractiveElement, IntoElement,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement, Pixels,
+    Point, Rems, Render, SharedString, Size, StatefulInteractiveElement, Styled, Subscription,
+    Task, WeakEntity, Window, canvas, div, relative, rems,
 };
 
 use dialogs::{Modal, ShareOpts};
@@ -44,7 +44,7 @@ use crate::assets::{Lucide, VOLUME_ON, VOLUME_X};
 use crate::edit::{self, DragMode, Format, MAX_GAIN, SaveBlock, SaveFacts, TrackMix, Trim};
 use crate::i18n::{t, tf};
 use crate::library::{Clip, format_timecode};
-use crate::media::{self, ClipFacts, Decoder, DecoderEvent, VideoFrame, VideoInfo};
+use crate::media::{self, ClipFacts, Decoder, DecoderEvent, Picture, VideoFrame, VideoInfo};
 use crate::playback::{self, Player};
 use crate::tokens::{CONTROLS_HIDE, Look, Motion, PROGRESS_DELAY, player, size, space, text};
 
@@ -236,8 +236,8 @@ pub struct Stage {
     /// Set when the picture view drew `current` (it only reads the stage).
     current_drawn: Cell<bool>,
     next: Option<VideoFrame>,
-    /// Images to remove from the GPU atlas after they left the screen.
-    retired: Vec<(Arc<RenderImage>, u8)>,
+    /// The texture that shows the picture.
+    screen: Rc<RefCell<Screen>>,
     stats: Cell<PlayStats>,
     /// The picture area on screen, and the size last sent to the decoder.
     picture_bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -326,7 +326,7 @@ impl Stage {
             current: None,
             current_drawn: Cell::new(false),
             next: None,
-            retired: Vec::new(),
+            screen: Rc::default(),
             stats: Cell::default(),
             picture_bounds: Rc::default(),
             picture_px: (0, 0),
@@ -766,12 +766,9 @@ impl Stage {
         self.clock = None;
         self.ended = false;
         self.seeking = false;
-        for frame in [self.current.take(), self.next.take()]
-            .into_iter()
-            .flatten()
-        {
-            self.retired.push((frame.image, 0));
-        }
+        self.current = None;
+        self.next = None;
+        self.screen.borrow_mut().retire();
     }
 
     fn duration(&self) -> Duration {
@@ -953,9 +950,7 @@ impl Stage {
         if self.playing {
             self.clock = Some((Instant::now(), to));
         }
-        if let Some(next) = self.next.take() {
-            self.retired.push((next.image, 0));
-        }
+        self.next = None;
     }
 
     /// Change the trim with `f`, kept for Undo when it changed something.
@@ -1165,9 +1160,7 @@ impl Stage {
                         self.seeking = false;
                     }
                 }
-                DecoderEvent::Frame(frame) if frame.generation != self.generation => {
-                    self.retired.push((frame.image, 0));
-                }
+                DecoderEvent::Frame(frame) if frame.generation != self.generation => {}
                 DecoderEvent::Frame(frame) => {
                     if self.seeking {
                         // The first frame after open or seek shows at once.
@@ -1224,13 +1217,10 @@ impl Stage {
     }
 
     fn show(&mut self, frame: VideoFrame) {
-        if let Some(old) = self.current.replace(frame) {
-            if !self.current_drawn.get() {
-                let mut stats = self.stats.get();
-                stats.dropped += 1;
-                self.stats.set(stats);
-            }
-            self.retired.push((old.image, 0));
+        if self.current.replace(frame).is_some() && !self.current_drawn.get() {
+            let mut stats = self.stats.get();
+            stats.dropped += 1;
+            self.stats.set(stats);
         }
         self.current_drawn.set(false);
     }
@@ -1283,7 +1273,7 @@ impl Stage {
         let live = self.playing
             || self.seeking
             || matches!(self.phase, Phase::Opening { .. })
-            || !self.retired.is_empty();
+            || !self.screen.borrow().retired.is_empty();
         if self.decoder.is_none() || !live || self.tick_queued {
             return;
         }
@@ -1360,16 +1350,17 @@ impl Stage {
                 .is_some_and(|t| t.can_split_at(self.position))
     }
 
-    /// Remove images from the atlas two ticks after they left the screen,
-    /// so a frame in flight never loses its texture.
+    /// Remove textures two ticks after they left the screen, so a frame in
+    /// flight never loses its texture.
     fn release(&mut self, window: &mut Window) {
-        for entry in &mut self.retired {
+        let mut screen = self.screen.borrow_mut();
+        for entry in &mut screen.retired {
             entry.1 += 1;
         }
-        let (old, keep): (Vec<_>, Vec<_>) = self.retired.drain(..).partition(|(_, age)| *age > 2);
-        self.retired = keep;
-        for (image, _) in old {
-            let _ = window.drop_image(image);
+        let (old, keep): (Vec<_>, Vec<_>) = screen.retired.drain(..).partition(|(_, age)| *age > 2);
+        screen.retired = keep;
+        for (texture, _) in old {
+            window.remove_dynamic_texture(texture);
         }
     }
 
@@ -1397,10 +1388,10 @@ impl Stage {
             .info
             .and_then(|i| i.hw)
             .map_or("CPU", media::HwDecode::label);
-        let (w, h) = self.current.as_ref().map_or((0, 0), |f| {
-            let s = f.image.size(0);
-            (s.width.0, s.height.0)
-        });
+        let (w, h) = self
+            .current
+            .as_ref()
+            .map_or((0, 0), |f| (f.picture.width, f.picture.height));
         println!(
             "bench: {secs:.1} s, presented {} ({fps:.1} fps), dropped {}, cpu {:.1} % of one core, \
              decoder {decoder}, picture {w}x{h}",
@@ -1991,6 +1982,78 @@ impl LivePart {
     ];
 }
 
+/// One GPU texture that shows the video. Each new picture is written into
+/// it in place (no new image and atlas tile per frame). The upload runs
+/// while the picture view paints, so it does not redraw the whole window.
+#[derive(Default)]
+struct Screen {
+    texture: Option<(DynamicTexture, Size<DevicePixels>)>,
+    /// The picture in the texture.
+    shown: Option<Arc<Picture>>,
+    /// Old textures and their age in ticks, removed after they left the
+    /// screen.
+    retired: Vec<(DynamicTexture, u8)>,
+}
+
+impl Screen {
+    fn retire(&mut self) {
+        if let Some((texture, _)) = self.texture.take() {
+            self.retired.push((texture, 0));
+        }
+        self.shown = None;
+    }
+
+    fn paint(&mut self, picture: &Arc<Picture>, bounds: Bounds<Pixels>, window: &mut Window) {
+        let size = Size {
+            width: DevicePixels(picture.width as i32),
+            height: DevicePixels(picture.height as i32),
+        };
+        let row = picture.width * 4;
+        if self.texture.is_some_and(|(_, s)| s != size) {
+            self.retire();
+        }
+        let texture = match self.texture {
+            Some((texture, _)) => {
+                if !self.shown.as_ref().is_some_and(|p| Arc::ptr_eq(p, picture)) {
+                    let all = Bounds {
+                        origin: Point::default(),
+                        size,
+                    };
+                    match window.update_dynamic_texture(texture, all, &picture.bgra, row) {
+                        Ok(()) => self.shown = Some(picture.clone()),
+                        Err(e) => log::warn!("video texture update failed: {e:#}"),
+                    }
+                }
+                texture
+            }
+            None => match window.create_dynamic_texture(size, &picture.bgra, row) {
+                Ok(texture) => {
+                    self.texture = Some((texture, size));
+                    self.shown = Some(picture.clone());
+                    texture
+                }
+                Err(e) => {
+                    log::warn!("video texture failed: {e:#}");
+                    return;
+                }
+            },
+        };
+        let fit = ObjectFit::Contain.get_bounds(bounds, size);
+        if let Err(e) = window.paint_dynamic_texture(fit, texture) {
+            log::warn!("video texture paint failed: {e:#}");
+        }
+    }
+}
+
+impl Drop for Screen {
+    fn drop(&mut self) {
+        self.retire();
+        for (texture, _) in self.retired.drain(..) {
+            texture.remove();
+        }
+    }
+}
+
 struct Live {
     stage: WeakEntity<Stage>,
     part: LivePart,
@@ -2036,13 +2099,18 @@ impl Stage {
                         stats.presented += 1;
                         self.stats.set(stats);
                     }
-                    img(frame.image.clone())
-                        .id("video-frame")
-                        .absolute()
-                        .inset_0()
-                        .size_full()
-                        .object_fit(ObjectFit::Contain)
-                        .into_any_element()
+                    let picture = frame.picture.clone();
+                    let screen = self.screen.clone();
+                    canvas(
+                        |_, _, _| (),
+                        move |bounds, (), window, _| {
+                            screen.borrow_mut().paint(&picture, bounds, window);
+                        },
+                    )
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .into_any_element()
                 }
                 None => div().absolute().into_any_element(),
             },

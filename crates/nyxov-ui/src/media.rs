@@ -21,7 +21,6 @@ use ff::format::Pixel;
 use ff::software::scaling;
 use ff::{codec, ffi, frame, media};
 use ffmpeg_next as ff;
-use gpui_kit::RenderImage;
 
 use crate::i18n::t;
 
@@ -666,7 +665,14 @@ pub struct VideoFrame {
     /// The seek generation that made this frame.
     pub generation: u64,
     pub pts: Duration,
-    pub image: Arc<RenderImage>,
+    pub picture: Arc<Picture>,
+}
+
+/// The pixels of one video frame: tight BGRA rows.
+pub struct Picture {
+    pub width: u32,
+    pub height: u32,
+    pub bgra: Vec<u8>,
 }
 
 pub enum DecoderEvent {
@@ -904,14 +910,17 @@ fn decode_loop(
                 (bgra.width(), bgra.height(), packed(bgra, 4))
             }
         };
-        let Some(buffer) = image::RgbaImage::from_raw(w, h, pixels) else {
+        if pixels.len() < w as usize * h as usize * 4 {
             return Err(err("bad frame buffer"));
-        };
-        let image = Arc::new(RenderImage::new([image::Frame::new(buffer)]));
+        }
         let event = DecoderEvent::Frame(VideoFrame {
             generation: st.generation,
             pts,
-            image,
+            picture: Arc::new(Picture {
+                width: w,
+                height: h,
+                bgra: pixels,
+            }),
         });
         select! {
             send(events, event) -> res => if res.is_err() { return Ok(()) },

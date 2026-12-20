@@ -118,10 +118,21 @@ An idle window costs no measurable GPU or CPU, in focus or not. Playback and scr
 
 | Case | Nyxov CPU | mpv CPU | Nyxov power | mpv power | Drops |
 | :--- | ---: | ---: | ---: | ---: | ---: |
-| 1080p H.264, window | 7.7 % | 3 % | 42.4 W | 43.4 W | 1 of 2700 |
-| 1080p H.264, full screen | 13.5 % | 3 % | 42.7 W | 42.9 W | 1 of 2700 |
-| 1440p HEVC, window | 8.6 % | 3 % | 42.9 W | 43.5 W | 2 of 2700 |
+| 1080p H.264, window | 6.5 % | 3 % | 42.4 W | 43.4 W | 1 of 2700 |
+| 1080p H.264, full screen | 11.5 % | 3 % | 42.7 W | 42.9 W | 1 of 2700 |
+| 1440p HEVC, window | 6.7 % | 3 % | 42.9 W | 43.5 W | 2 of 2700 |
 
-Idle desktop: 35.6 W. How it got there, 1080p window: 30 % (whole window redrawn at the display rate, 165 Hz) → 21 % (redraw when the next frame is due) → 12.7 % (scale and convert to BGRA on the GPU with `scale_cuda`, copy only the picture on screen) → 11.4 % (copy straight into the image buffer) → 7.7 % (per frame only the picture, timecode, played bar and playheads are built again; the rest of the editor comes from the last frame). What is left: the copy of each picture to memory and its upload to the GPU.
+Idle desktop: 35.6 W. How it got there, 1080p window: 30 % (whole window redrawn at the display rate, 165 Hz) → 21 % (redraw when the next frame is due) → 12.7 % (scale and convert to BGRA on the GPU with `scale_cuda`, copy only the picture on screen) → 11.4 % (copy straight into the image buffer) → 7.7 % (per frame only the picture, timecode, played bar and playheads are built again; the rest of the editor comes from the last frame) → 6.5 % (the picture is one GPU texture written in place, not a new image per frame; 2026-12-20, A B B A against the build before: window 7.1 → 6.5 %, full screen 13.4 → 11.5 %, 1440p HEVC 7.8 → 6.7 %; power and drops unchanged, so the power column is from the run before). What is left: the copy of each picture to memory and its upload to the GPU.
 
 Library with 200 clips: list after 0.84 s, visible thumbnails after 1.0 s, all after 3.1 s. Memory 362 MB with 200 clips, 198 MB with 3. Moving the window costs the UI nothing (the compositor moves it). A window resized 85 times a second costs 33 % of a core while it resizes.
+
+### Player cost (Windows)
+
+2026-12-20, same PC, Windows 11, the daemon of the same build recording in the background. Real 1080p60 game clips (H.264 76 s, HEVC 30 s), picture 942x530 in a window. CPU is % of one core (`--bench` of `nyxov-ui`, 45 s and 25 s, 2 passes each).
+
+| Case | NVDEC | CPU decode |
+| :--- | ---: | ---: |
+| 1080p H.264, window | 11 to 13 % | 62 to 71 % |
+| 1080p HEVC, window | 8 to 15 % | 86 to 97 % |
+
+Every mode shows about 52 of 60 fps (about 14 % of the frames replaced before they were drawn); on Linux it is 1 of 2700. Not explained yet: a 1 ms timer resolution did not change it, and the run was at night with the monitor possibly asleep. D3D11VA with `scale_d3d11` is not used: on this NVIDIA driver the filter cannot create its output textures (E_INVALIDARG), so D3D11VA playback scales with swscale.

@@ -225,33 +225,15 @@ async fn select_and_start(
         )
         .await?
         .response()?;
-    let streams = match proxy.start(session, None, Default::default()).await {
-        Ok(req) => match req.response() {
-            Ok(s) => s,
-            Err(e) => {
-                if restore.is_some()
-                    && let Some(path) = token_path
-                {
-                    let _ = token::clear_restore_token(path);
-                }
-                return Err(e.into());
-            }
-        },
-        Err(e) => {
-            if restore.is_some()
-                && let Some(path) = token_path
-            {
-                let _ = token::clear_restore_token(path);
-            }
-            return Err(e.into());
-        }
-    };
+    // A failed start keeps the stored token. A token the portal no longer
+    // accepts only brings back the source dialog, which then stores a new
+    // one; a cancelled or interrupted request (a restart, logout, or a
+    // dialog closed) must not throw away a token that still works.
+    let streams = proxy
+        .start(session, None, Default::default())
+        .await?
+        .response()?;
     let Some(stream) = streams.streams().first() else {
-        if restore.is_some()
-            && let Some(path) = token_path
-        {
-            let _ = token::clear_restore_token(path);
-        }
         return Err(CaptureError::NoStream);
     };
     // Each start returns a new token. Store it at once, with no await

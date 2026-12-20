@@ -3882,7 +3882,10 @@ impl Render for NyxovApp {
             self.first_frame = true;
             crate::ui::startup_mark("first render");
             // After the first frame: nothing here delays the window.
-            let background = self.opts.background && !self.opts.first_launch;
+            // A `--bench` run only measures: it leaves the login entry to
+            // the installed app.
+            let background =
+                self.opts.background && !self.opts.first_launch && self.opts.bench.is_none();
             let on = self.prefs.start_with_system;
             cx.background_executor()
                 .spawn(async move {
