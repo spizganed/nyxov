@@ -123,10 +123,60 @@ struct Ring {
     buf: VecDeque<f32>,
     /// Media time of the first frame after the last seek.
     base: Duration,
-    /// Frames that PipeWire took since `base`.
-    played: u64,
+    /// Source frames consumed since `base` (fractional while speed != 1.0).
+    src_frames: f64,
+    /// Fractional offset into the front source frame (`0.0..1.0`) when speed != 1.0.
+    src_frac: f64,
     /// Counts the seeks. The mixer drops work of an older epoch.
     epoch: u64,
+}
+
+/// True when `speed` is effectively normal 1x playback (zero-overhead path).
+#[inline]
+fn is_normal_speed(speed: f32) -> bool {
+    (speed - 1.0).abs() <= 1e-3
+}
+
+/// Pull up to `max_frames` stereo frames from `ring` at rate `speed` using
+/// linear interpolation. Returns the number of output frames written into `out`
+/// (which must hold at least `max_frames * CHANNELS` floats).
+#[cfg_attr(
+    not(any(target_os = "linux", target_os = "windows", test)),
+    allow(dead_code)
+)]
+fn pull_resamp(ring: &mut Ring, max_frames: usize, speed: f64, out: &mut [f32]) -> usize {
+    let mut produced = 0usize;
+    let mut frac = ring.src_frac;
+    let mut consumed = 0.0f64;
+    while produced < max_frames {
+        let avail_frames = ring.buf.len() / CHANNELS;
+        if avail_frames < 2 {
+            break;
+        }
+        let l0 = ring.buf[0];
+        let r0 = ring.buf[1];
+        let l1 = ring.buf[2];
+        let r1 = ring.buf[3];
+        let t = frac as f32;
+        out[produced * CHANNELS] = l0 + (l1 - l0) * t;
+        out[produced * CHANNELS + 1] = r0 + (r1 - r0) * t;
+        produced += 1;
+
+        frac += speed;
+        let advance = frac.floor() as usize;
+        if advance > 0 {
+            let drop_frames = advance.min(avail_frames);
+            ring.buf.drain(..drop_frames * CHANNELS);
+            frac -= advance as f64;
+            if frac < 0.0 {
+                frac = 0.0;
+            }
+        }
+        consumed += speed;
+    }
+    ring.src_frac = frac;
+    ring.src_frames += consumed;
+    produced
 }
 
 struct Shared {
@@ -141,6 +191,8 @@ struct Shared {
     playing: AtomicBool,
     /// Master gain as `f32` bits.
     volume: AtomicU32,
+    /// Playback speed multiplier as `f32` bits (clamped to `MIN_SPEED..=MAX_SPEED`).
+    speed: AtomicU32,
     /// The PipeWire stream runs.
     streaming: AtomicBool,
     stop: AtomicBool,
@@ -178,13 +230,13 @@ struct Smooth {
 const RESYNC: f64 = 0.05;
 
 impl Smooth {
-    fn at(&mut self, raw: Duration, playing: bool, now: Instant) -> Duration {
+    fn at(&mut self, raw: Duration, playing: bool, speed: f32, now: Instant) -> Duration {
         let Some((at, pos)) = self.anchor.filter(|_| playing) else {
             self.anchor = playing.then_some((now, raw));
             self.last = raw;
             return raw;
         };
-        let smooth = pos + now.saturating_duration_since(at);
+        let smooth = pos + now.saturating_duration_since(at).mul_f32(speed);
         let gap = raw.as_secs_f64() - smooth.as_secs_f64();
         if gap.abs() > RESYNC {
             self.anchor = Some((now, raw));
@@ -199,7 +251,7 @@ impl Smooth {
             pos.saturating_sub(Duration::from_secs_f64(-nudge))
         };
         self.anchor = Some((at, pos));
-        let out = (pos + now.saturating_duration_since(at)).max(self.last);
+        let out = (pos + now.saturating_duration_since(at).mul_f32(speed)).max(self.last);
         self.last = out;
         out
     }
@@ -213,7 +265,8 @@ impl Player {
             ring: Mutex::new(Ring {
                 buf: VecDeque::new(),
                 base: start,
-                played: 0,
+                src_frames: 0.0,
+                src_frac: 0.0,
                 epoch: 1,
             }),
             room: Condvar::new(),
@@ -221,6 +274,7 @@ impl Player {
             levels: Mutex::new(Vec::new()),
             playing: AtomicBool::new(false),
             volume: AtomicU32::new(1.0f32.to_bits()),
+            speed: AtomicU32::new(1.0f32.to_bits()),
             streaming: AtomicBool::new(false),
             stop: AtomicBool::new(false),
             dead: AtomicBool::new(false),
@@ -279,23 +333,49 @@ impl Player {
     }
 
     /// The audio clock: the media time at the speaker. The ring counts the
-    /// frames that PipeWire took, so the output delay is subtracted.
+    /// source frames that PipeWire took, so the output delay is subtracted.
     pub fn position(&self) -> Duration {
+        let speed = f32::from_bits(self.shared.speed.load(Ordering::Relaxed));
         let raw = {
             let ring = self.shared.ring.lock().expect("ring lock");
-            let played = ring.played as f64 / f64::from(RATE);
-            let delay = self.shared.out_delay_ns.load(Ordering::Relaxed) as f64 / 1e9;
+            let played = ring.src_frames / f64::from(RATE);
+            let delay =
+                self.shared.out_delay_ns.load(Ordering::Relaxed) as f64 / 1e9 * f64::from(speed);
             ring.base + Duration::from_secs_f64((played - delay).max(0.0))
         };
         let playing = self.shared.playing.load(Ordering::Relaxed);
         self.clock
             .lock()
             .expect("clock lock")
-            .at(raw, playing, Instant::now())
+            .at(raw, playing, speed, Instant::now())
     }
 
     pub fn set_playing(&self, playing: bool) {
         self.shared.playing.store(playing, Ordering::Relaxed);
+    }
+
+    /// Set playback speed multiplier (`MIN_SPEED..=MAX_SPEED`).
+    /// Normal `1.0` uses the zero-overhead direct drain path.
+    pub fn set_speed(&self, speed: f32) {
+        let clamped = if speed.is_finite() {
+            speed.clamp(
+                nyxov_core::effects::MIN_SPEED,
+                nyxov_core::effects::MAX_SPEED,
+            )
+        } else {
+            1.0
+        };
+        self.shared
+            .speed
+            .store(clamped.to_bits(), Ordering::Relaxed);
+        if is_normal_speed(clamped)
+            && let Ok(mut ring) = self.shared.ring.lock()
+        {
+            ring.src_frac = 0.0;
+        }
+        if let Ok(mut clock) = self.clock.lock() {
+            *clock = Smooth::default();
+        }
     }
 
     /// Move to `to`: drop the queued samples and start the clock there.
@@ -303,7 +383,8 @@ impl Player {
         let mut ring = self.shared.ring.lock().expect("ring lock");
         ring.buf.clear();
         ring.base = to;
-        ring.played = 0;
+        ring.src_frames = 0.0;
+        ring.src_frac = 0.0;
         ring.epoch += 1;
         self.shared.room.notify_all();
         *self.clock.lock().expect("clock lock") = Smooth::default();
@@ -794,15 +875,24 @@ fn on_process(stream: &pw::stream::Stream, sh: &mut Arc<Shared>) {
             cap
         };
         let gain = f32::from_bits(sh.volume.load(Ordering::Relaxed));
+        let speed = f32::from_bits(sh.speed.load(Ordering::Relaxed));
         let mut taken = 0;
         let mut ring = sh.ring.try_lock().ok();
         let playing = sh.playing.load(Ordering::Relaxed);
         if let (true, Some(ring)) = (playing, ring.as_mut()) {
-            taken = frames.min(ring.buf.len() / CHANNELS);
-            for (i, s) in ring.buf.drain(..taken * CHANNELS).enumerate() {
-                bytes[i * 4..i * 4 + 4].copy_from_slice(&(s * gain).to_le_bytes());
+            if is_normal_speed(speed) {
+                taken = frames.min(ring.buf.len() / CHANNELS);
+                for (i, s) in ring.buf.drain(..taken * CHANNELS).enumerate() {
+                    bytes[i * 4..i * 4 + 4].copy_from_slice(&(s * gain).to_le_bytes());
+                }
+                ring.src_frames += taken as f64;
+            } else {
+                let mut tmp = vec![0.0f32; frames * CHANNELS];
+                taken = pull_resamp(ring, frames, f64::from(speed), &mut tmp);
+                for (i, s) in tmp[..taken * CHANNELS].iter().enumerate() {
+                    bytes[i * 4..i * 4 + 4].copy_from_slice(&(s * gain).to_le_bytes());
+                }
             }
-            ring.played += taken as u64;
             sh.room.notify_one();
         }
         bytes[taken * stride..frames * stride].fill(0);
@@ -843,14 +933,26 @@ impl Iterator for RingSource {
         }
         let gain = f32::from_bits(self.shared.volume.load(Ordering::Relaxed));
         if self.chunk.is_empty() {
+            let speed = f32::from_bits(self.shared.speed.load(Ordering::Relaxed));
             let mut ring = self.shared.ring.lock().ok()?;
-            let take = ring.buf.len().min(RING_CHUNK);
-            self.chunk.extend(ring.buf.drain(..take));
-            let frames = (self.channel + take) / CHANNELS;
-            self.channel = (self.channel + take) % CHANNELS;
-            if frames > 0 {
-                ring.played += frames as u64;
-                self.shared.room.notify_one();
+            if is_normal_speed(speed) {
+                let take = ring.buf.len().min(RING_CHUNK);
+                self.chunk.extend(ring.buf.drain(..take));
+                let frames = (self.channel + take) / CHANNELS;
+                self.channel = (self.channel + take) % CHANNELS;
+                if frames > 0 {
+                    ring.src_frames += frames as f64;
+                    self.shared.room.notify_one();
+                }
+            } else {
+                let max_frames = RING_CHUNK / CHANNELS;
+                let mut tmp = vec![0.0f32; max_frames * CHANNELS];
+                let produced = pull_resamp(&mut ring, max_frames, f64::from(speed), &mut tmp);
+                if produced > 0 {
+                    self.chunk
+                        .extend(tmp[..produced * CHANNELS].iter().copied());
+                    self.shared.room.notify_one();
+                }
             }
         }
         Some(self.chunk.pop_front().map_or(0.0, |s| s * gain))
@@ -1046,13 +1148,13 @@ mod smooth_tests {
     fn steps_become_a_smooth_clock_that_never_runs_back() {
         let t0 = Instant::now();
         let mut c = Smooth::default();
-        assert_eq!(c.at(ms(0), true, t0), ms(0));
+        assert_eq!(c.at(ms(0), true, 1.0, t0), ms(0));
         let mut prev = Duration::ZERO;
         // The audio jumps 24 ms every 24 ms, read every 4 ms.
         for i in 1..=300u64 {
             let wall = ms(i * 4);
             let raw = ms((i * 4) / 24 * 24);
-            let out = c.at(raw, true, t0 + wall);
+            let out = c.at(raw, true, 1.0, t0 + wall);
             assert!(out >= prev, "ran back at {i}");
             assert!(out.abs_diff(wall) <= ms(30), "{out:?} vs wall {wall:?}");
             assert!(out - prev <= ms(8), "jumped {:?} at {i}", out - prev);
@@ -1064,10 +1166,41 @@ mod smooth_tests {
     fn a_big_gap_or_a_pause_anchors_again() {
         let t0 = Instant::now();
         let mut c = Smooth::default();
-        c.at(ms(0), true, t0);
-        assert_eq!(c.at(ms(5000), true, t0 + ms(10)), ms(5000));
-        assert_eq!(c.at(ms(700), false, t0 + ms(20)), ms(700));
-        assert_eq!(c.at(ms(700), true, t0 + ms(30)), ms(700));
+        c.at(ms(0), true, 1.0, t0);
+        assert_eq!(c.at(ms(5000), true, 1.0, t0 + ms(10)), ms(5000));
+        assert_eq!(c.at(ms(700), false, 1.0, t0 + ms(20)), ms(700));
+        assert_eq!(c.at(ms(700), true, 1.0, t0 + ms(30)), ms(700));
+    }
+
+    #[test]
+    fn pull_resamp_interpolates_half_and_double_speed() {
+        let mut buf = VecDeque::new();
+        for i in 0..20 {
+            let v = i as f32;
+            buf.push_back(v);
+            buf.push_back(v);
+        }
+        let mut ring = Ring {
+            buf,
+            base: Duration::ZERO,
+            src_frames: 0.0,
+            src_frac: 0.0,
+            epoch: 1,
+        };
+        let mut out = [0.0f32; 8];
+        let n = pull_resamp(&mut ring, 4, 0.5, &mut out);
+        assert_eq!(n, 4);
+        assert!((out[0] - 0.0).abs() < 1e-6);
+        assert!((out[2] - 0.5).abs() < 1e-6);
+        assert!((out[4] - 1.0).abs() < 1e-6);
+        assert!((out[6] - 1.5).abs() < 1e-6);
+        assert!((ring.src_frames - 2.0).abs() < 1e-6);
+
+        let n2 = pull_resamp(&mut ring, 2, 2.0, &mut out);
+        assert_eq!(n2, 2);
+        assert!((out[0] - 2.0).abs() < 1e-6);
+        assert!((out[2] - 4.0).abs() < 1e-6);
+        assert!((ring.src_frames - 6.0).abs() < 1e-6);
     }
 
     #[test]

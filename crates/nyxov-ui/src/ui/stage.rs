@@ -11,6 +11,7 @@
 //! to the first In when Loop is on.
 
 mod dialogs;
+mod effects;
 mod inspector;
 mod jobs;
 mod timeline;
@@ -165,6 +166,17 @@ struct Editor {
     grab: f32,
     /// Fraction of the clip under the pointer at press.
     press: f32,
+    /// Non-destructive video effects (censors, crop/zoom, speed).
+    effects: nyxov_core::effects::VideoEffects,
+    /// Currently selected censor box index.
+    selected_censor: Option<usize>,
+    /// True while dragging/resizing the crop rectangle.
+    crop_editing: bool,
+    /// Active drag inside the video effects overlay.
+    effects_drag: Option<effects::EffectsDrag>,
+    /// Hex color text input for Color/Tape censor styles.
+    censor_hex_input: Option<Entity<InputState>>,
+    censor_hex_sub: Option<Subscription>,
     /// Stops the loader work.
     cancel: Arc<AtomicBool>,
     _subs: Vec<Subscription>,
@@ -294,6 +306,10 @@ pub struct Stage {
     wake: Option<Task<()>>,
     /// A tick waits for the next display frame.
     tick_queued: bool,
+    /// Whether the transport speed preset pill strip is open.
+    speed_menu_open: bool,
+    /// Sync the censor hex text input value on the next render.
+    sync_censor_hex_value: bool,
     /// The views redrawn on each video frame, in `LivePart` order.
     live: Vec<Entity<Live>>,
 }
@@ -367,6 +383,8 @@ impl Stage {
             hide_task: None,
             wake: None,
             tick_queued: false,
+            speed_menu_open: false,
+            sync_censor_hex_value: false,
             live: Vec::new(),
         }
     }
@@ -675,6 +693,12 @@ impl Stage {
             drag_from: None,
             grab: 0.0,
             press: 0.0,
+            effects: nyxov_core::effects::VideoEffects::default(),
+            selected_censor: None,
+            crop_editing: false,
+            effects_drag: None,
+            censor_hex_input: None,
+            censor_hex_sub: None,
             cancel,
             _subs: Vec::new(),
             _load: load,
@@ -788,7 +812,9 @@ impl Stage {
                 .as_ref()
                 .map_or(self.position, Player::position)
                 .min(self.duration()),
-            (true, Some((wall, media))) => (media + wall.elapsed()).min(self.duration()),
+            (true, Some((wall, media))) => {
+                (media + wall.elapsed().mul_f32(self.speed())).min(self.duration())
+            }
             _ => self.position,
         }
     }
@@ -813,6 +839,7 @@ impl Stage {
             f32::from(self.volume) / 100.0,
             self.muted,
         ));
+        player.set_speed(self.speed());
         player.set_playing(self.playing);
         self.audio = Some(player);
         self.push_gains();
@@ -1084,6 +1111,7 @@ impl Stage {
             trimmed: trim.is_some_and(|t| !t.is_full()),
             empty_range: trim.is_some_and(|t| t.length().is_zero() || t.has_empty_segment()),
             tracks_changed: ed.is_some_and(Editor::tracks_changed),
+            effects_changed: ed.is_some_and(|e| !e.effects.is_empty()),
         }
     }
 
@@ -1092,10 +1120,10 @@ impl Stage {
         edit::save_block(self.save_facts())
     }
 
-    /// The clip has cuts or a changed mix.
+    /// The clip has cuts, a changed mix, or active video effects.
     fn has_edits(&self) -> bool {
         let f = self.save_facts();
-        f.trimmed || f.tracks_changed
+        f.trimmed || f.tracks_changed || f.effects_changed
     }
 
     /// Why Shrink cannot run now, or `None`.
@@ -1262,7 +1290,8 @@ impl Stage {
         let next = self.next.as_ref()?;
         Some(
             next.pts
-                .saturating_sub(self.media_now().saturating_add(EARLY_WAKE)),
+                .saturating_sub(self.media_now().saturating_add(EARLY_WAKE))
+                .div_f32(self.speed()),
         )
     }
 
@@ -1309,9 +1338,10 @@ impl Stage {
     /// the whole stage only when the step changed what it shows.
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.tick_queued = false;
-        let (coarse, position) = (self.coarse(), self.position);
+        let (coarse, position, censor_sig) =
+            (self.coarse(), self.position, self.active_censor_signature());
         self.pump(window, cx);
-        if self.coarse() != coarse {
+        if self.coarse() != coarse || self.active_censor_signature() != censor_sig {
             cx.notify();
         } else {
             let moved = self.position != position;
@@ -1457,6 +1487,9 @@ impl Stage {
                     .size_full(),
             )
             .child(self.live_view(LivePart::Picture))
+            .when(!self.fullscreen, |el| {
+                el.child(self.render_picture_effects(look, cx))
+            })
             .when(opening_long, |el| {
                 el.child(reveal(
                     div()
@@ -1804,6 +1837,43 @@ impl Stage {
                             .when(self.looping, |b| b.text_color(look.accent()))
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_loop(cx))),
                     )
+                    .child(divider())
+                    .child(
+                        tool("censor-add-btn")
+                            .label(t("Censor"))
+                            .tooltip(t("Add a censor box at the playhead"))
+                            .disabled(!editable)
+                            .selected(
+                                self.editor
+                                    .as_ref()
+                                    .is_some_and(|e| !e.effects.censors.is_empty()),
+                            )
+                            .when(
+                                self.editor
+                                    .as_ref()
+                                    .is_some_and(|e| !e.effects.censors.is_empty()),
+                                |b| b.text_color(look.accent()),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.add_censor(cx))),
+                    )
+                    .child(
+                        tool("crop-toggle-btn")
+                            .label(t("Crop"))
+                            .tooltip(t("Crop or zoom the video"))
+                            .disabled(!editable)
+                            .selected(self.editor.as_ref().is_some_and(|e| {
+                                e.crop_editing || e.effects.crop.is_some_and(|c| !c.is_full_frame())
+                            }))
+                            .when(
+                                self.editor.as_ref().is_some_and(|e| {
+                                    e.crop_editing
+                                        || e.effects.crop.is_some_and(|c| !c.is_full_frame())
+                                }),
+                                |b| b.text_color(look.accent()),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_crop_editing(cx))),
+                    )
+                    .child(self.render_speed_control(look, cx))
             })
             .child(div().flex_1())
             .child(self.render_volume(look, cx))
@@ -2062,7 +2132,13 @@ impl Screen {
             .retain(|(t, _)| !matches!(t, Retired::Gpu(t) if t.lost()));
     }
 
-    fn paint(&mut self, picture: &Arc<Picture>, bounds: Bounds<Pixels>, window: &mut Window) {
+    fn paint(
+        &mut self,
+        picture: &Arc<Picture>,
+        bounds: Bounds<Pixels>,
+        crop: Option<nyxov_core::effects::CropRect>,
+        window: &mut Window,
+    ) {
         #[cfg(target_os = "linux")]
         self.drop_lost();
         match &picture.data {
@@ -2071,12 +2147,12 @@ impl Screen {
                 if self.gpu.is_some() {
                     self.retire();
                 }
-                self.paint_bgra(picture, bgra, bounds, window);
+                self.paint_bgra(picture, bgra, bounds, crop, window);
             }
             #[cfg(target_os = "linux")]
             PictureData::Cuda(frame) => {
                 if crate::video_gpu::enabled() {
-                    match self.paint_gpu(picture, frame, bounds, window) {
+                    match self.paint_gpu(picture, frame, bounds, crop, window) {
                         Ok(()) => return,
                         Err(e) => {
                             crate::video_gpu::disable(&e);
@@ -2085,7 +2161,7 @@ impl Screen {
                     }
                 }
                 match frame.download() {
-                    Ok(bgra) => self.paint_bgra(picture, &bgra, bounds, window),
+                    Ok(bgra) => self.paint_bgra(picture, &bgra, bounds, crop, window),
                     Err(e) => log::warn!("video frame download failed: {}", e.0),
                 }
             }
@@ -2099,6 +2175,7 @@ impl Screen {
         picture: &Arc<Picture>,
         frame: &crate::video_gpu::CudaFrame,
         bounds: Bounds<Pixels>,
+        crop: Option<nyxov_core::effects::CropRect>,
         window: &mut Window,
     ) -> Result<(), String> {
         if !self.gpu.as_ref().is_some_and(|t| t.fits(frame)) {
@@ -2110,8 +2187,36 @@ impl Screen {
             target.show(frame, window)?;
             self.shown = Some(picture.clone());
         }
-        let fit = ObjectFit::Contain.get_bounds(bounds, target.size());
-        target.paint(window, fit)
+        match crop.filter(|c| !c.is_full_frame()) {
+            Some(c) => {
+                let sz = target.size();
+                let fit = effects::fitted_video_bounds(
+                    bounds,
+                    sz.width.0.max(1) as u32,
+                    sz.height.0.max(1) as u32,
+                    Some(c),
+                );
+                let cw = c.w.clamp(0.05, 1.0);
+                let ch = c.h.clamp(0.05, 1.0);
+                let expanded = Bounds {
+                    origin: Point {
+                        x: fit.origin.x - fit.size.width * (c.x / cw),
+                        y: fit.origin.y - fit.size.height * (c.y / ch),
+                    },
+                    size: Size {
+                        width: fit.size.width / cw,
+                        height: fit.size.height / ch,
+                    },
+                };
+                window.with_content_mask(Some(gpui_kit::ContentMask { bounds: fit }), |window| {
+                    target.paint(window, expanded)
+                })
+            }
+            None => {
+                let fit = ObjectFit::Contain.get_bounds(bounds, target.size());
+                target.paint(window, fit)
+            }
+        }
     }
 
     fn paint_bgra(
@@ -2119,6 +2224,7 @@ impl Screen {
         picture: &Arc<Picture>,
         bgra: &[u8],
         bounds: Bounds<Pixels>,
+        crop: Option<nyxov_core::effects::CropRect>,
         window: &mut Window,
     ) {
         let size = Size {
@@ -2155,9 +2261,34 @@ impl Screen {
                 }
             },
         };
-        let fit = ObjectFit::Contain.get_bounds(bounds, size);
-        if let Err(e) = window.paint_dynamic_texture(fit, texture) {
-            log::warn!("video texture paint failed: {e:#}");
+        match crop.filter(|c| !c.is_full_frame()) {
+            Some(c) => {
+                let fit =
+                    effects::fitted_video_bounds(bounds, picture.width, picture.height, Some(c));
+                let cw = c.w.clamp(0.05, 1.0);
+                let ch = c.h.clamp(0.05, 1.0);
+                let expanded = Bounds {
+                    origin: Point {
+                        x: fit.origin.x - fit.size.width * (c.x / cw),
+                        y: fit.origin.y - fit.size.height * (c.y / ch),
+                    },
+                    size: Size {
+                        width: fit.size.width / cw,
+                        height: fit.size.height / ch,
+                    },
+                };
+                window.with_content_mask(Some(gpui_kit::ContentMask { bounds: fit }), |window| {
+                    if let Err(e) = window.paint_dynamic_texture(expanded, texture) {
+                        log::warn!("video texture paint failed: {e:#}");
+                    }
+                });
+            }
+            None => {
+                let fit = ObjectFit::Contain.get_bounds(bounds, size);
+                if let Err(e) = window.paint_dynamic_texture(fit, texture) {
+                    log::warn!("video texture paint failed: {e:#}");
+                }
+            }
         }
     }
 }
@@ -2222,10 +2353,11 @@ impl Stage {
                     }
                     let picture = frame.picture.clone();
                     let screen = self.screen.clone();
+                    let crop = self.preview_crop();
                     canvas(
                         |_, _, _| (),
                         move |bounds, (), window, _| {
-                            screen.borrow_mut().paint(&picture, bounds, window);
+                            screen.borrow_mut().paint(&picture, bounds, crop, window);
                         },
                     )
                     .absolute()
@@ -2260,6 +2392,7 @@ impl Render for Stage {
         self.pump(window, cx);
         self.schedule(window, cx);
         self.ensure_shrink_input(window, cx);
+        self.ensure_censor_hex_input(window, cx);
         if let Some(ix) = self.snap.take() {
             self.snap_to_unity(ix, window, cx);
         }

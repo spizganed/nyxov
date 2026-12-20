@@ -186,10 +186,15 @@ impl Stage {
         cx.notify();
     }
 
-    /// The cut and the mix of the editor, as `export` takes them.
+    /// The cut, mix and video effects of the editor, as `export` takes them.
     pub(super) fn export_options(&self) -> Option<ExportOptions> {
-        let trim = self.editor.as_ref()?.trim.as_ref()?;
-        Some(edit::export_options(trim, &self.track_mix()))
+        let ed = self.editor.as_ref()?;
+        let trim = ed.trim.as_ref()?;
+        Some(edit::export_options_with_effects(
+            trim,
+            &self.track_mix(),
+            ed.effects.clone(),
+        ))
     }
 
     /// Each audio stream of the clip with its mix.

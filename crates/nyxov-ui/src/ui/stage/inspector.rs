@@ -43,6 +43,7 @@ impl Stage {
                     .h(size::HAIRLINE)
                     .bg(look.c(|p| p.border)),
             )
+            .children(self.render_censor_card(look, cx))
             .child(self.render_tracks(look, cx))
             .child(self.render_export_box(look, cx))
     }

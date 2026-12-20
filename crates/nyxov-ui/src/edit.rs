@@ -6,8 +6,143 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::i18n::{t, tf};
+use nyxov_core::effects::{
+    CensorRegion, CensorStyle, CropRect, MAX_SPEED, MIN_SPEED, VideoEffects,
+};
 use nyxov_core::ipc::{ShrinkEdit, ShrinkFormat};
 use nyxov_encode::{Container, ExportOptions, TrackEdit, TrimSegment};
+
+/// Preset playback speed multipliers shown in the transport bar.
+pub const SPEED_PRESETS: [f32; 6] = [0.25, 0.5, 0.75, 1.0, 1.5, 2.0];
+/// Preset RGB swatch colors for Color and Tape censor boxes.
+pub const CENSOR_SWATCHES: [u32; 6] = [
+    0x000000, // black
+    0xDC2626, // red (default tape)
+    0xFFFFFF, // white
+    0x2563EB, // blue
+    0x16A34A, // green
+    0xEAB308, // yellow
+];
+/// Minimum normalized width/height for censor and crop rectangles.
+pub const MIN_EFFECT_SIZE: f32 = 0.05;
+
+/// Default duration for a newly inserted censor box.
+pub const DEFAULT_CENSOR_LEN: Duration = Duration::from_secs(3);
+
+pub use nyxov_core::i18n::parse_hex_rgb;
+
+/// Format `0xRRGGBB` as `#RRGGBB` uppercase hex.
+pub fn format_hex_rgb(rgb: u32) -> String {
+    format!("#{:06X}", rgb & 0xFFFFFF)
+}
+
+/// True when `rgb` is light enough that dark text reads better on top of it.
+pub fn is_light_rgb(rgb: u32) -> bool {
+    let r = ((rgb >> 16) & 0xFF) as f32;
+    let g = ((rgb >> 8) & 0xFF) as f32;
+    let b = (rgb & 0xFF) as f32;
+    (0.299 * r + 0.587 * g + 0.114 * b) > 150.0
+}
+
+/// Which part of a normalized box (censor or crop) is being dragged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RectHandle {
+    Move,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+/// Apply a normalized pointer delta `(dx, dy)` to `orig = (x, y, w, h)`,
+/// clamped to `0.0..=1.0` with minimum dimension `min_size`.
+pub fn apply_rect_drag(
+    orig: (f32, f32, f32, f32),
+    handle: RectHandle,
+    dx: f32,
+    dy: f32,
+    min_size: f32,
+) -> (f32, f32, f32, f32) {
+    let (ox, oy, ow, oh) = orig;
+    let min_s = min_size.clamp(0.01, 1.0);
+    match handle {
+        RectHandle::Move => {
+            let x = (ox + dx).clamp(0.0, (1.0 - ow).max(0.0));
+            let y = (oy + dy).clamp(0.0, (1.0 - oh).max(0.0));
+            (x, y, ow, oh)
+        }
+        RectHandle::TopLeft => {
+            let x1 = (ox + ow).clamp(min_s, 1.0);
+            let y1 = (oy + oh).clamp(min_s, 1.0);
+            let x0 = (ox + dx).clamp(0.0, x1 - min_s);
+            let y0 = (oy + dy).clamp(0.0, y1 - min_s);
+            (x0, y0, x1 - x0, y1 - y0)
+        }
+        RectHandle::TopRight => {
+            let y1 = (oy + oh).clamp(min_s, 1.0);
+            let x1 = (ox + ow + dx).clamp(ox + min_s, 1.0);
+            let y0 = (oy + dy).clamp(0.0, y1 - min_s);
+            (ox, y0, x1 - ox, y1 - y0)
+        }
+        RectHandle::BottomLeft => {
+            let x1 = (ox + ow).clamp(min_s, 1.0);
+            let x0 = (ox + dx).clamp(0.0, x1 - min_s);
+            let y1 = (oy + oh + dy).clamp(oy + min_s, 1.0);
+            (x0, oy, x1 - x0, y1 - oy)
+        }
+        RectHandle::BottomRight => {
+            let x1 = (ox + ow + dx).clamp(ox + min_s, 1.0);
+            let y1 = (oy + oh + dy).clamp(oy + min_s, 1.0);
+            (ox, oy, x1 - ox, y1 - oy)
+        }
+    }
+}
+
+/// Build a default censor box centered at `(0.35, 0.35, 0.30, 0.20)` starting at
+/// `playhead` and lasting up to 3 seconds (clamped to `duration`).
+pub fn new_censor_at(playhead: Duration, duration: Duration) -> CensorRegion {
+    let start = playhead.min(duration);
+    let end = start.saturating_add(DEFAULT_CENSOR_LEN).min(duration);
+    let to_ns = |d: Duration| i64::try_from(d.as_nanos()).unwrap_or(i64::MAX);
+    CensorRegion {
+        x: 0.35,
+        y: 0.35,
+        w: 0.30,
+        h: 0.20,
+        start_ns: to_ns(start),
+        end_ns: to_ns(end),
+        style: CensorStyle::Blur,
+    }
+}
+
+/// Clamp a speed multiplier to the supported finite range.
+pub fn clamp_speed(speed: f32) -> f32 {
+    if speed.is_finite() {
+        speed.clamp(MIN_SPEED, MAX_SPEED)
+    } else {
+        1.0
+    }
+}
+
+/// Default initial crop rectangle when entering crop edit mode with no crop set.
+pub const DEFAULT_CROP: CropRect = CropRect {
+    x: 0.1,
+    y: 0.1,
+    w: 0.8,
+    h: 0.8,
+};
+
+/// Format a speed preset concisely (`0.25x`, `0.5x`, `1x`, `1.5x`, `2x`).
+pub fn format_speed(speed: f32) -> String {
+    let s = clamp_speed(speed);
+    if (s - s.round()).abs() < 1e-3 {
+        format!("{}x", s.round() as i32)
+    } else if ((s * 10.0) - (s * 10.0).round()).abs() < 1e-3 {
+        format!("{:.1}x", s)
+    } else {
+        format!("{:.2}x", s)
+    }
+}
 
 /// Gain range of the volume slider: 0 to 200 %.
 pub const MAX_GAIN: f32 = 2.0;
@@ -474,6 +609,7 @@ pub struct SaveFacts {
     pub trimmed: bool,
     pub empty_range: bool,
     pub tracks_changed: bool,
+    pub effects_changed: bool,
 }
 
 /// The first reason that blocks Save, or `None`.
@@ -486,7 +622,7 @@ pub fn save_block(f: SaveFacts) -> Option<SaveBlock> {
         Some(SaveBlock::Busy)
     } else if f.empty_range {
         Some(SaveBlock::EmptyRange)
-    } else if !(f.trimmed || f.tracks_changed) {
+    } else if !(f.trimmed || f.tracks_changed || f.effects_changed) {
         Some(SaveBlock::NoChange)
     } else {
         None
@@ -532,7 +668,17 @@ fn edit_base(stem: &str) -> Option<&str> {
 
 /// What Save writes: the range or multi-part segments (if not the whole clip)
 /// and the audio tracks that change. `tracks` pairs each stream index with its mix.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn export_options(trim: &Trim, tracks: &[(usize, TrackMix)]) -> ExportOptions {
+    export_options_with_effects(trim, tracks, VideoEffects::default())
+}
+
+/// Same as [`export_options`], carrying non-destructive video effects.
+pub fn export_options_with_effects(
+    trim: &Trim,
+    tracks: &[(usize, TrackMix)],
+    effects: VideoEffects,
+) -> ExportOptions {
     let ns = |d: Duration| i64::try_from(d.as_nanos()).unwrap_or(i64::MAX);
     let (range_ns, segments) = if trim.segments().len() >= 2 {
         (
@@ -559,6 +705,7 @@ pub fn export_options(trim: &Trim, tracks: &[(usize, TrackMix)]) -> ExportOption
                 gain: mix.output_gain(),
             })
             .collect(),
+        effects,
         ..ExportOptions::default()
     }
 }
@@ -587,7 +734,7 @@ pub fn shrink_edit(opts: &ExportOptions, high_efficiency: bool) -> ShrinkEdit {
             .collect(),
         high_efficiency,
         format: ShrinkFormat::Mp4,
-        ..Default::default()
+        effects: opts.effects.clone(),
     }
 }
 
@@ -778,6 +925,7 @@ mod tests {
             trimmed: true,
             empty_range: false,
             tracks_changed: false,
+            effects_changed: false,
         }
     }
 
@@ -792,6 +940,13 @@ mod tests {
         assert_eq!(
             save_block(SaveFacts {
                 tracks_changed: true,
+                ..f
+            }),
+            None
+        );
+        assert_eq!(
+            save_block(SaveFacts {
+                effects_changed: true,
                 ..f
             }),
             None
@@ -1043,5 +1198,79 @@ mod tests {
         assert_eq!(single.range_ns, Some((15_000_000_000, 30_000_000_000)));
         t.reset();
         assert!(t.is_full());
+    }
+
+    #[test]
+    fn effects_enable_save_and_carry_through_export_and_shrink() {
+        let trim = Trim::new(s(10.0));
+        let mut effects = VideoEffects::default();
+        assert!(effects.is_empty());
+
+        // Adding a censor box enables save.
+        let mut box1 = new_censor_at(s(2.0), s(10.0));
+        assert_eq!(box1.start_ns, 2_000_000_000);
+        assert_eq!(box1.end_ns, 5_000_000_000);
+        // Snap start/end to playhead.
+        box1.start_ns = 3_000_000_000;
+        box1.end_ns = 6_000_000_000;
+        effects.censors.push(box1);
+        assert!(!effects.is_empty());
+
+        // Crop and speed.
+        effects.crop = Some(DEFAULT_CROP);
+        effects.speed = 0.5;
+
+        let opts = export_options_with_effects(&trim, &[], effects.clone());
+        assert_eq!(opts.effects, effects);
+        let shrink = shrink_edit(&opts, false);
+        assert_eq!(shrink.effects, effects);
+
+        // SaveFacts enables Save when only effects changed.
+        let only_effects = SaveFacts {
+            ready: true,
+            failed: false,
+            busy: false,
+            trimmed: false,
+            empty_range: false,
+            tracks_changed: false,
+            effects_changed: !effects.is_empty(),
+        };
+        assert_eq!(save_block(only_effects), None);
+    }
+
+    #[test]
+    fn censor_hex_luminance_and_rect_drag() {
+        assert_eq!(parse_hex_rgb("#dc2626"), Some(0xDC2626));
+        assert_eq!(parse_hex_rgb("000000"), Some(0x000000));
+        assert_eq!(parse_hex_rgb("#12345"), None);
+        assert_eq!(parse_hex_rgb("#ZZZZZZ"), None);
+        assert_eq!(format_hex_rgb(0xDC2626), "#DC2626");
+        assert!(is_light_rgb(0xFFFFFF));
+        assert!(is_light_rgb(0xEAB308));
+        assert!(!is_light_rgb(0x000000));
+        assert!(!is_light_rgb(0xDC2626));
+
+        // Move clamps inside 0..=1.
+        let orig = (0.35, 0.35, 0.30, 0.20);
+        assert_eq!(
+            apply_rect_drag(orig, RectHandle::Move, 1.0, -1.0, MIN_EFFECT_SIZE),
+            (0.70, 0.0, 0.30, 0.20)
+        );
+        // Bottom-right resize enforces minimum size.
+        let tiny = apply_rect_drag(orig, RectHandle::BottomRight, -1.0, -1.0, MIN_EFFECT_SIZE);
+        assert!((tiny.2 - MIN_EFFECT_SIZE).abs() < 1e-6);
+        assert!((tiny.3 - MIN_EFFECT_SIZE).abs() < 1e-6);
+        // Top-left resize keeps opposite corner pinned.
+        let tl = apply_rect_drag(orig, RectHandle::TopLeft, -0.1, 0.05, MIN_EFFECT_SIZE);
+        assert!((tl.0 - 0.25).abs() < 1e-6);
+        assert!((tl.1 - 0.40).abs() < 1e-6);
+        assert!(((tl.0 + tl.2) - (orig.0 + orig.2)).abs() < 1e-6);
+        assert!(((tl.1 + tl.3) - (orig.1 + orig.3)).abs() < 1e-6);
+
+        assert_eq!(format_speed(0.25), "0.25x");
+        assert_eq!(format_speed(0.5), "0.5x");
+        assert_eq!(format_speed(1.0), "1x");
+        assert_eq!(format_speed(1.5), "1.5x");
+        assert_eq!(format_speed(2.0), "2x");
     }
 }
