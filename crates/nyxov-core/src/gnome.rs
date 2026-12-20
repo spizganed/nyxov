@@ -120,7 +120,8 @@ fn normalize_accel(text: &str) -> Option<(Vec<&'static str>, String)> {
         return None;
     }
     mods.sort_unstable();
-    Some((mods, key.to_ascii_lowercase()))
+    // `Page_Up` (GTK) and `PageUp` (Nyxov) are the same key.
+    Some((mods, key.replace('_', "").to_ascii_lowercase()))
 }
 
 /// The `schema key` in `gsettings list-recursively` text that binds
@@ -181,6 +182,11 @@ mod tests {
             Some("org.gnome.desktop.wm.keybindings switch-windows")
         );
         assert_eq!(find("Alt+"), None);
+        assert_eq!(
+            find_conflict("a b ['<Super>Page_Up']", "Super+PageUp").as_deref(),
+            Some("a b")
+        );
+        assert_eq!(find_conflict("a b ['F9']", "F9").as_deref(), Some("a b"));
         assert_eq!(
             normalize_accel("<Mod4><Ctrl>x"),
             normalize_accel("Super+Control+X")

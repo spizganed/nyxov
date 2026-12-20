@@ -515,30 +515,14 @@ pub fn container_label(c: ContainerKind) -> &'static str {
     }
 }
 
-/// Keys that the daemon can bind (see `nyxov-daemon` `hotkey.rs`).
-const NAMED_KEYS: [&str; 6] = ["Space", "Print", "Pause", "Insert", "Home", "End"];
-
 /// The key name of the daemon format for a key name of GPUI.
 fn daemon_key(key: &str) -> Option<String> {
-    let lower = key.to_ascii_lowercase();
-    if lower.len() == 1 && lower.chars().all(|c| c.is_ascii_alphanumeric()) {
-        return Some(lower.to_ascii_uppercase());
-    }
-    if let Some(n) = lower.strip_prefix('f')
-        && let Ok(n) = n.parse::<u8>()
-        && (1..=24).contains(&n)
-    {
-        return Some(format!("F{n}"));
-    }
-    let lower = if lower == "printscreen" {
-        "print".to_string()
+    let alias = if key.eq_ignore_ascii_case("printscreen") {
+        "print"
     } else {
-        lower
+        key
     };
-    NAMED_KEYS
-        .iter()
-        .find(|n| n.eq_ignore_ascii_case(&lower))
-        .map(|n| n.to_string())
+    nyxov_core::hotkey::normalize_key(alias)
 }
 
 /// Modifier state of a recorded key.
@@ -553,7 +537,9 @@ pub struct Mods {
 /// The hotkey text (for example `Alt+F10`) of a recorded key. Returns the
 /// reason when the daemon cannot bind it.
 pub fn hotkey_text(mods: Mods, key: &str) -> Result<String, &'static str> {
-    let key = daemon_key(key).ok_or(crate::i18n::t("Nyxov cannot bind this key. Use a letter, a digit, F1 to F24, Space, Print, Pause, Insert, Home or End."))?;
+    let key = daemon_key(key).ok_or(crate::i18n::t(
+        "Nyxov cannot bind this key. Try a letter, digit, F key or arrow.",
+    ))?;
     let mut parts: Vec<&str> = Vec::new();
     for (on, name) in [
         (mods.ctrl, "Ctrl"),
@@ -857,6 +843,9 @@ mod tests {
         assert_eq!(hotkey_text(all, "s").unwrap(), "Ctrl+Alt+Shift+Super+S");
         assert_eq!(hotkey_text(Mods::default(), "f9").unwrap(), "F9");
         assert_eq!(hotkey_text(Mods::default(), "home").unwrap(), "Home");
+        assert_eq!(hotkey_text(Mods::default(), "pageup").unwrap(), "PageUp");
+        assert_eq!(hotkey_text(alt, "delete").unwrap(), "Alt+Delete");
+        assert_eq!(hotkey_text(Mods::default(), "left").unwrap(), "Left");
         assert!(hotkey_text(alt, "tab").is_err());
         assert_eq!(hotkey_text(alt, "printscreen").unwrap(), "Alt+Print");
         assert_eq!(parse_hotkey("Alt+F10").unwrap(), ["Alt", "F10"]);

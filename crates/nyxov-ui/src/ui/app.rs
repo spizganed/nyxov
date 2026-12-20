@@ -679,6 +679,7 @@ impl NyxovApp {
             tint_icons: self.prefs.tint_icons,
             custom_titlebar: self.prefs.custom_titlebar,
             shortcuts: self.prefs.shortcuts.clone(),
+            hidden_notices: self.prefs.hidden_notices.clone(),
         }
     }
 
@@ -781,6 +782,10 @@ impl NyxovApp {
             }
             SetupEvent::CloseAction(action) => {
                 self.prefs.close_action = action;
+                self.save_prefs();
+            }
+            SetupEvent::HiddenNotices(ids) => {
+                self.prefs.hidden_notices = ids;
                 self.save_prefs();
             }
             SetupEvent::MicDevice(device) => {
