@@ -327,7 +327,7 @@ NVIDIA profiles use constant QP (CQP) 22: every frame gets the same quality sett
 
 **TL;DR:** Encoded video is small, so a minute of replay costs little memory and nothing is written to your disk until you save.
 
-The ring buffer holds encoded packets (video and Opus audio), never raw frames. It drops whole keyframe groups, so a saved clip always starts on a keyframe. A save copies a snapshot of the buffer without stopping the encoder, and trim and mute do not re-encode. Memory while recording, in the tray: 472 MB on Windows and 389 MB on Linux (PSS: shared libraries counted once), with the window closed. A 2-hour run with a save every 10 minutes keeps memory flat. A disk-backed buffer (`buffer_storage = "disk"`) is not implemented yet.
+The ring buffer holds encoded packets (video and Opus audio), never raw frames. It drops whole keyframe groups, so a saved clip always starts on a keyframe. A save copies a snapshot of the buffer without stopping the encoder, and trim and mute do not re-encode. Memory while recording, in the tray: 472 MB on Windows and 389 MB on Linux (PSS: shared libraries counted once), with the window closed. A 2-hour run with a save every 10 minutes keeps memory flat. RAM is the default to avoid SSD wear; an optional disk-backed buffer (`buffer_storage = "disk"`) is available in Settings for long replays on low-RAM PCs.
 
 ### Why our own trimmed FFmpeg 9.1?
 

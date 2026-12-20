@@ -79,9 +79,9 @@
 <div class="grid">
 <div class="card"><h3>Hardware encoding on any GPU</h3><p>NVIDIA (NVENC), AMD and Intel (AMD and Intel not tested yet). H.264, HEVC or AV1, with tuned defaults for your GPU.</p></div>
 <div class="card"><h3>Native capture, no injection</h3><p>PipeWire screen capture on Wayland, X11 capture, and Windows Graphics Capture on Windows by default (DXGI Desktop Duplication as a fallback). No DLL injection or hooks, so anti-cheat stays happy.</p></div>
-<div class="card"><h3>Per-app audio tracks</h3><p>Game, voice chat, mic and background apps each get their own track, through PipeWire on Linux and WASAPI process loopback on Windows 11. Exclude any app you never want recorded. Tracks stay continuous through silence, so audio and video stay in sync.</p></div>
-<div class="card"><h3>One global save key</h3><p><code>Alt+F10</code> by default (<code>Alt+F9</code> on GNOME). A short chime and a notification confirm each clip.</p></div>
-<div class="card"><h3>Built-in editor</h3><p>Trim the start and end, split the clip and cut out the parts you don't want, with Undo and Redo. Cuts are exact, and Nyxov only re-encodes when it has to.</p></div>
+<div class="card"><h3>Per-app audio tracks</h3><p>Game, voice chat, mic and background apps each get their own track (PipeWire on Linux, WASAPI process loopback on Windows 11). Choose from 5 audio presets, exclude any app, and enable opt-in RNNoise mic noise suppression.</p></div>
+<div class="card"><h3>Flexible hotkeys &amp; RAM buffer</h3><p>Save with <code>Alt+F10</code> (<code>Alt+F9</code> on GNOME), any key, or mouse side buttons. Buffers in RAM by default to avoid SSD wear, with an optional Disk buffer in Settings.</p></div>
+<div class="card"><h3>Built-in editor</h3><p>16:9 player with filmstrip and waveform: trim, multi-part split, censor boxes (blur, color, or recolorable CENSORED tape), drag-to-crop/zoom, and slow-mo (0.25x–2x) with Undo and Redo. Untouched clips stream-copy cleanly.</p></div>
 <div class="card"><h3>Audio per track</h3><p>Mute any track or change its volume: turn the game down and your voice chat up. Nyxov remembers your levels.</p></div>
 <div class="card"><h3>Shrink and upload</h3><p>One click fits a clip into Discord's 10 MB (MP4, MKV or WebM), or pick any size. Nyxov steps the resolution down if the target is missed, and Replace Original swaps in the shrunk file. Get a Litterbox, Catbox or Gofile link with no account, or copy the clip and paste it.</p></div>
 <div class="card"><h3>Library</h3><p>A grid of clips grouped by day, with search, filters, sorting, stars, rename and batch delete. Opens faster from the tray.</p></div>
@@ -132,7 +132,7 @@
 <section id="install"><div class="wrap">
 <h2>Install</h2>
 <p class="sub">Click the file for your system to download it. Both update themselves from inside the app. <a href="https://github.com/spizganed/nyxov/releases">All files and older versions</a>.</p>
-<p class="fine">The direct links work from the next release on (not tested yet); until then use <a href="https://github.com/spizganed/nyxov/releases/latest">the releases page</a>.</p>
+<p class="fine">Direct links point to the latest release (<a href="https://github.com/spizganed/nyxov/releases">older versions</a>).</p>
 <div class="tw"><table class="install-tbl">
 <thead><tr><th scope="col">System</th><th scope="col">Download</th><th scope="col">Install</th></tr></thead>
 <tbody>

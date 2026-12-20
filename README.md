@@ -61,11 +61,12 @@ Below: goals, features, benchmarks, privacy, install options, the command line a
 **Recording**
 - **Hardware encoding on any GPU:** NVIDIA (NVENC), AMD and Intel (AMD and Intel not tested yet). H.264, HEVC or AV1, with tuned defaults for your GPU. Settings > Encoder picks Auto, a specific GPU or the CPU (libx264); on a PC with two GPUs, Auto uses the one that drives your display (not tested yet).
 - **Native capture:** PipeWire screen capture on Wayland, X11 capture, and Windows Graphics Capture on Windows by default (DXGI Desktop Duplication as a fallback). No DLL injection or hooks, so anti-cheat stays happy.
-- **Per-app audio tracks:** game, voice chat, mic and background apps each get their own track, on Linux (PipeWire) and Windows 11 (WASAPI process loopback). Exclude any app you never want recorded. Each track stays continuous through silence, so audio and video stay in sync.
-- **Global save key:** `Alt+F10` by default (`Alt+F9` on GNOME). A short chime and a notification confirm each clip.
+- **Per-app audio tracks:** game, voice chat, mic and background apps each get their own track, on Linux (PipeWire) and Windows 11 (WASAPI process loopback; Windows 10 falls back to Desktop + Mic, not tested yet). Pick from 5 presets (Separate tracks, Game + Discord + Mic, Game + Mic, Game only, or One track), exclude any app, and toggle opt-in RNNoise mic noise suppression.
+- **Global save key:** `Alt+F10` by default (`Alt+F9` on GNOME), or any combo, single key, or mouse side button. A short chime and a notification confirm each clip.
+- **RAM replay buffer (default):** keeps encoded packets in memory to avoid SSD wear, with an optional Disk-backed buffer in Settings for long replays.
 
 **Clips**
-- **Built-in editor:** trim the start and end, split the clip and cut out the parts you don't want, in a single-screen editor with Undo and Redo. Cuts are exact, and Nyxov only re-encodes when it has to. Full-screen preview.
+- **Built-in editor:** 16:9 player with filmstrip and waveform — trim, split into multiple parts, censor boxes (blur, solid color, or recolorable `"CENSORED"` tape), drag-to-crop/zoom, and slow-mo/speed (`0.25x`–`2x`), with Undo and Redo. Untouched clips stream-copy with zero quality loss. Full-screen preview.
 - **Audio per track:** mute any track or change its volume, for example turn the game down and your voice chat up. Nyxov remembers your levels.
 - **Built-in shrink:** one click makes a clip fit Discord's 10 MB (MP4, MKV or WebM), or pick 25, 50, 500 MB or your own size. If the size target is missed, Nyxov steps the resolution down. **Replace Original** swaps the clip for the shrunk file.
 - **Upload for a link:** Litterbox, Catbox or Gofile, no account. Or copy the clip and paste it into Discord.
@@ -158,7 +159,7 @@ It uses the network only for:
 
 ## Install
 
-Click the file for your system to download it ([all files and older versions](https://github.com/spizganed/nyxov/releases)). The direct links work from the next release on (not tested yet); until then use [GitHub Releases](https://github.com/spizganed/nyxov/releases/latest).
+Click the file for your system to download the latest release directly ([all files and older versions](https://github.com/spizganed/nyxov/releases)).
 
 | Your system | Download | Install |
 | --- | --- | --- |
