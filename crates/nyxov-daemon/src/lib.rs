@@ -746,12 +746,10 @@ impl Daemon {
             return hotkey;
         }
         let warn = if self.config.encode.software {
-            nyxov_core::i18n::t(
-                "Encoder is set to CPU, so Nyxov records on the CPU (libx264). This costs game FPS.",
-            )
+            nyxov_core::i18n::t("Recording on the CPU (libx264). This can lower your game FPS.")
         } else {
             nyxov_core::i18n::t(
-                "No GPU encoder opened, so Nyxov records on the CPU (libx264). This costs game FPS. Run nyxov doctor and report your GPU.",
+                "No GPU encoder found. Recording on the CPU (libx264), which can lower game FPS. Run nyxov doctor.",
             )
         };
         Some(match hotkey {

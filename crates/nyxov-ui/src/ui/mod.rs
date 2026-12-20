@@ -379,3 +379,9 @@ pub fn run(opts: AppOptions) {
             .detach();
         });
 }
+
+/// The website and its FAQ (the FAQ sections the settings link to).
+pub const SITE: &str = "https://spizganed.github.io/nyxov/";
+pub const FAQ: &str = "https://spizganed.github.io/nyxov/faq.html";
+pub const FAQ_ENCODER: &str = "https://spizganed.github.io/nyxov/faq.html#encoder";
+pub const FAQ_FORMAT: &str = "https://spizganed.github.io/nyxov/faq.html#file-type";

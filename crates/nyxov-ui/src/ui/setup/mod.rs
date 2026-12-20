@@ -1769,7 +1769,10 @@ impl Setup {
                 h_flex()
                     .gap(space::SM)
                     .child(Spinner::new().xsmall().color(look.c(|p| p.text_muted)))
-                    .child(note(crate::i18n::t("Checking the GPU encoder"), look)),
+                    .child(note(
+                        crate::i18n::t("Checking your graphics card (GPU)"),
+                        look,
+                    )),
             ),
             Gpu::Ready(report) => {
                 let title = match (&report.recommended, report.vendor) {
@@ -2175,10 +2178,7 @@ impl Setup {
         let evdev = self.draft.hotkey.evdev;
         setting_row(
             t("Input devices"),
-            Some(
-                t("Read the key from /dev/input when your desktop has no shortcut portal (requires input group). Leave off for anti-cheat games.")
-                    .into(),
-            ),
+            Some(t("For desktops without shortcut support. Not for anti-cheat games.").into()),
             self.with_revert(
                 Switch::new("evdev")
                     .checked(evdev)
@@ -2233,9 +2233,12 @@ impl Setup {
             cx,
         );
         setting_row(
-            crate::i18n::t("Format"),
-            Some(crate::i18n::t("MKV keeps every audio track and survives a crash.").into()),
-            control,
+            crate::i18n::t("File type (MP4 or MKV)"),
+            Some(crate::i18n::t("MP4 plays almost everywhere. MKV survives a crash.").into()),
+            h_flex()
+                .gap(space::SM)
+                .child(self.more_link("format-more", crate::ui::FAQ_FORMAT, cx))
+                .child(control),
             look,
         )
         .into_any_element()
