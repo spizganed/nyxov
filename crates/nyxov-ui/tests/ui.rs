@@ -1052,6 +1052,48 @@ async fn wizard_opens_on_first_launch_and_walks_the_steps(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
+async fn troubleshooting_is_closed_until_opened_and_a_switch_writes_its_key(
+    cx: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let opts = options(dir.path(), cache.path());
+    let config_path = opts.config_path.clone();
+    std::fs::create_dir_all(config_path.parent().unwrap()).unwrap();
+    let (handle, app) = open(opts, cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-,", cx);
+        window.render_frame(cx);
+        // Closed by default: the toggle shows, the options do not.
+        assert!(window.find("troubleshooting-toggle").visible());
+        assert!(!window.find("debug-nv12").visible());
+        assert!(!window.find("copy-debug-report").visible());
+        window.click("troubleshooting-toggle", cx);
+        window.render_frame(cx);
+        window.scroll(
+            "settings-content",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-4000.))),
+            cx,
+        );
+        window.render_frame(cx);
+        assert!(window.find("copy-debug-report").visible());
+        window.click("debug-nv12", cx);
+        window.render_frame(cx);
+        window.click("settings-save", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(app.read(cx).config().debug.nv12, Some(true)));
+    assert_eq!(
+        nyxov_core::Config::load(&config_path).unwrap().debug.nv12,
+        Some(true)
+    );
+}
+
+#[gpui_kit::test]
 async fn settings_change_saves_config_and_reset_category_resets(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();

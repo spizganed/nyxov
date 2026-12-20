@@ -144,6 +144,7 @@ pub fn reset_recommended(category: Category, config: &mut Config) {
             config.gpu = None;
             config.buffer_seconds = None;
             config.encode = Default::default();
+            config.debug = Default::default();
         }
         Category::Audio => {
             config.audio_split = d.audio_split;

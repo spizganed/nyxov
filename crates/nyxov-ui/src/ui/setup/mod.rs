@@ -334,6 +334,19 @@ struct Inputs {
     dir: Option<Entity<InputState>>,
     cue_volume: Option<Entity<SliderState>>,
     nums: Vec<(Num, NumField)>,
+    /// The free-text `[debug]` keys of Troubleshooting, by key name.
+    debug_text: Vec<(&'static str, Entity<InputState>)>,
+}
+
+/// The free-text `[debug]` keys.
+const DEBUG_TEXT: [&str; 3] = ["nvenc", "opus", "prio"];
+
+fn debug_text<'a>(d: &'a mut nyxov_core::config::DebugConfig, key: &str) -> &'a mut Option<String> {
+    match key {
+        "nvenc" => &mut d.nvenc,
+        "opus" => &mut d.opus,
+        _ => &mut d.prio,
+    }
 }
 
 pub struct Setup {
@@ -395,6 +408,8 @@ pub struct Setup {
     save_error: Option<String>,
     /// The Advanced Encoder drawer is open.
     advanced: bool,
+    /// The Troubleshooting group is open.
+    troubleshooting: bool,
     /// Counter that keys the reveal of the step or category body.
     page_seq: usize,
     /// The wizard went to an earlier step: its card slides in from the left.
@@ -545,6 +560,7 @@ impl Setup {
             uninstall_error: None,
             save_error: None,
             advanced: false,
+            troubleshooting: false,
             page_seq: 0,
             page_back: false,
             detect_look,
@@ -1076,6 +1092,29 @@ impl Setup {
                 }));
             self.inputs.dir = Some(input);
         }
+        if self.inputs.debug_text.is_empty() {
+            for key in DEBUG_TEXT {
+                let value = debug_text(&mut self.draft.debug, key)
+                    .clone()
+                    .unwrap_or_default();
+                let input = cx.new(|cx| {
+                    InputState::new(window, cx)
+                        .placeholder("key=value,key=value")
+                        .default_value(value)
+                });
+                self._subs.push(
+                    cx.subscribe(&input, move |this, input, ev: &InputEvent, cx| {
+                        if let InputEvent::Change = ev {
+                            let text = input.read(cx).value().trim().to_string();
+                            this.edit(cx, |c| {
+                                *debug_text(&mut c.debug, key) = (!text.is_empty()).then_some(text)
+                            });
+                        }
+                    }),
+                );
+                self.inputs.debug_text.push((key, input));
+            }
+        }
         if self.inputs.cue_volume.is_none() {
             let volume = f32::from(self.draft.cue_volume);
             let slider = cx.new(|_| {
@@ -1155,6 +1194,12 @@ impl Setup {
             if let Some(slider) = &self.inputs.cue_volume {
                 let volume = f32::from(self.draft.cue_volume);
                 slider.update(cx, |s, cx| s.set_value(volume, window, cx));
+            }
+            for (key, input) in &self.inputs.debug_text {
+                let value = debug_text(&mut self.draft.debug, key)
+                    .clone()
+                    .unwrap_or_default();
+                input.update(cx, |s, cx| s.set_value(value, window, cx));
             }
             for (num, field) in &self.inputs.nums {
                 let value = num
@@ -1368,6 +1413,12 @@ impl Setup {
                 f.shown = true;
                 ok = false;
                 hidden |= num.advanced();
+            }
+        }
+        for key in DEBUG_TEXT {
+            if self.debug_text_error(key).is_some() {
+                ok = false;
+                self.troubleshooting = true;
             }
         }
         if !ok {
