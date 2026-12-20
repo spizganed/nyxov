@@ -58,19 +58,28 @@ page = f"""<!doctype html>
 <title>{title}</title>
 <meta name="description" content="{html.escape(desc)}">
 <meta name="theme-color" content="#000000">
+<meta name="color-scheme" content="dark">
 <link rel="canonical" href="{SITE}faq.html">
 {head}
+<link rel="apple-touch-icon" href="icon.png">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Nyxov">
 <meta property="og:title" content="{title}">
 <meta property="og:description" content="{html.escape(desc)}">
 <meta property="og:url" content="{SITE}faq.html">
 <meta property="og:image" content="{SITE}og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="793">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="{title}">
+<meta name="twitter:description" content="{html.escape(desc)}">
+<meta name="twitter:image" content="{SITE}og.jpg">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<a class="skip" href="#main">Skip to content</a>
 {header}
-<main class="faq">
+<main id="main" class="faq">
 {body}
 </main>
 {footer}
