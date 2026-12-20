@@ -129,6 +129,11 @@ fn main() -> ExitCode {
     };
     // Held to the end; dropped before a restart so the new process owns the marker.
     let crash_marker = nyxov_core::crash::begin("nyxov-daemon");
+    #[cfg(not(target_os = "windows"))]
+    if default_run {
+        // Must run before any portal call so xdg-desktop-portal finds the app ID.
+        nyxov_core::launcher::apply_tarball();
+    }
     let stop = Arc::new(AtomicBool::new(false));
     #[cfg(unix)]
     for sig in [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM] {

@@ -108,13 +108,8 @@ A Flatpak manifest lives in `packaging/linux/flatpak/io.github.spizganed.Nyxov.y
 
 Download `nyxov-<ver>-x86_64-linux.tar.gz` (bundles Nyxov's own FFmpeg in `lib/` next to the binaries; needs glibc 2.36+ and PipeWire 0.3.65+):
 
-1. Extract the whole tarball into one folder on your `PATH` (for example `~/.local/bin`). Keep `nyxov-daemon.service` next to the binaries: the in-app updater uses it to tell a tarball install apart, and turns updates off without it.
-2. Install the launcher under the app ID, or the screen-share and shortcut portals reject the daemon ("An app id is required") and ask again at every start:
-   ```sh
-   install -Dm644 nyxov.desktop ~/.local/share/applications/io.github.spizganed.Nyxov.desktop
-   install -Dm644 icons/hicolor/256x256.png ~/.local/share/icons/hicolor/256x256/apps/nyxov.png
-   ```
-   Run it in the folder you extracted to. `Exec=nyxov` needs that folder on your `PATH`.
+1. Extract the whole tarball into one folder (for example `~/.local/bin`, or anywhere on your `PATH`). Keep `nyxov-daemon.service` next to the binaries: the in-app updater and launcher installer use it to tell a tarball install apart.
+2. On start, Nyxov installs its launcher (`~/.local/share/applications/io.github.spizganed.Nyxov.desktop`) and icon itself with the absolute path to `nyxov`, so the screen-share and shortcut portals accept the app ID (not tested yet).
 3. Optional systemd user service: copy `nyxov-daemon.service` to `~/.config/systemd/user/` and update `ExecStart=/usr/bin/nyxov-daemon` to match where you placed `nyxov-daemon`, then run:
    ```sh
    systemctl --user enable --now nyxov-daemon.service

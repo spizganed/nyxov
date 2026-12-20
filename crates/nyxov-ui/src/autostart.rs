@@ -8,6 +8,8 @@
 //! portal needs to accept the app ID, and a `nyxov` command (`link_cli`).
 
 #[cfg(not(target_os = "windows"))]
+use nyxov_core::launcher::{data_home, quote, refresh_kde_apps};
+#[cfg(not(target_os = "windows"))]
 use std::ffi::OsStr;
 #[cfg(not(target_os = "windows"))]
 use std::io;
@@ -32,29 +34,6 @@ const DROP_IN: &str =
 /// mount).
 const DROP_IN_TEXT: &str = "# Written by Nyxov: stop the daemon before the AppImage runtime.\n\
                             [Service]\nKillMode=process\n";
-
-#[cfg(not(target_os = "windows"))]
-/// Quote one argument of an `Exec` key (Desktop Entry spec).
-fn quote(arg: &str) -> String {
-    let mut out = String::from("\"");
-    for c in arg.chars() {
-        match c {
-            // The string escape rule applies first, so `\` needs 4.
-            '\\' => out.push_str("\\\\\\\\"),
-            '"' | '`' | '$' => {
-                out.push('\\');
-                out.push(c);
-            }
-            '%' => out.push_str("%%"),
-            // A raw line break would end the key and start a new one.
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            _ => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
 
 #[cfg(not(target_os = "windows"))]
 /// The `Exec` value: `"$APPIMAGE" daemon` for an AppImage, else the `nyxov`
@@ -151,65 +130,18 @@ pub fn apply(enabled: bool) {
 }
 
 #[cfg(not(target_os = "windows"))]
-/// The app's own desktop entry for an AppImage. The portal accepts the
-/// app ID `io.github.spizganed.Nyxov` only when this file exists, and without the app
-/// ID GlobalShortcuts refuses the save key.
-fn launcher(appimage: &str) -> String {
-    format!(
-        "[Desktop Entry]\n\
-         Type=Application\n\
-         Name=Nyxov\n\
-         Comment=Instant replay clips with hardware encoding\n\
-         Exec={}\n\
-         TryExec={appimage}\n\
-         Icon=nyxov\n\
-         Terminal=false\n\
-         Categories=AudioVideo;Video;Recorder;\n",
-        quote(appimage)
-    )
-}
-
-#[cfg(not(target_os = "windows"))]
 /// Write `io.github.spizganed.Nyxov.desktop` and the icon below `data_home` for the
 /// AppImage at `appimage`. The icon comes from the mounted image `appdir`.
 /// Files that are already right stay untouched. True when the desktop
 /// file was written.
 pub fn install_launcher(data_home: &Path, appimage: &str, appdir: &Path) -> io::Result<bool> {
-    const ICON: &str = "icons/hicolor/256x256/apps/nyxov.png";
-    let icon = data_home.join(ICON);
-    if !icon.exists() {
-        std::fs::create_dir_all(icon.parent().unwrap_or(data_home))?;
-        std::fs::copy(appdir.join("usr/share").join(ICON), &icon)?;
-    }
-    let path = data_home.join("applications/io.github.spizganed.Nyxov.desktop");
-    let want = launcher(appimage);
-    if std::fs::read_to_string(&path).is_ok_and(|have| have == want) {
-        return Ok(false);
-    }
-    std::fs::create_dir_all(path.parent().unwrap_or(data_home))?;
-    let tmp = path.with_extension("desktop.tmp");
-    std::fs::write(&tmp, want)?;
-    std::fs::rename(&tmp, &path)?;
-    Ok(true)
-}
-
-#[cfg(not(target_os = "windows"))]
-/// Rebuild the KDE app cache now. Does nothing outside KDE.
-fn refresh_kde_apps() {
-    let kde = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.contains("KDE"));
-    if !kde {
-        return;
-    }
-    for tool in ["kbuildsycoca6", "kbuildsycoca5"] {
-        let ran = std::process::Command::new(tool)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-        if ran.is_ok() {
-            return;
-        }
-    }
+    nyxov_core::launcher::install(
+        data_home,
+        appimage,
+        &appdir
+            .join("usr/share")
+            .join(nyxov_core::launcher::ICON_DEST),
+    )
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -227,15 +159,6 @@ pub fn link_cli(bin_dir: &Path, appimage: &str) -> io::Result<()> {
     }
     std::fs::create_dir_all(bin_dir)?;
     std::os::unix::fs::symlink(appimage, &link)
-}
-
-#[cfg(not(target_os = "windows"))]
-/// `$XDG_DATA_HOME`, else `~/.local/share`.
-fn data_home() -> Option<PathBuf> {
-    std::env::var_os("XDG_DATA_HOME")
-        .filter(|d| !d.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".local/share")))
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -355,13 +278,14 @@ pub fn uninstall(appimage: &Path) -> Result<(), String> {
 }
 
 #[cfg(not(target_os = "windows"))]
-/// `install_launcher` with the real environment, in an
-/// AppImage only. Logs a failure. Call it before the window opens: on
+/// Install the launcher with the real environment for an AppImage or a
+/// tarball install. Logs a failure. Call it before the window opens: on
 /// Wayland the compositor takes the window icon from the desktop file of
 /// the app ID when the window appears.
 pub fn apply_launcher() {
     let (Some(image), Some(appdir)) = (std::env::var_os("APPIMAGE"), std::env::var_os("APPDIR"))
     else {
+        nyxov_core::launcher::apply_tarball();
         return;
     };
     let Some(data_home) = data_home() else {

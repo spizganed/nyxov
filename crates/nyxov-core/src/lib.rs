@@ -10,6 +10,7 @@ pub mod gpu;
 pub mod hotkey;
 pub mod i18n;
 pub mod ipc;
+pub mod launcher;
 pub mod legacy;
 pub mod limit;
 pub mod logger;
