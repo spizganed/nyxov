@@ -1167,6 +1167,7 @@ impl NyxovApp {
             && state == DaemonState::NotRunning
             && self.opts.background
             && !self.opts.first_launch
+            && self.opts.bench.is_none()
         {
             self.run_footer_action(FooterAction::StartDaemon, cx);
         }

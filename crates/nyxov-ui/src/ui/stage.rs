@@ -54,6 +54,9 @@ use crate::tokens::{CONTROLS_HIDE, Look, Motion, PROGRESS_DELAY, player, size, s
 /// than this many pixels, so a window drag does not rebuild the scaler on
 /// each frame.
 const RESIZE_SLACK: u32 = 16;
+/// Lead time before a frame's PTS to wake and present for the next VSync,
+/// absorbing main-thread wake jitter without redrawing at display refresh.
+const EARLY_WAKE: Duration = Duration::from_millis(2);
 /// Width of the right inspector (about 315 px).
 const INSPECTOR_W: Rems = rems(22.);
 /// Height of the scrubber hit area under the picture.
@@ -1173,7 +1176,9 @@ impl Stage {
                         }
                         self.position = frame.pts;
                         self.show(frame);
-                    } else if self.playing && frame.pts <= self.media_now() {
+                    } else if self.playing
+                        && frame.pts <= self.media_now().saturating_add(EARLY_WAKE)
+                    {
                         self.show(frame);
                     } else {
                         self.next = Some(frame);
@@ -1248,15 +1253,17 @@ impl Stage {
         }
     }
 
-    /// While playing with the next frame decoded: the time until it is
-    /// due. The window then redraws at the video rate (60 fps), not at the
-    /// display rate (165 Hz would redraw the whole window 165 times).
+    /// Wake slightly before a frame's PTS and pick frames within this lead so
+    /// main-thread wake jitter still lands before the next VSync.
     fn frame_due(&self) -> Option<Duration> {
         if !self.playing || self.seeking {
             return None;
         }
         let next = self.next.as_ref()?;
-        Some(next.pts.saturating_sub(self.media_now()))
+        Some(
+            next.pts
+                .saturating_sub(self.media_now().saturating_add(EARLY_WAKE)),
+        )
     }
 
     /// Take decoder events, free old images, size the decoder, count the
