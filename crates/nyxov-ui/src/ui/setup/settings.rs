@@ -340,40 +340,107 @@ impl Setup {
         ]
     }
 
-    /// The GPU summary, the GPU selector, software encoding and the
-    /// Advanced Encoder drawer.
-    fn gpu_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let current = self.draft.gpu.clone();
-        let choices = setup::gpu_choices(&self.gpus, current.as_deref());
-        let selected = setup::gpu_choice_index(&choices, current.as_deref());
-        let values: Vec<Option<String>> = choices.iter().map(|(v, _)| v.clone()).collect();
-        let entity = cx.entity();
-        let selector = segmented(
-            "gpu-choice",
-            choices
-                .into_iter()
-                .map(|(value, label)| {
-                    let tip: SharedString = match value.as_deref() {
-                        None => {
-                            t("Nyxov picks the GPU: a discrete GPU with an encoder first").into()
-                        }
-                        Some("igpu") => {
-                            t("Encode on the integrated GPU and keep the other GPU free").into()
-                        }
-                        Some(pci) => tf("Encode on the GPU {0}", &[&pci]).into(),
-                    };
-                    Segment::new(label, tip)
-                })
-                .collect(),
-            selected,
-            size::SEGMENT_W,
-            look,
-            move |ix, _, cx| {
-                let value = values[ix].clone();
-                entity.update(cx, |this, cx| this.edit(cx, |c| c.gpu = value));
-            },
-        );
+    /// The Encoder dropdown: Auto, each GPU, or the CPU.
+    fn encoder_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+        let gpu = self.draft.gpu.clone();
         let software = self.draft.encode.software;
+        let choices = setup::encoder_choices(&self.gpus, gpu.as_deref());
+        let selected = setup::encoder_index(&choices, gpu.as_deref(), software);
+        let label: SharedString = selected
+            .map(|ix| choices[ix].1.clone())
+            .unwrap_or_default()
+            .into();
+        let hint = t(
+            "Auto uses the GPU that shows your game. Pick one to keep another free, or CPU for software encoding.",
+        );
+        let setup = cx.entity();
+        let entity = setup.clone();
+        let look_copy = *look;
+        let picker = gpui_kit::component::popover::Popover::new("encoder-popover")
+            .anchor(gpui_kit::Anchor::TopRight)
+            .trigger(
+                Button::new("encoder-picker")
+                    .outline()
+                    .label(label)
+                    .dropdown_caret(true)
+                    .tooltip(hint)
+                    .selected(self.encoder_picker_open),
+            )
+            .open(self.encoder_picker_open)
+            .on_open_change(move |open, _, cx| {
+                entity.update(cx, |this, cx| this.set_encoder_picker_open(*open, cx));
+            })
+            .content(move |_, _, _| {
+                v_flex()
+                    .id("encoder-list")
+                    .w(size::POPOVER_W)
+                    .max_h(size::PICKER_H)
+                    .overflow_y_scroll()
+                    .border_1()
+                    .border_color(look_copy.c(|p| p.border))
+                    .rounded(size::RADIUS)
+                    .children(choices.iter().cloned().enumerate().map(
+                        |(ix, ((value, cpu), label))| {
+                            let on = Some(ix) == selected;
+                            let setup = setup.clone();
+                            Button::new(("encoder-option", ix))
+                                .ghost()
+                                .w_full()
+                                .selected(on)
+                                .when(on, |b| b.bg(look_copy.c(|p| p.selected)))
+                                .child(
+                                    h_flex()
+                                        .w_full()
+                                        .gap(space::SM)
+                                        .child(div().size(size::ICON).flex_shrink_0().when(
+                                            on,
+                                            |el| {
+                                                el.child(
+                                                    Icon::new(IconName::Check)
+                                                        .small()
+                                                        .text_color(look_copy.c(|p| p.text)),
+                                                )
+                                            },
+                                        ))
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .truncate()
+                                                .text_size(text::BODY)
+                                                .text_color(look_copy.c(|p| p.text))
+                                                .child(label),
+                                        ),
+                                )
+                                .on_click(move |_, _, cx| {
+                                    let value = value.clone();
+                                    setup.update(cx, |this, cx| {
+                                        this.encoder_picker_open = false;
+                                        this.edit(cx, |c| setup::set_encoder(c, value, cpu));
+                                    });
+                                })
+                        },
+                    ))
+                    .test_support()
+            });
+        setting_row(
+            t("Encoder"),
+            Some(hint.into()),
+            self.with_revert(
+                picker,
+                "encoder",
+                gpu.is_some() || software,
+                |this, cx| this.edit(cx, |c| setup::set_encoder(c, None, false)),
+                cx,
+            ),
+            look,
+        )
+        .into_any_element()
+    }
+
+    /// The GPU summary, the Encoder dropdown and the Advanced Encoder
+    /// drawer.
+    fn gpu_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let open = self.advanced;
         let drawer = v_flex()
             .id("advanced")
@@ -409,42 +476,7 @@ impl Setup {
             );
         vec![
             self.gpu_summary(look),
-            setting_row(
-                t("Encoding GPU"),
-                Some(t("Auto uses the discrete GPU. Pick one to keep another free.").into()),
-                self.with_revert(
-                    selector,
-                    "gpu",
-                    self.draft.gpu.is_some(),
-                    |this, cx| this.edit(cx, |c| c.gpu = None),
-                    cx,
-                ),
-                look,
-            )
-            .into_any_element(),
-            setting_row(
-                t("Software encoding (libx264)"),
-                Some(
-                    t("For GPUs without a hardware encoder. Records on the CPU with libx264.")
-                        .into(),
-                ),
-                self.with_revert(
-                    Switch::new("encode-software")
-                        .checked(software)
-                        .label(on_off(software))
-                        .tooltip(t("Encode on the CPU instead of the GPU"))
-                        .on_click(cx.listener(|this, on: &bool, _, cx| {
-                            let on = *on;
-                            this.edit(cx, |c| c.encode.software = on);
-                        })),
-                    "software",
-                    software,
-                    |this, cx| this.edit(cx, |c| c.encode.software = false),
-                    cx,
-                ),
-                look,
-            )
-            .into_any_element(),
+            self.encoder_row(look, cx),
             drawer.into_any_element(),
         ]
     }

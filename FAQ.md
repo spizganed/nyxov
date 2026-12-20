@@ -24,7 +24,7 @@ When no key is bound, `nyxov-ui` shows "Save key not bound" and the bind line fo
 - NVIDIA GTX 16xx and RTX 20xx and newer, through NVENC.
 - AMD RX 5000 and newer, through VA-API (not tested yet). The RX 6400 and RX 6500 XT have no hardware encoder.
 - Intel QuickSync, through VA-API (not tested yet).
-- Older GPUs: a GPU without a hardware encoder cannot record on the GPU. That covers NVIDIA GTX 400/500, AMD HD 6000 and older, and Kepler cards (most GTX 600/700; the GTX 750 and 750 Ti are Maxwell), whose last driver (470) is too old for Nyxov's NVENC. Nyxov then uses the next GPU with an encoder, else encodes with libx264 on the CPU and shows a warning. A GPU that Nyxov has no profile for (a virtual machine, another vendor) records the same way, at 1080p30. `nyxov doctor` tells you which one it picked.
+- Older GPUs: a GPU without a hardware encoder cannot record on the GPU. That covers NVIDIA GTX 400/500, AMD HD 6000 and older, and Kepler cards (most GTX 600/700; the GTX 750 and 750 Ti are Maxwell), whose last driver (470) is too old for Nyxov's NVENC. Nyxov then uses the next GPU with an encoder, else encodes with libx264 on the CPU and shows a warning. A GPU that Nyxov has no profile for (a virtual machine, another vendor) records the same way, at 1080p30. `nyxov doctor` tells you which one it picked. To choose yourself, open Settings > Encoder: Auto, one entry per detected GPU, or CPU (libx264, software). On a PC with two GPUs, Auto uses the GPU that drives your display (not tested yet). A change applies after the daemon restarts.
 
 Per-GPU defaults live in `profiles/gpus/`. Pull requests are welcome. See `CONTRIBUTING.md`.
 

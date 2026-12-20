@@ -48,7 +48,7 @@ It uses the network only for:
 ## Features
 
 **Recording**
-- **Hardware encoding on any GPU:** NVIDIA (NVENC), AMD and Intel (AMD and Intel not tested yet). H.264, HEVC or AV1, with tuned defaults for your GPU.
+- **Hardware encoding on any GPU:** NVIDIA (NVENC), AMD and Intel (AMD and Intel not tested yet). H.264, HEVC or AV1, with tuned defaults for your GPU. Settings > Encoder picks Auto, a specific GPU or the CPU (libx264); on a PC with two GPUs, Auto uses the one that drives your display (not tested yet).
 - **Native capture:** PipeWire screen capture on Wayland, X11 capture, and Windows Graphics Capture on Windows by default (DXGI Desktop Duplication as a fallback). No DLL injection or hooks, so anti-cheat stays happy.
 - **Per-app audio tracks:** game, voice chat, mic and background apps each get their own track, on Linux (PipeWire) and Windows 11 (WASAPI process loopback). Exclude any app you never want recorded. Each track stays continuous through silence, so audio and video stay in sync.
 - **Global save key:** `Alt+F10` by default (`Alt+F9` on GNOME). A short chime and a notification confirm each clip.

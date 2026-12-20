@@ -1357,7 +1357,7 @@ async fn the_save_bar_shows_only_with_unsaved_changes(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn the_gpu_selector_writes_the_gpu_key(cx: &mut TestAppContext) {
+async fn the_encoder_dropdown_writes_the_gpu_and_software_keys(cx: &mut TestAppContext) {
     use nyxov_core::gpu::PciGpu;
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
@@ -1377,10 +1377,15 @@ async fn the_gpu_selector_writes_the_gpu_key(cx: &mut TestAppContext) {
     cx.update(|cx| setup.update(cx, |s, cx| s.set_gpus(vec![uhd, rtx], cx)));
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        // Auto, iGPU, Intel, NVIDIA.
-        window.click(("gpu-choice", 3usize), cx);
+        // The dropdown lists Auto, each GPU and the CPU.
+        window.click("encoder-picker", cx);
         window.render_frame(cx);
-        window.click("encode-software", cx);
+        for ix in 0..4usize {
+            assert!(window.find(("encoder-option", ix)).visible());
+        }
+        assert!(window.try_find(("encoder-option", 4usize)).is_none());
+        // Auto, Intel, NVIDIA, CPU.
+        window.click(("encoder-option", 2usize), cx);
         window.render_frame(cx);
         window.click("settings-save", cx);
     })
@@ -1388,11 +1393,21 @@ async fn the_gpu_selector_writes_the_gpu_key(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let saved = nyxov_core::Config::load(&config_path).unwrap();
     assert_eq!(saved.gpu.as_deref(), Some("10de:2684"));
-    assert!(saved.encode.software);
+    assert!(!saved.encode.software);
+    // The CPU entry sets software encoding.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("encoder-picker", cx);
+        window.render_frame(cx);
+        window.click(("encoder-option", 3usize), cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.update(|cx| assert!(setup.read(cx).draft().encode.software));
     // The ↺ of the row goes back to Auto; Reset category clears the rest.
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        window.click("revert-gpu", cx);
+        window.click("revert-encoder", cx);
         window.render_frame(cx);
         window.click("reset-category", cx);
     })
