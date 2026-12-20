@@ -771,8 +771,10 @@ mod tests {
         let sock = dir.path().join("d.sock");
         let listener = IpcListener::bind(&sock).unwrap();
         let old = std::thread::spawn(move || {
-            // The old daemon answers with its own version, then closes.
+            // The old daemon reads the request, answers with its own version, then closes.
             let mut s = listener.accept().unwrap();
+            let mut req_head = [0u8; 5];
+            let _ = s.read_exact(&mut req_head);
             write_frame_as(&mut s, &Response::Error("bad".into()), 1).unwrap();
             drop(s);
             let mut s = listener.accept().unwrap();
