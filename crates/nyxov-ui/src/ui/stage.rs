@@ -1423,13 +1423,27 @@ impl Stage {
         cx.quit();
     }
 
-    fn render_picture(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Exact 16:9 height for the editor's left column, so tall windows do not
+    /// waste vertical space on letterbox bars above and below a 16:9 clip.
+    fn picture_max_16_9(window: &Window) -> Pixels {
+        let rem = window.rem_size().as_f32();
+        let col_w = (window.viewport_size().width.as_f32() - INSPECTOR_W.0 * rem).max(320.0);
+        gpui_kit::px(col_w * 9.0 / 16.0)
+    }
+
+    fn render_picture(
+        &self,
+        max_h: Option<Pixels>,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let opening_long = self.opening_long();
         let bounds = self.picture_bounds.clone();
         div()
             .id("stage-picture")
             .flex_1()
             .min_h_0()
+            .when_some(max_h, |el, h| el.max_h(h))
             .relative()
             .bg(look.c(|p| p.stage))
             .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
@@ -2272,10 +2286,11 @@ impl Render for Stage {
                     v_flex()
                         .size_full()
                         .relative()
-                        .child(self.render_picture(&look, cx))
+                        .child(self.render_picture(None, &look, cx))
                         .child(self.render_overlay(&look, cx)),
                 );
         }
+        let max_16_9 = Self::picture_max_16_9(window);
         let main = match failed {
             Some(msg) => v_flex()
                 .flex_1()
@@ -2286,10 +2301,10 @@ impl Render for Stage {
                 .flex_1()
                 .min_w_0()
                 .h_full()
-                .child(self.render_picture(&look, cx))
+                .child(self.render_picture(Some(max_16_9), &look, cx))
                 .child(self.render_scrubber(&look, cx))
                 .child(self.render_transport(&look, cx))
-                .child(self.render_timeline(&look, cx)),
+                .child(self.render_timeline(window, max_16_9, &look, cx)),
         };
         root.child(main)
             .child(
