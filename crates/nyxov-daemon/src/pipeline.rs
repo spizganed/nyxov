@@ -39,7 +39,7 @@ use nyxov_capture::x11::X11Capture;
 use nyxov_capture::{
     CaptureConfig, CaptureError, CaptureSource, CapturedFrame, FrameData, FramePacer, PaceGate,
 };
-use nyxov_core::GpuProfile;
+use nyxov_core::{BufferStorage, GpuProfile};
 use nyxov_encode::{
     AudioEncoder, BackendPreference, EncodedPacket, Encoder, GpuFrame, Importer, ReplayBuffer,
     Snapshot, StreamParams, VideoFrame, candidates,
@@ -91,6 +91,7 @@ pub struct PipelineSpec {
     pub profile: GpuProfile,
     pub preference: BackendPreference,
     pub buffer_seconds: u32,
+    pub buffer_storage: BufferStorage,
     pub routing: RoutingRules,
     pub mic_noise_suppression: bool,
     pub audio_bitrate: u32,
@@ -408,7 +409,14 @@ impl Pipeline {
     /// Open the audio encoders, start the sources and the encode threads.
     /// `cancel` ends a capture start that waits for the portal dialog.
     pub fn start(spec: &PipelineSpec, cancel: &Cancel) -> Result<Self, StartError> {
-        let buffer = Arc::new(ReplayBuffer::new(spec.buffer_seconds, 0));
+        let buffer = match spec.buffer_storage {
+            BufferStorage::Ram => Arc::new(ReplayBuffer::new(spec.buffer_seconds, 0)),
+            BufferStorage::Disk => {
+                let dir = nyxov_core::config::cache_dir().join("nyxov-buffer");
+                log::info!("buffer: disk-backed storage in {}", dir.display());
+                Arc::new(ReplayBuffer::with_disk_dir(spec.buffer_seconds, 0, dir))
+            }
+        };
         let tracks = spec.routing.tracks();
         let mut audio_encoders = Vec::new();
         let mut streams = vec![None];
@@ -417,17 +425,6 @@ impl Pipeline {
                 .map_err(|e| format!("audio encoder: {e}"))?;
             streams.push(Some(enc.stream_params().clone()));
             audio_encoders.push((t.clone(), enc));
-        }
-        if !spec
-            .profile
-            .recommended
-            .buffer_storage
-            .eq_ignore_ascii_case("ram")
-        {
-            log::warn!(
-                "profile buffer_storage '{}' is not supported yet; using RAM",
-                spec.profile.recommended.buffer_storage
-            );
         }
         let max_resolution = spec.profile.recommended.max_resolution_bounds();
         let mut candidates = candidates(&spec.profile, u32::MAX, spec.preference)

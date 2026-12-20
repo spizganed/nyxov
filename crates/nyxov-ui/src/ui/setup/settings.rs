@@ -16,7 +16,7 @@ use gpui_kit::{
     SharedString, StatefulInteractiveElement, Styled, div,
 };
 use nyxov_core::profile::Vendor;
-use nyxov_core::{AudioPreset, CaptureMode, Config};
+use nyxov_core::{AudioPreset, BufferStorage, CaptureMode, Config};
 
 use super::{Confirm, Diagnostics, HotkeyField, KeyTarget, Num, Setup, SetupEvent, Sources};
 use crate::assets::{BRAND_GITHUB, BRAND_KOFI, Lucide, VOLUME_ON};
@@ -236,6 +236,33 @@ impl Setup {
             },
         );
         let entity = cx.entity();
+        let buffer_storage = self.draft.buffer_storage.unwrap_or(BufferStorage::Ram);
+        let storage_control = segmented(
+            "buffer-storage",
+            vec![
+                Segment::new(
+                    t("RAM (recommended)"),
+                    t("Keep the replay buffer in memory"),
+                ),
+                Segment::new(t("Disk"), t("Spill completed GOPs to cache dir")),
+            ],
+            Some(match buffer_storage {
+                BufferStorage::Ram => 0,
+                BufferStorage::Disk => 1,
+            }),
+            size::SEGMENT_MID_W,
+            look,
+            move |ix, _, cx| {
+                let value = match ix {
+                    1 => Some(BufferStorage::Disk),
+                    _ => None,
+                };
+                entity.update(cx, |this, cx| {
+                    this.edit(cx, |c| c.buffer_storage = value);
+                });
+            },
+        );
+        let entity = cx.entity();
         let quality = Quality::of(self.draft.encode.quality, base_quality);
         let quality_control = segmented(
             "quality",
@@ -296,6 +323,24 @@ impl Setup {
                     |this, cx| {
                         this.leave_custom(Num::Buffer);
                         this.edit(cx, |c| c.buffer_seconds = None);
+                    },
+                    cx,
+                ),
+                look,
+            )
+            .into_any_element(),
+            setting_row(
+                t("Replay buffer storage"),
+                Some(
+                    t("RAM avoids drive wear. Use Disk only for long replays with low memory.")
+                        .into(),
+                ),
+                self.with_revert(
+                    storage_control,
+                    "buffer-storage",
+                    self.draft.buffer_storage.is_some(),
+                    |this, cx| {
+                        this.edit(cx, |c| c.buffer_storage = None);
                     },
                     cx,
                 ),

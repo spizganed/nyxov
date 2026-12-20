@@ -44,6 +44,17 @@ impl Default for CaptureMode {
     }
 }
 
+/// Where the replay buffer stores encoded GOP payloads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BufferStorage {
+    /// Keep all encoded packets in memory (recommended; avoids drive wear).
+    #[default]
+    Ram,
+    /// Spill completed GOP payloads to temporary files under the cache dir.
+    Disk,
+}
+
 /// Clip container.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -276,6 +287,8 @@ pub struct Config {
     pub gpu: Option<String>,
     /// Replay length in seconds. Empty: the profile value.
     pub buffer_seconds: Option<u32>,
+    /// Replay buffer storage (`ram` or `disk`). Empty: the profile value.
+    pub buffer_storage: Option<BufferStorage>,
     /// Encoder values that replace the profile values.
     #[serde(skip_serializing_if = "EncodeOverrides::is_empty")]
     pub encode: EncodeOverrides,
@@ -347,6 +360,7 @@ impl Default for Config {
             profile: None,
             gpu: None,
             buffer_seconds: None,
+            buffer_storage: None,
             encode: EncodeOverrides::default(),
             debug: DebugConfig::default(),
         }
@@ -568,6 +582,7 @@ fn known_keys(table: &str) -> &'static [&'static str] {
             "profile",
             "gpu",
             "buffer_seconds",
+            "buffer_storage",
             "encode",
             "debug",
         ],
@@ -664,6 +679,23 @@ pub fn private_options() -> std::fs::OpenOptions {
     }
     #[cfg(not(unix))]
     std::fs::OpenOptions::new()
+}
+
+/// Folder for Nyxov cache files: `%LOCALAPPDATA%\nyxov` on Windows,
+/// `$XDG_CACHE_HOME/nyxov` (else `$HOME/.cache/nyxov`) on Unix.
+pub fn cache_dir() -> PathBuf {
+    #[cfg(windows)]
+    let base = std::env::var_os("LOCALAPPDATA")
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    #[cfg(not(windows))]
+    let base = std::env::var_os("XDG_CACHE_HOME")
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| home_dir().map(|h| h.join(".cache")))
+        .unwrap_or_else(std::env::temp_dir);
+    base.join("nyxov")
 }
 
 /// Folder for Nyxov state and the daemon log: `%LOCALAPPDATA%\nyxov` on
@@ -887,6 +919,7 @@ mod tests {
         // An old config with only `save_cue` keeps the old sound.
         assert_eq!(c.cue_sound, CueSound::Chime);
         assert_eq!(c.container, ContainerKind::Mp4);
+        assert_eq!(c.buffer_storage, None);
         assert_eq!(c.audio_preset, AudioPreset::Separate);
         assert_eq!(
             c.capture,
@@ -934,6 +967,7 @@ mod tests {
             profile = "turing"
             gpu = "1002:743F"
             buffer_seconds = 30
+            buffer_storage = "disk"
             [hotkey]
             save_clip = "Ctrl+Shift+S"
             toggle_buffer = "Ctrl+F8"
@@ -953,6 +987,7 @@ mod tests {
         assert!(c.mic_noise_suppression && !Config::default().mic_noise_suppression);
         assert_eq!(c.profile.as_deref(), Some("turing"));
         assert_eq!(c.buffer_seconds, Some(30));
+        assert_eq!(c.buffer_storage, Some(BufferStorage::Disk));
         assert_eq!(c.hotkey.save_clip, "Ctrl+Shift+S");
         assert_eq!(c.hotkey.toggle_buffer, "Ctrl+F8");
         assert_eq!(c.cue_sound, CueSound::SoftPop);
@@ -1075,6 +1110,7 @@ mod tests {
             profile: Some("turing".into()),
             gpu: Some("igpu".into()),
             buffer_seconds: Some(45),
+            buffer_storage: Some(BufferStorage::Disk),
             encode: EncodeOverrides {
                 codec: Some("hevc".into()),
                 rate_control: Some("vbr".into()),
@@ -1184,10 +1220,11 @@ mod tests {
         c.capture = CaptureMode::default();
         c.profile = None;
         c.buffer_seconds = None;
+        c.buffer_storage = None;
         c.encode.fps = None;
         c.save(&path).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
-        for gone in ["apps", "profile", "buffer_seconds", "fps"] {
+        for gone in ["apps", "profile", "buffer_seconds", "buffer_storage", "fps"] {
             assert!(!text.contains(gone), "{gone} in {text}");
         }
         assert!(text.contains("monitor"), "{text}");
