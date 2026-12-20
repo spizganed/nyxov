@@ -97,7 +97,38 @@ The automation for both systems is in [tools/bench](../tools/bench/README.md): t
 
 ## Results
 
-The current tables are in the [README](../README.md#benchmarks) and on the [site](https://spizganed.github.io/nyxov/#benchmarks).
+The charts are in the [README](../README.md#benchmarks) and on the [site](https://spizganed.github.io/nyxov/#benchmarks). The exact tables below are the source of truth.
+
+### Windows 11 (CS2)
+
+No recorder: 360.5 FPS, 1% low 163.4.
+
+| Recorder | FPS cost | 1% low cost | CPU | RAM (private) |
+| :--- | ---: | ---: | ---: | ---: |
+| **Nyxov 0.2.0** (in the tray, 7 runs) | **-8.7%** | **-13.9%** | **4-5%** | **472 MB** |
+| OBS Studio 33 (in the tray, 2 runs) | -9.2% | -13.8% | 12% | 544 MB |
+
+### Linux (CachyOS, KDE Plasma 6 Wayland, CS2)
+
+No recorder: 232.2 FPS, 1% low 99.6.
+
+| Recorder | FPS cost | 1% low cost | CPU | RAM (PSS) |
+| :--- | ---: | ---: | ---: | ---: |
+| **Nyxov 0.2.0** (in the tray, 3 runs) | **-10.0%** | **-9.0%** | **5%** | **389 MB** |
+| OBS Studio 33 (in the tray, 3 runs) | -15.0% | -13.5% | 46% | 590 MB |
+
+On Windows both recorders capture through Windows.Graphics.Capture and encode on NVENC, so their FPS cost is the same; Nyxov uses less than half the CPU and less memory. On Linux both capture through the desktop's screen-sharing portal, which accounts for most of the cost there. Saving a clip in the middle of a run costs no measurable FPS. A 2-hour run with a save every 10 minutes keeps memory flat.
+
+### Older round (v0.1.0, Windows 11, Valorant)
+
+Valorant Practice Range with some background apps open, no recorder: 463 FPS. These are the only numbers for these apps so far. Game Bar was not measured: its background recording never started with Valorant.
+
+| Recorder | FPS cost | 1% low cost | CPU | RAM |
+| :--- | ---: | ---: | ---: | ---: |
+| Medal.tv (HEVC, 25 Mb/s) | -5.9% | -9.5% | 27% | 1525 MB |
+| NVIDIA App (H.264) | -6.7% | -8.9% | 6% | 892 MB |
+| OBS Studio 33 (window open) | -10.9% | -15.7% | 20% | 495 MB |
+| SteelSeries GG Moments (H.264) | -18.2% | -27.7% | 12% | 1897 MB |
 
 ### UI window cost (Linux)
 
