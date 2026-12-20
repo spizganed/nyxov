@@ -30,8 +30,8 @@ use nyxov_core::ipc::{
     ShrinkEdit, StatusInfo,
 };
 use nyxov_core::{
-    AudioPreset, CaptureMode, Config, ContainerKind, CueSound, EncodeOverrides, GpuProfile,
-    LiveSettings, ProfileSet,
+    AudioPreset, BufferStorage, CaptureMode, Config, ContainerKind, CueSound, EncodeOverrides,
+    GpuProfile, LiveSettings, ProfileSet,
 };
 use nyxov_encode::{BackendPreference, Container, DEFAULT_AUDIO_BITRATE, Snapshot, StreamParams};
 
@@ -302,10 +302,22 @@ pub fn pipeline_spec(opts: &Options) -> (Result<PipelineSpec, String>, DaemonInf
             scope,
             single_track,
         };
+        let buffer_storage = opts.config.buffer_storage.unwrap_or_else(|| {
+            if profile
+                .recommended
+                .buffer_storage
+                .eq_ignore_ascii_case("disk")
+            {
+                BufferStorage::Disk
+            } else {
+                BufferStorage::Ram
+            }
+        });
         PipelineSpec {
             profile,
             preference,
             buffer_seconds,
+            buffer_storage,
             routing,
             mic_noise_suppression: opts.config.mic_noise_suppression,
             audio_bitrate: DEFAULT_AUDIO_BITRATE,

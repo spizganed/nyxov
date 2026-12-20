@@ -143,6 +143,7 @@ pub fn reset_recommended(category: Category, config: &mut Config) {
             config.profile = None;
             config.gpu = None;
             config.buffer_seconds = None;
+            config.buffer_storage = None;
             config.encode = Default::default();
             config.debug = Default::default();
         }
@@ -716,6 +717,7 @@ mod tests {
     fn recommended_resets_one_category() {
         let mut c = Config {
             buffer_seconds: Some(30),
+            buffer_storage: Some(nyxov_core::BufferStorage::Disk),
             profile: Some("ada".into()),
             gpu: Some("igpu".into()),
             capture: CaptureMode::Manual,
@@ -729,6 +731,7 @@ mod tests {
         assert!(is_recommended(Category::Capture, &c));
         assert_eq!(c.encode, Default::default());
         assert_eq!(c.gpu, None);
+        assert_eq!(c.buffer_storage, None);
         assert_eq!(c.capture, CaptureMode::default());
         // Other categories keep their values.
         assert!(!c.audio_split && !c.save_cue);

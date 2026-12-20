@@ -20,8 +20,8 @@ pub mod redact;
 pub mod report;
 
 pub use config::{
-    AudioPreset, CaptureMode, Config, ContainerKind, CueSound, EncodeOverrides, HotkeyConfig,
-    LiveSettings,
+    AudioPreset, BufferStorage, CaptureMode, Config, ContainerKind, CueSound, EncodeOverrides,
+    HotkeyConfig, LiveSettings,
 };
 pub use profile::{
     Architecture, GpuProfile, ProfileError, ProfileSet, Recommended, Vendor, cap_resolution,
