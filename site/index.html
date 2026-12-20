@@ -128,10 +128,10 @@
 <tbody>
 <tr><td>Windows 11</td><td><code>Nyxov-&lt;ver&gt;-windows-x64-setup.exe</code></td><td>Run the installer</td></tr>
 <tr><td>Linux (recommended)</td><td><code>Nyxov-&lt;ver&gt;-x86_64.AppImage</code></td><td><code>chmod +x Nyxov-*.AppImage &amp;&amp; ./Nyxov-*.AppImage</code></td></tr>
-<tr><td>Ubuntu 26.04</td><td><code>nyxov_&lt;ver&gt;_amd64.deb</code></td><td><code>sudo apt install ./nyxov_&lt;ver&gt;_amd64.deb</code></td></tr>
-<tr><td>Fedora 44 (RPM Fusion)</td><td><code>nyxov-&lt;ver&gt;-1.x86_64.rpm</code></td><td><code>sudo dnf install ./nyxov-&lt;ver&gt;-1.x86_64.rpm</code></td></tr>
+<tr><td>Debian 12+, Ubuntu 24.04+, Linux Mint 22</td><td><code>nyxov_&lt;ver&gt;_amd64.deb</code></td><td><code>sudo apt install ./nyxov_&lt;ver&gt;_amd64.deb</code></td></tr>
+<tr><td>Fedora 40+</td><td><code>nyxov-&lt;ver&gt;-1.x86_64.rpm</code></td><td><code>sudo dnf install ./nyxov-&lt;ver&gt;-1.x86_64.rpm</code></td></tr>
 </tbody></table></div>
-<p class="fine">The AppImage bundles FFmpeg 8 and needs glibc 2.43. Ubuntu 24.04, Linux Mint 22 and Debian 13 are too old for it. Packages are not in distribution repositories, so your system updater will not update them.</p>
+<p class="fine">The Linux packages bundle their own FFmpeg. They need glibc 2.36 or newer and PipeWire 0.3.65 or newer. Ubuntu 22.04 and Linux Mint 21 are too old. Packages are not in distribution repositories, so your system updater will not update them.</p>
 <p>Arch, CachyOS, EndeavourOS and Manjaro build a native package from the latest release:</p>
 <pre><code>mkdir -p ~/nyxov-pkg &amp;&amp; cd ~/nyxov-pkg &amp;&amp; curl -fLo PKGBUILD https://github.com/spizganed/nyxov/releases/latest/download/nyxov.PKGBUILD &amp;&amp; makepkg -si</code></pre>
 <p>More options (Flatpak build, tarball, save key per desktop, <code>config.toml</code>): <a href="https://github.com/spizganed/nyxov/blob/main/docs/INSTALL.md">docs/INSTALL.md</a>. Questions: <a href="https://github.com/spizganed/nyxov/blob/main/FAQ.md">FAQ</a>.</p>
@@ -153,7 +153,7 @@ nyxov quit                          # stop the daemon</code></pre>
 </main>
 
 <footer><div class="wrap">
-Nyxov is <a href="https://github.com/spizganed/nyxov/blob/main/LICENSE">MIT licensed</a>. The Windows installer and the AppImage bundle FFmpeg (GPL).
+Nyxov is <a href="https://github.com/spizganed/nyxov/blob/main/LICENSE">MIT licensed</a>. The Windows installer and the Linux packages bundle FFmpeg (GPL).
 <br><a href="https://github.com/spizganed/nyxov">Source</a> · <a href="https://github.com/spizganed/nyxov/releases">Releases</a> · <a href="https://github.com/spizganed/nyxov/issues">Issues</a> · <a href="https://github.com/spizganed/nyxov/blob/main/SECURITY.md">Security</a> · <a href="https://github.com/spizganed/nyxov/blob/main/CONTRIBUTING.md">Contributing</a>
 </div></footer>
 <script>

@@ -110,22 +110,24 @@ Get the file for your system from [GitHub Releases](https://github.com/spizganed
 | **Windows 11** | `Nyxov-<ver>-windows-x64-setup.exe` | Run the installer |
 | **Linux** (recommended) | `Nyxov-<ver>-x86_64.AppImage` | `chmod +x Nyxov-*.AppImage && ./Nyxov-*.AppImage` |
 
-Both update themselves from inside the app. The AppImage runs on most distributions and adds Nyxov to your app menu on the first start. Ubuntu 24.04, Linux Mint 22 and Debian 13 are too old for it: its bundled libraries need glibc 2.43.
+Both update themselves from inside the app. The AppImage runs on most distributions and adds Nyxov to your app menu on the first start. It needs glibc 2.36 or newer and PipeWire 0.3.65 or newer (Debian 12 level). Ubuntu 22.04 and Linux Mint 21 are too old.
 
 **Prefer a package?** These show up in your package manager, but they are in no distribution repository, so your system updater does not update them. When a release is out, Nyxov shows the exact command to run.
 
 | System | Download | Install |
 | --- | --- | --- |
 | Arch, CachyOS, EndeavourOS, Manjaro | `nyxov.PKGBUILD` | The command below |
-| Ubuntu 26.04 | `nyxov_<ver>_amd64.deb` | `sudo apt install ./nyxov_<ver>_amd64.deb` |
-| Fedora 44 (with [RPM Fusion](https://rpmfusion.org/Configuration)) | `nyxov-<ver>-1.x86_64.rpm` | `sudo dnf install ./nyxov-<ver>-1.x86_64.rpm` |
+| Debian 12+, Ubuntu 24.04+, Linux Mint 22 | `nyxov_<ver>_amd64.deb` | `sudo apt install ./nyxov_<ver>_amd64.deb` |
+| Fedora 40+ | `nyxov-<ver>-1.x86_64.rpm` | `sudo dnf install ./nyxov-<ver>-1.x86_64.rpm` |
+
+The Linux packages bundle Nyxov's own FFmpeg build, so you need no distribution FFmpeg or RPM Fusion. We tested install, a daemon with a synthetic source, save, shrink and `nyxov doctor` in containers on these distributions. Capture on a real desktop is tested on CachyOS only (not tested yet on the others).
 
 - **Arch:** there is no AUR package yet (AUR sign-ups are locked). This builds a pacman package from the latest release with its dependencies; run it again to update:
   ```sh
   mkdir -p ~/nyxov-pkg && cd ~/nyxov-pkg && curl -fLo PKGBUILD https://github.com/spizganed/nyxov/releases/latest/download/nyxov.PKGBUILD && makepkg -si
   ```
 - **Flatpak:** not on Flathub yet, not tested yet. Build it locally with [docs/INSTALL.md](docs/INSTALL.md#flatpak).
-- **More:** [docs/INSTALL.md](docs/INSTALL.md) covers RPM Fusion on Fedora, the Linux tarball, the save key per desktop and `config.toml`. [docs/BUILD.md](docs/BUILD.md) covers building from source.
+- **More:** [docs/INSTALL.md](docs/INSTALL.md) covers the Linux tarball, the save key per desktop and `config.toml`. [docs/BUILD.md](docs/BUILD.md) covers building from source.
 
 ## Uninstall
 
@@ -163,4 +165,4 @@ Setting the save key on Wayland desktops: see [docs/INSTALL.md](docs/INSTALL.md#
 
 ## License
 
-Nyxov is licensed under the [MIT License](LICENSE). The Windows installer and the AppImage bundle FFmpeg, which is licensed under the GPL. Each ships `FFmpeg-SOURCE.txt` with where its FFmpeg source is. The fonts and icons Nyxov embeds come with their licences (SIL OFL, ISC) in the packages, and `THIRD-PARTY-LICENSES.txt` lists the licences of the Rust crates.
+Nyxov is licensed under the [MIT License](LICENSE). The Windows installer and the Linux packages (AppImage, deb, rpm, tarball) bundle FFmpeg, which is licensed under the GPL. Each ships `FFmpeg-SOURCE.txt` with where its FFmpeg source is. The fonts and icons Nyxov embeds come with their licences (SIL OFL, ISC) in the packages, and `THIRD-PARTY-LICENSES.txt` lists the licences of the Rust crates.

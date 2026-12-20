@@ -1,4 +1,10 @@
-The AppImage bundles the FFmpeg 8 libraries of Ubuntu 26.04 (GPL).
-Their source is the Ubuntu "ffmpeg" source package of that release:
-https://launchpad.net/ubuntu/+source/ffmpeg
+Nyxov bundles its own FFmpeg build (GPL: FFmpeg with libx264; also dav1d,
+SVT-AV1, Opus and nv-codec-headers). BUILDINFO next to this file lists the
+versions and the configure line; the licences are in licenses/.
+
+The build script and the pinned sources (URL and SHA-256 of every tarball):
+https://github.com/spizganed/nyxov/tree/main/tools/ffmpeg
+  build.sh      the build
+  versions.env  source URLs, versions and checksums
+
 FFmpeg upstream: https://ffmpeg.org/download.html

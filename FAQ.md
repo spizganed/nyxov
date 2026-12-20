@@ -6,7 +6,7 @@ Overlays can trigger anti-cheat systems. Wayland, X11 and each desktop handle ov
 
 ## Which Linux distros and desktop environments are supported?
 
-Nyxov is developed on CachyOS with KDE Plasma. It uses standard `xdg-desktop-portal` and PipeWire, and it has an X11 capture path. It is tested on KDE Plasma 6.8, GNOME 51, Hyprland 0.57, sway 1.12 and Cinnamon 6.8 (X11), all on CachyOS with an NVIDIA GPU. Other desktops are not tested yet, so please report problems. The prebuilt packages need FFmpeg 8 (`libavcodec` 62), which Ubuntu 26.04 and Fedora 44 (RPM Fusion) ship. On Arch and CachyOS, use the AppImage or build the release `nyxov.PKGBUILD`, which links the FFmpeg your system has. Some compositors have no `GlobalShortcuts` portal. See the next section.
+Nyxov is developed on CachyOS with KDE Plasma. It uses standard `xdg-desktop-portal` and PipeWire, and it has an X11 capture path. It is tested on KDE Plasma 6.8, GNOME 51, Hyprland 0.57, sway 1.12 and Cinnamon 6.8 (X11), all on CachyOS with an NVIDIA GPU. Other desktops are not tested yet, so please report problems. The Linux packages bundle their own FFmpeg and need glibc 2.36+ and PipeWire 0.3.65+ (Debian 12 level). On Arch and CachyOS, use the AppImage or build the release `nyxov.PKGBUILD`, which links the FFmpeg your system has. Some compositors have no `GlobalShortcuts` portal. See the next section.
 
 ## How do I set the save key on my desktop?
 
@@ -24,6 +24,7 @@ When no key is bound, `nyxov-ui` shows "Save key not bound" and the bind line fo
 - NVIDIA GTX 16xx and RTX 20xx and newer, through NVENC.
 - AMD RX 5000 and newer, through VA-API (not tested yet). The RX 6400 and RX 6500 XT have no hardware encoder.
 - Intel QuickSync, through VA-API (not tested yet).
+- Older GPUs: a GPU without a hardware encoder cannot record on the GPU. That covers NVIDIA GTX 400/500, AMD HD 6000 and older, and Kepler cards (most GTX 600/700; the GTX 750 and 750 Ti are Maxwell), whose last driver (470) is too old for Nyxov's NVENC. Nyxov then uses the next GPU with an encoder, else encodes with libx264 on the CPU and shows a warning. `nyxov doctor` tells you which one it picked.
 
 Per-GPU defaults live in `profiles/gpus/`. Pull requests are welcome. See `CONTRIBUTING.md`.
 
@@ -53,7 +54,7 @@ No. That needs game memory reads, injected code or a game-specific API, and Nyxo
 
 ## What is the license?
 
-Nyxov is MIT. The Windows installer bundles the FFmpeg 8 DLLs from BtbN's GPL build, with their license (`FFmpeg-LICENSE.txt`) and source link (`FFmpeg-SOURCE.txt`) in the install folder. On Linux, Nyxov links the FFmpeg your system provides.
+Nyxov is MIT. The Windows installer bundles the FFmpeg 8 DLLs from BtbN's GPL build, with their license (`FFmpeg-LICENSE.txt`) and source link (`FFmpeg-SOURCE.txt`) in the install folder. The Linux packages (AppImage, deb, rpm, tarball) bundle Nyxov's own GPL FFmpeg build, with licences and build info in the package. Libraries carry a `-nyxov` suffix, so they never clash with the system FFmpeg.
 
 ## How do I report a bug?
 

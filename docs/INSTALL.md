@@ -30,16 +30,16 @@ chmod +x Nyxov-<ver>-x86_64.AppImage
 ./Nyxov-<ver>-x86_64.AppImage
 ```
 
-- Bundles FFmpeg 8 and core runtime libraries, so it works on distros shipping newer or older FFmpeg versions (including Arch and Fedora 45+).
-- Built on Ubuntu 26.04: its bundled libraries need glibc 2.43, so the app and the daemon do not start on Ubuntu 24.04, Linux Mint 22 or Debian 13.
+- Bundles Nyxov's own FFmpeg 9.1 build and core runtime libraries, so it works whatever FFmpeg your distro ships (including Arch and Fedora 45+).
+- Built on Debian 12: needs glibc 2.36+ and PipeWire 0.3.65+. Ubuntu 22.04 and Linux Mint 21 are too old.
 - Opening the app starts the background daemon automatically.
 - The setup wizard asks whether the daemon starts at login. You can change it later under **Settings → Recording → Start with system**.
 - On each start, the AppImage adds Nyxov to your app menu (`~/.local/share/applications/io.github.spizganed.Nyxov.desktop`) and links the `nyxov` command (`~/.local/bin/nyxov`), so `nyxov clip` and `nyxov doctor` work in a terminal. The save key needs the menu entry on Wayland. To remove Nyxov, delete the AppImage, those two files, and `~/.config/autostart/io.github.spizganed.Nyxov.Daemon.desktop`.
 - To run the daemon in the foreground manually, use `nyxov daemon`.
 
-### Ubuntu 26.04 (`.deb`)
+### Debian 12+, Ubuntu 24.04+, Linux Mint 22 (`.deb`)
 
-The `.deb` needs FFmpeg 8 (`libavcodec62`). Debian testing and sid moved to FFmpeg 9, so use the AppImage there.
+The `.deb` bundles Nyxov's own FFmpeg in `/usr/lib/nyxov` (libraries suffixed `-nyxov`), so it does not touch the system FFmpeg. It needs glibc 2.36+ and PipeWire 0.3.65+.
 
 ```sh
 sudo apt install ./nyxov_<ver>_amd64.deb
@@ -47,15 +47,17 @@ sudo apt install ./nyxov_<ver>_amd64.deb
 
 `apt` pulls all required runtime dependencies automatically.
 
-### Fedora 44 (`.rpm`)
+We tested this install in containers on Debian 12, Debian testing, Ubuntu 24.04, Ubuntu 26.04 and Mint 22 (daemon with a synthetic source, save, shrink, `nyxov doctor`). Capture on a real desktop there is not tested yet.
 
-Enable [RPM Fusion](https://rpmfusion.org/Configuration) (`rpmfusion-free` and `rpmfusion-nonfree`) so `dnf` can install `ffmpeg-libs`, then install the package:
+### Fedora 40+ (`.rpm`)
+
+The `.rpm` bundles Nyxov's own FFmpeg in `/usr/lib/nyxov`, so you need no RPM Fusion. Install the package:
 
 ```sh
 sudo dnf install ./nyxov-<ver>-1.x86_64.rpm
 ```
 
-> **Note:** the `.rpm` needs FFmpeg 8 (`libavcodec.so.62`), which RPM Fusion ships for Fedora 44. Fedora 43 has FFmpeg 7.1 and Fedora 45+ has FFmpeg 9 (`libavcodec.so.63`), so there use the AppImage, Flatpak, or [build from source](BUILD.md).
+We tested this install in containers on Fedora 40, 44 and 45 (daemon with a synthetic source, save, shrink, `nyxov doctor`). Capture on a real desktop there is not tested yet.
 
 ### Arch / CachyOS / EndeavourOS
 
@@ -64,7 +66,7 @@ sudo dnf install ./nyxov-<ver>-1.x86_64.rpm
 You have two easy options:
 
 1. **AppImage (fastest, no build step):** Download `Nyxov-<ver>-x86_64.AppImage`, run `chmod +x Nyxov-*.AppImage && ./Nyxov-*.AppImage`.
-2. **Native package via `makepkg`:** Arch moves to new FFmpeg majors before the prebuilt Linux tarball (FFmpeg 8) can follow. Instead, build a native package from the `nyxov.PKGBUILD` of the latest release. It shows up in pacman and your package manager. Copy and paste this (bash and fish). It installs the build dependencies and asks for your password once:
+2. **Native package via `makepkg`:** Arch moves to new FFmpeg majors before a prebuilt package can follow. The tarball and AppImage bundle their own FFmpeg and also run on Arch (container test), but the PKGBUILD links the FFmpeg you have. Build a native package from the `nyxov.PKGBUILD` of the latest release. It shows up in pacman and your package manager. Copy and paste this (bash and fish). It installs the build dependencies and asks for your password once:
 
 ```sh
 mkdir -p ~/nyxov-pkg && cd ~/nyxov-pkg && curl -fLo PKGBUILD https://github.com/spizganed/nyxov/releases/latest/download/nyxov.PKGBUILD && makepkg -si
@@ -104,7 +106,7 @@ A Flatpak manifest lives in `packaging/linux/flatpak/io.github.spizganed.Nyxov.y
 
 ### Linux Tarball (`.tar.gz`)
 
-Download `nyxov-<ver>-x86_64-linux.tar.gz` (requires FFmpeg 8 / `libavcodec` 62):
+Download `nyxov-<ver>-x86_64-linux.tar.gz` (bundles Nyxov's own FFmpeg in `lib/` next to the binaries; needs glibc 2.36+ and PipeWire 0.3.65+):
 
 1. Extract the whole tarball into one folder on your `PATH` (for example `~/.local/bin`). Keep `nyxov-daemon.service` next to the binaries: the in-app updater uses it to tell a tarball install apart, and turns updates off without it.
 2. Optional systemd user service: copy `nyxov-daemon.service` to `~/.config/systemd/user/` and update `ExecStart=/usr/bin/nyxov-daemon` to match where you placed `nyxov-daemon`, then run:
@@ -118,11 +120,11 @@ Download `nyxov-<ver>-x86_64-linux.tar.gz` (requires FFmpeg 8 / `libavcodec` 62)
 
 You do **not** need to install these manually when using the Windows installer, `.deb`, `.rpm`, `makepkg`, AppImage, or Flatpak. This list is only for tarball installs or troubleshooting.
 
-Nyxov links against FFmpeg 8 (`libavcodec` 62) in prebuilt Linux binaries:
+The prebuilt Linux packages bundle FFmpeg (`libavcodec-nyxov.so.63` and friends), so you need no FFmpeg package. They need glibc 2.36+ and PipeWire 0.3.65+. The system libraries below are still needed (names from Ubuntu, Fedora and Arch):
 
-- **Ubuntu 26.04:** `libavcodec62`, `libavformat62`, `libavfilter11`, `libavutil60`, `libswscale9`, `libswresample6`, `libpipewire-0.3-0t64`, `libasound2t64`, `libxkbcommon0`, `libxkbcommon-x11-0`, `libxcb1`, `libva2`, `libdrm2`, `libfontconfig1`, `libfreetype6`, `libwayland-client0`, `xdg-desktop-portal`.
-- **Fedora 44:** `ffmpeg-libs` (RPM Fusion free), `pipewire-libs`, `alsa-lib`, `libva`, `libdrm`, `libxkbcommon`, `libxkbcommon-x11`, `libxcb`, `libwayland-client`, `fontconfig`, `freetype`, `xdg-desktop-portal`.
-- **Arch / CachyOS / EndeavourOS:** `ffmpeg` (8 or newer), `pipewire`, `libva`, `libxkbcommon`, `libxkbcommon-x11`, `xdg-desktop-portal`.
+- **Debian / Ubuntu:** `libpipewire-0.3-0t64` (`libpipewire-0.3-0` on Debian 12), `libasound2t64`, `libxkbcommon0`, `libxkbcommon-x11-0`, `libxcb1`, `libva2`, `libva-drm2`, `libdrm2`, `zlib1g`, `libfontconfig1`, `libfreetype6`, `libwayland-client0`, `xdg-desktop-portal`.
+- **Fedora:** `pipewire-libs`, `alsa-lib`, `libva`, `libdrm`, `libxkbcommon`, `libxkbcommon-x11`, `libxcb`, `libwayland-client`, `fontconfig`, `freetype`, `xdg-desktop-portal`.
+- **Arch / CachyOS / EndeavourOS:** `pipewire`, `libva`, `libxkbcommon`, `libxkbcommon-x11`, `xdg-desktop-portal`.
 
 ---
 

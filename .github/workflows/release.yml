@@ -22,23 +22,39 @@ env:
 jobs:
   linux:
     runs-on: ubuntu-latest
-    # Ubuntu 26.04 ships FFmpeg 8 (libavcodec 62).
-    container: public.ecr.aws/docker/library/ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+    # debian:12 (glibc 2.36) with our FFmpeg bundle: tools/build-linux.sh
+    # builds and packages; its image (CONTAINERFILE) lists the same packages.
+    container: public.ecr.aws/docker/library/debian:12@sha256:33fc44453a598baa52b37ff6508fda79efcf6a2accca7c211eb59251ced5c300
     env:
       APPIMAGE_EXTRACT_AND_RUN: '1'
+      FF: /opt/nyxov-ffmpeg
+      FF_TAR: nyxov-ffmpeg-9.1-r1-linux-x86_64.tar.zst
+      FF_SHA256: e8a4bc1251066ca9010402d9e4f5e3363bc16423bd986da1ab80a31c3c1627e5
     steps:
       - name: Install system packages
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            ca-certificates curl git build-essential pkg-config clang libclang-dev zstd \
-            file rpm desktop-file-utils xz-utils unzip \
-            libavcodec-dev libavformat-dev libavutil-dev libswscale-dev \
-            libswresample-dev libavfilter-dev libavdevice-dev \
+            ca-certificates curl git build-essential pkg-config clang libclang-dev \
+            file xz-utils zstd libssl-dev desktop-file-utils \
             libpipewire-0.3-dev libspa-0.2-dev libdbus-1-dev libdrm-dev \
             libasound2-dev libx11-dev libxcb1-dev libxcb-shm0-dev libxcb-randr0-dev \
             libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libwayland-dev libx11-xcb-dev libxcb-xkb-dev libva-dev
+          # Keep bookworm's libpipewire for the symbol audit, then take the
+          # newer headers that the v0_3_65 feature needs.
+          mkdir /opt/pw-bookworm
+          cp -L /usr/lib/x86_64-linux-gnu/libpipewire-0.3.so.0 /opt/pw-bookworm/
+          echo "deb http://deb.debian.org/debian bookworm-backports main" > /etc/apt/sources.list.d/backports.list
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            -t bookworm-backports libpipewire-0.3-dev libspa-0.2-dev
+      - name: Install the FFmpeg bundle
+        run: |
+          curl -fsSL -o /tmp/ff.tar.zst "https://github.com/${GITHUB_REPOSITORY}/releases/download/deps-nyxov-ffmpeg-9.1-r1/$FF_TAR"
+          echo "$FF_SHA256  /tmp/ff.tar.zst" | sha256sum -c -
+          mkdir -p "$FF"
+          tar -C "$FF" --zstd -xf /tmp/ff.tar.zst
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@fb72c7dba8678c49f2203198a77b99871dcab9f6 # 1.100.0
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -57,7 +73,7 @@ jobs:
         id: packagers
         with:
           path: /opt/packagers
-          key: packagers-ubuntu2604-cpk0.11.8-rpm0.21.1
+          key: packagers-debian12-cpk0.11.8-rpm0.21.1
       - name: Install packagers
         run: |
           if [ "${{ steps.packagers.outputs.cache-hit }}" != true ]; then
@@ -65,49 +81,13 @@ jobs:
             cargo install --locked --root /opt/packagers --version 0.21.1 cargo-generate-rpm
           fi
           echo /opt/packagers/bin >> "$GITHUB_PATH"
-      - name: Build
-        run: cargo build --release --locked -p nyxov-cli -p nyxov-daemon -p nyxov-ui
-      - name: Seed the AppRun of cargo-packager with mode 0755
-        run: |
-          # cargo-packager 0.11 writes its downloaded AppRun with mode 0764 and
-          # copies it into the AppDir. appimagetool refuses an AppRun that not
-          # every user can run. cargo-packager keeps a file that exists.
-          d="${XDG_CACHE_HOME:-$HOME/.cache}/.cargo-packager/AppImage"
-          mkdir -p "$d"
-          curl -fsSL -o "$d/AppRun-x86_64" \
-            https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64
-          echo "f30140a43a0a59e46db21bdefdf749b9e9f2c6946e92afabbacf98b8ae73fb4f  $d/AppRun-x86_64" | sha256sum -c -
-          chmod 0755 "$d/AppRun-x86_64"
-      - name: Package AppImage and deb
-        run: cargo packager --release --config packaging/linux/Packager.toml
-      - name: Package rpm
-        run: |
-          # rpm rejects "-" in a version; "~" also sorts 0.1.0~rc.2 before 0.1.0.
-          ver=$(echo "${REF#v}" | tr - '~')
-          cargo generate-rpm -p crates/nyxov-cli \
-            --metadata-overwrite packaging/linux/rpm.toml#package.metadata.generate-rpm \
-            --set-metadata "version = \"$ver\""
-      - name: Package tarball
-        run: |
-          ver="${REF#v}"
-          d="nyxov-$ver-x86_64-linux"
-          mkdir -p "dist/$d"
-          cp target/release/nyxov target/release/nyxov-daemon target/release/nyxov-ui "dist/$d/"
-          cp packaging/linux/nyxov.desktop packaging/linux/nyxov-daemon.service "dist/$d/"
-          cp -r assets/icons "dist/$d/icons"
-          mkdir -p "dist/$d/licenses"
-          cp LICENSE THIRD-PARTY-LICENSES.txt crates/nyxov-ui/assets/fonts/*.txt crates/nyxov-ui/assets/icons/*.txt "dist/$d/licenses/"
-          tar -C "dist/$d" -czf "dist/$d.tar.gz" .
+      - name: Build and package
+        run: tools/build-linux.sh --inside
       - name: Stage Linux artifacts
         run: |
           # The in-app updater looks up these exact names.
-          ver="${REF#v}"
           mkdir -p out
-          cp dist/*.tar.gz target/packager/*.deb out/
-          # GitHub renames "~" to "." on upload. Do it first, so SHA256SUMS
-          # names the uploaded file.
-          for f in target/generate-rpm/*.rpm; do cp "$f" "out/$(basename "$f" | tr '~' .)"; done
-          cp target/packager/*.AppImage "out/Nyxov-$ver-x86_64.AppImage"
+          cp target/dist/* out/
       - name: Prepare the AUR nyxov PKGBUILD checksum
         # Needs the tag's source tarball; a manual run has no tag yet.
         if: github.event_name == 'push'

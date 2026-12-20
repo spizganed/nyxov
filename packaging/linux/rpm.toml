@@ -1,6 +1,7 @@
 # cargo-generate-rpm metadata. Passed with --metadata-overwrite so no crate Cargo.toml changes.
 #   cargo generate-rpm -p crates/nyxov-cli \
 #     --metadata-overwrite packaging/linux/rpm.toml#package.metadata.generate-rpm
+# tools/build-linux.sh runs it.
 [package.metadata.generate-rpm]
 name = "nyxov"
 summary = "Instant replay clips with hardware encoding"
@@ -26,22 +27,20 @@ assets = [
   { source = "crates/nyxov-ui/assets/fonts/Geist-OFL.txt", dest = "/usr/share/licenses/nyxov/Geist-OFL.txt", mode = "644", doc = true },
   { source = "crates/nyxov-ui/assets/icons/Lucide-ISC.txt", dest = "/usr/share/licenses/nyxov/Lucide-ISC.txt", mode = "644", doc = true },
   { source = "THIRD-PARTY-LICENSES.txt", dest = "/usr/share/licenses/nyxov/THIRD-PARTY-LICENSES.txt", mode = "644", doc = true },
+  # The FFmpeg bundle, staged by tools/build-linux.sh. The binaries find it by RUNPATH.
+  { source = "target/release/lib/*", dest = "/usr/lib/nyxov/", mode = "755" },
+  { source = "target/release/ffmpeg/BUILDINFO", dest = "/usr/share/licenses/nyxov/ffmpeg/BUILDINFO", mode = "644", doc = true },
+  { source = "target/release/ffmpeg/licenses/*", dest = "/usr/share/licenses/nyxov/ffmpeg/", mode = "644", doc = true },
+  { source = "packaging/linux/FFmpeg-SOURCE.txt", dest = "/usr/share/licenses/nyxov/ffmpeg/SOURCE.txt", mode = "644", doc = true },
 ]
 
 [package.metadata.generate-rpm.requires]
-# FFmpeg 8 sonames: Fedora 45+ has FFmpeg 9, which this build cannot use.
-# Require ffmpeg-libs (RPM Fusion free) so dnf does not pick Fedora's stripped libavcodec-free.
-ffmpeg-libs = "*"
-"libavcodec.so.62()(64bit)" = "*"
-"libavformat.so.62()(64bit)" = "*"
-"libavfilter.so.11()(64bit)" = "*"
-"libavutil.so.60()(64bit)" = "*"
-"libswscale.so.9()(64bit)" = "*"
-"libswresample.so.6()(64bit)" = "*"
+# FFmpeg is our bundle in /usr/lib/nyxov; these are its and the app's system libraries.
 pipewire-libs = "*"
 alsa-lib = "*"
 libva = "*"
 libdrm = "*"
+"libz.so.1()(64bit)" = "*"
 libxkbcommon = "*"
 libxkbcommon-x11 = "*"
 libxcb = "*"

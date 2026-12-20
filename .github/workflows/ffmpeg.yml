@@ -31,21 +31,21 @@ jobs:
           case "$REV" in *[!0-9A-Za-z.+-]*|"") echo "bad rev $REV"; exit 1;; esac
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends zstd zip
           name="nyxov-ffmpeg-$REV-${{ matrix.os }}-x86_64"
-          mkdir -p assets
+          mkdir -p bundle-out
           if [ "${{ matrix.os }}" = linux ]; then
-            tar -C "$OUT" --zstd -cf "assets/$name.tar.zst" .
+            tar -C "$OUT" --zstd -cf "bundle-out/$name.tar.zst" .
           else
-            (cd "$OUT" && zip -qr "$GITHUB_WORKSPACE/assets/$name.zip" .)
+            (cd "$OUT" && zip -qr "$GITHUB_WORKSPACE/bundle-out/$name.zip" .)
           fi
           # The GPL source offer: every pinned source tarball plus the build script.
-          tar -C /tmp/rffmpeg-work -cf "assets/$name-source.tar" dl
-          tar -rf "assets/$name-source.tar" tools/ffmpeg
-          xz -T0 "assets/$name-source.tar"
-          cp "$OUT/BUILDINFO" "assets/$name-BUILDINFO.txt"
+          tar -C /tmp/rffmpeg-work -cf "bundle-out/$name-source.tar" dl
+          tar -rf "bundle-out/$name-source.tar" tools/ffmpeg
+          xz -T0 "bundle-out/$name-source.tar"
+          cp "$OUT/BUILDINFO" "bundle-out/$name-BUILDINFO.txt"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ffmpeg-${{ matrix.os }}
-          path: assets/
+          path: bundle-out/
 
   publish:
     needs: build

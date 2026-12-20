@@ -13,8 +13,7 @@ Problems we know about in the current version, and what to do about them. Found 
 
 - **Hyprland sends no frames while nothing on the screen changes.** A clip saved from a still desktop can have sound but no picture. In a game or a video it works.
 - **GNOME: the save key from the portal did not fire in our test** (GNOME 51). Nyxov shows the binding, but GNOME did not pass the key presses on. Bind a shortcut that runs `nyxov clip` in Settings > Keyboard instead.
-- **Fedora 45 and newer ship FFmpeg 9, which the `.rpm` does not support.** Use the AppImage or build from source.
-- **Ubuntu 24.04 and Debian 13 are too old** for the AppImage and the `.deb`.
+- **Ubuntu 22.04 and Linux Mint 21 are too old** for the Linux packages (they need glibc 2.36 and PipeWire 0.3.65).
 - **No AUR or Flathub package yet.** Use the `nyxov.PKGBUILD` from the release or build the Flatpak locally ([docs/INSTALL.md](docs/INSTALL.md)).
 
 ## Recording

@@ -18,7 +18,7 @@ cargo test --workspace
 
 ## Build
 
-The toolchain is pinned in `rust-toolchain.toml` (Rust 1.100.0). The build needs the FFmpeg 8 development files, `libclang`, PipeWire and D-Bus headers. The list of Ubuntu 26.04 packages is in `docs/BUILD.md` and in `.github/workflows/ci.yml`. Tests do not need a GPU. The hardware tests are ignored by default. Run them with `cargo test -p nyxov-encode --test hardware -- --ignored`.
+The toolchain is pinned in `rust-toolchain.toml` (Rust 1.100.0). The build needs the FFmpeg 8 development files, `libclang`, PipeWire and D-Bus headers. The list of Ubuntu 26.04 packages is in `docs/BUILD.md` and in `.github/workflows/ci.yml`. Release builds use the bundled FFmpeg through `tools/build-linux.sh`. Tests do not need a GPU. The hardware tests are ignored by default. Run them with `cargo test -p nyxov-encode --test hardware -- --ignored`.
 
 ## Desktop test
 
