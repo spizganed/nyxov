@@ -30,7 +30,8 @@ use nyxov_core::ipc::{
     ShrinkEdit, StatusInfo,
 };
 use nyxov_core::{
-    CaptureMode, Config, ContainerKind, CueSound, EncodeOverrides, GpuProfile, ProfileSet,
+    CaptureMode, Config, ContainerKind, CueSound, EncodeOverrides, GpuProfile, LiveSettings,
+    ProfileSet,
 };
 use nyxov_encode::{BackendPreference, Container, DEFAULT_AUDIO_BITRATE, Snapshot, StreamParams};
 
@@ -389,7 +390,8 @@ pub struct Daemon {
     /// This daemon, for the threads it starts.
     me: Weak<Daemon>,
     config: Config,
-    save_dir: PathBuf,
+    /// The settings that `Request::SetLive` changes.
+    live: Mutex<LiveSettings>,
     spec: Result<PipelineSpec, String>,
     /// The `Info` answer. The hotkey part is in `hotkey`.
     info: DaemonInfo,
@@ -442,7 +444,7 @@ impl Daemon {
         };
         Arc::new_cyclic(|me| Self {
             me: me.clone(),
-            save_dir: opts.config.resolved_save_dir(),
+            live: Mutex::new(opts.config.live()),
             config: opts.config.clone(),
             spec,
             info,
@@ -500,8 +502,8 @@ impl Daemon {
         }
     }
 
-    pub fn save_dir(&self) -> &Path {
-        &self.save_dir
+    pub fn save_dir(&self) -> PathBuf {
+        lock(&self.live).save_dir.clone()
     }
 
     /// The folder for a new clip or recording: `save_dir`, or with
@@ -509,8 +511,12 @@ impl Daemon {
     /// window's app, else the running allowlist app, else the loudest app
     /// track of `buffer`, else `Desktop`.
     fn target_dir(&self, buffer: Option<&BufferHandle>) -> PathBuf {
-        if !self.config.organize_by_game {
-            return self.save_dir.clone();
+        let (save_dir, organize) = {
+            let live = lock(&self.live);
+            (live.save_dir.clone(), live.organize_by_game)
+        };
+        if !organize {
+            return save_dir;
         }
         let game = focus::focused_game()
             .or_else(|| match &self.config.capture {
@@ -524,8 +530,7 @@ impl Daemon {
             })
             .or_else(|| buffer.and_then(BufferHandle::loudest_app));
         log::info!("game: {}", game.as_deref().unwrap_or("none"));
-        self.save_dir
-            .join(focus::folder_name(game.as_deref().unwrap_or_default()))
+        save_dir.join(focus::folder_name(game.as_deref().unwrap_or_default()))
     }
 
     /// True when the state wants a running pipeline.
@@ -787,7 +792,7 @@ impl Daemon {
         let (snap, streams) =
             first_snapshot(live.as_ref(), retained.as_ref()).ok_or("the replay buffer is empty")?;
         let dir = self.target_dir(live.as_ref().or(retained.as_ref()));
-        let container = self.config.container;
+        let container = lock(&self.live).container;
         let started = Instant::now();
         let worker = std::thread::Builder::new()
             .name("nyxov-save".into())
@@ -916,8 +921,9 @@ impl Daemon {
 
     /// The save sound, `Off` when `save_cue` is off.
     fn cue_sound(&self) -> CueSound {
-        if self.config.save_cue {
-            self.config.cue_sound
+        let live = lock(&self.live);
+        if live.save_cue {
+            live.cue_sound
         } else {
             CueSound::Off
         }
@@ -935,8 +941,11 @@ impl Daemon {
     }
 
     fn cue(&self, path: &Path) {
-        let (sound, notify, volume) =
-            (self.cue_sound(), self.config.notify, self.config.cue_volume);
+        let (notify, volume) = {
+            let live = lock(&self.live);
+            (live.notify, live.cue_volume)
+        };
+        let sound = self.cue_sound();
         // Unit tests save clips: no real sound or desktop notification from them.
         if cfg!(test) || (sound == CueSound::Off && !notify) {
             return;
@@ -1000,8 +1009,12 @@ impl Daemon {
                 self.set_paused(false);
                 Response::Ok
             }
-            Request::PreviewCue(sound) => self.preview_cue(*sound, self.config.cue_volume),
+            Request::PreviewCue(sound) => self.preview_cue(*sound, lock(&self.live).cue_volume),
             Request::PreviewCueAt(sound, volume) => self.preview_cue(*sound, *volume),
+            Request::SetLive(config) => {
+                *lock(&self.live) = config.clone();
+                Response::Ok
+            }
             Request::Toggle => {
                 self.toggle_paused();
                 Response::Status(self.status())
@@ -1532,6 +1545,23 @@ mod tests {
             ..Config::default()
         });
         assert_eq!(d.cue_sound(), CueSound::Off);
+    }
+
+    #[test]
+    fn set_live_changes_the_save_sound_and_folder() {
+        let d = synthetic_daemon(Config::default());
+        let live = Config {
+            save_cue: false,
+            save_dir: "/live/clips".into(),
+            ..Config::default()
+        };
+        assert_eq!(
+            d.handle_request(&Request::SetLive(live.live())),
+            Response::Ok
+        );
+        assert_eq!(d.cue_sound(), CueSound::Off);
+        assert_eq!(d.save_dir(), PathBuf::from("/live/clips"));
+        assert!(!d.restart_requested());
     }
 
     #[test]

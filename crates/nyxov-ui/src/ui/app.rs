@@ -1009,18 +1009,24 @@ impl NyxovApp {
     fn apply_config(&mut self, config: Config, finish: bool, cx: &mut Context<Self>) {
         self.opts.save_dir = config.resolved_save_dir();
         self.opts.hotkey = config.hotkey.save_clip.clone();
+        // A config that failed to load says nothing about what the daemon runs.
+        let restart = self.opts.config_error.is_some() || self.opts.config.restart_needed(&config);
+        let live = Request::SetLive(config.live());
         self.opts.config = config;
         self.opts.config_error = None;
         self.rescan(cx);
         match &self.daemon {
             DaemonState::Running(_) => {
-                self.start_at = Some(Instant::now());
-                self.info = None;
+                if restart {
+                    self.start_at = Some(Instant::now());
+                    self.info = None;
+                }
                 let socket = self.opts.socket.clone();
+                let req = if restart { Request::Restart } else { live };
                 cx.background_executor()
                     .spawn(async move {
-                        if let Err(e) = daemon::request(&socket, &Request::Restart) {
-                            log::warn!("daemon restart: {e}");
+                        if let Err(e) = daemon::request(&socket, &req) {
+                            log::warn!("daemon config: {e}");
                         }
                     })
                     .detach();

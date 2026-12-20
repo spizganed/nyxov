@@ -1394,6 +1394,11 @@ impl Setup {
         cx.notify();
     }
 
+    /// True when saving the draft restarts the running daemon.
+    pub fn restarts_daemon(&self) -> bool {
+        self.daemon_running && self.saved.restart_needed(&self.draft)
+    }
+
     /// Drop the changes of the draft.
     pub fn discard(&mut self, cx: &mut Context<Self>) {
         self.draft = self.saved.clone();

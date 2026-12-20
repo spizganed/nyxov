@@ -17,7 +17,9 @@ pub mod profile;
 pub mod redact;
 pub mod report;
 
-pub use config::{CaptureMode, Config, ContainerKind, CueSound, EncodeOverrides, HotkeyConfig};
+pub use config::{
+    CaptureMode, Config, ContainerKind, CueSound, EncodeOverrides, HotkeyConfig, LiveSettings,
+};
 pub use profile::{
     Architecture, GpuProfile, ProfileError, ProfileSet, Recommended, Vendor, cap_resolution,
     effective_b_frames, parse_max_resolution,

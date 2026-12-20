@@ -252,6 +252,21 @@ pub struct Config {
     pub debug: DebugConfig,
 }
 
+/// The settings that apply without a daemon restart, sent by
+/// `Request::SetLive`. A plain struct: `Config` has `skip_serializing_if`
+/// fields, which `postcard` cannot read back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LiveSettings {
+    /// The clip folder, resolved (`~/` expanded).
+    pub save_dir: PathBuf,
+    pub organize_by_game: bool,
+    pub container: ContainerKind,
+    pub save_cue: bool,
+    pub cue_sound: CueSound,
+    pub cue_volume: u8,
+    pub notify: bool,
+}
+
 /// The `[debug]` table. A key that is not set changes nothing.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -334,6 +349,36 @@ impl fmt::Display for ConfigError {
 impl std::error::Error for ConfigError {}
 
 impl Config {
+    /// True when `new` changes a setting that only a restart of the daemon
+    /// applies. The save folder, `organize_by_game`, the container and the
+    /// save sound and notification apply live (`Request::SetLive`).
+    pub fn restart_needed(&self, new: &Config) -> bool {
+        let live = Config {
+            save_dir: self.save_dir.clone(),
+            organize_by_game: self.organize_by_game,
+            container: self.container,
+            save_cue: self.save_cue,
+            cue_sound: self.cue_sound,
+            cue_volume: self.cue_volume,
+            notify: self.notify,
+            ..new.clone()
+        };
+        live != *self
+    }
+
+    /// The settings that apply live.
+    pub fn live(&self) -> LiveSettings {
+        LiveSettings {
+            save_dir: self.resolved_save_dir(),
+            organize_by_game: self.organize_by_game,
+            container: self.container,
+            save_cue: self.save_cue,
+            cue_sound: self.cue_sound,
+            cue_volume: self.cue_volume,
+            notify: self.notify,
+        }
+    }
+
     /// Parse TOML text.
     pub fn from_toml(text: &str) -> Result<Self, toml::de::Error> {
         toml::from_str(text)
@@ -705,6 +750,31 @@ mod tests {
             let c = Config::from_toml(&format!("[debug]\n{bad}\n")).unwrap();
             assert!(c.validate().unwrap_err().contains("debug."), "{bad}");
         }
+    }
+
+    #[test]
+    fn only_pipeline_settings_need_a_restart() {
+        let old = Config::default();
+        assert!(!old.restart_needed(&old.clone()));
+        let live = Config {
+            save_dir: "/elsewhere".into(),
+            organize_by_game: !old.organize_by_game,
+            container: ContainerKind::Mp4,
+            save_cue: !old.save_cue,
+            cue_sound: CueSound::Click,
+            cue_volume: 5,
+            notify: !old.notify,
+            ..old.clone()
+        };
+        assert!(!old.restart_needed(&live));
+        let buffer = Config {
+            buffer_seconds: Some(12),
+            ..old.clone()
+        };
+        assert!(old.restart_needed(&buffer));
+        let mut hotkey = old.clone();
+        hotkey.hotkey.toggle_buffer = "Alt+F9".into();
+        assert!(old.restart_needed(&hotkey));
     }
 
     #[test]

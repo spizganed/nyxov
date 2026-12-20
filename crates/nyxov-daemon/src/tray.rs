@@ -294,7 +294,7 @@ fn run(daemon: &Arc<Daemon>) {
             } else if id == ui.id() {
                 spawn_ui();
             } else if id == folder.id() {
-                open_folder(daemon.save_dir());
+                open_folder(&daemon.save_dir());
             } else if id == quit.id() {
                 close_ui();
                 daemon.request_stop();

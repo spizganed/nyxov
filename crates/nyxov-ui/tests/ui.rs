@@ -1212,6 +1212,57 @@ async fn wayland_portal_owns_the_keys_it_bound(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn only_pipeline_settings_restart_the_daemon(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let (handle, app) = recording_settings(dir.path(), cache.path(), cx).await;
+    let info = nyxov_core::ipc::StatusInfo {
+        buffering: true,
+        paused: false,
+        halted: false,
+        buffer_seconds: 60,
+        retained_seconds: 0,
+        drops: 0,
+        hotkey_hint: None,
+        recording: false,
+        recording_seconds: 0,
+        recording_path: None,
+    };
+    cx.update(|cx| {
+        app.update(cx, |app, cx| app.on_daemon(DaemonState::Running(info), cx));
+    });
+    let setup = setup_of(&app, cx);
+    cx.update(|cx| assert!(!setup.read(cx).restarts_daemon(), "no change"));
+    // The save sound applies live.
+    cx.update_window(handle, |_, window, cx| {
+        window.click(("settings-category", 2usize), cx);
+        window.render_frame(cx);
+        window.scroll(
+            "settings-content",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-2000.))),
+            cx,
+        );
+        window.render_frame(cx);
+        window.click(("cue-sound", 1usize), cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.update(|cx| {
+        assert!(setup.read(cx).is_dirty());
+        assert!(!setup.read(cx).restarts_daemon());
+    });
+    // The replay length needs a restart.
+    cx.update_window(handle, |_, window, cx| {
+        window.click(("settings-category", 0usize), cx);
+        window.render_frame(cx);
+        window.click(("buffer", 1usize), cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.update(|cx| assert!(setup.read(cx).restarts_daemon()));
+}
+
+#[gpui_kit::test]
 async fn saving_card_phase_3_3_keys_round_trip(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();

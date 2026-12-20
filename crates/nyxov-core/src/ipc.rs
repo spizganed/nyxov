@@ -56,6 +56,10 @@ pub enum Request {
     PreviewCue(crate::config::CueSound),
     /// `PreviewCue` at a volume in percent (0-100), for the unsaved slider.
     PreviewCueAt(crate::config::CueSound, u8),
+    /// Apply the settings that need no restart (see
+    /// `Config::restart_needed`): save folder, container, save sound,
+    /// volume and notification. The daemon answers `Ok`.
+    SetLive(crate::config::LiveSettings),
 }
 
 /// The editor state that a Shrink job applies before the size target.
@@ -624,6 +628,7 @@ mod tests {
             Request::PreviewCue(crate::config::CueSound::SoftPop),
             Request::PreviewCue(crate::config::CueSound::Off),
             Request::PreviewCueAt(crate::config::CueSound::Click, 35),
+            Request::SetLive(crate::config::Config::default().live()),
             Request::ConfigureShortcuts,
             Request::Shutdown,
             Request::Info,

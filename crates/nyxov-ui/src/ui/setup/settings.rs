@@ -2133,7 +2133,7 @@ impl Setup {
                 .child(
                     Button::new("settings-save")
                         .primary()
-                        .label(if self.daemon_running {
+                        .label(if self.restarts_daemon() {
                             t("Save & Restart Daemon (Ctrl+S)")
                         } else {
                             t("Save (Ctrl+S)")
