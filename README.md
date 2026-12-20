@@ -74,7 +74,7 @@ Below: goals, features, benchmarks, privacy, install options, the command line a
 **App**
 - **Setup wizard** on first launch: language, theme, capture, audio, GPU, save key and startup.
 - **18 languages**, picked from your system language or by hand.
-- **3 themes:** OLED, Dark (the default) and Light, with an accent colour of your choice. Settings has 5 categories.
+- **3 themes:** OLED (the default), Dark and Light, with an accent colour of your choice. Settings has 5 categories.
 - **Tray icon**, start with your desktop session, and signed in-app updates.
 - **CLI** for scripts and compositor keybinds.
 

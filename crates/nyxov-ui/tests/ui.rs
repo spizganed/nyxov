@@ -402,7 +402,7 @@ async fn theme_action_changes_the_look(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     let (handle, _app) = open(options(dir.path(), cache.path()), cx).await;
-    cx.update(|cx| assert_eq!(Look::global(cx).theme, ThemeName::Dark));
+    cx.update(|cx| assert_eq!(Look::global(cx).theme, ThemeName::Oled));
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         window.dispatch_action(Box::new(ThemeLight), cx);
