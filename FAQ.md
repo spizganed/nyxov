@@ -6,21 +6,24 @@
 - The details are for advanced users. Terms are explained in brackets the first time.
 - **(not tested yet)** means we built it but have not run it on real hardware. Everything else here was tested. The test PC is one Ryzen 5 5600X with an RTX 2060 (Windows 11 and CachyOS).
 - Numbers come from [docs/BENCHMARKS.md](docs/BENCHMARKS.md). **(not measured yet)** means no number exists.
+- **Windows:** and **Linux:** mark parts that differ per system. A contents entry with (Windows) or (Linux) only applies to that system. Unmarked answers apply to both.
 - Known problems with workarounds: [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
 
 ## Contents
 
 1. [Getting started](#1-getting-started)
+   - [Windows quick start](#windows-quick-start) (Windows)
+   - [Linux quick start](#linux-quick-start) (Linux)
    - [Where are my clips?](#where-are-my-clips)
    - [How long is the replay?](#how-long-is-the-replay)
    - [How do I change the keys?](#how-do-i-change-the-keys)
-   - [How do I set the save key on my desktop?](#how-do-i-set-the-save-key-on-my-desktop)
+   - [How do I set the save key on my desktop?](#how-do-i-set-the-save-key-on-my-desktop) (Linux; Windows needs nothing)
    - [How do I turn it off or uninstall it?](#how-do-i-turn-it-off-or-uninstall-it)
 2. [Recording and clips](#2-recording-and-clips)
    - [What is the difference between saving a clip and a full recording?](#what-is-the-difference-between-saving-a-clip-and-a-full-recording)
    - [Why are clips MP4 and recordings MKV?](#why-are-clips-mp4-and-recordings-mkv)
    - [Can I record only one game?](#can-i-record-only-one-game)
-   - [Why does it ask to share my screen on Linux?](#why-does-it-ask-to-share-my-screen-on-linux)
+   - [Why does it ask to share my screen on Linux?](#why-does-it-ask-to-share-my-screen-on-linux) (Linux)
    - [Why are there no in-game overlays?](#why-are-there-no-in-game-overlays)
    - [Can Nyxov save clips on kills, or name clips after the game event?](#can-nyxov-save-clips-on-kills-or-name-clips-after-the-game-event)
 3. [Sound](#3-sound)
@@ -35,8 +38,8 @@
    - [How does Nyxov compare to Medal, the NVIDIA App, SteelSeries GG and OBS?](#how-does-nyxov-compare-to-medal-the-nvidia-app-steelseries-gg-and-obs)
 6. [Graphics cards and systems](#6-graphics-cards-and-systems)
    - [Which GPUs are supported?](#which-gpus-are-supported)
-   - [Which Linux distros and desktop environments are supported?](#which-linux-distros-and-desktop-environments-are-supported)
-   - [How does Nyxov work on Windows?](#how-does-nyxov-work-on-windows)
+   - [Which Linux distros and desktop environments are supported?](#which-linux-distros-and-desktop-environments-are-supported) (Linux)
+   - [How does Nyxov work on Windows?](#how-does-nyxov-work-on-windows) (Windows)
 7. [Privacy and safety](#7-privacy-and-safety)
    - [Privacy and uploads](#privacy-and-uploads)
    - [What is the license?](#what-is-the-license)
@@ -55,11 +58,32 @@
 
 ## 1. Getting started
 
+### Windows quick start
+
+**TL;DR:** Run the installer, press `Alt+F10` to save a clip, find it in `Videos\Nyxov`.
+
+- Install: download `Nyxov-<ver>-windows-x64-setup.exe` from [GitHub Releases](https://github.com/spizganed/nyxov/releases/latest) and run it. It installs for your user only, with no admin rights.
+- First run: the setup wizard asks for language, theme, capture, audio, GPU, save key and startup. Nyxov then sits in the tray.
+- Keys: `Alt+F10` saves a clip, `Alt+F8` pauses the buffer, `Alt+F7` starts and stops a full recording.
+- Clips: `Videos\Nyxov`, and in the Nyxov window.
+
+### Linux quick start
+
+**TL;DR:** Run the AppImage, press `Alt+F10` to save a clip (set the key once on GNOME, Hyprland and sway), find it in `~/Videos/Nyxov`.
+
+- Install: download the AppImage from [GitHub Releases](https://github.com/spizganed/nyxov/releases/latest), then `chmod +x Nyxov-*.AppImage && ./Nyxov-*.AppImage`. It adds Nyxov to your app menu on the first start. Packages (`.deb`, `.rpm`, Arch `PKGBUILD`): [README](README.md#install).
+- First run: the setup wizard asks for language, theme, capture, audio, GPU, save key and startup. On Wayland, a screen-share dialog appears once ([why](#why-does-it-ask-to-share-my-screen-on-linux)).
+- Keys: `Alt+F10`, `Alt+F8` and `Alt+F7` as on Windows. GNOME uses `Alt+F9`, `Alt+F11` and `Alt+F12`. Some desktops need the key set once: [How do I set the save key on my desktop?](#how-do-i-set-the-save-key-on-my-desktop).
+- Clips: `~/Videos/Nyxov`, and in the Nyxov window.
+
 ### Where are my clips?
 
 **TL;DR:** In the `Nyxov` folder inside your Videos folder (`Videos/Nyxov`), and in the Nyxov window.
 
-Open the Nyxov window to browse, trim, shrink and share them. Change the folder in Settings (clip folder) or with `save_dir` in `config.toml`. Clips are named by date and time. On Windows the folder follows your Videos folder, which OneDrive may move.
+Open the Nyxov window to browse, trim, shrink and share them. Change the folder in Settings (clip folder) or with `save_dir` in `config.toml`. Clips are named by date and time.
+
+- **Windows:** the folder follows your Videos folder, which OneDrive may move.
+- **Linux:** always `~/Videos/Nyxov` by default.
 
 ### How long is the replay?
 
@@ -71,18 +95,24 @@ The default comes from the profile for your GPU (`profiles/gpus/*.toml`, 60 s). 
 
 **TL;DR:** Open Settings and click **Change shortcut**. On some Linux desktops you set the key in the desktop instead.
 
-Defaults: `Alt+F10` saves a clip, `Alt+F8` pauses or resumes the replay buffer, `Alt+F7` starts or stops a full recording. On GNOME they are `Alt+F9`, `Alt+F11` and `Alt+F12`. On Wayland your desktop owns global keys, so each desktop needs its own steps: [the next question](#how-do-i-set-the-save-key-on-my-desktop).
+Defaults: `Alt+F10` saves a clip, `Alt+F8` pauses or resumes the replay buffer, `Alt+F7` starts or stops a full recording.
+
+- **Windows:** these defaults, changed in Settings.
+- **Linux:** the same on KDE, Hyprland, sway, Cinnamon and X11. On GNOME they are `Alt+F9`, `Alt+F11` and `Alt+F12`. On Wayland your desktop owns global keys, so each desktop needs its own steps: [the next question](#how-do-i-set-the-save-key-on-my-desktop).
 
 ### How do I set the save key on my desktop?
 
 **TL;DR:** Windows, X11 and KDE need nothing. On GNOME, Hyprland and sway you add one line or shortcut once.
 
+**Windows:** Nyxov registers the key with `RegisterHotKey`. Nothing to set.
+
+**Linux:**
+
 - KDE Plasma: the `GlobalShortcuts` portal (the desktop's own key service) binds `Alt+F10`. Click **Change shortcut** in Nyxov Settings (or change it in Plasma System Settings).
 - GNOME: the portal binds the key. It needs `gnome-control-center`. Without it, bind `nyxov clip` in Settings > Keyboard. GNOME uses `Alt+F10` for "Toggle maximization", so the default save key on GNOME is `Alt+F9`. GNOME also uses `Alt+F7` and `Alt+F8` for move and resize, so the toggle keys default to `Alt+F11` (buffer) and `Alt+F12` (recording) there. If your save key is a GNOME shortcut, the app footer and `nyxov doctor` show a warning. Pick another key in Nyxov, or remove that shortcut in Settings > Keyboard > Keyboard Shortcuts. In our GNOME 51 test the portal bound the keys but GNOME did not pass the key presses on; a shortcut that runs `nyxov clip` in Settings > Keyboard worked.
 - Hyprland: add `hl.bind("ALT + F10", hl.dsp.global("io.github.spizganed.Nyxov:save-clip"))` to `hyprland.lua` (Hyprland 0.57 and newer), or `bind = ALT, F10, global, io.github.spizganed.Nyxov:save-clip` to `hyprland.conf` (older versions).
 - sway: add `bindsym Alt+F10 exec nyxov clip` to the sway config. sway has no `GlobalShortcuts` portal.
-- X11: Nyxov grabs the key itself.
-- Windows: Nyxov registers the key with `RegisterHotKey`.
+- X11 (Cinnamon): Nyxov grabs the key itself.
 - Other desktops: bind `nyxov clip` in the desktop shortcut settings. Or set `evdev = true` under `[hotkey]` and join the `input` group. Nyxov then reads the key from `/dev/input/event*`.
 
 When no key is bound, `nyxov-ui` shows "Save key not bound" and the bind line for your desktop. `nyxov doctor` shows the `GlobalShortcuts` state. More: [docs/INSTALL.md](docs/INSTALL.md#save-key-per-desktop).
@@ -93,10 +123,12 @@ When no key is bound, `nyxov-ui` shows "Save key not bound" and the bind line fo
 
 - Pause: `Alt+F8` (`Alt+F11` on GNOME), the tray icon, or `nyxov pause` (`nyxov resume` starts it again). The buffer stops recording while paused.
 - Do not start with the PC: change **Start with system** in Settings > Recording.
-- Uninstall, Windows: Settings, Apps, Nyxov, Uninstall.
-- Uninstall, AppImage: Settings, Setup, Remove Nyxov from this PC.
-- Uninstall, packages: `sudo pacman -R nyxov`, `sudo apt remove nyxov` or `sudo dnf remove nyxov`.
-- Clips and settings are never deleted: they stay in your clips folder and in `~/.config/nyxov`. The files an AppImage leaves behind, when you remove it by hand, are listed in the [README](README.md#uninstall).
+- **Windows:** Settings, Apps, Nyxov, Uninstall. Settings stay in `%APPDATA%\nyxov`.
+- **Linux:**
+  - AppImage: Settings, Setup, Remove Nyxov from this PC. By hand: [README](README.md#uninstall).
+  - Packages: `sudo pacman -R nyxov`, `sudo apt remove nyxov` or `sudo dnf remove nyxov`.
+  - Settings stay in `~/.config/nyxov`.
+- Clips are never deleted: they stay in your clips folder.
 
 ## 2. Recording and clips
 
@@ -165,7 +197,7 @@ The default microphone goes on a separate **Mic** track, so you can mute it in t
 - With `audio_split = false` every app is in the Game track.
 - The player plays the `All` track first, so a clip is not silent just because the Game track is.
 - A track with no sound stays silent but continuous, so audio and video keep in sync.
-- Windows 10 is not supported: per-app tracks need Windows 11 ([KNOWN_ISSUES.md](KNOWN_ISSUES.md)).
+- **Windows:** Windows 10 is not supported: per-app tracks need Windows 11 ([KNOWN_ISSUES.md](KNOWN_ISSUES.md)).
 - Still silent? Press **Copy report** (see [How do I report a bug?](#how-do-i-report-a-bug)).
 
 ## 4. Sharing and file size
