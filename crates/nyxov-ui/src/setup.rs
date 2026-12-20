@@ -333,7 +333,11 @@ impl From<&DaemonInfo> for GpuReport {
 /// and closes a small encoder), the profile pick and the B-frame limit.
 pub fn probe_gpu() -> GpuReport {
     let gpus = nyxov_core::gpu::probe_system();
-    let (picked, caps) = nyxov_encode::select_gpu(&gpus, nyxov_core::gpu::pick_gpu(&gpus), false);
+    let (picked, caps) = nyxov_encode::select_gpu(
+        &gpus,
+        nyxov_core::gpu::auto_gpu(&gpus, nyxov_core::gpu::display_gpu()),
+        false,
+    );
     let vendor = picked.and_then(|g| g.vendor());
     let set = nyxov_core::ProfileSet::builtin();
     let recommended =
@@ -386,46 +390,68 @@ pub fn gpu_label(gpu: &PciGpu) -> String {
     }
 }
 
-/// The choices of the GPU selector: the config `gpu` value and the label.
-/// Auto first; iGPU when an integrated GPU with an encoder sits next to
-/// another GPU, or the config says so; then each GPU by PCI id. A PCI id
-/// in the config that no GPU has stays a choice, so it shows.
-pub fn gpu_choices(gpus: &[PciGpu], current: Option<&str>) -> Vec<(Option<String>, String)> {
-    let known: Vec<&PciGpu> = gpus.iter().filter(|g| g.vendor().is_some()).collect();
-    let choice = GpuChoice::parse(current);
-    let mut out = vec![(None, crate::i18n::t("Auto").to_string())];
-    let igpu = known.len() > 1 && known.iter().any(|g| !g.is_discrete() && g.has_encoder());
-    if igpu || choice == GpuChoice::Igpu {
-        out.push((Some("igpu".into()), "iGPU".into()));
+/// A GPU for the Encoder control: vendor and product name, for example
+/// `NVIDIA GeForce RTX 2060 Rev. A`. The PCI id stands in for an unknown
+/// name.
+pub fn gpu_title(gpu: &PciGpu) -> String {
+    let vendor = gpu.vendor().map_or("GPU", vendor_label);
+    let name = nyxov_core::gpu::gpu_name(gpu).unwrap_or_else(|| gpu.pci_id());
+    if gpu.is_discrete() {
+        format!("{vendor} {name}")
+    } else {
+        crate::i18n::tf("{0} {1} (integrated)", &[&vendor, &name])
     }
-    for g in &known {
-        let twins = known.iter().filter(|o| o.vendor() == g.vendor()).count() > 1;
-        let label = match g.vendor() {
-            Some(v) if !twins => vendor_label(v).to_string(),
-            _ => g.pci_id(),
-        };
-        out.push((Some(g.pci_id()), label));
+}
+
+/// One value of the Encoder control: the config `gpu` value and whether
+/// the CPU encodes (`encode.software`).
+pub type EncoderValue = (Option<String>, bool);
+
+/// The choices of the Encoder control: Auto, each GPU, then the CPU. An
+/// `igpu` value or a PCI id in the config that no GPU has stays a choice,
+/// so it shows.
+pub fn encoder_choices(gpus: &[PciGpu], current: Option<&str>) -> Vec<(EncoderValue, String)> {
+    let mut out = vec![((None, false), crate::i18n::t("Auto").to_string())];
+    let choice = GpuChoice::parse(current);
+    if choice == GpuChoice::Igpu {
+        out.push(((Some("igpu".into()), false), "iGPU".into()));
+    }
+    for g in gpus.iter().filter(|g| g.vendor().is_some()) {
+        out.push(((Some(g.pci_id()), false), gpu_title(g)));
     }
     if let (GpuChoice::Pci(..), Some(v)) = (choice, current)
-        && gpu_choice_index(&out, current).is_none()
+        && encoder_index(&out, current, false).is_none()
     {
-        out.push((
-            Some(v.trim().to_ascii_lowercase()),
-            v.trim().to_ascii_lowercase(),
-        ));
+        let v = v.trim().to_ascii_lowercase();
+        out.push(((Some(v.clone()), false), v));
     }
+    out.push(((None, true), "CPU (libx264)".into()));
     out
 }
 
-/// The choice of `gpu_choices` that the config `gpu` value selects.
-pub fn gpu_choice_index(
-    choices: &[(Option<String>, String)],
-    current: Option<&str>,
+/// Apply a choice of `encoder_choices` to the config. The CPU leaves the
+/// GPU value alone.
+pub fn set_encoder(config: &mut Config, gpu: Option<String>, cpu: bool) {
+    config.encode.software = cpu;
+    if !cpu {
+        config.gpu = gpu;
+    }
+}
+
+/// The choice of `encoder_choices` that the config selects. The CPU wins
+/// over the GPU value.
+pub fn encoder_index(
+    choices: &[(EncoderValue, String)],
+    gpu: Option<&str>,
+    software: bool,
 ) -> Option<usize> {
-    let want = GpuChoice::parse(current);
+    if software {
+        return choices.iter().position(|((_, cpu), _)| *cpu);
+    }
+    let want = GpuChoice::parse(gpu);
     choices
         .iter()
-        .position(|(v, _)| GpuChoice::parse(v.as_deref()) == want)
+        .position(|((v, cpu), _)| !cpu && GpuChoice::parse(v.as_deref()) == want)
 }
 
 /// A readable name of a profile generation.
@@ -842,7 +868,7 @@ mod tests {
     }
 
     #[test]
-    fn gpu_choices_list_auto_igpu_and_each_gpu() {
+    fn encoder_choices_list_auto_each_gpu_and_cpu() {
         let uhd = PciGpu {
             vendor_id: 0x8086,
             device_id: 0x9bc5,
@@ -853,21 +879,30 @@ mod tests {
             device_id: 0x2684,
             vram_bytes: None,
         };
-        let c = gpu_choices(&[uhd, rtx], None);
-        let values: Vec<Option<&str>> = c.iter().map(|(v, _)| v.as_deref()).collect();
+        let c = encoder_choices(&[uhd, rtx], None);
+        let values: Vec<(Option<&str>, bool)> =
+            c.iter().map(|((v, cpu), _)| (v.as_deref(), *cpu)).collect();
         assert_eq!(
             values,
-            [None, Some("igpu"), Some("8086:9bc5"), Some("10de:2684")]
+            [
+                (None, false),
+                (Some("8086:9bc5"), false),
+                (Some("10de:2684"), false),
+                (None, true)
+            ]
         );
-        assert_eq!(c[3].1, "NVIDIA");
-        assert_eq!(gpu_choice_index(&c, None), Some(0));
-        assert_eq!(gpu_choice_index(&c, Some("IGPU")), Some(1));
-        assert_eq!(gpu_choice_index(&c, Some("10DE:2684")), Some(3));
-        // One GPU: no iGPU choice.
-        assert_eq!(gpu_choices(&[rtx], None).len(), 2);
-        // A GPU that is gone stays a choice.
-        let c = gpu_choices(&[rtx], Some("1002:73bf"));
-        assert_eq!(gpu_choice_index(&c, Some("1002:73bf")), Some(2));
+        assert!(c[2].1.starts_with("NVIDIA "));
+        assert_eq!(c[3].1, "CPU (libx264)");
+        assert_eq!(encoder_index(&c, None, false), Some(0));
+        assert_eq!(encoder_index(&c, Some("10DE:2684"), false), Some(2));
+        // The CPU wins over a GPU value.
+        assert_eq!(encoder_index(&c, Some("10DE:2684"), true), Some(3));
+        // `igpu` and a GPU that is gone stay choices.
+        let c = encoder_choices(&[rtx], Some("igpu"));
+        assert_eq!(encoder_index(&c, Some("igpu"), false), Some(1));
+        let c = encoder_choices(&[rtx], Some("1002:73bf"));
+        assert_eq!(encoder_index(&c, Some("1002:73bf"), false), Some(2));
+        assert_eq!(c.len(), 4);
         assert_eq!(gpu_label(&uhd), "Intel 8086:9bc5 (integrated)");
         assert_eq!(encoder_label(Some(Vendor::Nvidia), false), "NVENC");
         assert_eq!(encoder_label(Some(Vendor::Nvidia), true), "libx264 (CPU)");

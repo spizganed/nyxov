@@ -741,14 +741,19 @@ impl Daemon {
     fn status_hint(&self) -> Option<String> {
         let hotkey = lock(&self.hotkey).hint.clone();
         let cpu = matches!(&self.spec, Ok(s) if s.preference == BackendPreference::Software
-            && matches!(s.source, Source::Capture))
-            && !self.config.encode.software;
+            && matches!(s.source, Source::Capture));
         if !cpu {
             return hotkey;
         }
-        let warn = nyxov_core::i18n::t(
-            "No GPU encoder opened, so Nyxov records on the CPU (libx264). This costs game FPS. Run nyxov doctor and report your GPU.",
-        );
+        let warn = if self.config.encode.software {
+            nyxov_core::i18n::t(
+                "Encoder is set to CPU, so Nyxov records on the CPU (libx264). This costs game FPS.",
+            )
+        } else {
+            nyxov_core::i18n::t(
+                "No GPU encoder opened, so Nyxov records on the CPU (libx264). This costs game FPS. Run nyxov doctor and report your GPU.",
+            )
+        };
         Some(match hotkey {
             Some(h) => format!("{warn} {h}"),
             None => warn.to_string(),

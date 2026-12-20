@@ -5,6 +5,7 @@
 //! through FFmpeg). Its result, [`EncoderCaps`], comes in here as plain data.
 
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
 
 use crate::profile::{GpuProfile, ProfileSet, Vendor};
 
@@ -381,12 +382,128 @@ pub fn ranked_gpus(gpus: &[PciGpu]) -> Vec<&PciGpu> {
     out
 }
 
+/// The Auto pick. One GPU: that one. Several: the GPU that drives the
+/// captured output (`display`, see [`display_gpu`]) when it has an encoder,
+/// so frames need no copy between GPUs; else [`pick_gpu`].
+pub fn auto_gpu(gpus: &[PciGpu], display: Option<(u16, u16)>) -> Option<&PciGpu> {
+    display
+        .and_then(|d| {
+            gpus.iter().find(|g| {
+                g.vendor().is_some() && g.has_encoder() && (g.vendor_id, g.device_id) == d
+            })
+        })
+        .or_else(|| pick_gpu(gpus))
+}
+
+/// The GPU that drives the display, from the DRM connectors under
+/// `drm_root`: the one GPU with a connected output. `None` when no GPU or
+/// several have one (a laptop with an external monitor on the other GPU).
+pub fn display_gpu_in(drm_root: &Path) -> Option<(u16, u16)> {
+    let mut found: Option<(u16, u16)> = None;
+    for e in std::fs::read_dir(drm_root).ok()?.flatten() {
+        let name = e.file_name().into_string().ok()?;
+        let Some((card, _)) = name.split_once('-') else {
+            continue;
+        };
+        let connected =
+            std::fs::read_to_string(e.path().join("status")).is_ok_and(|s| s.trim() == "connected");
+        let read = |f: &str| {
+            std::fs::read_to_string(drm_root.join(card).join("device").join(f))
+                .ok()
+                .and_then(|t| parse_hex(&t))
+        };
+        if connected && let (Some(v), Some(d)) = (read("vendor"), read("device")) {
+            match found {
+                Some(f) if f != (v, d) => return None,
+                _ => found = Some((v, d)),
+            }
+        }
+    }
+    found
+}
+
+/// [`display_gpu_in`] on the system. Linux only; elsewhere `None`.
+pub fn display_gpu() -> Option<(u16, u16)> {
+    #[cfg(target_os = "linux")]
+    {
+        display_gpu_in(Path::new("/sys/class/drm"))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
+/// The product name of a GPU, such as `GeForce RTX 2060 Rev. A`. Linux
+/// reads `pci.ids`, Windows the DXGI description. `None` when unknown.
+pub fn gpu_name(gpu: &PciGpu) -> Option<String> {
+    type Names = Vec<((u16, u16), Option<String>)>;
+    static CACHE: Mutex<Names> = Mutex::new(Vec::new());
+    let id = (gpu.vendor_id, gpu.device_id);
+    let mut cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((_, name)) = cache.iter().find(|(i, _)| *i == id) {
+        return name.clone();
+    }
+    let name = read_gpu_name(gpu);
+    cache.push((id, name.clone()));
+    name
+}
+
+fn read_gpu_name(gpu: &PciGpu) -> Option<String> {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
+        let factory = unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }.ok()?;
+        for idx in 0.. {
+            let adapter = unsafe { factory.EnumAdapters1(idx) }.ok()?;
+            let Ok(desc) = (unsafe { adapter.GetDesc1() }) else {
+                continue;
+            };
+            if (desc.VendorId as u16, desc.DeviceId as u16) == (gpu.vendor_id, gpu.device_id) {
+                let n = &desc.Description;
+                let n = String::from_utf16_lossy(&n[..n.iter().position(|&c| c == 0)?]);
+                return Some(n.trim().to_string()).filter(|n| !n.is_empty());
+            }
+        }
+        None
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        const PATHS: [&str; 3] = [
+            "/usr/share/hwdata/pci.ids",
+            "/usr/share/misc/pci.ids",
+            "/usr/share/pci.ids",
+        ];
+        let text = PATHS.iter().find_map(|p| std::fs::read_to_string(p).ok())?;
+        pci_ids_name(&text, gpu.vendor_id, gpu.device_id)
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+/// The device name in `pci.ids` text: the part in brackets when there is
+/// one (`TU106 [GeForce RTX 2060 Rev. A]` gives `GeForce RTX 2060 Rev. A`).
+fn pci_ids_name(text: &str, vendor: u16, device: u16) -> Option<String> {
+    let vendor_line = format!("{vendor:04x}  ");
+    let device_line = format!("\t{device:04x}  ");
+    let mut lines = text.lines().skip_while(|l| !l.starts_with(&vendor_line));
+    lines.next()?;
+    let name = lines
+        .take_while(|l| l.starts_with('\t') || l.is_empty() || l.starts_with('#'))
+        .find_map(|l| l.strip_prefix(&device_line))?
+        .trim();
+    let inner = name
+        .split_once('[')
+        .and_then(|(_, r)| r.strip_suffix(']'))
+        .unwrap_or(name);
+    Some(inner.to_string())
+}
+
 /// The GPU of the config `choice`. A choice that matches no GPU of a known
 /// vendor falls back to [`pick_gpu`] with a warning.
 pub fn choose_gpu(gpus: &[PciGpu], choice: GpuChoice) -> Option<&PciGpu> {
     let mut known = gpus.iter().filter(|g| g.vendor().is_some());
     let found = match choice {
-        GpuChoice::Auto => return pick_gpu(gpus),
+        GpuChoice::Auto => return auto_gpu(gpus, display_gpu()),
         GpuChoice::Igpu => known.find(|g| !g.is_discrete() && g.has_encoder()),
         GpuChoice::Pci(v, d) => known.find(|g| (g.vendor_id, g.device_id) == (v, d)),
     };
@@ -671,6 +788,76 @@ mod tests {
             device_id,
             vram_bytes,
         }
+    }
+
+    #[test]
+    fn auto_prefers_the_gpu_that_drives_the_display() {
+        let igpu = gpu(0x8086, 0x9a49, None);
+        let rtx = gpu(0x10de, 0x1f08, None);
+        let both = [igpu, rtx];
+        // Laptop: the display hangs on the iGPU.
+        assert_eq!(auto_gpu(&both, Some((0x8086, 0x9a49))), Some(&igpu));
+        // Desktop: the monitor is on the dGPU.
+        assert_eq!(auto_gpu(&both, Some((0x10de, 0x1f08))), Some(&rtx));
+        // Unknown display, or one that matches no GPU: today's rank.
+        assert_eq!(auto_gpu(&both, None), Some(&rtx));
+        assert_eq!(auto_gpu(&both, Some((0x1002, 1))), Some(&rtx));
+        // One GPU: that one.
+        assert_eq!(auto_gpu(&[igpu], None), Some(&igpu));
+        assert_eq!(auto_gpu(&[igpu], Some((0x10de, 1))), Some(&igpu));
+        // A display GPU without an encoder loses to the ranking.
+        let rx = gpu(0x1002, 0x743f, Some(4 << 30));
+        assert_eq!(auto_gpu(&[igpu, rx], Some((0x1002, 0x743f))), Some(&igpu));
+        assert_eq!(auto_gpu(&[], Some((0x10de, 1))), None);
+    }
+
+    #[test]
+    fn display_gpu_is_the_one_with_a_connected_output() {
+        let root = std::env::temp_dir().join(format!("nyxov-drm-{}", std::process::id()));
+        let card = |n: &str, vendor: &str, device: &str, status: &[(&str, &str)]| {
+            let dev = root.join(n).join("device");
+            std::fs::create_dir_all(&dev).unwrap();
+            std::fs::write(dev.join("vendor"), vendor).unwrap();
+            std::fs::write(dev.join("device"), device).unwrap();
+            for (c, s) in status {
+                let dir = root.join(format!("{n}-{c}"));
+                std::fs::create_dir_all(&dir).unwrap();
+                std::fs::write(dir.join("status"), s).unwrap();
+            }
+        };
+        card("card0", "0x8086\n", "0x9a49\n", &[("eDP-1", "connected\n")]);
+        card(
+            "card1",
+            "0x10de\n",
+            "0x1f08\n",
+            &[("DP-1", "disconnected\n")],
+        );
+        assert_eq!(display_gpu_in(&root), Some((0x8086, 0x9a49)));
+        // An external monitor on the other GPU: no single answer.
+        card(
+            "card1",
+            "0x10de\n",
+            "0x1f08\n",
+            &[("HDMI-A-1", "connected\n")],
+        );
+        assert_eq!(display_gpu_in(&root), None);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(display_gpu_in(&root), None);
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn pci_ids_gives_the_marketing_name() {
+        let text = "# list\n8086  Intel Corporation\n\t9a49  TigerLake-LP GT2 [Iris Xe Graphics]\n\
+                    10de  NVIDIA Corporation\n\t1f08  TU106 [GeForce RTX 2060 Rev. A]\n\t1f09  GP100\n\n\
+                    1234  Other\n\t1f0a  Wrong\n";
+        assert_eq!(
+            pci_ids_name(text, 0x10de, 0x1f08).as_deref(),
+            Some("GeForce RTX 2060 Rev. A")
+        );
+        assert_eq!(pci_ids_name(text, 0x10de, 0x1f09).as_deref(), Some("GP100"));
+        assert_eq!(pci_ids_name(text, 0x10de, 0x1f0a), None);
+        assert_eq!(pci_ids_name(text, 0x1002, 1), None);
     }
 
     #[test]

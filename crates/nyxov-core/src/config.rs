@@ -772,6 +772,13 @@ mod tests {
             ..old.clone()
         };
         assert!(old.restart_needed(&buffer));
+        // The encoder choice is a pipeline setting.
+        let mut gpu = old.clone();
+        gpu.gpu = Some("10de:1f08".into());
+        assert!(old.restart_needed(&gpu));
+        let mut cpu = old.clone();
+        cpu.encode.software = true;
+        assert!(old.restart_needed(&cpu));
         let mut hotkey = old.clone();
         hotkey.hotkey.toggle_buffer = "Alt+F9".into();
         assert!(old.restart_needed(&hotkey));

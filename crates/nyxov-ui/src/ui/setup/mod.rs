@@ -345,6 +345,7 @@ pub struct Setup {
     look: ThemeName,
     language: Language,
     language_picker_open: bool,
+    encoder_picker_open: bool,
     updates: UpdateMode,
     update: UpdateState,
     start_with_system: bool,
@@ -496,6 +497,7 @@ impl Setup {
             look,
             language: opts.language,
             language_picker_open: false,
+            encoder_picker_open: false,
             updates: opts.updates,
             update: opts.update.clone(),
             start_with_system: opts.start_with_system,
@@ -750,6 +752,13 @@ impl Setup {
     pub(super) fn set_language_picker_open(&mut self, open: bool, cx: &mut Context<Self>) {
         if self.language_picker_open != open {
             self.language_picker_open = open;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn set_encoder_picker_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.encoder_picker_open != open {
+            self.encoder_picker_open = open;
             cx.notify();
         }
     }
@@ -1747,7 +1756,7 @@ impl Setup {
             Gpu::Unknown => details
                 .child(
                     self.gpu_title(
-                        nyxov_core::gpu::pick_gpu(&self.gpus)
+                        nyxov_core::gpu::auto_gpu(&self.gpus, nyxov_core::gpu::display_gpu())
                             .map_or_else(|| t("GPU").into(), |g| setup::gpu_label(g).into()),
                         look,
                     ),
