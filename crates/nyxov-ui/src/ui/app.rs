@@ -365,6 +365,7 @@ impl NyxovApp {
             tasks.push(cx.spawn(async move |this, cx| {
                 while let Ok(clip) = jobs.recv().await {
                     let dir = dir.clone();
+                    let job = clip.clone();
                     let meta: ClipMeta = cx
                         .background_executor()
                         .spawn(async move { thumbs::make_meta(&dir, &clip) })
@@ -386,7 +387,13 @@ impl NyxovApp {
                         let is_selected = this.selected.as_deref() == Some(meta.path.as_path());
                         let has_duration = meta.duration.is_some();
                         let has_game = meta.game.is_some();
-                        this.meta.insert(meta.path.clone(), meta);
+                        // Drop a result for a clip that was deleted, renamed or
+                        // replaced while the job ran.
+                        if this.clips.iter().any(|c| {
+                            c.path == job.path && c.bytes == job.bytes && c.modified == job.modified
+                        }) {
+                            this.meta.insert(meta.path.clone(), meta);
+                        }
                         if flush {
                             if has_game || idle {
                                 this.refresh_game_counts();
