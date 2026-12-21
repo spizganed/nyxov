@@ -708,6 +708,10 @@ impl Out {
 /// Video: decoder, scaler, optional VA-API uploader and encoder.
 pub(crate) struct VideoPipe<'a> {
     dec: decoder::Video,
+    /// Active hardware decoder API and surface pixel format, if any.
+    hw: Option<(crate::hwdec::HwDecode, Pixel)>,
+    /// Reusable CPU frame for `av_hwframe_transfer_data`.
+    download: frame::Video,
     pub(crate) enc: encoder::Video,
     /// VA-API frames context for CPU-frame upload when encoding with VA-API.
     upload: Option<&'a BufRef>,
@@ -761,14 +765,13 @@ impl<'a> VideoPipe<'a> {
         window_ns: Option<(i64, i64)>,
         out_index: usize,
     ) -> Result<Self, EncodeError> {
-        let mut dec = codec::context::Context::from_parameters(vst.parameters())?.decoder();
-        // The decoder needs the packet time base for the times of its frames.
-        dec.set_packet_time_base(vst.time_base());
-        let dec = dec.video()?;
+        let (dec, hw) = crate::hwdec::open_video_decoder(vst, &crate::hwdec::HwDecode::order())?;
         let coded = (dec.width(), dec.height());
         let (width, height) = (enc.width(), enc.height());
         Ok(Self {
             dec,
+            hw,
+            download: frame::Video::empty(),
             enc,
             upload,
             scaler: None,
@@ -807,9 +810,9 @@ impl<'a> VideoPipe<'a> {
         to_ns: i64,
         out_offset_ns: i64,
     ) -> Result<(), EncodeError> {
-        let mut dec = codec::context::Context::from_parameters(vst.parameters())?.decoder();
-        dec.set_packet_time_base(vst.time_base());
-        self.dec = dec.video()?;
+        let (dec, hw) = crate::hwdec::open_video_decoder(vst, &crate::hwdec::HwDecode::order())?;
+        self.dec = dec;
+        self.hw = hw;
         self.in_tb = vst.time_base();
         self.origin_pts = from_ns.rescale(NS, vst.time_base());
         self.window_ns = Some((0, to_ns - from_ns));
@@ -853,7 +856,16 @@ impl<'a> VideoPipe<'a> {
         let mut f = frame::Video::empty();
         loop {
             match self.dec.receive_frame(&mut f) {
-                Ok(()) => self.encode(&mut f, out)?,
+                Ok(()) => {
+                    let mut dl = std::mem::replace(&mut self.download, frame::Video::empty());
+                    let res = if crate::hwdec::transfer_hw(self.hw, &f, &mut dl)? {
+                        self.encode(&mut dl, out)
+                    } else {
+                        self.encode(&mut f, out)
+                    };
+                    self.download = dl;
+                    res?;
+                }
                 Err(e) if again(&e) => return Ok(()),
                 Err(e) => return Err(e.into()),
             }

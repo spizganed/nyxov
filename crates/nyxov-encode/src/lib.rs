@@ -11,6 +11,7 @@ pub mod effects;
 pub mod encoder;
 pub mod frame;
 pub mod gpu;
+pub mod hwdec;
 mod mix;
 pub mod mux;
 pub mod probe;
