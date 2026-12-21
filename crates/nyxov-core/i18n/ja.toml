@@ -723,3 +723,5 @@
 "▶  {0}" = "▶  {0}"
 "●  {0}" = "●  {0}"
 "✕  {0}" = "✕  {0}"
+"Full GPU speed (NVIDIA)" = "GPU フルスピード (NVIDIA)"
+"Keeps your NVIDIA card at full memory speed while recording, for a few more FPS in games." = "録画中も NVIDIA カードのメモリ速度を最大に保ち、ゲームの FPS を少し上げます。"

@@ -723,3 +723,5 @@
 "▶  {0}" = "▶  {0}"
 "●  {0}" = "●  {0}"
 "✕  {0}" = "✕  {0}"
+"Full GPU speed (NVIDIA)" = "Vitesse GPU maximale (NVIDIA)"
+"Keeps your NVIDIA card at full memory speed while recording, for a few more FPS in games." = "Garde ta carte NVIDIA à pleine vitesse mémoire pendant l'enregistrement, pour quelques FPS de plus en jeu."

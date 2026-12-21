@@ -548,11 +548,41 @@ impl Setup {
                             .test_support(),
                     ),
             );
-        vec![
-            self.gpu_summary(look),
-            self.encoder_row(look, cx),
-            drawer.into_any_element(),
-        ]
+        let mut rows = vec![self.gpu_summary(look), self.encoder_row(look, cx)];
+        if cfg!(target_os = "linux") && self.gpus.iter().any(|g| g.vendor_id == 0x10de) {
+            rows.push(self.nvidia_p0_row(look, cx));
+        }
+        rows.push(drawer.into_any_element());
+        rows
+    }
+
+    /// Linux + NVIDIA: the driver app profile that keeps the card in P0
+    /// while recording (`[encode] nvidia_keep_p0`).
+    fn nvidia_p0_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.draft.encode.nvidia_keep_p0;
+        let default = Config::default().encode.nvidia_keep_p0;
+        setting_row(
+            t("Full GPU speed (NVIDIA)"),
+            Some(
+                t("Keeps your NVIDIA card at full memory speed while recording, for a few more FPS in games.")
+                    .into(),
+            ),
+            self.with_revert(
+                Switch::new("nvidia-keep-p0")
+                    .checked(on)
+                    .label(on_off(on))
+                    .on_click(cx.listener(|this, on: &bool, _, cx| {
+                        let on = *on;
+                        this.edit(cx, |c| c.encode.nvidia_keep_p0 = on);
+                    })),
+                "nvidia-keep-p0",
+                on != default,
+                move |this, cx| this.edit(cx, |c| c.encode.nvidia_keep_p0 = default),
+                cx,
+            ),
+            look,
+        )
+        .into_any_element()
     }
 
     /// A `[debug]` switch. The default position clears the key.
