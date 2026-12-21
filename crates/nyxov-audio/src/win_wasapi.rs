@@ -49,10 +49,13 @@ use windows::Win32::System::Com::{
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
-use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject};
+use windows::Win32::System::Threading::{
+    AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW, CreateEventW, SetEvent,
+    WaitForSingleObject,
+};
 use windows::Win32::System::Variant::VT_BLOB;
 use windows::core::{
-    HRESULT, IUnknown, Interface, PCWSTR, PWSTR, Ref, Result as WinResult, implement,
+    HRESULT, IUnknown, Interface, PCWSTR, PWSTR, Ref, Result as WinResult, implement, w,
 };
 
 use crate::graph::{NodeInfo, NodeKind};
@@ -1169,6 +1172,31 @@ fn app_failed(failed_pids: &mut HashMap<u32, Instant>, pid: u32, track: &Track, 
     );
 }
 
+/// Registers the thread with MMCSS ("Audio") so the scheduler keeps the
+/// capture loop on time. Reverts on drop.
+struct MmcssGuard(Option<HANDLE>);
+
+impl MmcssGuard {
+    fn enter() -> Self {
+        let mut task = 0u32;
+        match unsafe { AvSetMmThreadCharacteristicsW(w!("Audio"), &mut task) } {
+            Ok(h) => Self(Some(h)),
+            Err(e) => {
+                log::debug!("MMCSS not available for the capture thread: {e}");
+                Self(None)
+            }
+        }
+    }
+}
+
+impl Drop for MmcssGuard {
+    fn drop(&mut self) {
+        if let Some(h) = self.0 {
+            let _ = unsafe { AvRevertMmThreadCharacteristics(h) };
+        }
+    }
+}
+
 fn run_wasapi(
     stop: Arc<AtomicBool>,
     rules: Arc<Mutex<RoutingRules>>,
@@ -1176,6 +1204,7 @@ fn run_wasapi(
     nodes: Arc<Mutex<Vec<NodeInfo>>>,
     chunks: SyncSender<AudioChunk>,
 ) -> Result<(), AudioError> {
+    let _mmcss = MmcssGuard::enter();
     let _com = ComGuard::init();
     let enumerator: IMMDeviceEnumerator =
         unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
