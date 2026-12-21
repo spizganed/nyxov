@@ -27,6 +27,7 @@ const CU_GRAPHICS_REGISTER_FLAGS_READ_ONLY: u32 = 1;
 const CU_MEMORYTYPE_DEVICE: u32 = 2;
 const CU_MEMORYTYPE_ARRAY: u32 = 3;
 const CU_STREAM_NON_BLOCKING: u32 = 1;
+const CU_LIMIT_STACK_SIZE: u32 = 0;
 
 /// `CUDA_MEMCPY2D` (v2) from `cuda.h`.
 #[repr(C)]
@@ -54,6 +55,7 @@ struct Cuda {
     _lib: Library,
     ctx_push: unsafe extern "C" fn(CUcontext) -> CUresult,
     ctx_pop: unsafe extern "C" fn(*mut CUcontext) -> CUresult,
+    ctx_set_limit: unsafe extern "C" fn(u32, usize) -> CUresult,
     stream_create: unsafe extern "C" fn(*mut CUstream, u32) -> CUresult,
     stream_synchronize: unsafe extern "C" fn(CUstream) -> CUresult,
     gl_register_image: unsafe extern "C" fn(*mut CUgraphicsResource, u32, u32, u32) -> CUresult,
@@ -82,6 +84,7 @@ impl Cuda {
         Ok(Self {
             ctx_push: sym!(lib, "cuCtxPushCurrent_v2"),
             ctx_pop: sym!(lib, "cuCtxPopCurrent_v2"),
+            ctx_set_limit: sym!(lib, "cuCtxSetLimit"),
             stream_create: sym!(lib, "cuStreamCreate"),
             stream_synchronize: sym!(lib, "cuStreamSynchronize"),
             gl_register_image: sym!(lib, "cuGraphicsGLRegisterImage"),
@@ -150,6 +153,14 @@ impl CudaImporter {
             let cuda_ctx: CUcontext = (*hwctx).cuda_ctx.cast();
             let mut stream = std::ptr::null_mut();
             with_cuda_ctx(&cuda, cuda_ctx, || {
+                // The context reserves kernel stack for every GPU thread:
+                // 30 MiB of VRAM at the default 1 KiB. We run no kernels, and
+                // the driver grows the stack for an NVENC kernel that needs
+                // more.
+                let rc = (cuda.ctx_set_limit)(CU_LIMIT_STACK_SIZE, 16);
+                if rc != 0 {
+                    log::warn!("cuCtxSetLimit(stack) failed: {rc}");
+                }
                 check(
                     (cuda.stream_create)(&mut stream, CU_STREAM_NON_BLOCKING),
                     "cuStreamCreate",
