@@ -130,6 +130,8 @@ pub struct NyxovApp {
     hover: Option<Hover>,
     /// The clip whose card collapses before it leaves the list.
     leaving: Option<PathBuf>,
+    /// Clips whose trash move runs now; a repeated Delete is ignored.
+    deleting: HashSet<PathBuf>,
     /// Cards of new clips fade in. `enter_seq` tells the timer that clears
     /// the set if it is the latest.
     entering: HashSet<PathBuf>,
@@ -452,6 +454,7 @@ impl NyxovApp {
             columns: 3,
             hover: None,
             leaving: None,
+            deleting: HashSet::new(),
             entering: HashSet::new(),
             enter_seq: 0,
             meta: HashMap::new(),
@@ -1885,7 +1888,10 @@ impl NyxovApp {
     /// becomes the selection, and opens when the Clip page is open. A toast
     /// offers Undo.
     fn delete_clip(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        if self.screen != Screen::Main || self.leaving.as_ref() == Some(&path) {
+        if self.screen != Screen::Main
+            || self.leaving.as_ref() == Some(&path)
+            || self.deleting.contains(&path)
+        {
             return;
         }
         if self.stage.read(cx).job_source() == Some(path.as_path()) {
@@ -1913,19 +1919,24 @@ impl NyxovApp {
         if reopen {
             self.stage.update(cx, |s, cx| s.close(cx));
         }
+        self.deleting.insert(path.clone());
         let thumbs_dir = self.opts.thumbs_dir.clone();
         let task = cx
             .background_executor()
             .spawn(async move { files::trash_clip(&clip, &thumbs_dir) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
-            let _ = this.update(cx, |this, cx| match result {
-                Ok(()) => this.collapse_then_delete(path, neighbor, cx),
-                Err(e) => {
-                    if reopen && this.page == Page::Clip && this.stage.read(cx).clip().is_none() {
-                        this.open_path(&path, cx);
+            let _ = this.update(cx, |this, cx| {
+                this.deleting.remove(&path);
+                match result {
+                    Ok(()) => this.collapse_then_delete(path, neighbor, cx),
+                    Err(e) => {
+                        if reopen && this.page == Page::Clip && this.stage.read(cx).clip().is_none()
+                        {
+                            this.open_path(&path, cx);
+                        }
+                        this.show_toast(true, e, None, cx)
                     }
-                    this.show_toast(true, e, None, cx)
                 }
             });
         })
