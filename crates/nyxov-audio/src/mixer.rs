@@ -17,9 +17,13 @@ pub const BLOCK_FRAMES: usize = 960;
 pub const BLOCK_NS: i64 = 20_000_000;
 
 /// A source that jumps by more than this many frames from its expected
-/// position starts again at its new pts. Smaller jitter is ignored, so a
-/// source stays continuous.
+/// position (a gap in the stream, a device restart) starts again at its new
+/// pts.
 const RESYNC_FRAMES: i64 = BLOCK_FRAMES as i64;
+/// Between this many frames (2 ms) and [`RESYNC_FRAMES`] off, a source is
+/// pulled back by one frame per chunk instead of a jump. This follows clock
+/// drift without a hole or an overlap. Smaller jitter is ignored.
+const DRIFT_FRAMES: i64 = 96;
 /// Samples further than this ahead of the next block are dropped. This
 /// limits memory when a pts is wrong.
 const MAX_AHEAD_FRAMES: i64 = 2 * SAMPLE_RATE as i64;
@@ -186,8 +190,17 @@ impl Mixer {
                 next_frame: at,
             };
         }
-        let first = src.next_frame;
-        src.next_frame += frames;
+        // The source is late (pts ahead of its frame count): leave a one
+        // frame gap. It is early: drop its first frame.
+        let off = at - src.next_frame;
+        let (skip, gap) = match off {
+            o if o > DRIFT_FRAMES => (0, 1),
+            o if o < -DRIFT_FRAMES && frames > 1 => (1, 0),
+            _ => (0, 0),
+        };
+        let samples = &samples[skip * CHANNELS..];
+        let first = src.next_frame + gap;
+        src.next_frame = first + samples.len() as i64 / CHANNELS as i64;
         if let Some(ix) = t {
             self.tracks[ix].add(first, samples);
         }
@@ -401,15 +414,37 @@ mod tests {
     fn jitter_keeps_source_continuous() {
         let mut m = mixer();
         m.push(1, game(), ORIGIN, &constant(0.5, BLOCK_FRAMES / 2));
-        // 3 ms late: still placed right after the first chunk.
+        // 1 ms late: still placed right after the first chunk.
         m.push(
             1,
             game(),
-            ORIGIN + 13_000_000,
+            ORIGIN + 11_000_000,
             &constant(0.5, BLOCK_FRAMES / 2),
         );
         let b = m.pop_ready(ORIGIN + BLOCK_NS);
         assert!(of(&b, game())[0].samples.iter().all(|s| *s == 0.5));
+    }
+
+    #[test]
+    fn drift_is_pulled_back_without_a_jump() {
+        // 10 ms chunks, 10 minutes, device clock +500 ppm: its pts run
+        // ahead of its frame count by 0.24 frame per chunk.
+        let mut m = mixer();
+        let chunk = constant(0.5, 480);
+        let mut worst_step = 0i64;
+        let mut worst_off = 0i64;
+        for i in 0..60_000i64 {
+            let pts = ORIGIN + i * 10_000_000 + i * 5_000;
+            let at = m.frame_of(pts);
+            let before = m.sources.get(&1).map(|s| s.next_frame);
+            m.push(1, game(), pts, &chunk);
+            if let Some(b) = before {
+                worst_off = worst_off.max((at - b).abs());
+                worst_step = worst_step.max((m.sources[&1].next_frame - b - 480).abs());
+            }
+        }
+        assert!(worst_step <= 1, "step {worst_step}");
+        assert!(worst_off <= DRIFT_FRAMES + 2, "offset {worst_off}");
     }
 
     #[test]
