@@ -95,7 +95,6 @@ jobs:
           # ffmpeg-sys bindings come from the FFmpeg headers, which the cache
           # key does not see: a new bundle must not reuse old bindings.
           key: ${{ env.FFMPEG_ZIP }}
-      - run: cargo check --locked --workspace --tests
       - run: cargo test --locked --workspace -- --test-threads=2
 
   # Fills the packager cache that release.yml restores. A cache hit makes
