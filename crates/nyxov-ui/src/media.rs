@@ -68,6 +68,10 @@ pub fn probe_duration(path: &Path) -> Option<Duration> {
 pub fn probe_game(path: &Path) -> Option<String> {
     init();
     let ictx = nyxov_encode::open_local(path).ok()?;
+    game_tag(&ictx)
+}
+
+fn game_tag(ictx: &ff::format::context::Input) -> Option<String> {
     let game = ictx.metadata().get("game")?.trim().to_string();
     (!game.is_empty()).then_some(game)
 }
@@ -557,17 +561,21 @@ fn packed(f: &frame::Video, bytes_per_pixel: usize) -> Vec<u8> {
 }
 
 /// Write a PNG thumbnail of the frame at 10 % of the clip (at most 2 s in).
-/// The same open of the file gives the container duration.
-pub fn thumbnail(
-    path: &Path,
-    out: &Path,
-    max: (u32, u32),
-) -> (Option<Duration>, Result<(), MediaError>) {
+/// The same open of the file gives the container duration and `game` tag.
+pub fn thumbnail(path: &Path, out: &Path, max: (u32, u32)) -> Thumbnail {
     init();
     let mut input = match VideoInput::open(path, 1, &[]) {
         Ok(input) => input,
-        Err(e) => return (probe_duration(path), Err(e)),
+        Err(e) => {
+            // No video stream: the container may still know its length.
+            return Thumbnail {
+                duration: probe_duration(path),
+                game: probe_game(path),
+                made: Err(e),
+            };
+        }
     };
+    let game = game_tag(&input.ictx);
     let length = input.duration();
     let duration = (!length.is_zero()).then_some(length);
     let at = (length / 10).min(Duration::from_secs(2));
@@ -584,7 +592,18 @@ pub fn thumbnail(
         let mut conv = None;
         save_png(Converter::run(&mut conv, &f, Pixel::RGB24, max)?, out)
     })();
-    (duration, saved)
+    Thumbnail {
+        duration,
+        game,
+        made: saved,
+    }
+}
+
+/// What one open of a clip gave.
+pub struct Thumbnail {
+    pub duration: Option<Duration>,
+    pub game: Option<String>,
+    pub made: Result<(), MediaError>,
 }
 
 /// Facts about an opened video.

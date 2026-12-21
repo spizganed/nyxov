@@ -75,33 +75,42 @@ pub fn make_meta(dir: &Path, clip: &Clip) -> ClipMeta {
     let out = cache_path(dir, clip);
     let dur_file = out.with_extension("dur");
     let game_file = out.with_extension("game");
-    let (duration, thumb) = if out.exists() {
+    let game_cached = std::fs::read_to_string(&game_file).ok();
+    let (duration, thumb, opened_game) = if out.exists() {
         let cached = std::fs::read_to_string(&dur_file)
             .ok()
             .and_then(|s| s.trim().parse::<u64>().ok());
         match cached {
-            Some(us) => ((us > 0).then(|| Duration::from_micros(us)), Ok(out)),
+            Some(us) => ((us > 0).then(|| Duration::from_micros(us)), Ok(out), None),
             None => {
                 let d = media::probe_duration(&clip.path);
                 // A failed probe (file locked for a moment) is tried again next time.
                 if let Some(d) = d {
                     let _ = std::fs::write(&dur_file, d.as_micros().to_string());
                 }
-                (d, Ok(out))
+                (d, Ok(out), None)
             }
         }
     } else {
-        let (duration, made) = media::thumbnail(&clip.path, &out, THUMB_PX);
-        if made.is_ok() {
-            let _ = std::fs::write(&dur_file, duration.map_or(0, |d| d.as_micros()).to_string());
+        // One open gives the thumbnail, the duration and the game tag.
+        let t = media::thumbnail(&clip.path, &out, THUMB_PX);
+        if t.made.is_ok() {
+            let _ = std::fs::write(
+                &dur_file,
+                t.duration.map_or(0, |d| d.as_micros()).to_string(),
+            );
         }
-        (duration, made.map(|()| out).map_err(|e| e.0))
+        (
+            t.duration,
+            t.made.map(|()| out).map_err(|e| e.0),
+            Some(t.game),
+        )
     };
     // The tag sits next to the PNG too (`<key>.game`, empty for none).
-    let game = match std::fs::read_to_string(&game_file) {
-        Ok(g) => Some(g).filter(|g| !g.is_empty()),
-        Err(_) => {
-            let g = media::probe_game(&clip.path);
+    let game = match (game_cached, opened_game) {
+        (Some(g), _) => Some(g).filter(|g| !g.is_empty()),
+        (None, opened) => {
+            let g = opened.unwrap_or_else(|| media::probe_game(&clip.path));
             let _ = std::fs::write(&game_file, g.as_deref().unwrap_or_default());
             g
         }
