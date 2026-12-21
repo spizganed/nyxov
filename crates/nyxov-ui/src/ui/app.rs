@@ -152,6 +152,8 @@ pub struct NyxovApp {
     /// scan, and how many of them are on screen.
     first_frame: bool,
     thumb_counts: (usize, usize, usize),
+    /// The thumbnail cache was pruned in this run.
+    pruned: bool,
     /// When thumbnail results last refreshed the list.
     thumb_flush: Instant,
     selected: Option<PathBuf>,
@@ -491,6 +493,7 @@ impl NyxovApp {
             requested: HashSet::new(),
             first_frame: false,
             thumb_counts: (0, 0, 0),
+            pruned: false,
             thumb_flush: Instant::now(),
             selected: None,
             picked: HashSet::new(),
@@ -1463,6 +1466,16 @@ impl NyxovApp {
         };
         self.meta.retain(|p, _| same(p));
         self.requested.retain(|p| same(p));
+        // Once per run, after the first good scan: drop cache files of
+        // clips that are gone. An empty list could be an unmounted folder.
+        if self.library == Library::Ready && !self.clips.is_empty() && !self.pruned {
+            self.pruned = true;
+            let (dir, clips) = (self.opts.thumbs_dir.clone(), self.clips.clone());
+            std::thread::spawn(move || {
+                nyxov_core::debug::background_thread();
+                thumbs::prune(&dir, &clips);
+            });
+        }
         self.refresh_game_counts();
         self.refresh_shown(cx);
         // What is on screen first (the thumbnails queue is FIFO), then the rest.

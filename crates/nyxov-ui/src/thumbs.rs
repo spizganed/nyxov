@@ -67,6 +67,34 @@ pub fn strip_paths(dir: &Path, clip: &Clip, count: usize) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Delete cache files of clips that are not in `clips` (deleted or changed
+/// files). It blocks and only touches names that start with a 16-digit hex key.
+pub fn prune(dir: &Path, clips: &[Clip]) {
+    let keep: std::collections::HashSet<String> = clips
+        .iter()
+        .filter_map(|c| {
+            let path = cache_path(dir, c);
+            Some(path.file_stem()?.to_string_lossy().into_owned())
+        })
+        .collect();
+    for folder in [dir.to_path_buf(), dir.join("strip")] {
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let key = name
+                .get(..16)
+                .filter(|k| k.bytes().all(|b| b.is_ascii_hexdigit()));
+            if key.is_some_and(|k| !keep.contains(k))
+                && entry.file_type().is_ok_and(|t| t.is_file())
+            {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+}
+
 /// Read the duration and make (or reuse) the thumbnail. It blocks. The
 /// duration sits next to the PNG (`<key>.dur`, microseconds, 0 for none),
 /// so a cached clip needs no FFmpeg at all.
@@ -157,5 +185,28 @@ mod tests {
         assert_eq!(strip.len(), 3);
         assert!(strip[2].starts_with("/cache/strip"));
         assert!(strip[2].to_string_lossy().ends_with("_02.png"));
+    }
+
+    #[test]
+    fn prune_keeps_live_entries_only() {
+        let clip = Clip {
+            path: "/c/a.mkv".into(),
+            title: "a".into(),
+            bytes: 10,
+            modified: SystemTime::UNIX_EPOCH,
+        };
+        let dir = std::env::temp_dir().join(format!("nyxov-prune-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("strip")).unwrap();
+        let live = cache_path(&dir, &clip);
+        let strip = strip_paths(&dir, &clip, 1).remove(0);
+        let dead = dir.join("0000000000000000.png");
+        let other = dir.join("notes.txt");
+        for f in [&live, &strip, &dead, &other] {
+            std::fs::write(f, b"x").unwrap();
+        }
+        prune(&dir, &[clip]);
+        assert!(live.exists() && strip.exists() && other.exists());
+        assert!(!dead.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
