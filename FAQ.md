@@ -125,7 +125,7 @@ When no key is bound, `nyxov-ui` shows "Save key not bound" and the bind line fo
 **TL;DR:** Pause it with `Alt+F8` or the tray icon. To remove it, uninstall like any app. Your clips and settings stay.
 
 - Pause: `Alt+F8` (`Alt+F11` on GNOME), the tray icon, or `nyxov pause` (`nyxov resume` starts it again). The buffer stops recording while paused.
-- Do not start with the PC: change **Start with system** in Settings > Recording.
+- Do not start with the PC: change **Start with system** in Settings > App & Appearance > Startup & Window.
 - **Windows:** Settings, Apps, Nyxov, Uninstall. Settings stay in `%APPDATA%\nyxov`.
 - **Linux:**
   - AppImage: Settings, Setup, Remove Nyxov from this PC. By hand: [README](README.md#uninstall).
@@ -200,7 +200,7 @@ The default microphone goes on a separate **Mic** track, so you can mute it in t
 - With `audio_split = false` every app is in the Game track.
 - The player plays the `All` track first, so a clip is not silent just because the Game track is.
 - A track with no sound stays silent but continuous, so audio and video keep in sync.
-- **Windows:** Windows 10 is not supported: per-app tracks need Windows 11 ([KNOWN_ISSUES.md](KNOWN_ISSUES.md)).
+- **Windows:** per-app tracks need Windows 11. Windows 10 falls back to Desktop + Mic (not tested yet, [KNOWN_ISSUES.md](KNOWN_ISSUES.md)).
 - Still silent? Press **Copy report** (see [How do I report a bug?](#how-do-i-report-a-bug)).
 
 ## 4. Sharing and file size
@@ -234,16 +234,16 @@ Counter-Strike 2, Medium settings, HEVC NVENC, constant QP 22, 30 s buffer, RTX 
 | Linux, KDE Plasma Wayland (no recorder: 232.2 FPS) | -10.0 % | 5 % | 389 MB |
 
 - A difference under about 1 % is a tie.
-- The Nyxov window adds about 120 MB while it is open and nothing once you close it, because the UI is a separate process. An idle open window shows no measurable GPU or CPU cost.
-- Saving a clip in the middle of a run costs no measurable FPS. A 2-hour run with a save every 10 minutes keeps memory flat.
-- Recording at 165 fps costs about twice as much as 60 fps.
+- On Windows the Nyxov window adds about 120 MB while it is open and nothing once you close it, because the UI is a separate process. On Linux an idle open window shows no measurable GPU or CPU cost. The memory the window adds on Linux is (not measured yet).
+- Saving a clip in the middle of a run costs no measurable FPS. A 2-hour run with a save every 10 minutes keeps memory flat (both on Windows; Linux is (not measured yet)).
+- Recording at 165 fps costs about twice as much as 60 fps (Windows, CS2: -17 % against -8 % FPS).
 - One PC, one NVIDIA GPU, one game. AMD, Intel, 1440p and 4K are (not measured yet).
 
 ### How does Nyxov compare to Medal, the NVIDIA App, SteelSeries GG and OBS?
 
 **TL;DR:** On Windows, Nyxov and OBS cost the same FPS, and Nyxov uses far less processor and memory.
 
-On Windows 11 in Counter-Strike 2, Nyxov and OBS Studio 33 cost about the same FPS (-8.7 % and -9.2 %). Nyxov uses 4-5 % of one CPU core against 12 % and 472 MB of memory against 544 MB, both in the tray. On Linux: Nyxov -10.0 %, 5 % CPU, 389 MB; OBS -15.0 %, 46 % CPU, 590 MB. The Nyxov window adds about 120 MB while it is open and nothing once you close it, because the UI is a separate process.
+On Windows 11 in Counter-Strike 2, Nyxov and OBS Studio 33 cost about the same FPS (-8.7 % and -9.2 %). Nyxov uses 4-5 % of one CPU core against 12 % and 472 MB of memory against 544 MB, both in the tray. On Linux: Nyxov -10.0 %, 5 % CPU, 389 MB; OBS -15.0 %, 46 % CPU, 590 MB. On Windows the Nyxov window adds about 120 MB while it is open and nothing once you close it, because the UI is a separate process.
 
 An older round (Nyxov 0.1.0, Valorant) measured the others: SteelSeries GG Moments 1897 MB, Medal.tv 1525 MB, NVIDIA App 892 MB. Those runs used another game and setup, so compare them with care. The method and all numbers are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
@@ -251,9 +251,9 @@ An older round (Nyxov 0.1.0, Valorant) measured the others: SteelSeries GG Momen
 
 ### Which GPUs are supported?
 
-**TL;DR:** Any NVIDIA card from the GTX 16 and RTX 20 series up works and is tested. AMD and Intel should work (not tested yet). With no usable GPU, Nyxov records on the processor.
+**TL;DR:** NVIDIA cards from the GTX 16 and RTX 20 series up should work; we tested only an RTX 2060. AMD and Intel should work (not tested yet). With no usable GPU, Nyxov records on the processor.
 
-- NVIDIA GTX 16xx and RTX 20xx and newer, through NVENC.
+- NVIDIA GTX 16xx and RTX 20xx and newer, through NVENC. Only the RTX 2060 is tested; the other cards are (not tested yet).
 - AMD RX 5000 and newer, through VA-API (not tested yet). The RX 6400 and RX 6500 XT have no hardware encoder.
 - Intel QuickSync, through VA-API (not tested yet).
 - Older GPUs: a GPU without a hardware encoder cannot record on the GPU. That covers NVIDIA GTX 400/500, AMD HD 6000 and older, and Kepler cards (most GTX 600/700; the GTX 750 and 750 Ti are Maxwell), whose last driver (470) is too old for Nyxov's NVENC. Nyxov then uses the next GPU with an encoder, else encodes with libx264 on the CPU and shows a warning. A GPU that Nyxov has no profile for (a virtual machine, another vendor) records the same way, at 1080p30. `nyxov doctor` tells you which one it picked. To choose yourself, open Settings > Encoder: Auto, one entry per detected GPU, or CPU (libx264, software). On a PC with two GPUs, Auto uses the GPU that drives your display (not tested yet). A change applies after the daemon restarts.
@@ -266,7 +266,7 @@ All benchmark numbers so far come from one PC: Ryzen 5 5600X, RTX 2060, Windows 
 
 **TL;DR:** Most current Linux desktops should work. KDE Plasma, GNOME, Hyprland, sway and Cinnamon are tested.
 
-Nyxov is developed on CachyOS with KDE Plasma. It uses standard `xdg-desktop-portal` and PipeWire, and it has an X11 capture path. It is tested on KDE Plasma 6.8, GNOME 51, Hyprland 0.57, sway 1.12 and Cinnamon 6.8 (X11), all on CachyOS with an NVIDIA GPU. Other desktops are not tested yet, so please report problems. The Linux packages bundle their own FFmpeg and need glibc 2.36+ and PipeWire 0.3.65+ (Debian 12 level). On Arch and CachyOS, use the AppImage or build the release `nyxov.PKGBUILD`, which links the FFmpeg your system has. Some compositors have no `GlobalShortcuts` portal. See [How do I set the save key on my desktop?](#how-do-i-set-the-save-key-on-my-desktop).
+Nyxov is developed on CachyOS with KDE Plasma. It uses standard `xdg-desktop-portal` and PipeWire, and it has an X11 capture path. It is tested on KDE Plasma 6.8, GNOME 51, Hyprland 0.57, sway 1.12 and Cinnamon 6.8 (X11), all on CachyOS with an NVIDIA GPU. Other desktops are not tested yet, so please report problems. The Linux packages bundle their own FFmpeg and need glibc 2.36+ and PipeWire 0.3.65+ (Debian 12 level). On Arch and CachyOS, use the AppImage or build the release `nyxov.PKGBUILD`, which links the FFmpeg your system has (not tested yet). Some compositors have no `GlobalShortcuts` portal. See [How do I set the save key on my desktop?](#how-do-i-set-the-save-key-on-my-desktop).
 
 ### How does Nyxov work on Windows?
 
@@ -280,7 +280,7 @@ Windows 11 is fully supported, from the same codebase and with the same features
 
 **TL;DR:** Nyxov keeps your clips on your PC and sends nothing unless you upload a clip yourself.
 
-Nyxov is local-first. It sends no data to Nyxov servers. Clips leave your PC only when you upload one to a public link host (Litterbox, Catbox or Gofile, no account). The update check asks GitHub for the latest release; you can turn it off in Settings (**Never check**).
+Nyxov is local-first. It sends no data to Nyxov servers. Clips leave your PC only when you upload one to a public link host (Litterbox, Catbox or Gofile, no account). The update check asks GitHub for the latest release; you can turn it off in Settings > System & About > Updates (**Off**).
 
 ### What is the license?
 
@@ -306,7 +306,7 @@ Why Nyxov is built this way, and the number behind each choice. All numbers: one
 
 **TL;DR:** Each system has its own built-in way to share the screen. Using it keeps Nyxov fast and out of the game.
 
-- Linux, Wayland: the ScreenCast portal and PipeWire, with DMA-BUF frames (graphics-card memory handed over directly). On NVIDIA they go through EGL into CUDA and to NVENC with no CPU copy. Waiting up to 3 ms for the GPU before dropping a frame: a 20 s test on a 165 Hz screen went from 372 drops to 0. A frame pacer (one frame slot per 1/fps): daemon CPU 2.4 % against 6.7 to 8.6 % on a 30 min soak. The zero-copy path as a separate A/B is (not measured yet). On Linux, the portal itself accounts for most of the FPS cost (Nyxov -10.0 %, OBS -15.0 %, which uses the same portal).
+- Linux, Wayland: the ScreenCast portal and PipeWire, with DMA-BUF frames (graphics-card memory handed over directly). On NVIDIA they go through EGL into CUDA and to NVENC with no CPU copy. Waiting up to 3 ms for the GPU before dropping a frame: a 20 s test on a 165 Hz screen went from 372 drops to 0 (commit 3fcaeab). A frame pacer (one frame slot per 1/fps): daemon CPU 2.4 % against 6.7 to 8.6 % on a 30 min soak. The zero-copy path as a separate A/B is (not measured yet). On Linux, the portal itself accounts for most of the FPS cost (Nyxov -10.0 %, OBS -15.0 %, which uses the same portal).
 - Linux, X11: BGRA straight to NVENC, about 7 % CPU instead of 21 % at 1080p60 with a moving window.
 - Windows: Windows Graphics Capture (WGC) by default, DXGI as the fallback. Frames go from D3D11 to NVENC on the GPU. Nyxov and OBS cost the same FPS on Windows (-8.7 % and -9.2 %); the D3D11 zero-copy step has no drop count in its commit (not measured yet).
 - No hooks, no injection: anti-cheat has nothing to flag.
@@ -321,13 +321,13 @@ NVENC on NVIDIA, VA-API on Linux and AMF or Quick Sync on Windows for AMD and In
 
 **TL;DR:** The picture quality stays the same in every scene. Busy scenes get more data, so fireworks and smoke do not turn to mush.
 
-NVIDIA profiles use constant QP (CQP) 22: every frame gets the same quality setting, and the file size follows the scene. A fixed bitrate (a set amount of data per second, as video sites use) starves fast scenes and wastes bits on calm ones. The price is that clip size varies, which Shrink solves when you share: it re-encodes with a size target (VBR, a bitrate set to hit the size). A quality-over-bitrate A/B and clip-size numbers are (not measured yet). Config keys: `rate_control` (`cqp`, `vbr`, `cbr`) and `quality`.
+NVIDIA profiles use constant QP (CQP) 20: every frame gets the same quality setting, and the file size follows the scene. A fixed bitrate (a set amount of data per second, as video sites use) starves fast scenes and wastes bits on calm ones. The price is that clip size varies, which Shrink solves when you share: it re-encodes with a size target (VBR, a bitrate set to hit the size). A quality-over-bitrate A/B and clip-size numbers are (not measured yet). Config keys: `rate_control` (`cqp`, `vbr`, `cbr`) and `quality`.
 
 ### Why keep the replay in RAM as encoded video?
 
 **TL;DR:** Encoded video is small, so a minute of replay costs little memory and nothing is written to your disk until you save.
 
-The ring buffer holds encoded packets (video and Opus audio), never raw frames. It drops whole keyframe groups, so a saved clip always starts on a keyframe. A save copies a snapshot of the buffer without stopping the encoder, and trim and mute do not re-encode. Memory while recording, in the tray: 472 MB on Windows and 389 MB on Linux (PSS: shared libraries counted once), with the window closed. A 2-hour run with a save every 10 minutes keeps memory flat. RAM is the default to avoid SSD wear; an optional disk-backed buffer (`buffer_storage = "disk"`) is available in Settings for long replays on low-RAM PCs.
+The ring buffer holds encoded packets (video and Opus audio), never raw frames. It drops whole keyframe groups, so a saved clip always starts on a keyframe. A save copies a snapshot of the buffer without stopping the encoder, and trim and mute do not re-encode. Memory while recording, in the tray: 472 MB on Windows and 389 MB on Linux (PSS: shared libraries counted once), with the window closed. A 2-hour run with a save every 10 minutes keeps memory flat (Windows). RAM is the default to avoid SSD wear; an optional disk-backed buffer (`buffer_storage = "disk"`) is available in Settings for long replays on low-RAM PCs.
 
 ### Why our own trimmed FFmpeg 9.1?
 
@@ -357,4 +357,4 @@ On NVIDIA with Linux, NVDEC frames are scaled on the GPU and handed to the UI wi
 
 **TL;DR:** Newer tools are faster and have fewer bugs, so Nyxov follows them. Older setups work if they can, and no promises.
 
-Policy: Nyxov targets the latest Rust, gpui, FFmpeg (9.1), drivers and desktops, and the native path of each OS. Older setups are best effort. This is why Ubuntu 22.04 and Linux Mint 21 are too old (glibc 2.36 and PipeWire 0.3.65 are the floor) and Windows 10 is not supported.
+Policy: Nyxov targets the latest Rust, gpui, FFmpeg (9.1), drivers and desktops, and the native path of each OS. Older setups are best effort. This is why Ubuntu 22.04 and Linux Mint 21 are too old (glibc 2.36 and PipeWire 0.3.65 are the floor) and Windows 10 is not tested (per-app audio needs Windows 11).

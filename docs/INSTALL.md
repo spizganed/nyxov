@@ -33,7 +33,7 @@ chmod +x nyxov-x86_64.AppImage
 - Bundles Nyxov's own FFmpeg 9.1 build and core runtime libraries, so it works whatever FFmpeg your distro ships (including Arch and Fedora 45+).
 - Built on Debian 12: needs glibc 2.36+ and PipeWire 0.3.65+. Ubuntu 22.04 and Linux Mint 21 are too old.
 - Opening the app starts the background daemon automatically.
-- The setup wizard asks whether the daemon starts at login. You can change it later under **Settings → Recording → Start with system**.
+- The setup wizard asks whether the daemon starts at login. You can change it later under **Settings → App & Appearance → Startup & Window → Start with system**.
 - On each start, the AppImage adds Nyxov to your app menu (`~/.local/share/applications/io.github.spizganed.Nyxov.desktop`) and links the `nyxov` command (`~/.local/bin/nyxov`), so `nyxov clip` and `nyxov doctor` work in a terminal. The save key needs the menu entry on Wayland. To remove Nyxov, delete the AppImage, those two files, and `~/.config/autostart/io.github.spizganed.Nyxov.Daemon.desktop`.
 - To run the daemon in the foreground manually, use `nyxov daemon`.
 
@@ -66,13 +66,13 @@ We tested this install in containers on Fedora 40, 44 and 45 (daemon with a synt
 You have two easy options:
 
 1. **AppImage (fastest, no build step):** Download [`nyxov-x86_64.AppImage`](https://github.com/spizganed/nyxov/releases/latest/download/nyxov-x86_64.AppImage), run `chmod +x nyxov-*.AppImage && ./nyxov-*.AppImage`.
-2. **Native package via `makepkg`:** Arch moves to new FFmpeg majors before a prebuilt package can follow. The tarball and AppImage bundle their own FFmpeg and also run on Arch (container test), but the PKGBUILD links the FFmpeg you have. Build a native package from the `nyxov.PKGBUILD` of the latest release. It shows up in pacman and your package manager. Copy and paste this (bash and fish). It installs the build dependencies and asks for your password once:
+2. **Native package via `makepkg`:** Arch moves to new FFmpeg majors before a prebuilt package can follow. The tarball and AppImage bundle their own FFmpeg and also run on Arch (container test), but the PKGBUILD links the FFmpeg you have. Build a native package from the `nyxov.PKGBUILD` of the latest release (not tested yet; EndeavourOS and Manjaro not tested yet). It shows up in pacman and your package manager. Copy and paste this (bash and fish). It installs the build dependencies and asks for your password once:
 
 ```sh
 mkdir -p ~/nyxov-pkg && cd ~/nyxov-pkg && curl -fLo PKGBUILD https://github.com/spizganed/nyxov/releases/latest/download/nyxov.PKGBUILD && makepkg -si
 ```
 
-The package is not in an Arch repository, so `pacman -Syu` does not update it. Nyxov tells you when a new release is out: run the same command again to update. Remove it with `sudo pacman -R nyxov`.
+The package is not in an Arch repository, so `pacman -Syu` does not update it. Nyxov tells you when a new release is out: run the same command again to update (not tested yet). Remove it with `sudo pacman -R nyxov`.
 
 ```sh
 # Or with a PKGBUILD you downloaded:

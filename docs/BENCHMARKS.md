@@ -58,7 +58,7 @@ Nyxov and OBS Studio use the same video settings:
 - 30 s replay buffer in memory.
 - Opus audio, MKV files.
 - Nyxov records separate audio tracks (all apps, microphone, each app with sound). OBS records 3 audio tracks.
-- Both run in the tray with their windows closed. With the Nyxov window open, the UI adds about 120 MB.
+- Both run in the tray with their windows closed. With the Nyxov window open on Windows, the UI adds about 120 MB of private memory (see "Other measurements").
 - Capture: on Windows both use Windows.Graphics.Capture. On Linux both use the desktop's screen-sharing portal (PipeWire).
 
 ## How a round runs
@@ -117,7 +117,30 @@ No recorder: 232.2 FPS, 1% low 99.6.
 | **Nyxov 0.2.0** (in the tray, 3 runs) | **-10.0%** | **-9.0%** | **5%** | **389 MB** |
 | OBS Studio 33 (in the tray, 3 runs) | -15.0% | -13.5% | 46% | 590 MB |
 
-On Windows both recorders capture through Windows.Graphics.Capture and encode on NVENC, so their FPS cost is the same; Nyxov uses less than half the CPU and less memory. On Linux both capture through the desktop's screen-sharing portal, which accounts for most of the cost there. Saving a clip in the middle of a run costs no measurable FPS. A 2-hour run with a save every 10 minutes keeps memory flat.
+On Windows both recorders capture through Windows.Graphics.Capture and encode on NVENC, so their FPS cost is the same; Nyxov uses less than half the CPU and less memory. On Linux both capture through the desktop's screen-sharing portal, which accounts for most of the cost there. Saving a clip in the middle of a run costs no measurable FPS (Windows, see "Other measurements"). A 2-hour run with a save every 10 minutes keeps memory flat (Windows).
+
+### Other measurements
+
+Numbers quoted in the FAQ, KNOWN_ISSUES and OPTIMIZATIONS, with their source. All on the test PC. Commit numbers come from the commit message.
+
+| Claim | Number | Source |
+| :--- | :--- | :--- |
+| Recording at 165 fps against 60 fps (Windows, CS2, 45 s window, 2 passes each, mirrored) | FPS cost -17.0 % against -8.0 % (214.3 / 237.5 against 258.1 without a recorder); 1% low 116.0 / 128.0 / 140.9; CPU 12.0 % against 4.6 % of one core; private memory 529 against 452 MB | 2026-12-19, `cs2-1219-1334.csv` |
+| Window open (Windows, Nyxov 0.2.0, 5 opens) | +118 to 122 MB private, 89 to 93 MB working set; the process exits on close | 2026-12-19, `uistart.txt` |
+| Save in the middle of a run (Windows, window method) | 237.2 FPS with 8 saves, 237.7 with 4: a tie | `cs2-1219-1334.csv` |
+| 2-hour soak with a save every 10 min (Windows) | private memory 415 to 416 MB from start to end, clips pass the integrity check | 2026-12-19, `soak-120` |
+| Wait up to 3 ms for the GPU (Linux, 20 s, 165 Hz screen) | 372 drops and 830 of 1200 unique frames before; 0 drops and 1196 of 1200 after | commit 3fcaeab |
+| Frame pacer (Linux, 30 min soak, 165 Hz screen) | daemon CPU 2.4 % against 6.7 to 8.6 % before | commit c05f06a |
+| X11 BGRA to NVENC, XDamage, shared frames (1080p60, moving window) | about 7 % CPU instead of 21 % | commit cb66de6 |
+| NVENC `delay=0` | Windows: same FPS, 55 to 84 MB less private memory, video tail lag 50 to 17 ms. Linux: same FPS and CPU, tail lag 50 to 17 ms | commit 187e55e |
+| Encoder probe cache (Windows) | about 450 ms of an 870 ms daemon start | commit 3ae62cb |
+| Opus compression level 5 | 31 % less audio CPU on the CS2 bench | commit f9de0d9 |
+| Fat LTO (Linux, 3 passes each, mirrored) | 205.8 against 205.2 fps, CPU 5.1 against 5.3 % (a tie); UI 79.6 to 54.6 MB, daemon 19.7 to 12.0 MB | commit 56c8b67 |
+| Windows FFmpeg bundle size | 24 MB | commit 035f034 |
+| GPU scaling in the player: colours against swscale | PSNR 50 dB (the later CUDA to Vulkan path: 69.5 dB) | commits a3cc0cf, bfaff68 |
+| Zero-copy D3D11 frames to NVENC (Windows) | all earlier drops were `channel_full`; no drop count after the change | commit 9b503a6 |
+
+Not measured: the zero-copy Linux path and WGC against DXGI as separate A/B runs, CPU use of the CPU fallback, the startup gain of our FFmpeg, average clip size, and the replay buffer idle cost on KDE (KWin CPU 15 % with the daemon on is in the UI table above; the 3 % with it off and the 7 W were one run and the raw data was not kept).
 
 ### Older round (v0.1.0, Windows 11, Valorant)
 

@@ -2,7 +2,7 @@
 
 Nyxov aims to be the fastest game recorder with the best compatibility. It gets there by using each OS's native paths and by not cutting features or UI polish.
 
-This page lists what we chose, why, and what it did. It also lists what we tried and dropped. Every number comes from [BENCHMARKS.md](BENCHMARKS.md) or from the commit that made the change. The test PC is a Ryzen 5 5600X with an RTX 2060 (see [BENCHMARKS.md](BENCHMARKS.md#test-pc)). One PC and one NVIDIA GPU is a limit: AMD and Intel numbers do not exist yet. "(not measured yet)" means no number. "(not tested yet)" means no test.
+This page lists what we chose, why, and what it did. It also lists what we tried and dropped. Every number comes from [BENCHMARKS.md](BENCHMARKS.md) (see "Other measurements" for the commit numbers) or from the commit that made the change. The test PC is a Ryzen 5 5600X with an RTX 2060 (see [BENCHMARKS.md](BENCHMARKS.md#test-pc)). One PC and one NVIDIA GPU is a limit: AMD and Intel numbers do not exist yet. "(not measured yet)" means no number. "(not tested yet)" means no test.
 
 ## Capture
 
@@ -50,7 +50,7 @@ The player is the most measured part. Linux, 1080p60 H.264 in a window, CPU as a
 Full screen: 13.4 -> 11.5 % in the last step. 1440p HEVC window: 7.8 -> 6.7 %. mpv takes 3 % in all three cases. The VA-API path is (not tested yet on hardware).
 
 - **Redraw on demand** (`nyxov-ui`). On a 165 Hz screen the whole window was rebuilt 165 times a second for 60 fps video. Also 3 W less.
-- **GPU scaling** (`nyxov-ui::media`). Only the picture size on screen is copied to memory. Colours match swscale (PSNR 50 dB). swscale with area scaling is the fallback for CPU decode, D3D11VA and a failing filter.
+- **GPU scaling** (`nyxov-ui::media`). Only the picture size on screen is copied to memory. Colours match swscale (PSNR 50 dB for the `scale_cuda` step, commit a3cc0cf; 69.5 dB for the later GPU copy). swscale with area scaling is the fallback for CPU decode, D3D11VA and a failing filter.
 - **Windows** (D3D11): NVDEC 8 to 15 %, CPU decode 62 to 97 % of a core on real 1080p60 clips. About 52 of 60 fps are shown, and the cause is not known yet ([BENCHMARKS.md](BENCHMARKS.md#player-cost-windows)).
 
 ## UI
@@ -74,7 +74,7 @@ Full screen: 13.4 -> 11.5 % in the last step. 1440p HEVC window: 7.8 -> 6.7 %. m
 ## Open ideas
 
 - **Player GPU path on AMD, Intel and Windows.** NVIDIA on Linux now copies on the GPU only (full screen 13.5 → 4.9 %, mpv about 3 %). VA-API (DMA-BUF into Vulkan) and Windows (a D3D11 GPU copy) still copy through memory. (Not tested yet.)
-- **Replay buffer idle cost on KDE.** With the daemon on, KWin CPU was 15 % against 3 % with it off, and power was 7 W higher. Next: measure at 30 and 60 fps and compare OBS. Capture at 30 fps is capped by `maxFramerate`.
+- **Replay buffer idle cost on KDE.** With the daemon on, KWin CPU was 15 % ([BENCHMARKS.md](BENCHMARKS.md#ui-window-cost-linux)). One run showed 3 % with it off and 7 W more power with it on; the raw data was not kept, so treat both as (not tested yet) until a repeat. Next: measure at 30 and 60 fps and compare OBS. Capture at 30 fps is capped by `maxFramerate`.
 - **UI cost not measured:** Windows, scrolling, a library with 1000 or more clips.
 - **AMD and Intel GPUs.** Encode and capture paths exist. They are (not tested yet) on hardware.
 - **Windows WGC wait.** The capture waits for `FrameArrived` instead of polling every 2 ms. The gain is (not measured yet).

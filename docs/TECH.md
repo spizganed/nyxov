@@ -85,7 +85,7 @@ Versions from `Cargo.toml` (edition 2024, Rust 1.100):
 | `pipewire` | 0.10 | Linux audio and screen streams |
 | `ashpd` | 0.14 | desktop portals |
 | `zbus` | 5 | D-Bus |
-| `x11rb` | 0.14 | X11 capture and hotkeys |
+| `x11rb` | 0.13 | X11 capture and hotkeys |
 | `windows` | 0.62 | Windows APIs |
 | `tray-icon` | 0.28 | tray |
 | `rodio` | 0.23 | save chime |

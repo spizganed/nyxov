@@ -59,7 +59,7 @@ Below: goals, features, benchmarks, privacy, install options, the command line a
 ## Features
 
 **Recording**
-- **Hardware encoding on any GPU:** NVIDIA (NVENC), AMD and Intel (AMD and Intel not tested yet). H.264, HEVC or AV1, with tuned defaults for your GPU. Settings > Encoder picks Auto, a specific GPU or the CPU (libx264); on a PC with two GPUs, Auto uses the one that drives your display (not tested yet).
+- **Hardware encoding on any GPU:** NVIDIA (NVENC), AMD and Intel (AMD and Intel not tested yet). H.264, HEVC or AV1 (AV1 not tested yet), with tuned defaults for your GPU. Settings > Encoder picks Auto, a specific GPU or the CPU (libx264); on a PC with two GPUs, Auto uses the one that drives your display (not tested yet).
 - **Native capture:** PipeWire screen capture on Wayland, X11 capture, and Windows Graphics Capture on Windows by default (DXGI Desktop Duplication as a fallback). No DLL injection or hooks, so anti-cheat stays happy.
 - **Per-app audio tracks:** game, voice chat, mic and background apps each get their own track, on Linux (PipeWire) and Windows 11 (WASAPI process loopback; Windows 10 falls back to Desktop + Mic, not tested yet). Pick from 5 presets (Separate tracks, Game + Discord + Mic, Game + Mic, Game only, or One track), exclude any app, and toggle opt-in RNNoise mic noise suppression.
 - **Global save key:** `Alt+F10` by default (`Alt+F9` on GNOME), or any combo, single key, or mouse side button. A short chime and a notification confirm each clip.
@@ -92,7 +92,7 @@ Fast and light on every system, by using what each platform already does best, w
 - **Native paths everywhere.** Windows: Windows.Graphics.Capture, WASAPI per-app audio, RegisterHotKey. Linux: the desktop's ScreenCast portal with zero-copy DMA-BUF frames, PipeWire per-app audio, the GlobalShortcuts portal (X11 and evdev as fallbacks).
 - **Hardware encoding.** NVENC on NVIDIA, VA-API on Linux and AMF or Quick Sync on Windows for AMD and Intel (AMD and Intel not tested yet). The replay buffer stays in memory as encoded video, not raw frames.
 - **Nothing in the game.** No overlay, no injection, no hooks: Nyxov records the screen the way the desktop shares it.
-- **A real app, not a debug panel.** Clip editor, per-app audio tracks, shrink to size, share links, a library, themes and 18 languages, on a GPU-drawn UI that costs nothing when its window is closed.
+- **A real app, not a debug panel.** Clip editor, per-app audio tracks, shrink to size, share links, a library, themes and 18 languages, on a GPU-drawn UI that runs as its own process and exits when you close its window.
 - **Measured, not claimed.** Every performance number comes from a repeatable benchmark on both systems ([method](docs/BENCHMARKS.md)).
 
 ## Benchmarks
@@ -146,7 +146,7 @@ On Windows both recorders capture through Windows.Graphics.Capture and encode on
 
 - **Windows 11:** fully supported, same features as Linux. Tested on one PC (RTX 2060). AMD and Intel encoding (AMF, Quick Sync) is not tested yet.
 - **Linux desktops:** developed on CachyOS with KDE Plasma. Tested on KDE Plasma 6.8, GNOME 51, Hyprland 0.57, sway 1.12 and Cinnamon 6.8 (X11), all on CachyOS with an NVIDIA GPU. Other desktops are not tested yet. Distributions: see [Install](#install).
-- **GPUs:** NVIDIA GTX 16xx and RTX 20xx and newer (NVENC, tested). AMD RX 5000 and newer and Intel (VA-API on Linux) are not tested yet. A PC with no supported GPU records on the CPU (libx264) and shows a warning.
+- **GPUs:** NVIDIA through NVENC. Only the RTX 2060 is tested; other GTX 16xx and RTX 20xx and newer cards are (not tested yet). AMD RX 5000 and newer and Intel (VA-API on Linux) are not tested yet. A PC with no supported GPU records on the CPU (libx264) and shows a warning.
 - **More detail:** [FAQ](FAQ.md#which-gpus-are-supported) and [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
 
 ## Privacy
@@ -154,7 +154,7 @@ On Windows both recorders capture through Windows.Graphics.Capture and encode on
 Nyxov works fully offline. It has no account, no telemetry and no ads, and your clips stay on your PC.
 
 It uses the network only for:
-- **Update checks:** one request a day to the GitHub API. Pick **Never check** in Settings to turn them off.
+- **Update checks:** one request a day to the GitHub API. Pick **Off** under Settings > System & About > Updates to turn them off.
 - **Uploads you start:** a Litterbox, Catbox or Gofile link.
 
 ## Install
@@ -172,13 +172,13 @@ Both update themselves from inside the app. The AppImage runs on most distributi
 
 | System | Download | Install |
 | --- | --- | --- |
-| Arch, CachyOS, EndeavourOS, Manjaro | `nyxov.PKGBUILD` | The command below |
+| Arch, CachyOS, EndeavourOS, Manjaro | `nyxov.PKGBUILD` (not tested yet; EndeavourOS and Manjaro not tested yet) | The command below |
 | Debian 12 and testing, Ubuntu 24.04 and 26.04, Linux Mint 22 | [`nyxov_amd64.deb`](https://github.com/spizganed/nyxov/releases/latest/download/nyxov_amd64.deb) | `sudo apt install ./nyxov_amd64.deb` |
 | Fedora 40, 44 and 45 | [`nyxov.x86_64.rpm`](https://github.com/spizganed/nyxov/releases/latest/download/nyxov.x86_64.rpm) | `sudo dnf install ./nyxov.x86_64.rpm` |
 
 The Linux packages bundle Nyxov's own FFmpeg build, so you need no distribution FFmpeg or RPM Fusion. We tested install, a daemon with a synthetic source, save, shrink and `nyxov doctor` in containers on these distributions. Capture on a real desktop is tested on CachyOS and on Ubuntu 24.04 with GNOME 46 (in a virtual machine, so encoding on the CPU); not tested yet on the others. Other versions with glibc 2.36+ and PipeWire 0.3.65+ should work too (not tested yet).
 
-- **Arch:** there is no AUR package yet (AUR sign-ups are locked). This builds a pacman package from the latest release with its dependencies; run it again to update:
+- **Arch:** there is no AUR package yet (AUR sign-ups are locked). This builds a pacman package from the latest release with its dependencies; run it again to update (install and update not tested yet):
   ```sh
   mkdir -p ~/nyxov-pkg && cd ~/nyxov-pkg && curl -fLo PKGBUILD https://github.com/spizganed/nyxov/releases/latest/download/nyxov.PKGBUILD && makepkg -si
   ```
