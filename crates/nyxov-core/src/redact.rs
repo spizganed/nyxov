@@ -32,6 +32,8 @@ pub struct Identity {
     pub home: Option<String>,
     pub users: Vec<String>,
     pub hosts: Vec<String>,
+    /// Optional custom save directory (outside `$HOME`) to replace with `<save_dir>`.
+    pub save_dir: Option<String>,
 }
 
 impl Identity {
@@ -55,9 +57,23 @@ impl Identity {
             .filter_map(|k| env(k))
             .chain(unix_hostnames())
             .collect();
-        let mut id = Identity { home, users, hosts };
+        let mut id = Identity {
+            home,
+            users,
+            hosts,
+            save_dir: None,
+        };
         id.clean();
         id
+    }
+
+    /// Also scrub a custom save directory (outside `$HOME`) to `<save_dir>`.
+    pub fn with_save_dir(mut self, dir: &Path) -> Self {
+        let s = dir.to_string_lossy().into_owned();
+        if s.len() > 1 && self.home.as_deref().is_none_or(|h| !s.starts_with(h)) {
+            self.save_dir = Some(s);
+        }
+        self
     }
 
     /// Trim, add the short form of dotted host names, drop names under 2
@@ -126,6 +142,11 @@ pub fn redact(text: &str, id: &Identity) -> String {
         let end = |_: &str, after: &str| !after.starts_with(is_word);
         out = replace_matching(&out, h, "~", ci, end);
         out = replace_matching(&out, &h.replace('\\', "/"), "~", ci, end);
+    }
+    if let Some(s) = id.save_dir.as_deref().filter(|s| s.len() > 1) {
+        let end = |_: &str, after: &str| !after.starts_with(is_word);
+        out = replace_matching(&out, s, "<save_dir>", ci, end);
+        out = replace_matching(&out, &s.replace('\\', "/"), "<save_dir>", ci, end);
     }
     out = redact_serials(&out);
     out = redact_tokens(&out);
@@ -366,6 +387,7 @@ mod tests {
             home: Some("/home/bobby".into()),
             users: vec!["bobby".into(), "Al".into()],
             hosts: vec!["DESKTOP-9X2K".into(), "rig.lan".into()],
+            save_dir: Some("/mnt/clips".into()),
         };
         id.clean();
         id
@@ -378,6 +400,7 @@ mod tests {
     #[test]
     fn home_and_user() {
         assert_eq!(r("/home/bobby/Videos"), "~/Videos");
+        assert_eq!(r("/mnt/clips/CS2/foo.mp4"), "<save_dir>/CS2/foo.mp4");
         assert_eq!(
             r("/mnt/users/bobby/x /mnt/Users/Al"),
             "/mnt/users/<user>/x /mnt/Users/<user>"
@@ -389,7 +412,7 @@ mod tests {
         let dev = Identity {
             home: Some("/home/dev".into()),
             users: vec!["dev".into()],
-            hosts: vec![],
+            ..Default::default()
         };
         assert_eq!(redact("/dev/dri /home/dev/x", &dev), "/dev/dri ~/x");
         let user = Identity {
@@ -407,7 +430,7 @@ mod tests {
         let w = Identity {
             home: Some("C:\\Users\\Bob".into()),
             users: vec!["Bob".into()],
-            hosts: vec![],
+            ..Default::default()
         };
         for t in ["C:\\Users\\Bob\\x", "c:\\users\\bob\\x", "C:/Users/Bob/x"] {
             let out = redact(t, &w).to_lowercase().replace('\\', "/");

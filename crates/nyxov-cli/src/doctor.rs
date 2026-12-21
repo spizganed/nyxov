@@ -75,6 +75,106 @@ pub struct DoctorReport {
 }
 
 impl DoctorReport {
+    /// Plain-English troubleshooting checks (`[OK]` / `[WARN]` / `[FIX]`)
+    /// with actionable steps so `nyxov doctor` works as an all-in-one
+    /// self-diagnosis tool.
+    pub fn diagnose(&self) -> Vec<(&'static str, String)> {
+        let mut items = Vec::new();
+        if self.daemon_status.starts_with("running") {
+            items.push(("OK", format!("Replay daemon is {}.", self.daemon_status)));
+        } else {
+            items.push((
+                "WARN",
+                format!(
+                    "Replay daemon is {}. Start it with `nyxov daemon` or open the Nyxov app.",
+                    self.daemon_status
+                ),
+            ));
+        }
+        if self.gpus.is_empty() {
+            items.push((
+                "WARN",
+                "No GPU detected; encoding will fall back to CPU (libx264).".into(),
+            ));
+        } else if let Some(w) = &self.encoder_warning {
+            items.push(("WARN", format!("Encoder: {w}")));
+        } else {
+            items.push(("OK", format!("Encoder ready: {}.", self.encoder_backend)));
+        }
+        for line in &self.nvidia {
+            if let Some(warn) = line.strip_prefix("Warning: ") {
+                items.push(("FIX", warn.to_string()));
+            }
+        }
+        if self
+            .ffmpeg_version
+            .to_ascii_lowercase()
+            .contains("not found")
+        {
+            items.push((
+                "FIX",
+                "FFmpeg was not found. Reinstall Nyxov (or install FFmpeg).".into(),
+            ));
+        } else {
+            items.push(("OK", format!("FFmpeg: {}.", self.ffmpeg_version)));
+        }
+        if self.session == "wayland" {
+            match self.portal_screencast.as_deref() {
+                Some(sc) if sc.starts_with("available") => {
+                    items.push(("OK", "Wayland ScreenCast portal is available.".into()));
+                }
+                Some(sc) => {
+                    items.push((
+                        "FIX",
+                        format!(
+                            "Wayland ScreenCast portal is {sc}. Install xdg-desktop-portal and your desktop backend (kde, gnome, wlr, or hyprland)."
+                        ),
+                    ));
+                }
+                None => {}
+            }
+            if let Some(gs) = self.portal_global_shortcuts.as_deref()
+                && !gs.starts_with("available")
+            {
+                items.push((
+                    "WARN",
+                    format!(
+                        "GlobalShortcuts portal is {gs}. Hotkeys may need evdev permissions or desktop portal support."
+                    ),
+                ));
+            }
+        }
+        items
+    }
+
+    /// Human-friendly troubleshooting summary followed by the paste-ready
+    /// system block for GitHub issues.
+    pub fn format_human(&self) -> String {
+        let mut out = String::new();
+        let checks = self.diagnose();
+        let problems = checks.iter().filter(|(s, _)| *s != "OK").count();
+        let _ = writeln!(out, "Nyxov Doctor ({})", self.nyxov_version);
+        if problems == 0 {
+            let _ = writeln!(out, "Status: All checks passed.");
+        } else {
+            let _ = writeln!(
+                out,
+                "Status: {problems} item(s) need attention (see [WARN]/[FIX] below)."
+            );
+        }
+        let _ = writeln!(out);
+        for (tag, msg) in &checks {
+            let _ = writeln!(out, "  [{tag}] {msg}");
+        }
+        let _ = writeln!(out);
+        let _ = writeln!(
+            out,
+            "Need help? Copy the block below into a bug report, or run `nyxov doctor --report` for a full redacted bundle:"
+        );
+        out.push_str(&self.format_paste_ready());
+        out
+    }
+
     pub fn format_paste_ready(&self) -> String {
         let mut out = String::new();
         let _ = writeln!(out, "```text");
@@ -133,10 +233,7 @@ impl DoctorReport {
 
 pub fn run() -> Result<(), String> {
     let report = collect();
-    print!(
-        "{}",
-        redact(&report.format_paste_ready(), &Identity::detect())
-    );
+    print!("{}", redact(&report.format_human(), &doctor_identity()));
     Ok(())
 }
 
@@ -1243,7 +1340,7 @@ const FILE_LOG_LINES: usize = 5000;
 /// report needs, with names, paths and addresses redacted once at the end.
 /// Writes `nyxov-report-<time>.txt` (Desktop, else here) unless `stdout`.
 pub fn run_full(stdout: bool) -> Result<(), String> {
-    let text = redact(&full_report(), &Identity::detect());
+    let text = redact(&full_report(), &doctor_identity());
     if stdout {
         print!("{text}");
         return Ok(());
@@ -1292,24 +1389,42 @@ fn full_log(state: &Path, name: &str) -> String {
 }
 
 fn crash_dumps(state: &Path) -> String {
-    let mut lines: Vec<String> = std::fs::read_dir(state.join("crashes"))
+    let mut sizes: Vec<(String, u64)> = std::fs::read_dir(state.join("crashes"))
         .into_iter()
         .flatten()
         .flatten()
         .map(|e| {
+            let ext = e
+                .path()
+                .extension()
+                .and_then(|s| s.to_str())
+                .unwrap_or("dmp")
+                .to_string();
             let size = e.metadata().map_or(0, |m| m.len());
-            format!("{} ({} KiB)", e.file_name().to_string_lossy(), size / 1024)
+            (ext, size / 1024)
         })
         .collect();
-    lines.sort();
-    if lines.is_empty() {
+    sizes.sort();
+    if sizes.is_empty() {
         return "none".into();
     }
+    let mut lines: Vec<String> = sizes
+        .into_iter()
+        .enumerate()
+        .map(|(i, (ext, kib))| format!("dump-{}.{ext} ({kib} KiB)", i + 1))
+        .collect();
     lines.push(
         "Dump contents are not included (they hold raw memory); share them privately on request."
             .into(),
     );
     lines.join("\n")
+}
+
+fn doctor_identity() -> Identity {
+    let dir = Config::load(&config::config_path())
+        .unwrap_or_default()
+        .resolved_save_dir();
+    Identity::detect().with_save_dir(&dir)
 }
 
 fn full_report() -> String {
@@ -1472,14 +1587,16 @@ fn gpu_live() -> String {
 }
 
 /// The newest clip under the save folder (one game folder deep), shown
-/// with `ffprobe` when it is installed.
+/// with `ffprobe` when it is installed. Filenames and game folders are
+/// scrubbed so bug reports do not leak clip titles or installed games.
 fn newest_clip_summary() -> String {
     let dir = Config::load(&config::config_path())
         .unwrap_or_default()
         .resolved_save_dir();
     let Some(clip) = newest_clip(&dir, 2) else {
-        return format!("no clip in {}", dir.display());
+        return "no clip in <save_dir>".into();
     };
+    let ext = clip.extension().and_then(|s| s.to_str()).unwrap_or("clip");
     let args = [
         "-v",
         "error",
@@ -1491,7 +1608,7 @@ fn newest_clip_summary() -> String {
     let mut cmd = Command::new("ffprobe");
     cmd.args(args).arg(&clip);
     let probe = output_timeout(cmd).unwrap_or_else(|| "ffprobe not available".into());
-    format!("{}\n{probe}", clip.display())
+    format!("<save_dir>/<clip>.{ext}\n{probe}")
 }
 
 #[cfg(test)]
