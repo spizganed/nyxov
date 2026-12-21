@@ -85,7 +85,7 @@ Open the Nyxov window to browse, trim, shrink and share them. Change the folder 
 - **Windows:** the folder follows your Videos folder, which OneDrive may move.
 - **Linux:** always `~/Videos/Nyxov` by default.
 
-Every clip carries a `game` tag: the app that had the focus for most of the clip's time (Nyxov checks once per second; if two apps tie, the one with more audio wins). The clip card shows it, and the search box finds clips by it. With `organize_by_game` (Settings), each game gets its own subfolder. Nyxov reads only the focused window's name and process id, never opens the game's process. It sees the focus on Windows, X11 and XWayland (Wine and Proton games). Hyprland and sway are read through their own socket (not tested yet on a real desktop). KWin Wayland and GNOME give no focus for native Wayland windows: the audio decides, else the clip has no game. A full recording is tagged from the time before it started.
+Every clip carries a `game` tag: the app that had the focus for most of the clip's time (Nyxov checks once per second; if two apps tie, the one with more audio wins). The clip card shows it, and the search box finds clips by it. With `organize_by_game` (Settings), each game gets its own subfolder. Nyxov reads only the focused window's name and process id, never opens the game's process. It sees the focus on Windows, X11 and XWayland (Wine and Proton games). Hyprland and sway are read through their own socket. KWin Wayland and GNOME give no focus for native Wayland windows: the audio decides, else the clip has no game. A full recording is tagged from the time before it started.
 
 ### How long is the replay?
 
