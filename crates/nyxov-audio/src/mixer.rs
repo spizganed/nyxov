@@ -20,10 +20,10 @@ pub const BLOCK_NS: i64 = 20_000_000;
 /// position (a gap in the stream, a device restart) starts again at its new
 /// pts.
 const RESYNC_FRAMES: i64 = BLOCK_FRAMES as i64;
-/// Between this many frames (2 ms) and [`RESYNC_FRAMES`] off, a source is
+/// Between this many frames (10 ms, above normal timestamp jitter) and [`RESYNC_FRAMES`] off, a source is
 /// pulled back by one frame per chunk instead of a jump. This follows clock
 /// drift without a hole or an overlap. Smaller jitter is ignored.
-const DRIFT_FRAMES: i64 = 96;
+const DRIFT_FRAMES: i64 = 480;
 /// Samples further than this ahead of the next block are dropped. This
 /// limits memory when a pts is wrong.
 const MAX_AHEAD_FRAMES: i64 = 2 * SAMPLE_RATE as i64;
@@ -414,11 +414,11 @@ mod tests {
     fn jitter_keeps_source_continuous() {
         let mut m = mixer();
         m.push(1, game(), ORIGIN, &constant(0.5, BLOCK_FRAMES / 2));
-        // 1 ms late: still placed right after the first chunk.
+        // 3 ms late: still placed right after the first chunk.
         m.push(
             1,
             game(),
-            ORIGIN + 11_000_000,
+            ORIGIN + 13_000_000,
             &constant(0.5, BLOCK_FRAMES / 2),
         );
         let b = m.pop_ready(ORIGIN + BLOCK_NS);
