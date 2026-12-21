@@ -119,11 +119,8 @@ pub struct CudaImporter {
     stream: CUstream,
     /// CUDA frames context for the current software format and size.
     frames: Option<(BufRef, ffi::AVPixelFormat, u32, u32)>,
-    /// `NYXOV_NV12=1`: GL converts to NV12, CUDA copies two planes.
+    /// `NYXOV_NV12=1`: GL converts to NV12.
     nv12: bool,
-    /// The NV12 Y and CbCr textures registered with CUDA. Null before the
-    /// first NV12 frame.
-    nv12_res: [CUgraphicsResource; 2],
 }
 
 // SAFETY: the GL context is made current and the CUDA context is pushed on
@@ -186,7 +183,6 @@ impl CudaImporter {
             stream,
             frames: None,
             nv12,
-            nv12_res: [std::ptr::null_mut(); 2],
         })
     }
 
@@ -194,25 +190,19 @@ impl CudaImporter {
         self.gl.display().modifiers(fourcc)
     }
 
-    /// Unregisters the target textures from CUDA. They are not mapped
-    /// here.
+    /// Unregisters the target texture from CUDA. It is not mapped here.
     fn unregister(&mut self) -> Result<(), ImportError> {
-        if self.resource.is_null() && self.nv12_res.iter().all(|r| r.is_null()) {
+        if self.resource.is_null() {
             return Ok(());
         }
         let _gl = self.gl.current()?;
         with_cuda_ctx(&self.cuda, self.cuda_ctx, || {
-            let [y, uv] = &mut self.nv12_res;
-            for r in [&mut self.resource, y, uv] {
-                if !r.is_null() {
-                    // SAFETY: the resource is registered and not mapped.
-                    let rc = unsafe { (self.cuda.unregister)(*r) };
-                    if rc != 0 {
-                        log::warn!("cuGraphicsUnregisterResource failed: {rc}");
-                    }
-                    *r = std::ptr::null_mut();
-                }
+            // SAFETY: the resource is registered and not mapped.
+            let rc = unsafe { (self.cuda.unregister)(self.resource) };
+            if rc != 0 {
+                log::warn!("cuGraphicsUnregisterResource failed: {rc}");
             }
+            self.resource = std::ptr::null_mut();
             Ok(())
         })
     }
@@ -240,93 +230,32 @@ impl CudaImporter {
         hw_frame(&self.frames.as_ref().expect("frames are set").0)
     }
 
-    /// Makes the NV12 targets for an output of `w` x `h` and registers
-    /// them with CUDA.
-    fn prepare_nv12(&mut self, w: u32, h: u32) -> Result<(), ImportError> {
-        if self.gl.nv12_target_size() != nv12_size(w, h) {
-            self.unregister()?;
+    /// Makes the GL target `w` x `h` and registers it with CUDA, when the
+    /// size changed.
+    fn prepare(&mut self, w: u32, h: u32) -> Result<(), ImportError> {
+        if self.gl.size() == (w, h) && !self.resource.is_null() {
+            return Ok(());
         }
+        // The texture is about to be deleted. CUDA must drop its
+        // registration first.
+        self.unregister()?;
         let mut gl = self.gl.current()?;
-        let (tex, new) = gl.nv12_targets(w, h)?;
-        if new || self.nv12_res.iter().any(|r| r.is_null()) {
-            with_cuda_ctx(&self.cuda, self.cuda_ctx, || {
-                for (r, t) in self.nv12_res.iter_mut().zip(tex) {
-                    // SAFETY: the GL context is current (`gl`), and `t` is
-                    // a complete R8 or RG8 2D texture.
-                    check(
-                        unsafe {
-                            (self.cuda.gl_register_image)(
-                                r,
-                                t,
-                                GL_TEXTURE_2D,
-                                CU_GRAPHICS_REGISTER_FLAGS_READ_ONLY,
-                            )
-                        },
-                        "cuGraphicsGLRegisterImage (NV12)",
-                    )?;
-                }
-                Ok(())
-            })?;
-        }
-        Ok(())
-    }
-
-    /// Imports `buf` as an NV12 frame: GL converts, CUDA copies the planes.
-    fn import_nv12(
-        &mut self,
-        buf: &DmaBuf<'_>,
-        w: u32,
-        h: u32,
-    ) -> Result<frame::Video, ImportError> {
-        let (ew, eh) = nv12_size(w, h);
-        let mut out = self.frame(ffi::AVPixelFormat::AV_PIX_FMT_NV12, ew, eh)?;
-        let mut gl = self.gl.current()?;
-        gl.convert_nv12(buf, w, h)?;
+        let texture = gl.target(w, h)?;
         with_cuda_ctx(&self.cuda, self.cuda_ctx, || {
-            // SAFETY: both resources are registered with the current
-            // context. Work on `stream` after the map waits for the GL
-            // draws. The arrays are valid until unmap. `out` is a CUDA NV12
-            // frame of ew x eh: `data[0]` (Y, eh rows) and `data[1]` (CbCr,
-            // eh / 2 rows of ew bytes) are device pointers.
-            unsafe {
-                check(
-                    (self.cuda.map)(2, self.nv12_res.as_mut_ptr(), self.stream),
-                    "cuGraphicsMapResources",
-                )?;
-                let f = out.as_mut_ptr();
-                let mut r = 0;
-                for (plane, rows) in [(0, eh), (1, eh / 2)] {
-                    let mut array = std::ptr::null_mut();
-                    r = (self.cuda.mapped_array)(&mut array, self.nv12_res[plane], 0, 0);
-                    if r == 0 {
-                        r = copy_plane(
-                            &self.cuda,
-                            self.stream,
-                            array,
-                            f,
-                            plane,
-                            ew as usize,
-                            rows as usize,
-                        );
-                    }
-                    if r != 0 {
-                        break;
-                    }
-                }
-                let rc = (self.cuda.unmap)(2, self.nv12_res.as_mut_ptr(), self.stream);
-                if rc != 0 {
-                    log::warn!("cuGraphicsUnmapResources (NV12) failed: {rc}");
-                }
-                // As in `import`: the end of the copy means the draws that
-                // read the DMA-BUF are done.
-                if r == 0 {
-                    r = (self.cuda.stream_synchronize)(self.stream);
-                }
-                check(r, "CUDA copy (NV12)")
-            }
-        })?;
-        drop(gl);
-        Ok(out)
+            // SAFETY: the GL context is current (`gl`), and `texture` is a
+            // complete RGBA8 or R8 2D texture.
+            check(
+                unsafe {
+                    (self.cuda.gl_register_image)(
+                        &mut self.resource,
+                        texture,
+                        GL_TEXTURE_2D,
+                        CU_GRAPHICS_REGISTER_FLAGS_READ_ONLY,
+                    )
+                },
+                "cuGraphicsGLRegisterImage",
+            )
+        })
     }
 
     pub(super) fn import(
@@ -335,55 +264,42 @@ impl CudaImporter {
         out_w: u32,
         out_h: u32,
     ) -> Result<frame::Video, ImportError> {
-        let (w, h) = (out_w, out_h);
-        if self.nv12 {
-            match self.prepare_nv12(w, h) {
-                Ok(()) => return self.import_nv12(buf, w, h),
-                // After the first frame the RGB frame comes from a new
-                // frames context: the encoder rejects it (`BadFrame`) and
-                // the pipeline opens it again for RGB.
-                Err(e) => {
-                    log::warn!("NV12 pass failed: {e}, using RGB");
-                    self.nv12 = false;
-                    self.unregister()?;
-                    self.gl.disable_nv12();
-                }
-            }
-        }
-        if self.gl.size() != (w, h) {
-            // The texture is about to be deleted. CUDA must drop its
-            // registration first.
+        let (ew, eh) = nv12_size(out_w, out_h);
+        if self.nv12
+            && let Err(e) = self.prepare(ew, eh * 3 / 2)
+        {
+            // After the first frame the RGB frame comes from a new frames
+            // context: the encoder rejects it (`BadFrame`) and the pipeline
+            // opens it again for RGB.
+            log::warn!("NV12 pass failed: {e}, using RGB");
+            self.nv12 = false;
             self.unregister()?;
+            self.gl.disable_nv12();
         }
-        // A GL RGBA8 texture has the bytes R, G, B, A in memory.
-        let mut out = self.frame(ffi::AVPixelFormat::AV_PIX_FMT_RGB0, w, h)?;
+        // The bytes per row and the rows of the target. NV12: the CbCr rows
+        // follow the Y rows, in the target and in the CUDA frame.
+        let (mut out, row_bytes, rows) = if self.nv12 {
+            let out = self.frame(ffi::AVPixelFormat::AV_PIX_FMT_NV12, ew, eh)?;
+            (out, ew, eh * 3 / 2)
+        } else {
+            self.prepare(out_w, out_h)?;
+            // A GL RGBA8 texture has the bytes R, G, B, A in memory.
+            let out = self.frame(ffi::AVPixelFormat::AV_PIX_FMT_RGB0, out_w, out_h)?;
+            (out, out_w * 4, out_h)
+        };
         // CUDA maps a GL resource only while its GL context is current, so
         // the guard lives until the unmap.
         let mut gl = self.gl.current()?;
-        let (texture, new) = gl.target(w, h)?;
-        if new || self.resource.is_null() {
-            with_cuda_ctx(&self.cuda, self.cuda_ctx, || {
-                // SAFETY: the GL context is current (`gl`), and
-                // `texture` is a complete RGBA8 2D texture.
-                check(
-                    unsafe {
-                        (self.cuda.gl_register_image)(
-                            &mut self.resource,
-                            texture,
-                            GL_TEXTURE_2D,
-                            CU_GRAPHICS_REGISTER_FLAGS_READ_ONLY,
-                        )
-                    },
-                    "cuGraphicsGLRegisterImage",
-                )
-            })?;
+        if self.nv12 {
+            gl.convert_nv12(buf, out_w, out_h)?;
+        } else {
+            gl.blit(buf)?;
         }
-        gl.blit(buf)?;
         with_cuda_ctx(&self.cuda, self.cuda_ctx, || {
             // SAFETY: the resource is registered with the current context.
-            // Work on `stream` after the map waits for the GL blit. The array
-            // is valid until unmap. `out` is a CUDA frame of size w x h:
-            // `data[0]` is a device pointer with pitch `linesize[0]`.
+            // Work on `stream` after the map waits for the GL work. The array
+            // is valid until unmap. `out` is a CUDA frame with `rows` rows of
+            // `row_bytes` from `data[0]`, at pitch `linesize[0]`.
             unsafe {
                 check(
                     (self.cuda.map)(1, &mut self.resource, self.stream),
@@ -392,14 +308,13 @@ impl CudaImporter {
                 let mut array = std::ptr::null_mut();
                 let mut r = (self.cuda.mapped_array)(&mut array, self.resource, 0, 0);
                 if r == 0 {
-                    r = copy_plane(
+                    r = copy_to_frame(
                         &self.cuda,
                         self.stream,
                         array,
                         out.as_mut_ptr(),
-                        0,
-                        w as usize * 4,
-                        h as usize,
+                        row_bytes as usize,
+                        rows as usize,
                     );
                 }
                 let rc = (self.cuda.unmap)(1, &mut self.resource, self.stream);
@@ -408,7 +323,7 @@ impl CudaImporter {
                 }
                 // The DMA-BUF must not be in use when the caller gives it
                 // back to the producer. The copy reads the target, which
-                // the blit wrote, so its end means both are done.
+                // the GL work wrote, so its end means both are done.
                 if r == 0 {
                     r = (self.cuda.stream_synchronize)(self.stream);
                 }
@@ -420,18 +335,17 @@ impl CudaImporter {
     }
 }
 
-/// Queues a copy of `rows` rows of `width_in_bytes` from `array` into
-/// plane `plane` of the CUDA frame `f`.
+/// Queues a copy of `rows` rows of `width_in_bytes` from `array` to the
+/// start of the CUDA frame `f`.
 ///
 /// # Safety
 /// The CUDA context is current, `array` is a mapped array of at least
-/// that size and `f` is a CUDA frame whose plane is that large.
-unsafe fn copy_plane(
+/// that size and `f` is a CUDA frame that is that large.
+unsafe fn copy_to_frame(
     cuda: &Cuda,
     stream: CUstream,
     array: CUarray,
     f: *mut ffi::AVFrame,
-    plane: usize,
     width_in_bytes: usize,
     rows: usize,
 ) -> CUresult {
@@ -449,9 +363,9 @@ unsafe fn copy_plane(
             dst_y: 0,
             dst_memory_type: CU_MEMORYTYPE_DEVICE,
             dst_host: std::ptr::null_mut(),
-            dst_device: (*f).data[plane] as u64,
+            dst_device: (*f).data[0] as u64,
             dst_array: std::ptr::null_mut(),
-            dst_pitch: (*f).linesize[plane] as usize,
+            dst_pitch: (*f).linesize[0] as usize,
             width_in_bytes,
             height: rows,
         };

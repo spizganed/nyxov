@@ -59,9 +59,7 @@ const GL_FRAMEBUFFER_COMPLETE: u32 = 0x8CD5;
 const GL_COLOR_BUFFER_BIT: u32 = 0x4000;
 const GL_FRAMEBUFFER: u32 = 0x8D40;
 const GL_R8: i32 = 0x8229;
-const GL_RG8: i32 = 0x822B;
 const GL_RED: u32 = 0x1903;
-const GL_RG: u32 = 0x8227;
 const GL_TEXTURE0: u32 = 0x84C0;
 const GL_TRIANGLES: u32 = 0x0004;
 const GL_VERTEX_SHADER: u32 = 0x8B31;
@@ -810,23 +808,26 @@ impl Gl {
 }
 
 impl GlCurrent<'_> {
-    /// Makes the target texture `width` x `height` (RGBA8) if its size is
-    /// different. Returns the GL name of the target texture and `true` if
-    /// it is new (the caller registers it with CUDA again).
-    pub(super) fn target(&mut self, width: u32, height: u32) -> Result<(u32, bool), ImportError> {
+    /// Makes the target texture `width` x `height` (R8 with the NV12 pass,
+    /// else RGBA8) if its size is different. Returns its GL name.
+    pub(super) fn target(&mut self, width: u32, height: u32) -> Result<u32, ImportError> {
         let gl = &mut *self.0;
         if gl.size == (width, height) {
-            return Ok((gl.target, false));
+            return Ok(gl.target);
         }
         // Clear size before replacing the texture so a failed resize does not
         // leave a stale size pointing at an incomplete texture.
         gl.size = (0, 0);
+        let (internal, format) = match gl.nv12 {
+            Some(_) => (GL_R8, GL_RED),
+            None => (GL_RGBA8, GL_RGBA),
+        };
         let mut target = gl.target;
-        let r = gl.attach_new_texture(&mut target, gl.draw_fbo, GL_RGBA8, GL_RGBA, width, height);
+        let r = gl.attach_new_texture(&mut target, gl.draw_fbo, internal, format, width, height);
         gl.target = target;
         r?;
         gl.size = (width, height);
-        Ok((gl.target, true))
+        Ok(gl.target)
     }
 
     /// Blits `buf` into the target texture.
@@ -869,43 +870,39 @@ void main() {
 }
 \0";
 
-/// RGB to BT.709 limited range. Pass 0 writes Y (one texel per pixel),
-/// pass 1 writes Cb Cr (one texel per 2x2 pixels: the bilinear sample at
-/// the centre of the block averages them). `inv` is 1 / the output size
-/// before the even rounding, so an odd size crops its last row or column.
+/// RGB to BT.709 limited range NV12 in one R8 target: `rows` rows of Y, then
+/// `rows` / 2 rows of interleaved Cb Cr (one pair per 2x2 pixels: the
+/// bilinear sample at the centre of the block averages them). `inv` is 1 /
+/// the output size before the even rounding, so an odd size crops its last
+/// row or column.
 const NV12_FS: &str = "#version 330
 uniform sampler2D src;
 uniform vec2 inv;
-uniform int pass;
+uniform int rows;
 layout(location = 0) out vec4 o;
 void main() {
-    if (pass == 0) {
+    ivec2 p = ivec2(gl_FragCoord.xy);
+    float v;
+    if (p.y < rows) {
         vec3 c = texture(src, gl_FragCoord.xy * inv).rgb;
-        float y = dot(c, vec3(0.2126, 0.7152, 0.0722));
-        o = vec4(y * (219.0 / 255.0) + 16.0 / 255.0, 0.0, 0.0, 1.0);
+        v = dot(c, vec3(0.2126, 0.7152, 0.0722)) * (219.0 / 255.0) + 16.0 / 255.0;
     } else {
-        vec3 c = texture(src, gl_FragCoord.xy * 2.0 * inv).rgb;
-        vec2 cbcr = vec2(dot(c, vec3(-0.114572, -0.385428, 0.5)),
-                         dot(c, vec3(0.5, -0.454153, -0.045847)));
-        o = vec4(cbcr * (224.0 / 255.0) + 128.0 / 255.0, 0.0, 1.0);
+        vec3 c = texture(src, vec2((p.x | 1), (p.y - rows) * 2 + 1) * inv).rgb;
+        vec3 k = (p.x & 1) == 0 ? vec3(-0.114572, -0.385428, 0.5)
+                                : vec3(0.5, -0.454153, -0.045847);
+        v = dot(c, k) * (224.0 / 255.0) + 128.0 / 255.0;
     }
+    o = vec4(v, 0.0, 0.0, 1.0);
 }
 \0";
 
-/// The RGB to NV12 pass: a program and two render targets, Y (R8, full
-/// size) and CbCr (RG8, half size). The targets live until the size
-/// changes.
+/// The RGB to NV12 pass. It draws into the target texture of `Gl`.
 struct Nv12 {
     f: ShaderFns,
     program: u32,
     vao: u32,
     loc_inv: i32,
-    loc_pass: i32,
-    /// Y and CbCr textures and their framebuffers.
-    tex: [u32; 2],
-    fbo: [u32; 2],
-    /// The even Y size, (0, 0) before the first frame.
-    size: (u32, u32),
+    loc_rows: i32,
 }
 
 /// The NV12 size for an output of `w` x `h`: even, at least 2 x 2.
@@ -979,10 +976,7 @@ impl Gl {
             program: 0,
             vao: 0,
             loc_inv: -1,
-            loc_pass: -1,
-            tex: [0; 2],
-            fbo: [0; 2],
-            size: (0, 0),
+            loc_rows: -1,
             f,
         };
         let f = &n.f;
@@ -998,14 +992,12 @@ impl Gl {
             (f.delete_shader)(fs);
             (f.get_programiv)(n.program, GL_LINK_STATUS, &mut ok);
             n.loc_inv = (f.get_uniform_location)(n.program, c"inv".as_ptr());
-            n.loc_pass = (f.get_uniform_location)(n.program, c"pass".as_ptr());
+            n.loc_rows = (f.get_uniform_location)(n.program, c"rows".as_ptr());
             let src = (f.get_uniform_location)(n.program, c"src".as_ptr());
             (f.use_program)(n.program);
             (f.uniform1i)(src, 0);
             (f.use_program)(0);
             (f.gen_vertex_arrays)(1, &mut n.vao);
-            (gl.fns.gen_textures)(2, n.tex.as_mut_ptr());
-            (gl.fns.gen_framebuffers)(2, n.fbo.as_mut_ptr());
         }
         let r = if ok == 0 {
             err("NV12 program does not link")
@@ -1024,8 +1016,10 @@ impl Gl {
         }
     }
 
-    /// Turns the NV12 pass off and frees it.
+    /// Turns the NV12 pass off and frees it. The next `target` makes a new
+    /// RGBA8 texture.
     pub(super) fn disable_nv12(&mut self) {
+        self.size = (0, 0);
         if let Ok(cur) = self.current()
             && let Some(n) = cur.0.nv12.take()
         {
@@ -1038,50 +1032,15 @@ impl Gl {
         // SAFETY: the context is current; the names belong to it, and
         // name 0 is ignored.
         unsafe {
-            (self.fns.delete_framebuffers)(2, n.fbo.as_ptr());
-            (self.fns.delete_textures)(2, n.tex.as_ptr());
             (n.f.delete_vertex_arrays)(1, &n.vao);
             (n.f.delete_program)(n.program);
         }
     }
-
-    /// The Y size of the NV12 targets, (0, 0) when there are none.
-    pub(super) fn nv12_target_size(&self) -> (u32, u32) {
-        self.nv12.as_ref().map_or((0, 0), |n| n.size)
-    }
 }
 
 impl GlCurrent<'_> {
-    /// Makes the NV12 targets for an output of `w` x `h` (see
-    /// [`nv12_size`]) if their size is different. Returns the Y and CbCr
-    /// textures and `true` if they are new.
-    pub(super) fn nv12_targets(&mut self, w: u32, h: u32) -> Result<([u32; 2], bool), ImportError> {
-        let gl = &mut *self.0;
-        let mut n = gl
-            .nv12
-            .take()
-            .ok_or_else(|| ImportError::new("NV12 pass is off"))?;
-        let (ew, eh) = nv12_size(w, h);
-        let r = if n.size == (ew, eh) {
-            Ok(false)
-        } else {
-            n.size = (0, 0);
-            gl.attach_new_texture(&mut n.tex[0], n.fbo[0], GL_R8, GL_RED, ew, eh)
-                .and_then(|()| {
-                    gl.attach_new_texture(&mut n.tex[1], n.fbo[1], GL_RG8, GL_RG, ew / 2, eh / 2)
-                })
-                .map(|()| {
-                    n.size = (ew, eh);
-                    true
-                })
-        };
-        let tex = n.tex;
-        gl.nv12 = Some(n);
-        r.map(|new| (tex, new))
-    }
-
-    /// Converts `buf` into the NV12 targets, scaled to an output of `w` x
-    /// `h` and cropped to the even size. Call `nv12_targets` first.
+    /// Converts `buf` into the target texture as NV12, scaled to an output of
+    /// `w` x `h` and cropped to the even size. Call `target` first.
     pub(super) fn convert_nv12(
         &mut self,
         buf: &DmaBuf<'_>,
@@ -1095,7 +1054,6 @@ impl GlCurrent<'_> {
                 .as_ref()
                 .ok_or_else(|| ImportError::new("NV12 pass is off"))?;
             let f = &n.f;
-            let (ew, eh) = (n.size.0 as i32, n.size.1 as i32);
             // SAFETY: the context is current; the program, the vertex
             // array, the framebuffers and the image texture belong to it.
             unsafe {
@@ -1106,12 +1064,10 @@ impl GlCurrent<'_> {
                 (fns.tex_parameteri)(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
                 (fns.tex_parameteri)(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
                 (f.uniform2f)(n.loc_inv, 1.0 / w as f32, 1.0 / h as f32);
-                for (pass, (vw, vh)) in [(ew, eh), (ew / 2, eh / 2)].into_iter().enumerate() {
-                    (fns.bind_framebuffer)(GL_FRAMEBUFFER, n.fbo[pass]);
-                    (f.viewport)(0, 0, vw, vh);
-                    (f.uniform1i)(n.loc_pass, pass as i32);
-                    (f.draw_arrays)(GL_TRIANGLES, 0, 3);
-                }
+                (f.uniform1i)(n.loc_rows, nv12_size(w, h).1 as i32);
+                (fns.bind_framebuffer)(GL_FRAMEBUFFER, gl.draw_fbo);
+                (f.viewport)(0, 0, gl.size.0 as i32, gl.size.1 as i32);
+                (f.draw_arrays)(GL_TRIANGLES, 0, 3);
                 (fns.bind_framebuffer)(GL_FRAMEBUFFER, 0);
                 (fns.bind_texture)(GL_TEXTURE_2D, 0);
                 (f.bind_vertex_array)(0);
