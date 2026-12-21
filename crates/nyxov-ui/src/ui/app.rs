@@ -119,6 +119,13 @@ pub struct NyxovApp {
     /// first clip of each line.
     grid_lines: Vec<Range<usize>>,
     grid_heads: Vec<u64>,
+    /// The clip count and columns that `grid_lines` was built for.
+    grid_key: (usize, usize),
+    /// Bumps with every `shown_cache` rebuild; `grid_heads` follows it.
+    shown_gen: u64,
+    heads_gen: u64,
+    /// Total size of the shown clips, for the toolbar.
+    shown_bytes: u64,
     /// The next frame rebuilds the grid at the top, not at the clip that
     /// was first in view.
     grid_top: bool,
@@ -463,6 +470,10 @@ impl NyxovApp {
             grid_list: ListState::new(0, ListAlignment::Top, px(400.)),
             grid_lines: Vec::new(),
             grid_heads: Vec::new(),
+            grid_key: (0, 0),
+            shown_gen: 1,
+            heads_gen: 0,
+            shown_bytes: 0,
             grid_top: false,
             reveal: false,
             card_w: 0.0,
@@ -700,6 +711,8 @@ impl NyxovApp {
         if let Some(file) = self.recording_file() {
             shown.retain(|&ix| self.clips[ix].path != file);
         }
+        self.shown_bytes = shown.iter().map(|&ix| self.clips[ix].bytes).sum();
+        self.shown_gen += 1;
         self.shown_cache = shown;
         // A card the filter hides is no target for Delete or F2.
         if self.page == Page::Library && !self.is_shown(self.selected.as_deref()) {
@@ -2347,7 +2360,7 @@ impl NyxovApp {
     /// The toolbar of the library: search, filter, sort and the count with
     /// the total size of the shown clips.
     fn render_library_toolbar(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
-        let total: u64 = self.shown().iter().map(|c| c.bytes).sum();
+        let total = self.shown_bytes;
         let entity = cx.entity();
         let current = self.prefs.sort;
         let sort = Button::new("sort")
@@ -3034,14 +3047,20 @@ impl NyxovApp {
         let cols = grid_columns(avail, f32::from(size::CARD_MIN_W.to_pixels(rem)), gap);
         self.columns = cols;
         let width = card_width(avail, cols, gap).floor();
-        let lines = grid_rows(self.shown_cache.len(), cols);
+        let key = (self.shown_cache.len(), cols);
+        let lines = (key != self.grid_key).then(|| grid_rows(key.0, cols));
+        self.grid_key = key;
         let to_top = std::mem::take(&mut self.grid_top);
-        if lines != self.grid_lines || to_top {
+        let changed = lines.as_ref().is_some_and(|l| *l != self.grid_lines);
+        if changed || to_top {
             // A new clip or another column count keeps the first clip in
             // view; a new search, filter or sort starts at the top.
             let anchor = (!to_top).then(|| self.grid_anchor()).flatten();
-            self.grid_list.reset(lines.len());
-            self.grid_lines = lines;
+            self.grid_list
+                .reset(lines.as_ref().map_or(self.grid_lines.len(), Vec::len));
+            if let Some(lines) = lines {
+                self.grid_lines = lines;
+            }
             if let Some(anchor) = anchor {
                 self.restore_anchor(anchor);
             }
@@ -3051,11 +3070,14 @@ impl NyxovApp {
         if std::mem::take(&mut self.reveal) {
             self.reveal_selected();
         }
-        self.grid_heads = self
-            .grid_lines
-            .iter()
-            .map(|r| self.clips[self.shown_cache[r.start]].id())
-            .collect();
+        if changed || self.heads_gen != self.shown_gen {
+            self.heads_gen = self.shown_gen;
+            self.grid_heads = self
+                .grid_lines
+                .iter()
+                .map(|r| self.clips[self.shown_cache[r.start]].id())
+                .collect();
+        }
         self.card_w = width;
         let look = *look;
         div()
