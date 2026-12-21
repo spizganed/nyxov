@@ -72,6 +72,7 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let _crash_marker = nyxov_core::crash::begin("nyxov-ui");
+    nyxov_core::logger::allow_rotation();
     nyxov_ui::run(opts);
     ExitCode::SUCCESS
 }

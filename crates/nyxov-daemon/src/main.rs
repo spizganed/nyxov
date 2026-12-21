@@ -142,6 +142,7 @@ fn main() -> ExitCode {
     };
     // Held to the end; dropped before a restart so the new process owns the marker.
     let crash_marker = nyxov_core::crash::begin("nyxov-daemon");
+    nyxov_core::logger::allow_rotation();
     #[cfg(not(target_os = "windows"))]
     if default_run {
         // Must run before any portal call so xdg-desktop-portal finds the app ID.

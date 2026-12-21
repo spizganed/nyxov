@@ -10,16 +10,18 @@
 
 use std::fs::File;
 use std::io::Write as _;
-use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use log::{LevelFilter, Log, Metadata, Record};
 
-/// A file above this size moves to `<name>.old` when the program starts.
+/// A file above this size moves to `<name>.old`.
 const ROTATE_BYTES: u64 = 1024 * 1024;
 
-static FILE: OnceLock<Mutex<File>> = OnceLock::new();
+static FILE: OnceLock<Mutex<LogFile>> = OnceLock::new();
+/// Set by [`allow_rotation`].
+static ROTATE: AtomicBool = AtomicBool::new(false);
 static PREFIX: OnceLock<&'static str> = OnceLock::new();
 static HOME: OnceLock<Option<String>> = OnceLock::new();
 static BASE_LEVEL: OnceLock<LevelFilter> = OnceLock::new();
@@ -29,6 +31,60 @@ static EXTRA_TRACE_HITS: AtomicU64 = AtomicU64::new(0);
 thread_local! {
     /// This thread is writing a record to the file.
     static WRITING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+struct LogFile {
+    file: File,
+    path: PathBuf,
+    /// Bytes in the file, counted here so a record costs no `stat`.
+    size: u64,
+}
+
+impl LogFile {
+    fn open(path: PathBuf) -> std::io::Result<Self> {
+        if let Some(dir) = path.parent() {
+            crate::config::create_private_dir(dir)?;
+        }
+        let file = crate::config::private_options()
+            .create(true)
+            .append(true)
+            .open(&path)?;
+        let size = file.metadata()?.len();
+        Ok(Self { file, path, size })
+    }
+
+    fn write_line(&mut self, line: &str, rotate: bool) {
+        if rotate && self.size > ROTATE_BYTES {
+            // After a failure the count starts again, so the next try is
+            // not at the next record.
+            self.size = rotate_file(&self.path).unwrap_or_else(|e| {
+                let _ = writeln!(self.file, "log rotation: {e}");
+                0
+            });
+        }
+        let line = format!("{line}\n");
+        if self.file.write_all(line.as_bytes()).is_ok() {
+            self.size += line.len() as u64;
+        }
+    }
+}
+
+/// Copy the log at `path` to `<name>.old` and empty it. Returns its new
+/// size. A rename would leave every other open handle (the crash handler, a
+/// second instance) on the old file, and Windows can refuse it.
+fn rotate_file(path: &Path) -> std::io::Result<u64> {
+    // Another process may have emptied the file: keep its `.old`.
+    let size = std::fs::metadata(path)?.len();
+    if size <= ROTATE_BYTES {
+        return Ok(size);
+    }
+    std::fs::copy(path, path.with_extension("log.old"))?;
+    // A handle of its own: Windows cannot truncate through an append handle.
+    std::fs::OpenOptions::new()
+        .write(true)
+        .truncate(true)
+        .open(path)?;
+    Ok(0)
 }
 
 struct Logger;
@@ -66,7 +122,7 @@ impl Log for Logger {
             let mut file = file.lock().unwrap_or_else(|e| e.into_inner());
             let now = jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S");
             let line = format!("{now} {} {}: {}", r.level(), r.target(), r.args());
-            let _ = writeln!(file, "{}", redact(&line, home()));
+            file.write_line(&redact(&line, home()), ROTATE.load(Ordering::Relaxed));
             WRITING.set(false);
         }
     }
@@ -175,19 +231,7 @@ pub fn extra_trace_hits() -> u64 {
 /// once does not wipe the log of the running one. Logs a failure.
 pub fn to_file(name: &str) {
     let path = crate::config::state_dir().join(name);
-    let open = |path: &Path| -> std::io::Result<File> {
-        if let Some(dir) = path.parent() {
-            crate::config::create_private_dir(dir)?;
-        }
-        if std::fs::metadata(path).is_ok_and(|m| m.len() > ROTATE_BYTES) {
-            std::fs::rename(path, path.with_extension("log.old"))?;
-        }
-        crate::config::private_options()
-            .create(true)
-            .append(true)
-            .open(path)
-    };
-    match open(&path) {
+    match LogFile::open(path.clone()) {
         Ok(file) => {
             let _ = FILE.set(Mutex::new(file));
             log::info!(
@@ -199,6 +243,13 @@ pub fn to_file(name: &str) {
         }
         Err(e) => log::warn!("log file {}: {e}", path.display()),
     }
+}
+
+/// Let this process rotate its log file. Call once it is sure to stay (a
+/// second starter must not touch the log of the running one) and after
+/// `crash::begin`, which looks for the last crash in the file.
+pub fn allow_rotation() {
+    ROTATE.store(true, Ordering::Relaxed);
 }
 
 /// The OS, the session and the package kind, for the first log line.
@@ -275,7 +326,37 @@ pub fn startup_mark(phase: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{redact, redact_folded};
+    use super::{LogFile, ROTATE_BYTES, redact, redact_folded};
+    use std::io::Write as _;
+
+    #[test]
+    fn a_full_log_rotates_while_open_only_when_allowed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("x.log");
+        let old = dir.path().join("x.log.old");
+        let read = |p| std::fs::read_to_string(p).unwrap();
+        std::fs::write(&path, "a".repeat(ROTATE_BYTES as usize)).unwrap();
+        let mut log = LogFile::open(path.clone()).unwrap();
+        // The crash handler keeps its own handle.
+        let mut crash = std::fs::File::options().append(true).open(&path).unwrap();
+
+        log.write_line("second starter", false);
+        log.write_line("second starter", false);
+        assert!(!old.exists());
+
+        log.write_line("after", true);
+        writeln!(crash, "crash").unwrap();
+        log.write_line("last", true);
+        assert_eq!(read(&path), "after\ncrash\nlast\n");
+        assert!(read(&old).ends_with("second starter\nsecond starter\n"));
+
+        // Emptied by another process: the count is too high, `.old` stays.
+        log.size = ROTATE_BYTES + 1;
+        log.write_line("more", true);
+        assert_eq!(read(&path), "after\ncrash\nlast\nmore\n");
+        assert!(read(&old).ends_with("second starter\n"));
+        assert_eq!(log.size, read(&path).len() as u64);
+    }
 
     #[test]
     fn the_home_folder_shows_as_a_tilde() {
