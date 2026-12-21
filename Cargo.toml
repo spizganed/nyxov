@@ -35,8 +35,9 @@ nyxov-cloud = { path = "crates/nyxov-cloud" }
 # - gpui-fast-windows, #268: a frame asked for while the window was still
 #   hidden was lost, and the window repainted only on a resize.
 [patch.crates-io]
-gpui-fast-wgpu = { git = "https://github.com/spizganed/gpui-fast", rev = "14b26da42a40ed0cbbd6446d13aacc0d0cbb3c86" }
-gpui-fast-windows = { git = "https://github.com/spizganed/gpui-fast", rev = "14b26da42a40ed0cbbd6446d13aacc0d0cbb3c86" }
+gpui-fast-wgpu = { git = "https://github.com/spizganed/gpui-fast", rev = "12e1a25985f0428518d551476196cb5129ddea2c" }
+gpui-fast-windows = { git = "https://github.com/spizganed/gpui-fast", rev = "12e1a25985f0428518d551476196cb5129ddea2c" }
+gpui-fast-d3d11 = { git = "https://github.com/spizganed/gpui-fast", rev = "12e1a25985f0428518d551476196cb5129ddea2c" }
 
 # Debug builds keep line numbers for backtraces but no full debug info:
 # faster builds and links, and a much smaller target folder.

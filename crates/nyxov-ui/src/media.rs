@@ -118,7 +118,15 @@ impl VideoInput {
         let parameters = stream.parameters();
         for &api in hw {
             let mut ctx = codec::context::Context::from_parameters(parameters.clone())?;
-            let Some(format) = attach_hw(&mut ctx, api) else {
+            #[cfg(target_os = "windows")]
+            let format = if api == HwDecode::D3d11va {
+                crate::video_gpu::attach_d3d11va(&mut ctx).or_else(|| attach_hw(&mut ctx, api))
+            } else {
+                attach_hw(&mut ctx, api)
+            };
+            #[cfg(not(target_os = "windows"))]
+            let format = attach_hw(&mut ctx, api);
+            let Some(format) = format else {
                 continue;
             };
             if let Ok(decoder) = ctx.decoder().video() {
@@ -312,7 +320,7 @@ impl GpuScale {
         if self.api == HwDecode::Cuda && crate::video_gpu::enabled() {
             match crate::video_gpu::CudaFrame::take(&mut self.hw_out) {
                 Ok(frame) => {
-                    return Ok((frame.width(), frame.height(), PictureData::Cuda(frame)));
+                    return Ok((frame.width(), frame.height(), PictureData::Gpu(frame)));
                 }
                 Err(e) => crate::video_gpu::disable(&e),
             }
@@ -323,6 +331,15 @@ impl GpuScale {
         unsafe { ffi::av_frame_unref(self.hw_out.as_mut_ptr()) };
         pixels.map(|(w, h, bgra)| (w, h, PictureData::Bgra(bgra)))
     }
+}
+
+/// Convert a CPU video frame into tightly packed BGRA bytes fitted to `max`
+/// (fallback path when Windows D3D11 GPU blitting is disabled or fails).
+#[cfg(target_os = "windows")]
+pub(crate) fn to_bgra_bytes(src: &frame::Video, max: (u32, u32)) -> Result<Vec<u8>, MediaError> {
+    let mut conv = None;
+    let bgra = Converter::run(&mut conv, src, Pixel::BGRA, max)?;
+    Ok(packed(bgra, 4))
 }
 
 /// Copy the BGRA GPU frame `hw` (from a GPU scaler) into a new tight buffer.
@@ -601,9 +618,9 @@ pub struct Picture {
 pub enum PictureData {
     /// Tight BGRA rows in memory.
     Bgra(Vec<u8>),
-    /// BGRA in CUDA memory, for `video_gpu`.
-    #[cfg(target_os = "linux")]
-    Cuda(crate::video_gpu::CudaFrame),
+    /// GPU frame (CUDA on Linux, D3D11VA on Windows), for `video_gpu`.
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    Gpu(crate::video_gpu::GpuFrame),
 }
 
 pub enum DecoderEvent {
@@ -812,7 +829,18 @@ fn decode_loop(
     events: &Sender<DecoderEvent>,
 ) -> Result<(), MediaError> {
     init();
-    let mut input = VideoInput::open(path, 0, &HwDecode::order())?;
+    #[cfg(target_os = "windows")]
+    let hw_order = if std::env::var_os("NYXOV_HWDEC").is_none()
+        && crate::video_gpu::enabled()
+        && gpui_renderer_d3d11::d3d11_device().is_some()
+    {
+        vec![HwDecode::D3d11va, HwDecode::Cuda]
+    } else {
+        HwDecode::order()
+    };
+    #[cfg(not(target_os = "windows"))]
+    let hw_order = HwDecode::order();
+    let mut input = VideoInput::open(path, 0, &hw_order)?;
     let mut info = VideoInfo {
         width: input.decoder.width(),
         height: input.decoder.height(),
@@ -887,15 +915,36 @@ fn decode_loop(
         }
         let max = st.max;
         let on_gpu = input.hw.is_some_and(|(_, format)| f.format() == format);
-        let scaled = match gpu.as_mut().filter(|_| on_gpu).map(|g| g.run(&f, max)) {
-            Some(Ok(picture)) => Some(picture),
-            Some(Err(e)) => {
-                log::warn!("GPU scaling failed ({}); using swscale", e.0);
-                gpu = None;
-                None
+        #[cfg(target_os = "windows")]
+        let win_gpu = if on_gpu
+            && input.hw == Some((HwDecode::D3d11va, Pixel::D3D11))
+            && crate::video_gpu::enabled()
+        {
+            let (out_w, out_h) = fit((f.width(), f.height()), max);
+            match crate::video_gpu::D3d11Frame::take(&f, out_w, out_h) {
+                Ok(frame) => Some((out_w, out_h, PictureData::Gpu(frame))),
+                Err(e) => {
+                    crate::video_gpu::disable(&e.0);
+                    None
+                }
             }
-            None => None,
+        } else {
+            None
         };
+        #[cfg(not(target_os = "windows"))]
+        let win_gpu: Option<(u32, u32, PictureData)> = None;
+        let scaled =
+            win_gpu.or_else(
+                || match gpu.as_mut().filter(|_| on_gpu).map(|g| g.run(&f, max)) {
+                    Some(Ok(picture)) => Some(picture),
+                    Some(Err(e)) => {
+                        log::warn!("GPU scaling failed ({}); using swscale", e.0);
+                        gpu = None;
+                        None
+                    }
+                    None => None,
+                },
+            );
         let (w, h, data) = match scaled {
             Some(picture) => picture,
             None => {

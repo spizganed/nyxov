@@ -26,6 +26,8 @@ use gpui_renderer_wgpu::{WgpuContext, WgpuDynamicTexture, wgpu, wgpu_context};
 
 use crate::media::{self, MediaError};
 
+pub type GpuFrame = CudaFrame;
+
 static ENABLED: AtomicBool = AtomicBool::new(true);
 
 /// Whether the decoder should keep CUDA frames for this path.

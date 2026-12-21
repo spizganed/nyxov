@@ -2809,8 +2809,7 @@ dependencies = [
 [[package]]
 name = "gpui-fast-d3d11"
 version = "0.1.23"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9bc27ced73eaaed02d6285aac2e3790e2d190fa40281aacc0e128707df40bdf7"
+source = "git+https://github.com/spizganed/gpui-fast?rev=12e1a25985f0428518d551476196cb5129ddea2c#12e1a25985f0428518d551476196cb5129ddea2c"
 dependencies = [
  "anyhow",
  "etagere 0.3.1",
@@ -3010,7 +3009,7 @@ dependencies = [
 [[package]]
 name = "gpui-fast-wgpu"
 version = "0.1.23"
-source = "git+https://github.com/spizganed/gpui-fast?rev=14b26da42a40ed0cbbd6446d13aacc0d0cbb3c86#14b26da42a40ed0cbbd6446d13aacc0d0cbb3c86"
+source = "git+https://github.com/spizganed/gpui-fast?rev=12e1a25985f0428518d551476196cb5129ddea2c#12e1a25985f0428518d551476196cb5129ddea2c"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3039,7 +3038,7 @@ dependencies = [
 [[package]]
 name = "gpui-fast-windows"
 version = "0.1.23"
-source = "git+https://github.com/spizganed/gpui-fast?rev=14b26da42a40ed0cbbd6446d13aacc0d0cbb3c86#14b26da42a40ed0cbbd6446d13aacc0d0cbb3c86"
+source = "git+https://github.com/spizganed/gpui-fast?rev=12e1a25985f0428518d551476196cb5129ddea2c#12e1a25985f0428518d551476196cb5129ddea2c"
 dependencies = [
  "accesskit 0.25.2",
  "accesskit_windows 0.35.3",
@@ -5238,6 +5237,7 @@ dependencies = [
  "async-channel",
  "crossbeam-channel",
  "ffmpeg-next",
+ "gpui-fast-d3d11",
  "gpui-fast-platform",
  "gpui-fast-wgpu",
  "gpui-kit",

@@ -25,5 +25,8 @@ pub mod ui;
 pub mod update;
 #[cfg(target_os = "linux")]
 pub mod video_gpu;
+#[cfg(target_os = "windows")]
+#[path = "video_gpu_win.rs"]
+pub mod video_gpu;
 
 pub use ui::{AppOptions, NyxovApp, run, startup_mark};

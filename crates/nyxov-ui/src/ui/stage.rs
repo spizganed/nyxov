@@ -1414,11 +1414,11 @@ impl Stage {
         for (texture, _) in old {
             match texture {
                 Retired::Bgra(texture) => window.remove_dynamic_texture(texture),
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", target_os = "windows"))]
                 Retired::Gpu(_) => {}
             }
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         screen.drop_lost();
     }
 
@@ -2121,14 +2121,14 @@ struct Screen {
     /// Old textures and their age in ticks, removed after they left the
     /// screen.
     retired: Vec<(Retired, u8)>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     gpu: Option<crate::video_gpu::Target>,
 }
 
 /// A texture that left the screen.
 enum Retired {
     Bgra(DynamicTexture),
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     Gpu(Box<crate::video_gpu::Target>),
 }
 
@@ -2137,7 +2137,7 @@ impl Screen {
         if let Some((texture, _)) = self.texture.take() {
             self.retired.push((Retired::Bgra(texture), 0));
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         if let Some(target) = self.gpu.take() {
             self.retired.push((Retired::Gpu(Box::new(target)), 0));
         }
@@ -2145,7 +2145,7 @@ impl Screen {
     }
 
     /// Drop GPU targets of a lost device at once: they hold the device.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     fn drop_lost(&mut self) {
         if self.gpu.as_ref().is_some_and(|t| t.lost()) {
             self.gpu = None;
@@ -2162,18 +2162,18 @@ impl Screen {
         crop: Option<nyxov_core::effects::CropRect>,
         window: &mut Window,
     ) {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         self.drop_lost();
         match &picture.data {
             PictureData::Bgra(bgra) => {
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", target_os = "windows"))]
                 if self.gpu.is_some() {
                     self.retire();
                 }
                 self.paint_bgra(picture, bgra, bounds, crop, window);
             }
-            #[cfg(target_os = "linux")]
-            PictureData::Cuda(frame) => {
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
+            PictureData::Gpu(frame) => {
                 if crate::video_gpu::enabled() {
                     match self.paint_gpu(picture, frame, bounds, crop, window) {
                         Ok(()) => return,
@@ -2191,12 +2191,12 @@ impl Screen {
         }
     }
 
-    /// Show a CUDA picture without a copy through memory.
-    #[cfg(target_os = "linux")]
+    /// Show a GPU picture without a copy through memory.
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     fn paint_gpu(
         &mut self,
         picture: &Arc<Picture>,
-        frame: &crate::video_gpu::CudaFrame,
+        frame: &crate::video_gpu::GpuFrame,
         bounds: Bounds<Pixels>,
         crop: Option<nyxov_core::effects::CropRect>,
         window: &mut Window,
@@ -2322,7 +2322,7 @@ impl Drop for Screen {
         for (texture, _) in self.retired.drain(..) {
             match texture {
                 Retired::Bgra(texture) => texture.remove(),
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", target_os = "windows"))]
                 Retired::Gpu(_) => {}
             }
         }
