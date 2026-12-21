@@ -348,15 +348,19 @@ fn qsv_core(rec: &Recommended) -> Result<EncoderOptions, EncodeError> {
     Ok(o)
 }
 
-/// Intel QSV option sets: the full set first, then a minimal set without `bf`.
+/// Intel QSV option sets: `low_power=1` + `bf` first (needed on Intel Arc /
+/// DG2+ and AV1 QSV), then `low_power=1` without `bf`, then a minimal set
+/// without `low_power` for older iGPUs lacking HuC firmware.
 pub fn qsv_option_sets(
     rec: &Recommended,
     b_frames: u32,
 ) -> Result<Vec<EncoderOptions>, EncodeError> {
     let minimal = qsv_core(rec)?;
-    let mut full = minimal.clone();
+    let mut low_power = minimal.clone();
+    low_power.push(("low_power", "1".into()));
+    let mut full = low_power.clone();
     full.push(("bf", b_frames.to_string()));
-    Ok(vec![full, minimal])
+    Ok(vec![full, low_power, minimal])
 }
 
 /// Most encoder threads for live software capture: the game keeps the
@@ -657,12 +661,16 @@ mod tests {
     #[test]
     fn qsv_cqp_vbr_and_cbr_mapping() {
         let sets = qsv_option_sets(&rdna4().recommended, 1).unwrap();
-        assert_eq!(sets.len(), 2);
+        assert_eq!(sets.len(), 3);
         assert_eq!(get(&sets[0], "preset"), Some("medium"));
         assert_eq!(get(&sets[0], "global_quality"), Some("24"));
+        assert_eq!(get(&sets[0], "low_power"), Some("1"));
         assert_eq!(get(&sets[0], "bf"), Some("1"));
         assert_eq!(get(&sets[0], "g"), Some("120"));
+        assert_eq!(get(&sets[1], "low_power"), Some("1"));
         assert_eq!(get(&sets[1], "bf"), None);
+        assert_eq!(get(&sets[2], "low_power"), None);
+        assert_eq!(get(&sets[2], "bf"), None);
 
         let mut vbr = rdna4();
         vbr.recommended.rate_control = "vbr".into();
