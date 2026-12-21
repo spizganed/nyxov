@@ -202,9 +202,12 @@ pub struct Target {
     enumerator: ID3D11VideoProcessorEnumerator,
     processor: ID3D11VideoProcessor,
     out_view: Option<ID3D11VideoProcessorOutputView>,
-    /// Cached input views keyed by `(ID3D11Texture2D ptr, array slice)` so we
-    /// don't allocate/destroy a COM view 60 times/sec.
-    in_views: HashMap<(usize, u32), ID3D11VideoProcessorInputView>,
+    /// Cached input views of the slices of `in_texture`, so we don't
+    /// allocate/destroy a COM view 60 times/sec.
+    in_views: HashMap<u32, ID3D11VideoProcessorInputView>,
+    /// The decoder's texture array. A new decoder has a new one; the views
+    /// of the old one would keep its memory alive.
+    in_texture: *mut c_void,
     in_size: (u32, u32),
     out_size: (u32, u32),
 }
@@ -263,6 +266,7 @@ impl Target {
             processor,
             out_view: None,
             in_views: HashMap::new(),
+            in_texture: std::ptr::null_mut(),
             in_size: (frame.in_w, frame.in_h),
             out_size: (frame.out_w, frame.out_h),
         })
@@ -289,6 +293,7 @@ impl Target {
         let processor = &self.processor;
         let out_view_slot = &mut self.out_view;
         let in_views = &mut self.in_views;
+        let in_texture = &mut self.in_texture;
 
         self.texture
             .render(window, |_dev, _ctx, dst_tex| {
@@ -327,8 +332,13 @@ impl Target {
                 if src_ptr.is_null() {
                     return Err(io::Error::other("D3D11VA frame has null texture").into());
                 }
-                let key = (src_ptr as usize, slice);
-                let in_view = match in_views.get(&key) {
+                // The cached views hold a reference to their texture, so a new
+                // texture never has the same address.
+                if *in_texture != src_ptr {
+                    in_views.clear();
+                    *in_texture = src_ptr;
+                }
+                let in_view = match in_views.get(&slice) {
                     Some(v) => v.clone(),
                     None => {
                         let src_tex: ManuallyDrop<ID3D11Texture2D> =
@@ -355,11 +365,7 @@ impl Target {
                             )?;
                         }
                         let iv = iv.ok_or_else(|| io::Error::other("null input view"))?;
-                        // Cap cache size if a new decoder reallocates textures.
-                        if in_views.len() >= 32 {
-                            in_views.clear();
-                        }
-                        in_views.insert(key, iv.clone());
+                        in_views.insert(slice, iv.clone());
                         iv
                     }
                 };
