@@ -102,7 +102,7 @@ pub fn cap_resolution(width: u32, height: u32, max_w: u32, max_h: u32) -> (u32, 
         (max_w, max_h)
     };
     if width <= lim_w && height <= lim_h {
-        return (width, height);
+        return ((width & !1).max(2), (height & !1).max(2));
     }
     let scale = (f64::from(lim_w) / f64::from(width)).min(f64::from(lim_h) / f64::from(height));
     let out_w = ((f64::from(width) * scale).round() as u32).min(lim_w);
@@ -348,6 +348,8 @@ mod tests {
         assert_eq!(h % 2, 0);
         // Portrait 4K caps to 1080x1920.
         assert_eq!(cap_resolution(2160, 3840, 1920, 1080), (1080, 1920));
+        // Odd input within the cap still rounds down to even for 4:2:0 encoders.
+        assert_eq!(cap_resolution(1919, 1079, 1920, 1080), (1918, 1078));
         // Odd input scales to even output.
         let (w, h) = cap_resolution(3840, 1081, 1920, 1080);
         assert_eq!(w % 2, 0);

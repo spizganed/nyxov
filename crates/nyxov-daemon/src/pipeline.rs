@@ -826,6 +826,7 @@ impl VideoSink<'_> {
                 (Input::Cpu(..), Some((mw, mh))) => {
                     nyxov_core::cap_resolution(width, height, mw, mh)
                 }
+                (Input::Cpu(..), None) if width >= 2 && height >= 2 => (width & !1, height & !1),
                 _ => (width, height),
             };
             let opened = match &input {
@@ -862,8 +863,12 @@ impl VideoSink<'_> {
                 }
                 Err(e) => {
                     log::error!("video: {e}");
-                    // The caps may be stale (driver update): probe next start.
-                    nyxov_encode::forget_cached();
+                    // Only clear cached caps on permanent missing/unsupported
+                    // errors; transient errors (NVENC session limit, busy, OOM)
+                    // should not wipe valid capabilities.
+                    if matches!(e, nyxov_encode::EncodeError::EncoderUnsupported(_)) {
+                        nyxov_encode::forget_cached();
+                    }
                     return Encoded::Fatal;
                 }
             }

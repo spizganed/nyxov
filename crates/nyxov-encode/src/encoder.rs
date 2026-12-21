@@ -163,6 +163,18 @@ fn to_pixel(f: PixelFormat) -> Pixel {
     }
 }
 
+/// True when `e` means the encoder is permanently absent or unsupported, as
+/// opposed to a transient failure like NVENC session limit (`EINVAL`),
+/// encoder busy (`EAGAIN`), or out-of-memory (`ENOMEM`).
+fn is_permanent_open_error(e: &ff::Error) -> bool {
+    matches!(e, ff::Error::EncoderNotFound)
+        || matches!(
+            e,
+            ff::Error::Other { errno }
+                if *errno == ff::ffi::ENOSYS || *errno == ff::ffi::ENOENT
+        )
+}
+
 /// Opens one encoder. With `hw`, the encoder takes hardware frames of
 /// that frames context and pixel format.
 #[allow(clippy::too_many_arguments)]
@@ -339,12 +351,14 @@ impl Encoder {
             return Err(EncodeError::BadFrame("zero width, height or fps".into()));
         }
         let mut attempts = Vec::new();
+        let mut all_permanent = true;
         for c in candidates {
             // CPU frames for VA-API go through an upload frames context.
             let upload = match (gpu_input, c.backend) {
                 (None, Backend::Vaapi) => match gpu::vaapi_upload_frames(c.vendor, width, height) {
                     Ok(f) => Some(f),
                     Err(e) => {
+                        all_permanent = false;
                         attempts.push(format!("{}: {e}", c.encoder));
                         continue;
                     }
@@ -398,11 +412,20 @@ impl Encoder {
                             gpu: gpu_input.is_some(),
                         });
                     }
-                    Err(e) => attempts.push(format!("{} {:?}: {e}", c.encoder, options)),
+                    Err(e) => {
+                        if !is_permanent_open_error(&e) {
+                            all_permanent = false;
+                        }
+                        attempts.push(format!("{} {:?}: {e}", c.encoder, options));
+                    }
                 }
             }
         }
-        Err(EncodeError::NoEncoder(attempts))
+        if !attempts.is_empty() && all_permanent {
+            Err(EncodeError::EncoderUnsupported(attempts))
+        } else {
+            Err(EncodeError::NoEncoder(attempts))
+        }
     }
 
     /// `true` if the encoder takes GPU frames (`encode_gpu`).

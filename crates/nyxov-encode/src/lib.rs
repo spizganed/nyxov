@@ -137,6 +137,8 @@ pub enum EncodeError {
     Ffmpeg(ffmpeg_next::Error),
     /// No candidate opened. One line for each attempt.
     NoEncoder(Vec<String>),
+    /// Every candidate failed with a permanent missing/unsupported error.
+    EncoderUnsupported(Vec<String>),
     Profile(String),
     BadFrame(String),
     /// A hardware frame or context step failed.
@@ -151,7 +153,9 @@ impl fmt::Display for EncodeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Ffmpeg(e) => write!(f, "ffmpeg: {e}"),
-            Self::NoEncoder(a) => write!(f, "no encoder opened: {}", a.join("; ")),
+            Self::NoEncoder(a) | Self::EncoderUnsupported(a) => {
+                write!(f, "no encoder opened: {}", a.join("; "))
+            }
             Self::Profile(m) => write!(f, "bad profile: {m}"),
             Self::BadFrame(m) => write!(f, "bad frame: {m}"),
             Self::Hw(m) => write!(f, "hardware frames: {m}"),
@@ -173,5 +177,95 @@ impl From<ffmpeg_next::Error> for EncodeError {
 /// Initialize FFmpeg once.
 fn init() -> Result<(), EncodeError> {
     static INIT: OnceLock<Result<(), ffmpeg_next::Error>> = OnceLock::new();
-    (*INIT.get_or_init(ffmpeg_next::init)).map_err(EncodeError::from)
+    (*INIT.get_or_init(|| {
+        let r = ffmpeg_next::init();
+        // SAFETY: `ffmpeg_log` matches the callback signature and is thread-safe.
+        unsafe { ffmpeg_next::sys::av_log_set_callback(Some(ffmpeg_log)) };
+        r
+    }))
+    .map_err(EncodeError::from)
+}
+
+#[cfg(all(target_arch = "x86_64", unix))]
+type FfmpegVaList = *mut ffmpeg_next::sys::__va_list_tag;
+#[cfg(not(all(target_arch = "x86_64", unix)))]
+type FfmpegVaList = ffmpeg_next::sys::va_list;
+
+/// Forwards FFmpeg warnings and errors to the `log` crate (target `ffmpeg`),
+/// so encoder details such as NVENC session errors reach the daemon log.
+/// FFmpeg does not filter by level before calling us, so check it here.
+unsafe extern "C" fn ffmpeg_log(
+    avcl: *mut libc::c_void,
+    level: libc::c_int,
+    fmt: *const libc::c_char,
+    vl: FfmpegVaList,
+) {
+    use ffmpeg_next::sys;
+    use std::sync::Mutex;
+    static LAST: Mutex<String> = Mutex::new(String::new());
+    let level = level & 0xff;
+    if level > sys::AV_LOG_WARNING as libc::c_int
+        // SAFETY: plain atomic read.
+        || level > unsafe { sys::av_log_get_level() }
+    {
+        return;
+    }
+    let mut buf = [0 as libc::c_char; 1024];
+    let mut prefix: libc::c_int = 1;
+    // SAFETY: `buf` is writable for its length; FFmpeg passes a valid fmt/va_list.
+    let n = unsafe {
+        sys::av_log_format_line2(
+            avcl,
+            level,
+            fmt,
+            vl,
+            buf.as_mut_ptr(),
+            buf.len() as _,
+            &mut prefix,
+        )
+    };
+    if n <= 0 {
+        return;
+    }
+    // SAFETY: av_log_format_line2 always NUL-terminates within `line_size`.
+    let line = unsafe { std::ffi::CStr::from_ptr(buf.as_ptr()) }.to_string_lossy();
+    let line = line.trim_end_matches(['\n', '\r']);
+    if line.is_empty() {
+        return;
+    }
+    // Drop immediate repeats (per-frame warnings). `try_lock` avoids any
+    // re-entrant deadlock if logging itself triggers FFmpeg on the same thread.
+    if let Ok(mut last) = LAST.try_lock() {
+        if *last == line {
+            return;
+        }
+        line.clone_into(&mut last);
+    }
+    if level <= sys::AV_LOG_ERROR as libc::c_int {
+        log::error!(target: "ffmpeg", "{line}");
+    } else {
+        log::warn!(target: "ffmpeg", "{line}");
+    }
+}
+
+#[cfg(test)]
+mod ffmpeg_log_tests {
+    #[test]
+    fn log_callback_survives_messages() {
+        super::init().unwrap();
+        let fmt = c"nyxov test %s %d\n";
+        let arg = c"message";
+        for level in [16, 24, 32] {
+            // SAFETY: valid NUL-terminated format and matching variadic args.
+            unsafe {
+                ffmpeg_next::sys::av_log(
+                    std::ptr::null_mut(),
+                    level,
+                    fmt.as_ptr(),
+                    arg.as_ptr(),
+                    7 as libc::c_int,
+                )
+            };
+        }
+    }
 }
