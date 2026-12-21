@@ -739,26 +739,33 @@ impl Daemon {
     /// starts the pipeline, so the call does not wait for the portal
     /// dialog.
     pub fn set_paused(&self, paused: bool) {
-        {
+        self.apply_paused(|_| paused);
+    }
+
+    /// Pause a running (or waiting) buffer; resume a paused or halted one.
+    /// The flip happens under one lock, so two quick presses cannot both
+    /// read the same state.
+    pub fn toggle_paused(&self) {
+        self.apply_paused(|g| !(g.paused || g.halted));
+    }
+
+    fn apply_paused(&self, decide: impl FnOnce(&Inner) -> bool) {
+        let paused = {
             let mut g = lock(&self.inner);
+            let paused = decide(&g);
             g.paused = paused;
             if !paused {
                 // A user resume tries at once, also after a cancelled dialog.
                 g.backoff.reset();
                 g.halted = false;
             }
-        }
+            paused
+        };
         if paused {
             self.reconcile();
         } else {
             self.wake_controller();
         }
-    }
-
-    /// Pause a running (or waiting) buffer; resume a paused or halted one.
-    pub fn toggle_paused(&self) {
-        let s = self.status();
-        self.set_paused(!(s.paused || s.halted));
     }
 
     /// Suspend/resume hook (Linux `PrepareForSleep`). Stops the pipeline
