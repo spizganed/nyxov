@@ -213,9 +213,9 @@ Nyxov keeps the quality steady instead of the file size (see [Why constant quali
 
 ### How do I share a clip on Discord?
 
-**TL;DR:** Open the clip, pick the 10 MB (Discord) Shrink preset, then paste the file into Discord.
+**TL;DR:** Open the clip, pick the 20 MB (Discord) Shrink preset, then paste the file into Discord.
 
-- Shrink presets: 10 MB (the Discord free limit), 25, 50 and 500 MB (Nitro), or your own size from 1 to 4000 MB. Output is MP4 (plays in Discord, browsers and phones), MKV or WebM.
+- Shrink presets: 20 MB (the Discord free limit), 25, 50 and 500 MB (Nitro), or your own size from 1 to 4000 MB. Output is MP4 (plays in Discord, browsers and phones), MKV or WebM.
 - **Replace Original** swaps the clip for the shrunk file.
 - Copy the clip in the app and paste it into Discord (Ctrl+V), or upload it for a link (Litterbox, Catbox or Gofile, no account).
 - Shrink re-encodes, with a size target as a hard limit. From the terminal: `nyxov shrink clip.mkv --target 25`.

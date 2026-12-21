@@ -68,7 +68,7 @@ Below: goals, features, benchmarks, privacy, install options, the command line a
 **Clips**
 - **Built-in editor:** 16:9 player with filmstrip and waveform — trim, split into multiple parts, censor boxes (blur, solid color, or recolorable `"CENSORED"` tape), drag-to-crop/zoom, and slow-mo/speed (`0.25x`–`2x`), with Undo and Redo. Untouched clips stream-copy with zero quality loss. Full-screen preview.
 - **Audio per track:** mute any track or change its volume, for example turn the game down and your voice chat up. Nyxov remembers your levels.
-- **Built-in shrink:** one click makes a clip fit Discord's 10 MB (MP4, MKV or WebM), or pick 25, 50, 500 MB or your own size. If the size target is missed, Nyxov steps the resolution down. **Replace Original** swaps the clip for the shrunk file.
+- **Built-in shrink:** one click makes a clip fit Discord's 20 MB (MP4, MKV or WebM), or pick 25, 50, 500 MB or your own size. If the size target is missed, Nyxov steps the resolution down. **Replace Original** swaps the clip for the shrunk file.
 - **Upload for a link:** Litterbox, Catbox or Gofile, no account. Or copy the clip and paste it into Discord.
 - **Library:** a grid of clips grouped by day, with search, filters, sort by date, name, size or length, stars, rename and batch delete. Opens faster from the tray.
 
