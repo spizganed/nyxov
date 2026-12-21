@@ -47,6 +47,18 @@ impl Container {
         }
         d
     }
+
+    /// `header_options` for a file that nobody reads before it is done.
+    /// `delay_moov` writes the MP4 index after the first packets, so it can
+    /// hold edit lists. Without them the muxer moves the first audio packet
+    /// to 0, and audio plays too early or too late.
+    pub(crate) fn export_options(self) -> Dictionary<'static> {
+        let mut d = self.header_options();
+        if self == Self::Mp4 {
+            d.set("movflags", "frag_keyframe+delay_moov+default_base_moof");
+        }
+        d
+    }
 }
 
 pub(crate) fn open_output(
@@ -722,7 +734,7 @@ fn remux_inner(
         .ok_or(EncodeError::Empty)?;
 
     mark_default_streams(&mut octx);
-    octx.write_header_with(container.header_options())?;
+    octx.write_header_with(container.export_options())?;
     let out_tb: Vec<Rational> = octx.streams().map(|s| s.time_base()).collect();
 
     if let Some((a, _)) = opts.range_ns {

@@ -28,7 +28,6 @@ use crate::audio::{AudioCodec, DEFAULT_AUDIO_BITRATE};
 use crate::backend::{BackendPreference, Codec, candidates};
 use crate::effects::VideoEffects;
 use crate::encoder::ColorTags;
-use crate::frame::{EncodedPacket, TIME_BASE_DEN};
 use crate::mix::{ALL_TITLE, Mixer, derived_streams};
 use crate::mux::{
     Container, DtsFill, Pick, Selector, add_copy_stream, copied_metadata, mark_default_streams,
@@ -510,7 +509,7 @@ impl Job<'_> {
                 if let Some((m, oi)) = &mut self.mixer {
                     let o = self.out.as_mut().expect("the output is open until the end");
                     for p in m.send(i, &pkt, start_ns)? {
-                        write_encoded(&mut o.octx, *oi, o.tb[*oi], &p)?;
+                        o.write_audio(*oi, &p)?;
                     }
                 }
             }
@@ -551,7 +550,7 @@ impl Job<'_> {
                 if let Some((m, oi)) = &mut self.mixer {
                     let o = self.out.as_mut().expect("the output is open until the end");
                     for p in m.send_segment(i, &pkt, from_ns, out_offset_ns, out_end_ns)? {
-                        write_encoded(&mut o.octx, *oi, o.tb[*oi], &p)?;
+                        o.write_audio(*oi, &p)?;
                     }
                 }
             }
@@ -765,7 +764,7 @@ fn run(
         .ok_or(EncodeError::Empty)?;
 
     mark_default_streams(&mut octx);
-    octx.write_header_with(container.header_options())?;
+    octx.write_header_with(container.export_options())?;
     let out_tb: Vec<Rational> = octx.streams().map(|s| s.time_base()).collect();
 
     // End of the output on the input clock, for the progress.
@@ -847,7 +846,7 @@ fn run(
     if let Some((m, oi)) = &mut job.mixer {
         let o = job.out.as_mut().expect("the output is open until the end");
         for p in m.finish(start)? {
-            write_encoded(&mut o.octx, *oi, o.tb[*oi], &p)?;
+            o.write_audio(*oi, &p)?;
         }
     }
     job.out().octx.write_trailer()?;
@@ -1000,7 +999,7 @@ fn run_multi(
         .ok_or(EncodeError::Empty)?;
 
     mark_default_streams(&mut octx);
-    octx.write_header_with(container.header_options())?;
+    octx.write_header_with(container.export_options())?;
     let out_tb: Vec<Rational> = octx.streams().map(|s| s.time_base()).collect();
 
     let total_ns: i64 = segments.iter().map(TrimSegment::duration_ns).sum();
@@ -1076,7 +1075,7 @@ fn run_multi(
         if let Some((m, oi)) = &mut job.mixer {
             let o = job.out.as_mut().expect("the output is open until the end");
             for p in m.end_segment(seg.start_ns, out_offset_ns, out_end_ns)? {
-                write_encoded(&mut o.octx, *oi, o.tb[*oi], &p)?;
+                o.write_audio(*oi, &p)?;
             }
         }
         out_offset_ns = out_end_ns;
@@ -1088,7 +1087,7 @@ fn run_multi(
     if let Some((m, oi)) = &mut job.mixer {
         let o = job.out.as_mut().expect("the output is open until the end");
         for p in m.finish_segments()? {
-            write_encoded(&mut o.octx, *oi, o.tb[*oi], &p)?;
+            o.write_audio(*oi, &p)?;
         }
     }
     job.out().octx.write_trailer()?;
@@ -1247,27 +1246,6 @@ fn open_video_encoder(
         stream_fps(st),
         tags,
     )?)
-}
-
-/// Write an Opus packet (times in microseconds) to output stream `index`.
-fn write_encoded(
-    octx: &mut format::context::Output,
-    index: usize,
-    tb: Rational,
-    p: &EncodedPacket,
-) -> Result<(), ExportError> {
-    let mut pkt = ff::Packet::copy(&p.data);
-    let dts = p.dts.max(0);
-    let pts = p.pts.max(dts);
-    pkt.set_pts(Some(pts));
-    pkt.set_dts(Some(dts));
-    pkt.set_duration(p.duration.max(0));
-    pkt.set_flags(ff::packet::Flags::KEY);
-    pkt.rescale_ts(Rational(1, TIME_BASE_DEN), tb);
-    pkt.set_stream(index);
-    pkt.set_position(-1);
-    pkt.write_interleaved(octx)?;
-    Ok(())
 }
 
 #[cfg(test)]

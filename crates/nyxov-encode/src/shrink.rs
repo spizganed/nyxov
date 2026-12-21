@@ -771,7 +771,8 @@ fn scan(input: &Path) -> Result<Probe, ShrinkError> {
         }
         if let Some(p) = pkt.pts().or(pkt.dts()) {
             let start = p.rescale(tbs[i], NS);
-            first = first.min(start);
+            // Audio before 0 is encoder priming: the decoder drops it.
+            first = first.min(if i == video_idx { start } else { start.max(0) });
             last = last.max(start + pkt.duration().max(0).rescale(tbs[i], NS));
         }
     }
@@ -815,21 +816,21 @@ pub(crate) struct Out {
 }
 
 impl Out {
-    /// Write a packet of the mix to output stream `index`.
-    fn write_audio(&mut self, index: usize, p: &EncodedPacket) -> Result<(), ShrinkError> {
+    /// Write a packet of the mix to output stream `index`. The encoder
+    /// priming comes before the first sample, so its time can be negative.
+    /// The muxer needs that time to mark the priming (MP4 edit list,
+    /// Matroska `CodecDelay`).
+    pub(crate) fn write_audio(&mut self, index: usize, p: &EncodedPacket) -> Result<(), ff::Error> {
         let mut pkt = ff::Packet::copy(&p.data);
-        let dts = p.dts.max(0);
-        let pts = p.pts.max(dts);
-        pkt.set_pts(Some(pts));
-        pkt.set_dts(Some(dts));
+        pkt.set_pts(Some(p.pts));
+        pkt.set_dts(Some(p.dts));
         pkt.set_duration(p.duration.max(0));
         if p.keyframe {
             pkt.set_flags(ff::packet::Flags::KEY);
         }
         pkt.set_stream(index);
         pkt.rescale_ts(Rational(1, TIME_BASE_DEN), self.tb[index]);
-        pkt.write_interleaved(&mut self.octx)?;
-        Ok(())
+        pkt.write_interleaved(&mut self.octx)
     }
 }
 
