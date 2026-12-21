@@ -46,7 +46,13 @@ pub fn probe(vendor: Vendor) -> Option<EncoderCaps> {
     if let Some((_, caps)) = cache.iter().find(|(k, _)| *k == key) {
         return *caps;
     }
-    let caps = probe_subprocess(vendor, key.1).unwrap_or_else(|()| probe_in_process(vendor));
+    let caps = match probe_subprocess(vendor, key.1) {
+        Ok(caps) => caps,
+        Err(ProbeFail::NoExe) => probe_in_process(vendor),
+        // A timeout or crash (a cold driver) is not cached: the next
+        // pipeline start probes again.
+        Err(ProbeFail::Child) => return None,
+    };
     match &caps {
         Some(c) => log::info!("encoder probe: {c:?}"),
         None => log::warn!("encoder probe: no hardware encoder opened"),
@@ -96,12 +102,21 @@ fn vendor_arg(vendor: Vendor) -> &'static str {
     }
 }
 
+/// Why the probe child gave no answer.
+enum ProbeFail {
+    /// The daemon binary is not available here: probe in process.
+    NoExe,
+    /// The child timed out, crashed or exited with an error.
+    Child,
+}
+
 /// Run `nyxov-daemon --probe-encoder <vendor>` with a timeout.
-/// `Err(())` means the daemon binary is not available here (caller falls back
-/// to in-process probing). `Ok(None)` means the probe ran and found no working
-/// encoder, crashed, or timed out.
-fn probe_subprocess(vendor: Vendor, pci: Option<(u16, u16)>) -> Result<Option<EncoderCaps>, ()> {
-    let exe = daemon_exe().ok_or(())?;
+/// `Ok(None)` means the probe ran and found no working encoder.
+fn probe_subprocess(
+    vendor: Vendor,
+    pci: Option<(u16, u16)>,
+) -> Result<Option<EncoderCaps>, ProbeFail> {
+    let exe = daemon_exe().ok_or(ProbeFail::NoExe)?;
     let mut cmd = Command::new(exe);
     cmd.arg("--probe-encoder").arg(vendor_arg(vendor));
     if let Some((v, d)) = pci {
@@ -116,7 +131,7 @@ fn probe_subprocess(vendor: Vendor, pci: Option<(u16, u16)>) -> Result<Option<En
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    let mut child = cmd.spawn().map_err(|_| ())?;
+    let mut child = cmd.spawn().map_err(|_| ProbeFail::NoExe)?;
     let deadline = Instant::now() + PROBE_TIMEOUT;
     let status = loop {
         match child.try_wait() {
@@ -128,19 +143,19 @@ fn probe_subprocess(vendor: Vendor, pci: Option<(u16, u16)>) -> Result<Option<En
                 );
                 let _ = child.kill();
                 let _ = child.wait();
-                return Ok(None);
+                return Err(ProbeFail::Child);
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(25)),
             Err(_) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Ok(None);
+                return Err(ProbeFail::Child);
             }
         }
     };
     if !status.success() {
         log::warn!("encoder probe: child exited with {status}");
-        return Ok(None);
+        return Err(ProbeFail::Child);
     }
     let mut out = String::new();
     if let Some(mut stdout) = child.stdout.take() {

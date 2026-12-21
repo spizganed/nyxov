@@ -625,7 +625,7 @@ impl Daemon {
     /// True when the state wants a running pipeline.
     fn should_run(&self) -> bool {
         let g = lock(&self.inner);
-        !g.paused && g.wanted && !g.halted && !self.stop.load(Ordering::Relaxed)
+        !g.paused && !g.sleeping && g.wanted && !g.halted && !self.stop.load(Ordering::Relaxed)
     }
 
     /// The age limit of a kept buffer: the buffer length.
@@ -1279,6 +1279,19 @@ fn spawn_sleep_watcher(daemon: &Arc<Daemon>) {
                 log::debug!("sleep watcher: cannot subscribe to PrepareForSleep");
                 return;
             };
+            // A delay inhibitor holds suspend until the pipeline has stopped
+            // (logind waits up to InhibitDelayMaxSec). Dropping the fd
+            // releases it.
+            let inhibit = || {
+                proxy
+                    .call::<_, _, zbus::zvariant::OwnedFd>(
+                        "Inhibit",
+                        &("sleep", "Nyxov", "Stop the replay buffer", "delay"),
+                    )
+                    .map_err(|e| log::debug!("sleep watcher: no inhibitor: {e}"))
+                    .ok()
+            };
+            let mut inhibitor = inhibit();
             for sig in signals {
                 let Ok(going_to_sleep) = sig.body().deserialize::<bool>() else {
                     continue;
@@ -1290,6 +1303,12 @@ fn spawn_sleep_watcher(daemon: &Arc<Daemon>) {
                     return;
                 }
                 daemon.set_sleeping(going_to_sleep);
+                inhibitor = if going_to_sleep { None } else { inhibit() };
+            }
+            drop(inhibitor);
+            // The bus went away: never leave the buffer stuck in sleep.
+            if let Some(daemon) = d.upgrade() {
+                daemon.set_sleeping(false);
             }
         });
 }

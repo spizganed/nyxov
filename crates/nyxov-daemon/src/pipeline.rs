@@ -590,11 +590,14 @@ impl Pipeline {
         if let Some(c) = self.capture.take() {
             lock(&c).stop();
         }
+        // One deadline for all workers: hung workers do not add up.
+        let deadline = Instant::now() + THREAD_JOIN_TIMEOUT;
         for w in self.threads.drain(..) {
             let (lock, cvar) = &*w.done;
             let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            let left = deadline.saturating_duration_since(Instant::now());
             let (guard, _) = cvar
-                .wait_timeout_while(guard, THREAD_JOIN_TIMEOUT, |finished| !*finished)
+                .wait_timeout_while(guard, left, |finished| !*finished)
                 .unwrap_or_else(|e| e.into_inner());
             if *guard {
                 let _ = w.handle.join();
@@ -1309,7 +1312,7 @@ fn video_loop(
             // thread actually stopped running.
             if let Some(c) = capture {
                 let g = lock(c);
-                if !g.is_running() {
+                if !g.is_running() && !flags.stop.load(Ordering::Relaxed) {
                     let cause = g.take_error();
                     drop(g);
                     if matches!(cause, Some(CaptureError::ShareEnded)) {
