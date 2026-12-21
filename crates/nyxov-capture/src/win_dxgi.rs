@@ -208,6 +208,7 @@ pub(crate) struct D3d {
 
 /// An open duplication of one output.
 struct Duplication {
+    factory: IDXGIFactory1,
     d3d: D3d,
     dupl: IDXGIOutputDuplication,
     /// `HMONITOR` of the output (as an integer, so the struct is `Send`).
@@ -230,7 +231,7 @@ pub(crate) fn foreground_monitor() -> Option<isize> {
 /// the output of the focused window. Both fall back to the primary output.
 pub(crate) fn find_output(
     monitor_index: Option<u32>,
-) -> Result<(IDXGIAdapter, IDXGIOutput, isize), OpenError> {
+) -> Result<(IDXGIFactory1, IDXGIAdapter, IDXGIOutput, isize), OpenError> {
     // SAFETY: standard DXGI 1.1 factory creation.
     let factory: IDXGIFactory1 =
         unsafe { CreateDXGIFactory1() }.map_err(|e| OpenError::win("CreateDXGIFactory1", &e))?;
@@ -286,7 +287,7 @@ pub(crate) fn find_output(
     chosen
         .or_else(|| outputs.iter().find(|o| o.3).cloned())
         .or_else(|| outputs.first().cloned())
-        .map(|(a, o, m, _)| (a, o, m))
+        .map(|(a, o, m, _)| (factory, a, o, m))
         .ok_or_else(|| OpenError::Transient("no DXGI display outputs found on any adapter".into()))
 }
 
@@ -297,7 +298,7 @@ fn open_duplication(
     monitor_index: Option<u32>,
     reuse: Option<&D3d>,
 ) -> Result<Duplication, OpenError> {
-    let (adapter, output, monitor) = find_output(monitor_index)?;
+    let (factory, adapter, output, monitor) = find_output(monitor_index)?;
     let d3d = device_for(&adapter, reuse)?;
     let device = &d3d.device;
     let fatal = |m: &str| OpenError::Fatal(CaptureError::Windows(m.into()));
@@ -347,7 +348,12 @@ fn open_duplication(
         );
     }
 
-    Ok(Duplication { d3d, dupl, monitor })
+    Ok(Duplication {
+        factory,
+        d3d,
+        dupl,
+        monitor,
+    })
 }
 
 /// `reuse` when it is on `adapter`, else a new device.
@@ -863,6 +869,21 @@ fn run_loop(
                 }
             }
             Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => {
+                // Check if display topology or HDR mode changed under us.
+                // SAFETY: `d.factory` is a live IDXGIFactory1.
+                if unsafe { !d.factory.IsCurrent().as_bool() } {
+                    log::info!(
+                        "dxgi: DXGI factory is no longer current (display/HDR change); rebuilding"
+                    );
+                    let prev = dup.take().map(|d| d.d3d);
+                    spare = prev;
+                    staging = None;
+                    textures = TexturePool::default();
+                    cursor = Cursor::default();
+                    dirty = false;
+                    got_first = false;
+                    continue;
+                }
                 // No new image: poll again in a few ms, not in a tight loop.
                 if got_first {
                     next_poll = monotonic_ns() + POLL_NS;

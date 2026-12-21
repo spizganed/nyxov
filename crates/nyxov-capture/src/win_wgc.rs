@@ -203,6 +203,9 @@ struct Session {
     /// `HMONITOR` as an integer, as in `win_dxgi`.
     monitor: isize,
     size: SizeInt32,
+    /// Kept alive so `Closed` fires if the monitor is disconnected or mode-switched.
+    _item: GraphicsCaptureItem,
+    closed: Arc<AtomicBool>,
 }
 
 impl Session {
@@ -211,7 +214,7 @@ impl Session {
         reuse: Option<&D3d>,
         fps: u32,
     ) -> Result<Self, CaptureError> {
-        let (adapter, _, monitor) = find_output(monitor_index).map_err(open_err)?;
+        let (_, adapter, _, monitor) = find_output(monitor_index).map_err(open_err)?;
         let d3d = device_for(&adapter, reuse).map_err(open_err)?;
         let dxgi: IDXGIDevice = d3d.device.cast().map_err(win("IDXGIDevice cast"))?;
         // SAFETY: a live DXGI device.
@@ -249,6 +252,12 @@ impl Session {
         if let Err(e) = session.SetMinUpdateInterval(interval) {
             log::info!("wgc: no update interval cap: {e}");
         }
+        let closed = Arc::new(AtomicBool::new(false));
+        let closed_flag = Arc::clone(&closed);
+        let _ = item.Closed(&windows::Foundation::TypedEventHandler::new(move |_, _| {
+            closed_flag.store(true, Ordering::Relaxed);
+            Ok(())
+        }));
         session.StartCapture().map_err(win("StartCapture"))?;
         log::info!("wgc: capturing a {}x{} monitor", size.Width, size.Height);
         Ok(Self {
@@ -258,6 +267,8 @@ impl Session {
             session,
             monitor,
             size,
+            _item: item,
+            closed,
         })
     }
 }
@@ -301,6 +312,40 @@ fn run_loop(
     let mut last_fg = foreground_monitor();
 
     while !stop.load(Ordering::Relaxed) {
+        if s.closed.load(Ordering::Relaxed) {
+            log::warn!("wgc: capture item closed (display disconnect or mode switch); reopening");
+            latest = None;
+            textures = TexturePool::default();
+            staging = None;
+            let mut reopened = None;
+            for attempt in 1..=5 {
+                if stop.load(Ordering::Relaxed) {
+                    return Ok(());
+                }
+                thread::sleep(Duration::from_millis(500));
+                match Session::open(monitor_index, None, fps) {
+                    Ok(n) => {
+                        reopened = Some(n);
+                        break;
+                    }
+                    Err(e) => {
+                        log::warn!("wgc: reopen attempt {attempt}/5 failed: {e}");
+                    }
+                }
+            }
+            match reopened {
+                Some(n) => {
+                    s = n;
+                    continue;
+                }
+                None => {
+                    return Err(CaptureError::Windows(
+                        "wgc: capture item closed and reopen failed".into(),
+                    ));
+                }
+            }
+        }
+
         // "active": follow the focused window to another monitor.
         if monitor_index.is_none() && Instant::now() >= next_monitor_check {
             next_monitor_check = Instant::now() + MONITOR_CHECK;
