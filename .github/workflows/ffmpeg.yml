@@ -60,13 +60,16 @@ jobs:
         with:
           path: assets
           merge-multiple: true
-      - name: Upload to the prerelease
+      - name: Checksums
         run: |
           cd assets
           sha256sum -- * > SHA256SUMS
-          tag="deps-nyxov-ffmpeg-$REV"
-          gh release view "$tag" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1 ||
-            gh release create "$tag" -R "$GITHUB_REPOSITORY" --prerelease --latest=false \
-              --target "$GITHUB_SHA" --title "FFmpeg bundle $REV" \
-              --notes "Built by tools/ffmpeg/build.sh at $GITHUB_SHA. Not an app release."
-          gh release upload "$tag" -R "$GITHUB_REPOSITORY" --clobber -- *
+      - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        with:
+          files: assets/*
+          tag_name: deps-nyxov-ffmpeg-${{ inputs.rev }}
+          target_commitish: ${{ github.sha }}
+          name: FFmpeg bundle ${{ inputs.rev }}
+          body: Built by tools/ffmpeg/build.sh at ${{ github.sha }}. Not an app release.
+          prerelease: true
+          make_latest: false
