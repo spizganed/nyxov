@@ -383,18 +383,50 @@ impl Drop for ExitGuard {
 }
 
 /// Starts a pipeline thread that holds an [`ExitGuard`].
+/// How long `Pipeline::shutdown` waits for a worker thread before detaching it
+/// (prevents a hung driver call such as FFmpeg's unbounded AMF `INPUT_FULL`
+/// retry loop from deadlocking the daemon).
+const THREAD_JOIN_TIMEOUT: Duration = Duration::from_secs(5);
+
+struct Worker {
+    name: &'static str,
+    handle: JoinHandle<()>,
+    done: Arc<(Mutex<bool>, std::sync::Condvar)>,
+}
+
+#[cfg(test)]
+impl Worker {
+    fn join(self) -> std::thread::Result<()> {
+        self.handle.join()
+    }
+}
+
 fn spawn_guarded(
-    name: &str,
+    name: &'static str,
     flags: &Arc<Flags>,
     f: impl FnOnce() + Send + 'static,
-) -> std::io::Result<JoinHandle<()>> {
+) -> std::io::Result<Worker> {
     let guard = ExitGuard(Arc::clone(flags));
-    std::thread::Builder::new()
+    let done = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+    let done_bg = Arc::clone(&done);
+    let handle = std::thread::Builder::new()
         .name(name.into())
         .spawn(move || {
             let _guard = guard;
+            let _signal = DoneSignal(done_bg);
             f();
-        })
+        })?;
+    Ok(Worker { name, handle, done })
+}
+
+struct DoneSignal(Arc<(Mutex<bool>, std::sync::Condvar)>);
+
+impl Drop for DoneSignal {
+    fn drop(&mut self) {
+        let (lock, cvar) = &*self.0;
+        *lock.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        cvar.notify_all();
+    }
 }
 
 /// A running pipeline.
@@ -402,7 +434,7 @@ pub struct Pipeline {
     handle: BufferHandle,
     flags: Arc<Flags>,
     capture: Option<Arc<Mutex<CaptureSource>>>,
-    threads: Vec<JoinHandle<()>>,
+    threads: Vec<Worker>,
 }
 
 impl Pipeline {
@@ -513,7 +545,11 @@ impl Pipeline {
         Ok(p)
     }
 
-    fn spawn(&mut self, name: &str, f: impl FnOnce() + Send + 'static) -> Result<(), StartError> {
+    fn spawn(
+        &mut self,
+        name: &'static str,
+        f: impl FnOnce() + Send + 'static,
+    ) -> Result<(), StartError> {
         let t = spawn_guarded(name, &self.flags, f)
             .map_err(|e| StartError::Failed(format!("thread {name}: {e}")))?;
         self.threads.push(t);
@@ -554,8 +590,21 @@ impl Pipeline {
         if let Some(c) = self.capture.take() {
             lock(&c).stop();
         }
-        for t in self.threads.drain(..) {
-            let _ = t.join();
+        for w in self.threads.drain(..) {
+            let (lock, cvar) = &*w.done;
+            let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            let (guard, _) = cvar
+                .wait_timeout_while(guard, THREAD_JOIN_TIMEOUT, |finished| !*finished)
+                .unwrap_or_else(|e| e.into_inner());
+            if *guard {
+                let _ = w.handle.join();
+            } else {
+                log::warn!(
+                    "pipeline: thread {} did not exit within {} s; detaching to avoid deadlock",
+                    w.name,
+                    THREAD_JOIN_TIMEOUT.as_secs()
+                );
+            }
         }
     }
 }
