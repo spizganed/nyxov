@@ -976,6 +976,7 @@ impl Daemon {
             .map_err(|e| format!("save thread: {e}"))?;
         let path = worker.join().map_err(|_| "save thread panicked")??;
         log::info!(
+                nyxov_core::debug::background_thread();
             "clip: {} ({} bytes, {} ms)",
             path.display(),
             std::fs::metadata(&path).map_or(0, |m| m.len()),

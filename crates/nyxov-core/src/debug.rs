@@ -92,6 +92,42 @@ pub fn set_thread_priority(role: &str) {
     }
 }
 
+/// Run the calling thread at background priority (nice +10 and idle I/O
+/// on Linux, background mode on Windows). A failure only logs at debug.
+pub fn background_thread() {
+    if let Err(e) = background_mode() {
+        log::debug!("background thread priority: {e}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn background_mode() -> std::io::Result<()> {
+    set_nice(10)?;
+    // SAFETY: ioprio_set takes plain integers: IOPRIO_WHO_PROCESS (1),
+    // this thread's id, class IDLE (3) in the top bits of the value.
+    let r = unsafe { libc::syscall(libc::SYS_ioprio_set, 1, libc::gettid(), 3 << 13) };
+    if r == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn background_mode() -> std::io::Result<()> {
+    use windows::Win32::System::Threading::{
+        GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN,
+    };
+    // SAFETY: the pseudo handle of the current thread is always valid.
+    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) }
+        .map_err(std::io::Error::other)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+fn background_mode() -> std::io::Result<()> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
 #[cfg(target_os = "linux")]
 fn set_nice(nice: i32) -> std::io::Result<()> {
     // SAFETY: gettid has no preconditions. On Linux, PRIO_PROCESS with a
