@@ -25,13 +25,14 @@ use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct3D10::ID3D10Multithread;
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_TEX2D_VPIV, D3D11_TEX2D_VPOV, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
-    D3D11_VIDEO_PROCESSOR_CONTENT_DESC, D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC,
-    D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0, D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC,
-    D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0, D3D11_VIDEO_PROCESSOR_STREAM,
-    D3D11_VIDEO_USAGE_PLAYBACK_NORMAL, D3D11_VPIV_DIMENSION_TEXTURE2D,
-    D3D11_VPOV_DIMENSION_TEXTURE2D, ID3D11Device, ID3D11Resource, ID3D11Texture2D,
-    ID3D11VideoContext, ID3D11VideoDevice, ID3D11VideoProcessor, ID3D11VideoProcessorEnumerator,
-    ID3D11VideoProcessorInputView, ID3D11VideoProcessorOutputView,
+    D3D11_VIDEO_PROCESSOR_COLOR_SPACE, D3D11_VIDEO_PROCESSOR_CONTENT_DESC,
+    D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC, D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0,
+    D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_0_255, D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_16_235,
+    D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC, D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0,
+    D3D11_VIDEO_PROCESSOR_STREAM, D3D11_VIDEO_USAGE_PLAYBACK_NORMAL,
+    D3D11_VPIV_DIMENSION_TEXTURE2D, D3D11_VPOV_DIMENSION_TEXTURE2D, ID3D11Device, ID3D11Resource,
+    ID3D11Texture2D, ID3D11VideoContext, ID3D11VideoDevice, ID3D11VideoProcessor,
+    ID3D11VideoProcessorEnumerator, ID3D11VideoProcessorInputView, ID3D11VideoProcessorOutputView,
 };
 use windows::core::Interface;
 
@@ -194,6 +195,29 @@ impl D3d11Frame {
     }
 }
 
+/// Full-range RGB as `D3D11_VIDEO_PROCESSOR_COLOR_SPACE` bits (see
+/// [`stream_color`]).
+const OUTPUT_COLOR: u32 = (D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_0_255.0 as u32) << 4;
+
+/// The `D3D11_VIDEO_PROCESSOR_COLOR_SPACE` bits of a YUV frame: bit 2 is the
+/// matrix (0: BT.601, 1: BT.709), bits 4 and 5 are the nominal range. The
+/// struct has no BT.2020, which goes with BT.709. A frame without a matrix
+/// tag counts as BT.709 from 720 lines on, as players do.
+fn stream_color(space: ffi::AVColorSpace, range: ffi::AVColorRange, height: u32) -> u32 {
+    use ffi::AVColorSpace::*;
+    let bt709 = match space {
+        AVCOL_SPC_BT470BG | AVCOL_SPC_SMPTE170M | AVCOL_SPC_FCC => false,
+        AVCOL_SPC_UNSPECIFIED => height >= 720,
+        _ => true,
+    };
+    let nominal = if range == ffi::AVColorRange::AVCOL_RANGE_JPEG {
+        D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_0_255
+    } else {
+        D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_16_235
+    };
+    u32::from(bt709) << 2 | (nominal.0 as u32) << 4
+}
+
 /// The D3D11 dynamic texture and video processor for frames of one size.
 pub struct Target {
     texture: D3D11DynamicTexture,
@@ -257,6 +281,13 @@ impl Target {
             video_context.VideoProcessorSetStreamSourceRect(&processor, 0, true, Some(&src_rect));
             video_context.VideoProcessorSetStreamDestRect(&processor, 0, true, Some(&dst_rect));
             video_context.VideoProcessorSetOutputTargetRect(&processor, true, Some(&dst_rect));
+            // Without it the driver picks the range and matrix.
+            video_context.VideoProcessorSetOutputColorSpace(
+                &processor,
+                &D3D11_VIDEO_PROCESSOR_COLOR_SPACE {
+                    _bitfield: OUTPUT_COLOR,
+                },
+            );
         }
         Ok(Self {
             texture,
@@ -325,9 +356,13 @@ impl Target {
                 // SAFETY: FFmpeg D3D11VA stores `ID3D11Texture2D*` in `data[0]`
                 // and the texture array slice index in `data[1]`. Wrap in
                 // `ManuallyDrop` so we borrow without calling `Release`.
-                let (src_ptr, slice) = unsafe {
+                let (src_ptr, slice, color) = unsafe {
                     let raw = &*frame.raw;
-                    (raw.data[0] as *mut c_void, raw.data[1] as usize as u32)
+                    (
+                        raw.data[0] as *mut c_void,
+                        raw.data[1] as usize as u32,
+                        stream_color(raw.colorspace, raw.color_range, frame.in_h),
+                    )
                 };
                 if src_ptr.is_null() {
                     return Err(io::Error::other("D3D11VA frame has null texture").into());
@@ -375,8 +410,14 @@ impl Target {
                     ..Default::default()
                 }];
                 // SAFETY: all COM interfaces are valid on the active device.
-                let res =
-                    unsafe { video_context.VideoProcessorBlt(processor, &*out_view, 0, &streams) };
+                let res = unsafe {
+                    video_context.VideoProcessorSetStreamColorSpace(
+                        processor,
+                        0,
+                        &D3D11_VIDEO_PROCESSOR_COLOR_SPACE { _bitfield: color },
+                    );
+                    video_context.VideoProcessorBlt(processor, &*out_view, 0, &streams)
+                };
                 let [stream] = streams;
                 drop(ManuallyDrop::into_inner(stream.pInputSurface));
                 res?;
@@ -389,5 +430,42 @@ impl Target {
         self.texture
             .paint(window, bounds)
             .map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ffi::AVColorRange::*;
+    use ffi::AVColorSpace::*;
+
+    #[test]
+    fn stream_color_follows_the_frame_tags() {
+        let limited = 1 << 4;
+        let full = 2 << 4;
+        let bt709 = 1 << 2;
+        assert_eq!(
+            stream_color(AVCOL_SPC_BT709, AVCOL_RANGE_MPEG, 1080),
+            bt709 | limited
+        );
+        // NVENC makes BT.601 clips from RGB input.
+        assert_eq!(
+            stream_color(AVCOL_SPC_BT470BG, AVCOL_RANGE_MPEG, 1080),
+            limited
+        );
+        assert_eq!(
+            stream_color(AVCOL_SPC_BT709, AVCOL_RANGE_JPEG, 1080),
+            bt709 | full
+        );
+        // No tags: limited range, and the matrix from the height.
+        assert_eq!(
+            stream_color(AVCOL_SPC_UNSPECIFIED, AVCOL_RANGE_UNSPECIFIED, 1080),
+            bt709 | limited
+        );
+        assert_eq!(
+            stream_color(AVCOL_SPC_UNSPECIFIED, AVCOL_RANGE_UNSPECIFIED, 480),
+            limited
+        );
+        assert_eq!(OUTPUT_COLOR, full);
     }
 }
