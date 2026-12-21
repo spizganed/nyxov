@@ -131,7 +131,7 @@ impl Stage {
         // The picture follows the handle. Skip seeks under one frame at
         // 60 fps.
         if to.abs_diff(self.position) >= Duration::from_millis(16) {
-            self.seek(to, cx);
+            self.seek_scrub(to, cx);
         } else {
             cx.notify();
         }
@@ -151,7 +151,7 @@ impl Stage {
             ed.undo.push(before);
             ed.redo.clear();
         }
-        cx.notify();
+        self.seek(self.position, cx);
     }
 
     pub(super) fn render_timeline(

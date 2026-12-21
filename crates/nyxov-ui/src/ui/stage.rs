@@ -962,17 +962,30 @@ impl Stage {
     }
 
     pub fn seek(&mut self, to: Duration, cx: &mut Context<Self>) {
-        self.seek_to(to);
+        self.seek_mode(to, false);
+        cx.notify();
+    }
+
+    pub(super) fn seek_scrub(&mut self, to: Duration, cx: &mut Context<Self>) {
+        self.seek_mode(to, true);
         cx.notify();
     }
 
     fn seek_to(&mut self, to: Duration) {
+        self.seek_mode(to, false);
+    }
+
+    fn seek_mode(&mut self, to: Duration, scrub: bool) {
         let Some(decoder) = &self.decoder else {
             return;
         };
         let to = to.min(self.duration());
         self.generation += 1;
-        decoder.seek(to, self.generation);
+        if scrub {
+            decoder.seek_scrub(to, self.generation);
+        } else {
+            decoder.seek(to, self.generation);
+        }
         if let Some(audio) = &self.audio {
             audio.seek(to);
         }
@@ -1552,7 +1565,7 @@ impl Stage {
         self.scrub_hover = Some(at);
         let to = self.duration().mul_f32(at);
         if to.abs_diff(self.position) >= Duration::from_millis(16) {
-            self.seek(to, cx);
+            self.seek_scrub(to, cx);
         } else {
             cx.notify();
         }
@@ -1597,8 +1610,10 @@ impl Stage {
                     .on_mouse_up(
                         MouseButton::Left,
                         cx.listener(|this, _, _, cx| {
-                            this.scrubbing = false;
-                            cx.notify();
+                            if this.scrubbing {
+                                this.scrubbing = false;
+                                this.seek(this.position, cx);
+                            }
                         }),
                     )
             })
@@ -1623,7 +1638,7 @@ impl Stage {
                                     // The release happened outside the window.
                                     s.scrubbing = false;
                                     s.scrub_hover = None;
-                                    cx.notify();
+                                    s.seek(s.position, cx);
                                 }
                             });
                         });
@@ -1631,11 +1646,13 @@ impl Stage {
                         window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
                             if phase.bubble() {
                                 let _ = released.update(cx, |s, cx| {
-                                    s.scrubbing = false;
-                                    // The release may be off the bar: drop the
-                                    // time tip; a move over the bar shows it again.
-                                    s.scrub_hover = None;
-                                    cx.notify();
+                                    if s.scrubbing {
+                                        s.scrubbing = false;
+                                        // The release may be off the bar: drop the
+                                        // time tip; a move over the bar shows it again.
+                                        s.scrub_hover = None;
+                                        s.seek(s.position, cx);
+                                    }
                                 });
                             }
                         });

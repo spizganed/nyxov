@@ -80,117 +80,8 @@ pub fn fit(src: (u32, u32), max: (u32, u32)) -> (u32, u32) {
     (even(sw * scale), even(sh * scale))
 }
 
-/// The GPU decoder API that a decoder uses.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HwDecode {
-    /// NVIDIA NVDEC through CUDA.
-    Cuda,
-    /// VA-API (AMD, Intel, and NVIDIA with a VA-API driver).
-    Vaapi,
-    /// Direct3D 11 (Windows: AMD, Intel, and NVIDIA when CUDA fails).
-    D3d11va,
-}
-
-impl HwDecode {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Cuda => "NVDEC",
-            Self::Vaapi => "VA-API",
-            Self::D3d11va => "D3D11VA",
-        }
-    }
-
-    fn device_type(self) -> ffi::AVHWDeviceType {
-        match self {
-            Self::Cuda => ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_CUDA,
-            Self::Vaapi => ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_VAAPI,
-            Self::D3d11va => ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_D3D11VA,
-        }
-    }
-
-    /// The APIs to try, in order. `NYXOV_HWDEC` = `cuda`, `vaapi`, `d3d11va`
-    /// or `none` selects one; without it the player tries CUDA, then VA-API
-    /// (D3D11VA on Windows). CUDA fails fast on a GPU that is not NVIDIA.
-    fn order() -> Vec<Self> {
-        Self::order_for(std::env::var("NYXOV_HWDEC").ok().as_deref())
-    }
-
-    fn order_for(value: Option<&str>) -> Vec<Self> {
-        match value.map(str::to_ascii_lowercase).as_deref() {
-            Some("none" | "off" | "software") => Vec::new(),
-            Some("cuda" | "nvdec") => vec![Self::Cuda],
-            Some("vaapi" | "va-api") => vec![Self::Vaapi],
-            Some("d3d11va" | "d3d11") => vec![Self::D3d11va],
-            _ if cfg!(windows) => vec![Self::Cuda, Self::D3d11va],
-            _ => vec![Self::Cuda, Self::Vaapi],
-        }
-    }
-}
-
-/// `get_format` callback: take the hardware format that `opaque` holds,
-/// else let FFmpeg pick a software format.
-unsafe extern "C" fn pick_hw_format(
-    ctx: *mut ffi::AVCodecContext,
-    formats: *const ffi::AVPixelFormat,
-) -> ffi::AVPixelFormat {
-    // SAFETY: FFmpeg gives a valid context and a list that ends with
-    // AV_PIX_FMT_NONE. `opaque` holds the wanted format (set in `attach`).
-    unsafe {
-        let want = (*ctx).opaque as isize as c_int;
-        let mut p = formats;
-        while *p != ffi::AVPixelFormat::AV_PIX_FMT_NONE {
-            if *p as c_int == want {
-                return *p;
-            }
-            p = p.add(1);
-        }
-        ffi::avcodec_default_get_format(ctx, formats)
-    }
-}
-
-/// Attach a GPU device of `api` to a decoder context that is not open yet.
-/// Returns the hardware pixel format, or `None` if the codec or the system
-/// cannot use `api`.
-fn attach_hw(ctx: &mut codec::context::Context, api: HwDecode) -> Option<Pixel> {
-    // SAFETY: `ctx` is a valid, unopened codec context that we own. The
-    // config list of the codec is static. The device reference that we
-    // create is moved into the context (it frees it) or freed here.
-    unsafe {
-        let raw = ctx.as_mut_ptr();
-        let codec = ffi::avcodec_find_decoder((*raw).codec_id);
-        if codec.is_null() {
-            return None;
-        }
-        let method = ffi::AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX as c_int;
-        let mut format = None;
-        for i in 0.. {
-            let config = ffi::avcodec_get_hw_config(codec, i);
-            if config.is_null() {
-                break;
-            }
-            if (*config).methods & method != 0 && (*config).device_type == api.device_type() {
-                format = Some((*config).pix_fmt);
-                break;
-            }
-        }
-        let format = format?;
-        let mut device: *mut ffi::AVBufferRef = std::ptr::null_mut();
-        let rc = ffi::av_hwdevice_ctx_create(
-            &mut device,
-            api.device_type(),
-            std::ptr::null(),
-            std::ptr::null_mut(),
-            0,
-        );
-        if rc < 0 || device.is_null() {
-            return None;
-        }
-        (*raw).hw_device_ctx = device;
-        (*raw).opaque = format as c_int as isize as *mut c_void;
-        (*raw).get_format = Some(pick_hw_format);
-        Some(Pixel::from(format))
-    }
-}
+pub use nyxov_encode::hwdec::HwDecode;
+use nyxov_encode::hwdec::attach_hw;
 
 struct VideoInput {
     ictx: ff::format::context::Input,
@@ -263,9 +154,18 @@ impl VideoInput {
 
     /// Decode only keyframes (the timeline strip needs nothing else).
     fn keyframes_only(&mut self) {
+        self.set_keyframes_only(true);
+    }
+
+    /// Toggle keyframe-only decoding (fast drag scrubbing vs exact playback).
+    fn set_keyframes_only(&mut self, on: bool) {
         // SAFETY: the decoder context is valid; `skip_frame` is a plain field.
         unsafe {
-            (*self.decoder.as_mut_ptr()).skip_frame = ffi::AVDiscard::AVDISCARD_NONKEY;
+            (*self.decoder.as_mut_ptr()).skip_frame = if on {
+                ffi::AVDiscard::AVDISCARD_NONKEY
+            } else {
+                ffi::AVDiscard::AVDISCARD_DEFAULT
+            };
         }
     }
 
@@ -718,6 +618,8 @@ enum Command {
     Seek {
         to: Duration,
         generation: u64,
+        /// Keyframes-only fast seek during active drag scrubbing.
+        scrub: bool,
     },
     /// New largest picture size in pixels. Later frames use it.
     Resize((u32, u32)),
@@ -763,10 +665,24 @@ impl Decoder {
         }
     }
 
-    /// Seek. Frames of older generations that are still queued must be
+    /// Exact seek. Frames of older generations that are still queued must be
     /// ignored by the caller.
     pub fn seek(&self, to: Duration, generation: u64) {
-        let _ = self.commands.send(Command::Seek { to, generation });
+        let _ = self.commands.send(Command::Seek {
+            to,
+            generation,
+            scrub: false,
+        });
+    }
+
+    /// Fast keyframe-only seek for live scrubbing while dragging. Follow up
+    /// with [`Self::seek`] on release for the exact frame.
+    pub fn seek_scrub(&self, to: Duration, generation: u64) {
+        let _ = self.commands.send(Command::Seek {
+            to,
+            generation,
+            scrub: true,
+        });
     }
 
     /// Scale later frames to fit `max` (the picture size on screen).
@@ -809,6 +725,7 @@ enum Next {
 struct LoopState {
     generation: u64,
     skip_before: Duration,
+    scrub: bool,
     eof: bool,
     max: (u32, u32),
 }
@@ -825,7 +742,12 @@ fn apply(
             st.max = max;
             Next::Continue
         }
-        Command::Seek { to, generation } => {
+        Command::Seek {
+            to,
+            generation,
+            scrub,
+        } => {
+            input.set_keyframes_only(scrub);
             // A failed seek is reported; the loop stays so a later seek works.
             if let Err(e) = input.seek(to) {
                 return match events.send(DecoderEvent::Failed(e.0)) {
@@ -834,7 +756,8 @@ fn apply(
                 };
             }
             st.generation = generation;
-            st.skip_before = to;
+            st.scrub = scrub;
+            st.skip_before = if scrub { Duration::ZERO } else { to };
             st.eof = false;
             Next::Continue
         }
@@ -854,7 +777,11 @@ fn drain_commands(
     let mut latest_seek = None;
     for cmd in first.into_iter().chain(commands.try_iter()) {
         match cmd {
-            Command::Seek { to, generation } => latest_seek = Some((to, generation)),
+            Command::Seek {
+                to,
+                generation,
+                scrub,
+            } => latest_seek = Some((to, generation, scrub)),
             other => {
                 if let Next::Stop = apply(other, input, st, events) {
                     return Next::Stop;
@@ -862,8 +789,17 @@ fn drain_commands(
             }
         }
     }
-    if let Some((to, generation)) = latest_seek {
-        return apply(Command::Seek { to, generation }, input, st, events);
+    if let Some((to, generation, scrub)) = latest_seek {
+        return apply(
+            Command::Seek {
+                to,
+                generation,
+                scrub,
+            },
+            input,
+            st,
+            events,
+        );
     }
     Next::Continue
 }
@@ -887,6 +823,7 @@ fn decode_loop(
     let mut st = LoopState {
         generation,
         skip_before: Duration::ZERO,
+        scrub: false,
         eof: false,
         max,
     };
@@ -906,6 +843,7 @@ fn decode_loop(
             Err(e) if input.hw.is_some() && !opened => {
                 log::warn!("GPU decode failed ({e}); using the CPU");
                 input = VideoInput::open(path, 0, &[])?;
+                input.set_keyframes_only(st.scrub);
                 info.hw = None;
                 gpu = None;
                 st.eof = false;
