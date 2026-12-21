@@ -841,6 +841,33 @@ fn apply(
     }
 }
 
+/// Drain all queued commands, coalescing consecutive `Command::Seek`s so
+/// scrubbing jumps straight to the latest target instead of seeking through
+/// every intermediate slider position.
+fn drain_commands(
+    commands: &Receiver<Command>,
+    first: Option<Command>,
+    input: &mut VideoInput,
+    st: &mut LoopState,
+    events: &Sender<DecoderEvent>,
+) -> Next {
+    let mut latest_seek = None;
+    for cmd in first.into_iter().chain(commands.try_iter()) {
+        match cmd {
+            Command::Seek { to, generation } => latest_seek = Some((to, generation)),
+            other => {
+                if let Next::Stop = apply(other, input, st, events) {
+                    return Next::Stop;
+                }
+            }
+        }
+    }
+    if let Some((to, generation)) = latest_seek {
+        return apply(Command::Seek { to, generation }, input, st, events);
+    }
+    Next::Continue
+}
+
 fn decode_loop(
     path: &Path,
     max: (u32, u32),
@@ -869,10 +896,8 @@ fn decode_loop(
     let mut opened = false;
 
     loop {
-        while let Ok(cmd) = commands.try_recv() {
-            if let Next::Stop = apply(cmd, &mut input, &mut st, events) {
-                return Ok(());
-            }
+        if let Next::Stop = drain_commands(commands, None, &mut input, &mut st, events) {
+            return Ok(());
         }
         let got = match input.next_frame(&mut f, &mut st.eof) {
             Ok(got) => got,
@@ -907,11 +932,11 @@ fn decode_loop(
             if events.send(DecoderEvent::End(st.generation)).is_err() {
                 return Ok(());
             }
-            // Wait at the end for a seek or a stop.
+            // Wait at the end for a seek or a stop, coalescing any queued seeks.
             let Ok(cmd) = commands.recv() else {
                 return Ok(());
             };
-            if let Next::Stop = apply(cmd, &mut input, &mut st, events) {
+            if let Next::Stop = drain_commands(commands, Some(cmd), &mut input, &mut st, events) {
                 return Ok(());
             }
             continue;
