@@ -335,6 +335,9 @@ pub fn pipeline_spec(opts: &Options) -> (Result<PipelineSpec, String>, DaemonInf
 struct Inner {
     /// The user paused the buffer.
     paused: bool,
+    /// The host is suspending (`PrepareForSleep(true)`). Separate from
+    /// `paused` so waking up never unpauses a user-paused or halted buffer.
+    sleeping: bool,
     /// The capture mode wants the pipeline (allowlist: an app runs).
     wanted: bool,
     pipeline: Option<Pipeline>,
@@ -670,7 +673,8 @@ impl Daemon {
             g = lock(&self.inner);
             g.refresh_retained(&stopped, Instant::now());
         }
-        let should_run = !g.paused && g.wanted && !g.halted && !self.stop.load(Ordering::Relaxed);
+        let should_run =
+            !g.paused && !g.sleeping && g.wanted && !g.halted && !self.stop.load(Ordering::Relaxed);
         match (&g.pipeline, should_run) {
             (None, true) => {
                 let Ok(spec) = &self.spec else {
@@ -755,6 +759,31 @@ impl Daemon {
     pub fn toggle_paused(&self) {
         let s = self.status();
         self.set_paused(!(s.paused || s.halted));
+    }
+
+    /// Suspend/resume hook (Linux `PrepareForSleep`). Stops the pipeline
+    /// before suspend so CUDA/NVENC contexts tear down cleanly, and wakes
+    /// the controller after resume without clearing user `paused` or `halted`.
+    #[cfg(any(target_os = "linux", test))]
+    pub fn set_sleeping(&self, sleeping: bool) {
+        let changed = {
+            let mut g = lock(&self.inner);
+            let prev = std::mem::replace(&mut g.sleeping, sleeping);
+            if !sleeping && prev {
+                g.backoff.reset();
+            }
+            prev != sleeping
+        };
+        if !changed {
+            return;
+        }
+        if sleeping {
+            log::info!("power: suspending; stopping buffer");
+            self.reconcile();
+        } else {
+            log::info!("power: resumed; waking buffer");
+            self.wake_controller();
+        }
     }
 
     /// Start a full recording (see [`record`]) into the clip folder (with
@@ -1225,6 +1254,46 @@ pub fn spawn_controller(daemon: &Arc<Daemon>) -> io::Result<std::thread::JoinHan
         })
 }
 
+/// Listen for systemd-logind `PrepareForSleep` on the system bus so the
+/// pipeline (and CUDA/NVENC context) stops cleanly before suspend and
+/// restarts on wake. Exits silently when logind or the system bus is absent.
+#[cfg(target_os = "linux")]
+fn spawn_sleep_watcher(daemon: &Arc<Daemon>) {
+    let d = Arc::downgrade(daemon);
+    let _ = std::thread::Builder::new()
+        .name("nyxov-sleep".into())
+        .spawn(move || {
+            let Ok(conn) = zbus::blocking::Connection::system() else {
+                log::debug!("sleep watcher: no system D-Bus");
+                return;
+            };
+            let Ok(proxy) = zbus::blocking::Proxy::new(
+                &conn,
+                "org.freedesktop.login1",
+                "/org/freedesktop/login1",
+                "org.freedesktop.login1.Manager",
+            ) else {
+                return;
+            };
+            let Ok(signals) = proxy.receive_signal("PrepareForSleep") else {
+                log::debug!("sleep watcher: cannot subscribe to PrepareForSleep");
+                return;
+            };
+            for sig in signals {
+                let Ok(going_to_sleep) = sig.body().deserialize::<bool>() else {
+                    continue;
+                };
+                let Some(daemon) = d.upgrade() else {
+                    return;
+                };
+                if daemon.stop.load(Ordering::Relaxed) {
+                    return;
+                }
+                daemon.set_sleeping(going_to_sleep);
+            }
+        });
+}
+
 /// Run `start` on a helper thread and wait for it. When `keep` turns
 /// false (pause, halt, stop, the allowlist app is gone), cancel the start
 /// and join the helper. The portal session then closes before the
@@ -1432,6 +1501,8 @@ pub fn run(listener: &IpcListener, daemon: &Arc<Daemon>, desktop: bool) {
             None
         }
     };
+    #[cfg(target_os = "linux")]
+    spawn_sleep_watcher(daemon);
     if desktop {
         // Each action runs off the hotkey thread so the next press is not lost.
         let action = |name: &'static str, f: fn(&Daemon)| -> hotkey::Trigger {

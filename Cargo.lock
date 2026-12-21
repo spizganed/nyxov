@@ -5213,6 +5213,7 @@ dependencies = [
  "tray-icon",
  "windows 0.62.2",
  "x11rb 0.14.0",
+ "zbus 5.19.0",
 ]
 
 [[package]]

@@ -38,6 +38,7 @@ tray-icon = { version = "0.28", default-features = false, features = ["ksni"] }
 ashpd = { version = "0.14", default-features = false, features = ["async-io", "global_shortcuts"] }
 x11rb = { version = "0.14", features = ["xkb", "randr"] }
 futures-util = { version = "0.3", default-features = false }
+zbus = "5"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.62", features = [
