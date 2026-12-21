@@ -454,11 +454,17 @@ fn with_cuda_ctx<T>(
 ) -> Result<T, ImportError> {
     // SAFETY: `cuda_ctx` lives as long as the owning device context.
     check(unsafe { (cuda.ctx_push)(cuda_ctx) }, "cuCtxPushCurrent")?;
-    let r = f();
-    let mut old = std::ptr::null_mut();
-    // SAFETY: pops the context that the push above made current.
-    unsafe { (cuda.ctx_pop)(&mut old) };
-    r
+    /// Pops the pushed context on drop, also when `f` panics.
+    struct Pop<'a>(&'a Cuda);
+    impl Drop for Pop<'_> {
+        fn drop(&mut self) {
+            let mut old = std::ptr::null_mut();
+            // SAFETY: pops the context that the push above made current.
+            unsafe { (self.0.ctx_pop)(&mut old) };
+        }
+    }
+    let _pop = Pop(cuda);
+    f()
 }
 
 impl Drop for CudaImporter {
