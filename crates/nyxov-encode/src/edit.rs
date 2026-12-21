@@ -593,7 +593,6 @@ fn run(
     cancel: &AtomicBool,
 ) -> Result<(), ExportError> {
     let mut ictx = crate::open_local(input)?;
-    let mut octx = open_output(part, container)?;
 
     for e in &opts.audio {
         match ictx.stream(e.stream) {
@@ -621,6 +620,41 @@ fn run(
         (Some((a, _)), Some(v)) => !starts_on_keyframe(input, v, a)?,
         _ => false,
     };
+
+    // Fast path: keyframe-aligned trim with no effects, same container, no
+    // forced audio codec, unity gain, and at most one kept non-derived audio
+    // stream needs neither video encode nor audio mixing — pure stream copy.
+    if !exact
+        && container != Container::WebM
+        && container == Container::from_path(input)
+        && opts.effects.is_empty()
+        && opts.audio_codec.is_none()
+    {
+        let mut drop_streams: Vec<usize> = derived.clone();
+        let mut kept_audio = 0usize;
+        let mut unity = true;
+        for &idx in &audio {
+            if derived.contains(&idx) {
+                continue;
+            }
+            match gain_of(idx) {
+                Some(0.0) => drop_streams.push(idx),
+                Some(g) if (g - 1.0).abs() > 1e-6 => unity = false,
+                _ => kept_audio += 1,
+            }
+        }
+        if unity && kept_audio <= 1 {
+            drop(ictx);
+            let remux_opts = crate::mux::RemuxOptions {
+                range_ns,
+                drop_streams,
+            };
+            crate::mux::remux_with_container(input, part, container, &remux_opts, Some(ALL_TITLE))?;
+            return Ok(());
+        }
+    }
+
+    let mut octx = open_output(part, container)?;
     let opened = match (exact, video) {
         (true, Some(v)) => {
             let st = ictx.stream(v).ok_or(EncodeError::UnknownStream(v))?;

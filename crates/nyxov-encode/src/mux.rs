@@ -663,17 +663,34 @@ impl Selector {
 ///
 /// The output container comes from the output extension (`Container::from_path`).
 pub fn remux(input: &Path, output: &Path, opts: &RemuxOptions) -> Result<(), EncodeError> {
-    let res = remux_inner(input, output, opts);
+    remux_with_container(input, output, Container::from_path(output), opts, None)
+}
+
+/// Like [`remux`], with an explicit container (for temporary `.part` paths)
+/// and an optional title override for copied audio streams.
+pub(crate) fn remux_with_container(
+    input: &Path,
+    output: &Path,
+    container: Container,
+    opts: &RemuxOptions,
+    audio_title: Option<&str>,
+) -> Result<(), EncodeError> {
+    let res = remux_inner(input, output, container, opts, audio_title);
     if res.is_err() {
         let _ = std::fs::remove_file(output);
     }
     res
 }
 
-fn remux_inner(input: &Path, output: &Path, opts: &RemuxOptions) -> Result<(), EncodeError> {
+fn remux_inner(
+    input: &Path,
+    output: &Path,
+    container: Container,
+    opts: &RemuxOptions,
+    audio_title: Option<&str>,
+) -> Result<(), EncodeError> {
     init()?;
     let mut ictx = crate::open_local(input)?;
-    let container = Container::from_path(output);
     let mut octx = open_output(output, container)?;
 
     // Input index -> output index.
@@ -687,7 +704,13 @@ fn remux_inner(input: &Path, output: &Path, opts: &RemuxOptions) -> Result<(), E
             map.push(None);
         } else {
             map.push(Some(octx.nb_streams() as usize));
-            add_copy_stream(&mut octx, ist.parameters(), copied_metadata(&ist))?;
+            let mut meta = copied_metadata(&ist);
+            if let Some(title) = audio_title
+                && ist.parameters().medium() == media::Type::Audio
+            {
+                meta.set("title", title);
+            }
+            add_copy_stream(&mut octx, ist.parameters(), meta)?;
         }
     }
     let reference = ictx
