@@ -179,6 +179,8 @@ struct Editor {
     censor_hex_sub: Option<Subscription>,
     /// Stops the loader work.
     cancel: Arc<AtomicBool>,
+    /// The loader found everything.
+    loaded: bool,
     _subs: Vec<Subscription>,
     _load: Task<()>,
 }
@@ -623,13 +625,73 @@ impl Stage {
         cx.notify();
     }
 
-    fn new_editor(&self, path: &std::path::Path, cx: &mut Context<Self>) -> Editor {
+    /// Let go of the file, so Windows can rename, delete or replace it. The
+    /// clip, the editor and the playhead stay for `reopen`.
+    pub fn release_file(&mut self, cx: &mut Context<Self>) {
+        self.position = self.media_now();
+        if let Some(info) = self.info {
+            // A seek to the very end finds no frame.
+            let last = info.duration.saturating_sub(info.frame);
+            self.position = self.position.min(last);
+        }
+        self.close_decoder();
+        // Not ready: nothing may read the file until `reopen`.
+        self.phase = Phase::Opening {
+            since: Instant::now(),
+        };
+        if let Some(ed) = self.editor.as_mut().filter(|e| !e.loaded) {
+            ed.cancel.store(true, Ordering::Relaxed);
+            ed._load = Task::ready(());
+        }
+        cx.notify();
+    }
+
+    /// Open the file again after `release_file`, paused where it was. Does
+    /// nothing while the file is open.
+    pub fn reopen(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.clip.as_ref().map(|c| c.path.clone()) else {
+            return;
+        };
+        if self.decoder.is_some() {
+            return;
+        }
+        let decoder = Decoder::open(path.clone(), self.picture_px, self.generation);
+        if !self.position.is_zero() {
+            self.generation += 1;
+            decoder.seek(self.position, self.generation);
+        }
+        self.decoder = Some(decoder);
+        self.phase = Phase::Opening {
+            since: Instant::now(),
+        };
+        self.seeking = true;
+        if let Some(facts) = (self.editor.as_ref())
+            .filter(|e| !e.loaded)
+            .map(|e| !matches!(e.facts, Load::Ready(_)))
+        {
+            let (cancel, load) = self.loader(&path, facts, cx);
+            if let Some(ed) = self.editor.as_mut() {
+                ed.cancel = cancel;
+                ed._load = load;
+            }
+        }
+        self.start_audio();
+        cx.notify();
+    }
+
+    /// Start the loader task of a clip. Without `with_facts` it leaves the
+    /// audio facts, and the mix that hangs on them, alone.
+    fn loader(
+        &self,
+        path: &std::path::Path,
+        with_facts: bool,
+        cx: &mut Context<Self>,
+    ) -> (Arc<AtomicBool>, Task<()>) {
         let meta = std::fs::metadata(path).ok();
-        let bytes = meta.as_ref().map_or(0, |m| m.len());
         let clip = Clip {
             path: path.to_path_buf(),
             title: String::new(),
-            bytes,
+            bytes: meta.as_ref().map_or(0, |m| m.len()),
             modified: meta
                 .and_then(|m| m.modified().ok())
                 .unwrap_or(SystemTime::UNIX_EPOCH),
@@ -643,15 +705,17 @@ impl Stage {
             let (path, cancel) = (path.to_path_buf(), cancel.clone());
             cx.spawn(async move |this, cx| {
                 let bg = cx.background_executor().clone();
-                let p = path.clone();
-                let facts = bg
-                    .spawn(async move { media::clip_facts(&p).map_err(|e| e.0) })
-                    .await;
-                if this
-                    .update(cx, |this, cx| this.on_loaded(Loaded::Facts(facts), cx))
-                    .is_err()
-                {
-                    return;
+                if with_facts {
+                    let p = path.clone();
+                    let facts = bg
+                        .spawn(async move { media::clip_facts(&p).map_err(|e| e.0) })
+                        .await;
+                    if this
+                        .update(cx, |this, cx| this.on_loaded(Loaded::Facts(facts), cx))
+                        .is_err()
+                    {
+                        return;
+                    }
                 }
                 let (p, c) = (path.clone(), cancel.clone());
                 let frames = bg
@@ -679,8 +743,13 @@ impl Stage {
                 let _ = this.update(cx, |this, cx| this.on_loaded(Loaded::Wave(wave), cx));
             })
         };
+        (cancel, load)
+    }
+
+    fn new_editor(&self, path: &std::path::Path, cx: &mut Context<Self>) -> Editor {
+        let (cancel, load) = self.loader(path, true, cx);
         Editor {
-            bytes,
+            bytes: std::fs::metadata(path).map_or(0, |m| m.len()),
             facts: Load::Loading,
             strip: vec![None; size::STRIP_COUNT],
             wave: Vec::new(),
@@ -700,6 +769,7 @@ impl Stage {
             censor_hex_input: None,
             censor_hex_sub: None,
             cancel,
+            loaded: false,
             _subs: Vec::new(),
             _load: load,
         }
@@ -767,7 +837,10 @@ impl Stage {
                     *slot = Some(result);
                 }
             }
-            Loaded::Wave(wave) => ed.wave = wave,
+            Loaded::Wave(wave) => {
+                ed.wave = wave;
+                ed.loaded = true;
+            }
         }
         cx.notify();
     }
@@ -1204,6 +1277,10 @@ impl Stage {
                     if generation == self.generation {
                         self.ended = true;
                         self.seeking = false;
+                        // `reopen` found no frame at the old playhead.
+                        if matches!(self.phase, Phase::Opening { .. }) && !self.position.is_zero() {
+                            self.seek_to(Duration::ZERO);
+                        }
                     }
                 }
                 DecoderEvent::Frame(frame) if frame.generation != self.generation => {}

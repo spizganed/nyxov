@@ -2135,6 +2135,121 @@ async fn f2_renames_the_clip_on_disk(cx: &mut TestAppContext) {
     assert_eq!(shown_titles(&app, cx), ["boss fight", "bravo"]);
 }
 
+/// Rename and Delete on Windows close the file under the open editor.
+#[gpui_kit::test]
+async fn a_released_file_reopens_with_the_same_edits(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let old = dir.path().join("clip.mkv");
+    video_clip(&old, 3);
+    let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
+    let stage = cx.update(|cx| app.read(cx).stage().clone());
+    cx.update(|cx| {
+        stage.update(cx, |s, cx| {
+            s.seek(secs(1.0), cx);
+            s.split_at_playhead(cx);
+            s.remove_trim_segment(0, cx);
+            s.seek(secs(2.0), cx);
+        })
+    });
+    let trim = cx.update(|cx| stage.read(cx).trim().unwrap());
+    assert!(!trim.is_full());
+
+    cx.update(|cx| stage.update(cx, |s, cx| s.release_file(cx)));
+    // Nothing reads the file while it moves.
+    cx.update(|cx| {
+        assert!(!stage.read(cx).is_ready());
+        assert_eq!(stage.read(cx).save_block(), Some(SaveBlock::Loading));
+    });
+    let new = dir.path().join("moved.mkv");
+    std::fs::rename(&old, &new).unwrap();
+    cx.update(|cx| {
+        stage.update(cx, |s, cx| {
+            let mut clip = s.clip().unwrap().clone();
+            clip.path = new.clone();
+            s.set_path(clip, cx);
+            s.reopen(cx);
+        })
+    });
+    wait_for(cx, handle, &app, "the reopened clip", |app, cx| {
+        app.stage().read(cx).is_ready()
+    });
+    cx.update(|cx| {
+        let s = stage.read(cx);
+        assert_eq!(s.trim().as_ref(), Some(&trim));
+        assert!(s.position().abs_diff(secs(2.0)) < secs(0.05));
+        assert_eq!(s.save_block(), None);
+    });
+    // The undo history survived too: both steps go back.
+    cx.update(|cx| {
+        stage.update(cx, |s, cx| {
+            s.undo_trim(false, cx);
+            assert_eq!(s.trim().unwrap().segments().len(), 2);
+            s.undo_trim(false, cx);
+            assert!(s.trim().unwrap().is_full());
+        })
+    });
+
+    // At the very end the last frame comes back.
+    cx.update(|cx| {
+        stage.update(cx, |s, cx| {
+            s.seek(secs(3.0), cx);
+            s.release_file(cx);
+            s.reopen(cx);
+        })
+    });
+    wait_for(cx, handle, &app, "the last frame", |app, cx| {
+        app.stage().read(cx).is_ready()
+    });
+    cx.update(|cx| assert!(stage.read(cx).position() > secs(2.8)));
+}
+
+#[gpui_kit::test]
+async fn renaming_the_open_clip_keeps_its_edits(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    video_clip(&dir.path().join("clip.mkv"), 2);
+    let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
+    let stage = cx.update(|cx| app.read(cx).stage().clone());
+    cx.update(|cx| {
+        stage.update(cx, |s, cx| {
+            s.seek(secs(1.0), cx);
+            s.split_at_playhead(cx);
+        })
+    });
+    let trim = cx.update(|cx| stage.read(cx).trim());
+    cx.update_window(handle, |_, window, cx| {
+        window.press("f2", cx);
+        window.render_frame(cx);
+        window.input("boss fight", cx);
+        // The second Enter comes while the rename runs.
+        window.press("enter", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    let new = dir.path().join("boss fight.mkv");
+    wait_for(cx, handle, &app, "the renamed clip", |app, cx| {
+        let s = app.stage().read(cx);
+        s.is_ready() && s.clip().is_some_and(|c| c.path == new)
+    });
+    assert!(new.exists());
+    cx.update(|cx| {
+        let app = app.read(cx);
+        assert_eq!(app.page(), ui::Page::Clip);
+        assert_eq!(app.selected(), Some(new.as_path()));
+        assert_eq!(app.stage().read(cx).trim(), trim);
+        assert_eq!(
+            app.stage().read(cx).clip().map(|c| c.title.as_ref()),
+            Some("boss fight")
+        );
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("rename-input").is_none());
+    })
+    .unwrap();
+}
+
 /// A one-shot fake link host on 127.0.0.1. It takes one request, answers
 /// `reply` and returns the request bytes.
 fn fake_host(status: u16, reply: &'static str) -> (String, std::thread::JoinHandle<Vec<u8>>) {

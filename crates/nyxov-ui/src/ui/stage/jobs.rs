@@ -256,7 +256,7 @@ impl Stage {
         };
         // Windows cannot replace a file the preview player holds open.
         if replace && cfg!(windows) {
-            self.close_decoder();
+            self.release_file(cx);
         }
         let cancel = Arc::new(AtomicBool::new(false));
         let progress = Arc::new(AtomicU32::new(0));
@@ -316,14 +316,11 @@ impl Stage {
         }
         // The player shows the clip again: the new content after a
         // replace, the old one on Windows where it had to close.
-        if replace && (cfg!(windows) || matches!(msg, SaveMsg::Done)) {
-            // A failed or cancelled replace keeps the cuts, mix and effects.
-            let keep = (!matches!(msg, SaveMsg::Done))
-                .then(|| self.editor.take())
-                .flatten();
-            self.reload(cx);
-            if keep.is_some() {
-                self.editor = keep;
+        if replace {
+            if matches!(msg, SaveMsg::Done) {
+                self.reload(cx);
+            } else {
+                self.reopen(cx);
             }
         }
         match msg {

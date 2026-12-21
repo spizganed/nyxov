@@ -15,9 +15,10 @@ use gpui_kit::component::{Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, Animation, AnimationExt, AnyElement, AppContext, BoxShadow, ClipboardItem, Context,
-    Div, Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement, ListAlignment,
-    ListOffset, ListState, MouseButton, ObjectFit, ParentElement, Pixels, Render, SharedString,
-    StatefulInteractiveElement, Styled, StyledImage, Task, Window, div, img, list, point, px, rems,
+    Div, Entity, FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement,
+    ListAlignment, ListOffset, ListState, MouseButton, ObjectFit, ParentElement, Pixels, Render,
+    SharedString, StatefulInteractiveElement, Styled, StyledImage, Task, Window, div, img, list,
+    point, px, rems,
 };
 use nyxov_core::Config;
 use nyxov_core::ipc::{DaemonInfo, RecordAction, Request, Response};
@@ -142,6 +143,8 @@ pub struct NyxovApp {
     leaving: Option<PathBuf>,
     /// Clips whose trash move runs now; a repeated Delete is ignored.
     deleting: HashSet<PathBuf>,
+    /// Clips whose rename runs now, by their old path.
+    renaming: HashSet<PathBuf>,
     /// Cards of new clips fade in. `enter_seq` tells the timer that clears
     /// the set if it is the latest.
     entering: HashSet<PathBuf>,
@@ -493,6 +496,7 @@ impl NyxovApp {
             hover: None,
             leaving: None,
             deleting: HashSet::new(),
+            renaming: HashSet::new(),
             entering: HashSet::new(),
             enter_seq: 0,
             meta: HashMap::new(),
@@ -1417,7 +1421,11 @@ impl NyxovApp {
             let _ = this.update(cx, |this, cx| {
                 if this.scan_seq == seq {
                     this.scan_task = None;
-                    this.apply_scan(stamp, result, cx);
+                    // Mid-rename the open clip looks gone. The end of the
+                    // rename scans again.
+                    if this.renaming.is_empty() {
+                        this.apply_scan(stamp, result, cx);
+                    }
                 }
             });
         }));
@@ -1893,7 +1901,10 @@ impl NyxovApp {
 
     /// Make the title of `path` a text field with the file stem.
     fn start_rename(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        if self.screen != Screen::Main || self.stage.read(cx).job_source() == Some(path.as_path()) {
+        if self.screen != Screen::Main
+            || self.renaming.contains(&path)
+            || self.stage.read(cx).job_source() == Some(path.as_path())
+        {
             return;
         }
         let stem = path
@@ -2028,6 +2039,7 @@ impl NyxovApp {
         if self.screen != Screen::Main
             || self.leaving.as_ref() == Some(&path)
             || self.deleting.contains(&path)
+            || self.renaming.contains(&path)
         {
             return;
         }
@@ -2052,9 +2064,8 @@ impl NyxovApp {
                 .map(|&ix| self.clips[ix].path.clone())
         });
         // Windows cannot move a file the player still holds open.
-        let reopen = cfg!(windows) && self.stage_shows(&path, cx);
-        if reopen {
-            self.stage.update(cx, |s, cx| s.close(cx));
+        if cfg!(windows) && self.stage_shows(&path, cx) {
+            self.stage.update(cx, |s, cx| s.release_file(cx));
         }
         self.deleting.insert(path.clone());
         let thumbs_dir = self.opts.thumbs_dir.clone();
@@ -2068,9 +2079,8 @@ impl NyxovApp {
                 match result {
                     Ok(()) => this.collapse_then_delete(path, neighbor, cx),
                     Err(e) => {
-                        if reopen && this.page == Page::Clip && this.stage.read(cx).clip().is_none()
-                        {
-                            this.open_path(&path, cx);
+                        if this.stage_shows(&path, cx) {
+                            this.stage.update(cx, |s, cx| s.reopen(cx));
                         }
                         this.show_toast(true, e, None, cx)
                     }
@@ -2201,57 +2211,83 @@ impl NyxovApp {
             }
             return;
         }
-        let name = self.rename_input.read(cx).value().to_string();
-        let target = library::rename_target(&path, &name);
-        // Windows cannot rename a file the player still holds open. Close
-        // it only for a real, valid rename: a close drops the editor state.
-        let moves = target.as_ref().is_ok_and(|t| *t != path);
-        let reopen = (cfg!(windows) && moves)
-            .then(|| {
-                self.stage
-                    .read(cx)
-                    .clip()
-                    .filter(|c| c.path == path)
-                    .cloned()
-            })
-            .flatten();
-        if reopen.is_some() {
-            self.stage.update(cx, |s, cx| s.close(cx));
+        if self.renaming.contains(&path) {
+            return;
         }
-        let result = target.and_then(|target| {
-            if target != path {
-                files::rename_noreplace(&path, &target)?;
-            }
-            Ok(target)
-        });
-        let open_at = result.as_ref().unwrap_or(&path).clone();
-        match result {
-            Ok(target) => {
-                self.rename = None;
-                if target != path {
-                    self.finish_rename(&path, target, cx);
-                }
-                // A blur comes from a click that already moved the focus.
-                if !blur {
-                    window.focus(&self.focus, cx);
-                }
-                cx.notify();
-            }
+        let name = self.rename_input.read(cx).value().to_string();
+        let target = match library::rename_target(&path, &name) {
+            Ok(target) => target,
             Err(e) => {
                 if let Some(r) = self.rename.as_mut() {
                     r.error = Some(e);
                 }
                 cx.notify();
+                return;
             }
+        };
+        if target == path {
+            self.rename = None;
+            // A blur comes from a click that already moved the focus.
+            if !blur {
+                window.focus(&self.focus, cx);
+            }
+            cx.notify();
+            return;
         }
-        if let Some(clip) = reopen {
-            let clip = StageClip {
-                path: open_at,
-                ..clip
-            };
-            self.stage.update(cx, |s, cx| s.open(clip, cx));
-            self.refresh_stage_title(cx);
+        // Windows cannot rename a file the player still holds open.
+        if cfg!(windows) && self.stage_shows(&path, cx) {
+            self.stage.update(cx, |s, cx| s.release_file(cx));
         }
+        self.renaming.insert(path.clone());
+        let (from, to) = (path.clone(), target.clone());
+        let task = cx
+            .background_executor()
+            .spawn(async move { files::rename_noreplace(&from, &to) });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.on_renamed(&path, target, result, window, cx)
+            });
+        })
+        .detach();
+    }
+
+    /// The rename of `old` ended: close the field, or show why it failed.
+    fn on_renamed(
+        &mut self,
+        old: &Path,
+        new: PathBuf,
+        result: Result<(), String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.renaming.remove(old);
+        let field = self.rename.as_mut().filter(|r| r.path == old);
+        let now = match result {
+            Ok(()) => {
+                if field.is_some() {
+                    self.rename = None;
+                    // The user may have moved the focus since.
+                    if self.rename_input.focus_handle(cx).is_focused(window) {
+                        window.focus(&self.focus, cx);
+                    }
+                }
+                self.finish_rename(old, new.clone(), cx);
+                new
+            }
+            Err(e) => {
+                match field {
+                    Some(r) => r.error = Some(e),
+                    None => self.show_toast(true, e, None, cx),
+                }
+                self.rescan(cx);
+                old.to_path_buf()
+            }
+        };
+        if self.stage_shows(&now, cx) {
+            self.stage.update(cx, |s, cx| s.reopen(cx));
+        }
+        cx.notify();
     }
 
     /// The file moved from `old` to `new`. Keep its facts and its place,
@@ -2263,12 +2299,13 @@ impl NyxovApp {
             self.requested.remove(old);
             self.requested.insert(new.clone());
         }
+        let title = new
+            .file_stem()
+            .map(|s| library::title_for(&s.to_string_lossy()))
+            .unwrap_or_default();
         if let Some(clip) = self.clips.iter_mut().find(|c| c.path == old) {
             clip.path = new.clone();
-            clip.title = new
-                .file_stem()
-                .map(|s| library::title_for(&s.to_string_lossy()))
-                .unwrap_or_default();
+            clip.title = title.clone();
         }
         self.prefs.rename_star(old, &new);
         self.save_prefs();
@@ -2278,12 +2315,12 @@ impl NyxovApp {
         self.refresh_game_counts();
         self.refresh_shown(cx);
         self.rescan(cx);
-        if self.stage_shows(old, cx) {
-            let clip = self.clips.iter().find(|c| c.path == new).cloned();
-            if let Some(clip) = clip {
-                let stage_clip = self.stage_clip(&clip);
-                self.stage.update(cx, |s, cx| s.set_path(stage_clip, cx));
-            }
+        // A clip opened from outside the library is not in `clips`.
+        let open = self.stage.read(cx).clip().filter(|c| c.path == old);
+        if let Some(mut clip) = open.cloned() {
+            clip.path = new;
+            clip.title = title.into();
+            self.stage.update(cx, |s, cx| s.set_path(clip, cx));
         }
     }
 
