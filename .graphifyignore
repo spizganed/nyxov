@@ -1,0 +1,13 @@
+# Docs worth a semantic graph; skip generated, legal and media files.
+THIRD-PARTY-LICENSES.txt
+LICENSE*
+docs/media/
+site/
+packaging/
+**/*.svg
+**/*.png
+**/*.jpg
+**/*.ico
+crates/nyxov-ui/assets/**/*.txt
+tools/bench/**/*.txt
+.github/
