@@ -234,7 +234,15 @@ async fn select_and_start(
         .start(session, None, Default::default())
         .await?
         .response()?;
-    let Some(stream) = streams.streams().first() else {
+    // One monitor is requested. KDE can return more, and the right one is
+    // the last.
+    if streams.streams().len() > 1 {
+        log::info!(
+            "portal returned {} streams; using the last",
+            streams.streams().len()
+        );
+    }
+    let Some(stream) = streams.streams().last() else {
         return Err(CaptureError::NoStream);
     };
     // Each start returns a new token. Store it at once, with no await
@@ -506,6 +514,8 @@ struct StreamState {
     info: VideoInfoRaw,
     params: NegotiatedParams,
     has_format: bool,
+    /// The producer-clock warning was logged for this stream.
+    clock_warned: bool,
     live: LiveBuffers,
     reneg: Rc<RefCell<Renegotiation>>,
     next_id: u64,
@@ -576,6 +586,7 @@ fn run_stream(
         info: VideoInfoRaw::default(),
         params: NegotiatedParams::default(),
         has_format: false,
+        clock_warned: false,
         live: live.clone(),
         reneg: reneg.clone(),
         next_id: 1,
@@ -837,7 +848,7 @@ impl Dequeued<'_> {
     fn planes(
         &mut self,
         dev: Option<&SyncTimelineDevice>,
-    ) -> (&mut [Data], u64, Option<(i32, u64)>) {
+    ) -> (&mut [Data], u64, bool, Option<(i32, u64)>) {
         // SAFETY: `ptr` is a buffer of this stream that is not queued.
         // PipeWire keeps the `spa_buffer`, its data and its metadata valid
         // until the buffer goes back to the stream. `Data` is a
@@ -845,21 +856,24 @@ impl Dequeued<'_> {
         unsafe {
             let buf = (*self.ptr).buffer;
             if buf.is_null() {
-                return (&mut [], 0, None);
+                return (&mut [], 0, false, None);
             }
             let header = spa::sys::spa_buffer_find_meta_data(
                 buf,
                 spa::sys::SPA_META_Header,
                 std::mem::size_of::<spa::sys::spa_meta_header>(),
             ) as *const spa::sys::spa_meta_header;
-            let pts = if header.is_null() {
-                0
+            let (pts, header_corrupted) = if header.is_null() {
+                (0, false)
             } else {
-                (*header).pts.max(0) as u64
+                (
+                    (*header).pts.max(0) as u64,
+                    ((*header).flags & spa::sys::SPA_META_HEADER_FLAG_CORRUPTED) != 0,
+                )
             };
             let n = (*buf).n_datas as usize;
             if n == 0 || (*buf).datas.is_null() {
-                return (&mut [], pts, None);
+                return (&mut [], pts, header_corrupted, None);
             }
             let datas = std::slice::from_raw_parts_mut((*buf).datas.cast::<Data>(), n);
             let timeline = spa::sys::spa_buffer_find_meta_data(
@@ -868,7 +882,7 @@ impl Dequeued<'_> {
                 std::mem::size_of::<spa::sys::spa_meta_sync_timeline>(),
             ) as *const spa::sys::spa_meta_sync_timeline;
             let Some(dev) = dev.filter(|_| !timeline.is_null() && n >= 3) else {
-                return (datas, pts, None);
+                return (datas, pts, header_corrupted, None);
             };
             let (planes, sync) = datas.split_at_mut(n - 2);
             let acquire = (sync[0].as_raw().fd, (*timeline).acquire_point);
@@ -885,7 +899,7 @@ impl Dequeued<'_> {
                 {
                     log::debug!("explicit sync release failed: errno {e}");
                 }
-                return (&mut [], pts, None);
+                return (&mut [], pts, header_corrupted, None);
             };
             self.release = Some(ReleasePoint {
                 dev: dev.clone(),
@@ -893,7 +907,7 @@ impl Dequeued<'_> {
                 point: release.1,
             });
             let acquire_fd = i32::try_from(acquire.0).unwrap_or(-1);
-            (planes, pts, Some((acquire_fd, acquire.1)))
+            (planes, pts, header_corrupted, Some((acquire_fd, acquire.1)))
         }
     }
 
@@ -954,15 +968,16 @@ fn on_process(stream: &pw::stream::Stream, st: &mut StreamState) {
     };
     // `planes` first: a buffer with explicit sync must signal its release
     // point on every return path.
-    let (datas, header_pts, acquire) = buffer.planes(st.syncobj.as_ref());
+    let (datas, header_pts, header_corrupted, acquire) = buffer.planes(st.syncobj.as_ref());
     if !st.has_format {
         return;
     }
-    let pts_ns = if header_pts > 0 {
-        header_pts
-    } else {
-        monotonic_ns()
-    };
+    let now = monotonic_ns();
+    let (pts_ns, clock_mismatch) = pick_pts(header_pts, now);
+    if clock_mismatch && !st.clock_warned {
+        st.clock_warned = true;
+        log::warn!("PipeWire timestamps are far from CLOCK_MONOTONIC: using the local clock");
+    }
     if datas.is_empty() {
         return;
     }
@@ -976,7 +991,7 @@ fn on_process(stream: &pw::stream::Stream, st: &mut StreamState) {
     let info = BufferInfo {
         data_type: BufferDataType::from_raw(raw.type_),
         mapped: !raw.data.is_null(),
-        corrupted: chunk.flags().contains(ChunkFlags::CORRUPTED),
+        corrupted: header_corrupted || chunk.flags().contains(ChunkFlags::CORRUPTED),
         chunk_size,
     };
     let decision = select_path(&st.params, &info);
@@ -1102,9 +1117,38 @@ fn count_drop(diag: &Mutex<Diagnostics>, cause: impl FnOnce(&mut Diagnostics)) {
     }
 }
 
+/// The header pts when it is set and within 1 s of `now` (CLOCK_MONOTONIC);
+/// otherwise `now`. The second value is `true` when `header_pts` was set but
+/// outside 1 s of `now`, so callers can log a clock mismatch without false
+/// positives when `header_pts == now`.
+fn pick_pts(header_pts: u64, now: u64) -> (u64, bool) {
+    if header_pts == 0 {
+        (now, false)
+    } else if header_pts.abs_diff(now) <= 1_000_000_000 {
+        (header_pts, false)
+    } else {
+        (now, true)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pts_falls_back_outside_one_second_of_the_local_clock() {
+        let now = 50_000_000_000;
+        assert_eq!(pick_pts(0, now), (now, false));
+        assert_eq!(pick_pts(now, now), (now, false));
+        assert_eq!(pick_pts(now - 5_000_000, now), (now - 5_000_000, false));
+        assert_eq!(
+            pick_pts(now + 1_000_000_000, now),
+            (now + 1_000_000_000, false)
+        );
+        assert_eq!(pick_pts(now - 1_000_000_001, now), (now, true));
+        assert_eq!(pick_pts(now + 2_000_000_000, now), (now, true));
+        assert_eq!(pick_pts(1_700_000_000_000_000_000, now), (now, true));
+    }
 
     #[test]
     fn app_id_comes_from_the_systemd_unit() {
