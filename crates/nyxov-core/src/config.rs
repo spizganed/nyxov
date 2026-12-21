@@ -652,6 +652,13 @@ fn merge(old: &mut Table, new: &Table, name: &str) {
     for (key, item) in new {
         match (old.get_mut(key), item) {
             (Some(Item::Table(o)), Item::Table(n)) => merge(o, n, &child(key)),
+            // An inline table the user wrote: merge as a table, keep its extra keys.
+            (Some(slot @ Item::Value(toml_edit::Value::InlineTable(_))), Item::Table(n)) => {
+                if let Ok(mut o) = std::mem::take(slot).into_table() {
+                    merge(&mut o, n, &child(key));
+                    *slot = Item::Table(o);
+                }
+            }
             (Some(Item::Value(o)), Item::Value(n)) => {
                 if o.to_string().trim() != n.to_string().trim() {
                     let mut value = n.clone();
@@ -1235,6 +1242,19 @@ mod tests {
         assert!(text.contains("extra = 1"), "{text}");
         assert!(text.contains("save_dir = \"/new\"   # keep this"), "{text}");
         assert_eq!(Config::load(&path).unwrap(), c);
+    }
+
+    #[test]
+    fn save_keeps_extra_keys_of_an_inline_table() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.toml");
+        std::fs::write(&path, "hotkey = { save_clip = \"Alt+F10\", extra = 1 }\n").unwrap();
+        let mut c = Config::load(&path).unwrap();
+        c.hotkey.save_clip = "Alt+F9".into();
+        c.save(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("extra = 1"), "{text}");
+        assert!(text.contains("Alt+F9"), "{text}");
     }
 
     #[test]
