@@ -24,6 +24,7 @@ use nyxov_core::ipc::{DaemonInfo, RecordAction, Request, Response};
 
 use super::setup::{Mode, Setup, SetupEvent, SetupOptions};
 use super::stage::{Stage, StageClip, StageEvent};
+use super::thumb_cache::ThumbCache;
 use super::widgets::{
     ClipAction, Eased, Segment, Toast, clip_menu, command_box, dot, enter, error_line,
     favorite_icon, key_hint, message, modal, note, segmented, sort_menu,
@@ -121,6 +122,8 @@ pub struct NyxovApp {
     grid_heads: Vec<u64>,
     /// The clip count and columns that `grid_lines` was built for.
     grid_key: (usize, usize),
+    /// Decoded card thumbnails, capped (see `thumb_cache`).
+    thumb_images: Entity<ThumbCache>,
     /// Bumps with every `shown_cache` rebuild; `grid_heads` follows it.
     shown_gen: u64,
     heads_gen: u64,
@@ -471,6 +474,7 @@ impl NyxovApp {
             grid_lines: Vec::new(),
             grid_heads: Vec::new(),
             grid_key: (0, 0),
+            thumb_images: ThumbCache::new(cx),
             shown_gen: 1,
             heads_gen: 0,
             shown_bytes: 0,
@@ -3161,6 +3165,7 @@ impl NyxovApp {
         let duration = meta.and_then(|m| m.duration);
         let thumb = meta.map(|m| m.thumb.clone());
         let thumb_h = (width * 9.0 / 16.0).round();
+        let thumb_images = self.thumb_images.clone();
         let reduce = cx.reduce_motion();
         let fade_in = self.entering.contains(&clip.path);
         let collapse = (self.leaving.as_ref() == Some(&clip.path))
@@ -3358,7 +3363,10 @@ impl NyxovApp {
                     ))
                     .shadow(shadow)
                     .cursor_pointer()
-                    .child(card_thumb(thumb, thumb_h, duration, favorited, &look).children(overlay))
+                    .child(
+                        card_thumb(thumb, &thumb_images, thumb_h, duration, favorited, &look)
+                            .children(overlay),
+                    )
                     .child(div().px(space::SM).py(space::SM).min_w_0().child(title))
                     .on_click(on_click)
                     .on_hover(on_hover)
@@ -4136,6 +4144,7 @@ pub(super) fn brand_mark(look: &Look) -> gpui_kit::Svg {
 /// keeps its height while the image loads, so cards do not move.
 fn card_thumb(
     thumb: Option<Result<PathBuf, String>>,
+    cache: &Entity<ThumbCache>,
     height: f32,
     duration: Option<std::time::Duration>,
     favorited: bool,
@@ -4153,6 +4162,7 @@ fn card_thumb(
     let slot = match thumb {
         Some(Ok(path)) => slot.child(
             img(path)
+                .image_cache(cache)
                 .size_full()
                 .object_fit(ObjectFit::Cover)
                 .with_fallback({

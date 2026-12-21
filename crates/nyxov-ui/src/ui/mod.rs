@@ -5,6 +5,7 @@
 mod app;
 mod setup;
 mod stage;
+mod thumb_cache;
 mod widgets;
 
 use std::collections::BTreeMap;
