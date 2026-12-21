@@ -317,7 +317,14 @@ impl Stage {
         // The player shows the clip again: the new content after a
         // replace, the old one on Windows where it had to close.
         if replace && (cfg!(windows) || matches!(msg, SaveMsg::Done)) {
+            // A failed or cancelled replace keeps the cuts, mix and effects.
+            let keep = (!matches!(msg, SaveMsg::Done))
+                .then(|| self.editor.take())
+                .flatten();
             self.reload(cx);
+            if keep.is_some() {
+                self.editor = keep;
+            }
         }
         match msg {
             SaveMsg::Done => {

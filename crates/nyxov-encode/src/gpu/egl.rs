@@ -10,6 +10,7 @@
 
 use std::ffi::{CStr, c_char, c_void};
 use std::path::Path;
+use std::sync::OnceLock;
 
 use libloading::Library;
 
@@ -93,7 +94,6 @@ struct Egl {
     _lib: Library,
     get_error: unsafe extern "C" fn() -> EGLint,
     initialize: unsafe extern "C" fn(EGLDisplay, *mut EGLint, *mut EGLint) -> EGLBoolean,
-    terminate: unsafe extern "C" fn(EGLDisplay) -> EGLBoolean,
     query_string: unsafe extern "C" fn(EGLDisplay, EGLint) -> *const c_char,
     bind_api: unsafe extern "C" fn(EGLenum) -> EGLBoolean,
     create_context:
@@ -124,6 +124,15 @@ struct Egl {
     ) -> EGLBoolean,
 }
 
+/// The process-wide libEGL. It stays loaded: glvnd can unload the vendor
+/// driver with libEGL, and the driver may keep per-thread state.
+fn egl() -> Result<&'static Egl, ImportError> {
+    static EGL: OnceLock<Result<Egl, String>> = OnceLock::new();
+    EGL.get_or_init(|| Egl::load().map_err(|e| e.msg))
+        .as_ref()
+        .map_err(|e| ImportError::new(e.clone()))
+}
+
 impl Egl {
     fn load() -> Result<Self, ImportError> {
         // SAFETY: libEGL runs no unsafe init code that depends on us.
@@ -134,7 +143,6 @@ impl Egl {
         Ok(Self {
             get_error: load!(lib, "eglGetError"),
             initialize: load!(lib, "eglInitialize"),
-            terminate: load!(lib, "eglTerminate"),
             query_string: load!(lib, "eglQueryString"),
             bind_api: load!(lib, "eglBindAPI"),
             create_context: load!(lib, "eglCreateContext"),
@@ -179,7 +187,7 @@ pub(super) enum DeviceMatch<'a> {
 
 /// An initialized EGL display on one GPU device.
 pub(super) struct Display {
-    egl: Egl,
+    egl: &'static Egl,
     dpy: EGLDisplay,
     /// CUDA device ordinal of the display (NVIDIA only).
     pub(super) cuda_device: Option<i32>,
@@ -191,7 +199,7 @@ unsafe impl Send for Display {}
 
 impl Display {
     pub(super) fn open(which: DeviceMatch<'_>) -> Result<Self, ImportError> {
-        let egl = Egl::load()?;
+        let egl = egl()?;
         let mut devices = [std::ptr::null_mut(); 16];
         let mut n = 0;
         // SAFETY: the array has room for 16 devices; `n` is a valid out
@@ -302,13 +310,9 @@ impl Display {
     }
 }
 
-impl Drop for Display {
-    fn drop(&mut self) {
-        // SAFETY: `dpy` is initialized and no context of it is current
-        // (the `Gl` that owns the context drops first).
-        unsafe { (self.egl.terminate)(self.dpy) };
-    }
-}
+// No `eglTerminate` on drop: the same GPU gives the same display to every
+// importer, so a terminate would pull it from under another one. The
+// display stays initialized for the life of the process.
 
 /// The attribute list for `eglCreateImage` of a DMA-BUF.
 pub(super) fn image_attribs(buf: &DmaBuf<'_>) -> Vec<EGLAttrib> {

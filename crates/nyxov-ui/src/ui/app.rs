@@ -2054,8 +2054,11 @@ impl NyxovApp {
             return;
         }
         let name = self.rename_input.read(cx).value().to_string();
-        // Windows cannot rename a file the player still holds open.
-        let reopen = cfg!(windows)
+        let target = library::rename_target(&path, &name);
+        // Windows cannot rename a file the player still holds open. Close
+        // it only for a real, valid rename: a close drops the editor state.
+        let moves = target.as_ref().is_ok_and(|t| *t != path);
+        let reopen = (cfg!(windows) && moves)
             .then(|| {
                 self.stage
                     .read(cx)
@@ -2067,7 +2070,7 @@ impl NyxovApp {
         if reopen.is_some() {
             self.stage.update(cx, |s, cx| s.close(cx));
         }
-        let result = library::rename_target(&path, &name).and_then(|target| {
+        let result = target.and_then(|target| {
             if target != path {
                 files::rename_noreplace(&path, &target)?;
             }
