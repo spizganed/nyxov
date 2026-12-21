@@ -130,26 +130,13 @@ fn spawn_ui() {
 
 /// The UI exited to the tray: read its binary into the OS page cache, so
 /// the next open does not page it in from disk. Holds no memory after.
+/// Real reads: Linux cuts one `POSIX_FADV_WILLNEED` call to a small part.
 fn prefetch(program: &Path) {
     use std::io::Read;
     let Ok(mut file) = std::fs::File::open(program) else {
         return;
     };
     let t = Instant::now();
-    #[cfg(target_os = "linux")]
-    {
-        use std::os::fd::AsRawFd;
-        // SAFETY: plain syscall on an open fd; length 0 means to the end.
-        let r = unsafe { libc::posix_fadvise(file.as_raw_fd(), 0, 0, libc::POSIX_FADV_WILLNEED) };
-        if r == 0 {
-            log::info!(
-                "tray: prefetched {} in {} ms",
-                program.display(),
-                t.elapsed().as_millis()
-            );
-            return;
-        }
-    }
     let mut buf = vec![0u8; 1 << 20];
     let mut total = 0u64;
     while let Ok(n) = file.read(&mut buf) {
@@ -242,6 +229,19 @@ fn run(daemon: &Arc<Daemon>) {
     if let Some(i) = idle.clone() {
         builder = builder.with_icon(i);
     }
+    // Runs on the thread of the tray library, so a click does not wait for
+    // the loop below. Linux reports the left click on release only; Windows
+    // reports the press and the release.
+    TrayIconEvent::set_event_handler(Some(|ev| {
+        if let TrayIconEvent::Click {
+            button: MouseButton::Left,
+            button_state: MouseButtonState::Up,
+            ..
+        } = ev
+        {
+            spawn_ui();
+        }
+    }));
     let tray = match builder.build() {
         Ok(t) => t,
         Err(e) => {
@@ -251,24 +251,11 @@ fn run(daemon: &Arc<Daemon>) {
     };
     log::info!("tray: ready");
     let events = MenuEvent::receiver();
-    let clicks = TrayIconEvent::receiver();
     let mut last: Option<StatusInfo> = None;
     let mut next_update = Instant::now();
     while !daemon.stop_flag().load(Ordering::Relaxed) {
         #[cfg(target_os = "windows")]
         pump_win32_messages();
-        // Linux reports the left click on release only; Windows reports the
-        // press and the release.
-        while let Ok(ev) = clicks.try_recv() {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..
-            } = ev
-            {
-                spawn_ui();
-            }
-        }
         if let Ok(ev) = events.recv_timeout(POLL) {
             let id = ev.id();
             if id == save.id() {

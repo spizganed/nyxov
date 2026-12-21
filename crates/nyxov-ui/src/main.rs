@@ -15,6 +15,9 @@ const USAGE: &str = "usage: nyxov-ui [--open <clip>] [--bench <seconds>]
 
 fn main() -> ExitCode {
     nyxov_ui::startup_mark("main");
+    let main_unix_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
     // SAFETY: no thread runs yet.
     unsafe { nyxov_core::appimage::restore_host_env() };
     // Moves the 0.1.0 folders before the log file opens in the new one.
@@ -24,6 +27,8 @@ fn main() -> ExitCode {
     legacy.iter().for_each(|w| log::warn!("migrate: {w}"));
     nyxov_ui::autostart::apply_legacy();
     nyxov_core::crash::install("nyxov-ui");
+    // The tray logs the unix time of the spawn; the logger opens after `main`.
+    log::info!("startup: main at unix {main_unix_ms} ms");
     nyxov_ui::startup_mark("logger");
     // Before the window: Wayland takes its icon from this desktop file.
     #[cfg(not(target_os = "windows"))]

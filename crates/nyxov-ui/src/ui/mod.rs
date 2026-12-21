@@ -361,27 +361,27 @@ pub use nyxov_core::logger::startup_mark;
 
 /// Run the GUI until the window closes.
 pub fn run(opts: AppOptions) {
-    gpui_kit::application()
-        .with_assets(crate::assets::Assets)
-        .run(move |cx| {
-            startup_mark("gpui run");
-            init(&opts, cx);
-            startup_mark("init");
-            let options = window_options(opts.prefs.custom_titlebar, cx);
-            gpui_kit::open_window(options, cx, move |window, cx| {
-                startup_mark("open_window");
-                let app = cx.new(|cx| NyxovApp::new(opts, window, cx));
-                startup_mark("NyxovApp::new");
-                app
-            })
-            .detach_and_log_err(cx);
-            cx.on_window_closed(|cx, _| {
-                if cx.windows().is_empty() {
-                    cx.quit();
-                }
-            })
-            .detach();
-        });
+    let app = gpui_kit::application().with_assets(crate::assets::Assets);
+    startup_mark("platform");
+    app.run(move |cx| {
+        startup_mark("gpui run");
+        init(&opts, cx);
+        startup_mark("init");
+        let options = window_options(opts.prefs.custom_titlebar, cx);
+        gpui_kit::open_window(options, cx, move |window, cx| {
+            startup_mark("open_window");
+            let app = cx.new(|cx| NyxovApp::new(opts, window, cx));
+            startup_mark("NyxovApp::new");
+            app
+        })
+        .detach_and_log_err(cx);
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
+    });
 }
 
 /// The website and its FAQ (the FAQ sections the settings link to).

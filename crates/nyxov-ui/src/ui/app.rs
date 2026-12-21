@@ -165,6 +165,9 @@ pub struct NyxovApp {
     /// Startup timing: first frame drawn, thumbs queued and done in this
     /// run, and how many of the first scan are on screen.
     first_frame: bool,
+    /// The page of the first frame, 0 after the first page change. It shows
+    /// at once, without the Enter animation.
+    start_page: usize,
     thumb_counts: (usize, usize, usize),
     /// The thumbnail cache was pruned in this run.
     pruned: bool,
@@ -518,6 +521,7 @@ impl NyxovApp {
             meta: HashMap::new(),
             requested: HashSet::new(),
             first_frame: false,
+            start_page: 0,
             thumb_counts: (0, 0, 0),
             pruned: false,
             thumb_flush: Instant::now(),
@@ -1152,9 +1156,19 @@ impl NyxovApp {
 
 impl Render for NyxovApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let key = match (&self.screen, &self.setup) {
+            (Screen::Wizard, Some(_)) => 1usize,
+            (Screen::Settings, Some(_)) => 2,
+            _ if self.page == Page::Library => 3,
+            _ => 4,
+        };
         if !self.first_frame {
             self.first_frame = true;
+            self.start_page = key;
             crate::ui::startup_mark("first render");
+            window.on_next_frame(|window, _| {
+                window.on_next_frame(|_, _| crate::ui::startup_mark("first frame shown"));
+            });
             // After the first frame: nothing here delays the window.
             // A `--bench` run only measures: it leaves the login entry to
             // the installed app.
@@ -1184,22 +1198,27 @@ impl Render for NyxovApp {
         let fullscreen = on_clip && self.stage.read(cx).is_fullscreen();
         // The page enters once when the page changes (Enter role): the
         // final layout is built first, then one animation runs.
+        if self.start_page != key {
+            self.start_page = 0;
+        }
+        let still = self.start_page == key;
+        let page_in = |el: Div| {
+            if still {
+                el.into_any_element()
+            } else {
+                enter(el, ("page", key), reduce)
+            }
+        };
         let body = match (&self.screen, &self.setup) {
             (Screen::Wizard, Some(setup)) => v_flex()
                 .size_full()
                 .child(self.render_top_bar(TopBar::Minimal, &look, window, cx))
-                .child(enter(
+                .child(page_in(
                     div().flex_1().min_h_0().w_full().child(setup.clone()),
-                    ("page", 1usize),
-                    reduce,
                 ))
                 .into_any_element(),
             (Screen::Settings, Some(setup)) => {
-                let page = enter(
-                    div().size_full().child(setup.clone()),
-                    ("page", 2usize),
-                    reduce,
-                );
+                let page = page_in(div().size_full().child(setup.clone()));
                 self.render_shell(&look, page, window, cx)
             }
             _ if fullscreen => div()
@@ -1207,11 +1226,11 @@ impl Render for NyxovApp {
                 .child(self.stage.clone())
                 .into_any_element(),
             _ => {
-                let (key, page) = match self.page {
-                    Page::Library => (3usize, self.render_library(&look, window, cx)),
-                    Page::Clip => (4usize, self.render_clip_page(cx)),
+                let page = match self.page {
+                    Page::Library => self.render_library(&look, window, cx),
+                    Page::Clip => self.render_clip_page(cx),
                 };
-                let page = enter(div().size_full().child(page), ("page", key), reduce);
+                let page = page_in(div().size_full().child(page));
                 self.render_shell(&look, page, window, cx)
             }
         };
