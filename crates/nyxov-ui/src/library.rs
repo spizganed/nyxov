@@ -330,11 +330,17 @@ pub fn parse_date(s: &str) -> Option<Date> {
     s.parse::<Date>().ok()
 }
 
-/// Local calendar date for a `SystemTime`.
-fn local_date(t: SystemTime) -> Option<Date> {
+/// Local calendar date for a `SystemTime` using a pre-fetched `TimeZone`.
+fn local_date_in(t: SystemTime, tz: &TimeZone) -> Option<Date> {
     jiff::Timestamp::try_from(t)
         .ok()
-        .map(|ts| ts.to_zoned_datetime(TimeZone::system()).date())
+        .map(|ts| ts.to_zoned_datetime(tz.clone()).date())
+}
+
+/// Local calendar date for a `SystemTime`.
+#[cfg(test)]
+fn local_date(t: SystemTime) -> Option<Date> {
+    local_date_in(t, &TimeZone::system())
 }
 
 /// Active facet filters in the library.
@@ -381,14 +387,20 @@ impl LibraryFilters {
         self.clear_advanced();
     }
 
-    fn matches_date(&self, modified: SystemTime, today: Option<Date>, now: SystemTime) -> bool {
+    fn matches_date(
+        &self,
+        modified: SystemTime,
+        today: Option<Date>,
+        now: SystemTime,
+        tz: &TimeZone,
+    ) -> bool {
         let has_custom = self.date_from.is_some() || self.date_to.is_some();
         if self.dates.is_empty() && !has_custom {
             return true;
         }
         let preset_hit = self.dates.iter().any(|preset| match preset {
             DatePreset::Today => {
-                if let (Some(clip_d), Some(now_d)) = (local_date(modified), today) {
+                if let (Some(clip_d), Some(now_d)) = (local_date_in(modified, tz), today) {
                     clip_d == now_d
                 } else {
                     now.duration_since(modified)
@@ -406,7 +418,7 @@ impl LibraryFilters {
             return true;
         }
         if has_custom {
-            let Some(clip_d) = local_date(modified) else {
+            let Some(clip_d) = local_date_in(modified, tz) else {
                 return false;
             };
             let after_from = self.date_from.is_none_or(|f| clip_d >= f);
@@ -425,10 +437,22 @@ impl LibraryFilters {
         today: Option<Date>,
         now: SystemTime,
     ) -> bool {
+        self.matches_in(clip, duration, game, today, now, &TimeZone::system())
+    }
+
+    fn matches_in(
+        &self,
+        clip: &Clip,
+        duration: Option<Duration>,
+        game: Option<&str>,
+        today: Option<Date>,
+        now: SystemTime,
+        tz: &TimeZone,
+    ) -> bool {
         if !self.games.is_empty() && !game.is_some_and(|g| self.games.contains(g)) {
             return false;
         }
-        if !self.matches_date(clip.modified, today, now) {
+        if !self.matches_date(clip.modified, today, now, tz) {
             return false;
         }
         if !self.lengths.is_empty()
@@ -477,8 +501,9 @@ pub fn arrange(
     game: impl Fn(&Clip) -> Option<String>,
 ) -> Vec<usize> {
     let query = query.trim().to_lowercase();
+    let tz = TimeZone::system();
     let today = (!filters.dates.is_empty())
-        .then(|| local_date(now))
+        .then(|| local_date_in(now, &tz))
         .flatten();
     let games: Vec<Option<String>> =
         if !query.is_empty() || !filters.games.is_empty() || key == SortKey::Game {
@@ -504,7 +529,7 @@ pub fn arrange(
             } else {
                 duration(clip)
             };
-            filters.matches(clip, dur, g, today, now)
+            filters.matches_in(clip, dur, g, today, now, &tz)
         })
         .collect();
     // The sort is stable: equal clips keep the newest-first order.

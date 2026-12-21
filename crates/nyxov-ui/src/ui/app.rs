@@ -370,23 +370,31 @@ impl NyxovApp {
                     let alive = this.update(cx, |this, cx| {
                         let (queued, done, visible) = &mut this.thumb_counts;
                         *done += 1;
+                        let all_done = *done == *queued;
+                        let flush = *done <= *visible || all_done || (*done % 32) == 0;
                         if *done == *visible {
                             crate::ui::startup_mark("visible thumbs done");
                         }
-                        if *done == *queued {
+                        if all_done {
                             crate::ui::startup_mark("all thumbs done");
                         }
+                        let is_selected = this.selected.as_deref() == Some(meta.path.as_path());
                         let has_duration = meta.duration.is_some();
                         let has_game = meta.game.is_some();
                         this.meta.insert(meta.path.clone(), meta);
-                        if has_game {
-                            this.refresh_game_counts();
+                        if flush {
+                            if has_game || all_done {
+                                this.refresh_game_counts();
+                            }
+                            if has_duration || has_game || all_done {
+                                this.refresh_shown(cx);
+                            }
+                            this.refresh_stage_title(cx);
+                            cx.notify();
+                        } else if is_selected {
+                            this.refresh_stage_title(cx);
+                            cx.notify();
                         }
-                        if has_duration || has_game {
-                            this.refresh_shown(cx);
-                        }
-                        this.refresh_stage_title(cx);
-                        cx.notify();
                     });
                     if alive.is_err() {
                         return;
@@ -592,9 +600,14 @@ impl NyxovApp {
             self.selected = None;
         }
         if !self.picked.is_empty() {
+            let shown_set: HashSet<&Path> = self
+                .shown_cache
+                .iter()
+                .map(|&ix| self.clips[ix].path.as_path())
+                .collect();
             let keep: HashSet<PathBuf> = std::mem::take(&mut self.picked)
                 .into_iter()
-                .filter(|p| self.is_shown(Some(p)))
+                .filter(|p| shown_set.contains(p.as_path()))
                 .collect();
             self.set_picked(keep);
             if self.picked.is_empty() {
