@@ -92,7 +92,7 @@ pub fn set_thread_priority(role: &str) {
     }
 }
 
-/// Run the calling thread at background priority (nice +10 and idle I/O
+/// Run the calling thread at background priority (nice +10 and lowest best-effort I/O
 /// on Linux, background mode on Windows). A failure only logs at debug.
 pub fn background_thread() {
     if let Err(e) = background_mode() {
@@ -104,8 +104,9 @@ pub fn background_thread() {
 fn background_mode() -> std::io::Result<()> {
     set_nice(10)?;
     // SAFETY: ioprio_set takes plain integers: IOPRIO_WHO_PROCESS (1),
-    // this thread's id, class IDLE (3) in the top bits of the value.
-    let r = unsafe { libc::syscall(libc::SYS_ioprio_set, 1, libc::gettid(), 3 << 13) };
+    // this thread's id, class BE (2) in the top bits, level 7 (lowest).
+    // Not IDLE: that can starve a save while the game reads assets.
+    let r = unsafe { libc::syscall(libc::SYS_ioprio_set, 1, libc::gettid(), (2 << 13) | 7) };
     if r == 0 {
         Ok(())
     } else {
