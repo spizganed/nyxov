@@ -1,7 +1,8 @@
 #![cfg(unix)]
 use std::fs;
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use nyxov_cloud::CloudError;
 
@@ -141,6 +142,46 @@ fn share_reports_a_host_refusal_and_a_cancel() {
     )
     .unwrap_err();
     assert!(matches!(err, CloudError::Cancelled));
+}
+
+#[test]
+fn a_cancel_ends_an_upload_to_a_host_that_stopped_reading() {
+    use nyxov_cloud::{ShareHost, ShareHosts};
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("clip.mp4");
+    // More than the socket buffers of both ends hold.
+    fs::File::create(&file).unwrap().set_len(100 << 20).unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let hosts = ShareHosts {
+        catbox: format!("http://{}/api.php", listener.local_addr().unwrap()),
+        ..Default::default()
+    };
+    let cancel = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        let canceller = s.spawn(|| {
+            let (conn, _) = listener.accept().unwrap();
+            // Nobody reads; by now the write blocks.
+            std::thread::sleep(Duration::from_secs(1));
+            cancel.store(true, Ordering::Relaxed);
+            (conn, Instant::now())
+        });
+        let mut sent = 0;
+        let err = nyxov_cloud::share(
+            &hosts,
+            ShareHost::Catbox,
+            &file,
+            &mut |p| sent = p.bytes,
+            &cancel,
+        )
+        .unwrap_err();
+        let (_conn, at) = canceller.join().unwrap();
+        assert!(matches!(err, CloudError::Cancelled), "{err}");
+        assert!(at.elapsed() < Duration::from_secs(5), "{:?}", at.elapsed());
+        assert!(
+            (1..100 << 20).contains(&sent),
+            "{sent} bytes: never blocked"
+        );
+    });
 }
 
 /// Manual check against the real Litterbox: `NYXOV_SHARE_FILE=<file> cargo test

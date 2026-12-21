@@ -9,8 +9,8 @@
 use std::fs::File;
 use std::io::{self, Cursor, Read};
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
@@ -257,6 +257,8 @@ struct Counting<'a, R> {
     total: u64,
     on_progress: &'a mut dyn FnMut(Progress),
     cancel: &'a AtomicBool,
+    /// Dropped once the whole file is on the wire: ends the cancel watch.
+    sending: Option<mpsc::Sender<()>>,
 }
 
 impl<R: Read> Read for Counting<'_, R> {
@@ -265,6 +267,9 @@ impl<R: Read> Read for Counting<'_, R> {
             return Err(io::Error::other("cancelled"));
         }
         let n = self.inner.read(buf)?;
+        if n == 0 {
+            self.sending = None;
+        }
         self.sent += n as u64;
         (self.on_progress)(Progress {
             bytes: self.sent,
@@ -290,6 +295,8 @@ fn agent(send_body: Duration) -> Agent {
         .max_redirects(0)
         .timeout_connect(Some(Duration::from_secs(15)))
         .timeout_send_body(Some(send_body))
+        // Ends a dead upload long before the budget above.
+        .timeout_per_write(Some(Duration::from_secs(60)))
         // The host reads the whole file before it answers.
         .timeout_recv_response(Some(Duration::from_secs(300)))
         .build();
@@ -328,15 +335,6 @@ pub fn share(
     let b = boundary();
     let (head, tail) = multipart(&b, &host.fields(), host.file_field(), name);
     let total = (head.len() as u64) + bytes + (tail.len() as u64);
-    let mut body = Cursor::new(head)
-        .chain(Counting {
-            inner: f.take(bytes),
-            sent: 0,
-            total: bytes,
-            on_progress,
-            cancel,
-        })
-        .chain(Cursor::new(tail));
     let url = match host {
         ShareHost::Litterbox(_) => &hosts.litterbox,
         ShareHost::Catbox => &hosts.catbox,
@@ -344,11 +342,38 @@ pub fn share(
     };
     // Stalled writes end the call; the budget grows with the file (assumes at least 100 KB/s).
     let send_budget = Duration::from_secs(120 + total / 100_000);
-    let sent = agent(send_budget)
-        .post(url)
-        .header("Content-Type", format!("multipart/form-data; boundary={b}"))
-        .header("Content-Length", total.to_string())
-        .send(SendBody::from_reader(&mut body));
+    let agent = agent(send_budget);
+    let watched = agent.clone();
+    let (sending, sent) = mpsc::channel();
+    let sent = std::thread::scope(|s| {
+        // `Counting` sees no cancel while a socket write blocks, so this
+        // thread closes the socket.
+        s.spawn(move || {
+            while sent.recv_timeout(Duration::from_millis(100))
+                == Err(mpsc::RecvTimeoutError::Timeout)
+            {
+                if cancel.load(Ordering::Relaxed) {
+                    watched.shutdown();
+                    return;
+                }
+            }
+        });
+        let mut body = Cursor::new(head)
+            .chain(Counting {
+                inner: f.take(bytes),
+                sent: 0,
+                total: bytes,
+                on_progress,
+                cancel,
+                sending: Some(sending),
+            })
+            .chain(Cursor::new(tail));
+        agent
+            .post(url)
+            .header("Content-Type", format!("multipart/form-data; boundary={b}"))
+            .header("Content-Length", total.to_string())
+            .send(SendBody::from_reader(&mut body))
+    });
     // A finished upload is public already: keep its link even after a late cancel.
     let mut resp = match sent {
         Ok(r) => r,
