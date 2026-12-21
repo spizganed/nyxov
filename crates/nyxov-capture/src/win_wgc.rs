@@ -370,6 +370,12 @@ fn run_loop(
             continue;
         };
         let size = frame.ContentSize().map_err(win("ContentSize"))?;
+        if size.Width <= 0 || size.Height <= 0 {
+            // Display sleep, disconnect, or mode switch can emit a 0x0 frame;
+            // passing it to Recreate fails with E_INVALIDARG and kills capture.
+            let _ = frame.Close();
+            continue;
+        }
         if (size.Width, size.Height) != (s.size.Width, s.size.Height) {
             // The monitor changed its mode: new buffers, next frame.
             let _ = frame.Close();
