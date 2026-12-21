@@ -1963,6 +1963,18 @@ fn shrink_inner(
             };
             // Bitrate retries first; once they run out, each further try
             // steps the resolution down one rung.
+            // The first try as the result, when a fill-up retry fails.
+            let use_first = |(kept, bytes): (PathBuf, u64), retry: usize| {
+                std::fs::copy(&kept, output)
+                    .map_err(|e| ShrinkError::BadInput(format!("restore first try: {e}")))?;
+                Ok(ShrinkReport {
+                    output_bytes: bytes,
+                    encoder: c.encoder,
+                    two_pass,
+                    retries: retry as u32,
+                    plan: Some(plan),
+                })
+            };
             for retry in 0.. {
                 let (base, span) = TRY_SPANS[retry.min(MAX_RETRIES)];
                 // Use a fresh stats path per pass: on Windows, libx264's C
@@ -1980,6 +1992,10 @@ fn shrink_inner(
                         continue 'sets;
                     }
                     Err(e) => {
+                        if let Some(ft) = first_try.take() {
+                            (prog.cb)(1.0);
+                            return use_first(ft, retry);
+                        }
                         return Err(EncodeError::NoEncoder(vec![format!(
                             "{} retry: {e}",
                             c.encoder
@@ -1989,56 +2005,72 @@ fn shrink_inner(
                 };
                 prog.base = base;
                 prog.span = if two_pass { span / 2.0 } else { span };
-                if two_pass {
-                    run_pass(
-                        input,
-                        &probe,
-                        opts,
-                        segs.as_deref(),
-                        venc,
-                        upload.as_ref(),
-                        None,
-                        audio_codec,
-                        audio_kbps,
-                        fmt,
-                        cancel,
-                        &mut prog,
-                    )?;
-                    prog.base = base + span / 2.0;
-                    let o2 = opts_for(rate, Pass::Second, stats_opt);
-                    let venc2 = open_video(c, &o2, cw, ch, probe.fps, fmt, upload.as_ref(), tags)
-                        .map_err(|e| {
-                        EncodeError::NoEncoder(vec![format!("{} pass 2: {e}", c.encoder)])
-                    })?;
-                    run_pass(
-                        input,
-                        &probe,
-                        opts,
-                        segs.as_deref(),
-                        venc2,
-                        upload.as_ref(),
-                        Some((output, opts.container)),
-                        audio_codec,
-                        audio_kbps,
-                        fmt,
-                        cancel,
-                        &mut prog,
-                    )?;
-                } else {
-                    run_pass(
-                        input,
-                        &probe,
-                        opts,
-                        segs.as_deref(),
-                        venc,
-                        upload.as_ref(),
-                        Some((output, opts.container)),
-                        audio_codec,
-                        audio_kbps,
-                        fmt,
-                        cancel,
-                        &mut prog,
-                    )?;
+                let passed = (|| -> Result<(), ShrinkError> {
+                    if two_pass {
+                        run_pass(
+                            input,
+                            &probe,
+                            opts,
+                            segs.as_deref(),
+                            venc,
+                            upload.as_ref(),
+                            None,
+                            audio_codec,
+                            audio_kbps,
+                            fmt,
+                            cancel,
+                            &mut prog,
+                        )?;
+                        prog.base = base + span / 2.0;
+                        let o2 = opts_for(rate, Pass::Second, stats_opt);
+                        let venc2 =
+                            open_video(c, &o2, cw, ch, probe.fps, fmt, upload.as_ref(), tags)
+                                .map_err(|e| {
+                                    EncodeError::NoEncoder(vec![format!(
+                                        "{} pass 2: {e}",
+                                        c.encoder
+                                    )])
+                                })?;
+                        run_pass(
+                            input,
+                            &probe,
+                            opts,
+                            segs.as_deref(),
+                            venc2,
+                            upload.as_ref(),
+                            Some((output, opts.container)),
+                            audio_codec,
+                            audio_kbps,
+                            fmt,
+                            cancel,
+                            &mut prog,
+                        )?;
+                    } else {
+                        run_pass(
+                            input,
+                            &probe,
+                            opts,
+                            segs.as_deref(),
+                            venc,
+                            upload.as_ref(),
+                            Some((output, opts.container)),
+                            audio_codec,
+                            audio_kbps,
+                            fmt,
+                            cancel,
+                            &mut prog,
+                        )?;
+                    }
+                    Ok(())
+                })();
+                if let Err(e) = passed {
+                    return match first_try.take() {
+                        Some(ft) if !matches!(e, ShrinkError::Cancelled) => {
+                            (prog.cb)(1.0);
+                            use_first(ft, retry)
+                        }
+                        _ => Err(e),
+                    };
                 }
                 let output_bytes = std::fs::metadata(output).map_or(0, |m| m.len());
                 // A size target is a hard limit. Encoders overshoot, so
