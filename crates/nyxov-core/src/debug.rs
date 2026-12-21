@@ -3,7 +3,7 @@
 //! `local/bench/DEBUG_MODES.md`.
 
 /// The debug variables of the capture and encode pipeline.
-const VARS: [&str; 7] = [
+const VARS: [&str; 8] = [
     "NYXOV_LOG",
     "NYXOV_NV12",
     "NYXOV_NVENC",
@@ -11,6 +11,7 @@ const VARS: [&str; 7] = [
     "NYXOV_PRIO",
     "NYXOV_GPU_FRAMES",
     "NYXOV_CAPTURE",
+    "NYXOV_VRAM_STEPS",
 ];
 
 /// The `NYXOV_*` variables that the `[debug]` config table sets. Env wins:
@@ -43,6 +44,34 @@ pub unsafe fn apply_config(d: &crate::config::DebugConfig) {
             // SAFETY: the caller guarantees a single thread.
             unsafe { std::env::set_var(k, v) };
         }
+    }
+}
+
+/// `NYXOV_VRAM_STEPS=1`: logs `startup: vram-step <name>` once per stage and
+/// sleeps 3 s after it, so an outside poller of `nvidia-smi` can attribute
+/// VRAM to the stage. `steady` waits until 5 s after `encoder`. Does
+/// nothing when unset.
+pub fn vram_step(name: &'static str) {
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+    static ON: OnceLock<bool> = OnceLock::new();
+    static SEEN: Mutex<Vec<(&str, Instant)>> = Mutex::new(Vec::new());
+    if !*ON.get_or_init(|| std::env::var("NYXOV_VRAM_STEPS").is_ok_and(|v| v == "1")) {
+        return;
+    }
+    {
+        let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+        let ready = |t: &Instant| t.elapsed() >= Duration::from_secs(5);
+        if seen.iter().any(|(n, _)| *n == name)
+            || (name == "steady" && !seen.iter().any(|(n, t)| *n == "encoder" && ready(t)))
+        {
+            return;
+        }
+        seen.push((name, Instant::now()));
+    }
+    crate::logger::startup_mark(&format!("vram-step {name}"));
+    if name != "steady" {
+        std::thread::sleep(Duration::from_secs(3));
     }
 }
 

@@ -790,6 +790,8 @@ fn import_dmabuf(
     match result {
         Ok(g) => {
             *streak = 0;
+            nyxov_core::debug::vram_step("first-frame");
+            nyxov_core::debug::vram_step("steady");
             Some(g)
         }
         // `rejected` is `None` when there is no importer.
@@ -906,6 +908,7 @@ impl VideoSink<'_> {
                         if e.is_gpu() { " (GPU frames)" } else { "" }
                     );
                     nyxov_core::logger::startup_mark("encoder open");
+                    nyxov_core::debug::vram_step("encoder");
                     lock(&self.handle.streams)[0] = Some(e.stream_params().clone());
                     self.encoder = Some(e);
                 }

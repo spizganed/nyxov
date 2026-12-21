@@ -248,6 +248,7 @@ impl Display {
         if unsafe { (egl.initialize)(dpy, &mut major, &mut minor) } == 0 {
             return Err(egl.error("eglInitialize"));
         }
+        nyxov_core::debug::vram_step("egl-display");
         let d = Self {
             egl,
             dpy,

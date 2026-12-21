@@ -158,7 +158,9 @@ impl CudaImporter {
             (*hwctx).stream = stream.cast();
             (cuda_ctx, stream)
         };
+        nyxov_core::debug::vram_step("cuda-ctx");
         let mut gl = Gl::new(display)?;
+        nyxov_core::debug::vram_step("gl-ctx");
         let nv12 = std::env::var("NYXOV_NV12").is_ok_and(|v| v == "1")
             && gl
                 .enable_nv12()
