@@ -1880,7 +1880,7 @@ fn shrink_inner(
             eff_dur_s,
         )
     } else {
-        budget_kbps
+        budget_kbps.min(MAX_VIDEO_KBPS)
     };
     let audio_kbps = plan.audio_kbps;
     let mut rate = Rate::Vbr {
