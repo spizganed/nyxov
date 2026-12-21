@@ -2,6 +2,7 @@
 //! off the UI thread. PNG thumbnails are cached under
 //! `$XDG_CACHE_HOME/nyxov/thumbs`.
 
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -12,6 +13,56 @@ use crate::tokens::size::THUMB_PX;
 /// Clips that make thumbnails at the same time: half the cores, 1 to 4.
 pub fn workers() -> usize {
     std::thread::available_parallelism().map_or(2, |n| (n.get() / 2).clamp(1, 4))
+}
+
+/// Clips that wait for a thumbnail. The cards in view go first, the rest
+/// in the order of `push`. Clips are keyed by `Clip::id`.
+#[derive(Default)]
+pub struct Queue {
+    pending: HashMap<u64, Clip>,
+    /// Can hold ids that are no longer pending; `pop` skips them.
+    order: VecDeque<u64>,
+    in_view: VecDeque<u64>,
+}
+
+impl Queue {
+    /// Add a clip. False when it already waits: it then keeps its place and
+    /// only its size and time change.
+    pub fn push(&mut self, clip: Clip) -> bool {
+        let id = clip.id();
+        let new = self.pending.insert(id, clip).is_none();
+        if new {
+            self.order.push_back(id);
+        }
+        new
+    }
+
+    /// A new frame starts: forget the cards of the last one.
+    pub fn clear_view(&mut self) {
+        self.in_view.clear();
+    }
+
+    /// The card of clip `id` is in view.
+    pub fn view(&mut self, id: u64) {
+        if self.pending.contains_key(&id) {
+            self.in_view.push_back(id);
+        }
+    }
+
+    /// The next clip, and if its card is in view.
+    pub fn pop(&mut self) -> Option<(Clip, bool)> {
+        while let Some(id) = self.in_view.pop_front() {
+            if let Some(clip) = self.pending.remove(&id) {
+                return Some((clip, true));
+            }
+        }
+        while let Some(id) = self.order.pop_front() {
+            if let Some(clip) = self.pending.remove(&id) {
+                return Some((clip, false));
+            }
+        }
+        None
+    }
 }
 
 /// Facts about one clip that need FFmpeg.
@@ -156,6 +207,57 @@ pub fn make_meta(dir: &Path, clip: &Clip) -> ClipMeta {
 mod tests {
     use super::*;
     use std::time::SystemTime;
+
+    fn clip(name: &str, bytes: u64) -> Clip {
+        Clip {
+            path: name.into(),
+            title: name.into(),
+            bytes,
+            modified: SystemTime::UNIX_EPOCH,
+        }
+    }
+
+    #[test]
+    fn queue_takes_cards_in_view_first_then_the_rest_once() {
+        let mut q = Queue::default();
+        let clips: Vec<Clip> = (0..6).map(|n| clip(&format!("/c/{n}"), 1)).collect();
+        for c in &clips {
+            assert!(q.push(c.clone()));
+        }
+        // A scroll: only the cards of the last frame count.
+        q.view(clips[1].id());
+        q.clear_view();
+        for n in [4, 3, 4] {
+            q.view(clips[n].id());
+        }
+        let got: Vec<(Clip, bool)> = std::iter::from_fn(|| q.pop()).collect();
+        let want = [
+            (4, true),
+            (3, true),
+            (0, false),
+            (1, false),
+            (2, false),
+            (5, false),
+        ];
+        assert_eq!(got, want.map(|(n, seen)| (clips[n].clone(), seen)));
+        // A card without a waiting job adds nothing.
+        q.view(clips[0].id());
+        assert!(q.pop().is_none());
+    }
+
+    #[test]
+    fn queue_keeps_one_job_per_clip() {
+        let mut q = Queue::default();
+        assert!(q.push(clip("/c/a", 1)));
+        assert!(q.push(clip("/c/b", 1)));
+        assert!(!q.push(clip("/c/a", 2)));
+        assert_eq!(q.pop(), Some((clip("/c/a", 2), false)));
+        // Taken, then changed: a new job.
+        assert!(q.push(clip("/c/a", 3)));
+        assert_eq!(q.pop(), Some((clip("/c/b", 1), false)));
+        assert_eq!(q.pop(), Some((clip("/c/a", 3), false)));
+        assert_eq!(q.pop(), None);
+    }
 
     #[test]
     fn cache_key_changes_with_the_file() {

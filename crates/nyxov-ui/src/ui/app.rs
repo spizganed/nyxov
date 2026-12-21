@@ -148,8 +148,8 @@ pub struct NyxovApp {
     enter_seq: u64,
     meta: HashMap<PathBuf, ClipMeta>,
     requested: HashSet<PathBuf>,
-    /// Startup timing: first frame drawn, thumbs queued/done by the first
-    /// scan, and how many of them are on screen.
+    /// Startup timing: first frame drawn, thumbs queued and done in this
+    /// run, and how many of the first scan are on screen.
     first_frame: bool,
     thumb_counts: (usize, usize, usize),
     /// The thumbnail cache was pruned in this run.
@@ -214,8 +214,10 @@ pub struct NyxovApp {
     dir_stamp: Option<SystemTime>,
     scan_seq: u64,
     scan_task: Option<Task<()>>,
-    /// Clips that wait for a thumbnail. The thumbnail tasks read it.
-    thumbs: async_channel::Sender<Clip>,
+    /// Clips that wait for a thumbnail, and one message per clip that wakes
+    /// a thumbnail task.
+    thumb_queue: thumbs::Queue,
+    thumbs: async_channel::Sender<()>,
     screen: Screen,
     /// The wizard or the settings page. The settings page stays alive when
     /// the user goes back to the clips, so unsaved changes stay.
@@ -358,7 +360,7 @@ impl NyxovApp {
                 _ => {}
             },
         );
-        let (thumbs, thumb_rx) = async_channel::unbounded::<Clip>();
+        let (thumbs, thumb_rx) = async_channel::unbounded::<()>();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let close_entity = cx.entity().downgrade();
@@ -381,7 +383,13 @@ impl NyxovApp {
         for _ in 0..thumbs::workers() {
             let (jobs, dir) = (thumb_rx.clone(), opts.thumbs_dir.clone());
             tasks.push(cx.spawn(async move |this, cx| {
-                while let Ok(clip) = jobs.recv().await {
+                while jobs.recv().await.is_ok() {
+                    let Ok(job) = this.update(cx, |this, _| this.thumb_queue.pop()) else {
+                        return;
+                    };
+                    let Some((clip, in_view)) = job else {
+                        continue;
+                    };
                     let dir = dir.clone();
                     let job = clip.clone();
                     let meta: ClipMeta = cx
@@ -392,11 +400,9 @@ impl NyxovApp {
                         let (queued, done, visible) = &mut this.thumb_counts;
                         *done += 1;
                         let all_done = *done == *queued;
-                        // An empty queue also flushes: clips from later
-                        // scans (new recordings) are not in `queued`.
-                        let idle = all_done || this.thumbs.is_empty();
-                        let flush =
-                            *done <= *visible || idle || this.thumb_flush.elapsed() >= THUMB_FLUSH;
+                        let flush = *done <= *visible
+                            || all_done
+                            || this.thumb_flush.elapsed() >= THUMB_FLUSH;
                         if flush {
                             this.thumb_flush = Instant::now();
                         }
@@ -415,15 +421,15 @@ impl NyxovApp {
                             this.meta.insert(meta.path.clone(), meta);
                         }
                         if flush {
-                            if has_game || idle {
+                            if has_game || all_done {
                                 this.refresh_game_counts();
                             }
-                            if has_duration || has_game || idle {
+                            if has_duration || has_game || all_done {
                                 this.refresh_shown(cx);
                             }
                             this.refresh_stage_title(cx);
                             cx.notify();
-                        } else if is_selected {
+                        } else if is_selected || in_view {
                             this.refresh_stage_title(cx);
                             cx.notify();
                         }
@@ -495,6 +501,7 @@ impl NyxovApp {
             thumb_counts: (0, 0, 0),
             pruned: false,
             thumb_flush: Instant::now(),
+            thumb_queue: thumbs::Queue::default(),
             selected: None,
             picked: HashSet::new(),
             anchor: None,
@@ -1478,7 +1485,7 @@ impl NyxovApp {
         }
         self.refresh_game_counts();
         self.refresh_shown(cx);
-        // What is on screen first (the thumbnails queue is FIFO), then the rest.
+        // The shown clips first, then the rest.
         let first_scan = self.thumb_counts.0 == 0;
         let mut shown = vec![false; self.clips.len()];
         for &ix in &self.shown_cache {
@@ -1496,8 +1503,8 @@ impl NyxovApp {
         let mut queued = 0;
         for ix in order {
             let clip = &self.clips[ix];
-            if self.requested.insert(clip.path.clone()) {
-                let _ = self.thumbs.try_send(clip.clone());
+            if self.requested.insert(clip.path.clone()) && self.thumb_queue.push(clip.clone()) {
+                let _ = self.thumbs.try_send(());
                 queued += 1;
             }
         }
@@ -1505,9 +1512,9 @@ impl NyxovApp {
             "apply_scan ({} clips, {queued} queued)",
             self.clips.len()
         ));
-        if first_scan && queued > 0 {
-            let visible = queued.min(self.shown_cache.len()).min(VISIBLE_THUMBS);
-            self.thumb_counts = (queued, 0, visible);
+        self.thumb_counts.0 += queued;
+        if first_scan {
+            self.thumb_counts.2 = queued.min(self.shown_cache.len()).min(VISIBLE_THUMBS);
         }
         let left = |p: &PathBuf| {
             before.as_ref().is_some_and(|b| b.contains(p))
@@ -3096,6 +3103,8 @@ impl NyxovApp {
                 .collect();
         }
         self.card_w = width;
+        // The lines of this frame fill it again (`render_grid_line`).
+        self.thumb_queue.clear_view();
         let look = *look;
         div()
             .id("clip-grid")
@@ -3119,7 +3128,7 @@ impl NyxovApp {
 
     /// Row `ix` of the grid.
     fn render_grid_line(
-        &self,
+        &mut self,
         ix: usize,
         gap: f32,
         look: &Look,
@@ -3129,6 +3138,9 @@ impl NyxovApp {
         let Some(range) = self.grid_lines.get(ix) else {
             return div().into_any_element();
         };
+        for &clip in &self.shown_cache[range.clone()] {
+            self.thumb_queue.view(self.clips[clip].id());
+        }
         let focused = self.focus.is_focused(window);
         h_flex()
             .id(("row", ix))
