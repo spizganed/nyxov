@@ -155,6 +155,18 @@ Valorant Practice Range with some background apps open, no recorder: 463 FPS. Th
 | OBS Studio 33 (window open) | -10.9% | -15.7% | 20% | 495 MB |
 | SteelSeries GG Moments (H.264) | -18.2% | -27.7% | 12% | 1897 MB |
 
+### Clip library at scale (Linux)
+
+2026-12-21, same PC, `nyxov-ui --bench-library <dir>` (scripts in `tools/bench/linux/libstress/`). Libraries of 1,000, 5,000 and 20,000 clips (btrfs reflinks of 3 real clips, dates spread over a year, a third in game folders). The bench loads the library, waits for every thumbnail, scrolls the whole grid, then filters. One run per cell. VRAM is the UI's own, from `nvidia-smi`.
+
+| Clips | All thumbnails, cached (before -> after) | All thumbnails, first run | Filter | UI memory after a full scroll (before -> after) | UI VRAM |
+|---|---|---|---|---|---|
+| 1,000 | 115 -> 94 ms | 17 s | 7 ms | 586 MB -> not run | 147 MiB |
+| 5,000 | 922 -> 171 ms | 84 s | 8 ms | 1,856 -> 385 MB | 147 MiB |
+| 20,000 | 11.2 s -> 0.58 s | 5.8 min | 14 -> 8 ms | 6,624 -> 428 MB | 147 MiB |
+
+"Before" is `f5da755`, "after" is `d09d079` (an O(N^2) check removed, time-based refresh, cached search keys, decoded thumbnails capped at 300). The first run is bound by FFmpeg decoding one frame per clip and is not faster yet. The worst scroll frame stays at 13 to 24 ms at every size (165 Hz screen, one run each).
+
 ### UI window cost (Linux)
 
 2026-12-19, CachyOS, KDE Plasma Wayland, RTX 2060 (driver 620), FFmpeg 9.1 bundle. The library shows 3 clips and nobody touches it. Each state is 30 s of `nvidia-smi` samples every 0.5 s, plus CPU time from `/proc`. The baseline already includes a running replay buffer.
