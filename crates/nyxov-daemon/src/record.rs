@@ -48,6 +48,9 @@ const FLUSH: Duration = Duration::from_secs(5);
 /// The live pipeline buffer, `None` while no pipeline runs.
 pub type Live = Box<dyn Fn() -> Option<BufferHandle> + Send>;
 
+/// Called once when a write error ends the recording (disk full).
+pub type OnError = Box<dyn Fn(&str) + Send>;
+
 /// Counts background late-track merge threads so daemon exit can wait
 /// for them without blocking [`Recording::stop`].
 #[derive(Default)]
@@ -121,13 +124,14 @@ impl Recording {
         game: Option<String>,
         live: Live,
         merges: Arc<Merges>,
+        on_error: OnError,
     ) -> std::io::Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let path = Arc::new(Mutex::new(None));
         let (s, p) = (Arc::clone(&stop), Arc::clone(&path));
         let thread = std::thread::Builder::new()
             .name("nyxov-record".into())
-            .spawn(move || run(&dir, game.as_deref(), &live, &s, &p, &merges))?;
+            .spawn(move || run(&dir, game.as_deref(), &live, &s, &p, &merges, &on_error))?;
         log::info!("recording: started");
         Ok(Self {
             stop,
@@ -183,6 +187,7 @@ fn run(
     stop: &AtomicBool,
     path: &Mutex<Option<PathBuf>>,
     merges: &Arc<Merges>,
+    on_error: &OnError,
 ) {
     while !stop.load(Ordering::Relaxed) {
         let ready = live()
@@ -202,6 +207,7 @@ fn run(
         handle.buffer.set_tap(None);
         if let Err(e) = r {
             log::error!("recording: {e}; recording stopped");
+            on_error(&e);
             break;
         }
     }
@@ -836,8 +842,14 @@ mod tests {
         let (started_tx, started_rx) = mpsc::channel::<()>();
         let m = Arc::clone(&merges);
         let live: Live = Box::new(|| None);
-        let mut rec = Recording::start(dir.path().to_path_buf(), None, live, Arc::clone(&merges))
-            .expect("recording starts");
+        let mut rec = Recording::start(
+            dir.path().to_path_buf(),
+            None,
+            live,
+            Arc::clone(&merges),
+            Box::new(|_| {}),
+        )
+        .expect("recording starts");
         spawn_merge(&m, move || {
             let _ = started_tx.send(());
             let _ = release_rx.recv();

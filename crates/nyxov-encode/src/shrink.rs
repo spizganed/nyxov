@@ -2087,7 +2087,7 @@ fn shrink_inner(
                     && kbps == budget_kbps
                     && (output_bytes as f64) < target as f64 * UNDERSHOOT_RETRY
                     && let Some(next) =
-                        retry_video_kbps(kbps, target, output_bytes, measured, probe.duration_s)
+                        retry_video_kbps(kbps, target, output_bytes, measured, eff_dur_s)
                 {
                     let kept = tmp.0.join("first-try");
                     std::fs::copy(output, &kept)

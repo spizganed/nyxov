@@ -371,7 +371,10 @@ impl NyxovApp {
                         let (queued, done, visible) = &mut this.thumb_counts;
                         *done += 1;
                         let all_done = *done == *queued;
-                        let flush = *done <= *visible || all_done || (*done % 32) == 0;
+                        // An empty queue also flushes: clips from later
+                        // scans (new recordings) are not in `queued`.
+                        let idle = all_done || this.thumbs.is_empty();
+                        let flush = *done <= *visible || idle || (*done % 32) == 0;
                         if *done == *visible {
                             crate::ui::startup_mark("visible thumbs done");
                         }
@@ -383,10 +386,10 @@ impl NyxovApp {
                         let has_game = meta.game.is_some();
                         this.meta.insert(meta.path.clone(), meta);
                         if flush {
-                            if has_game || all_done {
+                            if has_game || idle {
                                 this.refresh_game_counts();
                             }
-                            if has_duration || has_game || all_done {
+                            if has_duration || has_game || idle {
                                 this.refresh_shown(cx);
                             }
                             this.refresh_stage_title(cx);

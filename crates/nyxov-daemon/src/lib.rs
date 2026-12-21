@@ -811,8 +811,14 @@ impl Daemon {
             let g = lock(&d.inner);
             g.pipeline.as_ref().map(|p| p.handle().clone())
         });
+        let me = self.me.clone();
+        let on_error: record::OnError = Box::new(move |e| {
+            if let Some(d) = me.upgrade() {
+                d.cue_error(&format!("Recording stopped: {e}"));
+            }
+        });
         *rec = Some(
-            record::Recording::start(dir, game, live, Arc::clone(&self.record_merges))
+            record::Recording::start(dir, game, live, Arc::clone(&self.record_merges), on_error)
                 .map_err(|e| format!("record thread: {e}"))?,
         );
         drop(rec);
