@@ -169,6 +169,13 @@ impl VideoInput {
         self.set_keyframes_only(true);
     }
 
+    /// Skip the in-loop deblocking filter: a thumbnail does not need it and
+    /// the first frame decodes much faster.
+    fn skip_loop_filter(&mut self) {
+        // SAFETY: the decoder context is valid; `skip_loop_filter` is a plain field.
+        unsafe { (*self.decoder.as_mut_ptr()).skip_loop_filter = ffi::AVDiscard::AVDISCARD_ALL };
+    }
+
     /// Toggle keyframe-only decoding (fast drag scrubbing vs exact playback).
     fn set_keyframes_only(&mut self, on: bool) {
         // SAFETY: the decoder context is valid; `skip_frame` is a plain field.
@@ -575,6 +582,7 @@ pub fn thumbnail(path: &Path, out: &Path, max: (u32, u32)) -> Thumbnail {
             };
         }
     };
+    input.skip_loop_filter();
     let game = game_tag(&input.ictx);
     let length = input.duration();
     let duration = (!length.is_zero()).then_some(length);
@@ -1275,8 +1283,19 @@ fn save_png(rgb: &frame::Video, out: &Path) -> Result<(), MediaError> {
     let mut tmp = out.as_os_str().to_owned();
     tmp.push(format!(".{}.{n}.tmp", std::process::id()));
     let tmp = PathBuf::from(tmp);
-    let res = image
-        .save_with_format(&tmp, image::ImageFormat::Png)
+    // Fast deflate: a 384x216 thumbnail is small either way.
+    let res = std::fs::File::create(&tmp)
+        .map(std::io::BufWriter::new)
+        .map_err(|e| e.to_string())
+        .and_then(|w| {
+            let enc = image::codecs::png::PngEncoder::new_with_quality(
+                w,
+                image::codecs::png::CompressionType::Fast,
+                image::codecs::png::FilterType::Adaptive,
+            );
+            image.write_with_encoder(enc).map_err(|e| e.to_string())
+        })
+        .map_err(MediaError)
         .map_err(|e| MediaError(e.to_string()))
         .and_then(|()| std::fs::rename(&tmp, out).map_err(|e| MediaError(e.to_string())));
     if res.is_err() {

@@ -9,9 +9,10 @@ use crate::library::{Clip, fnv, path_hash};
 use crate::media;
 use crate::tokens::size::THUMB_PX;
 
-/// Clips that make thumbnails at the same time. Two keep the UI process
-/// light while a large library loads.
-pub const WORKERS: usize = 2;
+/// Clips that make thumbnails at the same time: half the cores, 1 to 4.
+pub fn workers() -> usize {
+    std::thread::available_parallelism().map_or(2, |n| (n.get() / 2).clamp(1, 4))
+}
 
 /// Facts about one clip that need FFmpeg.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,6 +73,9 @@ pub fn strip_paths(dir: &Path, clip: &Clip, count: usize) -> Vec<PathBuf> {
 pub fn make_meta(dir: &Path, clip: &Clip) -> ClipMeta {
     // Sets FFmpeg's log level before the first probe.
     media::init();
+    // The pool thread yields to the game and the UI. Set once per thread.
+    thread_local!(static LOW: () = nyxov_core::debug::background_thread());
+    LOW.with(|()| ());
     let out = cache_path(dir, clip);
     let dur_file = out.with_extension("dur");
     let game_file = out.with_extension("game");

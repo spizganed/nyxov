@@ -376,7 +376,7 @@ impl NyxovApp {
         let mut tasks = Vec::new();
         // FFmpeg runs on the background executor. The results come back to
         // these tasks on the UI thread, so no other thread wakes them.
-        for _ in 0..thumbs::WORKERS {
+        for _ in 0..thumbs::workers() {
             let (jobs, dir) = (thumb_rx.clone(), opts.thumbs_dir.clone());
             tasks.push(cx.spawn(async move |this, cx| {
                 while let Ok(clip) = jobs.recv().await {
