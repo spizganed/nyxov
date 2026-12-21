@@ -748,11 +748,11 @@ pub fn dropped_bps(tracks: &[(Option<u64>, TrackMix)]) -> u64 {
         .sum()
 }
 
-/// Target sizes of Export, in MB: the Discord free limit (10 MB), other
+/// Target sizes of Export, in MB: the Discord free limit (20 MB), other
 /// common upload limits, and Nitro (500 MB).
 pub const SHRINK_PRESETS: [u32; 4] = [DISCORD_MB, 25, 50, 500];
 /// The Discord upload limit of a free account, in MB.
-pub const DISCORD_MB: u32 = 10;
+pub const DISCORD_MB: u32 = 20;
 /// Range of the custom Shrink size, in MB.
 pub const SHRINK_MIN_MB: u32 = 1;
 pub const SHRINK_MAX_MB: u32 = 4000;
@@ -1038,13 +1038,13 @@ mod tests {
 
     #[test]
     fn presets_dim_when_the_clip_fits() {
-        // 30 MB clip cut to a third: 10 MB fits under 10 MB, not under 9.
+        // 30 MB clip cut to a third: 10 MB fits under 20 MB, not under 9.
         let est = estimate_bytes(30_000_000, s(30.0), s(10.0), 0);
         let fits: Vec<u32> = SHRINK_PRESETS
             .into_iter()
             .filter(|&mb| fits_under(est, mb))
             .collect();
-        assert_eq!(fits, [10, 25, 50, 500]);
+        assert_eq!(fits, [20, 25, 50, 500]);
         assert!(!fits_under(est, 9));
         assert_eq!(Format::WebM.shrink(), ShrinkFormat::WebM);
         assert_eq!(Format::Mkv.container(), Container::Mkv);

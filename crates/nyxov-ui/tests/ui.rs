@@ -720,7 +720,7 @@ async fn shrink_needs_the_daemon_and_runs_from_save_and_share(cx: &mut TestAppCo
         // The 1 s clip fits under every preset: they are dimmed, the
         // custom size runs.
         assert_eq!(
-            window.find(("shrink-preset", 10usize)).disabled(),
+            window.find(("shrink-preset", 20usize)).disabled(),
             Some(true)
         );
         assert!(window.try_find(("shrink-preset", 500usize)).is_some());
