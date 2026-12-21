@@ -128,9 +128,11 @@ pub fn dir_stamp(dir: &Path) -> Option<SystemTime> {
         .flatten()
         .filter_map(|e| {
             let e = e.ok()?;
-            let hidden = e.file_name().to_string_lossy().starts_with('.');
-            let meta = e.metadata().ok().filter(|m| m.is_dir() && !hidden)?;
-            meta.modified().ok()
+            // The file type comes with the listing; only a folder is stat'ed.
+            if !e.file_type().ok()?.is_dir() || e.file_name().to_string_lossy().starts_with('.') {
+                return None;
+            }
+            e.metadata().ok()?.modified().ok()
         });
     subs.chain([own]).max()
 }
