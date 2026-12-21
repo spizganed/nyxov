@@ -54,8 +54,25 @@ pub fn rename_noreplace(from: &Path, to: &Path) -> Result<(), String> {
     if r == 0 {
         return Ok(());
     }
-    let e = std::io::Error::last_os_error();
-    if e.raw_os_error() == Some(libc::EEXIST) {
+    let mut e = std::io::Error::last_os_error();
+    // NFS and many FUSE mounts have no RENAME_NOREPLACE: a hard link also
+    // fails when `to` exists. No hard links either (exFAT): check, then
+    // rename (a small race only there).
+    if matches!(
+        e.raw_os_error(),
+        Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP)
+    ) {
+        e = match std::fs::hard_link(from, to) {
+            Ok(()) => return std::fs::remove_file(from).map_err(|e| e.to_string()),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => e,
+            Err(_) if to.exists() => std::io::Error::from_raw_os_error(libc::EEXIST),
+            Err(_) => match std::fs::rename(from, to) {
+                Ok(()) => return Ok(()),
+                Err(e) => e,
+            },
+        };
+    }
+    if e.kind() == std::io::ErrorKind::AlreadyExists {
         Err(crate::i18n::t("A file with that name exists. Pick another name.").into())
     } else {
         Err(crate::i18n::tf("Cannot rename the file: {0}.", &[&e]))
