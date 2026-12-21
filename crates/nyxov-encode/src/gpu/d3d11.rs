@@ -12,6 +12,7 @@ use windows::Win32::Graphics::Direct3D11::{
     ID3D11DeviceContext, ID3D11Texture2D,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::core::Interface;
 
 use super::{BufRef, GpuFrame, ImportError, av_check, err, hw_frame};
@@ -99,9 +100,45 @@ impl Frames {
 // alive. The importer uses it from one thread at a time.
 unsafe impl Send for Frames {}
 
+/// Whether the DXGI adapter `(vendor, device)` is the PCI GPU `render`.
+fn same_gpu(render: (u16, u16), vendor: u32, device: u32) -> bool {
+    (u32::from(render.0), u32::from(render.1)) == (vendor, device)
+}
+
+/// Whether `device` runs on the GPU that encodes. True without a render GPU
+/// (see [`super::set_render_gpu`]) or when the adapter cannot be read.
+fn on_render_gpu(device: &ID3D11Device) -> bool {
+    let Some(render) = super::render_gpu() else {
+        return true;
+    };
+    // SAFETY: plain queries on a live device.
+    let desc = unsafe {
+        device
+            .cast::<IDXGIDevice>()
+            .and_then(|d| d.GetAdapter())
+            .and_then(|a| a.GetDesc())
+    };
+    let Ok(desc) = desc else {
+        return true;
+    };
+    let same = same_gpu(render, desc.VendorId, desc.DeviceId);
+    if !same {
+        log::info!(
+            "capture texture is on GPU {:04x}:{:04x}, encoder on {:04x}:{:04x}; using CPU frames",
+            desc.VendorId,
+            desc.DeviceId,
+            render.0,
+            render.1
+        );
+    }
+    same
+}
+
 /// Copies D3D11 capture textures into BGRA encoder frames on the GPU.
 pub struct Importer {
     frames: Option<Frames>,
+    /// The last device checked by [`on_render_gpu`] and its answer.
+    adapter: Option<(ID3D11Device, bool)>,
     max_resolution: Option<(u32, u32)>,
     backend: Backend,
 }
@@ -118,6 +155,7 @@ impl Importer {
         };
         Ok(Self {
             frames: None,
+            adapter: None,
             max_resolution: None,
             backend,
         })
@@ -162,6 +200,15 @@ impl Importer {
                 size.0, size.1
             )));
         }
+        if self.adapter.as_ref().is_none_or(|(d, _)| *d != device) {
+            let same = on_render_gpu(&device);
+            self.adapter = Some((device.clone(), same));
+        }
+        if self.adapter.as_ref().is_some_and(|(_, same)| !same) {
+            return Err(ImportError::rejected(
+                "capture texture is on another GPU than the encoder",
+            ));
+        }
         if self
             .frames
             .as_ref()
@@ -202,5 +249,17 @@ impl Importer {
 impl std::fmt::Debug for Importer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "Importer(D3D11 -> {:?})", self.backend)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_gpu;
+
+    #[test]
+    fn same_gpu_compares_vendor_and_device() {
+        assert!(same_gpu((0x10de, 0x1f08), 0x10de, 0x1f08));
+        assert!(!same_gpu((0x10de, 0x1f08), 0x8086, 0x3e9b));
+        assert!(!same_gpu((0x10de, 0x1f08), 0x10de, 0x2504));
     }
 }
