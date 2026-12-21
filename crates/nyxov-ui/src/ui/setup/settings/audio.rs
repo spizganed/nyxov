@@ -1,0 +1,250 @@
+//! Settings rows for the audio tracks and the microphone.
+
+use super::*;
+
+impl Setup {
+    pub(in crate::ui::setup) fn audio_preset_row(
+        &self,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let current = self.draft.audio_preset;
+        let presets = [
+            (
+                AudioPreset::Separate,
+                t("Separate tracks"),
+                t("Every app and your mic on its own track."),
+            ),
+            (
+                AudioPreset::GameDiscordMic,
+                t("Game + Discord + Mic"),
+                t("Game, voice chat and mic. Skips browsers and music."),
+            ),
+            (
+                AudioPreset::GameMic,
+                t("Game + Mic"),
+                t("Game and mic only. Skips Discord, browsers and music."),
+            ),
+            (
+                AudioPreset::GameOnly,
+                t("Game only"),
+                t("Only game sound. No mic, chat, browser or music."),
+            ),
+            (
+                AudioPreset::SingleTrack,
+                t("One track"),
+                t("Everything mixed into a single audio track."),
+            ),
+        ];
+        let options = presets
+            .into_iter()
+            .enumerate()
+            .map(|(ix, (preset, title, desc))| {
+                let on = current == preset;
+                v_flex()
+                    .id(("audio-preset", ix))
+                    .w_full()
+                    .gap(space::XXS)
+                    .px(space::MD)
+                    .py(space::SM)
+                    .cursor_pointer()
+                    .bg(look.c(|p| p.canvas))
+                    .border_1()
+                    .border_color(if on {
+                        look.accent()
+                    } else {
+                        look.c(|p| p.border)
+                    })
+                    .rounded(size::RADIUS_LG)
+                    .child(
+                        div()
+                            .text_size(text::BODY)
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(look.c(|p| p.text))
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_size(text::DETAIL)
+                            .text_color(look.c(|p| p.text_muted))
+                            .child(desc),
+                    )
+                    .hover(|s| {
+                        s.bg(if on {
+                            look.c(|p| p.canvas)
+                        } else {
+                            look.c(|p| p.hover)
+                        })
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.edit(cx, |c| {
+                            c.audio_preset = preset;
+                            let (split, mic) = match preset {
+                                AudioPreset::Separate
+                                | AudioPreset::GameDiscordMic
+                                | AudioPreset::GameMic => (true, true),
+                                AudioPreset::GameOnly => (true, false),
+                                AudioPreset::SingleTrack => (false, true),
+                            };
+                            c.audio_split = split;
+                            c.record_mic = mic;
+                        });
+                    }))
+                    .test_support()
+            });
+        v_flex()
+            .w_full()
+            .gap(space::SM)
+            .child(
+                div()
+                    .text_size(text::DETAIL)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(look.c(|p| p.text))
+                    .child(t("Audio tracks")),
+            )
+            .child(v_flex().w_full().gap(space::XS).children(options))
+            .into_any_element()
+    }
+
+    pub(in crate::ui::setup) fn record_mic_row(
+        &self,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let on = self.draft.record_mic;
+        let default = Config::default().record_mic;
+        setting_row(
+            t("Record microphone"),
+            Some(t("Off: no Mic track and the microphone is not opened.").into()),
+            self.with_revert(
+                Switch::new("record-mic")
+                    .checked(on)
+                    .label(on_off(on))
+                    .tooltip(t("Record the microphone as its own track"))
+                    .on_click(cx.listener(|this, on: &bool, _, cx| {
+                        let on = *on;
+                        this.edit(cx, |c| c.record_mic = on);
+                    })),
+                "record-mic",
+                on != default,
+                move |this, cx| this.edit(cx, |c| c.record_mic = default),
+                cx,
+            ),
+            look,
+        )
+        .into_any_element()
+    }
+
+    pub(in crate::ui::setup) fn mic_noise_suppression_row(
+        &self,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let on = self.draft.mic_noise_suppression;
+        let default = Config::default().mic_noise_suppression;
+        setting_row(
+            t("Mic noise suppression"),
+            Some(t("Reduce background noise on the microphone (RNNoise).").into()),
+            self.with_revert(
+                Switch::new("mic-noise-suppression")
+                    .checked(on)
+                    .label(on_off(on))
+                    .tooltip(t("Reduce background noise on the microphone (RNNoise)."))
+                    .on_click(cx.listener(|this, on: &bool, _, cx| {
+                        let on = *on;
+                        this.edit(cx, |c| c.mic_noise_suppression = on);
+                    })),
+                "mic-noise-suppression",
+                on != default,
+                move |this, cx| this.edit(cx, |c| c.mic_noise_suppression = default),
+                cx,
+            ),
+            look,
+        )
+        .into_any_element()
+    }
+
+    pub(in crate::ui::setup) fn mic_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+        let control: AnyElement = match &self.sources {
+            Sources::Loading => h_flex()
+                .id("mics-loading")
+                .gap(space::SM)
+                .child(reveal(
+                    div().child(Spinner::new().xsmall().color(look.c(|p| p.text_muted))),
+                    "mics-loading-spin",
+                    cx,
+                ))
+                .child(note(t("Looking for microphones"), look))
+                .into_any_element(),
+            Sources::Failed(e) => {
+                error_line("mics-error", format!("{e}."), look).into_any_element()
+            }
+            Sources::Ready(sources) if sources.is_empty() => note(
+                t("No input microphones found. Nyxov records your system default microphone."),
+                look,
+            )
+            .id("mics-empty")
+            .into_any_element(),
+            Sources::Ready(sources) => v_flex()
+                .id("mic-list")
+                .w_full()
+                .gap(space::XS)
+                .children(sources.iter().enumerate().map(|(ix, source)| {
+                    let selected = source.is_default
+                        || (self.mic_device.as_deref() == Some(source.name.as_str())
+                            && !sources.iter().any(|s| s.is_default));
+                    let source_clone = source.clone();
+                    Button::new(("mic-source", ix))
+                        .ghost()
+                        .w_full()
+                        .selected(selected)
+                        .when(selected, |b| b.bg(look.c(|p| p.selected)))
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .gap(space::SM)
+                                .child(div().size(size::ICON).flex_shrink_0().when(
+                                    selected,
+                                    |el| {
+                                        el.child(
+                                            Icon::new(IconName::Check)
+                                                .small()
+                                                .text_color(look.c(|p| p.text)),
+                                        )
+                                    },
+                                ))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(text::BODY)
+                                        .text_color(look.c(|p| p.text))
+                                        .child(source.description.clone()),
+                                ),
+                        )
+                        .tooltip(tf("Use {0} as the Mic track input", &[&source.description]))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.select_mic(source_clone.clone(), cx);
+                        }))
+                }))
+                .when_some(self.mic_error.clone(), |el, e| {
+                    el.child(error_line("mic-error", e, look))
+                })
+                .test_support()
+                .into_any_element(),
+        };
+        setting_block(
+            t("Microphone"),
+            // Windows has no public way to switch the default microphone.
+            Some(if cfg!(windows) {
+                t("The Mic track records the Windows default microphone. Change it in the Windows sound settings.").into()
+            } else {
+                t("Choose the input device recorded to the Mic track.").into()
+            }),
+            control,
+            look,
+        )
+        .into_any_element()
+    }
+}
