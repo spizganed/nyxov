@@ -125,6 +125,7 @@ Numbers quoted in the FAQ, KNOWN_ISSUES and OPTIMIZATIONS, with their source. Al
 
 | Claim | Number | Source |
 | :--- | :--- | :--- |
+| NVIDIA memory clock state with Nyxov (Linux, CS2, 130 s full run, 2 passes each, mirrored, `5bb82af`) | No recorder: P0, memory 7000 MHz, 235.0 / 235.3 FPS. Nyxov: the CUDA context drops the GPU to P2 (6801 MHz), 211.7 FPS (-9.9 %); `CUDA_DISABLE_PERF_BOOST=1` changes nothing (211.2). With the driver app profile `CudaNoStablePerfLimit` for `nyxov-daemon`: P0 at 7000 MHz, 215.1 FPS (-8.6 %) | 2026-12-21, `cs2-1221-1341.csv`, `cs2-1221-1357.csv` |
 | Recording at 165 fps against 60 fps (Windows, CS2, 45 s window, 2 passes each, mirrored) | FPS cost -17.0 % against -8.0 % (214.3 / 237.5 against 258.1 without a recorder); 1% low 116.0 / 128.0 / 140.9; CPU 12.0 % against 4.6 % of one core; private memory 529 against 452 MB | 2026-12-19, `cs2-1219-1334.csv` |
 | Window open (Windows, Nyxov 0.2.0, 5 opens) | +118 to 122 MB private, 89 to 93 MB working set; the process exits on close | 2026-12-19, `uistart.txt` |
 | Save in the middle of a run (Windows, window method) | 237.2 FPS with 8 saves, 237.7 with 4: a tie | `cs2-1219-1334.csv` |
