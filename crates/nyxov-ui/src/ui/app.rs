@@ -389,9 +389,7 @@ impl NyxovApp {
                         let has_game = meta.game.is_some();
                         // Drop a result for a clip that was deleted, renamed or
                         // replaced while the job ran.
-                        if this.clips.iter().any(|c| {
-                            c.path == job.path && c.bytes == job.bytes && c.modified == job.modified
-                        }) {
+                        if library::is_listed(&this.clips, &job) {
                             this.meta.insert(meta.path.clone(), meta);
                         }
                         if flush {

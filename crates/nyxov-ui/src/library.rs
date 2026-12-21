@@ -34,6 +34,19 @@ impl Clip {
     }
 }
 
+/// `clip` is in `clips` unchanged. `scan` sorts by (modified, path) newest
+/// first, so a binary search finds it. After a rename the order can break;
+/// a miss then falls back to a linear scan.
+pub fn is_listed(clips: &[Clip], clip: &Clip) -> bool {
+    let same =
+        |c: &Clip| c.path == clip.path && c.bytes == clip.bytes && c.modified == clip.modified;
+    clips
+        .binary_search_by(|c| clip.modified.cmp(&c.modified).then(clip.path.cmp(&c.path)))
+        .map(|ix| same(&clips[ix]))
+        .unwrap_or(false)
+        || clips.iter().any(same)
+}
+
 /// FNV-1a hash of a path. Stable across runs (unlike `DefaultHasher`).
 pub fn path_hash(path: &Path) -> u64 {
     #[cfg(unix)]
@@ -812,6 +825,26 @@ mod tests {
         assert_eq!(format_size(120), "1 KB");
         assert_eq!(format_size(48_210_000), "48.2 MB");
         assert_eq!(format_size(1_300_000_000), "1.30 GB");
+    }
+
+    #[test]
+    fn is_listed_finds_the_clip_unchanged_only() {
+        let at = |s| SystemTime::UNIX_EPOCH + Duration::from_secs(s);
+        let clip = |name: &str, bytes, s| Clip {
+            path: PathBuf::from(name),
+            title: name.into(),
+            bytes,
+            modified: at(s),
+        };
+        // Newest first, then path descending, as `scan` sorts.
+        let clips = vec![clip("b", 1, 9), clip("a", 1, 9), clip("z", 1, 5)];
+        assert!(clips.iter().all(|c| is_listed(&clips, c)));
+        assert!(!is_listed(&clips, &clip("a", 2, 9)));
+        assert!(!is_listed(&clips, &clip("a", 1, 8)));
+        assert!(!is_listed(&clips, &clip("c", 1, 9)));
+        // An unsorted list still finds it.
+        let odd = vec![clip("a", 1, 1), clip("b", 1, 2)];
+        assert!(is_listed(&odd, &odd[0]));
     }
 
     #[test]
