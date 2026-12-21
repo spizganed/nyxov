@@ -475,14 +475,14 @@ pub(crate) fn adapter_device(backend: Backend) -> Option<BufRef> {
     let gpu = render_gpu()?;
     let vendor = nyxov_core::gpu::vendor_from_pci(gpu.0)?;
     let index = match backend {
-        Backend::Amf | Backend::Qsv
+        Backend::Nvenc | Backend::Amf | Backend::Qsv
             if crate::backend::hw_backend_for_platform(vendor, true) == backend =>
         {
             nyxov_core::gpu::dxgi_adapter_index(gpu)?.to_string()
         }
         _ => return None,
     };
-    let device = if backend == Backend::Amf {
+    let device = if matches!(backend, Backend::Nvenc | Backend::Amf) {
         hw_device(
             ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_D3D11VA,
             Some(&index),
