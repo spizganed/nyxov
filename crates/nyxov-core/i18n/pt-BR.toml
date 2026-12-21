@@ -725,3 +725,4 @@
 "✕  {0}" = "✕  {0}"
 "Full GPU speed (NVIDIA)" = "Velocidade máxima da GPU (NVIDIA)"
 "Keeps your NVIDIA card at full memory speed while recording, for a few more FPS in games." = "Mantém sua placa NVIDIA na velocidade máxima de memória durante a gravação, para alguns FPS a mais nos jogos."
+"A save, shrink or upload is still running. Closing stops it, and its result is lost." = "Um salvamento, uma redução ou um envio ainda está em andamento. Fechar interrompe o processo, e o resultado se perde."

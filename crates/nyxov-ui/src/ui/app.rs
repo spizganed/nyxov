@@ -208,6 +208,8 @@ pub struct NyxovApp {
     close_dialog: bool,
     /// "Remember my choice" in the close dialog.
     close_remember: bool,
+    /// Ask before a close that stops the running job.
+    job_dialog: bool,
     /// Show the Shortcuts & Help dialog.
     help_open: bool,
     /// Bypass the close dialog on intentional close/quit.
@@ -541,6 +543,7 @@ impl NyxovApp {
             toast_when_up: false,
             close_dialog: false,
             close_remember: false,
+            job_dialog: false,
             help_open: false,
             force_close: false,
             quitting: false,
@@ -4333,13 +4336,23 @@ impl NyxovApp {
     }
 
     /// Handle a window close (`X`) request. Returns `true` to allow the window
-    /// to close immediately, or `false` to intercept (showing the Close Nyxov
-    /// dialog or shutting down the daemon first). With no choice saved
-    /// (Ask), the dialog shows only while the buffer or a recording runs.
+    /// to close immediately, or `false` to intercept (asking first or
+    /// shutting down the daemon).
     pub fn on_close_requested(&mut self, cx: &mut Context<Self>) -> bool {
         if self.force_close {
             return true;
         }
+        if self.stage.read(cx).job_source().is_some() {
+            self.job_dialog = true;
+            cx.notify();
+            return false;
+        }
+        self.apply_close_action(cx)
+    }
+
+    /// Close as the settings say. With no choice saved (Ask), the Close
+    /// Nyxov dialog shows only while the buffer or a recording runs.
+    fn apply_close_action(&mut self, cx: &mut Context<Self>) -> bool {
         match self.prefs.close_action {
             None if self.capture_label().is_some() => {
                 self.close_dialog = true;
@@ -4372,6 +4385,54 @@ impl NyxovApp {
 
     pub fn close_dialog_open(&self) -> bool {
         self.close_dialog
+    }
+
+    fn hide_job_dialog(&mut self, cx: &mut Context<Self>) {
+        self.job_dialog = false;
+        cx.notify();
+    }
+
+    /// The dialog before a close that stops a running save, shrink or upload.
+    fn render_job_dialog(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.job_dialog {
+            return None;
+        }
+        let footer = h_flex()
+            .child(
+                Button::new("job-close-cancel")
+                    .outline()
+                    .label(t("Cancel"))
+                    .on_click(cx.listener(|this, _, _, cx| this.hide_job_dialog(cx))),
+            )
+            .child(div().flex_1())
+            .child(
+                Button::new("job-close-confirm")
+                    .danger()
+                    .label(t("Close"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.hide_job_dialog(cx);
+                        if this.apply_close_action(cx) {
+                            this.force_close = true;
+                            cx.quit();
+                        }
+                    })),
+            );
+        Some(modal(
+            "job-close-dialog",
+            Some(Icon::new(IconName::TriangleAlert)),
+            t("Close Nyxov?"),
+            size::DIALOG_W,
+            div()
+                .text_size(text::BODY)
+                .text_color(look.c(|p| p.text_muted))
+                .child(t(
+                    "A save, shrink or upload is still running. Closing stops it, and its result is lost.",
+                )),
+            Some(footer),
+            cx.listener(|this, _, _, cx| this.hide_job_dialog(cx)),
+            look,
+            cx.reduce_motion(),
+        ))
     }
 
     fn hide_close_dialog(&mut self, cx: &mut Context<Self>) {
@@ -4484,6 +4545,10 @@ impl NyxovApp {
     /// Escape: close the close or help dialog, leave full screen, else close the rename field, else the popover or message of the
     /// stage, else leave the clip. On the Library page it does nothing.
     fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.job_dialog {
+            self.hide_job_dialog(cx);
+            return;
+        }
         if self.close_dialog {
             self.hide_close_dialog(cx);
             return;
@@ -4783,11 +4848,21 @@ impl Render for NyxovApp {
             .on_action(cx.listener(|this, _: &ResumeDaemon, _, cx| {
                 this.run_footer_action(FooterAction::Resume, cx)
             }))
+            .on_action(cx.listener(|this, _: &Quit, _, cx| {
+                // Without a job the app-wide handler quits.
+                if this.stage.read(cx).job_source().is_some() {
+                    this.job_dialog = true;
+                    cx.notify();
+                } else {
+                    cx.propagate();
+                }
+            }))
             .on_action(cx.listener(|this, _: &PrevClip, _, cx| this.step_clip(false, cx)))
             .on_action(cx.listener(|this, _: &NextClip, _, cx| this.step_clip(true, cx)))
             .child(body)
             .children(self.render_help(&look, cx))
             .children(self.render_close_dialog(&look, cx))
+            .children(self.render_job_dialog(&look, cx))
             .children(self.render_delete_dialog(&look, cx))
     }
 }

@@ -725,3 +725,4 @@
 "✕  {0}" = "✕  {0}"
 "Full GPU speed (NVIDIA)" = "GPU 全速 (NVIDIA)"
 "Keeps your NVIDIA card at full memory speed while recording, for a few more FPS in games." = "錄影時讓 NVIDIA 顯示卡維持全速記憶體，遊戲能多幾幀。"
+"A save, shrink or upload is still running. Closing stops it, and its result is lost." = "儲存、壓縮或上傳仍在進行。關閉會將其停止，結果將遺失。"

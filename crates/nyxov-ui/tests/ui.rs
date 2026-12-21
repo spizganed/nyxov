@@ -2389,6 +2389,44 @@ async fn a_chained_upload_runs_after_the_clip_is_closed(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
+async fn closing_the_window_asks_while_a_job_runs(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    video_clip(&dir.path().join("clip.mkv"), 1);
+    let mut opts = options(dir.path(), cache.path());
+    opts.prefs.close_action = Some(nyxov_ui::prefs::CloseAction::Tray);
+    let (handle, app) = open_clip_with(opts, cx).await;
+    let stage = cx.update(|cx| app.read(cx).stage().clone());
+    // No job: the window closes.
+    cx.update(|cx| app.update(cx, |app, cx| assert!(app.on_close_requested(cx))));
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.on_daemon(DaemonState::Running(running()), cx)
+        });
+        stage.update(cx, |s, cx| s.start_shrink(20, cx));
+        app.update(cx, |app, cx| assert!(!app.on_close_requested(cx)));
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("job-close-dialog").visible());
+        window.click("job-close-cancel", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("job-close-dialog").is_none());
+        // Ctrl+Q asks too. Escape closes the dialog, not the job.
+        window.press("ctrl-q", cx);
+        window.render_frame(cx);
+        assert!(window.find("job-close-dialog").visible());
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("job-close-dialog").is_none());
+        assert!(window.find("job-status").visible());
+        assert!(stage.read(cx).job_source().is_some());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 async fn the_job_card_stays_with_its_clip(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
