@@ -9,8 +9,11 @@
 //! the recording encoder opens. This keeps at most one NVENC session open,
 //! which the NVIDIA 620 driver needs (see the lock in `tests/hardware.rs`).
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use nyxov_core::Vendor;
 use nyxov_core::gpu::{EncoderCaps, PciGpu, ranked_gpus};
@@ -27,29 +30,126 @@ const MAX_PROBED_BFRAMES: u32 = 2;
 type ProbeKey = (Vendor, Option<(u16, u16)>);
 static CACHE: Mutex<Vec<(ProbeKey, Option<EncoderCaps>)>> = Mutex::new(Vec::new());
 
+/// Maximum time to wait for the out-of-process encoder probe before killing it.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// Probe the encoders of the GPU `vendor` on the GPU from
 /// [`crate::gpu::set_render_gpu`].
 ///
-/// Runs the probe once per process and GPU and keeps the result. `None`
-/// when no hardware encoder opens (no encoder on the chip, no driver, or
-/// an FFmpeg without the encoders). Call it before the first recording
-/// encoder opens.
+/// Runs the probe in an isolated `nyxov-daemon --probe-encoder` child process
+/// (with a 10 s timeout) when the daemon binary is available, so a crashing or
+/// hanging GPU driver cannot take down the daemon or UI. Falls back to
+/// in-process probing when running inside a standalone test binary.
 pub fn probe(vendor: Vendor) -> Option<EncoderCaps> {
     let key = (vendor, crate::gpu::render_gpu());
     let mut cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some((_, caps)) = cache.iter().find(|(k, _)| *k == key) {
         return *caps;
     }
-    let backend = hw_backend(vendor);
-    let caps = caps_from(vendor, |codec, bframes| {
-        opens(vendor, backend, codec, bframes)
-    });
+    let caps = probe_subprocess(vendor, key.1).unwrap_or_else(|()| probe_in_process(vendor));
     match &caps {
         Some(c) => log::info!("encoder probe: {c:?}"),
         None => log::warn!("encoder probe: no hardware encoder opened"),
     }
     cache.push((key, caps));
     caps
+}
+
+/// Run the live encoder probe directly in this process (used by the isolated
+/// `--probe-encoder` child and as a fallback in unit tests).
+pub fn probe_in_process(vendor: Vendor) -> Option<EncoderCaps> {
+    let backend = hw_backend(vendor);
+    caps_from(vendor, |codec, bframes| {
+        opens(vendor, backend, codec, bframes)
+    })
+}
+
+/// Serialize caps for the `--probe-encoder` child stdout protocol.
+pub fn format_caps(c: &EncoderCaps) -> String {
+    encode_caps("probe", c)
+}
+
+/// Parse caps from the `--probe-encoder` child stdout protocol.
+pub fn parse_caps(text: &str) -> Option<EncoderCaps> {
+    decode_caps("probe", text.trim())
+}
+
+fn daemon_exe() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    if exe.file_stem().and_then(|s| s.to_str()) == Some("nyxov-daemon") {
+        return Some(exe);
+    }
+    let name = if cfg!(windows) {
+        "nyxov-daemon.exe"
+    } else {
+        "nyxov-daemon"
+    };
+    let sibling = exe.with_file_name(name);
+    sibling.is_file().then_some(sibling)
+}
+
+fn vendor_arg(vendor: Vendor) -> &'static str {
+    match vendor {
+        Vendor::Nvidia => "nvidia",
+        Vendor::Amd => "amd",
+        Vendor::Intel => "intel",
+    }
+}
+
+/// Run `nyxov-daemon --probe-encoder <vendor>` with a timeout.
+/// `Err(())` means the daemon binary is not available here (caller falls back
+/// to in-process probing). `Ok(None)` means the probe ran and found no working
+/// encoder, crashed, or timed out.
+fn probe_subprocess(vendor: Vendor, pci: Option<(u16, u16)>) -> Result<Option<EncoderCaps>, ()> {
+    let exe = daemon_exe().ok_or(())?;
+    let mut cmd = Command::new(exe);
+    cmd.arg("--probe-encoder").arg(vendor_arg(vendor));
+    if let Some((v, d)) = pci {
+        cmd.arg("--probe-gpu").arg(format!("{v:04x}:{d:04x}"));
+    }
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = cmd.spawn().map_err(|_| ())?;
+    let deadline = Instant::now() + PROBE_TIMEOUT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break s,
+            Ok(None) if Instant::now() >= deadline => {
+                log::warn!(
+                    "encoder probe: child timed out after {} s; killing",
+                    PROBE_TIMEOUT.as_secs()
+                );
+                let _ = child.kill();
+                let _ = child.wait();
+                return Ok(None);
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(25)),
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Ok(None);
+            }
+        }
+    };
+    if !status.success() {
+        log::warn!("encoder probe: child exited with {status}");
+        return Ok(None);
+    }
+    let mut out = String::new();
+    if let Some(mut stdout) = child.stdout.take() {
+        let _ = stdout.read_to_string(&mut out);
+    }
+    if out.trim().is_empty() {
+        return Ok(None);
+    }
+    Ok(parse_caps(&out))
 }
 
 /// The GPU that encodes, and its caps. `first` (the config `gpu` pick) goes

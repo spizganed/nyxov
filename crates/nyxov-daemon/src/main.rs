@@ -35,6 +35,12 @@ struct Args {
     /// No value: `chime`.
     #[arg(long = "play-cue", hide = true, num_args = 0..=1, default_missing_value = "chime")]
     play_cue: Option<String>,
+    /// Probe hardware encoders for one vendor and exit (internal child).
+    #[arg(long = "probe-encoder", hide = true)]
+    probe_encoder: Option<String>,
+    /// Optional PCI ID (`vvvv:dddd`) for `--probe-encoder` (internal).
+    #[arg(long = "probe-gpu", hide = true)]
+    probe_gpu: Option<String>,
 }
 
 fn main() -> ExitCode {
@@ -42,6 +48,9 @@ fn main() -> ExitCode {
     // SAFETY: no thread runs yet.
     unsafe { nyxov_core::appimage::restore_host_env() };
     let args = Args::parse();
+    if let Some(vendor_name) = args.probe_encoder.as_deref() {
+        return run_probe_child(vendor_name, args.probe_gpu.as_deref());
+    }
     // Only a daemon on the default paths migrates. Shrink jobs and cue
     // players are its children; --config or --socket is a test or dev run.
     let default_run = !args.shrink_job
@@ -212,4 +221,30 @@ fn set_process_name() {
         // it to 15 bytes.
         unsafe { libc::prctl(libc::PR_SET_NAME, name.as_ptr()) };
     }
+}
+
+/// Run the live encoder probe in this isolated child process and print the
+/// serialized capabilities to stdout.
+fn run_probe_child(vendor_name: &str, gpu: Option<&str>) -> ExitCode {
+    let vendor = match vendor_name {
+        "nvidia" => nyxov_core::Vendor::Nvidia,
+        "amd" => nyxov_core::Vendor::Amd,
+        "intel" => nyxov_core::Vendor::Intel,
+        _ => return ExitCode::FAILURE,
+    };
+    if let Some(pci) = gpu.and_then(parse_pci) {
+        nyxov_encode::gpu::set_render_gpu(Some(pci));
+    }
+    if let Some(caps) = nyxov_encode::probe::probe_in_process(vendor) {
+        print!("{}", nyxov_encode::probe::format_caps(&caps));
+    }
+    ExitCode::SUCCESS
+}
+
+fn parse_pci(s: &str) -> Option<(u16, u16)> {
+    let (v, d) = s.split_once(':')?;
+    Some((
+        u16::from_str_radix(v, 16).ok()?,
+        u16::from_str_radix(d, 16).ok()?,
+    ))
 }
