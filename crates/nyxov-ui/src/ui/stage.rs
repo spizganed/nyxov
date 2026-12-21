@@ -1426,6 +1426,12 @@ impl Stage {
         let Some(bench) = &mut self.bench else {
             return;
         };
+        if let Phase::Failed(err) = &self.phase {
+            eprintln!("bench: failed: {err}");
+            self.bench = None;
+            cx.quit();
+            return;
+        }
         if self.phase != Phase::Ready {
             return;
         }

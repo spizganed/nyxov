@@ -517,12 +517,20 @@ impl NyxovApp {
         {
             app.check_update(false, cx);
         }
-        if app.opts.first_launch {
+        if app.opts.first_launch && app.opts.bench.is_none() {
             app.open_wizard(window, cx);
         }
         if let Some(path) = app.opts.open.clone() {
             // A relative path must match the scanned path of the same clip.
+            // Strip Windows `\\?\` verbatim prefix from `canonicalize` so
+            // FFmpeg `file` protocol and clip list lookups match cleanly.
             let path = std::fs::canonicalize(&path).unwrap_or(path);
+            #[cfg(windows)]
+            let path = path
+                .to_str()
+                .and_then(|s| s.strip_prefix(r"\\?\"))
+                .map(PathBuf::from)
+                .unwrap_or(path);
             if let Some(bench) = app.opts.bench {
                 app.stage.update(cx, |stage, _| stage.start_bench(bench));
             }
