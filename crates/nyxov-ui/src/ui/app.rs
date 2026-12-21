@@ -166,6 +166,8 @@ pub struct NyxovApp {
     /// Distinct game labels from clips in the library, sorted by count desc.
     /// Rebuilt when clips or game tags change (never per keystroke or frame).
     game_counts: Vec<(String, usize)>,
+    /// `library::search_keys` of `clips`, rebuilt with the game counts.
+    search_keys: Vec<String>,
     /// The title field of the clip that is being renamed.
     rename_input: Entity<InputState>,
     rename: Option<Rename>,
@@ -488,6 +490,7 @@ impl NyxovApp {
             date_from_input,
             date_to_input,
             game_counts: Vec::new(),
+            search_keys: Vec::new(),
             rename_input,
             rename: None,
             toast: None,
@@ -667,17 +670,23 @@ impl NyxovApp {
     /// Rebuild cached game label counts from current clips and metadata.
     fn refresh_game_counts(&mut self) {
         let save_dir = &self.opts.save_dir;
-        self.game_counts = library::game_counts(&self.clips, |clip| {
+        let label = |clip: &Clip| {
             let tag = self.meta.get(&clip.path).and_then(|m| m.game.as_deref());
             library::game_label(clip, tag, save_dir)
-        });
+        };
+        self.game_counts = library::game_counts(&self.clips, label);
+        self.search_keys = library::search_keys(&self.clips, label);
     }
 
     fn refresh_shown(&mut self, cx: &mut Context<Self>) {
-        let mut shown = library::arrange(
+        let search = library::Search {
+            query: &self.query,
+            keys: &self.search_keys,
+        };
+        let mut shown = library::arrange_with(
             &self.clips,
             self.prefs.sort,
-            &self.query,
+            search,
             &self.filters,
             SystemTime::now(),
             |c| self.meta.get(&c.path).and_then(|m| m.duration),
@@ -1424,7 +1433,6 @@ impl NyxovApp {
                 self.clips.clear();
             }
         }
-        self.refresh_shown(cx);
         // Drop facts of files that changed or left.
         let known: HashMap<&PathBuf, (u64, SystemTime)> = self
             .clips
@@ -1439,6 +1447,7 @@ impl NyxovApp {
         self.meta.retain(|p, _| same(p));
         self.requested.retain(|p| same(p));
         self.refresh_game_counts();
+        self.refresh_shown(cx);
         // What is on screen first (the thumbnails queue is FIFO), then the rest.
         let first_scan = self.thumb_counts.0 == 0;
         let mut shown = vec![false; self.clips.len()];

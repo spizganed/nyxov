@@ -503,9 +503,28 @@ pub fn game_counts(clips: &[Clip], game: impl Fn(&Clip) -> Option<String>) -> Ve
     out
 }
 
-/// Indices into `clips` (newest first) that match `query` and `filters`, in
-/// the order of `key`. The query is a case-insensitive part of the title or
-/// the game. All reads go through caller-provided cached metadata.
+/// What a search matches, lowercase: the title, a newline, the game.
+pub fn search_keys(clips: &[Clip], game: impl Fn(&Clip) -> Option<String>) -> Vec<String> {
+    clips
+        .iter()
+        .map(|c| {
+            let mut key = c.title.to_lowercase();
+            if let Some(g) = game(c) {
+                key.push('\n');
+                key.push_str(&g.to_lowercase());
+            }
+            key
+        })
+        .collect()
+}
+
+/// A search text and the `search_keys` of the clips it runs on.
+pub struct Search<'a> {
+    pub query: &'a str,
+    pub keys: &'a [String],
+}
+
+/// `arrange_with` that builds the keys itself, for a one-off call.
 pub fn arrange(
     clips: &[Clip],
     key: SortKey,
@@ -515,25 +534,42 @@ pub fn arrange(
     duration: impl Fn(&Clip) -> Option<Duration>,
     game: impl Fn(&Clip) -> Option<String>,
 ) -> Vec<usize> {
-    let query = query.trim().to_lowercase();
+    let keys = if query.trim().is_empty() {
+        Vec::new()
+    } else {
+        search_keys(clips, &game)
+    };
+    let search = Search { query, keys: &keys };
+    arrange_with(clips, key, search, filters, now, duration, game)
+}
+
+/// Indices into `clips` (newest first) that match the search and `filters`,
+/// in the order of `key`. The query is a case-insensitive part of the title
+/// or the game. All reads go through caller-provided cached metadata.
+pub fn arrange_with(
+    clips: &[Clip],
+    key: SortKey,
+    search: Search,
+    filters: &LibraryFilters,
+    now: SystemTime,
+    duration: impl Fn(&Clip) -> Option<Duration>,
+    game: impl Fn(&Clip) -> Option<String>,
+) -> Vec<usize> {
+    let query = search.query.trim().to_lowercase();
     let tz = TimeZone::system();
     let today = (!filters.dates.is_empty())
         .then(|| local_date_in(now, &tz))
         .flatten();
-    let games: Vec<Option<String>> =
-        if !query.is_empty() || !filters.games.is_empty() || key == SortKey::Game {
-            clips.iter().map(&game).collect()
-        } else {
-            Vec::new()
-        };
+    let games: Vec<Option<String>> = if !filters.games.is_empty() || key == SortKey::Game {
+        clips.iter().map(&game).collect()
+    } else {
+        Vec::new()
+    };
     let mut shown: Vec<usize> = (0..clips.len())
         .filter(|&ix| {
             let clip = &clips[ix];
             let g = games.get(ix).and_then(Option::as_deref);
-            let query_ok = query.is_empty()
-                || clip.title.to_lowercase().contains(&query)
-                || g.is_some_and(|label| label.to_lowercase().contains(&query));
-            if !query_ok {
+            if !query.is_empty() && !search.keys.get(ix).is_some_and(|k| k.contains(&query)) {
                 return false;
             }
             if filters.is_empty() {
@@ -969,6 +1005,33 @@ mod tests {
             arrange(&clips, SortKey::Date, "elden", &no_f, now, len, game),
             [0]
         );
+    }
+
+    #[test]
+    fn search_keys_match_title_or_game_in_any_case() {
+        let clip = |title: &str| Clip {
+            path: PathBuf::from(title),
+            title: title.into(),
+            bytes: 1,
+            modified: SystemTime::UNIX_EPOCH,
+        };
+        let clips = vec![clip("Boss FIGHT"), clip("Zed")];
+        let game = |c: &Clip| (c.title == "Zed").then(|| "Elden Ring".to_string());
+        let keys = search_keys(&clips, game);
+        assert_eq!(keys, ["boss fight", "zed\nelden ring"]);
+        let f = LibraryFilters::default();
+        let at = SystemTime::UNIX_EPOCH;
+        let run = |q| {
+            let s = Search {
+                query: q,
+                keys: &keys,
+            };
+            arrange_with(&clips, SortKey::Date, s, &f, at, |_| None, game)
+        };
+        assert_eq!(run(" FIGHT "), [0]);
+        assert_eq!(run("ELDEN"), [1]);
+        assert_eq!(run(""), [0, 1]);
+        assert!(run("nope").is_empty());
     }
 
     #[test]
