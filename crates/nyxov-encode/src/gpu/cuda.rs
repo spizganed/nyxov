@@ -193,7 +193,10 @@ impl CudaImporter {
             for r in [&mut self.resource, y, uv] {
                 if !r.is_null() {
                     // SAFETY: the resource is registered and not mapped.
-                    unsafe { (self.cuda.unregister)(*r) };
+                    let rc = unsafe { (self.cuda.unregister)(*r) };
+                    if rc != 0 {
+                        log::warn!("cuGraphicsUnregisterResource failed: {rc}");
+                    }
                     *r = std::ptr::null_mut();
                 }
             }
@@ -297,7 +300,10 @@ impl CudaImporter {
                         break;
                     }
                 }
-                (self.cuda.unmap)(2, self.nv12_res.as_mut_ptr(), self.stream);
+                let rc = (self.cuda.unmap)(2, self.nv12_res.as_mut_ptr(), self.stream);
+                if rc != 0 {
+                    log::warn!("cuGraphicsUnmapResources (NV12) failed: {rc}");
+                }
                 // As in `import`: the end of the copy means the draws that
                 // read the DMA-BUF are done.
                 if r == 0 {
@@ -383,7 +389,10 @@ impl CudaImporter {
                         h as usize,
                     );
                 }
-                (self.cuda.unmap)(1, &mut self.resource, self.stream);
+                let rc = (self.cuda.unmap)(1, &mut self.resource, self.stream);
+                if rc != 0 {
+                    log::warn!("cuGraphicsUnmapResources failed: {rc}");
+                }
                 // The DMA-BUF must not be in use when the caller gives it
                 // back to the producer. The copy reads the target, which
                 // the blit wrote, so its end means both are done.
