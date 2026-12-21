@@ -28,6 +28,7 @@ pub enum CloseAction {
 pub struct Prefs {
     /// An old file may still hold `type` (the removed type preset): serde
     /// skips the unknown key.
+    #[serde(deserialize_with = "lenient")]
     pub theme: ThemeName,
     /// The accent colour, `#RRGGBB`. A bad value gives the default accent.
     pub accent: String,
@@ -36,27 +37,35 @@ pub struct Prefs {
     /// Linux: draw the title bar in the window (client-side decorations).
     /// Off for tiling window managers that draw no decorations anyway.
     pub custom_titlebar: bool,
-    /// Interface size. An unknown value gives the default size, not a
-    /// reset of the whole file.
+    /// Interface size. An unknown value gives the default, not a reset of
+    /// the whole file. Same for `theme`, `sort`, `updates`, `volume` and
+    /// `close_action`.
     #[serde(deserialize_with = "lenient")]
     pub ui_scale: UiScale,
     /// Display language (`"auto"` follows the OS locale).
     #[serde(default, skip_serializing_if = "Language::is_auto")]
     pub language: Language,
     /// Order of the clip list.
+    #[serde(deserialize_with = "lenient")]
     pub sort: SortKey,
     /// What the app does about new releases.
+    #[serde(deserialize_with = "lenient")]
     pub updates: UpdateMode,
     /// Unix seconds of the last update check. 0 when never.
     pub last_update_check: u64,
     /// Player volume in percent, 0 to 100.
+    #[serde(deserialize_with = "lenient_volume")]
     pub volume: u8,
     /// The player is muted. The volume stays for the unmute.
     pub muted: bool,
     /// Start the daemon at login (XDG autostart entry).
     pub start_with_system: bool,
     /// What happens when clicking the window close button. `None` asks once.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub close_action: Option<CloseAction>,
     /// Preferred input microphone device name (PipeWire `node.name`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -115,6 +124,15 @@ where
 {
     let value = toml::Value::deserialize(d)?;
     Ok(T::deserialize(value).unwrap_or_default())
+}
+
+/// The volume, or 100 when the value is not a 0 to 100 number.
+fn lenient_volume<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    let value = toml::Value::deserialize(d)?;
+    Ok(u8::deserialize(value)
+        .ok()
+        .filter(|v| *v <= 100)
+        .unwrap_or(100))
 }
 
 impl Prefs {
@@ -247,6 +265,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn bad_value_keeps_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ui.toml");
+        std::fs::write(
+            &path,
+            "theme = \"nope\"\nvolume = 300\nclose_action = \"x\"\nstarred = [\"a.mkv\"]\n",
+        )
+        .unwrap();
+        let p = Prefs::load(&path);
+        assert_eq!(p.starred, vec!["a.mkv".to_string()]);
+        assert_eq!(p.volume, 100);
+        assert_eq!(p.theme, ThemeName::default());
+        assert_eq!(p.close_action, None);
+    }
+
+    #[test]
     fn round_trip_and_defaults() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("nyxov/ui.toml");
@@ -309,10 +343,10 @@ mod tests {
         assert_eq!(Prefs::load(&path).ui_scale, UiScale::Default);
         std::fs::write(&path, "ui_scale = \"small\"").unwrap();
         assert_eq!(Prefs::load(&path).ui_scale, UiScale::Small);
-        std::fs::write(&path, "theme = 5").unwrap();
+        std::fs::write(&path, "starred = 5").unwrap();
         assert_eq!(Prefs::load(&path), Prefs::default());
         let bak = std::fs::read_to_string(path.with_extension("toml.bak")).unwrap();
-        assert_eq!(bak, "theme = 5");
+        assert_eq!(bak, "starred = 5");
     }
 
     #[test]
