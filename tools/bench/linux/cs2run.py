@@ -12,8 +12,10 @@ ap.add_argument("--env", action="append", default=[], help="K=V for the nyxov da
 ap.add_argument("--audio-apps", type=int, default=0, help="N named mpv audio apps into a silent null sink")
 ap.add_argument("--midsave", type=float, default=0, help="nyxov: save a clip this many s into the map run")
 ap.add_argument("--split", choices=["0", "1"], help="set nyxov audio_split for this run")
+ap.add_argument("--software", action="store_true", help="nyxov: [encode] software = true (CPU encoder)")
 a = ap.parse_args()
 RUN = f"{B}/results/{a.tag}"; OUT = f"{RUN}/clips"; os.makedirs(OUT, exist_ok=True)
+for _c in os.listdir(OUT): os.remove(f"{OUT}/{_c}")  # a reused tag starts with no clips
 TCK = os.sysconf("SC_CLK_TCK")
 def sh(c): return sp.run(c, shell=True, capture_output=True, text=True).stdout
 def tree(pid):
@@ -32,8 +34,8 @@ def pss(pids):
     out = sh("sudo -n cat " + " ".join(f"/proc/{p}/smaps_rollup" for p in pids) + " 2>/dev/null")
     return sum(int(l.split()[1]) for l in out.splitlines() if l.startswith("Pss:")) / 1024
 def gpu():
-    v = sh("nvidia-smi --query-gpu=temperature.gpu,utilization.gpu,utilization.encoder --format=csv,noheader,nounits").split(",")
-    return [float(x) for x in v]
+    v = sh("nvidia-smi --query-gpu=temperature.gpu,utilization.gpu,utilization.encoder,clocks.mem,pstate --format=csv,noheader,nounits").split(",")
+    return [float(x) for x in v[:4]] + [v[4].strip()]
 
 env = dict(os.environ); proc = None; renv = None
 GEN = [("Music", "anoisesrc=c=pink:a=0.3"), ("Voice", "sine=f=220,tremolo=f=4:d=0.9"),
@@ -48,8 +50,17 @@ if a.audio_apps:
     time.sleep(2)
 if a.app == "nyxov":
     cfg = f"{B}/nyxov-cfg"; t = open(f"{cfg}/nyxov/config.toml").read()
+    # Portal restore tokens are single-use: borrow the owner's, hand the new one back at exit.
+    owner_tok = os.path.expanduser("~/.config/nyxov/screencast-restore-token")
+    if os.path.exists(owner_tok): sp.run(["cp", "-p", owner_tok, f"{cfg}/nyxov/"])
+    import atexit
+    atexit.register(lambda: os.path.exists(f"{cfg}/nyxov/screencast-restore-token")
+                    and sp.run(["cp", "-p", f"{cfg}/nyxov/screencast-restore-token", owner_tok]))
     t = re.sub(r'(?m)^save_dir = .*$', f'save_dir = "{OUT}"', t)
     t = re.sub(r'(?m)^audio_split = .*$', f'audio_split = {"false" if a.split == "0" else "true"}', t)
+    t = re.sub(r'(?m)^software = .*\n', '', t)
+    if a.software:
+        t = re.sub(r'(?m)^\[encode\]\n', '[encode]\nsoftware = true\n', t) if re.search(r'(?m)^\[encode\]', t) else t + "\n[encode]\nsoftware = true\n"
     open(f"{cfg}/nyxov/config.toml", "w").write(t)
     os.makedirs(f"{RUN}/rt", mode=0o700, exist_ok=True)
     renv = dict(env, XDG_CONFIG_HOME=cfg, XDG_STATE_HOME=f"{RUN}/state", XDG_RUNTIME_DIR=f"{RUN}/rt")
@@ -83,7 +94,7 @@ def new_log():
             else: f.seek(start)
             return f.read().decode(errors="replace")
     except OSError: return ""
-last, acc, mem, temps, gutil, enc = {}, 0, [], [], [], []
+last, acc, mem, temps, gutil, enc, memclk, pst = {}, 0, [], [], [], [], [], []
 def threads(pid):
     out = {}
     try:
@@ -112,7 +123,7 @@ while time.time() < t_end:
         if v is None: continue
         if p in last: acc += v - last[p]
         last[p] = v
-    g = gpu(); temps.append(g[0]); gutil.append(g[1]); enc.append(g[2])
+    g = gpu(); temps.append(g[0]); gutil.append(g[1]); enc.append(g[2]); memclk.append(g[3]); pst.append(g[4])
     if proc and i % 10 == 0: mem.append(pss(tree(proc.pid)))
     i += 1
 win = time.time() - started if started else 0
@@ -147,11 +158,12 @@ if proc:
     try: proc.wait(timeout=20)
     except sp.TimeoutExpired: proc.kill(); proc.wait()
 for g in gens: g.terminate()
-row = dict(tag=a.tag, app=a.app, env=" ".join(a.env), audio_apps=a.audio_apps, split=a.split or "", time=time.strftime("%F %T"),
+row = dict(tag=a.tag, app=a.app, env=" ".join(a.env) + (" software" if a.software else ""), audio_apps=a.audio_apps, split=a.split or "", time=time.strftime("%F %T"),
            avg=res[0] if res else "", p1=res[1] if res else "",
            app_cpu_pct=round(100 * acc / TCK / win, 1) if proc and win else "",
            pss_mb=round(max(mem), 0) if mem else "", gpu_util=round(sum(gutil) / len(gutil), 1) if gutil else "",
            nvenc_util=round(sum(enc) / len(enc), 1) if enc else "", temp_max=max(temps) if temps else "",
+           mem_clk_avg=round(sum(memclk) / len(memclk)) if memclk else "", p0_share=round(pst.count("P0") / len(pst), 2) if pst else "",
            window_s=round(win, 1), clips=len(os.listdir(OUT)), save=save)
 new = not os.path.exists(a.csv)
 with open(a.csv, "a", newline="") as f:

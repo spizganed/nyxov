@@ -17,6 +17,8 @@ pgrep -x steam >/dev/null || { echo "FAIL Steam is not running: CS2 aborts witho
 [ -S /tmp/.ydotool_socket ] || { sudo -n sh -c "nohup ydotoold --socket-path=/tmp/.ydotool_socket --socket-own=$(id -u):$(id -g) >/tmp/ydotoold.log 2>&1 &"; sleep 2; }
 declare -A n VAR=(
   [base]="nyxov"
+  [cpu]="nyxov --software"
+  [boost0]="nyxov --env CUDA_DISABLE_PERF_BOOST=1"
   [midsave]="nyxov --midsave 40"
   [delay0]="nyxov --env NYXOV_NVENC=delay=0"
   [nv12]="nyxov --env NYXOV_NV12=1"
