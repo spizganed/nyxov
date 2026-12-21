@@ -307,10 +307,25 @@ impl ReplayBuffer {
     pub fn snapshot(&self) -> Snapshot {
         let raw: Vec<StoredPacket> = self.lock().packets.iter().cloned().collect();
         let mut cache: Option<(PathBuf, std::fs::File)> = None;
-        let packets = raw
-            .into_iter()
-            .filter_map(|p| p.into_encoded(&mut cache))
-            .collect();
+        // A packet that fails to read cuts the clip: keep what follows the
+        // next reference keyframe, so the clip has no holes and starts on a keyframe.
+        let mut packets = Vec::with_capacity(raw.len());
+        let mut lost = false;
+        for p in raw {
+            if lost && !self.is_stored_ref_key(&p) {
+                continue;
+            }
+            match p.into_encoded(&mut cache) {
+                Some(e) => {
+                    lost = false;
+                    packets.push(e);
+                }
+                None => {
+                    lost = true;
+                    packets.clear();
+                }
+            }
+        }
         Snapshot { packets }
     }
 
