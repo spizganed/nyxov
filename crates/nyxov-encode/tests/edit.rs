@@ -444,6 +444,28 @@ fn audio_only_input_exports_the_mix() {
     assert!((dur - 1.0).abs() <= 0.2, "duration {dur}");
 }
 
+/// A trim of an audio-only file starts at `in`, not at the packet that the
+/// container seek finds before it.
+#[test]
+fn audio_only_trim_starts_at_the_in_point() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src.mkv");
+    // Silence (no packets) at 3..4 s.
+    make_audio_source(&src, &[&[(0, 3), (4, 8)]]);
+    let out = dir.path().join("cut.mkv");
+    let opts = ExportOptions {
+        range_ns: Some((2_500_000_000, 6_000_000_000)),
+        ..Default::default()
+    };
+    run(&src, &out, &opts).expect("export range");
+    let (dur, _) = probe(&out);
+    assert!((dur - 3.5).abs() <= 0.05, "duration {dur}");
+    let all = decoded(&out, 0);
+    assert!(peak_between(&all, 0.1, 0.4) > 0.25);
+    assert!(peak_between(&all, 0.6, 1.4) < 0.05);
+    assert!(peak_between(&all, 1.6, 3.4) > 0.25);
+}
+
 #[test]
 fn gaps_and_an_early_end_keep_the_timing_of_the_mix() {
     let dir = tempfile::tempdir().unwrap();

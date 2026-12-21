@@ -617,6 +617,9 @@ fn run(
     let video = ictx.streams().best(media::Type::Video).map(|s| s.index());
     let exact = match (range_ns, video) {
         (Some((a, _)), Some(v)) => !starts_on_keyframe(input, v, a)?,
+        // Audio only: the seek lands on a packet up to seconds before the
+        // start, so the mix cuts there, not a stream copy.
+        (Some((a, _)), None) => a > 0,
         _ => false,
     };
 
