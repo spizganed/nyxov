@@ -112,10 +112,12 @@ fn select_from(
     (first.copied(), None)
 }
 
-const CACHE_FILE: &str = "encoder-caps.txt";
+fn cache_file(pci: (u16, u16)) -> String {
+    format!("encoder-caps-{:04x}-{:04x}.txt", pci.0, pci.1)
+}
 
-fn cache_path() -> PathBuf {
-    nyxov_core::config::state_dir().join(CACHE_FILE)
+fn cache_path(pci: (u16, u16)) -> PathBuf {
+    nyxov_core::config::state_dir().join(cache_file(pci))
 }
 
 /// Driver version where reading it is cheap: the kernel release and the
@@ -163,7 +165,7 @@ fn read_cache(path: &Path, key: &str) -> Option<EncoderCaps> {
 /// `(vendor, device)`, driver, libavcodec and Nyxov version. A miss probes
 /// and rewrites the cache. A probe with no result is not cached.
 pub fn probe_cached(vendor: Vendor, pci: (u16, u16)) -> Option<EncoderCaps> {
-    let (path, key) = (cache_path(), cache_key(pci));
+    let (path, key) = (cache_path(pci), cache_key(pci));
     if let Some(caps) = read_cache(&path, &key) {
         log::info!("encoder probe: cached {caps:?}");
         return Some(caps);
@@ -178,10 +180,22 @@ pub fn probe_cached(vendor: Vendor, pci: (u16, u16)) -> Option<EncoderCaps> {
     Some(caps)
 }
 
-/// Delete the cache so the next start probes again. Call when the
-/// recording encoder fails to open.
+/// Delete cached encoder caps so the next start probes again. Call when the
+/// recording encoder fails permanently to open.
 pub fn forget_cached() {
-    let _ = std::fs::remove_file(cache_path());
+    let dir = nyxov_core::config::state_dir();
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if name.starts_with("encoder-caps") && name.ends_with(".txt") {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// Build the caps from `opens(codec, b_frames)`. Pure: the tests give it a
@@ -247,7 +261,7 @@ mod tests {
     #[test]
     fn cache_round_trip_hits_on_same_key() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(CACHE_FILE);
+        let path = dir.path().join(cache_file((0x10de, 0x2684)));
         let key = cache_key((0x10de, 0x2684));
         std::fs::write(&path, encode_caps(&key, &CAPS)).unwrap();
         assert_eq!(read_cache(&path, &key), Some(CAPS));
@@ -256,7 +270,7 @@ mod tests {
     #[test]
     fn cache_misses_on_other_key() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(CACHE_FILE);
+        let path = dir.path().join(cache_file((0x10de, 0x2684)));
         std::fs::write(&path, encode_caps(&cache_key((0x10de, 0x2684)), &CAPS)).unwrap();
         assert_eq!(read_cache(&path, &cache_key((0x10de, 0x2204))), None);
         assert_eq!(read_cache(&path, "nyxov=0.0.0"), None);
@@ -265,7 +279,7 @@ mod tests {
     #[test]
     fn cache_misses_on_corrupt_or_missing_file() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(CACHE_FILE);
+        let path = dir.path().join(cache_file((1, 2)));
         let key = cache_key((1, 2));
         assert_eq!(read_cache(&path, &key), None);
         for bad in [
