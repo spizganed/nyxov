@@ -21,7 +21,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use nyxov_audio::{AudioScope, RoutingRules};
@@ -425,6 +425,13 @@ fn first_snapshot(
         .or_else(|| retained.and_then(BufferHandle::snapshot))
 }
 
+/// The clip save in flight. `seq` counts finished saves.
+struct SaveState {
+    running: bool,
+    seq: u64,
+    last: Result<PathBuf, String>,
+}
+
 /// The daemon. Share it as `Arc<Daemon>`.
 pub struct Daemon {
     /// This daemon, for the threads it starts.
@@ -453,6 +460,9 @@ pub struct Daemon {
     /// Number of running Shrink jobs and clip saves. Shutdown waits for 0.
     jobs: Mutex<usize>,
     jobs_done: Condvar,
+    /// The clip save in flight and the result of the last one.
+    saving: Mutex<SaveState>,
+    saved: Condvar,
     /// The full recording, if one runs.
     recording: Mutex<Option<record::Recording>>,
     /// Tracks background late-track merges so shutdown can wait for them.
@@ -524,6 +534,12 @@ impl Daemon {
             job_exe: opts.job_exe.clone(),
             jobs: Mutex::new(0),
             jobs_done: Condvar::new(),
+            saving: Mutex::new(SaveState {
+                running: false,
+                seq: 0,
+                last: Err(String::new()),
+            }),
+            saved: Condvar::new(),
             recording: Mutex::new(None),
             record_merges: Arc::new(record::Merges::default()),
             // The longest buffer there is: about 3.6k samples, under 100 kB.
@@ -914,7 +930,31 @@ impl Daemon {
     /// Save the buffer to a new file in a worker thread and wait for it.
     /// Then play the save cue (in the background). Shutdown waits for the
     /// save, so an exit never leaves a cut file.
+    ///
+    /// Mashed presses share one save: while a save runs, a further call
+    /// waits for it and returns its result.
     pub fn clip(&self) -> Result<PathBuf, String> {
+        let mut st = lock(&self.saving);
+        if st.running {
+            let seq = st.seq;
+            let st = self
+                .saved
+                .wait_while(st, |s| s.seq == seq)
+                .unwrap_or_else(PoisonError::into_inner);
+            return st.last.clone();
+        }
+        st.running = true;
+        drop(st);
+        let r = self.save_clip();
+        let mut st = lock(&self.saving);
+        st.running = false;
+        st.seq += 1;
+        st.last = r.clone();
+        self.saved.notify_all();
+        r
+    }
+
+    fn save_clip(&self) -> Result<PathBuf, String> {
         let _job = self.begin_job().ok_or("the daemon is stopping")?;
         let (live, retained) = {
             let g = lock(&self.inner);
@@ -936,6 +976,7 @@ impl Daemon {
         let worker = std::thread::Builder::new()
             .name("nyxov-save".into())
             .spawn(move || -> Result<PathBuf, String> {
+                nyxov_core::debug::background_thread();
                 std::fs::create_dir_all(&dir)
                     .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
                 let path = nyxov_core::config::reserve_clip_path(&dir, container)
@@ -976,7 +1017,6 @@ impl Daemon {
             .map_err(|e| format!("save thread: {e}"))?;
         let path = worker.join().map_err(|_| "save thread panicked")??;
         log::info!(
-                nyxov_core::debug::background_thread();
             "clip: {} ({} bytes, {} ms)",
             path.display(),
             std::fs::metadata(&path).map_or(0, |m| m.len()),

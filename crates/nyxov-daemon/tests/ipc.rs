@@ -209,9 +209,9 @@ fn stale_socket_is_replaced() {
     bind(&path).unwrap();
 }
 
-/// Two clips at the same time get two different files.
+/// Clips asked for while a save runs share that save: one file.
 #[test]
-fn concurrent_clips_use_different_files() {
+fn concurrent_clips_share_one_file() {
     let tmp = tempfile::tempdir().unwrap();
     let daemon = Daemon::new(
         &options(tmp.path(), CaptureMode::default()),
@@ -219,7 +219,7 @@ fn concurrent_clips_use_different_files() {
     );
     daemon.reconcile();
     std::thread::sleep(Duration::from_secs(4));
-    let jobs: Vec<_> = (0..3)
+    let jobs: Vec<_> = (0..5)
         .map(|_| {
             let d = Arc::clone(&daemon);
             std::thread::spawn(move || d.clip())
@@ -229,8 +229,8 @@ fn concurrent_clips_use_different_files() {
         .into_iter()
         .map(|j| j.join().unwrap().expect("clip saved"))
         .collect();
-    let unique: std::collections::HashSet<_> = paths.iter().collect();
-    assert_eq!(unique.len(), paths.len(), "{paths:?}");
+    assert!(paths.iter().all(|p| *p == paths[0]), "{paths:?}");
+    assert_eq!(dir_names(tmp.path()).len(), 1, "{paths:?}");
     daemon.shutdown();
 }
 
