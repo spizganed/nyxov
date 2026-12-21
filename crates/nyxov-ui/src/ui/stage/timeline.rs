@@ -504,11 +504,82 @@ impl Stage {
                             .child(label)
                     }))
             }))
+            // Subtle timeline markers: stored event markers (`nyxov_markers`)
+            // or derived audio spikes from the waveform.
+            .children(self.timeline_markers().into_iter().map(|at| {
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left(relative(at))
+                    .w(gpui_kit::gpui::px(2.0))
+                    .h(size::TICK_MINOR)
+                    .rounded_full()
+                    .bg(look.accent())
+            }))
             // The playhead runs on into the strip below.
             .when(ready, |el| {
                 el.child(self.live_view(LivePart::RulerPlayhead))
             })
     }
+
+    /// Normalized `0.0..=1.0` marker positions for the timeline ruler: stored
+    /// event markers if present, otherwise clear audio spikes from `ed.wave`.
+    fn timeline_markers(&self) -> Vec<f32> {
+        let Some(ed) = self.editor.as_ref() else {
+            return Vec::new();
+        };
+        let dur_ms = self.duration().as_millis() as f32;
+        if let super::Load::Ready(facts) = &ed.facts
+            && !facts.markers.is_empty()
+            && dur_ms > 0.0
+        {
+            return facts
+                .markers
+                .iter()
+                .map(|m| (m.ms as f32 / dur_ms).clamp(0.0, 1.0))
+                .collect();
+        }
+        audio_spikes(&ed.wave)
+    }
+}
+
+/// Find up to 6 clear audio spikes (normalized `0.0..1.0` positions) from a
+/// clip's waveform peaks. Ignores flat or quiet audio so the ruler stays clean.
+fn audio_spikes(wave: &[f32]) -> Vec<f32> {
+    if wave.len() < 10 {
+        return Vec::new();
+    }
+    let mut sorted: Vec<f32> = wave.iter().copied().filter(|v| v.is_finite()).collect();
+    if sorted.is_empty() {
+        return Vec::new();
+    }
+    sorted.sort_by(f32::total_cmp);
+    let median = sorted[sorted.len() / 2];
+    let threshold = (median * 2.0).max(0.72);
+    let mut peaks: Vec<(usize, f32)> = wave
+        .iter()
+        .enumerate()
+        .filter(|&(i, &v)| {
+            v >= threshold
+                && (i == 0 || v >= wave[i - 1])
+                && (i + 1 == wave.len() || v >= wave[i + 1])
+        })
+        .map(|(i, &v)| (i, v))
+        .collect();
+    peaks.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let min_gap = (wave.len() / 20).max(1);
+    let mut chosen: Vec<usize> = Vec::new();
+    for (idx, _) in peaks {
+        if chosen.iter().all(|&c| c.abs_diff(idx) >= min_gap) {
+            chosen.push(idx);
+            if chosen.len() == 6 {
+                break;
+            }
+        }
+    }
+    chosen.sort_unstable();
+    let denom = (wave.len() - 1) as f32;
+    chosen.into_iter().map(|i| i as f32 / denom).collect()
 }
 
 /// Peak level (0 to 1) of the main audio stream in `buckets` equal slices
