@@ -142,6 +142,8 @@ pub struct NyxovApp {
     /// scan, and how many of them are on screen.
     first_frame: bool,
     thumb_counts: (usize, usize, usize),
+    /// When thumbnail results last refreshed the list.
+    thumb_flush: Instant,
     selected: Option<PathBuf>,
     /// The clips of a multi-selection (Ctrl or Shift click, Ctrl+A). Empty
     /// outside a multi-selection; never holds exactly one clip.
@@ -222,6 +224,8 @@ pub struct NyxovApp {
 
 /// Thumbnails of the first scan that count as "on screen" in the startup log.
 const VISIBLE_THUMBS: usize = 12;
+/// Thumbnail results refresh the list at most this often.
+const THUMB_FLUSH: Duration = Duration::from_millis(250);
 
 impl NyxovApp {
     pub fn new(opts: AppOptions, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -377,7 +381,11 @@ impl NyxovApp {
                         // An empty queue also flushes: clips from later
                         // scans (new recordings) are not in `queued`.
                         let idle = all_done || this.thumbs.is_empty();
-                        let flush = *done <= *visible || idle || (*done % 32) == 0;
+                        let flush =
+                            *done <= *visible || idle || this.thumb_flush.elapsed() >= THUMB_FLUSH;
+                        if flush {
+                            this.thumb_flush = Instant::now();
+                        }
                         if *done == *visible {
                             crate::ui::startup_mark("visible thumbs done");
                         }
@@ -466,6 +474,7 @@ impl NyxovApp {
             requested: HashSet::new(),
             first_frame: false,
             thumb_counts: (0, 0, 0),
+            thumb_flush: Instant::now(),
             selected: None,
             picked: HashSet::new(),
             anchor: None,
