@@ -44,13 +44,15 @@ use nyxov_core::GpuProfile;
 
 use crate::audio::AudioCodec;
 use crate::backend::{Backend, BackendPreference, Candidate, Codec, EncoderOptions, candidates};
-use crate::edit::{ExportError, ExportOptions, TrackEdit, TrimSegment};
+use crate::edit::{TrackEdit, TrimSegment};
 use crate::effects::{VideoEffects, apply_censors_rgba, crop_rgba};
 use crate::encoder::ColorTags;
 use crate::frame::{EncodedPacket, TIME_BASE_DEN};
 use crate::gpu::{self, BufRef};
 use crate::mix::{ALL_TITLE, Mixer, derived_streams};
-use crate::mux::{Container, add_copy_stream, copied_metadata, stream_metadata};
+use crate::mux::{
+    Container, Pick, Selector, add_copy_stream, copied_metadata, stream_metadata, to_ns,
+};
 use crate::{EncodeError, init};
 
 /// Share of the target size the streams may use. The rest is for the
@@ -318,54 +320,184 @@ pub fn video_kbps_after_audio(
     })
 }
 
-/// A mixer with every audio stream of the input at gain 1.0, or `None`
-/// when the input has no audio.
+/// Validate `opts.segments`: empty returns `Ok(None)` (whole file);
+/// non-empty verifies each segment is positive and non-overlapping.
+fn validate_segments(segs: &[TrimSegment]) -> Result<Option<Vec<TrimSegment>>, ShrinkError> {
+    if segs.is_empty() {
+        return Ok(None);
+    }
+    let mut prev_end = i64::MIN;
+    for seg in segs {
+        if seg.start_ns < 0 || seg.end_ns <= seg.start_ns {
+            return Err(EncodeError::BadRange(seg.start_ns, seg.end_ns).into());
+        }
+        if seg.start_ns < prev_end {
+            return Err(EncodeError::BadRange(prev_end, seg.start_ns).into());
+        }
+        prev_end = seg.end_ns;
+    }
+    Ok(Some(segs.to_vec()))
+}
+
+fn effective_duration_s(
+    probe: &Probe,
+    segs: Option<&[TrimSegment]>,
+    effects: &VideoEffects,
+) -> f64 {
+    let raw = match segs {
+        Some(list) => list.iter().map(TrimSegment::duration_ns).sum::<i64>() as f64 / 1e9,
+        None => probe.duration_s,
+    };
+    let speed = if effects.has_speed_change() {
+        f64::from(effects.effective_speed())
+    } else {
+        1.0
+    };
+    (raw / speed).max(0.001)
+}
+
+/// A mixer with every kept non-derived audio stream at its configured gain,
+/// or `None` when the input has no kept audio.
 fn open_mixer(
     ictx: &format::context::Input,
     probe: &Probe,
+    opts: &ShrinkOptions,
     audio_codec: AudioCodec,
     kbps: u32,
 ) -> Result<Option<Mixer>, ShrinkError> {
+    for e in &opts.audio {
+        match ictx.stream(e.stream) {
+            Some(s) if s.parameters().medium() == media::Type::Audio => {}
+            _ => return Err(EncodeError::UnknownStream(e.stream).into()),
+        }
+        if e.gain.is_nan() || e.gain.is_infinite() || e.gain < 0.0 {
+            return Err(EncodeError::Profile(format!("bad gain {}", e.gain)).into());
+        }
+    }
     if probe.audio.is_empty() {
         return Ok(None);
     }
-    let mut mixer = Mixer::open_with(audio_codec, kbps * 1000, ALL_TITLE)?;
+    let gain_of = |i: usize| {
+        opts.audio
+            .iter()
+            .rfind(|e| e.stream == i)
+            .map_or(1.0, |e| e.gain)
+    };
     // An "All" track of the input is derived: the mix adds the others.
     let derived = derived_streams(ictx, &probe.audio);
-    for &ai in probe.audio.iter().filter(|i| !derived.contains(i)) {
+    let kept: Vec<(usize, f32)> = probe
+        .audio
+        .iter()
+        .copied()
+        .filter(|i| !derived.contains(i))
+        .filter_map(|i| {
+            let g = gain_of(i);
+            (g > 0.0).then_some((i, g))
+        })
+        .collect();
+    if kept.is_empty() {
+        return Ok(None);
+    }
+    let mut mixer = Mixer::open_with(audio_codec, kbps * 1000, ALL_TITLE)?;
+    if opts.effects.has_speed_change() {
+        mixer.set_speed(opts.effects.effective_speed());
+    }
+    for (ai, gain) in kept {
         let st = ictx
             .stream(ai)
             .ok_or_else(|| ShrinkError::BadInput("audio stream vanished".into()))?;
-        mixer.add(ai, st.parameters(), st.time_base(), 1.0)?;
+        mixer.add(ai, st.parameters(), st.time_base(), gain)?;
     }
     Ok(Some(mixer))
 }
 
-/// Bitrate in kbit/s of the mixed audio track.
+/// Bitrate in kbit/s of the mixed audio track, plus whether any audio track is kept.
+#[allow(clippy::too_many_arguments)]
 fn measure_mix(
     input: &Path,
     probe: &Probe,
+    opts: &ShrinkOptions,
+    segs: Option<&[TrimSegment]>,
+    eff_dur_s: f64,
     audio_codec: AudioCodec,
     kbps: u32,
     cancel: &AtomicBool,
-) -> Result<f64, ShrinkError> {
+) -> Result<(f64, bool), ShrinkError> {
     let mut ictx = crate::open_local(input)?;
-    let Some(mut mixer) = open_mixer(&ictx, probe, audio_codec, kbps)? else {
-        return Ok(0.0);
+    let Some(mut mixer) = open_mixer(&ictx, probe, opts, audio_codec, kbps)? else {
+        return Ok((0.0, false));
     };
     let mut bytes = 0u64;
-    for (s, pkt) in ictx.packets() {
-        if cancel.load(Ordering::Relaxed) {
-            return Err(ShrinkError::Cancelled);
+    match segs {
+        None => {
+            for (s, pkt) in ictx.packets() {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(ShrinkError::Cancelled);
+                }
+                for p in mixer.send(s.index(), &pkt, probe.origin_ns)? {
+                    bytes += p.data.len() as u64;
+                }
+            }
+            for p in mixer.finish(probe.origin_ns)? {
+                bytes += p.data.len() as u64;
+            }
         }
-        for p in mixer.send(s.index(), &pkt, probe.origin_ns)? {
-            bytes += p.data.len() as u64;
+        Some(segs) => {
+            let tbs: Vec<Rational> = ictx.streams().map(|s| s.time_base()).collect();
+            let mut kept = vec![false; tbs.len()];
+            kept[probe.video] = true;
+            for &ai in &probe.audio {
+                kept[ai] = true;
+            }
+            let mut out_offset_ns: i64 = 0;
+            for (seg_idx, seg) in segs.iter().enumerate() {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(ShrinkError::Cancelled);
+                }
+                let seg_dur = seg.duration_ns();
+                let out_end_ns = out_offset_ns + seg_dur;
+                if seg.start_ns > 0 || seg_idx > 0 {
+                    let ts = seg.start_ns / 1000;
+                    ictx.seek(ts, ..ts)?;
+                }
+                let mut select = Selector::exact((seg.start_ns, seg.end_ns), probe.video, &kept);
+                for (s, pkt) in ictx.packets() {
+                    if cancel.load(Ordering::Relaxed) {
+                        return Err(ShrinkError::Cancelled);
+                    }
+                    let i = s.index();
+                    let tb = tbs[i];
+                    let pts_ns = pkt.pts().map(|t| to_ns(t, tb));
+                    let dts_ns = pkt.dts().map(|t| to_ns(t, tb));
+                    let straddles = probe.audio.contains(&i)
+                        && pts_ns.is_some_and(|t| {
+                            t < seg.start_ns && t + to_ns(pkt.duration(), tb) > seg.start_ns
+                        });
+                    match select.pick(i, pkt.is_key(), pts_ns, dts_ns) {
+                        Pick::Skip if straddles => {}
+                        Pick::Skip | Pick::Hold | Pick::NoStart => continue,
+                        Pick::Stop => break,
+                        Pick::Write => {}
+                    }
+                    if probe.audio.contains(&i) {
+                        for p in
+                            mixer.send_segment(i, &pkt, seg.start_ns, out_offset_ns, out_end_ns)?
+                        {
+                            bytes += p.data.len() as u64;
+                        }
+                    }
+                }
+                for p in mixer.end_segment(seg.start_ns, out_offset_ns, out_end_ns)? {
+                    bytes += p.data.len() as u64;
+                }
+                out_offset_ns = out_end_ns;
+            }
+            for p in mixer.finish_segments()? {
+                bytes += p.data.len() as u64;
+            }
         }
     }
-    for p in mixer.finish(probe.origin_ns)? {
-        bytes += p.data.len() as u64;
-    }
-    Ok(bytes as f64 * 8.0 / probe.duration_s / 1000.0)
+    Ok((bytes as f64 * 8.0 / eff_dur_s / 1000.0, true))
 }
 
 /// Rate control of the video encoder.
@@ -525,10 +657,6 @@ impl ShrinkOptions {
         }
     }
 }
-
-/// Share of the progress that the editor export takes when the job has
-/// kept parts or track gains.
-const EDIT_SPAN: f32 = 0.2;
 
 /// What a finished job did.
 #[derive(Debug, Clone, PartialEq)]
@@ -1303,6 +1431,8 @@ impl Progress<'_> {
 fn run_pass(
     input: &Path,
     probe: &Probe,
+    opts: &ShrinkOptions,
+    segs: Option<&[TrimSegment]>,
     venc: encoder::Video,
     upload: Option<&BufRef>,
     output: Option<(&Path, Container)>,
@@ -1313,20 +1443,27 @@ fn run_pass(
     prog: &mut Progress<'_>,
 ) -> Result<(), ShrinkError> {
     let mut ictx = crate::open_local(input)?;
+    let (init_origin_ns, init_window_ns) = match segs {
+        Some(list) => (list[0].start_ns, Some((0, list[0].duration_ns()))),
+        None => (probe.origin_ns, None),
+    };
     let (mut vpipe, mut out, mut mixer) = {
         let vst = ictx
             .stream(probe.video)
             .ok_or_else(|| ShrinkError::BadInput("video stream vanished".into()))?;
-        let vpipe = VideoPipe::open(
+        let mut vpipe = VideoPipe::open(
             &vst,
             venc,
             upload,
             vfmt,
             probe.crop,
-            probe.origin_ns,
-            None,
+            init_origin_ns,
+            init_window_ns,
             0,
         )?;
+        if !opts.effects.is_empty() {
+            vpipe.set_effects(opts.effects.clone());
+        }
         let mut mixer = None;
         let out = match output {
             None => None,
@@ -1340,7 +1477,7 @@ fn run_pass(
                     (*ost.parameters().as_mut_ptr()).codec_tag = 0;
                 }
                 // The mix is output stream 1.
-                mixer = open_mixer(&ictx, probe, audio_codec, audio_kbps)?;
+                mixer = open_mixer(&ictx, probe, opts, audio_codec, audio_kbps)?;
                 if let Some(m) = &mixer {
                     add_copy_stream(
                         &mut octx,
@@ -1355,30 +1492,110 @@ fn run_pass(
         };
         (vpipe, out, mixer)
     };
-    let dur_ns = probe.duration_s * 1e9;
 
-    for (s, pkt) in ictx.packets() {
-        if cancel.load(Ordering::Relaxed) {
-            return Err(ShrinkError::Cancelled);
-        }
-        let i = s.index();
-        if i == probe.video {
-            vpipe.send(&pkt, &mut out)?;
-            prog.report(vpipe.last_ns as f64 / dur_ns);
-        } else if let (Some(o), Some(m)) = (out.as_mut(), mixer.as_mut()) {
-            for p in m.send(i, &pkt, probe.origin_ns)? {
-                o.write_audio(1, &p)?;
+    match segs {
+        None => {
+            let dur_ns = probe.duration_s * 1e9;
+            for (s, pkt) in ictx.packets() {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(ShrinkError::Cancelled);
+                }
+                let i = s.index();
+                if i == probe.video {
+                    vpipe.send(&pkt, &mut out)?;
+                    prog.report(vpipe.last_ns as f64 / dur_ns);
+                } else if let (Some(o), Some(m)) = (out.as_mut(), mixer.as_mut()) {
+                    for p in m.send(i, &pkt, probe.origin_ns)? {
+                        o.write_audio(1, &p)?;
+                    }
+                }
+            }
+            vpipe.finish(&mut out)?;
+            if let Some(o) = out.as_mut() {
+                if let Some(m) = mixer.as_mut() {
+                    for p in m.finish(probe.origin_ns)? {
+                        o.write_audio(1, &p)?;
+                    }
+                }
+                o.octx.write_trailer()?;
             }
         }
-    }
-    vpipe.finish(&mut out)?;
-    if let Some(o) = out.as_mut() {
-        if let Some(m) = mixer.as_mut() {
-            for p in m.finish(probe.origin_ns)? {
-                o.write_audio(1, &p)?;
+        Some(segs) => {
+            let tbs: Vec<Rational> = ictx.streams().map(|s| s.time_base()).collect();
+            let mut kept = vec![false; tbs.len()];
+            kept[probe.video] = true;
+            for &ai in &probe.audio {
+                kept[ai] = true;
+            }
+            let total_ns = segs
+                .iter()
+                .map(TrimSegment::duration_ns)
+                .sum::<i64>()
+                .max(1) as f64;
+            let mut out_offset_ns: i64 = 0;
+            for (seg_idx, seg) in segs.iter().enumerate() {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(ShrinkError::Cancelled);
+                }
+                let seg_dur = seg.duration_ns();
+                let out_end_ns = out_offset_ns + seg_dur;
+                if seg_idx > 0 {
+                    let vst = ictx
+                        .stream(probe.video)
+                        .ok_or_else(|| ShrinkError::BadInput("video stream vanished".into()))?;
+                    vpipe.begin_segment(&vst, seg.start_ns, seg.end_ns, out_offset_ns)?;
+                }
+                if seg.start_ns > 0 || seg_idx > 0 {
+                    let ts = seg.start_ns / 1000;
+                    ictx.seek(ts, ..ts)?;
+                }
+                let mut select = Selector::exact((seg.start_ns, seg.end_ns), probe.video, &kept);
+                for (s, pkt) in ictx.packets() {
+                    if cancel.load(Ordering::Relaxed) {
+                        return Err(ShrinkError::Cancelled);
+                    }
+                    let i = s.index();
+                    let tb = tbs[i];
+                    let pts_ns = pkt.pts().map(|t| to_ns(t, tb));
+                    let dts_ns = pkt.dts().map(|t| to_ns(t, tb));
+                    let straddles = probe.audio.contains(&i)
+                        && pts_ns.is_some_and(|t| {
+                            t < seg.start_ns && t + to_ns(pkt.duration(), tb) > seg.start_ns
+                        });
+                    match select.pick(i, pkt.is_key(), pts_ns, dts_ns) {
+                        Pick::Skip if straddles => {}
+                        Pick::Skip | Pick::Hold | Pick::NoStart => continue,
+                        Pick::Stop => break,
+                        Pick::Write => {}
+                    }
+                    if i == probe.video {
+                        vpipe.send(&pkt, &mut out)?;
+                        let pos = out_offset_ns + vpipe.last_ns.clamp(0, seg_dur);
+                        prog.report(pos as f64 / total_ns);
+                    } else if let (Some(o), Some(m)) = (out.as_mut(), mixer.as_mut()) {
+                        for p in m.send_segment(i, &pkt, seg.start_ns, out_offset_ns, out_end_ns)? {
+                            o.write_audio(1, &p)?;
+                        }
+                    }
+                }
+                vpipe.end_segment(&mut out)?;
+                if let (Some(o), Some(m)) = (out.as_mut(), mixer.as_mut()) {
+                    for p in m.end_segment(seg.start_ns, out_offset_ns, out_end_ns)? {
+                        o.write_audio(1, &p)?;
+                    }
+                }
+                out_offset_ns = out_end_ns;
+            }
+            vpipe.finish_encoder(&mut out)?;
+            if let Some(o) = out.as_mut() {
+                if let Some(m) = mixer.as_mut() {
+                    for p in m.finish_segments()? {
+                        o.write_audio(1, &p)?;
+                    }
+                }
+                o.octx.write_trailer()?;
             }
         }
-        o.octx.write_trailer()?;
     }
     Ok(())
 }
@@ -1581,7 +1798,7 @@ pub fn shrink(
     // Write to a temporary file next to `output`. An existing `output` stays
     // until the job succeeds, and the rename replaces it in one step.
     let tmp = temp_output(output)?;
-    let r = shrink_edited(input, output, &tmp, opts, progress, cancel).and_then(|report| {
+    let r = shrink_inner(input, &tmp, opts, progress, cancel).and_then(|report| {
         std::fs::rename(&tmp, output)
             .map_err(|e| ShrinkError::BadInput(format!("rename to {}: {e}", output.display())))?;
         Ok(report)
@@ -1589,57 +1806,6 @@ pub fn shrink(
     if r.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
-    r
-}
-
-/// Run the editor export of `opts` into a hidden file next to `output`
-/// when it has kept parts or track gains, then shrink into `tmp`.
-fn shrink_edited(
-    input: &Path,
-    output: &Path,
-    tmp: &Path,
-    opts: &ShrinkOptions,
-    progress: &mut dyn FnMut(f32),
-    cancel: &AtomicBool,
-) -> Result<ShrinkReport, ShrinkError> {
-    if opts.segments.is_empty() && opts.audio.is_empty() && opts.effects.is_empty() {
-        return shrink_inner(input, tmp, opts, progress, cancel);
-    }
-    // `export` makes its own file and refuses an existing one: take a free
-    // name, then drop the empty file. The `.part` end lets the sweep find it.
-    let edited = temp_output(output)?;
-    let _ = std::fs::remove_file(&edited);
-    let edited = edited.with_extension("edit.part");
-    let export = ExportOptions {
-        segments: opts.segments.clone(),
-        audio: opts.audio.clone(),
-        profile: Some(opts.profile.clone()),
-        backend: opts.backend,
-        effects: opts.effects.clone(),
-        ..ExportOptions::default()
-    };
-    let r = crate::edit::export(
-        input,
-        &edited,
-        &export,
-        &mut |f| progress(EDIT_SPAN * f as f32),
-        cancel,
-    )
-    .map_err(|e| match e {
-        ExportError::Cancelled => ShrinkError::Cancelled,
-        ExportError::Encode(e) => ShrinkError::Encode(e),
-        e @ ExportError::Io { .. } => ShrinkError::BadInput(e.to_string()),
-    })
-    .and_then(|()| {
-        shrink_inner(
-            &edited,
-            tmp,
-            opts,
-            &mut |p| progress(EDIT_SPAN + (1.0 - EDIT_SPAN) * p),
-            cancel,
-        )
-    });
-    let _ = std::fs::remove_file(&edited);
     r
 }
 
@@ -1679,23 +1845,43 @@ fn shrink_inner(
     cancel: &AtomicBool,
 ) -> Result<ShrinkReport, ShrinkError> {
     init()?;
+    let segs = validate_segments(&opts.segments)?;
     let probe = scan(input)?;
-    let has_audio = !probe.audio.is_empty();
+    let eff_dur_s = effective_duration_s(&probe, segs.as_deref(), &opts.effects);
     let ShrinkTarget::SizeMb(mb) = opts.target;
     if !mb.is_finite() || mb <= 0.0 {
         return Err(ShrinkError::BadTarget(format!("{mb} MB")));
     }
     let target = (mb * MB) as u64;
     let audio_codec = AudioCodec::resolve(opts.container, opts.audio_codec);
-    let mut plan = plan_bitrate_for(target, probe.duration_s, has_audio, audio_codec)?;
-    // Opus and AAC run in VBR mode, so measure the real size of the mix.
-    let measured = measure_mix(input, &probe, audio_codec, plan.audio_kbps, cancel)?;
-    let budget_kbps = video_kbps_after_audio(target, probe.duration_s, measured)?;
-    plan.video_kbps = cap_video_kbps(
-        budget_kbps,
-        std::fs::metadata(input).map_or(u64::MAX, |m| m.len()),
-        probe.duration_s,
-    );
+    // Estimate audio bitrate with tentative plan, then measure real VBR mix.
+    let probe_has_audio = !probe.audio.is_empty();
+    let tentative = plan_bitrate_for(target, eff_dur_s, probe_has_audio, audio_codec)?;
+    let (measured, has_audio) = measure_mix(
+        input,
+        &probe,
+        opts,
+        segs.as_deref(),
+        eff_dur_s,
+        audio_codec,
+        tentative.audio_kbps,
+        cancel,
+    )?;
+    let mut plan = if has_audio == probe_has_audio {
+        tentative
+    } else {
+        plan_bitrate_for(target, eff_dur_s, has_audio, audio_codec)?
+    };
+    let budget_kbps = video_kbps_after_audio(target, eff_dur_s, measured)?;
+    plan.video_kbps = if segs.is_none() && opts.effects.is_empty() {
+        cap_video_kbps(
+            budget_kbps,
+            std::fs::metadata(input).map_or(u64::MAX, |m| m.len()),
+            eff_dur_s,
+        )
+    } else {
+        budget_kbps
+    };
     let audio_kbps = plan.audio_kbps;
     let mut rate = Rate::Vbr {
         kbps: plan.video_kbps,
@@ -1717,10 +1903,13 @@ fn shrink_inner(
             .decoder()
             .video()?;
         // The output has the cropped size. 4:2:0 needs even sizes.
-        let (w, h) = probe
+        let (mut w, mut h) = probe
             .crop
             .apply_to(d.width(), d.height())
             .ok_or_else(|| ShrinkError::BadInput("crop leaves no picture".into()))?;
+        if let Some((_, _, ew, eh)) = opts.effects.crop.and_then(|c| c.to_even_pixels(w, h)) {
+            (w, h) = (ew, eh);
+        }
         let (w, h) = (w & !1, h & !1);
         (plan_resolution(w, h, budget_kbps), tags)
     };
@@ -1804,6 +1993,8 @@ fn shrink_inner(
                     run_pass(
                         input,
                         &probe,
+                        opts,
+                        segs.as_deref(),
                         venc,
                         upload.as_ref(),
                         None,
@@ -1822,6 +2013,8 @@ fn shrink_inner(
                     run_pass(
                         input,
                         &probe,
+                        opts,
+                        segs.as_deref(),
                         venc2,
                         upload.as_ref(),
                         Some((output, opts.container)),
@@ -1835,6 +2028,8 @@ fn shrink_inner(
                     run_pass(
                         input,
                         &probe,
+                        opts,
+                        segs.as_deref(),
                         venc,
                         upload.as_ref(),
                         Some((output, opts.container)),
@@ -1868,8 +2063,7 @@ fn shrink_inner(
                         bytes: output_bytes,
                         target_bytes: target,
                     };
-                    let next =
-                        retry_video_kbps(kbps, target, output_bytes, measured, probe.duration_s);
+                    let next = retry_video_kbps(kbps, target, output_bytes, measured, eff_dur_s);
                     let next = match next {
                         Some(k) if retry < MAX_RETRIES => k,
                         _ => {
