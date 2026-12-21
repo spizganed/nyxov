@@ -272,13 +272,18 @@ pub fn driver_version(gpu: (u16, u16)) -> String {
     }
     #[cfg(target_os = "linux")]
     {
-        let _ = gpu;
         let read = |p: &str| {
             std::fs::read_to_string(p)
                 .map(|s| s.trim().to_string())
                 .unwrap_or_default()
         };
-        let module = ["nvidia", "amdgpu", "i915", "xe"]
+        let modules: &[&str] = match vendor_from_pci(gpu.0) {
+            Some(Vendor::Nvidia) => &["nvidia"],
+            Some(Vendor::Amd) => &["amdgpu"],
+            Some(Vendor::Intel) => &["xe", "i915"],
+            None => &["nvidia", "amdgpu", "i915", "xe"],
+        };
+        let module = modules
             .iter()
             .map(|m| read(&format!("/sys/module/{m}/version")))
             .find(|v| !v.is_empty())
