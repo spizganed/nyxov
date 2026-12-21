@@ -16,6 +16,8 @@ use crate::{EncodeError, StreamParams, init};
 /// The swscale context holds a raw pointer, so FFmpeg-next does not mark it `Send`.
 struct Scaler {
     src: Pixel,
+    src_w: u32,
+    src_h: u32,
     ctx: scaling::Context,
 }
 
@@ -28,9 +30,6 @@ pub struct Encoder {
     enc: encoder::Video,
     candidate: Candidate,
     options: EncoderOptions,
-    /// Input frame dimensions accepted by `encode` (may be larger than output).
-    src_width: u32,
-    src_height: u32,
     /// Encoded output dimensions.
     width: u32,
     height: u32,
@@ -398,8 +397,6 @@ impl Encoder {
                             enc,
                             candidate: c.clone(),
                             options: options.clone(),
-                            src_width,
-                            src_height,
                             width,
                             height,
                             input,
@@ -507,29 +504,28 @@ impl Encoder {
         if self.gpu {
             return Err(EncodeError::BadFrame("the encoder takes GPU frames".into()));
         }
-        if f.width != self.src_width || f.height != self.src_height {
-            return Err(EncodeError::BadFrame(format!(
-                "frame {}x{} does not match encoder input {}x{}",
-                f.width, f.height, self.src_width, self.src_height
-            )));
+        if f.width == 0 || f.height == 0 {
+            return Err(EncodeError::BadFrame("zero frame dimensions".into()));
         }
         let src = match owner.and_then(|o| share_frame(f, o)) {
             Some(s) => s,
             None => fill_frame(f)?,
         };
         let mut out = if src.format() == self.input
-            && self.src_width == self.width
-            && self.src_height == self.height
+            && f.width == self.width
+            && f.height == self.height
         {
             src
         } else {
             let scaler = match &mut self.scaler {
-                Some(s) if s.src == src.format() => s,
+                Some(s) if s.src == src.format() && s.src_w == f.width && s.src_h == f.height => s,
                 slot => slot.insert(Scaler {
                     src: src.format(),
+                    src_w: f.width,
+                    src_h: f.height,
                     ctx: bt709_scaler(
                         src.format(),
-                        (self.src_width, self.src_height),
+                        (f.width, f.height),
                         self.input,
                         (self.width, self.height),
                     )?,
@@ -971,5 +967,47 @@ mod tests {
             color::TransferCharacteristic::from(p.color_trc),
             color::TransferCharacteristic::BT709
         );
+    }
+
+    #[test]
+    fn encoder_scales_resized_cpu_frames() {
+        let c = Candidate {
+            encoder: "libx264",
+            backend: Backend::Software,
+            codec: Codec::H264,
+            vendor: nyxov_core::Vendor::Nvidia,
+            option_sets: vec![vec![
+                ("preset", "ultrafast".into()),
+                ("tune", "zerolatency".into()),
+            ]],
+        };
+        let mut enc = Encoder::open_scaled(&[c], PixelFormat::Bgra, 64, 64, 64, 64, 30)
+            .expect("libx264 opens");
+        let small = vec![0u8; 64 * 64 * 4];
+        let f1 = VideoFrame {
+            width: 64,
+            height: 64,
+            format: PixelFormat::Bgra,
+            pts_ns: 0,
+            planes: vec![crate::frame::Plane {
+                data: &small,
+                stride: 64 * 4,
+            }],
+        };
+        enc.encode(&f1).expect("64x64 encodes");
+        let resized = vec![0u8; 96 * 48 * 4];
+        let f2 = VideoFrame {
+            width: 96,
+            height: 48,
+            format: PixelFormat::Bgra,
+            pts_ns: 33_333_333,
+            planes: vec![crate::frame::Plane {
+                data: &resized,
+                stride: 96 * 4,
+            }],
+        };
+        enc.encode(&f2)
+            .expect("resized 96x48 scales into 64x64 encoder without BadFrame");
+        enc.finish().expect("finish succeeds");
     }
 }
