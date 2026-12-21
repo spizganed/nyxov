@@ -20,6 +20,8 @@ sudo apt-get install build-essential pkg-config clang libclang-dev \
   libwayland-dev libx11-xcb-dev libxcb-xkb-dev libva-dev
 ```
 
+The PipeWire headers must be 1.2 or newer (explicit sync). Debian 12 ships 0.3.65: take `libpipewire-0.3-dev` and `libspa-0.2-dev` from bookworm-backports, as CI does.
+
 ### Arch / CachyOS / EndeavourOS
 
 ```sh

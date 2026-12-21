@@ -11,7 +11,7 @@ This page lists what we chose, why, and what it did. It also lists what we tried
 - **Wait for the GPU before dropping a frame** (`nyxov-capture`). KWin on NVIDIA hands over buffers before the GPU finished them. We wait up to 3 ms. A 20 s test on a 165 Hz screen: 372 drops and 830 of 1200 unique frames before, 0 drops and 1196 of 1200 after (commit 3fcaeab).
 - **One frame slot per 1/fps** (`nyxov-capture::pacer`, `FramePacer`). The clip has a constant frame rate, and a frame above the target rate is dropped before any copy. A 144 or 240 Hz monitor does not flood the encoder. A 30 min soak on a 165 Hz monitor: daemon CPU 2.4 % against 6.7 to 8.6 % before, 0 drops (commit c05f06a).
 - **X11: BGRA straight to NVENC, XDamage, shared frame buffers** (`nyxov-capture::x11`). At 1080p60 with a moving window: about 7 % CPU instead of 21 % (commit cb66de6).
-- **Windows: Windows.Graphics.Capture (WGC) by default, DXGI as the fallback.** WGC is the native path, and OBS uses it too. Effect: (not measured yet as a separate A/B).
+- **Windows: Windows.Graphics.Capture (WGC) by default, DXGI as the fallback.** WGC is the native path. (OBS's automatic display capture starts with DXGI and switches to WGC only when DXGI cannot see the monitor or on a laptop on battery with two GPUs.) Effect: (not measured yet as a separate A/B).
 - **Windows: zero-copy D3D11 frames to NVENC.** Before, every drop on Windows was `channel_full`: the encode thread copied each 8 MB BGRA frame through the CPU. Now capture sends pooled D3D11 textures and the GPU copies them (commit 9b503a6). AMF, QSV, software encoding or a failed import fall back to CPU frames. Effect: (no drop count in the commit).
 
 ## Encode
