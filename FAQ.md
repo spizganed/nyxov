@@ -266,7 +266,7 @@ All benchmark numbers so far come from one PC: Ryzen 5 5600X, RTX 2060, Windows 
 
 **TL;DR:** Most current Linux desktops should work. KDE Plasma, GNOME, Hyprland, sway and Cinnamon are tested.
 
-Nyxov is developed on CachyOS with KDE Plasma. It uses standard `xdg-desktop-portal` and PipeWire, and it has an X11 capture path. It is tested on KDE Plasma 6.8, GNOME 51, Hyprland 0.57, sway 1.12 and Cinnamon 6.8 (X11), all on CachyOS with an NVIDIA GPU. Other desktops are not tested yet, so please report problems. The Linux packages bundle their own FFmpeg and need glibc 2.36+ and PipeWire 0.3.65+ (Debian 12 level). On Arch and CachyOS, use the AppImage or build the release `nyxov.PKGBUILD`, which links the FFmpeg your system has (not tested yet). Some compositors have no `GlobalShortcuts` portal. See [How do I set the save key on my desktop?](#how-do-i-set-the-save-key-on-my-desktop).
+Nyxov is developed on CachyOS with KDE Plasma. It uses standard `xdg-desktop-portal` and PipeWire, and it has an X11 capture path. It is tested on KDE Plasma 6.8, GNOME 51, Hyprland 0.57, sway 1.12 and Cinnamon 6.8 (X11), all on CachyOS with an NVIDIA GPU. Other desktops are not tested yet, so please report problems. The Linux packages bundle their own FFmpeg and need glibc 2.36+ and PipeWire 0.3.65+ (Debian 12 level). On Arch and CachyOS, use the AppImage or build the release `nyxov.PKGBUILD`, which links the FFmpeg your system has (tested on CachyOS). Some compositors have no `GlobalShortcuts` portal. See [How do I set the save key on my desktop?](#how-do-i-set-the-save-key-on-my-desktop).
 
 ### How does Nyxov work on Windows?
 

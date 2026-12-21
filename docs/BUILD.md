@@ -29,7 +29,7 @@ sudo pacman -S --needed base-devel clang pkgconf ffmpeg pipewire libva \
   libxkbcommon libxkbcommon-x11 xdg-desktop-portal
 ```
 
-You can also build and install a native Arch package directly with `makepkg -si` from `packaging/linux/aur/nyxov/` or `packaging/linux/aur/nyxov-git/` (not tested yet).
+You can also build and install a native Arch package directly with `makepkg -si` from `packaging/linux/aur/nyxov/` (tested on CachyOS) or `packaging/linux/aur/nyxov-git/` (not tested yet).
 
 ### Fedora
 
