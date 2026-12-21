@@ -356,16 +356,16 @@ impl Target {
                         iv
                     }
                 };
-                let stream = D3D11_VIDEO_PROCESSOR_STREAM {
+                let streams = [D3D11_VIDEO_PROCESSOR_STREAM {
                     Enable: true.into(),
                     pInputSurface: ManuallyDrop::new(Some(in_view)),
                     ..Default::default()
-                };
+                }];
                 // SAFETY: all COM interfaces are valid on the active device.
                 let res =
-                    unsafe { video_context.VideoProcessorBlt(processor, &*out_view, 0, &[stream]) };
-                // SAFETY: `pInputSurface` holds an owned clone; drop it after the blit.
-                drop(unsafe { ManuallyDrop::into_inner(stream.pInputSurface) });
+                    unsafe { video_context.VideoProcessorBlt(processor, &*out_view, 0, &streams) };
+                let [stream] = streams;
+                drop(ManuallyDrop::into_inner(stream.pInputSurface));
                 res?;
                 Ok(())
             })
