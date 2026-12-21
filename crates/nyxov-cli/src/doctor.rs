@@ -70,6 +70,8 @@ pub struct DoctorReport {
     pub daemon_status: String,
     /// Linux only: VA-API driver check for Intel/AMD GPUs.
     pub vaapi_driver: Option<String>,
+    /// Linux only: NVIDIA driver lines (report and warnings). Empty when the module is absent.
+    pub nvidia: Vec<String>,
 }
 
 impl DoctorReport {
@@ -113,6 +115,9 @@ impl DoctorReport {
         }
         if let Some(ref v) = self.vaapi_driver {
             let _ = writeln!(out, "VA-API driver: {v}");
+        }
+        for line in &self.nvidia {
+            let _ = writeln!(out, "{line}");
         }
         if let Some(ref pw) = self.pipewire_version {
             let _ = writeln!(out, "PipeWire: {pw}");
@@ -206,6 +211,15 @@ fn collect() -> DoctorReport {
     let vaapi_driver = check_vaapi_driver(&gpu_entries, &vaapi_driver_dirs(&env_nonempty));
 
     #[cfg(target_os = "windows")]
+    let nvidia = Vec::new();
+    #[cfg(not(target_os = "windows"))]
+    let nvidia = nvidia_lines(
+        read_trimmed("/sys/module/nvidia/version").as_deref(),
+        read_trimmed("/sys/module/nvidia_drm/parameters/modeset").as_deref(),
+        &session,
+    );
+
+    #[cfg(target_os = "windows")]
     let (pipewire_version, portal_screencast, portal_global_shortcuts) = (None, None, None);
     #[cfg(not(target_os = "windows"))]
     let (pipewire_version, portal_screencast, portal_global_shortcuts) = {
@@ -258,7 +272,48 @@ fn collect() -> DoctorReport {
         portal_global_shortcuts,
         daemon_status,
         vaapi_driver,
+        nvidia,
     }
+}
+
+/// Minimum Linux driver for the bundled NVENC API 12.1.
+#[cfg(any(not(target_os = "windows"), test))]
+const NVIDIA_MIN_DRIVER: (u32, u32, u32) = (530, 41, 3);
+
+#[cfg(any(not(target_os = "windows"), test))]
+fn read_trimmed(path: &str) -> Option<String> {
+    let s = std::fs::read_to_string(path).ok()?;
+    Some(s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+/// "580.95.05" -> (580, 95, 5). Missing minor/patch count as 0; junk is None.
+#[cfg(any(not(target_os = "windows"), test))]
+fn parse_driver_version(v: &str) -> Option<(u32, u32, u32)> {
+    let mut parts = v.trim().split('.');
+    let mut next = || parts.next().map_or(Some(0), |p| p.parse().ok());
+    let t = (next()?, next()?, next()?);
+    (parts.next().is_none() && !v.trim().is_empty()).then_some(t)
+}
+
+/// Report lines for the NVIDIA kernel module. Absent files give no lines.
+#[cfg(any(not(target_os = "windows"), test))]
+fn nvidia_lines(version: Option<&str>, modeset: Option<&str>, session: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(v) = version {
+        out.push(format!("NVIDIA driver: {v}"));
+        if parse_driver_version(v).is_some_and(|p| p < NVIDIA_MIN_DRIVER) {
+            out.push(format!(
+                "Warning: NVIDIA driver {v} is older than 530.41.03, the minimum for NVENC API 12.1. Update the driver."
+            ));
+        }
+    }
+    if let Some(m) = modeset {
+        out.push(format!("NVIDIA DRM modeset: {m}"));
+        if m == "N" && session == "wayland" {
+            out.push("Warning: nvidia_drm modeset is N on a Wayland session. Enable it with the kernel parameter nvidia-drm.modeset=1.".into());
+        }
+    }
+    out
 }
 
 #[cfg(any(not(target_os = "windows"), test))]
@@ -1497,6 +1552,30 @@ mod tests {
     }
 
     #[test]
+    fn parses_and_compares_driver_versions() {
+        assert_eq!(parse_driver_version("580.95.05"), Some((580, 95, 5)));
+        assert_eq!(parse_driver_version("620.73.04\n"), Some((620, 73, 4)));
+        assert_eq!(parse_driver_version("535"), Some((535, 0, 0)));
+        assert_eq!(parse_driver_version("junk"), None);
+        assert_eq!(parse_driver_version("580.95.05.1"), None);
+        assert_eq!(parse_driver_version(""), None);
+        assert!(parse_driver_version("525.147.05").unwrap() < NVIDIA_MIN_DRIVER);
+        assert!(parse_driver_version("530.30.02").unwrap() < NVIDIA_MIN_DRIVER);
+        assert!(parse_driver_version("530.41.03").unwrap() >= NVIDIA_MIN_DRIVER);
+    }
+
+    #[test]
+    fn nvidia_lines_report_and_warn() {
+        assert!(nvidia_lines(None, None, "wayland").is_empty());
+        let ok = nvidia_lines(Some("580.95.05"), Some("Y"), "wayland");
+        assert_eq!(ok.len(), 2);
+        let bad = nvidia_lines(Some("525.1.0"), Some("N"), "wayland");
+        assert_eq!(bad.len(), 4);
+        assert_eq!(nvidia_lines(None, Some("N"), "x11").len(), 1);
+        assert_eq!(nvidia_lines(Some("junk"), None, "x11").len(), 1);
+    }
+
+    #[test]
     fn checks_vaapi_driver_per_gpu_vendor() {
         let dir = tempfile::tempdir().unwrap();
         let dirs = vec![dir.path().to_path_buf()];
@@ -1804,6 +1883,7 @@ mod tests {
             portal_global_shortcuts: Some("available".into()),
             daemon_status: "not running".into(),
             vaapi_driver: None,
+            nvidia: Vec::new(),
         };
         let text = report.format_paste_ready();
         assert!(text.contains("Nyxov: 0.1.0"));
@@ -1867,6 +1947,7 @@ mod tests {
             portal_global_shortcuts: None,
             daemon_status: "not running".into(),
             vaapi_driver: None,
+            nvidia: Vec::new(),
         };
         let text = report.format_paste_ready();
         assert!(text.contains("Kernel: Microsoft Windows [Version 10.0.22631.4460]\n"));
