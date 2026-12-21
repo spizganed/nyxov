@@ -2348,6 +2348,80 @@ async fn save_and_share_uploads_to_a_host_and_copies_the_link(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+async fn a_chained_upload_runs_after_the_clip_is_closed(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    video_clip(&dir.path().join("clip.mkv"), 1);
+    let (url, server) = fake_host(200, "https://litter.catbox.moe/fake2.mp4\n");
+    let mut opts = options(dir.path(), cache.path());
+    opts.share_hosts.litterbox = url;
+    let (handle, app) = open_clip_with(opts, cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.press("ctrl-u", cx);
+        window.render_frame(cx);
+        window.click("share-copy", cx);
+        window.click(("share-host", 1usize), cx);
+        window.render_frame(cx);
+        window.click("share-run", cx);
+        window.render_frame(cx);
+        assert!(app.read(cx).stage().read(cx).job_source().is_some());
+        // Back to the library while the save runs.
+        window.click("nav-clips", cx);
+    })
+    .unwrap();
+    cx.update(|cx| {
+        assert_eq!(app.read(cx).page(), ui::Page::Library);
+        assert!(app.read(cx).stage().read(cx).clip().is_none());
+    });
+    wait_for(cx, handle, &app, "the link", |_, cx| {
+        cx.read_from_clipboard()
+            .and_then(|c| c.text())
+            .is_some_and(|t| t == "https://litter.catbox.moe/fake2.mp4")
+    });
+    server.join().unwrap();
+    // The message shows over the library.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("toast-text").visible());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn the_job_card_stays_with_its_clip(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    video_clip(&dir.path().join("a.mkv"), 1);
+    video_clip(&dir.path().join("b.mkv"), 1);
+    let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
+    let stage = cx.update(|cx| app.read(cx).stage().clone());
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.on_daemon(DaemonState::Running(running()), cx)
+        });
+        stage.update(cx, |s, cx| s.start_shrink(20, cx));
+    });
+    let source = cx.update(|cx| stage.read(cx).job_source().unwrap().to_path_buf());
+    // The job result only lands once the executor runs.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("job-status").visible());
+        app.update(cx, |app, cx| app.step_clip(true, cx));
+        window.render_frame(cx);
+        assert_ne!(stage.read(cx).clip().unwrap().path, source);
+        assert!(window.try_find("job-status").is_none());
+        // One job at a time.
+        assert_eq!(window.find("share").disabled(), Some(true));
+        app.update(cx, |app, cx| app.step_clip(false, cx));
+        window.render_frame(cx);
+        assert!(window.find("job-status").visible());
+        assert_eq!(stage.read(cx).job_source(), Some(source.as_path()));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 async fn running_app_picker_adds_an_app_to_the_allowlist(cx: &mut TestAppContext) {
     use nyxov_ui::running::RunningApp;
     let dir = tempfile::tempdir().unwrap();

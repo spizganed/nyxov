@@ -35,8 +35,10 @@ const JOB_BAR: gpui_kit::Pixels = gpui_kit::px(6.);
 /// How long the Clipboard tile says "Copied".
 pub(super) const COPIED_FOR: Duration = Duration::from_millis(1500);
 
-/// The running job. Only one runs at a time.
+/// The running job. Only one runs at a time. It outlives the editor: the
+/// user may leave the clip or open another one.
 pub(super) struct Job {
+    /// The clip the job was started from.
     pub(super) source: PathBuf,
     since: Instant,
     kind: JobKind,
@@ -52,6 +54,8 @@ pub(super) struct Job {
 enum JobKind {
     Export {
         cancel: Arc<AtomicBool>,
+        /// Writes over the source.
+        replace: bool,
     },
     Shrink {
         target_mb: u32,
@@ -67,7 +71,7 @@ enum JobKind {
 impl Job {
     fn cancel(&self) {
         match &self.kind {
-            JobKind::Export { cancel } | JobKind::Upload { cancel } => {
+            JobKind::Export { cancel, .. } | JobKind::Upload { cancel } => {
                 cancel.store(true, Ordering::Relaxed)
             }
             JobKind::Shrink { cancel, .. } => cancel.cancel(),
@@ -89,7 +93,13 @@ enum SaveMsg {
 }
 
 impl Stage {
+    /// Show a message over the picture. Without an open clip the app shows
+    /// it over the library.
     pub(super) fn show_snack(&mut self, error: bool, text: String, cx: &mut Context<Self>) {
+        if self.clip.is_none() {
+            cx.emit(StageEvent::Message { error, text });
+            return;
+        }
         self.snack_id += 1;
         let id = self.snack_id;
         self.snack = Some(Toast::new(id, error, text));
@@ -161,29 +171,22 @@ impl Stage {
         .detach();
     }
 
-    fn start_job(
-        &mut self,
-        kind: JobKind,
-        title: String,
-        detail: String,
-        progress: Arc<AtomicU32>,
-        task: Task<()>,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(clip) = &self.clip else {
-            return;
-        };
-        self.job = Some(Job {
-            source: clip.path.clone(),
-            since: Instant::now(),
-            kind,
-            title,
-            detail,
-            progress,
-            _task: task,
-        });
+    fn start_job(&mut self, job: Job, cx: &mut Context<Self>) {
+        self.job = Some(job);
         Self::tick_while_busy(cx);
         cx.notify();
+    }
+
+    /// The running job, when it works on the open clip.
+    pub(super) fn clip_job(&self) -> Option<&Job> {
+        let clip = self.clip.as_ref()?;
+        self.job.as_ref().filter(|j| j.source == clip.path)
+    }
+
+    /// Replace Original is writing over the open clip.
+    pub(super) fn replacing(&self) -> bool {
+        self.clip_job()
+            .is_some_and(|j| matches!(j.kind, JobKind::Export { replace: true, .. }))
     }
 
     /// The cut, mix and video effects of the editor, as `export` takes them.
@@ -261,8 +264,12 @@ impl Stage {
         let cancel = Arc::new(AtomicBool::new(false));
         let progress = Arc::new(AtomicU32::new(0));
         let task = {
-            let (input, out, cancel, progress) =
-                (source, output.clone(), cancel.clone(), progress.clone());
+            let (input, out, cancel, progress) = (
+                source.clone(),
+                output.clone(),
+                cancel.clone(),
+                progress.clone(),
+            );
             cx.spawn(async move |this, cx| {
                 let done = out.clone();
                 let msg = cx
@@ -294,11 +301,15 @@ impl Stage {
             tf("Saving · {0}", &[&file_name(&output)])
         };
         self.start_job(
-            JobKind::Export { cancel },
-            title,
-            format.label().to_string(),
-            progress,
-            task,
+            Job {
+                source,
+                since: Instant::now(),
+                kind: JobKind::Export { cancel, replace },
+                title,
+                detail: format.label().to_string(),
+                progress,
+                _task: task,
+            },
             cx,
         );
     }
@@ -311,12 +322,14 @@ impl Stage {
         then: Then,
         cx: &mut Context<Self>,
     ) {
-        if self.job.take().is_none() {
+        // The user may have opened another clip since.
+        let showing = self.clip_job().is_some();
+        let Some(job) = self.job.take() else {
             return;
-        }
+        };
         // The player shows the clip again: the new content after a
         // replace, the old one on Windows where it had to close.
-        if replace {
+        if replace && showing {
             if matches!(msg, SaveMsg::Done) {
                 self.reload(cx);
             } else {
@@ -331,7 +344,7 @@ impl Stage {
                 if replace {
                     self.show_snack(false, t("Original replaced").into(), cx);
                 } else {
-                    self.after(output, then, cx);
+                    self.after(&job.source, output, then, cx);
                 }
             }
             SaveMsg::Cancelled => {
@@ -353,9 +366,9 @@ impl Stage {
         }
     }
 
-    /// The file of Save & Share is ready: copy it, then upload it. Without
-    /// either, say where it went.
-    pub(super) fn after(&mut self, path: &Path, then: Then, cx: &mut Context<Self>) {
+    /// The file of Save & Share for the clip `source` is ready: copy it, then
+    /// upload it. Without either, say where it went.
+    pub(super) fn after(&mut self, source: &Path, path: &Path, then: Then, cx: &mut Context<Self>) {
         if then.copy {
             let p = path.to_path_buf();
             let quiet = then.host.is_some();
@@ -377,7 +390,7 @@ impl Stage {
             .detach();
         }
         match then.host {
-            Some(host) => self.start_upload(path, host, cx),
+            Some(host) => self.start_upload(source, path, host, cx),
             None if !then.copy => self.show_saved(path, cx),
             None => {}
         }
@@ -434,7 +447,8 @@ impl Stage {
         let Some(clip) = &self.clip else {
             return;
         };
-        let input = clip.path.clone();
+        let source = clip.path.clone();
+        let input = source.clone();
         let edit = self.shrink_edit();
         let cancel = ShrinkCancel::default();
         let progress = Arc::new(AtomicU32::new(0.0_f32.to_bits()));
@@ -464,15 +478,19 @@ impl Stage {
             t("Fast (GPU)")
         };
         self.start_job(
-            JobKind::Shrink {
-                target_mb,
-                edit,
-                cancel,
+            Job {
+                source,
+                since: Instant::now(),
+                kind: JobKind::Shrink {
+                    target_mb,
+                    edit,
+                    cancel,
+                },
+                title: tf("Shrinking · {0}", &[&target_label(target_mb)]),
+                detail: detail.to_string(),
+                progress,
+                _task: task,
             },
-            tf("Shrinking · {0}", &[&target_label(target_mb)]),
-            detail.to_string(),
-            progress,
-            task,
             cx,
         );
     }
@@ -486,7 +504,7 @@ impl Stage {
         let error = match result {
             Ok(Response::Shrunk(path)) => {
                 cx.emit(StageEvent::Created { path: path.clone() });
-                self.after(&path, then, cx);
+                self.after(&job.source, &path, then, cx);
                 return;
             }
             Ok(Response::Error(e)) => {
@@ -513,8 +531,15 @@ impl Stage {
         self.show_snack(true, error, cx);
     }
 
-    /// Upload `path` to a link host; the link goes to the clipboard.
-    pub(super) fn start_upload(&mut self, path: &Path, host: ShareHost, cx: &mut Context<Self>) {
+    /// Upload `path`, made from the clip `source`, to a link host; the link
+    /// goes to the clipboard.
+    pub(super) fn start_upload(
+        &mut self,
+        source: &Path,
+        path: &Path,
+        host: ShareHost,
+        cx: &mut Context<Self>,
+    ) {
         if self.job.is_some() {
             return;
         }
@@ -544,11 +569,15 @@ impl Stage {
         };
         let bytes = std::fs::metadata(path).map_or(0, |m| m.len());
         self.start_job(
-            JobKind::Upload { cancel },
-            tf("Uploading to {0}", &[&host.name()]),
-            format_size(bytes),
-            progress,
-            task,
+            Job {
+                source: source.to_path_buf(),
+                since: Instant::now(),
+                kind: JobKind::Upload { cancel },
+                title: tf("Uploading to {0}", &[&host.name()]),
+                detail: format_size(bytes),
+                progress,
+                _task: task,
+            },
             cx,
         );
     }

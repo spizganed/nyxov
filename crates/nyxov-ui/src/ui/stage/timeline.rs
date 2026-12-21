@@ -59,7 +59,7 @@ impl Stage {
         let tolerance = size::HANDLE_HIT.as_f32() / width;
         let duration = self.duration();
         let clicked = duration.mul_f32(at.clamp(0.0, 1.0));
-        let busy = self.job.is_some();
+        let busy = self.clip_job().is_some();
         let grabbed = self.trim().filter(|_| !ruler && !busy).and_then(|t| {
             if let Some(handle) = edit::pick_handle(&t, at, tolerance) {
                 let (a, b) = t.fractions();
@@ -171,7 +171,7 @@ impl Stage {
         let ready = self.is_ready() && ed.trim.is_some();
         let loaded = ed.strip.iter().all(Option::is_some);
         let (a, b) = ed.trim.as_ref().map_or((0.0, 1.0), |t| t.fractions());
-        let busy = self.job.is_some();
+        let busy = self.clip_job().is_some();
         // (start, end, active, movable) of each kept part.
         let seg_fracs: Vec<(f32, f32, bool, bool)> = ed.trim.as_ref().map_or_else(Vec::new, |t| {
             (0..t.segments().len())

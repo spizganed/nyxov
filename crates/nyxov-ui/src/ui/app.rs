@@ -282,6 +282,9 @@ impl NyxovApp {
                     }
                 }
                 StageEvent::CancelRename => this.cancel_rename(window, cx),
+                StageEvent::Message { error, text } => {
+                    this.show_toast(*error, text.clone(), None, cx)
+                }
                 StageEvent::PrevClip => this.step_clip(false, cx),
                 StageEvent::NextClip => this.step_clip(true, cx),
                 StageEvent::ToggleDefaultMute(title) => {

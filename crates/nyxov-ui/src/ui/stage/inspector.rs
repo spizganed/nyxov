@@ -356,7 +356,7 @@ impl Stage {
         look: &Look,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let busy = self.job.is_some();
+        let busy = self.clip_job().is_some();
         let alt = (ix < MUTE_KEYS).then_some(ix + 1);
         let (tip, icon) = match (mix.muted, alt) {
             (true, Some(n)) => (tf("Unmute {0} (Alt+{1})", &[&title, &n]), VOLUME_X),
@@ -496,7 +496,7 @@ impl Stage {
     /// The bottom box: the estimate, the split Save ▾ and Save & Share;
     /// the job card while a job runs.
     fn render_export_box(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
-        let body: AnyElement = match &self.job {
+        let body: AnyElement = match self.clip_job() {
             Some(job) => self.render_job(job, look, cx),
             None => self.render_save_buttons(look, cx).into_any_element(),
         };
@@ -574,8 +574,12 @@ impl Stage {
                     .w_full()
                     .icon(Icon::new(Lucide::Upload))
                     .label(t("Save & Share"))
-                    .tooltip(t("Save & Share (Ctrl+U)"))
-                    .disabled(failed || !self.is_ready())
+                    .tooltip(if self.job.is_some() {
+                        t("Wait until the current save, shrink or upload ends.")
+                    } else {
+                        t("Save & Share (Ctrl+U)")
+                    })
+                    .disabled(failed || !self.is_ready() || self.job.is_some())
                     .on_click(cx.listener(|this, _, _, cx| this.open_upload(cx))),
             )
     }

@@ -120,6 +120,8 @@ pub enum StageEvent {
     ToggleDefaultMute(String),
     /// Escape in the rename field.
     CancelRename,
+    /// The result of a job whose clip is closed.
+    Message { error: bool, text: String },
 }
 
 struct Bench {
@@ -615,6 +617,11 @@ impl Stage {
         self.position = Duration::ZERO;
         self.stats.set(PlayStats::default());
         self.shrink_error = None;
+        // Back on a clip that Replace Original still writes over: Windows
+        // cannot replace an open file. The end of the job opens it.
+        if cfg!(windows) && self.replacing() {
+            self.release_file(cx);
+        }
         cx.notify();
     }
 
@@ -1073,7 +1080,7 @@ impl Stage {
 
     /// Change the trim with `f`, kept for Undo when it changed something.
     fn edit_trim(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Trim) -> bool) {
-        if self.job.is_some() {
+        if self.clip_job().is_some() {
             return;
         }
         let Some(ed) = self.editor.as_mut() else {
@@ -1130,7 +1137,7 @@ impl Stage {
 
     /// Step the trim back (`redo` false) or forward through its history.
     pub fn undo_trim(&mut self, redo: bool, cx: &mut Context<Self>) {
-        if self.job.is_some() {
+        if self.clip_job().is_some() {
             return;
         }
         let Some(ed) = self.editor.as_mut() else {
@@ -1235,7 +1242,7 @@ impl Stage {
         let done = if self.modal.is_some() {
             self.modal = None;
             true
-        } else if self.job.is_some() {
+        } else if self.clip_job().is_some() {
             self.cancel_job(cx);
             true
         } else if self.snack.as_ref().is_some_and(|s| !s.leaving) {
@@ -1470,7 +1477,7 @@ impl Stage {
     /// Split works here: the playhead is inside a kept part with room.
     fn can_split(&self) -> bool {
         self.phase == Phase::Ready
-            && self.job.is_none()
+            && self.clip_job().is_none()
             && !self.fullscreen
             && self
                 .editor
@@ -1830,7 +1837,7 @@ impl Stage {
             (IconName::Play, t("Play (Space)"))
         };
         let trim = self.trim();
-        let busy = self.job.is_some();
+        let busy = self.clip_job().is_some();
         let editable = ready && !busy && trim.is_some() && !self.fullscreen;
         let can_split = self.can_split();
         let (can_undo, can_redo) = self

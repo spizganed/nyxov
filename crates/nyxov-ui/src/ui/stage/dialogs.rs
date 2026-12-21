@@ -254,7 +254,7 @@ impl Stage {
             self.start_export(self.share.format, false, then, cx);
         } else if let Some(path) = self.clip.as_ref().map(|c| c.path.clone()) {
             self.modal = None;
-            self.after(&path, then, cx);
+            self.after(&path, &path, then, cx);
         }
         cx.notify();
     }
