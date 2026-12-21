@@ -101,9 +101,6 @@ pub fn prune(dir: &Path, clips: &[Clip]) {
 pub fn make_meta(dir: &Path, clip: &Clip) -> ClipMeta {
     // Sets FFmpeg's log level before the first probe.
     media::init();
-    // The pool thread yields to the game and the UI. Set once per thread.
-    thread_local!(static LOW: () = nyxov_core::debug::background_thread());
-    LOW.with(|()| ());
     let out = cache_path(dir, clip);
     let dur_file = out.with_extension("dur");
     let game_file = out.with_extension("game");
