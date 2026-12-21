@@ -29,8 +29,8 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0, D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC,
     D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0, D3D11_VIDEO_PROCESSOR_STREAM,
     D3D11_VIDEO_USAGE_PLAYBACK_NORMAL, D3D11_VPIV_DIMENSION_TEXTURE2D,
-    D3D11_VPOV_DIMENSION_TEXTURE2D, ID3D11Resource, ID3D11Texture2D, ID3D11VideoContext,
-    ID3D11VideoDevice, ID3D11VideoProcessor, ID3D11VideoProcessorEnumerator,
+    D3D11_VPOV_DIMENSION_TEXTURE2D, ID3D11Device, ID3D11Resource, ID3D11Texture2D,
+    ID3D11VideoContext, ID3D11VideoDevice, ID3D11VideoProcessor, ID3D11VideoProcessorEnumerator,
     ID3D11VideoProcessorInputView, ID3D11VideoProcessorOutputView,
 };
 use windows::core::Interface;
@@ -77,19 +77,26 @@ unsafe extern "C" fn pick_d3d11_format(
     }
 }
 
+/// GPUI's device, made safe to share with FFmpeg's decode thread. Call it on
+/// the UI thread before a decoder opens: a GPUI context call that already
+/// runs takes no lock.
+pub fn protect_device() -> Option<ID3D11Device> {
+    let (dev, _) = d3d11_device()?;
+    if let Ok(mt) = dev.cast::<ID3D10Multithread>() {
+        // SAFETY: valid ID3D10Multithread interface on GPUI's D3D11 device.
+        let _ = unsafe { mt.SetMultithreadProtected(true) };
+    }
+    Some(dev)
+}
+
 /// Attach GPUI's own `ID3D11Device` to `ctx` for D3D11VA hardware decoding, so
 /// decoded frames live on the renderer's device and can be blitted directly.
 pub fn attach_d3d11va(ctx: &mut codec::context::Context) -> Option<Pixel> {
     if !enabled() {
         return None;
     }
-    let (dev, _) = d3d11_device()?;
-    // Enable D3D11 multithread protection so FFmpeg's decode thread and GPUI's
-    // render thread can safely share the device.
-    if let Ok(mt) = dev.cast::<ID3D10Multithread>() {
-        // SAFETY: valid ID3D10Multithread interface on GPUI's D3D11 device.
-        let _ = unsafe { mt.SetMultithreadProtected(true) };
-    }
+    // Again: GPUI may have a new device since the decoder thread started.
+    let dev = protect_device()?;
     // SAFETY: `ctx` is an unopened codec context we own; `dev.into_raw()` hands
     // an owned COM reference to FFmpeg's `AVD3D11VADeviceContext`, which releases
     // it when `hw_device_ctx` is freed.

@@ -796,6 +796,10 @@ impl Decoder {
         let (event_tx, events) = bounded(QUEUE);
         let done = std::sync::Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
         let done_bg = std::sync::Arc::clone(&done);
+        #[cfg(target_os = "windows")]
+        if crate::video_gpu::enabled() {
+            crate::video_gpu::protect_device();
+        }
         let thread = std::thread::Builder::new()
             .name("nyxov-ui-decode".into())
             .spawn(move || {
