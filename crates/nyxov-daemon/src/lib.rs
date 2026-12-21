@@ -952,10 +952,25 @@ impl Daemon {
                 if let Some(g) = &game {
                     tags.push(("game", g));
                 }
-                nyxov_encode::save_tagged(&snap, &streams, &path, c, &tags).map_err(|e| {
-                    let _ = std::fs::remove_file(&path);
-                    format!("save failed: {e}")
-                })?;
+                // Write to a hidden `.part` file and rename it over the reserved
+                // name when done. The guard removes both files on an error or a
+                // panic, so a clip never shows up half written.
+                struct Cleanup(PathBuf, PathBuf, bool);
+                impl Drop for Cleanup {
+                    fn drop(&mut self) {
+                        if !self.2 {
+                            let _ = std::fs::remove_file(&self.0);
+                            let _ = std::fs::remove_file(&self.1);
+                        }
+                    }
+                }
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                let part = path.with_file_name(format!(".part-{name}"));
+                let mut guard = Cleanup(path.clone(), part.clone(), false);
+                nyxov_encode::save_tagged(&snap, &streams, &part, c, &tags)
+                    .map_err(|e| format!("save failed: {e}"))?;
+                std::fs::rename(&part, &path).map_err(|e| format!("save failed: {e}"))?;
+                guard.2 = true;
                 Ok(path)
             })
             .map_err(|e| format!("save thread: {e}"))?;
