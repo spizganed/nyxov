@@ -1255,6 +1255,24 @@ fn video_loop(
             last_trim = Instant::now();
         }
         if last_drop_log.elapsed() >= DROP_LOG_PERIOD {
+            // Idle-screen-tolerant capture liveness check: static screens
+            // legitimately send no frames, so only fail when the backend
+            // thread actually stopped running.
+            if let Some(c) = capture {
+                let g = lock(c);
+                if !g.is_running() {
+                    let cause = g.take_error();
+                    drop(g);
+                    if matches!(cause, Some(CaptureError::ShareEnded)) {
+                        flags.share_ended.store(true, Ordering::Relaxed);
+                    }
+                    let cause = cause
+                        .map_or_else(|| "capture thread exited".to_string(), |e| e.to_string());
+                    log::error!("video: capture stopped (backend not running): {cause}");
+                    flags.failed.store(true, Ordering::Relaxed);
+                    return;
+                }
+            }
             let now = drop_counts(flags, capture);
             if let Some(r) = drop_report(&logged_drops, &now) {
                 log::warn!(
