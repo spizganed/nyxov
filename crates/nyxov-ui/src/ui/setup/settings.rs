@@ -250,7 +250,7 @@ impl Setup {
                 BufferStorage::Ram => 0,
                 BufferStorage::Disk => 1,
             }),
-            size::SEGMENT_MID_W,
+            size::SEGMENT_XWIDE_W,
             look,
             move |ix, _, cx| {
                 let value = match ix {

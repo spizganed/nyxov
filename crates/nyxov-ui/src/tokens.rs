@@ -436,6 +436,9 @@ pub mod size {
     pub const SEGMENT_WIDE_W: Rems = rems(6.75);
     /// A segment of the replay length and frame rate controls ("Custom").
     pub const SEGMENT_MID_W: Rems = rems(5.5);
+    /// A segment of the buffer storage control ("RAM (recommended)" is
+    /// long in every language).
+    pub const SEGMENT_XWIDE_W: Rems = rems(7.5);
     /// A segment of the capture mode control ("Specific apps").
     pub const PROVIDER_W: Rems = rems(8.);
     /// A theme segment of Appearance.
