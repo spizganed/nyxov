@@ -271,6 +271,8 @@ pub fn uninstall(appimage: &Path) -> Result<(), String> {
     ]);
     let bin_dir = Path::new(&home).join(".local/bin");
     let files = remove_files(config_home, &data_home, &bin_dir, appimage);
+    #[cfg(target_os = "linux")]
+    nyxov_core::nvidia_profile::remove();
     systemctl(&["daemon-reload"]);
     files
         .and_then(|()| remove(appimage))

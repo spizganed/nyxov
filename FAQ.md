@@ -247,6 +247,12 @@ On Windows 11 in Counter-Strike 2, Nyxov and OBS Studio 33 cost about the same F
 
 An older round (Nyxov 0.1.0, Valorant) measured the others: SteelSeries GG Moments 1897 MB, Medal.tv 1525 MB, NVIDIA App 892 MB. Those runs used another game and setup, so compare them with care. The method and all numbers are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
+### What is the NVIDIA profile file Nyxov writes on Linux?
+
+**TL;DR:** Nyxov writes one small file so your NVIDIA card keeps its full memory clock while it records. Turn it off with `nvidia_keep_p0 = false`.
+
+Recording uses CUDA, and the driver then drops the card from performance state P0 to P2 (memory 6801 instead of 7000 MHz on our RTX 2060). The file `~/.nv/nvidia-application-profiles-rc.d/20-nyxov-cuda-no-stable-perf-limit` tells the driver not to do that. In CS2 it cut the cost from -9.9 % to -8.6 % FPS and added about 0.2 W at idle ([docs/BENCHMARKS.md](docs/BENCHMARKS.md)). Only the proprietary NVIDIA driver reads it, and the rule matches only the `nyxov-daemon` process. To turn it off, set `nvidia_keep_p0 = false` under `[encode]` in `config.toml`; Nyxov removes the file at the next start and on uninstall. Laptops and battery use are (not tested yet).
+
 ## 6. Graphics cards and systems
 
 ### Which GPUs are supported?

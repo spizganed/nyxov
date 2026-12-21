@@ -310,11 +310,19 @@ fn collect() -> DoctorReport {
     #[cfg(target_os = "windows")]
     let nvidia = Vec::new();
     #[cfg(not(target_os = "windows"))]
-    let nvidia = nvidia_lines(
-        read_trimmed("/sys/module/nvidia/version").as_deref(),
-        read_trimmed("/sys/module/nvidia_drm/parameters/modeset").as_deref(),
-        &session,
-    );
+    let nvidia = {
+        let mut lines = nvidia_lines(
+            read_trimmed("/sys/module/nvidia/version").as_deref(),
+            read_trimmed("/sys/module/nvidia_drm/parameters/modeset").as_deref(),
+            &session,
+        );
+        #[cfg(target_os = "linux")]
+        lines.push(format!(
+            "NVIDIA P0 profile: {}",
+            nyxov_core::nvidia_profile::status()
+        ));
+        lines
+    };
 
     #[cfg(target_os = "windows")]
     let (pipewire_version, portal_screencast, portal_global_shortcuts) = (None, None, None);

@@ -178,7 +178,7 @@ impl Default for HotkeyConfig {
 
 /// Encoder settings that replace the GPU profile `[recommended]` values.
 /// A key that is not set keeps the profile value.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EncodeOverrides {
     /// `h264`, `hevc` or `av1`.
@@ -198,6 +198,31 @@ pub struct EncodeOverrides {
     /// one (RX 6400, RX 6500 XT). Costs CPU time.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub software: bool,
+    /// Linux, NVIDIA driver: install an app profile that keeps the GPU in
+    /// P0 while the daemon's CUDA context lives.
+    #[serde(skip_serializing_if = "is_true")]
+    pub nvidia_keep_p0: bool,
+}
+
+fn is_true(b: &bool) -> bool {
+    *b
+}
+
+impl Default for EncodeOverrides {
+    fn default() -> Self {
+        Self {
+            codec: None,
+            rate_control: None,
+            quality: None,
+            bitrate_kbps: None,
+            preset: None,
+            b_frames: None,
+            keyframe_interval_sec: None,
+            fps: None,
+            software: false,
+            nvidia_keep_p0: true,
+        }
+    }
 }
 
 impl EncodeOverrides {
@@ -598,6 +623,7 @@ fn known_keys(table: &str) -> &'static [&'static str] {
             "keyframe_interval_sec",
             "fps",
             "software",
+            "nvidia_keep_p0",
         ],
         "debug" => &[
             "capture",
@@ -1121,6 +1147,7 @@ mod tests {
                 keyframe_interval_sec: Some(1),
                 fps: Some(30),
                 software: true,
+                nvidia_keep_p0: false,
             },
             debug: DebugConfig {
                 capture: Some("dxgi".into()),

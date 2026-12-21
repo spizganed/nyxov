@@ -15,6 +15,8 @@ pub mod launcher;
 pub mod legacy;
 pub mod limit;
 pub mod logger;
+#[cfg(target_os = "linux")]
+pub mod nvidia_profile;
 pub mod profile;
 pub mod redact;
 pub mod report;

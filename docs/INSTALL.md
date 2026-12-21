@@ -185,6 +185,7 @@ bitrate_kbps = 40000
 # b_frames = 2
 # keyframe_interval_sec = 2
 # fps = 60
+# nvidia_keep_p0 = false   # Linux, NVIDIA: skip the app profile that keeps the GPU in P0 (default true)
 ```
 
 GPU profiles in `profiles/gpus/` set the defaults for `buffer_seconds` and `[encode]`. Any omitted key inherits from the resolved profile; any key you set overrides it.

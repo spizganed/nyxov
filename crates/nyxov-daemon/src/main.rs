@@ -102,6 +102,10 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // Before any encoder probe or CUDA init in this process: the driver
+    // reads the profile when the CUDA context is created.
+    #[cfg(target_os = "linux")]
+    nyxov_core::nvidia_profile::apply(config.encode.nvidia_keep_p0);
     // The whole config: capture, audio, hotkey, profile and `[encode]`
     // overrides. It holds no secret.
     log::info!("config: {config:?}");
