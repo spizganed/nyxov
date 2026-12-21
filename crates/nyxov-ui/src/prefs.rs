@@ -3,7 +3,7 @@
 //! The daemon reads only `language` (`nyxov_core::i18n::ui_language`). A
 //! missing file or key gives the default. A bad file gives the defaults, one log line and a `ui.toml.bak` copy.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -71,7 +71,7 @@ pub struct Prefs {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mic_device: Option<String>,
     /// Starred clip file names (e.g. `Nyxov_2026-12-11_17-48-26.mkv`).
-    pub starred: Vec<String>,
+    pub starred: BTreeSet<String>,
     /// Audio track titles that start muted by default in the editor (case-insensitive).
     pub muted_tracks: Vec<String>,
     /// Editor volume in percent per track title (lowercase). A track not
@@ -105,7 +105,7 @@ impl Default for Prefs {
             start_with_system: true,
             close_action: None,
             mic_device: None,
-            starred: Vec::new(),
+            starred: BTreeSet::new(),
             muted_tracks: Vec::new(),
             track_gains: BTreeMap::new(),
             shortcuts: BTreeMap::new(),
@@ -189,7 +189,9 @@ impl Prefs {
     }
 
     pub fn is_starred(&self, path: &Path) -> bool {
-        Self::star_key(path).is_some_and(|k| self.starred.iter().any(|s| s == &k))
+        // No allocation for a UTF-8 name.
+        path.file_name()
+            .is_some_and(|n| self.starred.contains(n.to_string_lossy().as_ref()))
     }
 
     /// Toggle starred state for `path`. Returns the new starred state.
@@ -197,11 +199,10 @@ impl Prefs {
         let Some(key) = Self::star_key(path) else {
             return false;
         };
-        if let Some(pos) = self.starred.iter().position(|s| s == &key) {
-            self.starred.remove(pos);
+        if self.starred.remove(&key) {
             false
         } else {
-            self.starred.push(key);
+            self.starred.insert(key);
             true
         }
     }
@@ -211,8 +212,8 @@ impl Prefs {
         let (Some(old), Some(new)) = (Self::star_key(from), Self::star_key(to)) else {
             return;
         };
-        if let Some(slot) = self.starred.iter_mut().find(|s| **s == old) {
-            *slot = new;
+        if self.starred.remove(&old) {
+            self.starred.insert(new);
         }
     }
 
@@ -265,6 +266,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn star_lookup_toggle_and_rename() {
+        let mut p = Prefs::default();
+        let (a, b) = (Path::new("/x/a.mkv"), Path::new("/y/b.mkv"));
+        assert!(!p.is_starred(a));
+        assert!(p.toggle_star(a));
+        assert!(p.is_starred(Path::new("/other/dir/a.mkv")));
+        p.rename_star(a, b);
+        assert!((p.is_starred(b), p.is_starred(a)) == (true, false));
+        assert!(!p.toggle_star(b));
+        assert!(p.starred.is_empty());
+    }
+
+    #[test]
     fn bad_value_keeps_the_rest() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("ui.toml");
@@ -274,7 +288,7 @@ mod tests {
         )
         .unwrap();
         let p = Prefs::load(&path);
-        assert_eq!(p.starred, vec!["a.mkv".to_string()]);
+        assert_eq!(p.starred, BTreeSet::from(["a.mkv".to_string()]));
         assert_eq!(p.volume, 100);
         assert_eq!(p.theme, ThemeName::default());
         assert_eq!(p.close_action, None);
@@ -300,7 +314,7 @@ mod tests {
             start_with_system: false,
             close_action: Some(CloseAction::Tray),
             mic_device: Some("alsa_input.usb-mic".into()),
-            starred: vec!["clip.mkv".into()],
+            starred: ["clip.mkv".to_string()].into(),
             muted_tracks: vec!["Spotify".into()],
             track_gains: [("mic".to_string(), 40)].into(),
             hidden_notices: vec!["bare-key".into()],
@@ -355,7 +369,7 @@ mod tests {
             theme: ThemeName::Light,
             accent: "#FFFFFF".into(),
             close_action: Some(CloseAction::Quit),
-            starred: vec!["a.mkv".into()],
+            starred: ["a.mkv".to_string()].into(),
             volume: 40,
             ..Prefs::default()
         };
