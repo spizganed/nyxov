@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use gpui_kit::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -557,7 +557,84 @@ impl NyxovApp {
             }
             app.open_path(&path, cx);
         }
+        if app.opts.bench_library {
+            app.bench_library(window, cx);
+        }
         app
+    }
+
+    /// `--bench-library`: time the scan, the thumbnails, a scroll to the end
+    /// and a search, print `bench-library: <phase> <value>`, then quit. The
+    /// "stall" is the longest wait of a 1 ms timer on the UI thread.
+    fn bench_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let t0 = Instant::now();
+        cx.spawn_in(window, async move |this, cx| {
+            let out = |k: &str, v: String| eprintln!("bench-library: {k} {v}");
+            let ms = |d: Duration| format!("{:.1}", d.as_secs_f64() * 1e3);
+            let (mut scan, mut stall, mut last) = (false, Duration::ZERO, Instant::now());
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(1))
+                    .await;
+                stall = stall.max(last.elapsed());
+                last = Instant::now();
+                let Ok((ready, n, (queued, done, _))) = this.read_with(cx, |t, _| {
+                    (t.library != Library::Loading, t.clips.len(), t.thumb_counts)
+                }) else {
+                    return;
+                };
+                if ready && !scan {
+                    scan = true;
+                    out("clips", n.to_string());
+                    out("scan_ms", ms(t0.elapsed()));
+                }
+                if ready && (n == 0 || (queued > 0 && done >= queued)) {
+                    break;
+                }
+            }
+            out("thumbs_ms", ms(t0.elapsed()));
+            out("thumb_stall_ms", ms(stall));
+            out("rss_after_load", rss());
+            let lines = this.read_with(cx, |t, _| t.grid_lines.len()).unwrap_or(0);
+            let (start, mut worst) = (Instant::now(), Duration::ZERO);
+            for line in (0..lines).step_by(3) {
+                let (tx, rx) = async_channel::bounded(1);
+                let t = Instant::now();
+                let _ = cx.update(|window, app| {
+                    let _ = this.update(app, |t, cx| {
+                        let to = ListOffset {
+                            item_ix: line,
+                            offset_in_item: px(0.),
+                        };
+                        t.grid_list.scroll_to(to);
+                        cx.notify();
+                    });
+                    window.on_next_frame(move |_, _| {
+                        let _ = tx.try_send(());
+                    });
+                });
+                let _ = rx.recv().await;
+                worst = worst.max(t.elapsed());
+            }
+            out("scroll_ms", ms(start.elapsed()));
+            out("scroll_worst_frame_ms", ms(worst));
+            out("rss_after_scroll", rss());
+            let t = Instant::now();
+            let _ = this.update(cx, |t, cx| {
+                t.query = "a".into();
+                t.refilter(cx);
+            });
+            let (tx, rx) = async_channel::bounded(1);
+            let _ = cx.update(|window, _| {
+                window.on_next_frame(move |_, _| {
+                    let _ = tx.try_send(());
+                });
+            });
+            let _ = rx.recv().await;
+            out("filter_ms", ms(t.elapsed()));
+            let _ = cx.update(|_, app| app.quit());
+        })
+        .detach();
     }
 
     pub fn clips(&self) -> &[Clip] {
@@ -4606,4 +4683,17 @@ impl gpui_kit::Focusable for NyxovApp {
     fn focus_handle(&self, _: &gpui_kit::App) -> FocusHandle {
         self.focus.clone()
     }
+}
+
+/// `VmRSS` and `VmHWM` of this process (Linux only).
+fn rss() -> String {
+    let Ok(s) = std::fs::read_to_string("/proc/self/status") else {
+        return "n/a".into();
+    };
+    let kb = |k: &str| {
+        s.lines()
+            .find_map(|l| l.strip_prefix(k)?.split_whitespace().next())
+            .unwrap_or("?")
+    };
+    format!("{} kB (peak {} kB)", kb("VmRSS:"), kb("VmHWM:"))
 }

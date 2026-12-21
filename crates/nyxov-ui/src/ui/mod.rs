@@ -147,6 +147,8 @@ pub struct AppOptions {
     pub background: bool,
     pub open: Option<PathBuf>,
     pub bench: Option<Duration>,
+    /// `--bench-library`: measure the clip library and quit.
+    pub bench_library: bool,
     /// How this copy was installed. It decides if the app updates itself.
     pub install: InstallKind,
     /// The release API root. `None` makes no request (tests).
@@ -180,6 +182,7 @@ impl AppOptions {
             background: true,
             open: None,
             bench: None,
+            bench_library: false,
             install: InstallKind::detect_here(),
             update_api: Some(update::API.to_string()),
             update_key: update::UPDATE_KEY.to_vec(),

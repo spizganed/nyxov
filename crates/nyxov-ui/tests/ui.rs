@@ -38,6 +38,7 @@ fn options(save_dir: &Path, cache: &Path) -> AppOptions {
         background: false,
         open: None,
         bench: None,
+        bench_library: false,
         install: InstallKind::Other,
         update_api: None,
         update_key: test_key_public(),

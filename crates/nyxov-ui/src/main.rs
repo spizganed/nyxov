@@ -7,9 +7,11 @@ use std::time::Duration;
 use nyxov_ui::AppOptions;
 
 const USAGE: &str = "usage: nyxov-ui [--open <clip>] [--bench <seconds>]
+                  [--bench-library <dir>]
 
   --open <clip>      open a clip at start
-  --bench <seconds>  play the opened clip, print player numbers, then quit";
+  --bench <seconds>  play the opened clip, print player numbers, then quit
+  --bench-library <dir>  load <dir> as the library, scroll and search it, print numbers, quit";
 
 fn main() -> ExitCode {
     nyxov_ui::startup_mark("main");
@@ -40,6 +42,16 @@ fn main() -> ExitCode {
                 Some(secs) => opts.bench = Some(Duration::from_secs(secs)),
                 None => return usage(),
             },
+            "--bench-library" => match args.next() {
+                Some(dir) => {
+                    opts.save_dir = PathBuf::from(dir);
+                    opts.bench_library = true;
+                    // Measure only: no daemon, no prefs write, no update check.
+                    (opts.background, opts.prefs_path, opts.update_api) = (false, None, None);
+                    opts.first_launch = false;
+                }
+                None => return usage(),
+            },
             "-h" | "--help" => {
                 println!("{USAGE}");
                 return ExitCode::SUCCESS;
@@ -56,7 +68,7 @@ fn main() -> ExitCode {
         DisplayAwake::keep()
     });
     #[cfg(target_os = "windows")]
-    if opts.bench.is_none() && focus_running_instance() {
+    if opts.bench.is_none() && !opts.bench_library && focus_running_instance() {
         return ExitCode::SUCCESS;
     }
     let _crash_marker = nyxov_core::crash::begin("nyxov-ui");
