@@ -75,15 +75,24 @@ const DEVICE_TS_TOLERANCE_NS: i64 = 100_000_000;
 /// The device timestamp `device_ns` is more exact, and wins when it agrees
 /// with that estimate within [`DEVICE_TS_TOLERANCE_NS`]. A full buffer may
 /// hold old data (the reader stalled and the device dropped the newer
-/// data), so then a device timestamp from the past wins too, and the mixer
-/// drops the late part. Else the estimate wins: a device timestamp far off
+/// data), so then a device timestamp from the past wins too, if it is no
+/// older than the buffer plus [`DEVICE_TS_TOLERANCE_NS`]; the mixer drops
+/// the late part. Else the estimate wins: a device timestamp far off
 /// the buffer level is wrong, and trusting it would place the audio at a
 /// wrong time or drop fresh audio as late.
 pub fn packet_pts_ns(device_ns: Option<i64>, queued: u32, capacity: u32, now: i64) -> i64 {
     let estimate = now - i64::from(queued) * 1_000_000_000 / i64::from(mixer::SAMPLE_RATE);
     match device_ns {
         Some(ts) if (ts - estimate).abs() <= DEVICE_TS_TOLERANCE_NS => ts,
-        Some(ts) if queued >= capacity && ts <= now => ts,
+        Some(ts)
+            if queued >= capacity
+                && ts <= now
+                && now - ts
+                    <= i64::from(capacity) * 1_000_000_000 / i64::from(mixer::SAMPLE_RATE)
+                        + DEVICE_TS_TOLERANCE_NS =>
+        {
+            ts
+        }
         _ => estimate,
     }
 }
@@ -134,11 +143,18 @@ mod tests {
 
     #[test]
     fn a_full_buffer_keeps_its_old_timestamps() {
-        // After a 2 s stall the buffer holds old audio: it stays old (the
-        // mixer drops it) instead of landing at `now`.
+        // A stalled reader: the buffer holds old audio, within the buffer
+        // length plus tolerance. It stays old (the mixer drops it) instead
+        // of landing at `now`.
         assert_eq!(
-            packet_pts_ns(Some(NOW - 2_000_000_000), CAP, CAP, NOW),
-            NOW - 2_000_000_000
+            packet_pts_ns(Some(NOW - 190_000_000), CAP, CAP, NOW),
+            NOW - 190_000_000
+        );
+        // A stale timestamp far older than the buffer is wrong: the
+        // estimate wins, or the mixer would drop fresh audio as late.
+        assert_eq!(
+            packet_pts_ns(Some(NOW - 3_700_000_000), CAP, CAP, NOW),
+            NOW - 100_000_000
         );
         assert_eq!(
             packet_pts_ns(Some(NOW + 500_000_000), CAP, CAP, NOW),
