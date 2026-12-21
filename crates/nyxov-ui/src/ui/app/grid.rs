@@ -1,0 +1,784 @@
+//! The library page: the grid, its cards, the selection and the keyboard steps.
+
+use super::*;
+
+impl NyxovApp {
+    /// Keep `set` as the multi-selection. One clip is the plain selection.
+    pub(super) fn set_picked(&mut self, set: HashSet<PathBuf>) {
+        if set.len() < 2 {
+            self.picked.clear();
+            if let Some(only) = set.into_iter().next() {
+                self.selected = Some(only);
+            }
+        } else {
+            self.picked = set;
+        }
+    }
+
+    /// Ctrl+click toggles a card, Shift+click selects the cards from the
+    /// last click to this one, in the order of the grid.
+    fn pick_card(&mut self, path: &Path, range: bool, cx: &mut Context<Self>) {
+        let mut set = if self.picked.is_empty() {
+            self.selected.iter().cloned().collect()
+        } else {
+            std::mem::take(&mut self.picked)
+        };
+        if range {
+            let at = |p: &Path| {
+                self.shown_cache
+                    .iter()
+                    .position(|&ix| self.clips[ix].path == p)
+            };
+            let from = self.anchor.as_deref().or(self.selected.as_deref());
+            if let (Some(a), Some(b)) = (from.and_then(at), at(path)) {
+                set = self.shown_cache[a.min(b)..=a.max(b)]
+                    .iter()
+                    .map(|&ix| self.clips[ix].path.clone())
+                    .collect();
+            }
+        } else {
+            self.anchor = Some(path.to_path_buf());
+            if !set.remove(path) {
+                set.insert(path.to_path_buf());
+            }
+        }
+        self.anchor.get_or_insert_with(|| path.to_path_buf());
+        self.selected = Some(path.to_path_buf());
+        if set.is_empty() {
+            self.selected = None;
+        }
+        self.set_picked(set);
+        cx.notify();
+    }
+
+    /// Ctrl+A in the library: select every shown clip.
+    pub(super) fn select_all(&mut self, cx: &mut Context<Self>) {
+        let all = self
+            .shown_cache
+            .iter()
+            .map(|&ix| self.clips[ix].path.clone())
+            .collect();
+        self.set_picked(all);
+        cx.notify();
+    }
+
+    /// The card rows of the grid, as ranges of the shown list.
+    fn card_rows(&self) -> Vec<Range<usize>> {
+        grid_rows(self.shown_cache.len(), self.columns)
+    }
+
+    /// Scroll the selected card into view in the next frame, when the grid
+    /// has its new lines.
+    pub(super) fn scroll_to_selected(&mut self) {
+        self.reveal = true;
+    }
+
+    fn reveal_selected(&self) {
+        let Some(sel) = &self.selected else {
+            return;
+        };
+        let Some(at) = self
+            .shown_cache
+            .iter()
+            .position(|&ix| &self.clips[ix].path == sel)
+        else {
+            return;
+        };
+        let line = self.grid_lines.iter().position(|r| r.contains(&at));
+        if let Some(line) = line {
+            self.grid_list.scroll_to_reveal_item(line);
+        }
+    }
+
+    /// The first clip in view and how far its line is scrolled, unless the
+    /// grid is at the top. From the lines of the last frame.
+    fn grid_anchor(&self) -> Option<(u64, Pixels)> {
+        let top = self.grid_list.logical_scroll_top();
+        if top.item_ix == 0 && top.offset_in_item <= px(0.) {
+            return None;
+        }
+        let at = top.item_ix;
+        let line = (at..self.grid_heads.len()).find(|&l| self.grid_heads[l] != 0)?;
+        let offset = if line == at {
+            top.offset_in_item
+        } else {
+            px(0.)
+        };
+        Some((self.grid_heads[line], offset))
+    }
+
+    /// Scroll the new lines so that the clip `id` is first in view again.
+    fn restore_anchor(&self, (id, offset): (u64, Pixels)) {
+        let Some(at) = self
+            .shown_cache
+            .iter()
+            .position(|&ix| self.clips[ix].id() == id)
+        else {
+            return;
+        };
+        let Some(line) = self.grid_lines.iter().position(|r| r.contains(&at)) else {
+            return;
+        };
+        self.grid_list.scroll_to(ListOffset {
+            item_ix: line,
+            offset_in_item: offset,
+        });
+    }
+
+    /// An arrow key in the grid moves the selection.
+    pub(super) fn select_step(&mut self, step: Arrow, cx: &mut Context<Self>) {
+        let count = self.shown_cache.len();
+        if count == 0 {
+            return;
+        }
+        let current = self.selected.as_ref().and_then(|sel| {
+            self.shown_cache
+                .iter()
+                .position(|&ix| &self.clips[ix].path == sel)
+        });
+        let next = match (current, step) {
+            (None, Arrow::Right | Arrow::Down) => 0,
+            (None, _) => count - 1,
+            (Some(at), step) => grid_step(&self.card_rows(), at, step),
+        };
+        let path = self.clips[self.shown_cache[next]].path.clone();
+        self.select_path(&path, cx);
+    }
+
+    /// Enter in the grid: open the selected clip.
+    pub(super) fn open_selected(&mut self, cx: &mut Context<Self>) {
+        if let Some(path) = self.selected.clone() {
+            self.open_path(&path, cx);
+        }
+    }
+
+    fn set_hover(&mut self, item: Hover, on: bool, cx: &mut Context<Self>) {
+        let next = match (on, self.hover) {
+            (true, _) => Some(item),
+            (false, Some(now)) if now == item => None,
+            (false, _) => return,
+        };
+        if self.hover != next {
+            self.hover = next;
+            cx.notify();
+        }
+    }
+
+    /// The bar of a multi-selection. It floats over the bottom of the
+    /// library, like the bar of unsaved changes in Settings.
+    fn render_pick_bar(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let count = self.picked.len();
+        if count < 2 {
+            return None;
+        }
+        let bar = h_flex()
+            .id("pick-bar")
+            .w(size::DIRTY_BAR_W)
+            .max_w_full()
+            .py(space::SM)
+            .pl(space::LG)
+            .pr(space::SM)
+            .gap(space::MD)
+            .bg(look.c(|p| p.panel))
+            .border_1()
+            .border_color(look.c(|p| p.tick))
+            .rounded(size::RADIUS_LG)
+            .child(
+                div()
+                    .id("pick-count")
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(text::DETAIL)
+                    .text_color(look.c(|p| p.text))
+                    .child(tf("{0} selected", &[&count]))
+                    .test_support(),
+            )
+            .child(
+                Button::new("pick-clear")
+                    .ghost()
+                    .label(t("Clear selection"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.picked.clear();
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new("pick-delete")
+                    .danger()
+                    .label(t("Delete"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.confirm_delete = true;
+                        cx.notify();
+                    })),
+            )
+            .test_support();
+        Some(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(space::LG)
+                .px(space::XL)
+                .flex()
+                .justify_center()
+                .child(bar)
+                .into_any_element(),
+        )
+    }
+
+    /// The Library page: header, then the grid or a message.
+    pub(super) fn render_library(
+        &mut self,
+        look: &Look,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let body = match &self.library {
+            Library::Loading => div()
+                .id("library-loading")
+                .flex_1()
+                .flex()
+                .justify_center()
+                .pt(space::XL)
+                .child(Spinner::new().color(look.c(|p| p.text_muted)))
+                .into_any_element(),
+            Library::Failed(msg) => div()
+                .id("library-error")
+                .flex_1()
+                .p(space::LG)
+                .child(message(
+                    t("Cannot read the clip folder"),
+                    tf(
+                        "{0}. Check the folder permissions or set save_dir in config.toml.",
+                        &[&msg],
+                    ),
+                    look,
+                ))
+                .into_any_element(),
+            Library::Missing | Library::Ready if self.clips.is_empty() => v_flex()
+                .id("library-empty")
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .gap(space::MD)
+                .p(space::XL)
+                .child(message(
+                    t("No clips yet"),
+                    t(
+                        "Nyxov keeps the last moments in a replay buffer. Save one when \
+                       something good happens.",
+                    ),
+                    look,
+                ))
+                .child(key_hint(
+                    t("Press {0} in-game to capture your first clip"),
+                    &self.opts.hotkey,
+                    look,
+                ))
+                .child(
+                    Button::new("open-clip-folder")
+                        .outline()
+                        .icon(IconName::FolderOpen)
+                        .label(t("Open clip folder"))
+                        .on_click(cx.listener(|this, _, _, cx| this.open_clip_folder(cx))),
+                )
+                .test_support()
+                .into_any_element(),
+            Library::Ready if self.shown_cache.is_empty() => v_flex()
+                .id("library-no-match")
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .gap(space::MD)
+                .p(space::XL)
+                .child(message(
+                    t("No clips match"),
+                    t("Nothing fits the search or the filter."),
+                    look,
+                ))
+                .child(
+                    Button::new("clear-filters")
+                        .outline()
+                        .label(t("Clear filters"))
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.clear_all_filters(window, cx)),
+                        ),
+                )
+                .test_support()
+                .into_any_element(),
+            _ => self.render_grid(look, window, cx),
+        };
+        let show_controls = self.library == Library::Ready && !self.clips.is_empty();
+        v_flex()
+            .id("library")
+            .relative()
+            .size_full()
+            .when(show_controls, |el| {
+                el.child(self.render_library_toolbar(look, cx))
+                    .children(self.render_game_chips(look, cx))
+                    .children(self.render_filters_panel(look, cx))
+            })
+            .child(body)
+            .children(self.render_pick_bar(look, cx))
+            .into_any_element()
+    }
+
+    /// The grid: rows of cards in one list. Only the lines
+    /// in view render; `grid_list` scrolls to a line.
+    fn render_grid(
+        &mut self,
+        look: &Look,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let rem = window.rem_size();
+        let pad = space::XL.to_pixels(rem);
+        let gap = f32::from(space::MD.to_pixels(rem));
+        // The client-side frame keeps a transparent shadow margin and a
+        // border on each side that is not tiled.
+        let frame = match window.window_decorations() {
+            gpui_kit::Decorations::Client { tiling } => {
+                let side = |tiled: bool| {
+                    if tiled {
+                        px(0.)
+                    } else {
+                        window.client_inset().unwrap_or(px(20.)) + size::HAIRLINE
+                    }
+                };
+                side(tiling.left) + side(tiling.right)
+            }
+            _ => px(0.),
+        };
+        let avail = f32::from(window.viewport_size().width - frame - pad * 2.0);
+        let cols = grid_columns(avail, f32::from(size::CARD_MIN_W.to_pixels(rem)), gap);
+        self.columns = cols;
+        let width = card_width(avail, cols, gap).floor();
+        let key = (self.shown_cache.len(), cols);
+        let lines = (key != self.grid_key).then(|| grid_rows(key.0, cols));
+        self.grid_key = key;
+        let to_top = std::mem::take(&mut self.grid_top);
+        let changed = lines.as_ref().is_some_and(|l| *l != self.grid_lines);
+        if changed || to_top {
+            // A new clip or another column count keeps the first clip in
+            // view; a new search, filter or sort starts at the top.
+            let anchor = (!to_top).then(|| self.grid_anchor()).flatten();
+            self.grid_list
+                .reset(lines.as_ref().map_or(self.grid_lines.len(), Vec::len));
+            if let Some(lines) = lines {
+                self.grid_lines = lines;
+            }
+            if let Some(anchor) = anchor {
+                self.restore_anchor(anchor);
+            }
+        } else if width != self.card_w {
+            self.grid_list.remeasure();
+        }
+        if std::mem::take(&mut self.reveal) {
+            self.reveal_selected();
+        }
+        if changed || self.heads_gen != self.shown_gen {
+            self.heads_gen = self.shown_gen;
+            self.grid_heads = self
+                .grid_lines
+                .iter()
+                .map(|r| self.clips[self.shown_cache[r.start]].id())
+                .collect();
+        }
+        self.card_w = width;
+        // The lines of this frame fill it again (`render_grid_line`).
+        self.thumb_queue.clear_view();
+        let look = *look;
+        div()
+            .id("clip-grid")
+            .flex_1()
+            .min_h_0()
+            .child(
+                list(
+                    self.grid_list.clone(),
+                    cx.processor(move |this, ix, window, cx| {
+                        this.render_grid_line(ix, gap, &look, window, cx)
+                    }),
+                )
+                .size_full()
+                .px(pad)
+                .pt(space::XXS)
+                .pb(space::XL),
+            )
+            .test_support()
+            .into_any_element()
+    }
+
+    /// Row `ix` of the grid.
+    fn render_grid_line(
+        &mut self,
+        ix: usize,
+        gap: f32,
+        look: &Look,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(range) = self.grid_lines.get(ix) else {
+            return div().into_any_element();
+        };
+        for &clip in &self.shown_cache[range.clone()] {
+            self.thumb_queue.view(self.clips[clip].id());
+        }
+        let focused = self.focus.is_focused(window);
+        h_flex()
+            .id(("row", ix))
+            .gap(px(gap))
+            .pb(px(gap))
+            .items_start()
+            .children(
+                range
+                    .clone()
+                    .map(|i| {
+                        let clip = &self.clips[self.shown_cache[i]];
+                        self.render_card(clip, self.card_w, focused, look, window, cx)
+                    })
+                    .collect::<Vec<_>>(),
+            )
+            .test_support()
+            .into_any_element()
+    }
+
+    /// One card: thumbnail with the length, then title, size and date. It
+    /// rises and takes an accent edge under the pointer (Press spring).
+    fn render_card(
+        &self,
+        clip: &Clip,
+        width: f32,
+        focused: bool,
+        look: &Look,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let look = *look;
+        let id = clip.id();
+        let favorited = self.prefs.is_starred(&clip.path);
+        let keyed = self.selected.as_ref() == Some(&clip.path);
+        let selected = if self.picked.is_empty() {
+            keyed
+        } else {
+            self.picked.contains(&clip.path)
+        };
+        let hovered = self.hover == Some(Hover::Card(id));
+        let renaming = self
+            .rename
+            .as_ref()
+            .filter(|r| r.path == clip.path)
+            .map(|r| r.error.clone());
+        let meta = self.meta.get(&clip.path);
+        let duration = meta.and_then(|m| m.duration);
+        let thumb = meta.map(|m| m.thumb.clone());
+        let thumb_h = (width * 9.0 / 16.0).round();
+        let thumb_images = self.thumb_images.clone();
+        let reduce = cx.reduce_motion();
+        let fade_in = self.entering.contains(&clip.path);
+        let collapse = (self.leaving.as_ref() == Some(&clip.path))
+            .then(|| Motion::Panel.duration(reduce))
+            .filter(|d| !d.is_zero());
+        let rename_field = renaming.as_ref().map(|_| {
+            div()
+                .on_action(
+                    cx.listener(|this, _: &Escape, window, cx| this.cancel_rename(window, cx)),
+                )
+                .child(Input::new(&self.rename_input).id("rename-input").small())
+        });
+        let (open_path, menu_path, star_path, copy_path, folder_path, delete_path) = (
+            clip.path.clone(),
+            clip.path.clone(),
+            clip.path.clone(),
+            clip.path.clone(),
+            clip.path.clone(),
+            clip.path.clone(),
+        );
+        let on_click = cx.listener(move |this, ev: &gpui_kit::ClickEvent, window, cx| {
+            if this.rename.as_ref().is_some_and(|r| r.path == open_path) {
+                // A click in the title field is not a card click.
+                return;
+            }
+            this.commit_rename(true, window, cx);
+            window.focus(&this.focus, cx);
+            let keys = ev.modifiers();
+            if keys.shift || keys.control {
+                this.pick_card(&open_path, keys.shift, cx);
+                return;
+            }
+            this.open_path(&open_path, cx);
+        });
+        let on_hover = cx.listener(move |this, hovered: &bool, _, cx| {
+            this.set_hover(Hover::Card(id), *hovered, cx)
+        });
+        let app = cx.entity();
+        let game = self.game_of(clip);
+        let clip = clip.clone();
+        // `pick` eases the selected look in and out.
+        Eased::new(("card-pick", id), selected, move |pick| {
+            Eased::new(("card-lift", id), hovered, move |lift| {
+                // Flat: the accent edge marks the pick and the hover.
+                let ring = Look::mix(look.c(|p| p.border), look.accent(), pick.max(lift));
+                let mut shadow: Vec<BoxShadow> = Vec::new();
+                if keyed && focused {
+                    // The keyboard focus ring sits outside the selection ring.
+                    shadow.push(BoxShadow {
+                        color: look.c(|p| p.focus),
+                        offset: point(px(0.), px(0.)),
+                        blur_radius: px(0.),
+                        spread_radius: size::FOCUS,
+                        inset: false,
+                    });
+                }
+                let title = match renaming {
+                    Some(error) => v_flex()
+                        .gap(space::XXS)
+                        .children(rename_field)
+                        .child(match error {
+                            Some(e) => error_line("rename-error", e, &look)
+                                .test_support()
+                                .into_any_element(),
+                            None => {
+                                card_detail_line(&clip, game.as_deref(), &look).into_any_element()
+                            }
+                        })
+                        .into_any_element(),
+                    None => v_flex()
+                        .gap(space::XXS)
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(text::BODY)
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(look.c(|p| p.text))
+                                .child(clip.title.clone()),
+                        )
+                        .child(card_detail_line(&clip, game.as_deref(), &look))
+                        .into_any_element(),
+                };
+                let overlay = hovered.then(|| {
+                    let button = |name: &'static str, icon: Icon, tip: &'static str| {
+                        Button::new((name, id))
+                            .ghost()
+                            .small()
+                            .icon(icon)
+                            .tooltip(tip)
+                    };
+                    let (star, copy, folder, delete) = (
+                        star_path.clone(),
+                        copy_path.clone(),
+                        folder_path.clone(),
+                        delete_path.clone(),
+                    );
+                    h_flex()
+                        .absolute()
+                        .top(space::XS)
+                        .right(space::XS)
+                        .gap(space::XXS)
+                        .p(space::XXS)
+                        .rounded(size::RADIUS)
+                        .bg(look.c(|p| p.stage).opacity(0.78))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(
+                            button(
+                                "card-star",
+                                if favorited {
+                                    IconName::StarFill.into()
+                                } else {
+                                    IconName::Star.into()
+                                },
+                                if favorited {
+                                    t("Remove favorite")
+                                } else {
+                                    t("Favorite")
+                                },
+                            )
+                            .on_click({
+                                let app = app.clone();
+                                move |_, window, cx| {
+                                    let path = star.clone();
+                                    app.update(cx, |this, cx| {
+                                        this.clip_action(ClipAction::ToggleStar, path, window, cx)
+                                    })
+                                }
+                            }),
+                        )
+                        .child(
+                            button(
+                                "card-copy",
+                                IconName::Copy.into(),
+                                t("Copy clip to clipboard"),
+                            )
+                            .on_click({
+                                let app = app.clone();
+                                move |_, window, cx| {
+                                    let path = copy.clone();
+                                    app.update(cx, |this, cx| {
+                                        this.clip_action(ClipAction::CopyFile, path, window, cx)
+                                    })
+                                }
+                            }),
+                        )
+                        .child(
+                            button(
+                                "card-folder",
+                                IconName::FolderOpen.into(),
+                                t("Show in folder"),
+                            )
+                            .on_click({
+                                let app = app.clone();
+                                move |_, window, cx| {
+                                    let path = folder.clone();
+                                    app.update(cx, |this, cx| {
+                                        this.clip_action(
+                                            ClipAction::ShowInFileManager,
+                                            path,
+                                            window,
+                                            cx,
+                                        )
+                                    })
+                                }
+                            }),
+                        )
+                        .child(
+                            button("card-delete", Icon::empty().path(TRASH), t("Delete")).on_click(
+                                {
+                                    let app = app.clone();
+                                    move |_, _, cx| {
+                                        let path = delete.clone();
+                                        app.update(cx, |this, cx| {
+                                            this.delete_ask = Some(path);
+                                            cx.notify();
+                                        })
+                                    }
+                                },
+                            ),
+                        )
+                });
+                let card = div()
+                    .id(("clip", id))
+                    .w(px(width))
+                    .flex_shrink_0()
+                    .overflow_hidden()
+                    .rounded(size::RADIUS_LG)
+                    .border_1()
+                    .border_color(ring)
+                    .bg(Look::mix(
+                        Look::mix(look.c(|p| p.panel), look.c(|p| p.lift), lift),
+                        look.c(|p| p.selected),
+                        pick,
+                    ))
+                    .shadow(shadow)
+                    .cursor_pointer()
+                    .child(
+                        card_thumb(thumb, &thumb_images, thumb_h, duration, favorited, &look)
+                            .children(overlay),
+                    )
+                    .child(div().px(space::SM).py(space::SM).min_w_0().child(title))
+                    .on_click(on_click)
+                    .on_hover(on_hover)
+                    .test_support()
+                    .context_menu(move |menu, _, _| {
+                        let (app, path) = (app.clone(), menu_path.clone());
+                        clip_menu(menu, favorited, move |action, window, cx| {
+                            let path = path.clone();
+                            app.update(cx, |this, cx| this.clip_action(action, path, window, cx))
+                        })
+                    });
+                let slot = div().w(px(width)).flex_shrink_0().relative().child(card);
+                if let Some(motion) = collapse {
+                    slot.overflow_hidden()
+                        .with_animation(
+                            ("card-out", id),
+                            Animation::new(motion).with_easing(Motion::ease),
+                            move |el, t| el.w(px(width * (1.0 - t))).opacity(1.0 - t),
+                        )
+                        .into_any_element()
+                } else if fade_in {
+                    enter(slot, ("card-in", id), reduce)
+                } else {
+                    slot.into_any_element()
+                }
+            })
+            .into_any_element()
+        })
+        .into_any_element()
+    }
+}
+
+/// The thumbnail of a card: 16:9, with the length in a badge. The slot
+/// keeps its height while the image loads, so cards do not move.
+fn card_thumb(
+    thumb: Option<Result<PathBuf, String>>,
+    cache: &Entity<ThumbCache>,
+    height: f32,
+    duration: Option<std::time::Duration>,
+    favorited: bool,
+    look: &Look,
+) -> Div {
+    let slot = div()
+        .relative()
+        .w_full()
+        .h(px(height))
+        .overflow_hidden()
+        .bg(look.c(|p| p.stage))
+        .flex()
+        .items_center()
+        .justify_center();
+    let slot = match thumb {
+        Some(Ok(path)) => slot.child(
+            img(path)
+                .image_cache(cache)
+                .size_full()
+                .object_fit(ObjectFit::Cover)
+                .with_fallback({
+                    let color = look.c(|p| p.on_stage);
+                    move || {
+                        gpui_kit::component::Icon::new(IconName::TriangleAlert)
+                            .text_color(color)
+                            .into_any_element()
+                    }
+                }),
+        ),
+        Some(Err(_)) => slot.child(
+            gpui_kit::component::Icon::new(IconName::TriangleAlert)
+                .small()
+                .text_color(look.c(|p| p.on_stage)),
+        ),
+        None => slot.bg(look.c(|p| p.hover)),
+    };
+    let slot = slot.when(favorited, |el| {
+        el.child(
+            div()
+                .absolute()
+                .top(space::XS)
+                .left(space::XS)
+                .p(space::XXS)
+                .rounded(size::RADIUS)
+                .bg(look.c(|p| p.stage).opacity(0.78))
+                .child(favorite_icon(true, look).small()),
+        )
+    });
+    slot.children(duration.map(|d| {
+        div()
+            .absolute()
+            .bottom(space::XS)
+            .right(space::XS)
+            .px(space::XS)
+            .rounded(size::RADIUS)
+            .bg(look.c(|p| p.stage).opacity(0.78))
+            .font_features(crate::fonts::tnum())
+            .text_size(text::DETAIL)
+            .text_color(look.c(|p| p.on_stage))
+            .child(format_duration(d))
+    }))
+}
+
+fn card_detail_line(clip: &Clip, game: Option<&str>, look: &Look) -> impl IntoElement {
+    div()
+        .truncate()
+        .font_features(crate::fonts::tnum())
+        .text_size(text::DETAIL)
+        .text_color(look.c(|p| p.text_muted))
+        .child(card_detail(clip, game))
+}
