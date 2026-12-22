@@ -72,6 +72,11 @@ impl UpdateMode {
     }
 }
 
+/// The AUR `PKGBUILD` sets `NYXOV_PACKAGE=aur` in `build()`.
+fn from_aur() -> bool {
+    option_env!("NYXOV_PACKAGE") == Some("aur")
+}
+
 /// How this copy of Nyxov was installed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InstallKind {
@@ -104,6 +109,11 @@ pub struct Probe {
     pub windows_uninstaller: bool,
 }
 
+/// True inside a Flatpak sandbox.
+pub fn in_flatpak() -> bool {
+    std::env::var_os("FLATPAK_ID").is_some() || Path::new("/.flatpak-info").exists()
+}
+
 impl Probe {
     pub fn here() -> Self {
         let exe_dir = std::env::current_exe()
@@ -125,8 +135,7 @@ impl Probe {
             appimage: std::env::var_os("APPIMAGE")
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from),
-            flatpak: std::env::var_os("FLATPAK_ID").is_some()
-                || Path::new("/.flatpak-info").exists(),
+            flatpak: in_flatpak(),
             tarball_mark: exe_dir.join(TARBALL_MARK).is_file(),
             windows_uninstaller,
             exe_dir,
@@ -170,6 +179,7 @@ impl InstallKind {
         match self {
             Self::AppImage(_) | Self::Tarball(_) | Self::WindowsInstaller(_) => None,
             Self::Flatpak => Some(t("Update with Flathub or your software center.")),
+            Self::Package if from_aur() => Some(t("To update, use your AUR helper.")),
             // Our deb, rpm and PKGBUILD are not in a distro repository, so
             // the system updater never sees them.
             Self::Package | Self::Other => Some(t(
@@ -181,7 +191,7 @@ impl InstallKind {
     /// The terminal command that installs `release` over a system package
     /// (deb, rpm or PKGBUILD), which the app cannot replace itself.
     pub fn update_command(&self, release: &Release) -> Option<String> {
-        if *self != Self::Package {
+        if *self != Self::Package || from_aur() {
             return None;
         }
         // Read once: the update dialog and About call this on every render.

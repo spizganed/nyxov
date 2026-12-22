@@ -291,26 +291,28 @@ impl Setup {
                     look,
                 ),
             ],
-            Category::System => vec![
-                card(
-                    "updates-card",
-                    t("Updates"),
-                    vec![self.update_status(look, cx), self.update_mode_row(look, cx)],
-                    look,
-                ),
-                card(
-                    "diagnostics-card",
-                    t("Diagnostics & Maintenance"),
-                    self.diagnostics_rows(look, cx),
-                    look,
-                ),
-                card(
-                    "about-card",
-                    t("About Nyxov"),
-                    self.about_rows(look, cx),
-                    look,
-                ),
-            ],
+            Category::System => {
+                let mut cards = vec![
+                    card(
+                        "diagnostics-card",
+                        t("Diagnostics & Maintenance"),
+                        self.diagnostics_rows(look, cx),
+                        look,
+                    ),
+                    card(
+                        "about-card",
+                        t("About Nyxov"),
+                        self.about_rows(look, cx),
+                        look,
+                    ),
+                ];
+                // Flatpak updates the app: no update check there.
+                if self.opts.install != update::InstallKind::Flatpak {
+                    let rows = vec![self.update_status(look, cx), self.update_mode_row(look, cx)];
+                    cards.insert(0, card("updates-card", t("Updates"), rows, look));
+                }
+                cards
+            }
         }
     }
 

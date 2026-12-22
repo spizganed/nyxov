@@ -7,8 +7,11 @@ arch=('x86_64')
 url='https://github.com/spizganed/nyxov'
 license=('MIT')
 depends=('ffmpeg>=8' 'pipewire' 'libva' 'libdrm' 'libxkbcommon' 'libxkbcommon-x11' 'libxcb' 'wayland' 'fontconfig'
-         'freetype2' 'alsa-lib' 'vulkan-icd-loader' 'libglvnd' 'gcc-libs' 'glibc' 'xdg-desktop-portal')
-makedepends=('git' 'rust' 'clang' 'pkgconf')
+         'freetype2' 'alsa-lib' 'vulkan-icd-loader' 'libglvnd' 'libgcc' 'glibc' 'hicolor-icon-theme' 'xdg-desktop-portal')
+optdepends=('nvidia-utils: NVENC encoding' 'libva-driver: VA-API encoding (AMD, Intel)' 'vulkan-driver: draw the window'
+            'xdg-desktop-portal-impl: screen capture on Wayland' 'pipewire-alsa: save sound'
+            'wireplumber: change the default microphone' 'xdg-utils: open folders')
+makedepends=('git' 'rust>=1.100' 'clang' 'pkgconf')
 # makepkg's LTO flags turn the C shim of the libspa crate into GCC bitcode,
 # which rust-lld cannot link.
 options=('!lto')
@@ -32,6 +35,7 @@ prepare() {
 build() {
   cd "$pkgname"
   export CARGO_TARGET_DIR=target
+  export NYXOV_PACKAGE=aur  # the app tells how to update
   cargo build --release --frozen -p nyxov-cli -p nyxov-daemon -p nyxov-ui
 }
 
