@@ -29,7 +29,7 @@ use crate::assets::{BRAND_GITHUB, BRAND_KOFI, Lucide, VOLUME_ON};
 use crate::i18n::{Language, t, tf};
 use crate::prefs::{CloseAction, Prefs};
 use crate::setup::{self, BUFFER_CHOICES, Category, FPS_CHOICES, Quality};
-use crate::tokens::{self, Look, ThemeName, UiScale, size, space, text};
+use crate::tokens::{self, ACCENTS, Look, ThemeName, UiScale, size, space, text};
 use crate::ui::stage::reveal;
 use crate::ui::widgets::{
     Eased, Segment, command_box, control, dialog_first, error_line, keycap, list_keys, modal, note,
@@ -46,11 +46,6 @@ const NOTES_MAX: usize = 600;
 
 /// Generations with an AV1 encoder.
 const AV1_GENERATIONS: [&str; 3] = ["ada", "rdna3", "rdna4"];
-
-/// The accent presets: Crimson, Amber, Emerald, Cyan, Violet, Pure White.
-static ACCENTS: [&str; 6] = [
-    "#E53935", "#F59E0B", "#10B981", "#06B6D4", "#8B5CF6", "#FFFFFF",
-];
 
 fn seconds_label(s: u32) -> String {
     if s >= 60 && s.is_multiple_of(60) {

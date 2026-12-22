@@ -273,7 +273,7 @@ impl NyxovApp {
                 }))
                 .into_any_element();
         };
-        let warn_color: gpui_kit::Hsla = gpui_kit::rgb(0xe5a00d).into();
+        let warn_color = look.c(|p| p.warning);
         let (mark_color, text_color) = match view.tone {
             Tone::Live => (look.accent(), look.c(|p| p.text)),
             Tone::Warn => (warn_color, warn_color),
@@ -362,7 +362,7 @@ impl NyxovApp {
         h_flex()
             .gap(space::SM)
             .items_center()
-            .child(buffer.when(view.tone == Tone::Quiet, |el| el.opacity(0.6)))
+            .child(buffer)
             .child(record)
             .into_any_element()
     }

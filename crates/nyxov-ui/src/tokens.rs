@@ -121,6 +121,8 @@ pub struct Palette {
     pub recommended_text: u32,
     /// Error text.
     pub danger_text: u32,
+    /// Warning text and its dot.
+    pub warning: u32,
     /// Keyboard focus ring.
     pub focus: u32,
     /// Area behind the video picture.
@@ -134,6 +136,10 @@ pub struct Palette {
 
 /// The default accent (Crimson).
 pub const DEFAULT_ACCENT: u32 = 0xE53935;
+/// The accents of Settings: Crimson, Amber, Emerald, Cyan, Violet, Pure White.
+pub static ACCENTS: [&str; 6] = [
+    "#E53935", "#F59E0B", "#10B981", "#06B6D4", "#8B5CF6", "#FFFFFF",
+];
 const EMERALD: u32 = 0x22C55E;
 const EMERALD_HOVER: u32 = 0x16A34A;
 const EMERALD_TEXT: u32 = 0x052E16;
@@ -163,6 +169,7 @@ impl ThemeName {
                 recommended_hover: EMERALD_HOVER,
                 recommended_text: EMERALD_TEXT,
                 danger_text: 0xFF6B61,
+                warning: 0xE5A00D,
                 focus: 0xF4F4F5,
                 stage: 0x000000,
                 on_stage: ON_STAGE,
@@ -186,6 +193,7 @@ impl ThemeName {
                 recommended_hover: EMERALD_HOVER,
                 recommended_text: EMERALD_TEXT,
                 danger_text: 0xFF8A80,
+                warning: 0xE5A00D,
                 focus: 0xF2F3F5,
                 stage: 0x000000,
                 on_stage: ON_STAGE,
@@ -208,6 +216,7 @@ impl ThemeName {
                 recommended_hover: EMERALD_HOVER,
                 recommended_text: EMERALD_TEXT,
                 danger_text: 0xB42318,
+                warning: 0x8A5A00,
                 focus: 0x18181B,
                 stage: 0x0B0B0D,
                 on_stage: ON_STAGE,
@@ -631,7 +640,8 @@ impl Look {
             c.foreground = color(p.text);
             c.border = color(p.border);
             c.input = color(p.border);
-            c.ring = color(p.signal);
+            // Not the accent: a bright one vanishes on Light.
+            c.ring = color(p.focus);
             c.muted = color(p.hover);
             c.muted_foreground = color(p.text_muted);
             c.accent = color(p.hover);
@@ -767,6 +777,37 @@ mod tests {
             assert!(contrast(p.signal, p.canvas) >= 3.0, "{theme:?} playhead");
             let edge = contrast(p.signal_text, p.selected);
             assert!(edge >= 3.0, "{theme:?} selected edge");
+        }
+    }
+
+    /// The colours the kit and the capture pills draw with, for each theme
+    /// and accent of Settings.
+    #[gpui_kit::test]
+    fn focus_ring_and_warning_are_visible_with_every_accent(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(gpui_kit::init);
+        for theme in ThemeName::ALL {
+            for accent in ACCENTS {
+                let look = Look::new(theme, UiScale::default(), parse_hex(accent).unwrap(), true);
+                let ring: Rgba = cx.update(|cx| {
+                    look.apply(None, cx);
+                    Theme::global(cx).ring.into()
+                });
+                let ring = u32::from(ring) >> 8;
+                let p = look.palette;
+                for bg in [p.canvas, p.panel, p.hover, p.lift, p.selected] {
+                    for (name, color) in [("kit ring", ring), ("focus", p.focus)] {
+                        let ratio = contrast(color, bg);
+                        assert!(ratio >= 3.0, "{theme:?} {accent}: {name} is {ratio:.2}:1");
+                    }
+                }
+                // The capture pills sit on the canvas. A paused one is muted.
+                for (name, color) in [("warning", p.warning), ("paused", p.text_muted)] {
+                    for bg in [p.canvas, p.panel, p.hover] {
+                        let ratio = contrast(color, bg);
+                        assert!(ratio >= 4.5, "{theme:?} {accent}: {name} is {ratio:.2}:1");
+                    }
+                }
+            }
         }
     }
 
