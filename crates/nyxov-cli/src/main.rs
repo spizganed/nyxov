@@ -61,7 +61,7 @@ enum Cmd {
         #[arg(long)]
         report: bool,
         /// Test the video encoders of the GPU (about a minute)
-        #[arg(long, conflicts_with = "report")]
+        #[arg(long, conflicts_with_all = ["report", "stdout"])]
         test: bool,
         /// With --report: print to the terminal instead of writing a file
         #[arg(long, requires = "report")]

@@ -120,7 +120,7 @@ impl Pattern {
             let moving = &self.noise[(y * 6151) % NOISE_ROWS + shift..][..w];
             let changing = &self.noise[(y * 4001 + i * 30011) % NOISE_ROWS..][..w];
             let noise = moving.iter().zip(changing);
-            for (x, (px, (m, c))) in row.chunks_exact_mut(4).zip(noise).enumerate() {
+            for (x, (px, (m, c))) in row.as_chunks_mut::<4>().0.iter_mut().zip(noise).enumerate() {
                 let u = x + shift;
                 let n = (m & 31) + (c & 3);
                 px.copy_from_slice(&[
@@ -134,7 +134,7 @@ impl Pattern {
         for (p, (_, [r, g, b])) in PATCHES.iter().enumerate() {
             let (x, y, pw, ph) = self.shape.patch(p);
             for row in out.chunks_exact_mut(w * 4).skip(y).take(ph) {
-                for px in row[x * 4..(x + pw) * 4].chunks_exact_mut(4) {
+                for px in row[x * 4..(x + pw) * 4].as_chunks_mut::<4>().0 {
                     px.copy_from_slice(&[*b, *g, *r, 255]);
                 }
             }
@@ -283,7 +283,7 @@ fn compare_frame(
     let mut sum = 0.0;
     let decoded = f.data(0).chunks(f.stride(0));
     for (row, src) in decoded.zip(source.chunks_exact(w * 4)) {
-        for (&y, px) in row.iter().zip(src.chunks_exact(4)) {
+        for (&y, px) in row.iter().zip(src.as_chunks::<4>().0) {
             sum += (f64::from(y) - luma(px, tags)).powi(2);
         }
     }
@@ -312,7 +312,10 @@ fn compare_frame(
         let n = (cols.len() * rows.len()) as u64;
         let mut total = [0u64; 3];
         for row in rows {
-            for px in data[row * stride..][cols.start * 3..cols.end * 3].chunks_exact(3) {
+            for px in data[row * stride..][cols.start * 3..cols.end * 3]
+                .as_chunks::<3>()
+                .0
+            {
                 for (t, &v) in total.iter_mut().zip(px) {
                     *t += u64::from(v);
                 }
