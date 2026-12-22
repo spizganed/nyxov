@@ -35,6 +35,8 @@ const EGL_LINUX_DMA_BUF_EXT: EGLenum = 0x3270;
 const EGL_WIDTH: EGLAttrib = 0x3057;
 const EGL_HEIGHT: EGLAttrib = 0x3056;
 const EGL_LINUX_DRM_FOURCC_EXT: EGLAttrib = 0x3271;
+const EGL_CONTEXT_PRIORITY_LEVEL_IMG: EGLint = 0x3100;
+const EGL_CONTEXT_PRIORITY_LOW_IMG: EGLint = 0x3103;
 const EGL_IMAGE_PRESERVED_KHR: EGLAttrib = 0x30D2;
 /// FD, OFFSET, PITCH, MODIFIER_LO, MODIFIER_HI for planes 0 to 3.
 const PLANE_ATTRIBS: [[EGLAttrib; 5]; 4] = [
@@ -100,6 +102,7 @@ struct Egl {
     create_context:
         unsafe extern "C" fn(EGLDisplay, *mut c_void, EGLContext, *const EGLint) -> EGLContext,
     destroy_context: unsafe extern "C" fn(EGLDisplay, EGLContext) -> EGLBoolean,
+    query_context: unsafe extern "C" fn(EGLDisplay, EGLContext, EGLint, *mut EGLint) -> EGLBoolean,
     make_current:
         unsafe extern "C" fn(EGLDisplay, *mut c_void, *mut c_void, EGLContext) -> EGLBoolean,
     create_image: unsafe extern "C" fn(
@@ -148,6 +151,7 @@ impl Egl {
             bind_api: load!(lib, "eglBindAPI"),
             create_context: load!(lib, "eglCreateContext"),
             destroy_context: load!(lib, "eglDestroyContext"),
+            query_context: load!(lib, "eglQueryContext"),
             make_current: load!(lib, "eglMakeCurrent"),
             create_image: load!(lib, "eglCreateImage"),
             destroy_image: load!(lib, "eglDestroyImage"),
@@ -255,17 +259,21 @@ impl Display {
             dpy,
             cuda_device,
         };
-        // SAFETY: `dpy` is initialized.
-        let exts = egl_str(unsafe { (d.egl.query_string)(d.dpy, EGL_EXTENSIONS) });
         for need in [
             "EGL_EXT_image_dma_buf_import",
             "EGL_EXT_image_dma_buf_import_modifiers",
         ] {
-            if !exts.split(' ').any(|e| e == need) {
+            if !d.has_extension(need) {
                 return err(format!("EGL display has no {need}"));
             }
         }
         Ok(d)
+    }
+
+    fn has_extension(&self, name: &str) -> bool {
+        // SAFETY: `dpy` is initialized.
+        let exts = egl_str(unsafe { (self.egl.query_string)(self.dpy, EGL_EXTENSIONS) });
+        exts.split(' ').any(|e| e == name)
     }
 
     /// The modifiers for `fourcc` that import into a plain 2D texture
@@ -458,8 +466,20 @@ impl Drop for GlCurrent<'_> {
 impl Gl {
     pub(super) fn new(display: Display) -> Result<Self, ImportError> {
         let egl = &display.egl;
+        // `NYXOV_GL_PRIO=low`: the GPU scheduler prefers other programs.
+        let low = std::env::var("NYXOV_GL_PRIO").is_ok_and(|v| v == "low");
+        let attribs = if low && display.has_extension("EGL_IMG_context_priority") {
+            vec![
+                EGL_CONTEXT_PRIORITY_LEVEL_IMG,
+                EGL_CONTEXT_PRIORITY_LOW_IMG,
+                EGL_NONE,
+            ]
+        } else {
+            vec![EGL_NONE]
+        };
         // SAFETY: plain EGL calls on an initialized display. The context
-        // has no config (EGL_KHR_no_config_context) and no attributes.
+        // has no config (EGL_KHR_no_config_context), and `attribs` ends in
+        // EGL_NONE.
         let ctx = unsafe {
             if (egl.bind_api)(EGL_OPENGL_API) == 0 {
                 return Err(egl.error("eglBindAPI"));
@@ -468,11 +488,28 @@ impl Gl {
                 display.dpy,
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
-                [EGL_NONE].as_ptr(),
+                attribs.as_ptr(),
             )
         };
         if ctx.is_null() {
             return Err(egl.error("eglCreateContext"));
+        }
+        if low && attribs.len() == 1 {
+            log::warn!("NYXOV_GL_PRIO: the driver has no EGL_IMG_context_priority");
+        } else if low {
+            let mut got = 0;
+            // SAFETY: `ctx` is a context of `dpy`; `got` is a valid out pointer.
+            let ok = unsafe {
+                (egl.query_context)(display.dpy, ctx, EGL_CONTEXT_PRIORITY_LEVEL_IMG, &mut got)
+            };
+            let name = match (ok, got) {
+                (0, _) => "unknown",
+                (_, 0x3101) => "high",
+                (_, 0x3102) => "medium",
+                (_, EGL_CONTEXT_PRIORITY_LOW_IMG) => "low",
+                _ => "other",
+            };
+            log::info!("NYXOV_GL_PRIO: GL context priority {name} ({got:#x})");
         }
         let gpa = egl.get_proc_address;
         let load = || -> Result<GlFns, ImportError> {
@@ -1163,6 +1200,30 @@ mod tests {
     use super::*;
     use crate::gpu::DmaBufPlane;
     use std::os::fd::{AsFd, AsRawFd};
+
+    /// Prints the priority that the driver gives a low priority context.
+    #[test]
+    #[ignore = "needs an NVIDIA GPU"]
+    fn driver_context_priority() {
+        let d = Display::open(DeviceMatch::Cuda).unwrap();
+        println!("listed: {}", d.has_extension("EGL_IMG_context_priority"));
+        for want in [0x3101, 0x3102, EGL_CONTEXT_PRIORITY_LOW_IMG] {
+            let mut got = 0;
+            // SAFETY: `d` is an initialized display, the attributes end in
+            // EGL_NONE, and the context is destroyed once.
+            unsafe {
+                assert_ne!((d.egl.bind_api)(EGL_OPENGL_API), 0);
+                let null = std::ptr::null_mut();
+                let attribs = [EGL_CONTEXT_PRIORITY_LEVEL_IMG, want, EGL_NONE];
+                let ctx = (d.egl.create_context)(d.dpy, null, null, attribs.as_ptr());
+                assert!(!ctx.is_null());
+                let ok =
+                    (d.egl.query_context)(d.dpy, ctx, EGL_CONTEXT_PRIORITY_LEVEL_IMG, &mut got);
+                println!("asked {want:#x}, got {got:#x} (ok {ok})");
+                (d.egl.destroy_context)(d.dpy, ctx);
+            }
+        }
+    }
 
     #[test]
     fn image_attribs_per_plane() {

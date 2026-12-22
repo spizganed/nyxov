@@ -3,7 +3,7 @@
 //! `local/bench/DEBUG_MODES.md`.
 
 /// The debug variables of the capture and encode pipeline.
-const VARS: [&str; 10] = [
+const VARS: [&str; 11] = [
     "NYXOV_LOG",
     "NYXOV_NV12",
     "NYXOV_NVENC",
@@ -14,6 +14,7 @@ const VARS: [&str; 10] = [
     "NYXOV_VRAM_STEPS",
     "NYXOV_OVERLAY_EXCLUDE",
     "NYXOV_LATE_WAIT",
+    "NYXOV_GL_PRIO",
 ];
 
 /// The `NYXOV_*` variables that the `[debug]` config table sets. Env wins:
