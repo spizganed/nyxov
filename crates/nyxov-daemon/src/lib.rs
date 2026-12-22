@@ -430,6 +430,12 @@ impl Inner {
             .map(|r| &r.handle)
     }
 
+    /// Take the kept buffer out when it is too old for a clip.
+    fn take_stale(&mut self, now: Instant, max_age: Duration) -> Option<Retained> {
+        let fresh = self.fresh_retained(now, max_age).is_some();
+        self.retained.take_if(|_| !fresh)
+    }
+
     /// Update the retained timestamp once the pipeline finishes stopping so
     /// thread-join latency does not count against `max_age`.
     fn refresh_retained(&mut self, h: &BufferHandle, now: Instant) {
@@ -730,6 +736,10 @@ impl Daemon {
     pub fn reconcile(&self) {
         let _control = lock(&self.control);
         let pause_away = self.pause_away();
+        // A long pause must not hold a buffer that no clip can use. The drop
+        // frees up to 2 GiB or deletes files, so not under the lock.
+        let stale = lock(&self.inner).take_stale(Instant::now(), self.max_age());
+        drop(stale);
         let mut g = lock(&self.inner);
         // The start counts as good only after some seconds of content.
         let proven = self.spec.as_ref().map_or(PROVEN_MAX_SECONDS, |s| {
@@ -2025,6 +2035,22 @@ mod tests {
         inner.retain(&handle_secs(1), late, AGE);
         let r = inner.fresh_retained(late, AGE).expect("replaced");
         assert_eq!(r.seconds(), 1);
+    }
+
+    #[test]
+    fn a_pause_drops_the_kept_buffer_once_it_is_too_old() {
+        let d = synthetic_daemon(Config::default());
+        d.set_paused(true);
+        let h = handle_secs(2);
+        let buffer = Arc::downgrade(&h.buffer);
+        lock(&d.inner).retain(&h, Instant::now(), d.max_age());
+        drop(h);
+        d.reconcile();
+        assert!(buffer.upgrade().is_some(), "a clip can still use it");
+        let old = Instant::now().checked_sub(d.max_age() + Duration::from_secs(1));
+        lock(&d.inner).retained.as_mut().unwrap().at = old.unwrap();
+        d.reconcile();
+        assert!(buffer.upgrade().is_none());
     }
 
     #[test]
