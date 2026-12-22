@@ -238,15 +238,19 @@ impl NyxovApp {
         self.rescan(cx);
     }
 
-    /// Bring the clips of the last delete back from the Trash. Their cards
-    /// fade in.
-    pub(super) fn undo_delete(&mut self, cx: &mut Context<Self>) {
-        // Taken: a second Undo must not restore twice.
-        let mut paths = std::mem::take(&mut self.deleted);
-        if paths.is_empty() {
+    /// Bring the clips of the delete `id`, or of the last one, back from the
+    /// Trash. Their cards fade in.
+    pub(super) fn undo_delete(&mut self, id: Option<u64>, cx: &mut Context<Self>) {
+        let at = match id {
+            Some(id) => self.deleted.iter().position(|d| d.0 == id),
+            None => self.deleted.len().checked_sub(1),
+        };
+        let Some(at) = at else {
             return;
-        }
-        if self.toast_undo {
+        };
+        // Taken: a second Undo must not restore twice.
+        let (id, mut paths) = self.deleted.remove(at);
+        if self.toast_undo == Some(id) {
             self.hide_toast(cx);
         }
         let task = cx.background_executor().spawn(async move {

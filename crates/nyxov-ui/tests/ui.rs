@@ -2523,6 +2523,61 @@ async fn batch_delete_asks_once_then_trashes_the_picked_clips(cx: &mut TestAppCo
     assert_eq!(shown_titles(&app, cx).len(), 5);
 }
 
+fn hold(handle: AnyWindowHandle, key: &'static str, is_held: bool, cx: &mut TestAppContext) {
+    let event = gpui_kit::PlatformInput::KeyDown(gpui_kit::KeyDownEvent {
+        keystroke: gpui_kit::Keystroke::parse(key).unwrap(),
+        is_held,
+        prefer_character_input: false,
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.dispatch_event(event, cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+}
+
+/// A held Delete key takes one clip. Two presses take two, and Undo brings
+/// back one delete after the other, the toast the one it names.
+#[gpui_kit::test]
+async fn undo_steps_back_through_the_deletes(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (handle, app) = library_of(5, dir.path(), cache.path(), cx).await;
+    let left = |cx: &mut TestAppContext| shown_titles(&app, cx).len();
+    press_all(handle, &["right"], cx);
+    let first = selected_name(&app, cx);
+    hold(handle, "delete", false, cx);
+    assert_eq!(left(cx), 4);
+    // A repeat, marked (Wayland, Windows) or not (X11).
+    hold(handle, "delete", true, cx);
+    hold(handle, "delete", false, cx);
+    assert_eq!(left(cx), 4);
+    // The first press only ends the hold of the test: it brings the key up.
+    press_all(handle, &["delete"], cx);
+    assert_eq!(left(cx), 4);
+    let second = selected_name(&app, cx);
+    press_all(handle, &["delete"], cx);
+    let third = selected_name(&app, cx);
+    press_all(handle, &["delete"], cx);
+    assert_eq!(left(cx), 2);
+    let exists = |n: &str| dir.path().join(n).exists();
+    // The toast names the third one.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("toast-undo", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(exists(&third) && !exists(&second) && !exists(&first));
+    press_all(handle, &["ctrl-z"], cx);
+    assert!(exists(&second) && !exists(&first));
+    press_all(handle, &["ctrl-z", "ctrl-z"], cx);
+    assert!(exists(&first));
+    assert_eq!(left(cx), 5);
+}
+
 /// The hover Delete button of c01 asks about c01 while c00 is selected.
 #[gpui_kit::test]
 async fn keys_do_not_reach_the_library_behind_the_delete_dialog(cx: &mut TestAppContext) {

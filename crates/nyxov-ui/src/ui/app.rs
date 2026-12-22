@@ -16,9 +16,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, Animation, AnimationExt, AnyElement, AppContext, BoxShadow, ClipboardItem, Context,
     Div, Entity, FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement, KeyContext,
-    ListAlignment, ListOffset, ListState, MouseButton, ObjectFit, ParentElement, Pixels, Render,
-    Role, SharedString, StatefulInteractiveElement, Styled, StyledImage, Task, Window, div, img,
-    list, point, px, rems,
+    KeyDownEvent, KeyUpEvent, ListAlignment, ListOffset, ListState, MouseButton, ObjectFit,
+    ParentElement, Pixels, Render, Role, SharedString, StatefulInteractiveElement, Styled,
+    StyledImage, Task, Window, div, img, list, point, px, rems,
 };
 use nyxov_core::Config;
 use nyxov_core::ipc::{DaemonInfo, RecordAction, Request, Response};
@@ -126,6 +126,9 @@ struct Rename {
     error: Option<String>,
 }
 
+/// What a key does that must not repeat while it is held.
+type OnceKey = fn(&mut NyxovApp, &mut Context<NyxovApp>);
+
 pub struct NyxovApp {
     opts: AppOptions,
     prefs: Prefs,
@@ -211,11 +214,11 @@ pub struct NyxovApp {
     rename: Option<Rename>,
     /// A short message over the window. A delete shows Undo.
     toast: Option<Toast>,
-    /// The toast is about `deleted` and shows Undo.
-    toast_undo: bool,
-    /// The clips of the last delete. Undo (the toast, Ctrl+Z in the library)
-    /// brings them back from the Trash.
-    deleted: Vec<PathBuf>,
+    /// The delete in `deleted` that the toast names: it shows Undo.
+    toast_undo: Option<u64>,
+    /// The clips of the last deletes by toast id, newest last. Undo (the
+    /// toast, Ctrl+Z in the library) brings them back from the Trash.
+    deleted: Vec<(u64, Vec<PathBuf>)>,
     toast_id: u64,
     stage: Entity<Stage>,
     daemon: DaemonState,
@@ -238,6 +241,10 @@ pub struct NyxovApp {
     job_dialog: Option<JobStop>,
     /// Show the Shortcuts & Help dialog.
     help_open: bool,
+    /// The work of the key that is being dispatched (see `press_once`), and
+    /// the key until it goes up.
+    once: Option<OnceKey>,
+    once_down: Option<String>,
     /// The focus of the last frame, and whether a key moved it there. Then a
     /// focused control takes Space, Enter and the arrows (`CONTROL_KEYS`).
     /// After a click they stay with the page.
@@ -278,6 +285,8 @@ pub struct NyxovApp {
     _focus_lost: gpui_kit::Subscription,
 }
 
+/// How many deletes Undo can take back.
+const UNDO_MAX: usize = 50;
 /// Thumbnails of the first scan that count as "on screen" in the startup log.
 const VISIBLE_THUMBS: usize = 12;
 /// Thumbnail results refresh the list at most this often.
@@ -592,7 +601,7 @@ impl NyxovApp {
             rename_input,
             rename: None,
             toast: None,
-            toast_undo: false,
+            toast_undo: None,
             deleted: Vec::new(),
             toast_id: 0,
             stage,
@@ -610,6 +619,8 @@ impl NyxovApp {
             close_remember: false,
             job_dialog: None,
             help_open: false,
+            once: None,
+            once_down: None,
             focused: None,
             focus_by_key: false,
             dialog: None,
@@ -1026,14 +1037,17 @@ impl NyxovApp {
         self.toast_id += 1;
         let id = self.toast_id;
         self.toast = Some(Toast::new(id, error, text));
-        self.toast_undo = undo.is_some();
+        self.toast_undo = undo.is_some().then_some(id);
         let hide = if undo.is_some() {
             UNDO_HIDE
         } else {
             SNACK_HIDE
         };
         if let Some(paths) = undo {
-            self.deleted = paths;
+            self.deleted.push((id, paths));
+            if self.deleted.len() > UNDO_MAX {
+                self.deleted.remove(0);
+            }
         }
         if !error {
             cx.spawn(async move |this, cx| {
@@ -1078,12 +1092,12 @@ impl NyxovApp {
 
     fn render_toast(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
         let toast = self.toast.as_ref()?;
-        let undo = self.toast_undo.then(|| {
+        let undo = self.toast_undo.map(|id| {
             Button::new("toast-undo")
                 .ghost()
                 .small()
                 .label(t("Undo"))
-                .on_click(cx.listener(|this, _, _, cx| this.undo_delete(cx)))
+                .on_click(cx.listener(move |this, _, _, cx| this.undo_delete(Some(id), cx)))
         });
         let close = cx.listener(|this, _, _, cx| this.hide_toast(cx));
         Some(toast.render("toast", undo, close, look, cx.reduce_motion()))
@@ -1149,6 +1163,42 @@ impl NyxovApp {
     ) {
         if self.screen == Screen::Main && self.page == Page::Clip {
             self.stage.update(cx, f);
+        }
+    }
+
+    /// Run `f` for the key of this action, but not for its repeats. Only the
+    /// key event says if the key is held, and it comes after the action.
+    fn press_once(&mut self, f: OnceKey, cx: &mut Context<Self>) {
+        self.once = Some(f);
+        cx.propagate();
+    }
+
+    fn run_once(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+        let Some(f) = self.once.take() else {
+            return;
+        };
+        cx.stop_propagation();
+        // X11 does not mark repeats, but sends no key up between them.
+        let down = self.once_down.replace(ev.keystroke.key.clone());
+        if !ev.is_held && down != self.once_down {
+            f(self, cx);
+        }
+    }
+
+    /// The Delete key.
+    fn delete_key(&mut self, cx: &mut Context<Self>) {
+        // Never a clip behind Settings or behind a dialog that names
+        // another one.
+        if self.screen != Screen::Main || self.top_dialog(cx).is_some() {
+            return;
+        }
+        if self.picked.len() >= 2 {
+            self.confirm_delete = true;
+            cx.notify();
+        } else if self.page == Page::Clip {
+            self.stage.update(cx, |stage, cx| stage.ask_delete(cx));
+        } else if let Some(path) = self.target_path(cx) {
+            self.delete_clip(path, cx)
         }
     }
 
@@ -1443,7 +1493,7 @@ impl Render for NyxovApp {
                 this.on_stage(cx, |s, cx| s.split_at_playhead(cx));
             }))
             .on_action(cx.listener(|this, _: &UndoTrim, _, cx| match this.page {
-                Page::Library if this.screen == Screen::Main => this.undo_delete(cx),
+                Page::Library if this.screen == Screen::Main => this.undo_delete(None, cx),
                 _ => this.on_stage(cx, |s, cx| s.undo_edit(false, cx)),
             }))
             .on_action(cx.listener(|this, _: &RedoTrim, _, cx| {
@@ -1506,18 +1556,14 @@ impl Render for NyxovApp {
                 }
             }))
             .on_action(cx.listener(|this, _: &DeleteClip, _, cx| {
-                // Never a clip behind Settings or behind a dialog that names
-                // another one.
-                if this.screen != Screen::Main || this.top_dialog(cx).is_some() {
-                    return;
-                }
-                if this.picked.len() >= 2 {
-                    this.confirm_delete = true;
-                    cx.notify();
-                } else if this.page == Page::Clip {
-                    this.stage.update(cx, |stage, cx| stage.ask_delete(cx));
-                } else if let Some(path) = this.target_path(cx) {
-                    this.delete_clip(path, cx)
+                this.press_once(Self::delete_key, cx);
+            }))
+            .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+                this.run_once(ev, cx);
+            }))
+            .capture_key_up(cx.listener(|this, ev: &KeyUpEvent, _, _| {
+                if this.once_down.as_ref() == Some(&ev.keystroke.key) {
+                    this.once_down = None;
                 }
             }))
             .on_action(cx.listener(|this, _: &SelectAll, _, cx| {
