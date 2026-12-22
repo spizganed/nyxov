@@ -96,7 +96,8 @@ pub fn spawn(daemon: &Arc<Daemon>) {
     }
 }
 
-fn spawn_ui() {
+/// The UI binary next to this one, else the name for a `PATH` lookup.
+fn ui_program() -> std::path::PathBuf {
     #[cfg(windows)]
     const UI_BIN: &str = "nyxov-ui.exe";
     #[cfg(not(windows))]
@@ -106,7 +107,11 @@ fn spawn_ui() {
         .ok()
         .and_then(|exe| exe.parent().map(|dir| dir.join(UI_BIN)))
         .filter(|p| p.exists());
-    let program = sibling.unwrap_or_else(|| UI_BIN.into());
+    sibling.unwrap_or_else(|| UI_BIN.into())
+}
+
+fn spawn_ui() {
+    let program = ui_program();
     let unix_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
@@ -128,8 +133,9 @@ fn spawn_ui() {
     }
 }
 
-/// The UI exited to the tray: read its binary into the OS page cache, so
-/// the next open does not page it in from disk. Holds no memory after.
+/// Read the UI binary into the OS page cache, so the next open does not page
+/// it in from disk. Runs at the start and when the UI exits to the tray.
+/// Holds no memory after.
 /// Real reads: Linux cuts one `POSIX_FADV_WILLNEED` call to a small part.
 fn prefetch(program: &Path) {
     use std::io::Read;
@@ -250,6 +256,7 @@ fn run(daemon: &Arc<Daemon>) {
         }
     };
     log::info!("tray: ready");
+    std::thread::spawn(|| prefetch(&ui_program()));
     let events = MenuEvent::receiver();
     let mut last: Option<StatusInfo> = None;
     let mut next_update = Instant::now();
