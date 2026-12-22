@@ -32,7 +32,7 @@ use crate::ui::widgets::Toast;
 
 /// Height of the job progress bar.
 const JOB_BAR: gpui_kit::Pixels = gpui_kit::px(6.);
-/// How long the Clipboard tile says "Copied".
+/// How long the copy button shows a check.
 pub(super) const COPIED_FOR: Duration = Duration::from_millis(1500);
 
 /// The running job. Only one runs at a time. It outlives the editor: the

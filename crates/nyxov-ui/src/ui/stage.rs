@@ -1,7 +1,8 @@
 //! The editor: one screen. The left column holds the picture, the
-//! transport row and the timeline (ruler and filmstrip with the kept parts). The right inspector holds the clip header, the action
-//! tiles, the audio tracks and the Save & Share box. Save, Save & Share
-//! and Replace Original run as one job at a time.
+//! transport row and the timeline (ruler and filmstrip with the kept parts).
+//! The right inspector holds the clip header with its action buttons, the
+//! audio tracks and the Save & Share box. Save, Save & Share and Replace
+//! Original run as one job at a time.
 //!
 //! The decoder thread runs ahead into a small queue. On each display frame
 //! while the clip plays, `advance` takes the newest frame whose time has
@@ -308,7 +309,7 @@ pub struct Stage {
     snack_id: u64,
     /// The file the Open action of the toast shows.
     snack_open: Option<PathBuf>,
-    /// The Clipboard tile shows "Copied" while this matches the copy count.
+    /// The copy button shows a check while this matches the copy count.
     copied: Option<u64>,
     copies: u64,
     share_hosts: nyxov_cloud::ShareHosts,

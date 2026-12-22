@@ -1,5 +1,5 @@
 //! The right inspector: Previous / Next with the title and the clip facts,
-//! the four action tiles, the audio tracks (0 to 200 % each, mute and
+//! the four action buttons, the audio tracks (0 to 200 % each, mute and
 //! Always Mute), Censor, Crop and Speed (`effects`) and the Export & Share box, which turns into the job card
 //! while a job runs.
 
@@ -13,8 +13,7 @@ use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_fl
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, ClickEvent, Context, Div, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, div, px, relative,
-    rems,
+    ParentElement, Stateful, StatefulInteractiveElement, Styled, div, px, relative, rems,
 };
 
 use super::jobs::COPIED_FOR;
@@ -28,8 +27,8 @@ use crate::ui::widgets::{ClipAction, error_line, favorite_icon, star_pop};
 
 /// Tracks with a mute key (Alt+1 to Alt+9).
 const MUTE_KEYS: usize = 9;
-/// Height of an action tile.
-const TILE_H: gpui_kit::Rems = rems(3.5);
+/// Side of an action button in the header.
+const ACTION: gpui_kit::Rems = rems(1.75);
 /// Width of the name and of the percent readout of a track. A longer name is
 /// cut; its tooltip shows all of it.
 const NAME_W: gpui_kit::Rems = rems(5.);
@@ -80,7 +79,6 @@ impl Stage {
                     .min_h_0()
                     .overflow_y_scroll()
                     .child(self.render_header(look, cx))
-                    .child(self.render_tiles(look, cx))
                     .child(self.render_tracks(look, cx))
                     .child(self.render_censor(look, cx))
                     .child(self.render_crop(look, cx))
@@ -90,7 +88,8 @@ impl Stage {
             .child(self.render_export_box(look, cx))
     }
 
-    /// `<` title and pencil (rename) `>`, and `duration · size · date`.
+    /// The title with the pencil (rename) and `<` `>`; under it
+    /// `duration · size · date` and the buttons for the file.
     fn render_header(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
         let (title, detail) = self
             .clip
@@ -122,13 +121,6 @@ impl Stage {
             .child(
                 h_flex()
                     .gap(space::SM)
-                    .child(nav(
-                        "prev-clip",
-                        IconName::ChevronLeft,
-                        self.has_prev,
-                        t("Previous clip ([ or Alt+Left)"),
-                        false,
-                    ))
                     .child(match &self.rename {
                         Some((input, _)) => {
                             div()
@@ -144,7 +136,6 @@ impl Stage {
                             .id("rename-title")
                             .flex_1()
                             .min_w_0()
-                            .justify_center()
                             .gap(space::XS)
                             .child(
                                 div()
@@ -168,6 +159,13 @@ impl Stage {
                             .into_any_element(),
                     })
                     .child(nav(
+                        "prev-clip",
+                        IconName::ChevronLeft,
+                        self.has_prev,
+                        t("Previous clip ([ or Alt+Left)"),
+                        false,
+                    ))
+                    .child(nav(
                         "next-clip",
                         IconName::ChevronRight,
                         self.has_next,
@@ -182,60 +180,40 @@ impl Stage {
                     .map(|e| error_line("rename-error", e, look).test_support()),
             )
             .child(
-                div()
-                    .id("clip-detail")
-                    .w_full()
-                    .text_center()
-                    .truncate()
-                    .font_features(crate::fonts::tnum())
-                    .text_size(text::DETAIL)
-                    .text_color(look.c(|p| p.text_muted))
-                    .child(detail),
+                h_flex()
+                    .gap(space::XS)
+                    .child(
+                        div()
+                            .id("clip-detail")
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_features(crate::fonts::tnum())
+                            .text_size(text::DETAIL)
+                            .text_color(look.c(|p| p.text_muted))
+                            .child(detail.clone())
+                            .tooltip(move |window, cx| {
+                                Tooltip::new(detail.clone()).build(window, cx)
+                            }),
+                    )
+                    .child(self.render_actions(look, cx)),
             )
     }
 
-    /// Fav, Clipboard, Folder and Delete.
-    fn render_tiles(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
-        let tile = |id: &'static str, icon: AnyElement, label: SharedString, on: bool| {
+    /// Star, copy, show in folder and, a bit apart, delete.
+    fn render_actions(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
+        let button = |id: &'static str, icon: AnyElement, name: &'static str| {
             Button::new(id)
-                .outline()
-                .h(TILE_H)
-                // The label "Clipboard" needs the whole tile.
-                .px_0()
-                .selected(on)
-                .when(on, |b| {
-                    b.bg(look.accent())
-                        .border_color(look.accent())
-                        .text_color(look.on_accent())
-                })
-                .child(
-                    v_flex()
-                        .w_full()
-                        .items_center()
-                        .gap(space::XXS)
-                        .child(icon)
-                        .child(
-                            div()
-                                .max_w_full()
-                                .truncate()
-                                .text_size(text::DETAIL)
-                                .child(label),
-                        ),
-                )
+                .ghost()
+                .small()
+                .w(ACTION)
+                .h(ACTION)
+                .child(icon)
+                .accessibility_label(name)
         };
-        let copied = self.copied.is_some();
-        let (copy_icon, copy_label) = if copied {
-            (Icon::new(IconName::Check), t("Copied"))
-        } else {
-            (Icon::new(Lucide::Clipboard), t("Clipboard"))
-        };
-        let icon = |i: Icon| i.w(size::ICON).h(size::ICON).into_any_element();
-        // The star takes the text colour of the accent fill, and pops when
-        // the user toggles it.
-        let star = favorite_icon(self.starred, look)
-            .w(size::ICON)
-            .h(size::ICON)
-            .when(self.starred, |i| i.text_color(look.on_accent()));
+        let small = |i: Icon| i.small().into_any_element();
+        // It pops when the user toggles it.
+        let star = favorite_icon(self.starred, look).small();
         let star = if self.star_pops == 0 {
             star.into_any_element()
         } else {
@@ -246,16 +224,21 @@ impl Stage {
                 cx.reduce_motion(),
             )
         };
-        div()
-            .id("clip-tiles")
+        let (copy_icon, copy_tip) = if self.copied.is_some() {
+            (
+                Icon::new(IconName::Check).text_color(look.accent()),
+                t("Copied"),
+            )
+        } else {
+            (Icon::new(Lucide::Clipboard), t("Copy clip to clipboard"))
+        };
+        h_flex()
+            .id("clip-actions")
             .flex_shrink_0()
-            .grid()
-            .grid_cols(4)
-            .gap(space::SM)
-            .px(space::LG)
-            .pb(space::LG)
+            .gap(space::XXS)
             .child(
-                tile("star-clip", star, t("Star").into(), self.starred)
+                button("star-clip", star, t("Favorite clip"))
+                    .toggled(self.starred)
                     .tooltip(if self.starred {
                         t("Remove favorite")
                     } else {
@@ -268,16 +251,15 @@ impl Stage {
                     ),
             )
             .child(
-                tile("copy-clip", icon(copy_icon), copy_label.into(), false)
-                    .tooltip(t("Copy clip to clipboard"))
+                button("copy-clip", small(copy_icon), t("Copy clip to clipboard"))
+                    .tooltip(copy_tip)
                     .on_click(cx.listener(|this, _, _, cx| this.copy_clip(cx))),
             )
             .child(
-                tile(
+                button(
                     "show-clip",
-                    icon(Icon::new(IconName::Folder)),
-                    t("Folder").into(),
-                    false,
+                    small(Icon::new(IconName::Folder)),
+                    t("Show in file manager"),
                 )
                 .tooltip(t("Show in file manager"))
                 .on_click(cx.listener(|_, _, _, cx| {
@@ -285,19 +267,15 @@ impl Stage {
                 })),
             )
             .child(
-                tile(
-                    "delete-clip",
-                    icon(Icon::empty().path(TRASH)),
-                    t("Delete").into(),
-                    false,
-                )
-                .tooltip(t("Delete"))
-                .on_click(cx.listener(|this, _, _, cx| this.ask_delete(cx))),
+                button("delete-clip", small(Icon::empty().path(TRASH)), t("Delete"))
+                    .ml(space::SM)
+                    .tooltip(t("Delete"))
+                    .on_click(cx.listener(|this, _, _, cx| this.ask_delete(cx))),
             )
     }
 
-    /// The Clipboard tile: the app copies the file and says so; the tile
-    /// reads "Copied" for a moment.
+    /// The copy button: the app copies the file and says so; the button
+    /// shows a check for a moment.
     fn copy_clip(&mut self, cx: &mut Context<Self>) {
         self.copies += 1;
         let n = self.copies;
