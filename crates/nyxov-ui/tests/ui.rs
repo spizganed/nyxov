@@ -1205,7 +1205,6 @@ async fn ctrl_z_takes_back_speed_censor_and_crop_edits(cx: &mut TestAppContext) 
     };
 
     // Speed.
-    click("speed-toggle", cx);
     cx.update_window(handle, |_, window, cx| {
         window.click(("speed-preset", 50usize), cx);
     })
@@ -1218,7 +1217,7 @@ async fn ctrl_z_takes_back_speed_censor_and_crop_edits(cx: &mut TestAppContext) 
     press_all(handle, &["ctrl-z"], cx);
 
     // A censor box: add, style, time, move, remove.
-    click("censor-add-btn", cx);
+    click("censor-add", cx);
     let added = effects(cx).censors[0].clone();
     click("censor-style-solid", cx);
     assert!(matches!(
@@ -3436,7 +3435,7 @@ async fn censor_swatches_and_share_modes_are_named_controls(cx: &mut TestAppCont
     let (handle, _app) = open_clip(dir.path(), cache.path(), cx).await;
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        window.click("censor-add-btn", cx);
+        window.click("censor-add", cx);
         window.click("censor-style-solid", cx);
         window.render_frame(cx);
         let swatch = ("censor-swatch", nyxov_ui::edit::CENSOR_SWATCHES[1] as usize);
@@ -4829,9 +4828,6 @@ async fn the_smallest_window_keeps_every_control_in_reach(cx: &mut TestAppContex
                     "mark-out",
                     "reset-trim",
                     "loop",
-                    "censor-add-btn",
-                    "crop-toggle-btn",
-                    "speed-toggle",
                     "save-frame",
                     "mute",
                     "fullscreen",
@@ -4839,14 +4835,21 @@ async fn the_smallest_window_keeps_every_control_in_reach(cx: &mut TestAppContex
                 ],
                 inspector,
             );
-            // The inspector scrolls down to its last button.
+            // Save & Share stays in view; the tools scroll into it.
+            inside(window, &["save", "save-menu", "share"], WINDOW_MIN_W);
             window.scroll(
                 "inspector-scroll",
                 gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-2000.))),
                 cx,
             );
             window.render_frame(cx);
-            inside(window, &["save", "save-menu", "share"], WINDOW_MIN_W);
+            let save = window.find("save").bounds().top();
+            let speed = window.find(("speed-preset", 200usize)).bounds();
+            assert!(
+                speed.bottom() <= save && speed.right() <= WINDOW_MIN_W,
+                "{speed:?}"
+            );
+            inside(window, &["save", "crop-toggle-btn"], WINDOW_MIN_W);
             window.press("ctrl-u", cx);
             window.render_frame(cx);
             inside(

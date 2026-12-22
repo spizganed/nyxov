@@ -15,8 +15,9 @@ use gpui_kit::{
 };
 use nyxov_core::effects::{CensorRegion, CensorStyle, CropRect, DEFAULT_TAPE_RGB};
 
+use super::inspector::section;
 use super::{LivePart, Stage};
-use crate::assets::TRASH;
+use crate::assets::{Lucide, TRASH};
 use crate::edit::{
     self, CENSOR_SWATCHES, DEFAULT_CROP, MIN_EFFECT_SIZE, RectHandle, SPEED_PRESETS,
 };
@@ -138,7 +139,6 @@ impl Stage {
             ed.record(before);
         }
         self.apply_speed(now_media);
-        self.speed_menu_open = false;
         cx.notify();
     }
 
@@ -151,11 +151,6 @@ impl Stage {
         if let Some(audio) = &self.audio {
             audio.set_speed(self.speed());
         }
-    }
-
-    pub fn toggle_speed_menu(&mut self, cx: &mut Context<Self>) {
-        self.speed_menu_open = !self.speed_menu_open;
-        cx.notify();
     }
 
     /// Append a new default blur censor box starting at the playhead and select it.
@@ -429,56 +424,63 @@ impl Stage {
         }
     }
 
-    /// Compact speed selector button + floating pill row on the transport bar.
-    pub(super) fn render_speed_control(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+    /// The speed presets, one row in the inspector.
+    pub(super) fn render_speed(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
         let speed = self.speed();
-        let active = (speed - 1.0).abs() > 1e-3;
-        let ready = self.phase == super::Phase::Ready;
-        let open = self.speed_menu_open && self.modal.is_none();
-        div()
-            .relative()
+        section("speed-section", t("Playback speed"), None, look).child(
+            h_flex()
+                .gap(space::XS)
+                .children(SPEED_PRESETS.into_iter().map(|preset| {
+                    let is_cur = (preset - speed).abs() < 1e-3;
+                    Button::new(("speed-preset", (preset * 100.0).round() as usize))
+                        .outline()
+                        .xsmall()
+                        .flex_1()
+                        .px_0()
+                        .label(edit::format_speed(preset))
+                        .disabled(!self.is_ready())
+                        .selected(is_cur)
+                        .when(is_cur, |b| b.text_color(look.accent()))
+                        .on_click(cx.listener(move |this, _, _, cx| this.set_speed(preset, cx)))
+                })),
+        )
+    }
+
+    /// Crop: the button opens the frame over the picture, and while it is
+    /// open ends it.
+    pub(super) fn render_crop(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
+        let ed = self.editor.as_ref();
+        let editing = ed.is_some_and(|e| e.crop_editing);
+        let cropped = ed.is_some_and(|e| e.effects.crop.is_some_and(|c| !c.is_full_frame()));
+        let toggle = Button::new("crop-toggle-btn")
+            .xsmall()
+            .tooltip(t("Crop or zoom the video"))
+            .disabled(!editing && !self.can_edit())
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_crop_editing(cx)));
+        let actions = h_flex()
             .flex_shrink_0()
-            .child(
-                Button::new("speed-toggle")
-                    .ghost()
-                    .small()
-                    .label(edit::format_speed(speed))
-                    .tooltip(t("Playback speed"))
-                    .disabled(!ready)
-                    .selected(active || open)
-                    .when(active, |b| b.text_color(look.accent()))
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_speed_menu(cx))),
-            )
-            .when(open, |el| {
-                // Over the inspector: the button can sit at its edge.
-                el.child(gpui_kit::deferred(
-                    h_flex()
-                        .id("speed-pills")
-                        .absolute()
-                        .bottom(size::BAR)
-                        .left_0()
-                        .p(space::XS)
-                        .gap(space::XS)
-                        .rounded(size::RADIUS)
-                        .border_1()
-                        .border_color(look.c(|p| p.border))
-                        .bg(look.c(|p| p.panel))
-                        .shadow_md()
-                        .children(SPEED_PRESETS.into_iter().map(|preset| {
-                            let is_cur = (preset - speed).abs() < 1e-3;
-                            Button::new(("speed-preset", (preset * 100.0).round() as usize))
-                                .ghost()
-                                .xsmall()
-                                .label(edit::format_speed(preset))
-                                .selected(is_cur)
-                                .when(is_cur, |b| b.text_color(look.accent()))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.set_speed(preset, cx);
-                                }))
-                        })),
-                ))
+            .gap(space::XS)
+            .when(editing || cropped, |el| {
+                el.child(
+                    Button::new("crop-reset")
+                        .ghost()
+                        .xsmall()
+                        .icon(Icon::new(Lucide::RotateCcw))
+                        .tooltip(t("Reset crop"))
+                        .on_click(cx.listener(|this, _, _, cx| this.reset_crop(cx))),
+                )
             })
-            .into_any_element()
+            .child(if editing {
+                toggle.primary().label(t("Done"))
+            } else {
+                toggle.outline().label(t("Adjust"))
+            });
+        section(
+            "crop-section",
+            t("Crop"),
+            Some(actions.into_any_element()),
+            look,
+        )
     }
 
     /// Overlay rendered directly over `stage-picture` for censor boxes and
@@ -746,7 +748,7 @@ impl Stage {
         let right_x = (crop.x + crop.w).clamp(0.0, 1.0);
         let bottom_y = (crop.y + crop.h).clamp(0.0, 1.0);
 
-        let mut layer = div()
+        let layer = div()
             .id("crop-overlay")
             .absolute()
             .inset_0()
@@ -861,53 +863,50 @@ impl Stage {
             };
             rect = rect.child(h_el);
         }
-        layer = layer.child(rect.test_support());
-
-        // Floating Done / Reset crop bar at bottom center of video area.
-        layer = layer.child(
-            h_flex()
-                .id("crop-actions")
-                .absolute()
-                .bottom(space::SM)
-                .left_0()
-                .right_0()
-                .justify_center()
-                .child(
-                    h_flex()
-                        .p(space::XS)
-                        .gap(space::XS)
-                        .rounded(size::RADIUS)
-                        .border_1()
-                        .border_color(look.c(|p| p.border))
-                        .bg(look.c(|p| p.panel))
-                        .child(
-                            Button::new("crop-reset")
-                                .outline()
-                                .xsmall()
-                                .label(t("Reset crop"))
-                                .on_click(cx.listener(|this, _, _, cx| this.reset_crop(cx))),
-                        )
-                        .child(
-                            Button::new("crop-done")
-                                .primary()
-                                .xsmall()
-                                .label(t("Done"))
-                                .on_click(
-                                    cx.listener(|this, _, _, cx| this.toggle_crop_editing(cx)),
-                                ),
-                        ),
-                ),
-        );
-
-        layer.into_any_element()
+        layer.child(rect.test_support()).into_any_element()
     }
 
-    /// Inspector "Censor" card, shown whenever at least one censor box exists.
-    pub(super) fn render_censor_card(
-        &self,
-        look: &Look,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    /// Censor: Add puts a box at the playhead; with a box its options show
+    /// below.
+    pub(super) fn render_censor(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
+        let boxes = self
+            .editor
+            .as_ref()
+            .is_some_and(|e| !e.effects.censors.is_empty());
+        let actions = h_flex()
+            .flex_shrink_0()
+            .gap(space::XS)
+            .when(boxes, |el| {
+                el.child(
+                    Button::new("censor-remove")
+                        .ghost()
+                        .xsmall()
+                        .child(Icon::empty().path(TRASH).small())
+                        .tooltip(t("Remove censor box"))
+                        .on_click(cx.listener(|this, _, _, cx| this.remove_selected_censor(cx))),
+                )
+            })
+            .child(
+                Button::new("censor-add")
+                    .outline()
+                    .xsmall()
+                    .icon(IconName::Plus)
+                    .label(t("Add"))
+                    .tooltip(t("Add a censor box at the playhead"))
+                    .disabled(!self.can_edit())
+                    .on_click(cx.listener(|this, _, _, cx| this.add_censor(cx))),
+            );
+        section(
+            "censor-section",
+            t("Censor"),
+            Some(actions.into_any_element()),
+            look,
+        )
+        .children(self.render_censor_options(look, cx))
+    }
+
+    /// The options of the picked censor box.
+    fn render_censor_options(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
         let ed = self.editor.as_ref()?;
         if ed.effects.censors.is_empty() {
             return None;
@@ -922,57 +921,12 @@ impl Stage {
         let is_tape = matches!(region.style, CensorStyle::Tape { .. });
         let cur_rgb = active_censor_rgb(region.style);
 
-        let card = v_flex()
-            .id("censor-card")
-            .flex_shrink_0()
-            .mx(space::LG)
-            .mt(space::MD)
-            .p(space::MD)
-            .gap(space::SM)
-            .rounded(size::RADIUS_LG)
-            .border_1()
-            .border_color(look.c(|p| p.border))
-            .bg(look.c(|p| p.canvas))
-            // Header row: title + Add + Remove
-            .child(
-                h_flex()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_size(text::BODY)
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(look.c(|p| p.text))
-                            .child(t("Censor")),
-                    )
-                    .child(
-                        h_flex()
-                            .gap(space::XS)
-                            .child(
-                                Button::new("censor-add")
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(IconName::Plus)
-                                    .tooltip(t("Add censor box"))
-                                    .on_click(cx.listener(|this, _, _, cx| this.add_censor(cx))),
-                            )
-                            .child(
-                                Button::new("censor-remove")
-                                    .ghost()
-                                    .xsmall()
-                                    .child(Icon::empty().path(TRASH).small())
-                                    .tooltip(t("Remove censor box"))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.remove_selected_censor(cx)
-                                    })),
-                            ),
-                    ),
-            )
-            // Box switcher: Box 1, Box 2, ...
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .gap(space::XS)
-                    .children((0..ed.effects.censors.len()).map(|ix| {
+        let options =
+            v_flex()
+                .gap(space::SM)
+                // Box switcher: Box 1, Box 2, ...
+                .child(h_flex().flex_wrap().gap(space::XS).children(
+                    (0..ed.effects.censors.len()).map(|ix| {
                         let selected = ix == sel_ix;
                         Button::new(("censor-tab", ix))
                             .outline()
@@ -981,154 +935,154 @@ impl Stage {
                             .selected(selected)
                             .when(selected, |b| b.text_color(look.accent()))
                             .on_click(cx.listener(move |this, _, _, cx| this.select_censor(ix, cx)))
-                    })),
-            )
-            // Style toggle: Blur / Color / Tape
-            .child(
-                h_flex()
-                    .gap(space::XS)
-                    .child(
-                        Button::new("censor-style-blur")
-                            .outline()
-                            .xsmall()
-                            .flex_1()
-                            .label(t("Blur"))
-                            .selected(is_blur)
-                            .when(is_blur, |b| b.text_color(look.accent()))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.set_censor_style(CensorStyle::Blur, cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("censor-style-solid")
-                            .outline()
-                            .xsmall()
-                            .flex_1()
-                            .label(t("Color"))
-                            .selected(is_solid)
-                            .when(is_solid, |b| b.text_color(look.accent()))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let rgb = this
-                                    .editor
-                                    .as_ref()
-                                    .and_then(|e| {
-                                        e.selected_censor.and_then(|i| e.effects.censors.get(i))
-                                    })
-                                    .and_then(|c| active_censor_rgb(c.style))
-                                    .unwrap_or(0x000000);
-                                this.set_censor_style(CensorStyle::Solid { rgb }, cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("censor-style-tape")
-                            .outline()
-                            .xsmall()
-                            .flex_1()
-                            .label(t("Tape"))
-                            .selected(is_tape)
-                            .when(is_tape, |b| b.text_color(look.accent()))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let rgb = this
-                                    .editor
-                                    .as_ref()
-                                    .and_then(|e| {
-                                        e.selected_censor.and_then(|i| e.effects.censors.get(i))
-                                    })
-                                    .and_then(|c| active_censor_rgb(c.style))
-                                    .unwrap_or(DEFAULT_TAPE_RGB);
-                                this.set_censor_style(CensorStyle::Tape { rgb }, cx);
-                            })),
-                    ),
-            )
-            // Color row (for Color & Tape)
-            .when_some(cur_rgb, |el, rgb| {
-                el.child(
+                    }),
+                ))
+                // Style toggle: Blur / Color / Tape
+                .child(
                     h_flex()
                         .gap(space::XS)
-                        .items_center()
-                        .children(CENSOR_SWATCHES.into_iter().map(|sw| {
-                            let is_cur = (sw & 0xFFFFFF) == (rgb & 0xFFFFFF);
-                            let el = div().id(("censor-swatch", sw as usize));
-                            let name = format!("#{:06X}", sw & 0xFFFFFF);
-                            control(el, Role::RadioButton, name, is_cur, look)
-                                .size(SWATCH_PX)
-                                .rounded_full()
-                                .bg(color(sw))
-                                .border_1()
-                                .border_color(if is_cur {
-                                    look.accent()
-                                } else {
-                                    look.c(|p| p.border)
-                                })
-                                .cursor_pointer()
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.set_censor_rgb(sw, cx);
-                                }))
-                                .test_support()
-                        }))
-                        .when_some(ed.censor_hex_input.as_ref(), |row, input| {
-                            row.child(
-                                div()
-                                    .w(HEX_W)
-                                    .ml(space::XS)
-                                    .child(Input::new(input).id("censor-hex-input").xsmall()),
-                            )
-                        }),
+                        .child(
+                            Button::new("censor-style-blur")
+                                .outline()
+                                .xsmall()
+                                .flex_1()
+                                .label(t("Blur"))
+                                .selected(is_blur)
+                                .when(is_blur, |b| b.text_color(look.accent()))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.set_censor_style(CensorStyle::Blur, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("censor-style-solid")
+                                .outline()
+                                .xsmall()
+                                .flex_1()
+                                .label(t("Color"))
+                                .selected(is_solid)
+                                .when(is_solid, |b| b.text_color(look.accent()))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    let rgb = this
+                                        .editor
+                                        .as_ref()
+                                        .and_then(|e| {
+                                            e.selected_censor.and_then(|i| e.effects.censors.get(i))
+                                        })
+                                        .and_then(|c| active_censor_rgb(c.style))
+                                        .unwrap_or(0x000000);
+                                    this.set_censor_style(CensorStyle::Solid { rgb }, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("censor-style-tape")
+                                .outline()
+                                .xsmall()
+                                .flex_1()
+                                .label(t("Tape"))
+                                .selected(is_tape)
+                                .when(is_tape, |b| b.text_color(look.accent()))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    let rgb = this
+                                        .editor
+                                        .as_ref()
+                                        .and_then(|e| {
+                                            e.selected_censor.and_then(|i| e.effects.censors.get(i))
+                                        })
+                                        .and_then(|c| active_censor_rgb(c.style))
+                                        .unwrap_or(DEFAULT_TAPE_RGB);
+                                    this.set_censor_style(CensorStyle::Tape { rgb }, cx);
+                                })),
+                        ),
                 )
-            })
-            // Time range row
-            .child(
-                v_flex()
-                    .gap(space::XS)
-                    .child(
-                        h_flex()
-                            .justify_between()
-                            .font_features(crate::fonts::tnum())
-                            .text_size(text::DETAIL)
-                            .text_color(look.c(|p| p.text_muted))
-                            .child(format_timecode(ns_to_duration(region.start_ns)))
-                            .child("–")
-                            .child(format_timecode(ns_to_duration(region.end_ns))),
-                    )
-                    .child(
+                // Color row (for Color & Tape)
+                .when_some(cur_rgb, |el, rgb| {
+                    el.child(
                         h_flex()
                             .gap(space::XS)
-                            .child(
-                                Button::new("censor-snap-start")
-                                    .outline()
-                                    .xsmall()
-                                    .flex_1()
-                                    .label(t("Snap start"))
-                                    .tooltip(t("Set censor start to playhead"))
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.snap_censor_start(cx)),
-                                    ),
-                            )
-                            .child(
-                                Button::new("censor-snap-end")
-                                    .outline()
-                                    .xsmall()
-                                    .flex_1()
-                                    .label(t("Snap end"))
-                                    .tooltip(t("Set censor end to playhead"))
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.snap_censor_end(cx)),
-                                    ),
-                            )
-                            .child(
-                                Button::new("censor-whole-clip")
-                                    .outline()
-                                    .xsmall()
-                                    .label(t("Whole clip"))
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| {
+                            .items_center()
+                            .children(CENSOR_SWATCHES.into_iter().map(|sw| {
+                                let is_cur = (sw & 0xFFFFFF) == (rgb & 0xFFFFFF);
+                                let el = div().id(("censor-swatch", sw as usize));
+                                let name = format!("#{:06X}", sw & 0xFFFFFF);
+                                control(el, Role::RadioButton, name, is_cur, look)
+                                    .size(SWATCH_PX)
+                                    .rounded_full()
+                                    .bg(color(sw))
+                                    .border_1()
+                                    .border_color(if is_cur {
+                                        look.accent()
+                                    } else {
+                                        look.c(|p| p.border)
+                                    })
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.set_censor_rgb(sw, cx);
+                                    }))
+                                    .test_support()
+                            }))
+                            .when_some(ed.censor_hex_input.as_ref(), |row, input| {
+                                row.child(
+                                    div()
+                                        .w(HEX_W)
+                                        .ml(space::XS)
+                                        .child(Input::new(input).id("censor-hex-input").xsmall()),
+                                )
+                            }),
+                    )
+                })
+                // Time range row
+                .child(
+                    v_flex()
+                        .gap(space::XS)
+                        .child(
+                            h_flex()
+                                .justify_between()
+                                .font_features(crate::fonts::tnum())
+                                .text_size(text::DETAIL)
+                                .text_color(look.c(|p| p.text_muted))
+                                .child(format_timecode(ns_to_duration(region.start_ns)))
+                                .child("–")
+                                .child(format_timecode(ns_to_duration(region.end_ns))),
+                        )
+                        .child(
+                            h_flex()
+                                .gap(space::XS)
+                                .child(
+                                    Button::new("censor-snap-start")
+                                        .outline()
+                                        .xsmall()
+                                        .flex_1()
+                                        .label(t("Snap start"))
+                                        .tooltip(t("Set censor start to playhead"))
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| {
+                                                this.snap_censor_start(cx)
+                                            }),
+                                        ),
+                                )
+                                .child(
+                                    Button::new("censor-snap-end")
+                                        .outline()
+                                        .xsmall()
+                                        .flex_1()
+                                        .label(t("Snap end"))
+                                        .tooltip(t("Set censor end to playhead"))
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| this.snap_censor_end(cx)),
+                                        ),
+                                )
+                                .child(
+                                    Button::new("censor-whole-clip")
+                                        .outline()
+                                        .xsmall()
+                                        .label(t("Whole clip"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
                                             this.set_censor_whole_clip(cx)
-                                        }),
-                                    ),
-                            ),
-                    ),
-            );
+                                        })),
+                                ),
+                        ),
+                );
 
-        Some(card.into_any_element())
+        Some(options.into_any_element())
     }
 }

@@ -336,8 +336,6 @@ pub struct Stage {
     /// daemon does not auto-delete an open file (`cleanup::in_use`).
     #[cfg(target_os = "linux")]
     _held: Option<std::fs::File>,
-    /// Whether the transport speed preset pill strip is open.
-    speed_menu_open: bool,
     /// Sync the censor hex text input value on the next render.
     sync_censor_hex_value: bool,
     /// Put the track sliders on their levels on the next render.
@@ -421,7 +419,6 @@ impl Stage {
             rest: None,
             #[cfg(target_os = "linux")]
             _held: None,
-            speed_menu_open: false,
             sync_censor_hex_value: false,
             sync_sliders: false,
             live: Vec::new(),

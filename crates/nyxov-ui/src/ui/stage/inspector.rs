@@ -1,6 +1,6 @@
 //! The right inspector: Previous / Next with the title and the clip facts,
 //! the four action tiles, the audio tracks (0 to 200 % each, mute and
-//! Always Mute) and the Export & Share box, which turns into the job card
+//! Always Mute), Censor, Crop and Speed (`effects`) and the Export & Share box, which turns into the job card
 //! while a job runs.
 
 use gpui_kit::TestSupportExt;
@@ -13,7 +13,8 @@ use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_fl
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, ClickEvent, Context, Div, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, div, px, relative, rems,
+    ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, div, px, relative,
+    rems,
 };
 
 use super::jobs::COPIED_FOR;
@@ -29,33 +30,64 @@ use crate::ui::widgets::{ClipAction, error_line, favorite_icon, star_pop};
 const MUTE_KEYS: usize = 9;
 /// Height of an action tile.
 const TILE_H: gpui_kit::Rems = rems(3.5);
-/// Least height of the audio tracks: the title and one track. In a lower
-/// window the inspector scrolls.
-const TRACKS_MIN_H: gpui_kit::Rems = rems(8.);
 /// Width of the name and of the percent readout of a track. A longer name is
 /// cut; its tooltip shows all of it.
 const NAME_W: gpui_kit::Rems = rems(5.);
 const PERCENT_W: gpui_kit::Rems = rems(2.5);
 
+/// A section of the inspector: a line above it, its title and the buttons at
+/// the right of the title.
+pub(super) fn section(
+    id: &'static str,
+    title: &'static str,
+    actions: Option<AnyElement>,
+    look: &Look,
+) -> Stateful<Div> {
+    v_flex()
+        .id(id)
+        .flex_shrink_0()
+        .mx(space::LG)
+        .py(space::MD)
+        .gap(space::SM)
+        .border_t_1()
+        .border_color(look.c(|p| p.border))
+        .child(
+            h_flex()
+                .justify_between()
+                .gap(space::SM)
+                .child(section_title(title, look).min_w_0().truncate())
+                .children(actions),
+        )
+}
+
+fn section_title(title: &'static str, look: &Look) -> Div {
+    div()
+        .text_size(text::BODY)
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(look.c(|p| p.text))
+        .child(title)
+}
+
 impl Stage {
     pub(super) fn render_inspector(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
+        // Save & Share stays in view, the rest scrolls in a low window.
         v_flex()
-            .id("inspector-scroll")
             .size_full()
-            .overflow_y_scroll()
-            .child(self.render_header(look, cx))
-            .child(self.render_tiles(look, cx))
             .child(
-                div()
-                    .flex_shrink_0()
-                    .mx(space::LG)
-                    .h(size::HAIRLINE)
-                    .bg(look.c(|p| p.border)),
+                v_flex()
+                    .id("inspector-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(self.render_header(look, cx))
+                    .child(self.render_tiles(look, cx))
+                    .child(self.render_tracks(look, cx))
+                    .child(self.render_censor(look, cx))
+                    .child(self.render_crop(look, cx))
+                    .child(self.render_speed(look, cx))
+                    .test_support(),
             )
-            .children(self.render_censor_card(look, cx))
-            .child(self.render_tracks(look, cx))
             .child(self.render_export_box(look, cx))
-            .test_support()
     }
 
     /// `<` title and pencil (rename) `>`, and `duration · size · date`.
@@ -287,25 +319,10 @@ impl Stage {
     /// "Audio Tracks": one line per track, one "All Audio" line for a
     /// single mixed track, or a note when the clip has none.
     fn render_tracks(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
-        let section = v_flex()
-            .id("audio-tracks")
-            .flex_1()
-            .min_h(TRACKS_MIN_H)
-            .px(space::LG)
-            .pt(space::MD)
-            .gap(space::SM)
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .text_size(text::BODY)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(look.c(|p| p.text))
-                    .child(t("Audio Tracks")),
-            );
+        let section = section("audio-tracks", t("Audio Tracks"), None, look);
         let center = |id: &'static str| {
             div()
                 .id(id)
-                .flex_1()
                 .flex()
                 .items_center()
                 .justify_center()
@@ -348,13 +365,7 @@ impl Stage {
             self.render_track(ix, &track.title, name, mix, single, look, cx)
         });
         section.child(reveal(
-            v_flex()
-                .id("audio-lanes")
-                .flex_1()
-                .min_h_0()
-                .gap(space::XS)
-                .overflow_y_scroll()
-                .children(lines),
+            v_flex().id("audio-lanes").gap(space::XS).children(lines),
             ("audio-lanes", self.editor_seq as usize),
             cx,
         ))
@@ -531,13 +542,7 @@ impl Stage {
                 .border_1()
                 .border_color(look.c(|p| p.border))
                 .bg(look.c(|p| p.canvas))
-                .child(
-                    div()
-                        .text_size(text::BODY)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(look.c(|p| p.text))
-                        .child(t("Save & Share")),
-                )
+                .child(section_title(t("Save & Share"), look))
                 .child(body),
         )
     }

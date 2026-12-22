@@ -75,6 +75,11 @@ impl Stage {
             }))
     }
 
+    /// The edit tools work: the clip is ready and no job runs on it.
+    pub(super) fn can_edit(&self) -> bool {
+        self.is_ready() && self.trim().is_some() && self.clip_job().is_none()
+    }
+
     /// The pointer holds the playhead, a trim handle or a kept part.
     pub(super) fn dragging(&self) -> bool {
         self.scrubbing || self.editor.as_ref().is_some_and(|e| e.drag.is_some())
@@ -281,8 +286,7 @@ impl Stage {
             (IconName::Play, t("Play (Space)"))
         };
         let trim = self.trim();
-        let busy = self.clip_job().is_some();
-        let editable = ready && !busy && trim.is_some() && !self.fullscreen;
+        let editable = self.can_edit() && !self.fullscreen;
         let can_split = self.can_split();
         let (can_undo, can_redo) = self
             .editor
@@ -290,12 +294,6 @@ impl Stage {
             .map_or((false, false), |e| (!e.undo.is_empty(), !e.redo.is_empty()));
         let modified = trim.as_ref().is_some_and(|t| !t.is_full());
         let tool = |id: &'static str| Button::new(id).ghost().small();
-        let divider = || {
-            div()
-                .w(size::HAIRLINE)
-                .h(space::LG)
-                .bg(look.c(|p| p.border))
-        };
         h_flex()
             .id("transport")
             .flex_shrink_0()
@@ -328,113 +326,81 @@ impl Stage {
                     ),
             )
             .when(!self.fullscreen, |el| {
-                el.child(divider())
-                    .child(
-                        tool("split-trim")
-                            .icon(Icon::new(Lucide::Scissors))
-                            .label(t("Split"))
-                            .tooltip(if can_split {
-                                t("Split the kept part at the playhead (S)")
-                            } else {
-                                t("Move the playhead inside a kept part to split it")
-                            })
-                            .disabled(!can_split)
-                            .on_click(cx.listener(|this, _, _, cx| this.split_at_playhead(cx))),
-                    )
-                    .child(
-                        tool("undo")
-                            .icon(Icon::new(Lucide::Undo2))
-                            .tooltip(t("Undo"))
-                            .disabled(!editable || !can_undo)
-                            .on_click(cx.listener(|this, _, _, cx| this.undo_edit(false, cx))),
-                    )
-                    .child(
-                        tool("redo")
-                            .icon(Icon::new(Lucide::Redo2))
-                            .tooltip(t("Redo"))
-                            .disabled(!editable || !can_redo)
-                            .on_click(cx.listener(|this, _, _, cx| this.undo_edit(true, cx))),
-                    )
-                    .child(
-                        tool("mark-in")
-                            .icon(Icon::new(IconName::ArrowLeft))
-                            .label(t("In"))
-                            .tooltip(t("Set In at the playhead (I)"))
-                            .disabled(!editable)
-                            .on_click(cx.listener(|this, _, _, cx| this.mark_in(cx))),
-                    )
-                    .child(
-                        // The arrow follows the label: `Out →`.
-                        tool("mark-out")
-                            .child(
-                                h_flex()
-                                    .gap(space::XS)
-                                    .child(t("Out"))
-                                    .child(Icon::new(IconName::ArrowRight).small()),
-                            )
-                            .tooltip(t("Set Out at the playhead (O)"))
-                            .disabled(!editable)
-                            .on_click(cx.listener(|this, _, _, cx| this.mark_out(cx))),
-                    )
-                    .child(
-                        tool("reset-trim")
-                            .icon(Icon::new(Lucide::RotateCcw))
-                            .tooltip(t("Reset trim to the full clip"))
-                            .disabled(!editable || !modified)
-                            .on_click(cx.listener(|this, _, _, cx| this.reset_trim(cx))),
-                    )
-                    .child(
-                        tool("loop")
-                            .icon(Icon::new(Lucide::Repeat))
-                            .tooltip(t("Loop inside the kept parts"))
-                            .selected(self.looping)
-                            .when(self.looping, |b| b.text_color(look.accent()))
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_loop(cx))),
-                    )
-                    .child(divider())
-                    .child(
-                        tool("censor-add-btn")
-                            .label(t("Censor"))
-                            .tooltip(t("Add a censor box at the playhead"))
-                            .disabled(!editable)
-                            .selected(
-                                self.editor
-                                    .as_ref()
-                                    .is_some_and(|e| !e.effects.censors.is_empty()),
-                            )
-                            .when(
-                                self.editor
-                                    .as_ref()
-                                    .is_some_and(|e| !e.effects.censors.is_empty()),
-                                |b| b.text_color(look.accent()),
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| this.add_censor(cx))),
-                    )
-                    .child(
-                        tool("crop-toggle-btn")
-                            .label(t("Crop"))
-                            .tooltip(t("Crop or zoom the video"))
-                            .disabled(!editable)
-                            .selected(self.editor.as_ref().is_some_and(|e| {
-                                e.crop_editing || e.effects.crop.is_some_and(|c| !c.is_full_frame())
-                            }))
-                            .when(
-                                self.editor.as_ref().is_some_and(|e| {
-                                    e.crop_editing
-                                        || e.effects.crop.is_some_and(|c| !c.is_full_frame())
-                                }),
-                                |b| b.text_color(look.accent()),
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_crop_editing(cx))),
-                    )
-                    .child(self.render_speed_control(look, cx))
-                    .child(
-                        tool("save-frame")
-                            .icon(Icon::new(Lucide::Camera))
-                            .tooltip(t("Save this frame as a PNG, without edits (P)"))
-                            .disabled(!ready)
-                            .on_click(cx.listener(|this, _, _, cx| this.save_frame(cx))),
-                    )
+                el.child(
+                    div()
+                        .w(size::HAIRLINE)
+                        .h(space::LG)
+                        .bg(look.c(|p| p.border)),
+                )
+                .child(
+                    tool("split-trim")
+                        .icon(Icon::new(Lucide::Scissors))
+                        .label(t("Split"))
+                        .tooltip(if can_split {
+                            t("Split the kept part at the playhead (S)")
+                        } else {
+                            t("Move the playhead inside a kept part to split it")
+                        })
+                        .disabled(!can_split)
+                        .on_click(cx.listener(|this, _, _, cx| this.split_at_playhead(cx))),
+                )
+                .child(
+                    tool("undo")
+                        .icon(Icon::new(Lucide::Undo2))
+                        .tooltip(t("Undo"))
+                        .disabled(!editable || !can_undo)
+                        .on_click(cx.listener(|this, _, _, cx| this.undo_edit(false, cx))),
+                )
+                .child(
+                    tool("redo")
+                        .icon(Icon::new(Lucide::Redo2))
+                        .tooltip(t("Redo"))
+                        .disabled(!editable || !can_redo)
+                        .on_click(cx.listener(|this, _, _, cx| this.undo_edit(true, cx))),
+                )
+                .child(
+                    tool("mark-in")
+                        .icon(Icon::new(IconName::ArrowLeft))
+                        .label(t("In"))
+                        .tooltip(t("Set In at the playhead (I)"))
+                        .disabled(!editable)
+                        .on_click(cx.listener(|this, _, _, cx| this.mark_in(cx))),
+                )
+                .child(
+                    // The arrow follows the label: `Out →`.
+                    tool("mark-out")
+                        .child(
+                            h_flex()
+                                .gap(space::XS)
+                                .child(t("Out"))
+                                .child(Icon::new(IconName::ArrowRight).small()),
+                        )
+                        .tooltip(t("Set Out at the playhead (O)"))
+                        .disabled(!editable)
+                        .on_click(cx.listener(|this, _, _, cx| this.mark_out(cx))),
+                )
+                .child(
+                    tool("reset-trim")
+                        .icon(Icon::new(Lucide::RotateCcw))
+                        .tooltip(t("Reset trim to the full clip"))
+                        .disabled(!editable || !modified)
+                        .on_click(cx.listener(|this, _, _, cx| this.reset_trim(cx))),
+                )
+                .child(
+                    tool("loop")
+                        .icon(Icon::new(Lucide::Repeat))
+                        .tooltip(t("Loop inside the kept parts"))
+                        .selected(self.looping)
+                        .when(self.looping, |b| b.text_color(look.accent()))
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_loop(cx))),
+                )
+                .child(
+                    tool("save-frame")
+                        .icon(Icon::new(Lucide::Camera))
+                        .tooltip(t("Save this frame as a PNG, without edits (P)"))
+                        .disabled(!ready)
+                        .on_click(cx.listener(|this, _, _, cx| this.save_frame(cx))),
+                )
             })
             .child(
                 h_flex()
