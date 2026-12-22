@@ -17,6 +17,7 @@ What does not work yet in the current version, and what you can do about it. Fou
 - **GNOME: the save key can do nothing if you do not log in through GDM.** It works on Ubuntu 26.04 (GNOME 50, GDM). In our GNOME 51 test with another login manager, Nyxov showed the key, but GNOME did not pass the key presses on. Add a shortcut that runs `nyxov clip` in the GNOME Settings > Keyboard instead.
 - **GNOME: locking the screen ends the screen share.** The replay starts again after you unlock, but empty. A full recording ends at the lock, so start a new one.
 - **KDE: no "Clip saved" notification while Nyxov records.** Plasma turns on Do Not Disturb while the screen is shared. You still hear the save sound, and warnings still show. To see the notification, turn that option off in System Settings > Notifications.
+- **Your microphone can be missing in clips after a game or app closes, in 0.2.0.** It happens when you set a sound output for that app in the volume mixer. Restart Nyxov, or pause and resume the replay, before you play again. Fixed in the next release.
 - **Ubuntu 22.04 and Linux Mint 21 are too old** for the Linux packages. You need glibc 2.36 and PipeWire 0.3.65 or newer.
 - **There is no AUR or Flathub package yet.** Use the `nyxov.PKGBUILD` from the release, or [build the Flatpak yourself](docs/INSTALL.md#flatpak) (not tested yet).
 
