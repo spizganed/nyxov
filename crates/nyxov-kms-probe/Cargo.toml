@@ -1,0 +1,12 @@
+[package]
+name = "nyxov-kms-probe"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Prototype: sends the scanout buffer of a CRTC to the Nyxov daemon (KMS capture). Not packaged."
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true

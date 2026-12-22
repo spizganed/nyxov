@@ -22,6 +22,8 @@ pipewire = { version = "0.10", features = ["v0_3_65"] }
 x11rb = { version = "0.13", features = ["shm", "randr", "damage"] }
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync"] }
 futures-util = { version = "0.3", default-features = false }
+# Prototype (`NYXOV_KMS`): the DRM ioctls and the messages of the probe.
+nyxov-kms-probe.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.62", features = [

@@ -12,6 +12,19 @@ use crate::frame::drm;
 /// 32-bit RGB. The order agrees with `pw_params::OFFERED_FORMATS`.
 pub const OFFERED_FOURCCS: [u32; 4] = [drm::XRGB8888, drm::ARGB8888, drm::XBGR8888, drm::ABGR8888];
 
+/// The formats of a KMS scanout buffer that the importer reads.
+#[cfg(target_os = "linux")]
+pub(crate) const SCANOUT_FOURCCS: [u32; 8] = [
+    drm::XRGB8888,
+    drm::ARGB8888,
+    drm::XBGR8888,
+    drm::ABGR8888,
+    drm::XRGB2101010,
+    drm::ARGB2101010,
+    drm::XBGR2101010,
+    drm::ABGR2101010,
+];
+
 /// DMA-BUF formats with their modifiers, best first. A format with no
 /// modifier gets no DMA-BUF offer. The default value is empty: SHM only.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

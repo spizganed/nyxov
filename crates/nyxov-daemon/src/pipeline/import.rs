@@ -8,10 +8,8 @@ use super::*;
 pub(super) fn open_importer(spec: &PipelineSpec, cap: &mut CaptureSource) -> Option<Importer> {
     #[cfg(target_os = "linux")]
     {
-        // Only the Wayland stream takes DMA-BUF.
-        if spec.preference == BackendPreference::Software
-            || !matches!(cap, CaptureSource::Wayland(_))
-        {
+        // X11 has no DMA-BUF.
+        if spec.preference == BackendPreference::Software || matches!(cap, CaptureSource::X11(_)) {
             return None;
         }
         let vendor = spec.profile.architecture.vendor;
@@ -24,6 +22,15 @@ pub(super) fn open_importer(spec: &PipelineSpec, cap: &mut CaptureSource) -> Opt
             }
         };
         importer.set_max_resolution(spec.profile.recommended.max_resolution_bounds());
+        if let CaptureSource::Kms(k) = cap {
+            let (fourcc, modifier) = k.format();
+            if !importer.modifiers(fourcc).contains(&modifier) {
+                log::info!("DMA-BUF import: no {} {modifier:#x}", fourcc_name(fourcc));
+                return None;
+            }
+            log::info!("DMA-BUF import: {importer:?}");
+            return Some(importer);
+        }
         let formats = DmaBufFormats::query(|fourcc| importer.modifiers(fourcc));
         if formats.is_empty() {
             log::info!("DMA-BUF import is off: no importable modifier; capture uses SHM");

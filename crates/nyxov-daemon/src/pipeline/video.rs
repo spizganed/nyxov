@@ -366,7 +366,12 @@ impl VideoLoop<'_> {
             // The import is complete: the buffer goes back to the producer.
             drop(frame);
             match gpu {
-                Some(g) => Held::Gpu(g),
+                Some(g) => {
+                    if let Some(c) = self.capture {
+                        lock(c).copy_done(pts);
+                    }
+                    Held::Gpu(g)
+                }
                 None => return true,
             }
         } else {

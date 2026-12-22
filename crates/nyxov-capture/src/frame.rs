@@ -32,6 +32,11 @@ pub mod drm {
     pub const RGBX8888: u32 = fourcc(b'R', b'X', b'2', b'4');
     /// Memory bytes A, B, G, R.
     pub const RGBA8888: u32 = fourcc(b'R', b'A', b'2', b'4');
+    /// 10 bits per color, 2 bits unused or alpha. Only KMS scanout buffers.
+    pub const XRGB2101010: u32 = fourcc(b'X', b'R', b'3', b'0');
+    pub const ARGB2101010: u32 = fourcc(b'A', b'R', b'3', b'0');
+    pub const XBGR2101010: u32 = fourcc(b'X', b'B', b'3', b'0');
+    pub const ABGR2101010: u32 = fourcc(b'A', b'B', b'3', b'0');
     /// Y plane, then an interleaved UV plane at half resolution.
     pub const NV12: u32 = fourcc(b'N', b'V', b'1', b'2');
 
@@ -210,6 +215,10 @@ mod tests {
         assert_eq!(drm::XRGB8888, 0x3432_5258);
         assert_eq!(drm::ARGB8888, 0x3432_5241);
         assert_eq!(drm::NV12, 0x3231_564e);
+        assert_eq!(drm::XRGB2101010, 0x3033_5258);
+        assert_eq!(drm::ARGB2101010, 0x3033_5241);
+        assert_eq!(drm::XBGR2101010, 0x3033_4258);
+        assert_eq!(drm::ABGR2101010, 0x3033_4241);
         assert_eq!(drm::MOD_INVALID, 0x00ff_ffff_ffff_ffff);
     }
 
