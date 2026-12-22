@@ -47,7 +47,9 @@ The player is the most measured part. Linux, 1080p60 H.264 in a window, CPU as a
 | One GPU texture written in place, gpui-fast dynamic textures (ab25122) | 6.5 % |
 | CUDA frames copied on the GPU into a Vulkan buffer shared with GPUI, no copy through memory (A/B in a headless session: 7.4 → 5.0 %) | 5.0 % |
 
-Full screen: 13.4 -> 11.5 % in the last step. 1440p HEVC window: 7.8 -> 6.7 %. mpv takes 3 % in all three cases. The VA-API path is (not tested yet on hardware).
+Since 2026-12-22 the player also draws once per video frame, keeps 30 MiB less VRAM and lets go of the decoder after 30 s of pause: 4.5 % in a window and 3.7 % in full screen on KDE, mpv 3.3 and 3.1 % ([numbers](BENCHMARKS.md#player-cost-linux)).
+
+Full screen: 13.4 -> 11.5 % in the CPU-copy step. 1440p HEVC window: 7.8 -> 6.7 %. mpv takes 3 % in all three cases. The VA-API path is (not tested yet on hardware).
 
 - **Redraw on demand** (`nyxov-ui`). On a 165 Hz screen the whole window was rebuilt 165 times a second for 60 fps video. Also 3 W less.
 - **GPU scaling** (`nyxov-ui::media`). Only the picture size on screen is copied to memory. Colours match swscale (PSNR 50 dB for the `scale_cuda` step, commit a3cc0cf; 69.5 dB for the later GPU copy). swscale with area scaling is the fallback for CPU decode, D3D11VA and a failing filter.

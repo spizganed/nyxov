@@ -357,7 +357,7 @@ Rust for the daemon and the UI. The UI uses `gpui-kit` on gpui-fast (our fork of
 
 **TL;DR:** Playing a clip uses little power because the graphics card decodes and scales the picture.
 
-On NVIDIA with Linux, NVDEC frames are scaled on the GPU and handed to the UI without a copy through memory. 1080p60 H.264 in a window: 30 % of one core at the start, 5.0 % now (mpv takes 3 %). Full screen: 13.5 % to 4.9 %. Windows also keeps the picture on the card: about 10.1 % of a core at 58.5 of 60 fps (CPU decode 62 to 97 %). VA-API (AMD, Intel) on Linux still copies through memory. Steps: [docs/OPTIMIZATIONS.md](docs/OPTIMIZATIONS.md#player).
+On NVIDIA with Linux, NVDEC frames are scaled on the GPU and handed to the UI without a copy through memory. 1080p60 H.264 in a window: 30 % of one core at the start, 4.5 % now (mpv takes 3.3 %). Full screen: 13.5 % to 3.7 % (mpv 3.1 %). It uses less graphics memory than mpv (225 against 375 MiB) and frees most of it after 30 s of pause. Windows also keeps the picture on the card: about 10.1 % of a core at 58.5 of 60 fps (CPU decode 62 to 97 %). VA-API (AMD, Intel) on Linux still copies through memory. Steps: [docs/OPTIMIZATIONS.md](docs/OPTIMIZATIONS.md#player).
 
 ### Why only the newest versions?
 

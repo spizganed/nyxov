@@ -196,6 +196,18 @@ An idle window costs no measurable GPU or CPU, in focus or not. Playback and scr
 
 Idle desktop: 35.6 W. How it got there, 1080p window: 30 % (whole window redrawn at the display rate, 165 Hz) → 21 % (redraw when the next frame is due) → 12.7 % (scale and convert to BGRA on the GPU with `scale_cuda`, copy only the picture on screen) → 11.4 % (copy straight into the image buffer) → 7.7 % (per frame only the picture, timecode, played bar and playheads are built again; the rest of the editor comes from the last frame) → 6.5 % (the picture is one GPU texture written in place, not a new image per frame; 2026-12-20, A B B A against the build before: window 7.1 → 6.5 %, full screen 13.4 → 11.5 %, 1440p HEVC 7.8 → 6.7 %; power and drops unchanged, so the power column is from the run before). What is left: the copy of each picture to memory and its upload to the GPU.
 
+Newest run (2026-12-22, KDE Plasma Wayland, driver 620, order before / after / mpv / mpv / after / before, 8 s per state, sound on for both, the same picture size, both decode with NVDEC). CPU is the run time of all threads in % of one core. VRAM is per process from `nvidia-smi`, RAM is PSS. "Before" is `9f7e6bc`, "after" adds one draw per frame, a small CUDA stack and an audio mixer that sleeps.
+
+| State | CPU before / after / mpv | VRAM (MiB) before / after / mpv | RAM (MiB) after / mpv |
+|---|---|---|---|
+| 1080p60 H.264, window | 4.9 / 4.5 / 3.3 % | 255 / 225 / 375 | 347 / 435 |
+| 1080p60 H.264, full screen | 3.8 / 3.7 / 3.1 % | 312 / 282 / 418 | 360 / 436 |
+| 1440p60 HEVC, window | 7.3 / 4.6 / 3.6 % | 331 / 301 / 528 | 345 / 467 |
+| 1440p60 HEVC, full screen | 5.5 / 3.8 / 3.6 % | 462 / 432 / 584 | 356 / 467 |
+| Paused | 0.2 / 0.2 / 0.1 % | 255 / 225 / 380 | 345 / 436 |
+
+GPU load and power are the same as mpv within 0.5 W, except 1440p60 HEVC in full screen (45.2 against 43.1 W). Single readings: after 30 s of pause Nyxov lets go of the decoder (78 MiB VRAM, 34.5 W instead of 39.3 W), and a closed clip leaves 78 MiB instead of 163 MiB. The first seek after such a pause takes about 0.3 s.
+
 GPU-to-GPU video (2026-12-20, A B B A, 2 passes each, headless sway 1920x1080@60, `--bench` 45 s CPU): NVDEC frames go from CUDA into a Vulkan buffer that GPUI copies into the texture, with no copy through memory. 1080p window 7.4 → 5.0 %, 1080p full screen 13.5 → 4.9 %, 1440p HEVC window 7.6 → 5.3 %, 1440p HEVC full screen 13.7 → 5.1 %. The cost no longer grows with the picture size. Colours match the CPU path (PSNR 69.5 dB). VA-API (AMD, Intel) still copies through memory.
 
 gpui-fast PRs #269 and #270 on top (2026-12-20, A B B A, 2 passes each, `--bench` CPU): 1080p window 7.0 vs 7.0 %, full screen 13.6 vs 13.6 %, 1440p HEVC 7.6 vs 7.5 %. A tie, so Nyxov does not carry them. This run had the replay buffer on, so its absolute numbers sit above the table.
