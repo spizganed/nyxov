@@ -21,8 +21,9 @@ use nyxov_core::gpu::{EncoderCaps, PciGpu, ranked_gpus};
 use crate::backend::{Backend, Candidate, Codec, EncoderOptions, encoder_name, hw_backend};
 use crate::encoder::Encoder;
 
-/// Size of the probe encoder. Above the minimum of every encoder.
-const SIZE: u32 = 256;
+/// Size of the probe encoder. Above the minimum of every encoder: AMD
+/// VCN 5 (RX 9000) wants a width of 384 for HEVC and 320 for AV1.
+const SIZE: u32 = 512;
 /// The most B-frames that a profile asks for. The probe tests up to here.
 const MAX_PROBED_BFRAMES: u32 = 2;
 

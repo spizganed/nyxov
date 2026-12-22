@@ -89,6 +89,25 @@ pub struct Candidate {
 /// Default QP when the profile has no `cqp_value`.
 const DEFAULT_QP: u32 = 23;
 
+/// AV1 quantizer index (0-255) for each H.264 or HEVC QP (0-51), by equal
+/// step size: 2^((qp-4)/6) pixels against the 8-bit AC table of AV1.
+/// Never 0: that is lossless AV1.
+const AV1_QINDEX: [u8; 52] = [
+    1, 1, 1, 1, 1, 2, 3, 4, 6, 7, 9, 11, 13, 16, 18, 22, 25, 29, 33, 38, 44, 50, 57, 65, 74, 84,
+    95, 101, 108, 116, 123, 130, 137, 143, 150, 156, 163, 169, 176, 182, 188, 194, 201, 207, 213,
+    219, 225, 231, 237, 243, 249, 255,
+];
+
+/// The constant QP of a profile on the scale of `codec`. The profile has
+/// the scale of H.264 and HEVC.
+fn constant_qp(rec: &Recommended, codec: Codec) -> String {
+    let qp = rec.cqp_value.unwrap_or(DEFAULT_QP);
+    match codec {
+        Codec::Av1 => AV1_QINDEX[qp.min(51) as usize].to_string(),
+        Codec::H264 | Codec::Hevc => qp.to_string(),
+    }
+}
+
 /// FFmpeg encoder name for a backend and codec.
 pub fn encoder_name(backend: Backend, codec: Codec) -> Option<&'static str> {
     match (backend, codec) {
@@ -174,7 +193,11 @@ fn flag(v: bool) -> String {
 /// NVENC options for a profile.
 ///
 /// `b_frames` is the clamped value from `effective_b_frames`.
-pub fn nvenc_options(rec: &Recommended, b_frames: u32) -> Result<EncoderOptions, EncodeError> {
+pub fn nvenc_options(
+    rec: &Recommended,
+    codec: Codec,
+    b_frames: u32,
+) -> Result<EncoderOptions, EncodeError> {
     let rc = rate_control(rec)?;
     let mut o: EncoderOptions = Vec::new();
     if let Some(p) = &rec.nvenc_preset {
@@ -183,7 +206,7 @@ pub fn nvenc_options(rec: &Recommended, b_frames: u32) -> Result<EncoderOptions,
     match rc {
         RateControl::Cqp => {
             o.push(("rc", "constqp".into()));
-            o.push(("qp", rec.cqp_value.unwrap_or(DEFAULT_QP).to_string()));
+            o.push(("qp", constant_qp(rec, codec)));
         }
         RateControl::Vbr | RateControl::Cbr => {
             o.push((
@@ -228,12 +251,16 @@ pub fn nvenc_options(rec: &Recommended, b_frames: u32) -> Result<EncoderOptions,
 
 /// VA-API rate control and quality options. Every set includes these.
 fn vaapi_core(rec: &Recommended, codec: Codec) -> Result<EncoderOptions, EncodeError> {
-    let rc = rate_control(rec)?;
+    // VA-API refuses VBR and CBR without a bit rate.
+    let rc = match rate_control(rec)? {
+        _ if bitrate(rec).is_none() => RateControl::Cqp,
+        rc => rc,
+    };
     let mut o: EncoderOptions = Vec::new();
     match rc {
         RateControl::Cqp => {
             o.push(("rc_mode", "CQP".into()));
-            let qp = rec.cqp_value.unwrap_or(DEFAULT_QP).to_string();
+            let qp = constant_qp(rec, codec);
             // av1_vaapi has no private `qp` option. It reads `global_quality`.
             let key = if codec == Codec::Av1 {
                 "global_quality"
@@ -256,19 +283,24 @@ fn vaapi_core(rec: &Recommended, codec: Codec) -> Result<EncoderOptions, EncodeE
     Ok(o)
 }
 
-/// VA-API option sets: the full set first, then a minimal set.
-///
-/// Some drivers reject controls (for example Mesa `radeonsi` on RDNA4).
-/// The minimal set keeps only rate control, quality and GOP length.
+/// VA-API option sets: with the B-frames of the profile, then without.
+/// `bf` is always there, because FFmpeg turns 2 B-frames on without it.
 pub fn vaapi_option_sets(
     rec: &Recommended,
     codec: Codec,
     b_frames: u32,
 ) -> Result<Vec<EncoderOptions>, EncodeError> {
-    let minimal = vaapi_core(rec, codec)?;
-    let mut full = minimal.clone();
-    full.push(("bf", b_frames.to_string()));
-    Ok(vec![full, minimal])
+    let core = vaapi_core(rec, codec)?;
+    let set = |bf: u32| {
+        let mut o = core.clone();
+        o.push(("bf", bf.to_string()));
+        o
+    };
+    let mut sets = vec![set(b_frames)];
+    if b_frames > 0 {
+        sets.push(set(0));
+    }
+    Ok(sets)
 }
 
 /// AMD AMF rate control and quality options. Every set includes these.
@@ -280,7 +312,7 @@ fn amf_core(rec: &Recommended, codec: Codec) -> Result<EncoderOptions, EncodeErr
     match rc {
         RateControl::Cqp => {
             o.push(("rc", "cqp".into()));
-            let qp = rec.cqp_value.unwrap_or(DEFAULT_QP).to_string();
+            let qp = constant_qp(rec, codec);
             o.push(("qp_i", qp.clone()));
             o.push(("qp_p", qp.clone()));
             // Only `h264_amf` exposes `qp_b`; `hevc_amf` and `av1_amf` do not.
@@ -425,7 +457,7 @@ pub(crate) fn candidates_for_platform(
                 continue;
             };
             let option_sets = match backend {
-                Backend::Nvenc => vec![nvenc_options(rec, bf)?],
+                Backend::Nvenc => vec![nvenc_options(rec, codec, bf)?],
                 Backend::Vaapi => vaapi_option_sets(rec, codec, bf)?,
                 Backend::Amf => amf_option_sets(rec, codec, bf)?,
                 Backend::Qsv => qsv_option_sets(rec, bf)?,
@@ -518,7 +550,7 @@ mod tests {
 
     #[test]
     fn nvenc_cqp_mapping() {
-        let o = nvenc_options(&turing().recommended, 2).unwrap();
+        let o = nvenc_options(&turing().recommended, Codec::Hevc, 2).unwrap();
         assert_eq!(get(&o, "preset"), Some("p5"));
         assert_eq!(get(&o, "rc"), Some("constqp"));
         assert_eq!(get(&o, "qp"), Some("22"));
@@ -537,7 +569,7 @@ mod tests {
         p.recommended.target_quality = Some(22);
         p.recommended.average_bitrate = Some(0);
         p.recommended.two_pass = Some("quarter_res".into());
-        let o = nvenc_options(&p.recommended, 2).unwrap();
+        let o = nvenc_options(&p.recommended, Codec::Hevc, 2).unwrap();
         assert_eq!(get(&o, "rc"), Some("vbr"));
         assert_eq!(get(&o, "cq"), Some("22"));
         assert_eq!(get(&o, "b"), Some("0"));
@@ -552,7 +584,7 @@ mod tests {
         let mut p = turing();
         p.recommended.rate_control = "vbr".into();
         p.recommended.average_bitrate = Some(15000);
-        let o = nvenc_options(&p.recommended, 2).unwrap();
+        let o = nvenc_options(&p.recommended, Codec::Hevc, 2).unwrap();
         assert_eq!(get(&o, "b"), Some("15000k"));
         assert_eq!(get(&o, "maxrate"), None);
         assert_eq!(get(&o, "bufsize"), None);
@@ -575,16 +607,40 @@ mod tests {
     }
 
     #[test]
-    fn vaapi_has_full_then_minimal_set() {
+    fn vaapi_tries_without_b_frames_second() {
         let sets = vaapi_option_sets(&rdna4().recommended, Codec::Av1, 1).unwrap();
         assert_eq!(sets.len(), 2);
         assert_eq!(get(&sets[0], "bf"), Some("1"));
-        assert_eq!(get(&sets[0], "global_quality"), Some("24"));
-        assert_eq!(get(&sets[1], "bf"), None);
+        assert_eq!(get(&sets[0], "global_quality"), Some("74"));
+        assert_eq!(get(&sets[1], "bf"), Some("0"));
         assert_eq!(get(&sets[1], "rc_mode"), Some("CQP"));
         assert_eq!(get(&sets[1], "g"), Some("120"));
         let hevc = vaapi_option_sets(&rdna4().recommended, Codec::Hevc, 1).unwrap();
         assert_eq!(get(&hevc[0], "qp"), Some("24"));
+        let none = vaapi_option_sets(&rdna4().recommended, Codec::Hevc, 0).unwrap();
+        assert_eq!(none.len(), 1);
+    }
+
+    #[test]
+    fn vaapi_without_a_bit_rate_uses_constant_quality() {
+        let mut p = rdna4();
+        p.recommended.rate_control = "cbr".into();
+        let sets = vaapi_option_sets(&p.recommended, Codec::Hevc, 0).unwrap();
+        assert_eq!(get(&sets[0], "rc_mode"), Some("CQP"));
+        p.recommended.average_bitrate = Some(12_000);
+        let sets = vaapi_option_sets(&p.recommended, Codec::Hevc, 0).unwrap();
+        assert_eq!(get(&sets[0], "rc_mode"), Some("CBR"));
+        assert_eq!(get(&sets[0], "b"), Some("12000k"));
+    }
+
+    #[test]
+    fn av1_gets_the_quality_on_its_own_scale() {
+        let o = nvenc_options(&turing().recommended, Codec::Av1, 2).unwrap();
+        assert_eq!(get(&o, "qp"), Some("57"), "HEVC QP 22");
+        assert!(AV1_QINDEX.is_sorted() && AV1_QINDEX[0] > 0);
+        let mut p = turing();
+        p.recommended.cqp_value = Some(99);
+        assert_eq!(constant_qp(&p.recommended, Codec::Av1), "255");
     }
 
     #[test]
@@ -641,8 +697,8 @@ mod tests {
 
         // HEVC / AV1 AMF do not set `qp_b`.
         let av1 = amf_option_sets(&rdna4().recommended, Codec::Av1, 0).unwrap();
-        assert_eq!(get(&av1[0], "qp_i"), Some("24"));
-        assert_eq!(get(&av1[0], "qp_p"), Some("24"));
+        assert_eq!(get(&av1[0], "qp_i"), Some("74"));
+        assert_eq!(get(&av1[0], "qp_p"), Some("74"));
         assert_eq!(get(&av1[0], "qp_b"), None);
 
         let mut vbr = rdna4();

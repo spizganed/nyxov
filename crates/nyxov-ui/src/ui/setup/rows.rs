@@ -425,13 +425,7 @@ impl Setup {
             },
             cx,
         );
-        setting_row(
-            t("Save sound"),
-            None,
-            control,
-            look,
-        )
-        .into_any_element()
+        setting_row(t("Save sound"), None, control, look).into_any_element()
     }
 
     pub(super) fn container_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {

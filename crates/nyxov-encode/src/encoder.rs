@@ -383,10 +383,12 @@ impl Encoder {
                         };
                         // An AV1 encoder may code more than the requested
                         // size. The extradata tells how much. Without it,
-                        // the first packet does.
+                        // the first packet does. For VA-API FFmpeg writes
+                        // the extradata, but the driver codes the size.
                         let av1 = c.codec == Codec::Av1;
                         let mut crop_pending = av1;
                         if av1
+                            && c.backend != Backend::Vaapi
                             && let Some((r, b)) =
                                 av1_padding(extradata(&params.parameters), width, height)
                         {

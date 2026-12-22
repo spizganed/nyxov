@@ -275,7 +275,9 @@ impl VaapiImporter {
     }
 
     pub(super) fn modifiers(&self, fourcc: u32) -> Vec<u64> {
-        self.display.modifiers(fourcc)
+        let mut modifiers = self.display.modifiers(fourcc);
+        modifiers.retain(|&m| video_driver_reads(m));
+        modifiers
     }
 
     pub(super) fn import(
@@ -330,12 +332,21 @@ impl VaapiImporter {
     }
 }
 
+/// EGL also imports the compressed Intel modifiers, but the Intel video
+/// driver reads only X (1), Y (2) and 4-tiled (9). FFmpeg would retry
+/// another one without its modifier: a garbled picture without an error.
+fn video_driver_reads(modifier: u64) -> bool {
+    const INTEL: u64 = 1;
+    modifier >> 56 != INTEL || matches!(modifier & 0x00ff_ffff_ffff_ffff, 1 | 2 | 9)
+}
+
 /// Turns a negative return value of the graph into an error. `hwmap`
-/// returns EINVAL or ENOSYS for a buffer that the driver cannot map: the
-/// driver rejects the buffer. Any other error is transient.
+/// returns EINVAL, ENOSYS or EIO (`vaCreateSurfaces` failed) for a buffer
+/// that the driver cannot map: the driver rejects the buffer. Any other
+/// error is transient.
 fn graph_check(ret: i32, what: &str) -> Result<i32, ImportError> {
     av_check(ret, what).map_err(|e| {
-        if ret == -libc::EINVAL || ret == -libc::ENOSYS {
+        if [libc::EINVAL, libc::ENOSYS, libc::EIO].contains(&-ret) {
             ImportError::rejected(e.msg)
         } else {
             e
@@ -415,13 +426,24 @@ mod tests {
 
     #[test]
     fn only_map_errors_are_rejections() {
-        for ret in [-libc::EINVAL, -libc::ENOSYS] {
+        for ret in [-libc::EINVAL, -libc::ENOSYS, -libc::EIO] {
             assert!(graph_check(ret, "x").unwrap_err().rejected);
         }
-        for ret in [-libc::ENOMEM, -libc::EIO, -libc::EAGAIN] {
+        for ret in [-libc::ENOMEM, -libc::EAGAIN] {
             assert!(!graph_check(ret, "x").unwrap_err().rejected);
         }
         assert_eq!(graph_check(0, "x"), Ok(0));
+    }
+
+    #[test]
+    fn compressed_intel_modifiers_are_not_offered() {
+        let intel = |v: u64| 1 << 56 | v;
+        for m in [0, intel(1), intel(2), intel(9), 2 << 56 | 0x1234] {
+            assert!(video_driver_reads(m), "{m:#x}");
+        }
+        for v in [3, 4, 6, 8, 10, 11, 12, 13, 15] {
+            assert!(!video_driver_reads(intel(v)), "{v}");
+        }
     }
 
     #[test]
