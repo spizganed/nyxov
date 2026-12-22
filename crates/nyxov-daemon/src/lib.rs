@@ -1436,10 +1436,11 @@ impl Daemon {
         let _ = std::thread::Builder::new()
             .name("nyxov-cue".into())
             .spawn(move || {
+                // The sound first: the notification server can hang.
+                cue::play(sound, volume);
                 if notify {
                     cue::notify_saved(&path);
                 }
-                cue::play(sound, volume);
             });
     }
 
@@ -1479,13 +1480,13 @@ impl Daemon {
                 .spawn(move || {
                     nyxov_core::i18n::set_language(nyxov_core::i18n::ui_language());
                     let (summary, body) = text();
+                    if chime {
+                        cue::play_error_chime();
+                    }
                     if popup {
                         cue::notify_warning(summary, &body);
                     } else {
                         log::warn!("{summary}: {body}");
-                    }
-                    if chime {
-                        cue::play_error_chime();
                     }
                 });
         }

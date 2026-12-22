@@ -7,7 +7,11 @@
 
 use std::num::{NonZeroU16, NonZeroU32};
 use std::path::Path;
+#[cfg(target_os = "linux")]
+use std::sync::{Condvar, Mutex};
 use std::time::Duration;
+#[cfg(target_os = "linux")]
+use std::time::Instant;
 
 use nyxov_core::CueSound;
 
@@ -166,23 +170,92 @@ pub fn play_error_chime() {
     play_samples(error_chime_samples());
 }
 
+/// A notification that the server did not take in this time counts as stuck.
+#[cfg(target_os = "linux")]
+const STUCK: Duration = Duration::from_secs(5);
+
+/// Lets one call run at a time. D-Bus calls have no timeout, so with a hung
+/// notification server each new one would leave a thread behind.
+#[cfg(target_os = "linux")]
+struct Gate {
+    /// The start of the running call.
+    since: Mutex<Option<Instant>>,
+    free: Condvar,
+}
+
+#[cfg(target_os = "linux")]
+static NOTIFY: Gate = Gate::new();
+
+#[cfg(target_os = "linux")]
+impl Gate {
+    const fn new() -> Self {
+        Self {
+            since: Mutex::new(None),
+            free: Condvar::new(),
+        }
+    }
+
+    /// Run `f` after the call that runs now. False, without `f`, when that
+    /// one takes longer than `stuck`.
+    fn run(&self, stuck: Duration, f: impl FnOnce()) -> bool {
+        /// Frees the gate, also when `f` panics.
+        struct Free<'a>(&'a Gate);
+        impl Drop for Free<'_> {
+            fn drop(&mut self) {
+                *crate::lock(&self.0.since) = None;
+                self.0.free.notify_one();
+            }
+        }
+        let mut since = crate::lock(&self.since);
+        while let Some(at) = *since {
+            let left = stuck.saturating_sub(at.elapsed());
+            if left.is_zero() {
+                return false;
+            }
+            since = self
+                .free
+                .wait_timeout(since, left)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+        *since = Some(Instant::now());
+        drop(since);
+        let _free = Free(self);
+        f();
+        true
+    }
+}
+
+/// Send `n`, or skip it while an older one is stuck. Errors are logged.
+#[cfg(target_os = "linux")]
+fn show(n: &notify_rust::Notification) {
+    let sent = NOTIFY.run(STUCK, || {
+        if let Err(e) = n.show() {
+            log::warn!("notification: {e}");
+        }
+    });
+    if !sent {
+        log::warn!(
+            "notification not shown, the server hangs: {}: {}",
+            n.summary,
+            n.body
+        );
+    }
+}
+
 /// Show a desktop notification for a saved clip. Errors are logged.
 pub fn notify_saved(path: &Path) {
     #[cfg(any(target_os = "linux", windows))]
     nyxov_core::i18n::set_language(nyxov_core::i18n::ui_language());
     #[cfg(target_os = "linux")]
-    {
-        let r = notify_rust::Notification::new()
+    show(
+        notify_rust::Notification::new()
             .appname("Nyxov")
             .summary(nyxov_core::i18n::t("Clip saved"))
             .body(&path.display().to_string())
             .icon("media-record")
-            .timeout(notify_rust::Timeout::Milliseconds(4000))
-            .show();
-        if let Err(e) = r {
-            log::warn!("save notification: {e}");
-        }
-    }
+            .timeout(notify_rust::Timeout::Milliseconds(4000)),
+    );
     #[cfg(windows)]
     crate::tray::balloon(
         nyxov_core::i18n::t("Clip saved"),
@@ -199,20 +272,16 @@ pub fn notify_saved(path: &Path) {
 /// logged.
 pub fn notify_warning(summary: &str, body: &str) {
     #[cfg(target_os = "linux")]
-    {
-        let r = notify_rust::Notification::new()
+    show(
+        notify_rust::Notification::new()
             .appname("Nyxov")
             .summary(summary)
             .body(body)
             .icon("dialog-error")
             // KDE hides all others while the screen is shared, so always.
             .urgency(notify_rust::Urgency::Critical)
-            .timeout(notify_rust::Timeout::Milliseconds(10_000))
-            .show();
-        if let Err(e) = r {
-            log::warn!("warning notification: {e}");
-        }
-    }
+            .timeout(notify_rust::Timeout::Milliseconds(10_000)),
+    );
     #[cfg(windows)]
     crate::tray::balloon(summary, body, true);
     #[cfg(not(any(target_os = "linux", windows)))]
@@ -281,6 +350,31 @@ mod tests {
             assert!(s[0].abs() < 1e-3);
             assert!(all[i + 1..].iter().all(|b| s != b));
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_stuck_notification_blocks_no_other_thread() {
+        static GATE: Gate = Gate::new();
+        let (stuck, long) = (Duration::from_millis(50), Duration::from_secs(20));
+        let (started_tx, started) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let hung = std::thread::spawn(move || {
+            GATE.run(long, || {
+                started_tx.send(()).unwrap();
+                let _ = released.recv();
+            })
+        });
+        started.recv().unwrap();
+        assert!(!GATE.run(stuck, || panic!("it must be skipped")));
+        // One that is only slow is waited for.
+        let next = std::thread::spawn(move || GATE.run(long, || ()));
+        drop(release);
+        assert!(hung.join().unwrap() && next.join().unwrap());
+        // A panic frees the gate.
+        let r = std::panic::catch_unwind(|| GATE.run(long, || panic!("test")));
+        assert!(r.is_err());
+        assert!(GATE.run(stuck, || ()));
     }
 
     #[test]

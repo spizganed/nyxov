@@ -106,7 +106,15 @@ fn main() -> ExitCode {
             log::error!("{e}");
             if !args.headless {
                 let body = tf("Nothing is being recorded until this is fixed: {0}", &[&e]);
-                nyxov_daemon::cue::notify_warning(t("Capture stopped"), &body);
+                // A hung notification server must not keep the process.
+                let (done, wait) = std::sync::mpsc::channel::<()>();
+                let _ = std::thread::Builder::new()
+                    .name("nyxov-warn".into())
+                    .spawn(move || {
+                        nyxov_daemon::cue::notify_warning(t("Capture stopped"), &body);
+                        drop(done);
+                    });
+                let _ = wait.recv_timeout(std::time::Duration::from_secs(3));
             }
             // A restart cannot fix the config, and `Restart=on-failure` would
             // show the popup every 3 s. A unit file that the user copied can

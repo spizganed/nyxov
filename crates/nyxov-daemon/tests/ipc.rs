@@ -549,3 +549,40 @@ fn a_config_that_does_not_load_is_no_failure_for_systemd() {
         assert_eq!(status.code(), Some(code), "{pid}");
     }
 }
+
+/// The popup of a bad config goes to a session bus that never answers.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_hung_notification_server_does_not_keep_a_failed_start() {
+    let tmp = tempfile::tempdir().unwrap();
+    let config = tmp.path().join("config.toml");
+    std::fs::write(&config, "[encode]\ncodec = \"vp9\"\n").unwrap();
+    let bus = tmp.path().join("bus");
+    let listener = std::os::unix::net::UnixListener::bind(&bus).unwrap();
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_nyxov-daemon"))
+        .arg("--config")
+        .arg(&config)
+        .env("XDG_STATE_HOME", tmp.path())
+        .env("NYXOV_STATE_DIR", tmp.path())
+        .env(
+            "DBUS_SESSION_BUS_ADDRESS",
+            format!("unix:path={}", bus.display()),
+        )
+        .spawn()
+        .unwrap();
+    let end = std::time::Instant::now() + Duration::from_secs(20);
+    let status = loop {
+        if let Some(s) = child.try_wait().unwrap() {
+            break s;
+        }
+        if std::time::Instant::now() >= end {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("the daemon hangs");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(status.code(), Some(78));
+    listener.set_nonblocking(true).unwrap();
+    assert!(listener.accept().is_ok(), "it did not try the popup");
+}
