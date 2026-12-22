@@ -37,7 +37,7 @@ chmod +x nyxov-x86_64.AppImage
 - On each start, the AppImage adds Nyxov to your app menu (`~/.local/share/applications/io.github.spizganed.Nyxov.desktop`) and links the `nyxov` command (`~/.local/bin/nyxov`), so `nyxov clip` and `nyxov doctor` work in a terminal. The save key needs the menu entry on Wayland. To remove Nyxov, delete the AppImage, those two files, and `~/.config/autostart/io.github.spizganed.Nyxov.Daemon.desktop`.
 - To run the daemon in the foreground manually, use `nyxov daemon`.
 
-### Debian 12 and testing, Ubuntu 24.04 and 26.04, Linux Mint 22 (`.deb`)
+### Debian 12, 13 and testing, Ubuntu 24.04, 25.10 and 26.04, Linux Mint 22 (`.deb`)
 
 The `.deb` bundles Nyxov's own FFmpeg in `/usr/lib/nyxov` (libraries suffixed `-nyxov`), so it does not touch the system FFmpeg. It needs glibc 2.36+ and PipeWire 0.3.65+.
 
@@ -47,9 +47,9 @@ sudo apt install ./nyxov_amd64.deb
 
 `apt` pulls all required runtime dependencies automatically.
 
-We tested this install in containers on Debian 12, Debian testing, Ubuntu 24.04, Ubuntu 26.04 and Mint 22 (daemon with a synthetic source, save, shrink, `nyxov doctor`). On Ubuntu 24.04 with GNOME 46 (a virtual machine, CPU encoding) we also tested the real desktop: the screen-share dialog, capture with desktop and microphone tracks, a saved clip, and the next start without the dialog (restore token). On the other systems capture on a real desktop is not tested yet.
+We tested this install in containers on Debian 12, 13 and testing, Ubuntu 24.04, 25.10 and 26.04 and Mint 22 (daemon with a synthetic source, save, shrink, `nyxov doctor`). On Ubuntu 24.04 with GNOME 46 (a virtual machine, CPU encoding) we also tested the real desktop: the screen-share dialog, capture with desktop and microphone tracks, a saved clip, and the next start without the dialog (restore token). On the other systems capture on a real desktop is not tested yet.
 
-### Fedora 40, 44 and 45 (`.rpm`)
+### Fedora 40 to 45 (`.rpm`)
 
 The `.rpm` bundles Nyxov's own FFmpeg in `/usr/lib/nyxov`, so you need no RPM Fusion. Install the package:
 
@@ -57,7 +57,7 @@ The `.rpm` bundles Nyxov's own FFmpeg in `/usr/lib/nyxov`, so you need no RPM Fu
 sudo dnf install ./nyxov.x86_64.rpm
 ```
 
-We tested this install in containers on Fedora 40, 44 and 45 (daemon with a synthetic source, save, shrink, `nyxov doctor`). Capture on a real desktop there is not tested yet.
+We tested this install in containers on Fedora 40 to 45 (daemon with a synthetic source, save, shrink, `nyxov doctor`). Capture on a real desktop there is not tested yet.
 
 ### Arch / CachyOS / EndeavourOS
 

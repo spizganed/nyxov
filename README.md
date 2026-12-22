@@ -173,8 +173,8 @@ Both update themselves from inside the app. The AppImage runs on most distributi
 | System | Download | Install |
 | --- | --- | --- |
 | Arch, CachyOS, EndeavourOS, Manjaro | `nyxov.PKGBUILD` (tested on CachyOS; EndeavourOS and Manjaro not tested yet) | The command below |
-| Debian 12 and testing, Ubuntu 24.04 and 26.04, Linux Mint 22 | [`nyxov_amd64.deb`](https://github.com/spizganed/nyxov/releases/latest/download/nyxov_amd64.deb) | `sudo apt install ./nyxov_amd64.deb` |
-| Fedora 40, 44 and 45 | [`nyxov.x86_64.rpm`](https://github.com/spizganed/nyxov/releases/latest/download/nyxov.x86_64.rpm) | `sudo dnf install ./nyxov.x86_64.rpm` |
+| Debian 12, 13 and testing, Ubuntu 24.04, 25.10 and 26.04, Linux Mint 22 | [`nyxov_amd64.deb`](https://github.com/spizganed/nyxov/releases/latest/download/nyxov_amd64.deb) | `sudo apt install ./nyxov_amd64.deb` |
+| Fedora 40 to 45 | [`nyxov.x86_64.rpm`](https://github.com/spizganed/nyxov/releases/latest/download/nyxov.x86_64.rpm) | `sudo dnf install ./nyxov.x86_64.rpm` |
 
 The Linux packages bundle Nyxov's own FFmpeg build, so you need no distribution FFmpeg or RPM Fusion. We tested install, a daemon with a synthetic source, save, shrink and `nyxov doctor` in containers on these distributions. Capture on a real desktop is tested on CachyOS and on Ubuntu 24.04 with GNOME 46 (in a virtual machine, so encoding on the CPU); not tested yet on the others. Other versions with glibc 2.36+ and PipeWire 0.3.65+ should work too (not tested yet).
 
@@ -203,7 +203,7 @@ nyxov clip --last 30                # save only the last 30 seconds
 nyxov status                        # show daemon status
 nyxov pause                         # stop buffering
 nyxov resume                        # start buffering again
-nyxov shrink clip.mkv --target 25   # shrink a clip to 25 MB or less
+nyxov shrink clip.mkv --target 25   # shrink a clip to 25 MB or less (a clip that fits stays as it is)
 nyxov doctor                        # print a paste-ready system report
 nyxov doctor --report               # add logs, config and the newest clip info for a bug report
 nyxov ui                            # open the desktop app
