@@ -8,7 +8,10 @@ url='https://github.com/spizganed/nyxov'
 license=('MIT')
 depends=('ffmpeg>=8' 'pipewire' 'libva' 'libdrm' 'libxkbcommon' 'libxkbcommon-x11' 'libxcb' 'wayland' 'fontconfig'
          'freetype2' 'alsa-lib' 'vulkan-icd-loader' 'libglvnd' 'gcc-libs' 'glibc' 'xdg-desktop-portal')
-makedepends=('git' 'rust' 'clang' 'pkgconf')
+optdepends=('nvidia-utils: NVENC encoding' 'libva-driver: VA-API encoding (AMD, Intel)' 'vulkan-driver: draw the window'
+            'xdg-desktop-portal-impl: screen capture on Wayland' 'pipewire-alsa: save sound'
+            'wireplumber: change the default microphone' 'xdg-utils: open folders')
+makedepends=('git' 'rust>=1.100' 'clang' 'pkgconf')
 # makepkg's LTO flags turn the C shim of the libspa crate into GCC bitcode,
 # which rust-lld cannot link.
 options=('!lto')
