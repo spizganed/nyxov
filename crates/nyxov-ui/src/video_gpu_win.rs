@@ -139,6 +139,14 @@ pub fn attach_d3d11va(ctx: &mut codec::context::Context) -> Option<Pixel> {
         }
         (*raw).hw_device_ctx = buf;
         (*raw).get_format = Some(pick_d3d11_format);
+        // The surface pool is fixed. For AV1 and VP9 FFmpeg makes 12, of which
+        // the codec holds up to 9; the player holds about 7 (queue, next, shown).
+        if matches!(
+            (*raw).codec_id,
+            ffi::AVCodecID::AV_CODEC_ID_AV1 | ffi::AVCodecID::AV_CODEC_ID_VP9
+        ) {
+            (*raw).extra_hw_frames = 7;
+        }
         Some(Pixel::D3D11)
     }
 }
