@@ -164,6 +164,8 @@ pub struct HotkeyConfig {
     pub save_last: String,
     /// The clip length of `save_last`.
     pub save_last_seconds: u32,
+    /// Mark this moment in the full recording. Empty (the default): no key.
+    pub marker: String,
     /// Read keys from `/dev/input/event*`. The user must be in the
     /// `input` group. Off by default.
     pub evdev: bool,
@@ -178,6 +180,7 @@ impl Default for HotkeyConfig {
             toggle_recording: crate::gnome::default_toggle_recording_key(&desktop).into(),
             save_last: String::new(),
             save_last_seconds: 30,
+            marker: String::new(),
             evdev: false,
         }
     }
@@ -688,6 +691,7 @@ fn known_keys(table: &str) -> &'static [&'static str] {
             "toggle_recording",
             "save_last",
             "save_last_seconds",
+            "marker",
             "evdev",
         ],
         "encode" => &[
@@ -1134,6 +1138,7 @@ mod tests {
             (c.hotkey.save_last.as_str(), c.hotkey.save_last_seconds),
             ("", 30)
         );
+        assert_eq!(c.hotkey.marker, "");
         assert!(c.save_cue && c.audio_split && !c.notify && !c.hotkey.evdev);
         assert!(!c.mic_noise_suppression && !c.pause_when_locked);
         // An old config with only `save_cue` keeps the old sound.
@@ -1195,6 +1200,7 @@ mod tests {
             toggle_recording = ""
             save_last = "Alt+F6"
             save_last_seconds = 15
+            marker = "Alt+F5"
             evdev = true
             [encode]
             software = true
@@ -1218,6 +1224,7 @@ mod tests {
         assert_eq!(c.hotkey.toggle_recording, "");
         assert_eq!(c.hotkey.save_last, "Alt+F6");
         assert_eq!(c.hotkey.save_last_seconds, 15);
+        assert_eq!(c.hotkey.marker, "Alt+F5");
         assert_eq!(c.gpu.as_deref(), Some("1002:743F"));
         assert!(c.encode.software);
         // Defaults: auto GPU, hardware encoder.
@@ -1351,6 +1358,7 @@ mod tests {
                 toggle_recording: "Ctrl+F7".into(),
                 save_last: "Ctrl+F6".into(),
                 save_last_seconds: 12,
+                marker: "Ctrl+F5".into(),
                 evdev: true,
             },
             save_cue: false,

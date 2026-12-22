@@ -468,6 +468,21 @@ pub fn step(now: Duration, back: bool, by: Duration, duration: Duration) -> Dura
     }
 }
 
+/// The marker before or after `now`. One within `near` counts as the
+/// marker at `now`, so the next press goes on from it.
+pub fn marker_step(
+    markers: &[Duration],
+    now: Duration,
+    back: bool,
+    near: Duration,
+) -> Option<Duration> {
+    if back {
+        markers.iter().rev().find(|m| **m + near < now).copied()
+    } else {
+        markers.iter().find(|m| **m > now + near).copied()
+    }
+}
+
 /// What Save does with one audio track.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TrackMix {
@@ -519,11 +534,13 @@ pub fn estimate_bytes(
 /// Output container of Save, Export and Shrink. MKV and MP4 keep the
 /// source video codec (stream copy where the cut allows; Shrink writes
 /// H.264); WebM always encodes the video as AV1. The audio is one Opus mix.
+/// GIF is for Export only: no sound, no Shrink.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
     Mkv,
     Mp4,
     WebM,
+    Gif,
 }
 
 impl Format {
@@ -545,6 +562,7 @@ impl Format {
             Self::Mkv => "mkv",
             Self::Mp4 => "mp4",
             Self::WebM => "webm",
+            Self::Gif => "gif",
         }
     }
 
@@ -553,26 +571,39 @@ impl Format {
             Self::Mkv => "MKV",
             Self::Mp4 => "MP4",
             Self::WebM => "WebM",
+            Self::Gif => "GIF",
         }
     }
 
-    /// The container for `nyxov_encode::video_plan`.
-    pub fn container(self) -> Container {
+    /// The container for `nyxov_encode::video_plan`. `None` for GIF.
+    pub fn container(self) -> Option<Container> {
         match self {
-            Self::Mkv => Container::Mkv,
-            Self::Mp4 => Container::Mp4,
-            Self::WebM => Container::WebM,
+            Self::Mkv => Some(Container::Mkv),
+            Self::Mp4 => Some(Container::Mp4),
+            Self::WebM => Some(Container::WebM),
+            Self::Gif => None,
         }
     }
 
-    /// The format of a Shrink job (`ShrinkEdit::format`).
+    /// The format of a Shrink job (`ShrinkEdit::format`). Shrink has no GIF
+    /// and writes MP4 then.
     pub fn shrink(self) -> ShrinkFormat {
         match self {
             Self::Mkv => ShrinkFormat::Mkv,
-            Self::Mp4 => ShrinkFormat::Mp4,
+            Self::Mp4 | Self::Gif => ShrinkFormat::Mp4,
             Self::WebM => ShrinkFormat::WebM,
         }
     }
+}
+
+/// Longest GIF in seconds. The text of `gif_block` names it too.
+const GIF_MAX_SECS: f64 = 15.0;
+
+/// Why the kept `length` at `speed` cannot be a GIF, or `None`.
+pub fn gif_block(length: Duration, speed: f32) -> Option<&'static str> {
+    // 1 ms more: the cuts are not exact to the nanosecond.
+    (length.as_secs_f64() / f64::from(speed) > GIF_MAX_SECS + 0.001)
+        .then(|| t("A GIF can be 15 seconds long at most. Trim the clip first."))
 }
 
 /// Why Save cannot run now. `None` from `save_block` means it can.
@@ -875,6 +906,19 @@ mod tests {
     }
 
     #[test]
+    fn marker_steps_go_on_from_the_marker_on_screen() {
+        let (m, near) = ([s(2.0), s(5.0), s(9.0)], s(0.04));
+        let step = |now, back| marker_step(&m, s(now), back, near);
+        assert_eq!(step(0.0, false), Some(m[0]));
+        // The frame on screen can be a little before or after its marker.
+        assert_eq!(step(4.98, false), Some(m[2]));
+        assert_eq!(step(5.02, true), Some(m[0]));
+        assert_eq!(step(6.0, true), Some(m[1]));
+        assert_eq!((step(9.0, false), step(2.0, true)), (None, None));
+        assert_eq!(marker_step(&[], s(1.0), false, near), None);
+    }
+
+    #[test]
     fn steps_stop_at_the_ends() {
         assert_eq!(step(s(0.5), true, s(1.0), s(10.0)), Duration::ZERO);
         assert_eq!(step(s(9.5), false, s(1.0), s(10.0)), s(10.0));
@@ -1047,7 +1091,21 @@ mod tests {
         assert_eq!(fits, [20, 25, 50, 500]);
         assert!(!fits_under(est, 9));
         assert_eq!(Format::WebM.shrink(), ShrinkFormat::WebM);
-        assert_eq!(Format::Mkv.container(), Container::Mkv);
+        assert_eq!(Format::Mkv.container(), Some(Container::Mkv));
+    }
+
+    #[test]
+    fn a_gif_is_15_seconds_at_most() {
+        assert_eq!(gif_block(s(15.0), 1.0), None);
+        assert!(gif_block(s(15.1), 1.0).is_some());
+        // The speed counts: the limit is for the output.
+        assert_eq!(gif_block(s(30.0), 2.0), None);
+        assert!(gif_block(s(10.0), 0.5).is_some());
+        let input = Path::new("/c/X.mp4");
+        assert_eq!(
+            output_path(input, Format::Gif, |_| false),
+            Path::new("/c/Edit of X.gif")
+        );
     }
 
     #[test]

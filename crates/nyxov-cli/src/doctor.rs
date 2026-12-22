@@ -442,6 +442,7 @@ fn global_shortcuts_line(exported: bool, desktop: &str) -> String {
         keys.toggle_buffer,
         keys.toggle_recording,
         keys.save_last,
+        keys.marker,
     ];
     let taken: Vec<String> = gnome::installed_conflicts(&keys.each_ref().map(String::as_str))
         .into_iter()

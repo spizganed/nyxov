@@ -22,6 +22,7 @@ use ff::format::Pixel;
 use ff::software::scaling;
 use ff::{codec, ffi, frame, media};
 use ffmpeg_next as ff;
+use nyxov_encode::{Colours, colours, set_colours};
 
 use crate::i18n::t;
 
@@ -517,38 +518,6 @@ impl Drop for HwGraph {
     fn drop(&mut self) {
         // SAFETY: the graph and its filters belong to this value.
         unsafe { ffi::avfilter_graph_free(&mut self.graph) };
-    }
-}
-
-/// The matrix of a frame, and if it has the full range.
-type Colours = (ff::color::Space, bool);
-
-fn colours(f: &frame::Video) -> Colours {
-    let space = match f.color_space() {
-        // As players do: HD without a tag is BT.709.
-        ff::color::Space::Unspecified if f.height() >= 720 => ff::color::Space::BT709,
-        space => space,
-    };
-    (space, f.color_range() == ff::color::Range::JPEG)
-}
-
-/// Tell a new YUV to RGB scaler the colours of its source: swscale takes
-/// BT.601 in limited range otherwise.
-fn set_colours(ctx: &mut scaling::Context, (space, full): Colours) {
-    // SAFETY: the context is valid and the coefficient table is static. An
-    // error means that the format has no matrix (RGB): nothing to set.
-    unsafe {
-        let table = ffi::sws_getCoefficients(ffi::AVColorSpace::from(space) as c_int);
-        ffi::sws_setColorspaceDetails(
-            ctx.as_mut_ptr(),
-            table,
-            full.into(),
-            table,
-            0,
-            0,
-            1 << 16,
-            1 << 16,
-        );
     }
 }
 
@@ -1139,19 +1108,12 @@ pub struct AudioTrack {
 }
 
 /// Facts about a clip for the editor.
-/// A timeline event marker stored in a clip's `nyxov_markers` container tag.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
-pub struct ClipMarker {
-    pub ms: u64,
-    #[serde(default)]
-    pub kind: String,
-}
-
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ClipFacts {
     pub duration: Duration,
     pub audio: Vec<AudioTrack>,
-    pub markers: Vec<ClipMarker>,
+    /// The chapter starts, in order: the marker key of a full recording.
+    pub markers: Vec<Duration>,
 }
 
 /// Read the audio tracks, markers and duration of a clip.
@@ -1159,11 +1121,11 @@ pub fn clip_facts(path: &Path) -> Result<ClipFacts, MediaError> {
     init();
     let ictx = nyxov_encode::open_local(path)?;
     let duration = Duration::from_micros(ictx.duration().max(0) as u64);
-    let markers: Vec<ClipMarker> = ictx
-        .metadata()
-        .get("nyxov_markers")
-        .and_then(|raw| serde_json::from_str(raw).ok())
-        .unwrap_or_default();
+    let mut markers: Vec<Duration> = ictx
+        .chapters()
+        .map(|c| ts_to_duration(c.start(), 0, c.time_base()))
+        .collect();
+    markers.sort_unstable();
     let audio = ictx
         .streams()
         .filter(|s| s.parameters().medium() == media::Type::Audio)

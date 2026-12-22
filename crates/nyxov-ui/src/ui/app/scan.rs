@@ -67,6 +67,9 @@ impl NyxovApp {
                 }
                 self.library = Library::Ready;
                 self.clips = clips;
+                if self.watch_clip_folder() {
+                    self.save_prefs();
+                }
             }
             Err(ScanError::Missing(_)) => {
                 self.library = Library::Missing;
@@ -143,8 +146,11 @@ impl NyxovApp {
         // A clip opened from outside the library never was in it: it stays.
         let showing = self.stage.read(cx).clip().map(|c| c.path.clone());
         if showing.as_ref().is_some_and(left) {
-            self.page = Page::Library;
-            self.stage.update(cx, |stage, cx| stage.close(cx));
+            if self.review.is_some() {
+                self.review_next(cx);
+            } else {
+                self.leave_clip(cx);
+            }
         }
         cx.notify();
     }

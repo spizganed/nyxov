@@ -21,6 +21,9 @@
 //! file when the buffer runs again. Bytes go to disk every few seconds, so
 //! a crash leaves a playable file without an index. A stop, and a daemon
 //! stop, write the trailer.
+//!
+//! Each [`Recording::mark`] becomes a Matroska chapter: the muxer writes
+//! the chapters that came after the header in the trailer.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -104,12 +107,21 @@ fn spawn_merge(merges: &Arc<Merges>, f: impl FnOnce() + Send + 'static) {
     }
 }
 
+/// What the writer thread shares with [`Recording`].
+#[derive(Default)]
+struct Shared {
+    /// The file being written, or the last one.
+    path: Mutex<Option<PathBuf>>,
+    /// The marks of the open file (ns on the packet clock). `None` while
+    /// no file is open.
+    marks: Mutex<Option<Vec<i64>>>,
+}
+
 /// A running recording. Stop it with [`Recording::stop`]; a drop stops it
 /// too.
 pub struct Recording {
     stop: Arc<AtomicBool>,
-    /// The file being written, or the last one.
-    path: Arc<Mutex<Option<PathBuf>>>,
+    shared: Arc<Shared>,
     started: Instant,
     thread: Option<JoinHandle<()>>,
 }
@@ -127,15 +139,15 @@ impl Recording {
         on_error: OnError,
     ) -> std::io::Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
-        let path = Arc::new(Mutex::new(None));
-        let (s, p) = (Arc::clone(&stop), Arc::clone(&path));
+        let shared = Arc::new(Shared::default());
+        let (s, p) = (Arc::clone(&stop), Arc::clone(&shared));
         let thread = std::thread::Builder::new()
             .name("nyxov-record".into())
             .spawn(move || run(&dir, game.as_deref(), &live, &s, &p, &merges, &on_error))?;
         log::info!("recording: started");
         Ok(Self {
             stop,
-            path,
+            shared,
             started: Instant::now(),
             thread: Some(thread),
         })
@@ -144,7 +156,19 @@ impl Recording {
     /// The file being written, or the last one. `None` before the first
     /// keyframe.
     pub fn path(&self) -> Option<PathBuf> {
-        lock(&self.path).clone()
+        lock(&self.shared.path).clone()
+    }
+
+    /// Mark this moment in the file being written. An error while no file
+    /// is open (a paused buffer, or before the first keyframe).
+    pub fn mark(&self) -> Result<(), String> {
+        let now = nyxov_audio::monotonic_ns();
+        lock(&self.shared.marks)
+            .as_mut()
+            .ok_or("the recording writes no file now (paused, or it just started)")?
+            .push(now);
+        log::info!("recording: marker set");
+        Ok(())
     }
 
     /// Seconds since the start.
@@ -185,7 +209,7 @@ fn run(
     game: Option<&str>,
     live: &Live,
     stop: &AtomicBool,
-    path: &Mutex<Option<PathBuf>>,
+    shared: &Shared,
     merges: &Arc<Merges>,
     on_error: &OnError,
 ) {
@@ -202,7 +226,7 @@ fn run(
         let alive = || live().is_some_and(|h| Arc::ptr_eq(&h.buffer, &handle.buffer));
         let params = |i: usize| handle.stream_list()?.get(i).cloned();
         let r = write_file(
-            dir, game, &streams, &params, &rx, stop, &alive, path, merges,
+            dir, game, &streams, &params, &rx, stop, &alive, shared, merges,
         );
         handle.buffer.set_tap(None);
         if let Err(e) = r {
@@ -226,7 +250,7 @@ fn write_file(
     rx: &Receiver<EncodedPacket>,
     stop: &AtomicBool,
     alive: &dyn Fn() -> bool,
-    path: &Mutex<Option<PathBuf>>,
+    shared: &Shared,
     merges: &Arc<Merges>,
 ) -> Result<(), String> {
     let mut out: Option<Out> = None;
@@ -259,7 +283,9 @@ fn write_file(
                         o.file.display(),
                         streams.len()
                     );
-                    *lock(path) = Some(o.file.clone());
+                    // Before the path: who sees the file can mark it.
+                    *lock(&shared.marks) = Some(Vec::new());
+                    *lock(&shared.path) = Some(o.file.clone());
                     out = Some(o);
                 }
                 align.push(p, &mut ready);
@@ -297,7 +323,8 @@ fn write_file(
         align.finish(&mut ready);
         result = o.write_all(&mut ready, params);
     }
-    o.finish(result, merges)
+    let marks = lock(&shared.marks).take().unwrap_or_default();
+    o.finish(result, &marks, merges)
 }
 
 /// How long a stop waits for the audio to reach the end of the video.
@@ -483,9 +510,18 @@ impl Out {
         }
     }
 
-    /// Write the trailers. With late streams, a background thread tracked
-    /// in `merges` merges them into the file.
-    fn finish(self, mut result: Result<(), String>, merges: &Arc<Merges>) -> Result<(), String> {
+    /// Write the trailers, with a chapter for each of `marks`. With late
+    /// streams, a background thread tracked in `merges` merges them into
+    /// the file.
+    fn finish(
+        mut self,
+        mut result: Result<(), String>,
+        marks: &[i64],
+        merges: &Arc<Merges>,
+    ) -> Result<(), String> {
+        if let Err(e) = self.main.add_chapters(marks) {
+            log::error!("recording: markers of {}: {e}", self.file.display());
+        }
         let mut check = |r: Result<(), nyxov_encode::EncodeError>, file: &Path| {
             if let Err(e) = r
                 && result.is_ok()
@@ -656,6 +692,19 @@ mod tests {
         assert_eq!(pts(&out, 0), [0, 1500 * MS]);
     }
 
+    /// The start of each chapter in seconds.
+    fn chapters(path: &Path) -> Vec<f64> {
+        let out = std::process::Command::new("ffprobe")
+            .args(["-v", "error", "-of", "json", "-show_chapters"])
+            .arg(path)
+            .output()
+            .expect("ffprobe runs");
+        let v: serde_json::Value = serde_json::from_slice(&out.stdout).expect("json");
+        let start = |c: &serde_json::Value| c["start_time"].as_str()?.parse().ok();
+        let list = v["chapters"].as_array().expect("chapters");
+        list.iter().map(|c| start(c).expect("a start")).collect()
+    }
+
     /// One recorded stream as ffprobe reads it.
     struct Probed {
         title: Option<String>,
@@ -787,17 +836,23 @@ mod tests {
         let stop = Arc::new(AtomicBool::new(false));
         let (tx, rx) = mpsc::sync_channel(0);
         let (d, s) = (dir.path().to_path_buf(), Arc::clone(&stop));
+        let shared = Arc::new(Shared::default());
+        let sh = Arc::clone(&shared);
         let writer = std::thread::spawn(move || {
-            let path = Mutex::new(None);
             let merges = Arc::new(Merges::default());
             let late = |i: usize| params.get(i).cloned();
-            let r = write_file(&d, None, &header, &late, &rx, &s, &|| true, &path, &merges);
+            let r = write_file(&d, None, &header, &late, &rx, &s, &|| true, &sh, &merges);
             merges.wait(Duration::from_secs(30));
             assert_eq!(*lock(&merges.active), 0);
-            r.map(|()| lock(&path).clone().expect("a file"))
+            r.map(|()| lock(&sh.path).clone().expect("a file"))
         });
         // The stop comes at 2.5 s; the audio of the last 120 ms comes after.
+        let mut marks = vec![1_000 * MS, 2_000 * MS];
         for (t, p) in packets {
+            if marks.first().is_some_and(|m| t > *m) {
+                let ns = marks.remove(0) * 1000;
+                lock(&shared.marks).as_mut().expect("an open file").push(ns);
+            }
             if t > 2_500 * MS && !stop.swap(true, Ordering::Relaxed) {
                 std::thread::sleep(POLL * 2);
             }
@@ -808,6 +863,9 @@ mod tests {
         drop(tx);
         let file = writer.join().unwrap().expect("written");
 
+        // The marks stay in the merged file.
+        assert_eq!(chapters(&file), [1.0, 2.0]);
+        assert!(lock(&shared.marks).is_none(), "no file is open");
         let streams = probe(&file);
         let titles: Vec<_> = streams.iter().map(|s| s.title.as_deref()).collect();
         assert_eq!(titles[1..], [Some("All"), Some("Mic"), Some("Late")]);

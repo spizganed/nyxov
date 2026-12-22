@@ -121,6 +121,16 @@ impl Stage {
                     .rounded_full()
                     .bg(look.c(|p| p.border)),
             )
+            // Taller than the bar, so a marker shows on the played part too.
+            .children(self.markers().iter().map(|m| {
+                div()
+                    .absolute()
+                    .left(relative(edit::fraction(*m, self.duration())))
+                    .w(gpui_kit::px(2.))
+                    .h(SCRUB_THUMB)
+                    .rounded_full()
+                    .bg(look.accent())
+            }))
             .child(self.live_view(LivePart::Scrubber))
     }
 

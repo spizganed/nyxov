@@ -329,7 +329,9 @@ impl Setup {
         match category {
             Category::App => self.app_is_default(look),
             Category::Clips => {
-                self.shortcuts.is_empty() && setup::is_recommended(category, &self.draft)
+                self.shortcuts.is_empty()
+                    && !self.review_clips
+                    && setup::is_recommended(category, &self.draft)
             }
             c => setup::is_recommended(c, &self.draft),
         }

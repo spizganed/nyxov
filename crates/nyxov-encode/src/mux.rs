@@ -9,6 +9,8 @@ use crate::buffer::{GopReader, Snapshot, StoredPacket};
 use crate::frame::EncodedPacket;
 use crate::{EncodeError, StreamParams, init};
 
+const NS: Rational = Rational(1, 1_000_000_000);
+
 /// Output container.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Container {
@@ -274,6 +276,8 @@ pub struct StreamWriter {
     /// before the start (B-frame reordering). `None`: no stream does.
     first_index: Option<usize>,
     first_ns: i64,
+    /// The end of the written packets.
+    end_ns: i64,
     last_dts: Vec<Option<i64>>,
 }
 
@@ -320,8 +324,7 @@ impl StreamWriter {
         container: Container,
         start_ns: i64,
     ) -> Result<Self, EncodeError> {
-        let ns = Rational(1, 1_000_000_000);
-        Self::open(path, streams, container, (start_ns, ns), None, &[])
+        Self::open(path, streams, container, (start_ns, NS), None, &[])
     }
 
     fn open(
@@ -360,11 +363,13 @@ impl StreamWriter {
         octx.write_header_with(opts)?;
         // The muxer sets the stream time bases in the header step.
         let out_tb = octx.streams().map(|s| s.time_base()).collect();
+        let first_ns = start.rescale(start_tb, NS);
         Ok(Self {
             octx,
             offsets: stream_offsets(start, start_tb, &in_tb),
             first_index,
-            first_ns: start.rescale(start_tb, Rational(1, 1_000_000_000)),
+            first_ns,
+            end_ns: first_ns,
             last_dts: vec![None; in_tb.len()],
             in_tb,
             out_tb,
@@ -377,11 +382,11 @@ impl StreamWriter {
             return Ok(());
         };
         if p.data.is_empty()
-            || (Some(p.stream_index) != self.first_index
-                && p.pts.rescale(tb, Rational(1, 1_000_000_000)) < self.first_ns)
+            || (Some(p.stream_index) != self.first_index && p.pts.rescale(tb, NS) < self.first_ns)
         {
             return Ok(());
         }
+        self.end_ns = (self.end_ns).max((p.pts + p.duration.max(0)).rescale(tb, NS));
         let offset = self.offsets[p.stream_index];
         let mut pkt = ff::Packet::copy(&p.data);
         pkt.set_pts(Some(p.pts.saturating_sub(offset)));
@@ -415,11 +420,38 @@ impl StreamWriter {
         }
     }
 
+    /// Add a chapter for each time in `marks_ns` (on the clock of the
+    /// packets). Call it before [`finish`](Self::finish): the Matroska muxer
+    /// writes chapters that came after the header in the trailer.
+    pub fn add_chapters(&mut self, marks_ns: &[i64]) -> Result<(), EncodeError> {
+        let end = self.end_ns - self.first_ns;
+        let starts = chapter_starts(marks_ns, self.first_ns, end);
+        for (i, &start) in starts.iter().enumerate() {
+            let next = starts.get(i + 1).copied().unwrap_or(end);
+            let title = format!("Marker {}", i + 1);
+            self.octx
+                .add_chapter(i as i64 + 1, NS, start, next, title)?;
+        }
+        Ok(())
+    }
+
     /// Write the queued packets and the trailer (MKV: cues and duration).
     pub fn finish(mut self) -> Result<(), EncodeError> {
         self.octx.write_trailer()?;
         Ok(())
     }
+}
+
+/// Marks as file times: sorted, inside `0..=len`, and each one once (the
+/// demuxer skips a chapter that does not start after the one before).
+fn chapter_starts(marks_ns: &[i64], first_ns: i64, len: i64) -> Vec<i64> {
+    let mut starts: Vec<i64> = marks_ns
+        .iter()
+        .map(|m| (m - first_ns).min(len).max(0))
+        .collect();
+    starts.sort_unstable();
+    starts.dedup();
+    starts
 }
 
 /// Clamp output timestamps so every packet written to the muxer has
@@ -871,8 +903,8 @@ pub fn mute_tracks(input: &Path, output: &Path, tracks: &[usize]) -> Result<(), 
 
 /// Copy the streams of all `inputs` into one `output`, in input order, by
 /// stream copy. Timestamps stay as they are, so the inputs must share a
-/// start (see [`StreamWriter::create_at`]). The `video_encoder` tag of the
-/// first input stays.
+/// start (see [`StreamWriter::create_at`]). The `video_encoder` tag and the
+/// chapters of the first input stay.
 pub fn merge(inputs: &[&Path], output: &Path) -> Result<(), EncodeError> {
     let res = merge_inner(inputs, output);
     if res.is_err() {
@@ -941,6 +973,10 @@ fn merge_inner(inputs: &[&Path], output: &Path) -> Result<(), EncodeError> {
         meta.set("video_encoder", v);
     }
     octx.set_metadata(meta);
+    for (i, c) in first.ictx.chapters().enumerate() {
+        let title = c.metadata().get("title").unwrap_or_default().to_string();
+        octx.add_chapter(i as i64 + 1, c.time_base(), c.start(), c.end(), title)?;
+    }
     mark_default_streams(&mut octx);
     octx.write_header_with(container.header_options())?;
     let out_tb: Vec<Rational> = octx.streams().map(|s| s.time_base()).collect();
@@ -981,6 +1017,24 @@ mod tests {
         // Start from an audio packet: 48000 ticks is 1 s.
         let off = stream_offsets(48_000, audio, &[us, audio]);
         assert_eq!(off, vec![1_000_000, 48_000]);
+    }
+
+    #[test]
+    fn chapter_starts_count_from_the_start_of_their_file() {
+        // The file after a pause starts at 60 s on the clock.
+        let first = 60_000 * MS;
+        let marks = [65_000 * MS, 61_500 * MS, 65_000 * MS];
+        assert_eq!(
+            chapter_starts(&marks, first, 10_000 * MS),
+            [1_500 * MS, 5_000 * MS]
+        );
+        // Packets end a little before a press at the end of the file.
+        assert_eq!(
+            chapter_starts(&marks, first, 4_000 * MS).last(),
+            Some(&(4_000 * MS))
+        );
+        assert_eq!(chapter_starts(&[first - 1], first, MS), [0]);
+        assert!(chapter_starts(&[], first, MS).is_empty());
     }
 
     #[test]

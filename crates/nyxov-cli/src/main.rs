@@ -38,6 +38,8 @@ enum Cmd {
         #[arg(value_enum)]
         action: RecordArg,
     },
+    /// Mark this moment in the running full recording
+    Marker,
     /// Shrink a clip file to a target size (the daemon runs the job)
     Shrink {
         /// The clip to shrink
@@ -114,6 +116,7 @@ fn run(cmd: Cmd) -> Result<(), String> {
             RecordArg::Stop => RecordAction::Stop,
             RecordArg::Toggle => RecordAction::Toggle,
         }),
+        Cmd::Marker => Request::Marker,
         Cmd::Shrink { file, target } if fits(&file, target) => {
             // As in the app. A second encode would only cost quality and
             // can make the file bigger.
@@ -347,6 +350,8 @@ mod tests {
             assert_eq!(cli.command, Some(Cmd::Record { action }));
         }
         assert!(Cli::try_parse_from(["nyxov", "record"]).is_err());
+        let marker = Cli::try_parse_from(["nyxov", "marker"]).unwrap();
+        assert_eq!(marker.command, Some(Cmd::Marker));
         let clip = Cli::try_parse_from(["nyxov", "clip"]).unwrap();
         assert_eq!(clip.command, Some(Cmd::Clip { last: None }));
         let last = Cli::try_parse_from(["nyxov", "clip", "--last", "30"]).unwrap();

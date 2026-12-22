@@ -589,6 +589,49 @@ fn test_clip(path: &Path, secs: u32, sound: bool) {
     octx.write_trailer().unwrap();
 }
 
+/// The marker keys jump between the chapters of a clip.
+#[gpui_kit::test]
+async fn marker_keys_jump_between_the_chapters(cx: &mut TestAppContext) {
+    use ffmpeg_next as ff;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let (plain, clip) = (cache.path().join("plain.mkv"), dir.path().join("clip.mkv"));
+    video_clip(&plain, 3);
+    // The same clip with two chapters.
+    let mut ictx = ff::format::input(&plain).unwrap();
+    let mut octx = ff::format::output(&clip).unwrap();
+    let ist = ictx.stream(0).unwrap();
+    let mut ost = octx
+        .add_stream(ff::encoder::find(ff::codec::Id::None))
+        .unwrap();
+    ost.set_parameters(ist.parameters());
+    for (i, ms) in [(1, 1000), (2, 2000)] {
+        octx.add_chapter(i, ff::Rational(1, 1000), ms, ms, "Marker")
+            .unwrap();
+    }
+    octx.write_header().unwrap();
+    for (_, pkt) in ictx.packets() {
+        pkt.write_interleaved(&mut octx).unwrap();
+    }
+    octx.write_trailer().unwrap();
+    drop(octx);
+
+    let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
+    wait_for(cx, handle, &app, "the markers", |app, cx| {
+        app.stage().read(cx).markers().len() == 2
+    });
+    let stage = cx.update(|cx| app.read(cx).stage().clone());
+    let near = |cx: &mut TestAppContext, to: f64| {
+        let at = cx.update(|cx| stage.read(cx).position());
+        assert!(at.abs_diff(secs(to)) < secs(0.04), "{at:?} != {to}");
+    };
+    cx.update(|cx| stage.update(cx, |s, cx| s.seek(Duration::ZERO, cx)));
+    for (key, to) in [("n", 1.0), ("n", 2.0), ("n", 2.0), ("shift-n", 1.0)] {
+        press_all(handle, &[key], cx);
+        near(cx, to);
+    }
+}
+
 /// Render until `done` is true. The decoder, the loader and Save run on
 /// real threads, so this waits in real time (at most 10 s).
 fn wait_for(
@@ -793,10 +836,26 @@ async fn no_audio_note_and_format_cycle(cx: &mut TestAppContext) {
     });
     cx.update_window(handle, |_, window, cx| {
         window.press("shift-f", cx);
-        window.press("shift-f", cx);
     })
     .unwrap();
-    cx.update(|cx| assert_eq!(stage.read(cx).share_format(), Format::Mp4));
+    cx.update(|cx| assert_eq!(stage.read(cx).share_format(), Format::Gif));
+    // The dialog shows the GIF choices; a 1 s clip may run.
+    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.update_window(handle, |_, window, cx| {
+        window.press("ctrl-u", cx);
+        window.render_frame(cx);
+        assert!(window.find("gif-options").visible());
+        assert!(window.try_find("gif-block").is_none());
+        assert_ne!(window.find("share-run").disabled(), Some(true));
+    })
+    .unwrap();
+    cx.update(|cx| {
+        stage.update(cx, |s, cx| {
+            s.toggle_format(cx);
+            s.toggle_format(cx);
+        });
+        assert_eq!(stage.read(cx).share_format(), Format::Mp4);
+    });
 }
 
 #[gpui_kit::test]
@@ -1588,6 +1647,7 @@ async fn wayland_portal_owns_the_keys_it_bound(cx: &mut TestAppContext) {
             buffer_trigger: Some("Ctrl+F8".into()),
             recording_trigger: None,
             save_last_trigger: None,
+            marker_trigger: None,
         },
     };
     cx.update(|cx| app.update(cx, |app, cx| app.set_info(Some(info), cx)));
@@ -1678,6 +1738,7 @@ async fn saving_card_phase_3_3_keys_round_trip(cx: &mut TestAppContext) {
         window.find("change-key-buffer");
         window.find("change-key-record");
         window.find("change-key-last");
+        window.find("change-key-marker");
         // No daemon behind the socket: Preview is off.
         assert_eq!(window.find("play-cue").disabled(), Some(true));
         assert!(window.try_find("settings-footer").is_none());
@@ -1821,6 +1882,7 @@ async fn a_bare_key_warns_and_the_notice_can_be_dismissed_or_hidden(cx: &mut Tes
     let (handle, _app) = open(opts, cx).await;
     let record = |key: &'static str, cx: &mut TestAppContext| {
         cx.update_window(handle, |_, window, cx| {
+            scroll_settings_to(window, "change-key-buffer", cx);
             window.click("change-key-buffer", cx);
             window.render_frame(cx);
             window.press(key, cx);
@@ -1841,6 +1903,7 @@ async fn a_bare_key_warns_and_the_notice_can_be_dismissed_or_hidden(cx: &mut Tes
     record("home", cx);
     cx.update_window(handle, |_, window, cx| {
         window.find("notice-bare-key");
+        scroll_settings_to(window, "notice-bare-key-dismiss", cx);
         window.click("notice-bare-key-dismiss", cx);
         window.render_frame(cx);
         assert!(window.try_find("notice-bare-key").is_none());
@@ -1851,6 +1914,7 @@ async fn a_bare_key_warns_and_the_notice_can_be_dismissed_or_hidden(cx: &mut Tes
     record("k", cx);
     cx.update_window(handle, |_, window, cx| {
         window.find("notice-bare-key");
+        scroll_settings_to(window, "notice-bare-key-hide", cx);
         window.click("notice-bare-key-hide", cx);
         window.render_frame(cx);
         assert!(window.try_find("notice-bare-key").is_none());
@@ -2576,6 +2640,122 @@ async fn undo_steps_back_through_the_deletes(cx: &mut TestAppContext) {
     press_all(handle, &["ctrl-z", "ctrl-z"], cx);
     assert!(exists(&first));
     assert_eq!(left(cx), 5);
+}
+
+/// The review goes through the new clips, oldest first: keep, delete with
+/// Undo, star. A clip saved meanwhile joins, and what is undecided stays new.
+#[gpui_kit::test]
+async fn review_goes_through_the_new_clips(cx: &mut TestAppContext) {
+    use nyxov_ui::review::Reviewed;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let name = |n: u64| format!("Nyxov_2026-12-01_10-00-0{n}.mkv");
+    clip(dir.path(), &name(0), 5000);
+    for n in 1..=4 {
+        clip(dir.path(), &name(n), 100 - n * 10);
+    }
+    clip(dir.path(), "ace.mkv", 10);
+    let mut opts = options(dir.path(), cache.path());
+    let ui_toml = cache.path().join("ui.toml");
+    opts.prefs_path = Some(ui_toml.clone());
+    let key = dir.path().to_string_lossy().into_owned();
+    let since = nyxov_ui::update::unix_now() - 1000;
+    opts.prefs.reviewed = Some([(key, Reviewed::new(since))].into());
+    let (handle, app) = open(opts, cx).await;
+    let place = |cx: &mut TestAppContext| {
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let bar = window.try_find("review-bar")?;
+            bar.label().map(str::to_string)
+        })
+        .unwrap()
+    };
+    let at = |cx: &mut TestAppContext, n: u64, text: &str| {
+        assert_eq!(selected_name(&app, cx), name(n));
+        assert_eq!(place(cx).as_deref(), Some(text));
+    };
+    let start = |cx: &mut TestAppContext, label: &str| {
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("review").label(), Some(label));
+            window.click("review", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    start(cx, "Review (4)");
+    at(cx, 1, "1 of 4");
+    press_all(handle, &["enter"], cx);
+    at(cx, 2, "2 of 4");
+    press_all(handle, &["delete"], cx);
+    assert!(!dir.path().join(name(2)).exists());
+    at(cx, 3, "3 of 4");
+    press_all(handle, &["ctrl-z"], cx);
+    assert!(dir.path().join(name(2)).exists());
+    at(cx, 2, "2 of 4");
+    press_all(handle, &["b"], cx);
+    at(cx, 3, "3 of 4");
+    clip(dir.path(), &name(5), 1);
+    cx.update(|cx| app.update(cx, |app, cx| app.rescan(cx)));
+    cx.run_until_parked();
+    at(cx, 3, "3 of 5");
+    press_all(handle, &["escape"], cx);
+    assert_eq!(place(cx), None);
+    // The choices are in the file.
+    let saved = Prefs::load(&ui_toml);
+    assert!(saved.is_starred(Path::new(&name(2))));
+    assert_eq!(
+        saved.reviewed,
+        cx.update(|cx| app.read(cx).prefs().reviewed.clone())
+    );
+    start(cx, "Review (3)");
+    press_all(handle, &["enter", "enter", "enter"], cx);
+    assert_eq!(place(cx), None);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("review").is_none());
+    })
+    .unwrap();
+}
+
+/// The switch starts from now: the clips of today are not new. Off leaves
+/// nothing in the file.
+#[gpui_kit::test]
+async fn the_review_switch_starts_from_now(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    clip(dir.path(), "Nyxov_2026-12-01_10-00-00.mkv", 10);
+    let mut opts = options(dir.path(), cache.path());
+    let ui_toml = cache.path().join("ui.toml");
+    opts.prefs_path = Some(ui_toml.clone());
+    let (handle, _app) = open(opts, cx).await;
+    let click = |cx: &mut TestAppContext| {
+        cx.update_window(handle, |_, window, cx| {
+            click_category(window, nyxov_ui::setup::Category::Clips, cx);
+            scroll_settings_to(window, "review-clips", cx);
+            window.click("review-clips", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-,", cx);
+    })
+    .unwrap();
+    click(cx);
+    assert_eq!(Prefs::load(&ui_toml).reviewed.map(|f| f.len()), Some(1));
+    cx.update_window(handle, |_, window, cx| {
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("review").is_none());
+        window.press("ctrl-,", cx);
+    })
+    .unwrap();
+    click(cx);
+    let text = std::fs::read_to_string(&ui_toml).unwrap();
+    assert!(!text.contains("reviewed"), "{text}");
 }
 
 /// Undo waits for the delete before it, and what it could not restore stays
@@ -3887,6 +4067,34 @@ async fn running_app_picker_adds_an_app_to_the_allowlist(cx: &mut TestAppContext
 }
 
 /// Open the settings page of `category`.
+/// Scroll the settings page from its top until all of `id` shows.
+fn scroll_settings_to(
+    window: &mut gpui_kit::Window,
+    id: impl Into<gpui_kit::ElementId>,
+    cx: &mut App,
+) {
+    let id = id.into();
+    let scroll = |window: &mut gpui_kit::Window, y: f32, cx: &mut App| {
+        window.scroll(
+            "settings-content",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(y))),
+            cx,
+        );
+        window.render_frame(cx);
+    };
+    window.render_frame(cx);
+    scroll(window, 9999., cx);
+    for _ in 0..50 {
+        let bottom = window.find("settings-content").bounds().bottom();
+        let found = window.try_find(id.clone());
+        if found.is_some_and(|e| e.visible() && e.bounds().bottom() <= bottom) {
+            return;
+        }
+        scroll(window, -80., cx);
+    }
+    panic!("{id:?} never shows");
+}
+
 fn click_category(
     window: &mut gpui_kit::Window,
     category: nyxov_ui::setup::Category,
@@ -4021,14 +4229,8 @@ async fn in_app_shortcuts_rebind_and_revert(cx: &mut TestAppContext) {
     let (handle, app) = recording_settings(dir.path(), cache.path(), cx).await;
     cx.update_window(handle, |_, window, cx| {
         click_category(window, Category::Clips, cx);
-        // The shortcuts start below the fold.
-        window.scroll(
-            "settings-content",
-            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-300.))),
-            cx,
-        );
-        window.render_frame(cx);
-        // Play / Pause is the first shortcut.
+        // The second shortcut shows: so does the first one, Play / Pause.
+        scroll_settings_to(window, ("shortcut", 1usize), cx);
         window.click(("shortcut", 0usize), cx);
         window.render_frame(cx);
         assert!(window.find("shortcut-recorder").visible());
@@ -4050,9 +4252,10 @@ async fn in_app_shortcuts_rebind_and_revert(cx: &mut TestAppContext) {
         window.render_frame(cx);
         window.press("ctrl-p", cx);
         window.render_frame(cx);
-        assert!(window.find("shortcut-error").visible());
+        scroll_settings_to(window, "shortcut-error", cx);
         window.press("escape", cx);
         window.render_frame(cx);
+        scroll_settings_to(window, "revert-play", cx);
         window.click("revert-play", cx);
     })
     .unwrap();

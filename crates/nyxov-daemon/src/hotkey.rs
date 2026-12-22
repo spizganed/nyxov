@@ -1,10 +1,10 @@
 //! Global hotkeys: save a clip or only its last seconds, pause or resume the
-//! buffer, start or stop a full recording.
+//! buffer, start or stop a full recording, mark a moment in it.
 //!
 //! One backend runs for a session and binds all keys:
 //! - Wayland: the `GlobalShortcuts` portal binds `save-clip`,
-//!   `toggle-buffer`, `toggle-recording` and `save-last` with the configured
-//!   keys as the preferred triggers.
+//!   `toggle-buffer`, `toggle-recording`, `save-last` and `marker` with the
+//!   configured keys as the preferred triggers.
 //! - X11: `XGrabKey` on the root window.
 //! - evdev (opt-in, `hotkey.evdev = true`): reads `/dev/input/event*`.
 //!   The user must be in the `input` group. It starts only when the
@@ -178,6 +178,7 @@ pub const SAVE_CLIP: &str = "save-clip";
 pub const TOGGLE_BUFFER: &str = "toggle-buffer";
 pub const TOGGLE_RECORDING: &str = "toggle-recording";
 pub const SAVE_LAST: &str = "save-last";
+pub const MARKER: &str = "marker";
 
 /// One bound key: its portal id, the key, and what it does.
 #[derive(Clone)]
@@ -194,6 +195,7 @@ fn description(id: &str) -> &'static str {
         TOGGLE_BUFFER => t("Pause or resume the Nyxov replay buffer"),
         TOGGLE_RECORDING => t("Start or stop a Nyxov full recording"),
         SAVE_LAST => t("Save the last seconds as a Nyxov clip"),
+        MARKER => t("Mark a moment in a Nyxov full recording"),
         _ => t("Save a Nyxov clip"),
     }
 }
@@ -651,8 +653,8 @@ mod portal {
     use futures_util::future::{Either, select};
 
     use super::{
-        Binding, FALLBACK_HINT, Fallback, Hotkey, SAVE_CLIP, SAVE_LAST, SharedInfo, TOGGLE_BUFFER,
-        TOGGLE_RECORDING, description, set_info, set_unbound,
+        Binding, FALLBACK_HINT, Fallback, Hotkey, MARKER, SAVE_CLIP, SAVE_LAST, SharedInfo,
+        TOGGLE_BUFFER, TOGGLE_RECORDING, description, set_info, set_unbound,
     };
     use nyxov_core::ipc::HotkeyBackend;
 
@@ -805,6 +807,7 @@ mod portal {
                     TOGGLE_BUFFER => info.buffer_trigger = trigger,
                     TOGGLE_RECORDING => info.recording_trigger = trigger,
                     SAVE_LAST => info.save_last_trigger = trigger,
+                    MARKER => info.marker_trigger = trigger,
                     _ => {}
                 }
             }

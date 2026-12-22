@@ -166,6 +166,51 @@ impl Out {
     }
 }
 
+/// Where the frames of `VideoPipe` go.
+pub(crate) enum Sink {
+    Encoder(encoder::Video),
+    /// RGBA frames, no output stream.
+    Gif(Box<GifSink>),
+}
+
+impl Sink {
+    fn size(&self) -> (u32, u32) {
+        match self {
+            Self::Encoder(e) => (e.width(), e.height()),
+            Self::Gif(g) => (g.width, g.height),
+        }
+    }
+
+    fn encoder(&self) -> Option<&encoder::Video> {
+        match self {
+            Self::Encoder(e) => Some(e),
+            Self::Gif(_) => None,
+        }
+    }
+
+    /// Whether a frame at `pts` is needed.
+    fn wants(&self, pts: i64) -> bool {
+        match self {
+            Self::Encoder(_) => true,
+            Self::Gif(g) => g.wants(pts),
+        }
+    }
+
+    fn push(&mut self, f: &frame::Video) -> Result<(), EncodeError> {
+        match self {
+            Self::Encoder(e) => Ok(e.send_frame(f)?),
+            Self::Gif(g) => g.push(f),
+        }
+    }
+
+    fn finish(&mut self) -> Result<(), EncodeError> {
+        match self {
+            Self::Encoder(e) => Ok(e.send_eof()?),
+            Self::Gif(g) => g.finish(),
+        }
+    }
+}
+
 /// Video: decoder, scaler, optional VA-API uploader and encoder.
 pub(crate) struct VideoPipe<'a> {
     dec: decoder::Video,
@@ -173,7 +218,7 @@ pub(crate) struct VideoPipe<'a> {
     hw: Option<(crate::hwdec::HwDecode, Pixel)>,
     /// Reusable CPU frame for `av_hwframe_transfer_data`.
     download: frame::Video,
-    pub(crate) enc: encoder::Video,
+    sink: Sink,
     /// VA-API frames context for CPU-frame upload when encoding with VA-API.
     upload: Option<&'a BufRef>,
     /// The scaler and the input (format, width, height) it was built for.
@@ -198,7 +243,7 @@ pub(crate) struct VideoPipe<'a> {
     out_index: usize,
     /// Offset added to output timestamps for multi-segment concatenation.
     out_offset_ns: i64,
-    /// Last PTS sent to `enc` (in `ENC_TB`), ensuring strictly increasing input PTS.
+    /// Last PTS sent to `sink` (in `ENC_TB`), ensuring strictly increasing input PTS.
     last_in_pts: Option<i64>,
     /// Last written output DTS in `o.tb` units for monotonic clamping.
     last_dts: Option<i64>,
@@ -211,14 +256,14 @@ pub(crate) struct VideoPipe<'a> {
 }
 
 impl<'a> VideoPipe<'a> {
-    /// A pipe from the decoder of `vst` into `enc`. Output times start at
+    /// A pipe from the decoder of `vst` into `sink`. Output times start at
     /// `origin_ns` of the input clock. `fmt` is the pixel format that the
     /// encoder takes (or the software format of the VA-API frames).
     /// `out_index` is the output stream of the video.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn open(
         vst: &format::stream::Stream<'_>,
-        enc: encoder::Video,
+        sink: Sink,
         upload: Option<&'a BufRef>,
         fmt: Pixel,
         crop: Crop,
@@ -226,15 +271,18 @@ impl<'a> VideoPipe<'a> {
         window_ns: Option<(i64, i64)>,
         out_index: usize,
     ) -> Result<Self, EncodeError> {
-        let (dec, hw) =
-            crate::hwdec::open_video_decoder(vst, &crate::hwdec::HwDecode::order(), &enc)?;
+        let (dec, hw) = crate::hwdec::open_video_decoder(
+            vst,
+            &crate::hwdec::HwDecode::order(),
+            sink.encoder(),
+        )?;
         let coded = (dec.width(), dec.height());
-        let (width, height) = (enc.width(), enc.height());
+        let (width, height) = sink.size();
         Ok(Self {
             dec,
             hw,
             download: frame::Video::empty(),
-            enc,
+            sink,
             upload,
             scaler: None,
             in_tb: vst.time_base(),
@@ -272,8 +320,11 @@ impl<'a> VideoPipe<'a> {
         to_ns: i64,
         out_offset_ns: i64,
     ) -> Result<(), EncodeError> {
-        let (dec, hw) =
-            crate::hwdec::open_video_decoder(vst, &crate::hwdec::HwDecode::order(), &self.enc)?;
+        let (dec, hw) = crate::hwdec::open_video_decoder(
+            vst,
+            &crate::hwdec::HwDecode::order(),
+            self.sink.encoder(),
+        )?;
         self.dec = dec;
         self.hw = hw;
         self.in_tb = vst.time_base();
@@ -294,7 +345,7 @@ impl<'a> VideoPipe<'a> {
 
     /// Flush the encoder after all segments have been ended with `end_segment`.
     pub(crate) fn finish_encoder(&mut self, out: &mut Option<Out>) -> Result<(), EncodeError> {
-        self.enc.send_eof()?;
+        self.sink.finish()?;
         self.drain_enc(out)
     }
 
@@ -311,7 +362,7 @@ impl<'a> VideoPipe<'a> {
         self.dec.send_eof()?;
         self.drain_dec(out)?;
         self.flush_held(out)?;
-        self.enc.send_eof()?;
+        self.sink.finish()?;
         self.drain_enc(out)
     }
 
@@ -415,6 +466,9 @@ impl<'a> VideoPipe<'a> {
             _ => pts,
         };
         self.last_in_pts = Some(pts);
+        if !self.sink.wants(pts) {
+            return Ok(());
+        }
         let cropped = self.cut_padding(f)?;
 
         // Fast path: apply pixel effects only when censors are active or crop applies.
@@ -423,11 +477,14 @@ impl<'a> VideoPipe<'a> {
             .effects
             .crop
             .and_then(|c| c.to_even_pixels(f.width(), f.height()));
+        // An encoder gets YUV again with the same default matrix. A GIF stays
+        // RGB, so it needs the matrix of the source.
+        let to_rgb = self.sink.encoder().is_none();
         let mut fx_frame = None;
         if need_censors || crop_px.is_some() {
             let key = (f.format(), f.width(), f.height());
             if self.fx_to_rgba.as_ref().is_none_or(|(k, _)| *k != key) {
-                let ctx = scaling::Context::get(
+                let mut ctx = scaling::Context::get(
                     key.0,
                     key.1,
                     key.2,
@@ -436,6 +493,9 @@ impl<'a> VideoPipe<'a> {
                     key.2,
                     scaling::Flags::BILINEAR,
                 )?;
+                if to_rgb {
+                    set_colours(&mut ctx, colours(f));
+                }
                 self.fx_to_rgba = Some((key, ctx));
             }
             let mut rgba = frame::Video::empty();
@@ -491,12 +551,12 @@ impl<'a> VideoPipe<'a> {
             if let Some(frames) = self.upload {
                 let mut hw = gpu::upload(frames, work_frame).map_err(|e| EncodeError::Hw(e.msg))?;
                 hw.set_pts(Some(pts));
-                self.enc.send_frame(&hw)?;
+                self.sink.push(&hw)?;
             } else {
                 work_frame.set_pts(Some(pts));
                 // The decoder picture type would force the frame type.
                 work_frame.set_kind(ff::picture::Type::None);
-                self.enc.send_frame(&*work_frame)?;
+                self.sink.push(work_frame)?;
             }
         } else {
             let key = (work_frame.format(), work_frame.width(), work_frame.height());
@@ -506,7 +566,7 @@ impl<'a> VideoPipe<'a> {
                 } else {
                     scaling::Flags::BILINEAR
                 };
-                let ctx = scaling::Context::get(
+                let mut ctx = scaling::Context::get(
                     key.0,
                     key.1,
                     key.2,
@@ -515,6 +575,9 @@ impl<'a> VideoPipe<'a> {
                     self.height,
                     flags,
                 )?;
+                if to_rgb && !has_fx {
+                    set_colours(&mut ctx, colours(work_frame));
+                }
                 self.scaler = Some((key, ctx));
             }
             let mut dst = frame::Video::empty();
@@ -524,21 +587,24 @@ impl<'a> VideoPipe<'a> {
             if let Some(frames) = self.upload {
                 let mut hw = gpu::upload(frames, &dst).map_err(|e| EncodeError::Hw(e.msg))?;
                 hw.set_pts(Some(pts));
-                self.enc.send_frame(&hw)?;
+                self.sink.push(&hw)?;
             } else {
                 dst.set_pts(Some(pts));
-                self.enc.send_frame(&dst)?;
+                self.sink.push(&dst)?;
             }
         }
         self.drain_enc(out)
     }
 
     fn drain_enc(&mut self, out: &mut Option<Out>) -> Result<(), EncodeError> {
+        let Sink::Encoder(enc) = &mut self.sink else {
+            return Ok(());
+        };
         let mut pkt = ff::Packet::empty();
         // SAFETY: `enc` owns a valid, open codec context.
-        let frame_time = unsafe { Rational::from((*self.enc.as_ptr()).framerate) }.invert();
+        let frame_time = unsafe { Rational::from((*enc.as_ptr()).framerate) }.invert();
         loop {
-            match self.enc.receive_packet(&mut pkt) {
+            match enc.receive_packet(&mut pkt) {
                 Ok(()) => {
                     if let Some(o) = out {
                         pkt.set_stream(self.out_index);

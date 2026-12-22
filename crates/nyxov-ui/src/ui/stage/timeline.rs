@@ -499,8 +499,8 @@ impl Stage {
                             .child(label)
                     }))
             }))
-            // Subtle timeline markers: stored event markers (`nyxov_markers`)
-            // or derived audio spikes from the waveform.
+            // Subtle timeline markers: the markers of the clip, or derived
+            // audio spikes from the waveform.
             .children(self.timeline_markers().into_iter().map(|at| {
                 div()
                     .absolute()
@@ -517,24 +517,26 @@ impl Stage {
             })
     }
 
-    /// Normalized `0.0..=1.0` marker positions for the timeline ruler: stored
-    /// event markers if present, otherwise clear audio spikes from `ed.wave`.
+    /// The markers of the clip (its chapters), in order.
+    pub fn markers(&self) -> &[Duration] {
+        match self.editor.as_ref().map(|ed| &ed.facts) {
+            Some(super::Load::Ready(facts)) => &facts.markers,
+            _ => &[],
+        }
+    }
+
+    /// Normalized `0.0..=1.0` marker positions for the timeline ruler: the
+    /// markers of the clip, otherwise clear audio spikes from `ed.wave`.
     fn timeline_markers(&self) -> Vec<f32> {
-        let Some(ed) = self.editor.as_ref() else {
-            return Vec::new();
-        };
-        let dur_ms = self.duration().as_millis() as f32;
-        if let super::Load::Ready(facts) = &ed.facts
-            && !facts.markers.is_empty()
-            && dur_ms > 0.0
-        {
-            return facts
-                .markers
-                .iter()
-                .map(|m| (m.ms as f32 / dur_ms).clamp(0.0, 1.0))
+        if !self.markers().is_empty() {
+            let duration = self.duration();
+            return (self.markers().iter())
+                .map(|m| edit::fraction(*m, duration))
                 .collect();
         }
-        audio_spikes(&ed.wave)
+        self.editor
+            .as_ref()
+            .map_or_else(Vec::new, |ed| audio_spikes(&ed.wave))
     }
 }
 

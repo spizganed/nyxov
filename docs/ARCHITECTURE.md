@@ -237,6 +237,7 @@ If the shader pass is not available, or with `NYXOV_NV12=0`, a GL blit into an R
 - Else `export` decodes the video from the keyframe before the in point, drops the frames outside the range, and encodes it again with the Shrink encoder path (`backend::candidates`, `open_single_pass`, `VideoPipe`).
 - That encode uses the codec of the source video (H.264, HEVC or AV1) and VBR at its bitrate. The candidates of that codec go first; the next candidate of the profile is the fallback when it cannot open.
 - `ExportOptions::profile` and `backend` pick the encoder. Without a profile `export` detects the GPU.
+- `export_gif` (`edit/gif_export.rs`) sends the same decoded and filtered frames to a GIF writer in place of the encoder (`Sink::Gif`): no audio, one palette for each frame, and only the pixels that changed are painted. The library does not list `.gif` files.
 
 **Audio.** The tracks do not stay separate. The output has one track titled "All". When the video is copied, the container and gains stay as they are and at most one non-derived track is left, that track is copied and retitled. Else `mix::Mixer` makes it:
 
@@ -321,7 +322,7 @@ The daemon listens on a Unix domain socket. Clients are `nyxov` and `nyxov-ui`. 
 
 ### Requests and responses
 
-Requests: `Clip`, `ClipLast(seconds)` (0 is an error), `Status`, `Pause`, `Resume`, `Toggle`, `Record`, `Shutdown`, `Shrink`, `Info`, `Restart`, `SetLive`, `ConfigureShortcuts`, `PreviewCue`, `PreviewCueAt`.
+Requests: `Clip`, `ClipLast(seconds)` (0 is an error), `Marker`, `Status`, `Pause`, `Resume`, `Toggle`, `Record`, `Shutdown`, `Shrink`, `Info`, `Restart`, `SetLive`, `ConfigureShortcuts`, `PreviewCue`, `PreviewCueAt`.
 
 Responses: `Ok`, `Status(StatusInfo)`, `Info(DaemonInfo)`, `Clip(path)`, `Shrunk(path)`, `Progress(permille)`, `Error(String)`.
 
@@ -499,7 +500,7 @@ On an error, the daemon also removes the output file that `reserve_shrunk_path` 
 
 The hotkeys, the tray, the sounds and the notifications are the desktop parts. Each one fails soft with one log line. The hotkeys and the tray do not run with `--headless`.
 
-`hotkey.rs` has these actions: `save-clip`, `toggle-buffer`, `toggle-recording` and `save-last` (no default key). They share one backend.
+`hotkey.rs` has these actions: `save-clip`, `toggle-buffer`, `toggle-recording`, `save-last` and `marker` (the last two have no default key). They share one backend.
 
 - **Wayland:** the `GlobalShortcuts` portal binds each action with the config key as the preferred trigger.
 - **X11:** `XGrabKey` grabs the key on the root window. XKB detectable auto-repeat is on, and `PressFilter` triggers once for each physical press.
@@ -523,7 +524,7 @@ The default save key is `Alt+F10`, and `Alt+F9` on GNOME, where `Alt+F10` is "To
 
 - **Save cue** (`cue.rs`): a sound that the code synthesizes (`cue_sound`; the default chime is two sine tones, 0.2 s), played with `rodio`. `nyxov-daemon --play-cue` (hidden) plays it once and exits.
 - **Clip notification** (`notify = true`): `notify-rust` on Linux, a balloon of the tray icon on Windows (`tray::balloon`, not tested yet).
-- **Key cues** (`Daemon::pause_key`, `Daemon::record_key`): a quiet synthesized sound on pause, resume, recording start and recording stop, after the action, at `cue_volume`. Only the global keys give it, not the tray, the UI or the CLI. `key_cue = false` turns it off.
+- **Key cues** (`Daemon::pause_key`, `Daemon::record_key`, `Daemon::marker_key`): a quiet synthesized sound on pause, resume, recording start, recording stop and a marker, after the action, at `cue_volume`. Only the global keys give it, not the tray, the UI or the CLI. `key_cue = false` turns it off.
 - **Warnings** (`Daemon::warn`): a desktop notification (on Windows not tested yet). A sound plays before its notification. While the notification server hangs (5 s), further ones are only log lines. `notify_warnings = false` leaves the log line and the sound; `notify` is for saved clips only.
 
 When a warning shows:
@@ -550,6 +551,7 @@ When a warning shows:
 | `video_gpu.rs`, `video_gpu_win.rs` | the player's GPU path on Linux (CUDA to Vulkan) and Windows (D3D11) |
 | `playback.rs` | the preview audio |
 | `edit.rs` | the editor rules (pure): trim, estimate, Save rules, output names, error text |
+| `review.rs` | which clips are new for the review mode (pure) |
 | `files.rs` | clip file actions: Trash, restore, show in the file manager |
 | `daemon.rs` | IPC poll, Resume, Shrink, start of `nyxov-daemon`, and the footer text (pure) |
 | `autostart.rs` | the autostart entry |
@@ -591,6 +593,8 @@ When a warning shows:
 - `show_in_file_manager`: D-Bus `org.freedesktop.FileManager1.ShowItems` with `zbus`; `xdg-open` of the folder when the call fails.
 
 Delete moves the clip and selects the next one, or the one before it. The Clip page opens it, or goes back to the library when none is left. A toast "Clip moved to Trash" has Undo (`restore_clip`, then rescan and open). Deleting one clip in the library has no confirm dialog; the Clip page and a delete of several clips ask first.
+
+**Review mode** (off by default) runs on the Clip page with a bar on top (`ui/app/review.rs`). `review.rs` says which clips are new: `ui.toml` `reviewed` keeps, per clip folder, a start time and the names decided since. Only names that Nyxov gives count, so edits, shrunk and renamed files do not.
 
 ### The Clip page
 
@@ -638,6 +642,7 @@ Enter or a click on a card shows the Clip page and opens a `Decoder` (one thread
 
 ### Edit a clip
 
+- A marker is a Matroska chapter. `Recording::mark` keeps the press time, and `StreamWriter::add_chapters` adds the chapters before the trailer of the file. The editor reads them in `clip_facts` and shows a tick for each. Save and Shrink write no chapters.
 - Opening a clip also starts a loader task (audio tracks, strip frames).
 - I, O and the handles set the range at any frame time (no keyframe snap). A press on a handle keeps the grab offset, so the handle does not jump. The drag follows the pointer by its delta, also outside the strip (the strip canvas registers window mouse events while a handle is held).
 - Save runs `nyxov_encode::export` on the background executor and writes a new file next to the clip. Replace Original runs `export_replace` over the clip. Shrink sends `Request::Shrink` to the daemon.

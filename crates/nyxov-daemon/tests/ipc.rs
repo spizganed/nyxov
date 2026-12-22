@@ -460,6 +460,12 @@ fn synthetic_full_recording() {
         std::thread::spawn(move || run(&listener, &d, false))
     };
     let mut c = IpcStream::connect(&sock).unwrap();
+    let mark = |c: &mut IpcStream| call(c, &Request::Marker);
+    let chapters = |p: &Path| -> Vec<f64> {
+        let starts = ffprobe(p, "chapter=start_time");
+        starts.iter().map(|s| s.parse().unwrap()).collect()
+    };
+    assert!(matches!(mark(&mut c), Response::Error(_)), "none runs");
     let Response::Status(s) = call(&mut c, &Request::Record(RecordAction::Start)) else {
         panic!("no status");
     };
@@ -467,7 +473,9 @@ fn synthetic_full_recording() {
     let s = wait_status(&mut c, 10, |s| s.recording_path.is_some());
     let first = s.recording_path.clone().expect("a file opens");
     assert!(first.starts_with(&clips), "{first:?}");
-    std::thread::sleep(Duration::from_secs(4));
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(mark(&mut c), Response::Ok);
+    std::thread::sleep(Duration::from_secs(2));
 
     let Response::Status(s) = call(&mut c, &Request::Record(RecordAction::Toggle)) else {
         panic!("no status");
@@ -479,6 +487,12 @@ fn synthetic_full_recording() {
     assert_eq!(ffprobe(&first, "stream_tags=title"), ["All", "Mic"]);
     let d = duration(&first);
     assert!((3.0..=8.0).contains(&d), "duration {d}");
+    // The mark is about 2 s before the end.
+    let marks = chapters(&first);
+    assert!(
+        marks.len() == 1 && (d - marks[0] - 2.0).abs() < 1.0,
+        "{marks:?} of {d}"
+    );
     // The buffer runs on after the stop.
     assert!(wait_status(&mut c, 1, |_| true).buffering);
 
@@ -493,18 +507,24 @@ fn synthetic_full_recording() {
     assert_eq!(call(&mut c, &Request::Pause), Response::Ok);
     std::thread::sleep(Duration::from_secs(2));
     assert!(duration(&second) > 1.0);
+    assert!(chapters(&second).is_empty());
+    assert!(matches!(mark(&mut c), Response::Error(_)), "paused");
     assert_eq!(call(&mut c, &Request::Resume), Response::Ok);
     let s = wait_status(&mut c, 10, |s| {
         s.recording_path.as_ref().is_some_and(|p| *p != second)
     });
     assert!(s.recording, "{s:?}");
     let third = s.recording_path.unwrap();
+    assert_eq!(mark(&mut c), Response::Ok);
     std::thread::sleep(Duration::from_secs(2));
 
     // A daemon stop finishes the file.
     assert_eq!(call(&mut c, &Request::Shutdown), Response::Ok);
     server.join().unwrap();
     assert!(duration(&third) > 1.0);
+    // It counts from the start of its own file, not of the recording.
+    let marks = chapters(&third);
+    assert!(marks.len() == 1 && marks[0] < 1.5, "{marks:?}");
     assert_eq!(
         ffprobe(&third, "stream=codec_name"),
         ["h264", "opus", "opus"]

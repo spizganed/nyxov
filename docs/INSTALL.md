@@ -246,6 +246,7 @@ save_clip = "Alt+F10"
 # toggle_recording = "Alt+F7" # start or stop a full recording
 # save_last = "Alt+F6"     # optional: a second key that saves only the last seconds
 # save_last_seconds = 30
+# marker = "Alt+F5"        # optional: mark a moment in a full recording
 # evdev = false            # optional: opt-in /dev/input/event* fallback
 
 [encode]

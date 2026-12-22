@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::i18n::Language;
 use crate::library::SortKey;
+use crate::review::Reviewed;
 use crate::tokens::{self, ThemeName, UiScale};
 use crate::update::UpdateMode;
 
@@ -89,6 +90,13 @@ pub struct Prefs {
     /// (`widgets::Notices`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hidden_notices: Vec<String>,
+    /// "Review new clips": the state of each clip folder. `None` is off.
+    #[serde(
+        default,
+        deserialize_with = "lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub reviewed: Option<BTreeMap<String, Reviewed>>,
     /// The file is broken and has no copy: `save` leaves it alone.
     #[serde(skip)]
     keep_file: bool,
@@ -116,6 +124,7 @@ impl Default for Prefs {
             track_gains: BTreeMap::new(),
             shortcuts: BTreeMap::new(),
             hidden_notices: Vec::new(),
+            reviewed: None,
             keep_file: false,
         }
     }
@@ -322,6 +331,9 @@ mod tests {
         assert_eq!(p.volume, 100);
         assert_eq!(p.theme, ThemeName::default());
         assert_eq!(p.close_action, None);
+        std::fs::write(&path, "volume = 7\nreviewed = 3\n").unwrap();
+        let p = Prefs::load(&path);
+        assert_eq!((p.volume, p.reviewed), (7, None));
     }
 
     #[test]
@@ -385,6 +397,7 @@ mod tests {
             muted_tracks: vec!["Spotify".into()],
             track_gains: [("mic".to_string(), 40)].into(),
             hidden_notices: vec!["bare-key".into()],
+            reviewed: Some([("/c".to_string(), Reviewed::new(5))].into()),
             shortcuts: [("play".to_string(), "ctrl-p".to_string())].into(),
             keep_file: false,
         };
