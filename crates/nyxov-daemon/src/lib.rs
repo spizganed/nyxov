@@ -108,6 +108,8 @@ const LOW_DISK: u64 = 2_000_000_000;
 /// A halt is told to the user after this time. At logout the screen share
 /// can end before the daemon gets its SIGTERM; that stays silent.
 const HALT_GRACE: Duration = Duration::from_secs(5);
+/// A lock this soon after the end of the share is its cause.
+const LOCK_GRACE: Duration = Duration::from_secs(2);
 
 /// Daemon start options.
 #[derive(Debug, Clone)]
@@ -376,6 +378,11 @@ struct Inner {
     halted: bool,
     /// When to tell the user about the halt. `None`: told, or not halted.
     halt_notice: Option<Instant>,
+    /// The end of the screen share that halted the buffer.
+    share_ended: Option<Instant>,
+    /// The lock of the session ended the share (GNOME does it): the unlock
+    /// takes the halt back.
+    halted_by_lock: bool,
     /// The user was told that the config gives no pipeline.
     spec_told: bool,
 }
@@ -402,6 +409,17 @@ impl Inner {
     fn halt(&mut self, now: Instant) {
         self.halted = true;
         self.halt_notice = Some(now + HALT_GRACE);
+    }
+
+    /// After a halt or a lock: true when the lock ended the share.
+    fn check_lock_halt(&mut self, now: Instant) -> bool {
+        let soon = |at: Instant| now.saturating_duration_since(at) <= LOCK_GRACE;
+        if !self.halted || self.away == 0 || !self.share_ended.is_some_and(soon) {
+            return false;
+        }
+        self.halted_by_lock = true;
+        self.halt_notice = None;
+        true
     }
 
     /// Keep `h` for clips if it has content. A fresh kept buffer that is
@@ -763,7 +781,13 @@ impl Daemon {
                 log::warn!(
                     "buffer: the screen share was stopped; resume the buffer to share again"
                 );
-                g.halt(Instant::now());
+                let now = Instant::now();
+                g.halt(now);
+                g.share_ended = Some(now);
+                // Tells if a lock ended it, and when the user is back.
+                #[cfg(target_os = "linux")]
+                self.start_session_watch();
+                g.check_lock_halt(now);
             } else {
                 let delay = g.backoff.fail(Instant::now());
                 log::warn!("buffer: pipeline failed; next try in {} s", delay.as_secs());
@@ -886,6 +910,8 @@ impl Daemon {
             g.paused = paused;
             // The user acted: no news about an older halt.
             g.halt_notice = None;
+            g.share_ended = None;
+            g.halted_by_lock = false;
             if !paused {
                 // A user resume tries at once, also after a cancelled dialog.
                 g.backoff.reset();
@@ -930,7 +956,9 @@ impl Daemon {
 
     /// `source` (see [`session`]) reports the session locked or idle, or the
     /// user back. With `pause_when_locked` the buffer pauses meanwhile; a
-    /// user pause, a halt and a recording stay as they are.
+    /// user pause, a halt and a recording stay as they are. Only a halt that
+    /// the lock caused ends when the user is back, with or without the
+    /// setting.
     #[cfg(any(target_os = "linux", target_os = "windows", test))]
     pub(crate) fn set_away(&self, source: u8, away: bool) {
         let pause_away = self.pause_away();
@@ -947,6 +975,16 @@ impl Daemon {
             }
             if before != 0 {
                 g.backoff.reset();
+            }
+            if g.check_lock_halt(Instant::now()) {
+                log::info!("session: the lock ended the screen share; it comes back after it");
+            }
+            if g.away == 0 && std::mem::take(&mut g.halted_by_lock) {
+                log::info!("session: the user is back, sharing the screen again");
+                g.halted = false;
+                drop(g);
+                self.wake_controller();
+                return;
             }
             g.away != 0
         };
@@ -965,7 +1003,14 @@ impl Daemon {
     /// Start the lock watchers once `pause_when_locked` is on. Unit tests
     /// call `set_away` themselves.
     fn watch_session(&self) {
-        if lock(&self.live).pause_when_locked && !cfg!(test) {
+        if lock(&self.live).pause_when_locked {
+            self.start_session_watch();
+        }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    fn start_session_watch(&self) {
+        if !cfg!(test) {
             self.session_watch
                 .call_once(|| session::spawn(self.me.clone()));
         }
@@ -2473,6 +2518,50 @@ mod tests {
         assert!(d.should_run());
         unlock(&d);
         assert!(d.should_run());
+    }
+
+    /// GNOME ends the screen share when it locks.
+    #[test]
+    fn a_share_that_the_lock_ended_comes_back_after_it() {
+        let halted = |d: &Daemon| lock(&d.inner).halted;
+        let end_share = |d: &Daemon, ago: Duration| {
+            let at = Instant::now().checked_sub(ago).unwrap();
+            let mut g = lock(&d.inner);
+            g.halt(at);
+            g.share_ended = Some(at);
+            g.check_lock_halt(at);
+        };
+        for lock_first in [false, true] {
+            // The setting is off: the unlock helps anyway.
+            let d = synthetic_daemon(Config::default());
+            if lock_first {
+                d.set_away(session::SESSION, true);
+                end_share(&d, Duration::ZERO);
+            } else {
+                end_share(&d, Duration::from_millis(500));
+                d.set_away(session::SESSION, true);
+            }
+            assert!(halted(&d) && lock(&d.inner).halt_notice.is_none());
+            // The other source has its own idea of the lock.
+            d.set_away(session::SCREEN_SAVER, true);
+            d.set_away(session::SESSION, false);
+            assert!(halted(&d));
+            d.set_away(session::SCREEN_SAVER, false);
+            assert!(!halted(&d) && d.should_run());
+        }
+        // The user stopped it, and locked later.
+        let d = synthetic_daemon(Config::default());
+        end_share(&d, LOCK_GRACE * 2);
+        d.set_away(session::SESSION, true);
+        d.set_away(session::SESSION, false);
+        assert!(halted(&d) && lock(&d.inner).halt_notice.is_some());
+        // A pause by hand during the lock stays.
+        let d = synthetic_daemon(Config::default());
+        end_share(&d, Duration::ZERO);
+        d.set_away(session::SESSION, true);
+        d.set_paused(true);
+        d.set_away(session::SESSION, false);
+        assert!(!d.should_run());
     }
 
     /// logind also signals other changes of a session that stays locked.
