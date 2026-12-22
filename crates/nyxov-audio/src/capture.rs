@@ -408,12 +408,13 @@ fn node_listener(node: &Node, id: u32, state: Weak<RefCell<State>>) -> NodeListe
 
 fn metadata_listener(meta: &Metadata, state: Weak<RefCell<State>>) -> MetadataListener {
     meta.add_listener_local()
-        .property(move |_subject, key, _type, value| {
+        .property(move |subject, key, _type, value| {
             let Some(state) = state.upgrade() else {
                 return 0;
             };
-            // A `None` key clears all keys.
-            if key.is_none() || key == Some("default.audio.source") {
+            // The defaults belong to subject 0. A `None` key clears all keys of
+            // one subject: this comes for each app stream that closes.
+            if subject == 0 && (key.is_none() || key == Some("default.audio.source")) {
                 let mut s = state.borrow_mut();
                 s.graph
                     .set_default_source(value.and_then(parse_default_source));
