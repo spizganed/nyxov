@@ -902,6 +902,7 @@ mod tests {
         assert_eq!(free_space(&tmp.path().join("missing")), None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn private_dir_and_file_are_owner_only() {
         use std::os::unix::fs::PermissionsExt;

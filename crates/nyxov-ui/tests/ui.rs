@@ -155,13 +155,16 @@ async fn a_lost_clip_folder_says_so_and_names_it(cx: &mut TestAppContext) {
         use std::os::unix::fs::PermissionsExt;
         let mode = |m| std::fs::set_permissions(&gone, std::fs::Permissions::from_mode(m));
         mode(0o000).unwrap();
-        cx.update(|cx| app.update(cx, |app, cx| app.rescan(cx)));
-        cx.run_until_parked();
-        cx.update_window(handle, |_, window, cx| {
-            window.render_frame(cx);
-            assert!(window.find("library-error").visible());
-        })
-        .unwrap();
+        // Root (the CI container) reads it anyway.
+        if std::fs::read_dir(&gone).is_err() {
+            cx.update(|cx| app.update(cx, |app, cx| app.rescan(cx)));
+            cx.run_until_parked();
+            cx.update_window(handle, |_, window, cx| {
+                window.render_frame(cx);
+                assert!(window.find("library-error").visible());
+            })
+            .unwrap();
+        }
         mode(0o755).unwrap();
     }
     // A new install has no clip folder yet: that is not an error.
