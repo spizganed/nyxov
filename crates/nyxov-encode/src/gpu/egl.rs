@@ -92,6 +92,7 @@ macro_rules! load {
 }
 
 mod cursor;
+use cursor::Order;
 
 /// EGL functions.
 struct Egl {
@@ -873,9 +874,16 @@ impl GlCurrent<'_> {
         Ok(gl.target)
     }
 
-    /// Blits `buf` into the target texture.
-    pub(super) fn blit(&mut self, buf: &DmaBuf<'_>) -> Result<(), ImportError> {
-        self.0.blit_current(buf)
+    /// Blits `buf` into the target texture. `swap`: the caller named `buf` so
+    /// that R and B change places, and the pointer must do the same.
+    pub(super) fn blit(&mut self, buf: &DmaBuf<'_>, swap: bool) -> Result<(), ImportError> {
+        self.0.blit_current(buf)?;
+        if let Some(c) = &buf.cursor {
+            let (w, h) = self.0.size;
+            let order = if swap { Order::Bgr } else { Order::Rgb };
+            self.0.draw_cursor(c, w, h, order);
+        }
+        Ok(())
     }
 
     /// Waits until the GPU has done all GL work of the context.
@@ -1135,7 +1143,7 @@ impl GlCurrent<'_> {
             gl.gl_error("NV12 pass")
         })?;
         if let Some(c) = &buf.cursor {
-            self.0.draw_cursor(c, w, h);
+            self.0.draw_cursor(c, w, h, Order::Nv12);
         }
         Ok(())
     }

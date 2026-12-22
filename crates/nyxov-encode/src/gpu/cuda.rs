@@ -499,6 +499,13 @@ impl CudaImporter {
     /// copy from; GL can read them too.
     pub(super) fn modifiers(&self, fourcc: u32) -> Vec<u64> {
         match (&self.vk, &self.gl) {
+            // The copy keeps the bits, and NVENC makes a 10-bit file of a
+            // 10-bit picture (FFmpeg gives it no other choice). So GL turns
+            // the 10-bit pictures of a KMS capture into 8 bits.
+            (Some(_), _) if formats(fourcc).is_none() => {
+                Display::open(DeviceMatch::Cuda(Some(self.ordinal)))
+                    .map_or(Vec::new(), |d| d.modifiers(fourcc))
+            }
             (Some(vk), _) => vk.modifiers(fourcc),
             (None, Some(gl)) => gl.display().modifiers(fourcc),
             (None, None) => Vec::new(),
@@ -615,8 +622,12 @@ impl CudaImporter {
             if new_size {
                 self.rgb = Some((vk.new_frames(sw, size)?, sw));
             }
+            // GL draws the pointer, into the same kind of frames.
+            if buf.cursor.is_some() {
+                return Ok(None);
+            }
             let (frames, _) = self.rgb.as_ref().expect("RGB frames are set");
-            vk.import(buf, frames, size)
+            vk.import(buf, frames, size).map(Some)
         })();
         copied
             .inspect_err(|e| {
@@ -628,6 +639,7 @@ impl CudaImporter {
                 }
             })
             .ok()
+            .flatten()
     }
 
     /// Draws `buf` with GL and copies the result into a CUDA frame.
@@ -663,13 +675,11 @@ impl CudaImporter {
         // follow the Y rows, in the target and in the CUDA frame.
         let mut buf = buf.clone();
         let nv12 = self.nv12 && self.rgb.is_none();
+        let mut swap = false;
         let (mut out, row_bytes, rows) = if let Some((frames, sw)) = &self.rgb {
             let out = hw_frame(frames)?;
-            // The target must get the byte order of `frames`. GL writes R, G,
-            // B, A, so a name for the source that has its bytes in that order
-            // copies them as they are, and the other name swaps R and B.
-            let same = formats(buf.fourcc).is_some_and(|f| f.1 == *sw);
-            buf.fourcc = u32::from_le_bytes(if same { *b"XB24" } else { *b"XR24" });
+            swap = *sw == ffi::AVPixelFormat::AV_PIX_FMT_BGR0;
+            buf.fourcc = gl_name(buf.fourcc, swap);
             self.prepare(ew, eh, true)?;
             (out, ew * 4, eh)
         } else if nv12 {
@@ -687,7 +697,7 @@ impl CudaImporter {
         let drawn = if nv12 {
             gl.convert_nv12(&buf, out_w, out_h)
         } else {
-            gl.blit(&buf)
+            gl.blit(&buf, swap)
         };
         let done = drawn.and_then(|()| {
             with_cuda_ctx(&self.cuda, self.cuda_ctx, || {
@@ -738,6 +748,20 @@ impl CudaImporter {
         drop(gl);
         Ok((out, event))
     }
+}
+
+/// The name that GL must read a source of `fourcc` by, so that a target
+/// with the bytes R, G, B, A gets them as B, G, R, A (`swap`) or as they are.
+fn gl_name(fourcc: u32, swap: bool) -> u32 {
+    let mut name = fourcc.to_le_bytes();
+    if swap {
+        name[1] = match name[1] {
+            b'R' => b'B',
+            b'B' => b'R',
+            other => other,
+        };
+    }
+    u32::from_le_bytes(name)
 }
 
 /// Queues a copy of `rows` rows of `width_in_bytes` from `array` to the
@@ -823,6 +847,17 @@ mod tests {
         let r = unsafe { ffi::av_hwframe_transfer_data(cpu.as_mut_ptr(), gpu.as_ptr(), 0) };
         assert_eq!(r, 0);
         cpu
+    }
+
+    #[test]
+    fn gl_reads_the_source_in_the_byte_order_of_the_encoder() {
+        let name = |n: &[u8; 4], swap| gl_name(u32::from_le_bytes(*n), swap).to_le_bytes();
+        assert_eq!(&name(b"XR24", false), b"XR24");
+        assert_eq!(&name(b"XR24", true), b"XB24");
+        assert_eq!(&name(b"AB24", true), b"AR24");
+        // 10 bits stay 10 bits: another size of the channels is garbage.
+        assert_eq!(&name(b"AB30", true), b"AR30");
+        assert_eq!(&name(b"XR30", false), b"XR30");
     }
 
     /// RGBA pixels without a pattern that a wrong tiling could hide.
@@ -1312,7 +1347,8 @@ mod tests {
     #[ignore = "needs an NVIDIA GPU"]
     fn the_pointer_is_drawn_in_its_rectangle_only() {
         let mut imp = open_path("GL NV12");
-        let b = gpu_buffer(1920, 1080, &imp.modifiers(XRGB8888));
+        let mut copy = open_path("Vulkan copy");
+        let b = gpu_buffer(1920, 1080, &copy.modifiers(XRGB8888));
         let pixels = [255u8; 64 * 64 * 4];
         let buf = DmaBuf {
             cursor: Some(crate::gpu::DmaBufCursor {
@@ -1340,6 +1376,23 @@ mod tests {
             let row = &cpu.data(1)[row * cpu.stride(1)..][..1920];
             assert!(row.iter().all(|&b| b == 128));
         }
+
+        // With the copy engine: GL draws the frames with a pointer, and the
+        // copy takes the others, all in one kind of frames.
+        for (cursor, white) in [(buf.cursor, 255), (None, 0), (buf.cursor, 255)] {
+            let buf = DmaBuf {
+                cursor,
+                ..buf.clone()
+            };
+            let (gpu, _) = copy.import(&buf, 1920, 1080, false).unwrap();
+            let cpu = download(&gpu);
+            assert_eq!(cpu.format(), ffmpeg_next::format::Pixel::BGRZ);
+            let b = |x: usize, y: usize| cpu.data(0)[y * cpu.stride(0) + x * 4];
+            assert_eq!((b(960, 540), b(1023, 603)), (white, white));
+            assert_eq!((b(959, 540), b(1024, 603)), (0, 0));
+        }
+        let copies = copy.vk.as_ref().map(VkCopy::copies);
+        assert_eq!(copies, Some(1), "no copy failed");
     }
 
     /// A black source must give black in every pixel of both planes, for

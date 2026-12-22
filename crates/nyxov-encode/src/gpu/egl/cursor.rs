@@ -1,5 +1,5 @@
-//! The mouse pointer of a KMS capture: blended into the NV12 target after
-//! the picture, only over its own rectangle. A hidden pointer costs nothing.
+//! The mouse pointer of a KMS capture: blended into the target after the
+//! picture, only over its own rectangle. A hidden pointer costs nothing.
 
 use super::*;
 use crate::gpu::DmaBufCursor;
@@ -16,14 +16,19 @@ const CURSOR_FS: &str = "#version 330
 uniform sampler2D src;
 uniform vec4 rect;
 uniform int rows;
+uniform int order;
 layout(location = 0) out vec4 o;
 void main() {
     ivec2 p = ivec2(gl_FragCoord.xy);
-    bool luma = p.y < rows;
+    bool luma = order != 0 || p.y < rows;
     vec2 at = luma ? gl_FragCoord.xy : vec2(p.x | 1, (p.y - rows) * 2 + 1);
     vec2 t = (at - rect.xy) / rect.zw;
     if (any(lessThan(t, vec2(0.0))) || any(greaterThan(t, vec2(1.0)))) discard;
     vec4 c = texture(src, t);
+    if (order != 0) {
+        o = order == 1 ? c : c.bgra;
+        return;
+    }
     float v;
     if (luma) {
         v = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722)) * (219.0 / 255.0) + c.a * 16.0 / 255.0;
@@ -35,6 +40,16 @@ void main() {
     o = vec4(v, 0.0, 0.0, c.a);
 }
 \0";
+
+/// What the target holds.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Order {
+    Nv12 = 0,
+    /// R, G, B, A bytes.
+    Rgb = 1,
+    /// B, G, R, A bytes.
+    Bgr = 2,
+}
 
 /// The GL functions that only this pass needs.
 struct Fns {
@@ -51,6 +66,7 @@ pub(super) struct CursorPass {
     pub(super) texture: u32,
     loc_rect: i32,
     loc_rows: i32,
+    loc_order: i32,
     /// The image in `texture`.
     serial: Option<u64>,
 }
@@ -86,11 +102,12 @@ impl Gl {
         let mut texture = 0;
         // SAFETY: the context is current; the names belong to it. `src`
         // stays 0, the texture unit of the draw.
-        let (loc_rect, loc_rows) = unsafe {
+        let (loc_rect, loc_rows, loc_order) = unsafe {
             (self.fns.gen_textures)(1, &mut texture);
             (
                 (f.get_uniform_location)(program, c"rect".as_ptr()),
                 (f.get_uniform_location)(program, c"rows".as_ptr()),
+                (f.get_uniform_location)(program, c"order".as_ptr()),
             )
         };
         Ok(CursorPass {
@@ -99,18 +116,19 @@ impl Gl {
             texture,
             loc_rect,
             loc_rows,
+            loc_order,
             serial: None,
         })
     }
 
-    /// Draws `c` on the NV12 picture in the target, whose output size is
-    /// `w` x `h`. The context is current.
-    pub(super) fn draw_cursor(&mut self, c: &DmaBufCursor<'_>, w: u32, h: u32) {
+    /// Draws `c` on the picture in the target, whose output size is `w` x
+    /// `h`. The context is current.
+    pub(super) fn draw_cursor(&mut self, c: &DmaBufCursor<'_>, w: u32, h: u32, order: Order) {
         let Some(mut n) = self.nv12.take() else {
             return;
         };
         if !n.cursor_off
-            && let Err(e) = self.draw_cursor_with(&mut n, c, w, h)
+            && let Err(e) = self.draw_cursor_with(&mut n, c, (w, h), order)
         {
             log::warn!("clips have no mouse pointer: {e}");
             n.cursor_off = true;
@@ -122,8 +140,8 @@ impl Gl {
         &self,
         n: &mut Nv12,
         c: &DmaBufCursor<'_>,
-        w: u32,
-        h: u32,
+        (w, h): (u32, u32),
+        order: Order,
     ) -> Result<(), ImportError> {
         if c.pixels.len() != c.width as usize * c.height as usize * 4 || c.pixels.is_empty() {
             return err("bad pointer image");
@@ -170,12 +188,16 @@ impl Gl {
             (f.bind_vertex_array)(n.vao);
             (pass.fns.uniform4f)(pass.loc_rect, rect[0], rect[1], rect[2], rect[3]);
             (f.uniform1i)(pass.loc_rows, size.1 as i32);
+            (f.uniform1i)(pass.loc_order, order as i32);
             (g.bind_framebuffer)(GL_FRAMEBUFFER, self.draw_fbo);
             (f.viewport)(0, 0, self.size.0 as i32, self.size.1 as i32);
             (pass.fns.enable)(GL_BLEND);
             (pass.fns.blend_func)(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
             (pass.fns.enable)(GL_SCISSOR_TEST);
-            for [x, y, w, h] in areas(rect, size) {
+            // The second area is the CbCr part of NV12.
+            let areas = areas(rect, size);
+            let n_areas = if order == Order::Nv12 { 2 } else { 1 };
+            for &[x, y, w, h] in &areas[..n_areas] {
                 (pass.fns.scissor)(x, y, w, h);
                 (f.draw_arrays)(GL_TRIANGLES, 0, 3);
             }
