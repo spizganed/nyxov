@@ -33,8 +33,6 @@ pub const SUMS: &str = "SHA256SUMS";
 pub const SUMS_SIG: &str = "SHA256SUMS.sig";
 /// The raw 32-byte Ed25519 public key that signs `SHA256SUMS`.
 pub const UPDATE_KEY: &[u8; 32] = include_bytes!("update_key.bin");
-/// How long the update waits for the daemon to finish its saves and exit.
-const DAEMON_STOP_WAIT: Duration = Duration::from_secs(60);
 /// The binaries of the tarball. The install replaces them as a set.
 pub const BINARIES: [&str; 3] = ["nyxov-daemon", "nyxov-ui", "nyxov"];
 /// The folder of the tarball with the bundled FFmpeg libraries.
@@ -759,7 +757,7 @@ fn stop_daemon() -> Result<(), String> {
         // Not running.
         return Ok(());
     }
-    let until = std::time::Instant::now() + DAEMON_STOP_WAIT;
+    let until = std::time::Instant::now() + nyxov_core::ipc::STOP_WAIT;
     while crate::daemon::request(&socket, &Request::Status).is_ok() {
         if std::time::Instant::now() >= until {
             return Err(t("The daemon did not stop. Not installing.").into());

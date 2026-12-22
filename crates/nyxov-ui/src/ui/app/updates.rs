@@ -133,11 +133,12 @@ impl NyxovApp {
                         if let Err(e) = daemon::request(&socket, &Request::Shutdown) {
                             log::warn!("daemon shutdown: {e}");
                         }
-                        // The reply comes before the daemon exits. Wait until the
-                        // socket stops answering, so the new daemon can bind it.
-                        let until = Instant::now() + DAEMON_START_TIMEOUT;
+                        // The reply comes before the daemon exits: it ends its
+                        // saves first. Wait until the socket is gone, so the new
+                        // daemon can bind it.
+                        let until = Instant::now() + nyxov_core::ipc::STOP_WAIT;
                         while Instant::now() < until
-                            && daemon::request(&socket, &Request::Status).is_ok()
+                            && nyxov_core::ipc::IpcStream::connect(&socket).is_ok()
                         {
                             std::thread::sleep(std::time::Duration::from_millis(100));
                         }
