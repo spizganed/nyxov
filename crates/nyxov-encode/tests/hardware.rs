@@ -335,3 +335,16 @@ fn probe_reports_nvenc_caps() {
     p.recommended.b_frames = nyxov_core::effective_b_frames(&p, caps.max_bframes);
     drop(open(&p));
 }
+
+#[test]
+#[ignore = "needs an NVIDIA GPU"]
+fn self_test_passes_on_nvenc() {
+    let _gpu = gpu();
+    let mut lines = Vec::new();
+    let ok = nyxov_encode::selftest::run(&turing(), &mut |l| {
+        println!("{l}");
+        lines.push(l.to_string());
+    });
+    assert!(ok);
+    assert!(!lines.iter().any(|l| l.starts_with("[warning]")));
+}

@@ -45,6 +45,7 @@ pub use encoders::{Pass, Rate, video_options};
 use plan::*;
 pub use plan::{plan_bitrate, plan_bitrate_for, plan_resolution, video_kbps_after_audio};
 use run::*;
+pub(crate) use temp::TempDir;
 use temp::*;
 use video::*;
 pub(crate) use video::{Crop, Out, Sink, VideoPipe, stream_fps};

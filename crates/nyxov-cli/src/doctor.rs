@@ -2,9 +2,11 @@
 #![cfg_attr(windows, allow(dead_code))]
 
 use std::fmt::Write as _;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::Duration;
+use std::process::{Command, ExitStatus, Stdio};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use nyxov_core::config::{self, Config};
 #[cfg(any(not(target_os = "windows"), test))]
@@ -1296,28 +1298,44 @@ fn run_cmd_path(program: &Path, args: &[&str]) -> Option<String> {
     (!stdout.trim().is_empty()).then_some(stdout)
 }
 
-/// Stdout of a command that exits successfully within 5 s. A hung
-/// driver tool is killed instead of hanging the report.
-fn output_timeout(mut cmd: Command) -> Option<String> {
-    use std::io::Read as _;
-    use std::process::Stdio;
+/// Stdout of a command that exits successfully within 5 s.
+fn output_timeout(cmd: Command) -> Option<String> {
+    let out = run_child(cmd, Duration::from_secs(5)).ok()?;
+    out.status.filter(|st| st.success()).map(|_| out.stdout)
+}
+
+/// What a finished or killed child left.
+struct ChildOutput {
+    pid: u32,
+    /// `None`: killed after the timeout.
+    status: Option<ExitStatus>,
+    stdout: String,
+    stderr: String,
+}
+
+/// Run `cmd` to its end. A hung driver tool is killed after `timeout`
+/// instead of hanging the report.
+fn run_child(mut cmd: Command, timeout: Duration) -> std::io::Result<ChildOutput> {
+    fn read_all(pipe: Option<impl Read + Send + 'static>) -> JoinHandle<String> {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut buf);
+            }
+            String::from_utf8_lossy(&buf).into_owned()
+        })
+    }
     let mut child = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let mut pipe = child.stdout.take()?;
-    let reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = pipe.read_to_end(&mut buf);
-        buf
-    });
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let (stdout, stderr) = (read_all(child.stdout.take()), read_all(child.stderr.take()));
+    let deadline = Instant::now() + timeout;
     let status = loop {
         match child.try_wait() {
             Ok(Some(st)) => break Some(st),
-            Ok(None) if std::time::Instant::now() < deadline => {
+            Ok(None) if Instant::now() < deadline => {
                 std::thread::sleep(Duration::from_millis(20));
             }
             _ => {
@@ -1327,10 +1345,12 @@ fn output_timeout(mut cmd: Command) -> Option<String> {
             }
         }
     };
-    let buf = reader.join().ok()?;
-    status
-        .filter(|st| st.success())
-        .map(|_| String::from_utf8_lossy(&buf).into_owned())
+    Ok(ChildOutput {
+        pid: child.id(),
+        status,
+        stdout: stdout.join().unwrap_or_default(),
+        stderr: stderr.join().unwrap_or_default(),
+    })
 }
 
 fn join_or_none(items: &[&str]) -> String {
@@ -1376,6 +1396,90 @@ pub fn run_full(stdout: bool) -> Result<(), String> {
         .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     println!("Report written to {}", path.display());
     Ok(())
+}
+
+/// The encoder test takes about a minute on a slow PC.
+const TEST_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// `nyxov doctor --test`: the system lines that a report about an encoder
+/// needs, then the result of `nyxov-daemon --self-test`. The test runs in
+/// a process of its own, so a driver that crashes is a result too.
+pub fn run_test(daemon: &Path) -> Result<(), String> {
+    let identity = doctor_identity();
+    print!("{}", redact(&test_header(), &identity));
+    println!("Testing the video encoders. This can take a minute.");
+    let mut cmd = Command::new(daemon);
+    cmd.arg("--self-test").env("NYXOV_LOG", "warn");
+    let out = run_child(cmd, TEST_TIMEOUT)
+        .map_err(|e| format!("cannot start {}: {e}", daemon.display()))?;
+    let end = test_end(out.status);
+    let mut text = out.stdout;
+    if let Err(why) = &end {
+        let _ = writeln!(text, "{why}");
+        if !out.stderr.trim().is_empty() {
+            let _ = writeln!(text, "Log:\n{}", tail_lines(&out.stderr, 40));
+        }
+    }
+    print!("{}", redact(&text, &identity));
+    remove_test_files(out.pid);
+    end.map_err(|_| "the encoder test failed".into())
+}
+
+/// How the test process ended. 0 and 1 are its own results.
+fn test_end(status: Option<ExitStatus>) -> Result<(), String> {
+    match status {
+        Some(st) if st.success() => Ok(()),
+        Some(st) if st.code() == Some(1) => Err("Result: a check failed.".into()),
+        Some(st) => Err(format!(
+            "Result: the test process crashed ({st}), most likely in the graphics driver, \
+             at the codec after the last line above."
+        )),
+        None => Err(format!(
+            "Result: the test did not end in {} s and was stopped, \
+             at the codec after the last line above.",
+            TEST_TIMEOUT.as_secs()
+        )),
+    }
+}
+
+/// Remove the temp folders of the test process `pid`. It does that itself,
+/// but not when it crashed or was killed.
+fn remove_test_files(pid: u32) {
+    let prefix = format!("nyxov-shrink-{pid}-");
+    for e in std::fs::read_dir(std::env::temp_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        if e.file_name().to_string_lossy().starts_with(&prefix) {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+}
+
+fn test_header() -> String {
+    let report = collect();
+    let mut out = format!(
+        "Nyxov encoder test\nNyxov: {}\nOS: {}, kernel {}\n",
+        report.nyxov_version, report.distro, report.kernel
+    );
+    for g in gpu::probe_system() {
+        let _ = writeln!(
+            out,
+            "GPU: {} ({}), driver {}",
+            gpu::gpu_name(&g).unwrap_or_else(|| "unknown".into()),
+            g.pci_id(),
+            gpu::driver_version((g.vendor_id, g.device_id))
+        );
+    }
+    if let Some(v) = &report.vaapi_driver {
+        let _ = writeln!(out, "VA-API driver: {v}");
+    }
+    for line in &report.nvidia {
+        let _ = writeln!(out, "{line}");
+    }
+    let _ = writeln!(out, "FFmpeg: {}", report.ffmpeg_version);
+    out
 }
 
 fn report_header() -> String {
@@ -1630,6 +1734,35 @@ mod tests {
     use super::*;
     #[cfg(unix)]
     use std::os::unix::fs::symlink;
+
+    #[cfg(unix)]
+    #[test]
+    fn the_test_result_tells_a_crash_from_a_failed_check() {
+        let sh = |script: &str, timeout| {
+            let mut cmd = Command::new("sh");
+            cmd.args(["-c", script]);
+            run_child(cmd, timeout).unwrap()
+        };
+        let long = Duration::from_secs(10);
+        let ok = sh("echo line; echo log >&2", long);
+        assert_eq!(
+            (ok.stdout.as_str(), ok.stderr.as_str()),
+            ("line\n", "log\n")
+        );
+        assert_eq!(test_end(ok.status), Ok(()));
+        let failed = sh("echo line; exit 1", long);
+        assert_eq!(failed.stdout, "line\n");
+        assert!(
+            test_end(failed.status)
+                .unwrap_err()
+                .contains("check failed")
+        );
+        let crashed = sh("echo line; kill -SEGV $$", long);
+        assert_eq!(crashed.stdout, "line\n", "the lines before the crash stay");
+        assert!(test_end(crashed.status).unwrap_err().contains("crashed"));
+        let hung = sh("exec sleep 10", Duration::from_millis(100));
+        assert!(test_end(hung.status).unwrap_err().contains("did not end"));
+    }
 
     #[test]
     fn log_tail_keeps_last_lines() {

@@ -4,11 +4,12 @@ use super::*;
 
 pub(super) static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
-/// Temporary directory for the 2-pass stats. It goes away on drop.
-pub(super) struct TempDir(pub(super) PathBuf);
+/// Temporary directory for the 2-pass stats and the encoder test. It goes
+/// away on drop.
+pub(crate) struct TempDir(pub(crate) PathBuf);
 
 impl TempDir {
-    pub(super) fn new() -> Result<Self, ShrinkError> {
+    pub(crate) fn new() -> Result<Self, ShrinkError> {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
