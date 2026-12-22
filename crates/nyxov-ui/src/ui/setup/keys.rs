@@ -246,6 +246,8 @@ impl Setup {
             }).flatten();
             v_flex()
                 .id(("hotkey-wayland", field as usize))
+                // The long note wraps instead of leaving the card.
+                .max_w_full()
                 .gap(space::SM)
                 .child(caps_row)
                 .child(note(status, look))
