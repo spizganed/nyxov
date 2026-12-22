@@ -91,6 +91,8 @@ macro_rules! load {
     }};
 }
 
+mod cursor;
+
 /// EGL functions.
 struct Egl {
     _lib: Library,
@@ -922,11 +924,59 @@ struct Nv12 {
     vao: u32,
     loc_inv: i32,
     loc_rows: i32,
+    /// The pointer pass. The first visible pointer makes it.
+    cursor: Option<cursor::CursorPass>,
+    /// The pointer pass failed once: frames go on without a pointer.
+    cursor_off: bool,
 }
 
 /// The NV12 size for an output of `w` x `h`: even, at least 2 x 2.
 pub(super) fn nv12_size(w: u32, h: u32) -> (u32, u32) {
     ((w & !1).max(2), (h & !1).max(2))
+}
+
+/// Builds a program of [`NV12_VS`] and the fragment shader `fs` (both end
+/// in NUL). The context is current.
+fn link_program(f: &ShaderFns, fs: &str) -> Result<u32, ImportError> {
+    let compile = |kind: u32, src: &str| -> Result<u32, ImportError> {
+        let p = src.as_ptr().cast::<c_char>();
+        let mut ok = 0;
+        // SAFETY: the context is current; `src` ends in NUL, so a null
+        // length list reads it as a C string.
+        unsafe {
+            let sh = (f.create_shader)(kind);
+            (f.shader_source)(sh, 1, &p, std::ptr::null());
+            (f.compile_shader)(sh);
+            (f.get_shaderiv)(sh, GL_COMPILE_STATUS, &mut ok);
+            if ok == 0 {
+                let mut log = [0 as c_char; 512];
+                (f.get_shader_info_log)(sh, 512, std::ptr::null_mut(), log.as_mut_ptr());
+                (f.delete_shader)(sh);
+                let msg = CStr::from_ptr(log.as_ptr()).to_string_lossy();
+                return err(format!("NV12 shader: {msg}"));
+            }
+            Ok(sh)
+        }
+    };
+    let vs = compile(GL_VERTEX_SHADER, NV12_VS)?;
+    // SAFETY: the context is current; the names belong to it. A shader that
+    // is attached stays alive until its program goes.
+    unsafe {
+        let fs = compile(GL_FRAGMENT_SHADER, fs).inspect_err(|_| (f.delete_shader)(vs))?;
+        let program = (f.create_program)();
+        (f.attach_shader)(program, vs);
+        (f.attach_shader)(program, fs);
+        (f.link_program)(program);
+        (f.delete_shader)(vs);
+        (f.delete_shader)(fs);
+        let mut ok = 0;
+        (f.get_programiv)(program, GL_LINK_STATUS, &mut ok);
+        if ok == 0 {
+            (f.delete_program)(program);
+            return err("NV12 program does not link");
+        }
+        Ok(program)
+    }
 }
 
 impl Gl {
@@ -962,54 +1012,19 @@ impl Gl {
         let f = load()?;
         let cur = self.current()?;
         let gl = &mut *cur.0;
-        let compile = |kind: u32, src: &str| -> Result<u32, ImportError> {
-            let p = src.as_ptr().cast::<c_char>();
-            let mut ok = 0;
-            // SAFETY: the context is current; `src` ends in NUL, so a null
-            // length list reads it as a C string.
-            unsafe {
-                let sh = (f.create_shader)(kind);
-                (f.shader_source)(sh, 1, &p, std::ptr::null());
-                (f.compile_shader)(sh);
-                (f.get_shaderiv)(sh, GL_COMPILE_STATUS, &mut ok);
-                if ok == 0 {
-                    let mut log = [0 as c_char; 512];
-                    (f.get_shader_info_log)(sh, 512, std::ptr::null_mut(), log.as_mut_ptr());
-                    (f.delete_shader)(sh);
-                    let msg = CStr::from_ptr(log.as_ptr()).to_string_lossy();
-                    return err(format!("NV12 shader: {msg}"));
-                }
-                Ok(sh)
-            }
-        };
-        let vs = compile(GL_VERTEX_SHADER, NV12_VS)?;
-        let fs = match compile(GL_FRAGMENT_SHADER, NV12_FS) {
-            Ok(s) => s,
-            Err(e) => {
-                // SAFETY: the context is current; `vs` is its shader.
-                unsafe { (f.delete_shader)(vs) };
-                return Err(e);
-            }
-        };
+        let program = link_program(&f, NV12_FS)?;
         let mut n = Nv12 {
-            program: 0,
+            program,
             vao: 0,
             loc_inv: -1,
             loc_rows: -1,
+            cursor: None,
+            cursor_off: false,
             f,
         };
         let f = &n.f;
-        let mut ok = 0;
-        // SAFETY: the context is current; the names belong to it. A
-        // shader that is attached stays alive until its program goes.
+        // SAFETY: the context is current; the names belong to it.
         unsafe {
-            n.program = (f.create_program)();
-            (f.attach_shader)(n.program, vs);
-            (f.attach_shader)(n.program, fs);
-            (f.link_program)(n.program);
-            (f.delete_shader)(vs);
-            (f.delete_shader)(fs);
-            (f.get_programiv)(n.program, GL_LINK_STATUS, &mut ok);
             n.loc_inv = (f.get_uniform_location)(n.program, c"inv".as_ptr());
             n.loc_rows = (f.get_uniform_location)(n.program, c"rows".as_ptr());
             let src = (f.get_uniform_location)(n.program, c"src".as_ptr());
@@ -1018,12 +1033,7 @@ impl Gl {
             (f.use_program)(0);
             (f.gen_vertex_arrays)(1, &mut n.vao);
         }
-        let r = if ok == 0 {
-            err("NV12 program does not link")
-        } else {
-            gl.gl_error("NV12 program")
-        };
-        match r {
+        match gl.gl_error("NV12 program") {
             Ok(()) => {
                 gl.nv12 = Some(n);
                 Ok(())
@@ -1051,6 +1061,10 @@ impl Gl {
         // SAFETY: the context is current; the names belong to it, and
         // name 0 is ignored.
         unsafe {
+            if let Some(c) = &n.cursor {
+                (n.f.delete_program)(c.program);
+                (self.fns.delete_textures)(1, &c.texture);
+            }
             (n.f.delete_vertex_arrays)(1, &n.vao);
             (n.f.delete_program)(n.program);
         }
@@ -1093,7 +1107,11 @@ impl GlCurrent<'_> {
                 (f.use_program)(0);
             }
             gl.gl_error("NV12 pass")
-        })
+        })?;
+        if let Some(c) = &buf.cursor {
+            self.0.draw_cursor(c, w, h);
+        }
+        Ok(())
     }
 }
 
@@ -1139,6 +1157,7 @@ mod tests {
             fourcc: 0x3432_5258,
             modifier: 0x0300_0000_0060_6014,
             planes: vec![plane(0), plane(64)],
+            cursor: None,
         };
         let a = image_attribs(&buf);
         assert_eq!(*a.last().unwrap(), EGL_NONE as EGLAttrib);

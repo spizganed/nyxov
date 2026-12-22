@@ -866,6 +866,7 @@ mod tests {
                         w.fetch_add(1, Ordering::Relaxed);
                         if ready { Ok(()) } else { Err(libc::ETIME) }
                     })),
+                    cursor: None,
                 },
             }
         };

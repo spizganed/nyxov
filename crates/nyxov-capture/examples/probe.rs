@@ -80,6 +80,7 @@ fn main() {
                             fourcc: frame.format,
                             modifier: *modifier,
                             planes,
+                            cursor: None,
                         };
                         let t = Instant::now();
                         match importer.as_mut().map(|i| i.import(&buf, 0)) {

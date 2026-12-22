@@ -478,6 +478,7 @@ mod tests {
                     offset: 0,
                     pitch,
                 }],
+                cursor: None,
             };
             let f = imp.import(&buf, i * 16_666_667).unwrap();
             assert_eq!((f.width(), f.height()), (1920, 1080), "{w}x{h}");
@@ -499,9 +500,54 @@ mod tests {
                 offset: 0,
                 pitch,
             }],
+            cursor: None,
         };
         let f = imp.import(&buf, 0).unwrap();
         assert_eq!((f.width(), f.height()), (1280, 960));
+    }
+
+    /// A white pointer on a black picture: white in its rectangle, black
+    /// around it, no color in both.
+    #[test]
+    #[ignore = "needs an NVIDIA GPU"]
+    fn the_pointer_is_drawn_in_its_rectangle_only() {
+        let mut imp = CudaImporter::open().unwrap();
+        let (fd, pitch, modifier) = gpu_buffer(XRGB8888, 1920, 1080, &imp.modifiers(XRGB8888));
+        let pixels = [255u8; 64 * 64 * 4];
+        let buf = DmaBuf {
+            width: 1920,
+            height: 1080,
+            fourcc: XRGB8888,
+            modifier,
+            planes: vec![DmaBufPlane {
+                fd: fd.as_fd(),
+                offset: 0,
+                pitch,
+            }],
+            cursor: Some(crate::gpu::DmaBufCursor {
+                serial: 1,
+                width: 64,
+                height: 64,
+                pixels: &pixels,
+                rect: [0.5, 0.5, 64.0 / 1920.0, 64.0 / 1080.0],
+            }),
+        };
+        let gpu = imp.import(&buf, 1920, 1080).unwrap();
+        let mut cpu = frame::Video::empty();
+        // SAFETY: both are valid frames; FFmpeg allocates `cpu`.
+        let r = unsafe { ffi::av_hwframe_transfer_data(cpu.as_mut_ptr(), gpu.as_ptr(), 0) };
+        assert_eq!(r, 0);
+        let y = |x: usize, y: usize| cpu.data(0)[y * cpu.stride(0) + x];
+        for (x, row) in [(960, 540), (1023, 540), (960, 603), (1023, 603)] {
+            assert_eq!(y(x, row), 235, "{x},{row}");
+        }
+        for (x, row) in [(958, 560), (1025, 560), (980, 538), (980, 605)] {
+            assert_eq!(y(x, row), 16, "{x},{row}");
+        }
+        for row in 0..540 {
+            let row = &cpu.data(1)[row * cpu.stride(1)..][..1920];
+            assert!(row.iter().all(|&b| b == 128));
+        }
     }
 
     /// A black source must give black in every pixel of both planes, for
@@ -532,6 +578,7 @@ mod tests {
                     offset: 0,
                     pitch,
                 }],
+                cursor: None,
             };
             imp.nv12 = true;
             imp.gl.enable_nv12().unwrap();

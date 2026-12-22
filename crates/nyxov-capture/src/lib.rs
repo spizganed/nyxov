@@ -92,8 +92,6 @@ pub enum CaptureError {
     PipeWire(String),
     /// The X server failed.
     X11(String),
-    /// KMS capture failed. The next start uses the portal.
-    Kms(String),
     /// Windows DXGI/WGC capture failed.
     Windows(String),
     /// The user stopped the screen share (the portal session closed or
@@ -114,7 +112,6 @@ impl fmt::Display for CaptureError {
             Self::NoStream => write!(f, "ScreenCast portal: portal returned no stream"),
             Self::PipeWire(e) => write!(f, "PipeWire: {e}"),
             Self::X11(e) => write!(f, "X11: {e}"),
-            Self::Kms(e) => write!(f, "KMS: {e}"),
             Self::Windows(e) => write!(f, "Windows capture: {e}"),
             Self::ShareEnded => write!(f, "the screen share was stopped"),
             Self::Aborted => write!(f, "the capture start was cancelled"),
@@ -326,28 +323,22 @@ impl CaptureSource {
     /// Call before `start`. Without it the Wayland stream is SHM only. X11
     /// ignores it.
     pub fn set_dmabuf_formats(&mut self, formats: DmaBufFormats) {
-        if let Self::Wayland(c) = self {
-            c.set_dmabuf_formats(formats);
+        match self {
+            Self::Wayland(c) => c.set_dmabuf_formats(formats),
+            Self::X11(_) => {}
+            Self::Kms(c) => c.set_portal_formats(formats),
         }
     }
 
     /// The consumer calls this when it cannot import a DMA-BUF frame with
     /// `modifier` (`None`: with any modifier). The Wayland stream removes
     /// the modifier and negotiates again; with no modifier left it is SHM
-    /// only. X11 ignores it. KMS capture stops with an error.
+    /// only. X11 ignores it. KMS capture goes to the portal.
     pub fn report_dmabuf_failure(&self, modifier: Option<u64>) {
         match self {
             Self::Wayland(c) => c.report_dmabuf_failure(modifier),
             Self::X11(_) => {}
-            Self::Kms(c) => c.reject(),
-        }
-    }
-
-    /// The consumer copied the frame with the time `pts_ns`. Only KMS
-    /// capture uses it: nothing holds its buffers during the copy.
-    pub fn copy_done(&self, pts_ns: u64) {
-        if let Self::Kms(c) = self {
-            c.copy_done(pts_ns);
+            Self::Kms(c) => c.report_dmabuf_failure(modifier),
         }
     }
 }

@@ -4,16 +4,16 @@
 use std::io;
 use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
-/// Asks for the picture that is now on the primary plane of `crtc`.
+/// Asks for the picture that is now on `plane`.
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub struct Request {
     pub version: u32,
     /// `/dev/dri/card<card>`.
     pub card: u32,
-    pub crtc: u32,
+    pub plane: u32,
 }
 
 /// The picture. One fd per plane comes with it.

@@ -1,5 +1,5 @@
 //! Prototype of the root helper for KMS capture: on each [`wire::Request`]
-//! on fd 0 it sends the buffer that is on the primary plane of a CRTC.
+//! on fd 0 it sends the buffer that is on a plane (the picture or the cursor).
 //! Everything that needs no privilege is in the daemon (`nyxov-capture`,
 //! `kms`). The checks of the real helper (terminal, user, seccomp) are
 //! missing: start it by hand for tests only.
@@ -20,7 +20,7 @@ fn main() -> std::io::Result<()> {
             card = Some((r.card, drm::open_card(r.card)?));
         }
         let (_, file) = card.as_ref().expect("the card is open");
-        let (answer, fds) = picture(file, r.crtc).unwrap_or_else(|e| {
+        let (answer, fds) = picture(file, r.plane).unwrap_or_else(|e| {
             let status = e.raw_os_error().unwrap_or(libc::EIO);
             let a = wire::Answer {
                 version: wire::VERSION,
@@ -34,26 +34,26 @@ fn main() -> std::io::Result<()> {
     Ok(())
 }
 
-/// The framebuffer on the primary plane of `crtc`, with one fd per plane.
+/// The framebuffer on `plane`, with one fd per color plane.
 #[cfg(target_os = "linux")]
 fn picture(
     card: &std::fs::File,
-    crtc: u32,
+    plane: u32,
 ) -> std::io::Result<(nyxov_kms_probe::wire::Answer, Vec<std::os::fd::OwnedFd>)> {
     use nyxov_kms_probe::{drm, wire};
     use std::io::Error;
 
-    let mut c = drm::Crtc {
-        crtc_id: crtc,
+    let mut p = drm::Plane {
+        plane_id: plane,
         ..Default::default()
     };
     // SAFETY: the struct of this ioctl; it reads no pointer.
-    unsafe { drm::ioctl(card, drm::GETCRTC, &mut c) }?;
-    if c.fb_id == 0 {
+    unsafe { drm::ioctl(card, drm::GETPLANE, &mut p) }?;
+    if p.fb_id == 0 {
         return Err(Error::from_raw_os_error(libc::ENOENT));
     }
     let mut fb = drm::Fb2 {
-        fb_id: c.fb_id,
+        fb_id: p.fb_id,
         ..Default::default()
     };
     // SAFETY: the struct of this ioctl, without pointers.

@@ -22,14 +22,12 @@ pub(super) fn open_importer(spec: &PipelineSpec, cap: &mut CaptureSource) -> Opt
             }
         };
         importer.set_max_resolution(spec.profile.recommended.max_resolution_bounds());
-        if let CaptureSource::Kms(k) = cap {
-            let (fourcc, modifier) = k.format();
-            if !importer.modifiers(fourcc).contains(&modifier) {
-                log::info!("DMA-BUF import: no {} {modifier:#x}", fourcc_name(fourcc));
-                return None;
-            }
-            log::info!("DMA-BUF import: {importer:?}");
-            return Some(importer);
+        if let CaptureSource::Kms(k) = cap
+            && let Some((fourcc, modifier)) = k.format()
+            && !importer.modifiers(fourcc).contains(&modifier)
+        {
+            log::info!("DMA-BUF import: no {} {modifier:#x}", fourcc_name(fourcc));
+            return None;
         }
         let formats = DmaBufFormats::query(|fourcc| importer.modifiers(fourcc));
         if formats.is_empty() {

@@ -28,23 +28,6 @@ pub struct SetClientCap {
 
 #[repr(C)]
 #[derive(Default)]
-pub struct CardRes {
-    pub fb_id_ptr: u64,
-    pub crtc_id_ptr: u64,
-    pub connector_id_ptr: u64,
-    pub encoder_id_ptr: u64,
-    pub count_fbs: u32,
-    pub count_crtcs: u32,
-    pub count_connectors: u32,
-    pub count_encoders: u32,
-    pub min_width: u32,
-    pub max_width: u32,
-    pub min_height: u32,
-    pub max_height: u32,
-}
-
-#[repr(C)]
-#[derive(Default)]
 pub struct ModeInfo {
     /// Pixel clock in kHz.
     pub clock: u32,
@@ -150,7 +133,6 @@ pub const GEM_CLOSE: libc::Ioctl = ioc(1, 0x09, size_of::<GemClose>());
 pub const SET_CLIENT_CAP: libc::Ioctl = ioc(1, 0x0d, size_of::<SetClientCap>());
 pub const PRIME_HANDLE_TO_FD: libc::Ioctl = iowr::<PrimeHandle>(0x2d);
 pub const PRIME_FD_TO_HANDLE: libc::Ioctl = iowr::<PrimeHandle>(0x2e);
-pub const GETRESOURCES: libc::Ioctl = iowr::<CardRes>(0xa0);
 pub const GETCRTC: libc::Ioctl = iowr::<Crtc>(0xa1);
 pub const GETPROPERTY: libc::Ioctl = iowr::<Property>(0xaa);
 pub const GETPLANERESOURCES: libc::Ioctl = iowr::<PlaneRes>(0xb5);
@@ -236,7 +218,6 @@ mod tests {
     /// Values that a C program printed from the kernel headers (64-bit).
     #[test]
     fn structs_and_requests_match_the_kernel_headers() {
-        assert_eq!(offset_of!(CardRes, count_connectors), 40);
         assert_eq!(size_of::<ModeInfo>(), 68);
         assert_eq!(offset_of!(ModeInfo, htotal), 10);
         assert_eq!(offset_of!(ModeInfo, vtotal), 20);
@@ -255,7 +236,6 @@ mod tests {
             (SET_CLIENT_CAP, 0x4010_640d),
             (PRIME_HANDLE_TO_FD, 0xc00c_642d),
             (PRIME_FD_TO_HANDLE, 0xc00c_642e),
-            (GETRESOURCES, 0xc040_64a0),
             (GETCRTC, 0xc068_64a1),
             (GETPROPERTY, 0xc040_64aa),
             (GETPLANERESOURCES, 0xc010_64b5),

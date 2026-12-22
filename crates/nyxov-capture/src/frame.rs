@@ -100,6 +100,9 @@ pub enum FrameData {
         /// The acquire point of explicit sync. The producer may still write
         /// into the buffer until it signals. `None`: no explicit sync.
         acquire: Option<AcquirePoint>,
+        /// The mouse pointer to draw on the picture. `None`: it is hidden,
+        /// or the producer has drawn it.
+        cursor: Option<Cursor>,
     },
     /// GPU memory on Windows: a BGRA texture on the D3D11 device of the
     /// capture. The consumer copies it on the same device.
@@ -111,6 +114,27 @@ pub enum FrameData {
         /// capture writes the texture again only through the same device.
         hold: BufferHold,
     },
+}
+
+/// The pixels of a mouse pointer: B, G, R, A bytes, premultiplied, without
+/// padding.
+#[cfg(target_os = "linux")]
+#[derive(Debug, PartialEq, Eq)]
+pub struct CursorImage {
+    /// Another number for each new image.
+    pub serial: u64,
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+}
+
+/// A mouse pointer on a picture.
+#[cfg(target_os = "linux")]
+#[derive(Debug, Clone, PartialEq)]
+pub struct Cursor {
+    pub image: Arc<CursorImage>,
+    /// Left, top, width and height as parts of the picture size.
+    pub rect: [f32; 4],
 }
 
 /// Waits for the producer to finish its GPU write into a DMA-BUF. The

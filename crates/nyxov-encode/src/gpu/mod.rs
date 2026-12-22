@@ -64,6 +64,23 @@ pub struct DmaBuf<'a> {
     /// DRM format modifier. All planes use the same modifier.
     pub modifier: u64,
     pub planes: Vec<DmaBufPlane<'a>>,
+    /// Drawn on the frame by the NV12 pass on NVIDIA. The other paths
+    /// ignore it.
+    pub cursor: Option<DmaBufCursor<'a>>,
+}
+
+/// A mouse pointer to draw on a frame.
+#[cfg(target_os = "linux")]
+#[derive(Debug, Clone, Copy)]
+pub struct DmaBufCursor<'a> {
+    /// Another number for each new image.
+    pub serial: u64,
+    pub width: u32,
+    pub height: u32,
+    /// B, G, R, A bytes, premultiplied, without padding.
+    pub pixels: &'a [u8],
+    /// Left, top, width and height as parts of the frame size.
+    pub rect: [f32; 4],
 }
 
 /// A hardware frame for the encoder (CUDA or VA-API). It holds a
