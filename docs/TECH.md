@@ -43,7 +43,7 @@ Only NVENC is tested. VA-API, AMF and Quick Sync are not tested yet. A GPU profi
 - FFmpeg 9.1, GPL, `--disable-everything` then only what Nyxov uses: no network, matroska/webm/mp4/mov mux, `file` protocol only.
 - Encoders: libx264, libsvtav1, libopus, NVENC; VA-API (Linux); AMF, QSV and Media Foundation H.264 (Windows).
 - Decoders: h264, hevc, av1 (dav1d), vp9, aac, opus. Hardware decode: NVDEC, VA-API (Linux), D3D11VA (Windows).
-- Libraries: x264, dav1d 1.5.5, SVT-AV1 3.1.2, Opus 1.5.2, nv-codec-headers n12.1.14.0; AMF headers 1.5.2 and libvpl 2.15.0 on Windows.
+- Libraries: x264, dav1d 1.5.5, SVT-AV1 4.3.0, Opus 1.5.2, nv-codec-headers n12.1.14.0; AMF headers 1.5.2 and libvpl 2.15.0 on Windows.
 - Why our own build: no dependence on the distro FFmpeg or RPM Fusion and the same codecs on every system. On Linux the libraries carry a `-nyxov` suffix (`libavcodec-nyxov.so.63`) so they never clash with the system FFmpeg.
 
 Packages bundle it. The Rust side uses `ffmpeg-next` 9.1.
