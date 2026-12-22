@@ -3,6 +3,7 @@
 
 use std::time::{Duration, Instant};
 
+use gpui_kit::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
@@ -132,17 +133,24 @@ impl Stage {
         let clamped = edit::clamp_speed(speed);
         let now_media = self.media_now();
         if let Some(ed) = self.editor.as_mut() {
+            let before = ed.state();
             ed.effects.speed = clamped;
+            ed.record(before);
         }
+        self.apply_speed(now_media);
+        self.speed_menu_open = false;
+        cx.notify();
+    }
+
+    /// The clock goes on from `now_media`, and the sound takes the speed.
+    pub(super) fn apply_speed(&mut self, now_media: Duration) {
         if self.playing {
             self.position = now_media;
             self.clock = Some((Instant::now(), now_media));
         }
         if let Some(audio) = &self.audio {
-            audio.set_speed(clamped);
+            audio.set_speed(self.speed());
         }
-        self.speed_menu_open = false;
-        cx.notify();
     }
 
     pub fn toggle_speed_menu(&mut self, cx: &mut Context<Self>) {
@@ -157,10 +165,12 @@ impl Stage {
         let Some(ed) = self.editor.as_mut() else {
             return;
         };
+        let before = ed.state();
         ed.crop_editing = false;
         let region = edit::new_censor_at(pos, dur);
         ed.effects.censors.push(region);
         ed.selected_censor = Some(ed.effects.censors.len() - 1);
+        ed.record(before);
         self.sync_censor_hex_value = true;
         cx.notify();
     }
@@ -184,12 +194,14 @@ impl Stage {
             return;
         };
         if ix < ed.effects.censors.len() {
+            let before = ed.state();
             ed.effects.censors.remove(ix);
             ed.selected_censor = if ed.effects.censors.is_empty() {
                 None
             } else {
                 Some(ix.min(ed.effects.censors.len() - 1))
             };
+            ed.record(before);
             self.sync_censor_hex_value = true;
             cx.notify();
         }
@@ -202,8 +214,10 @@ impl Stage {
         let Some(ix) = ed.selected_censor else {
             return;
         };
+        let before = ed.state();
         if let Some(c) = ed.effects.censors.get_mut(ix) {
             c.style = style;
+            ed.record(before);
             self.sync_censor_hex_value = true;
             cx.notify();
         }
@@ -217,11 +231,13 @@ impl Stage {
         let Some(ix) = ed.selected_censor else {
             return;
         };
+        let before = ed.state();
         if let Some(c) = ed.effects.censors.get_mut(ix) {
             c.style = match c.style {
                 CensorStyle::Tape { .. } => CensorStyle::Tape { rgb },
                 _ => CensorStyle::Solid { rgb },
             };
+            ed.record(before);
             self.sync_censor_hex_value = true;
             cx.notify();
         }
@@ -235,8 +251,10 @@ impl Stage {
         let Some(ix) = ed.selected_censor else {
             return;
         };
+        let before = ed.state();
         if let Some(c) = ed.effects.censors.get_mut(ix) {
             c.start_ns = ns.min(c.end_ns);
+            ed.record(before);
             cx.notify();
         }
     }
@@ -249,8 +267,10 @@ impl Stage {
         let Some(ix) = ed.selected_censor else {
             return;
         };
+        let before = ed.state();
         if let Some(c) = ed.effects.censors.get_mut(ix) {
             c.end_ns = ns.max(c.start_ns);
+            ed.record(before);
             cx.notify();
         }
     }
@@ -263,14 +283,16 @@ impl Stage {
         let Some(ix) = ed.selected_censor else {
             return;
         };
+        let before = ed.state();
         if let Some(c) = ed.effects.censors.get_mut(ix) {
             c.start_ns = 0;
             c.end_ns = end;
+            ed.record(before);
             cx.notify();
         }
     }
 
-    fn notify_picture(&self, cx: &mut Context<Self>) {
+    pub(super) fn notify_picture(&self, cx: &mut Context<Self>) {
         if let Some(view) = self.live.get(super::LivePart::Picture as usize) {
             view.update(cx, |_, cx| cx.notify());
         }
@@ -280,10 +302,12 @@ impl Stage {
         let Some(ed) = self.editor.as_mut() else {
             return;
         };
+        let before = ed.state();
         ed.crop_editing = !ed.crop_editing;
         if ed.crop_editing && ed.effects.crop.is_none() {
             ed.effects.crop = Some(DEFAULT_CROP);
         }
+        ed.record(before);
         self.notify_picture(cx);
         cx.notify();
     }
@@ -292,8 +316,10 @@ impl Stage {
         let Some(ed) = self.editor.as_mut() else {
             return;
         };
+        let before = ed.state();
         ed.effects.crop = None;
         ed.crop_editing = false;
+        ed.record(before);
         self.notify_picture(cx);
         cx.notify();
     }
@@ -320,16 +346,8 @@ impl Stage {
             let sub = cx.subscribe(&input, |this, entity, ev: &InputEvent, cx| {
                 if matches!(ev, InputEvent::Change | InputEvent::PressEnter { .. }) {
                     let val = entity.read(cx).value();
-                    if let Some(parsed) = edit::parse_hex_rgb(&val)
-                        && let Some(ed) = this.editor.as_mut()
-                        && let Some(ix) = ed.selected_censor
-                        && let Some(c) = ed.effects.censors.get_mut(ix)
-                    {
-                        c.style = match c.style {
-                            CensorStyle::Tape { .. } => CensorStyle::Tape { rgb: parsed },
-                            _ => CensorStyle::Solid { rgb: parsed },
-                        };
-                        cx.notify();
+                    if let Some(parsed) = edit::parse_hex_rgb(&val) {
+                        this.set_hex_rgb(parsed, cx);
                     }
                 }
             });
@@ -351,6 +369,13 @@ impl Stage {
                 });
             }
         }
+    }
+
+    /// The hex field: like a swatch, but the field keeps its text.
+    fn set_hex_rgb(&mut self, rgb: u32, cx: &mut Context<Self>) {
+        let sync = self.sync_censor_hex_value;
+        self.set_censor_rgb(rgb, cx);
+        self.sync_censor_hex_value = sync;
     }
 
     fn apply_effects_drag(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
@@ -500,7 +525,7 @@ impl Stage {
                                     if ev.pressed_button == Some(MouseButton::Left) {
                                         s.apply_effects_drag(ev.position, cx);
                                     } else if let Some(ed) = s.editor.as_mut() {
-                                        ed.effects_drag = None;
+                                        ed.end_effects_drag();
                                     }
                                 });
                             });
@@ -509,7 +534,7 @@ impl Stage {
                                 if phase.bubble() {
                                     let _ = released.update(cx, |s, cx| {
                                         if let Some(ed) = s.editor.as_mut() {
-                                            ed.effects_drag = None;
+                                            ed.end_effects_drag();
                                         }
                                         cx.notify();
                                     });
@@ -591,6 +616,7 @@ impl Stage {
                     cx.stop_propagation();
                     if let Some(ed) = this.editor.as_mut() {
                         ed.selected_censor = Some(ix);
+                        ed.begin_gesture();
                         ed.effects_drag = Some(EffectsDrag::Censor {
                             index: ix,
                             handle: RectHandle::Move,
@@ -647,7 +673,7 @@ impl Stage {
         };
 
         if !selected {
-            return styled.into_any_element();
+            return styled.test_support().into_any_element();
         }
 
         let mut wrap = div()
@@ -658,7 +684,7 @@ impl Stage {
             .h(relative(rh));
         // Re-anchor inner styled box to fill wrap.
         let inner = styled.left(px(0.0)).top(px(0.0)).w_full().h_full();
-        wrap = wrap.child(inner);
+        wrap = wrap.child(inner.test_support());
         for (hi, handle) in [
             RectHandle::TopLeft,
             RectHandle::TopRight,
@@ -683,6 +709,7 @@ impl Stage {
                         cx.stop_propagation();
                         if let Some(ed) = this.editor.as_mut() {
                             ed.selected_censor = Some(ix);
+                            ed.begin_gesture();
                             ed.effects_drag = Some(EffectsDrag::Censor {
                                 index: ix,
                                 handle,
@@ -779,6 +806,7 @@ impl Stage {
                 cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
                     if let Some(ed) = this.editor.as_mut() {
+                        ed.begin_gesture();
                         ed.effects_drag = Some(EffectsDrag::Crop {
                             handle: RectHandle::Move,
                             orig: crop,
@@ -812,6 +840,7 @@ impl Stage {
                     cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
                         cx.stop_propagation();
                         if let Some(ed) = this.editor.as_mut() {
+                            ed.begin_gesture();
                             ed.effects_drag = Some(EffectsDrag::Crop {
                                 handle,
                                 orig: crop,
@@ -831,7 +860,7 @@ impl Stage {
             };
             rect = rect.child(h_el);
         }
-        layer = layer.child(rect);
+        layer = layer.child(rect.test_support());
 
         // Floating Done / Reset crop bar at bottom center of video area.
         layer = layer.child(

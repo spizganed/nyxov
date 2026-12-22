@@ -2,6 +2,57 @@
 
 use super::*;
 
+/// What Undo brings back: all edits of the clip.
+#[derive(Debug, Clone)]
+pub(super) struct EditState {
+    trim: Option<Trim>,
+    effects: nyxov_core::effects::VideoEffects,
+    mix: Vec<TrackMix>,
+}
+
+impl Editor {
+    pub(super) fn state(&self) -> EditState {
+        EditState {
+            trim: self.trim.clone(),
+            effects: self.effects.clone(),
+            mix: self.mix.clone(),
+        }
+    }
+
+    /// Put `before` on the Undo list when the edit differs from it. A change
+    /// during a drag waits for the end of the drag.
+    pub(super) fn record(&mut self, before: EditState) {
+        // `VideoEffects` has no `PartialEq`; its debug text has every field.
+        let same = before.trim == self.trim
+            && before.mix == self.mix
+            && format!("{:?}", before.effects) == format!("{:?}", self.effects);
+        if !same && self.gesture.is_none() {
+            self.undo.push(before);
+            self.redo.clear();
+        }
+    }
+
+    /// A drag starts, or goes on.
+    pub(super) fn begin_gesture(&mut self) {
+        if self.gesture.is_none() {
+            self.gesture = Some(self.state());
+        }
+    }
+
+    pub(super) fn end_gesture(&mut self) {
+        if let Some(before) = self.gesture.take() {
+            self.record(before);
+        }
+    }
+
+    /// The press on a censor box or the crop rectangle ends.
+    pub(super) fn end_effects_drag(&mut self) {
+        if self.effects_drag.take().is_some() {
+            self.end_gesture();
+        }
+    }
+}
+
 impl Stage {
     /// Change the trim with `f`, kept for Undo when it changed something.
     fn edit_trim(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Trim) -> bool) {
@@ -11,13 +62,12 @@ impl Stage {
         let Some(ed) = self.editor.as_mut() else {
             return;
         };
-        let Some(before) = ed.trim.clone() else {
+        let before = ed.state();
+        let Some(trim) = ed.trim.as_mut() else {
             return;
         };
-        let trim = ed.trim.as_mut().expect("checked above");
-        if f(trim) && *trim != before {
-            ed.undo.push(before);
-            ed.redo.clear();
+        if f(trim) && before.trim.as_ref() != Some(trim) {
+            ed.record(before);
             self.segment_hover = None;
             cx.notify();
         }
@@ -67,24 +117,79 @@ impl Stage {
         });
     }
 
-    /// Step the trim back (`redo` false) or forward through its history.
-    pub fn undo_trim(&mut self, redo: bool, cx: &mut Context<Self>) {
+    /// Step all edits back (`redo` false) or forward through their history.
+    pub fn undo_edit(&mut self, redo: bool, cx: &mut Context<Self>) {
         if self.clip_job().is_some() {
             return;
         }
+        let now_media = self.media_now();
         let Some(ed) = self.editor.as_mut() else {
             return;
         };
+        // Not in the middle of a drag.
+        if ed.gesture.is_some() {
+            return;
+        }
+        let now = ed.state();
         let (from, to) = if redo {
             (&mut ed.redo, &mut ed.undo)
         } else {
             (&mut ed.undo, &mut ed.redo)
         };
-        if let (Some(prev), Some(now)) = (from.pop(), ed.trim.take()) {
-            to.push(now);
-            ed.trim = Some(prev);
-            self.segment_hover = None;
-            cx.notify();
+        let Some(prev) = from.pop() else {
+            return;
+        };
+        to.push(now);
+        // The decoder and the loader set the trim and the mix: an edit from
+        // before they did keeps them.
+        if prev.trim.is_some() {
+            ed.trim = prev.trim;
+        }
+        let speed_changed = ed.effects.speed != prev.effects.speed;
+        ed.effects = prev.effects;
+        ed.crop_editing &= ed.effects.crop.is_some();
+        ed.selected_censor = ed
+            .effects
+            .censors
+            .len()
+            .checked_sub(1)
+            .map(|last| ed.selected_censor.unwrap_or(0).min(last));
+        let mut gains = Vec::new();
+        if prev.mix.len() == ed.mix.len() {
+            if let Load::Ready(facts) = &ed.facts {
+                for ((old, new), track) in ed.mix.iter().zip(&prev.mix).zip(&facts.audio) {
+                    if old.gain != new.gain {
+                        gains.push((track.title.clone(), (new.gain * 100.0).round() as u16));
+                    }
+                }
+            }
+            ed.mix = prev.mix;
+        }
+        // The next clips start with these levels.
+        for (title, percent) in gains {
+            cx.emit(StageEvent::TrackGain { title, percent });
+        }
+        if speed_changed {
+            self.apply_speed(now_media);
+        }
+        self.push_gains();
+        self.segment_hover = None;
+        self.sync_sliders = true;
+        self.sync_censor_hex_value = true;
+        self.notify_picture(cx);
+        cx.notify();
+    }
+
+    /// After Undo or Redo: the sliders show the levels of the mix.
+    pub(super) fn sync_track_sliders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.sync_sliders) {
+            return;
+        }
+        let Some(ed) = self.editor.as_ref() else {
+            return;
+        };
+        for (slider, mix) in ed.sliders.iter().zip(&ed.mix) {
+            slider.update(cx, |s, cx| s.set_value(mix.gain * 100.0, window, cx));
         }
     }
 
@@ -103,16 +208,26 @@ impl Stage {
 
     /// Mute or unmute audio track `ix` (0-based).
     pub fn toggle_mute(&mut self, ix: usize, cx: &mut Context<Self>) {
-        if let Some(mix) = self.editor.as_mut().and_then(|e| e.mix.get_mut(ix)) {
+        let Some(ed) = self.editor.as_mut() else {
+            return;
+        };
+        let before = ed.state();
+        if let Some(mix) = ed.mix.get_mut(ix) {
             mix.muted = !mix.muted;
+            ed.record(before);
             self.push_gains();
             cx.notify();
         }
     }
 
     pub(super) fn set_gain(&mut self, ix: usize, gain: f32, cx: &mut Context<Self>) {
-        if let Some(mix) = self.editor.as_mut().and_then(|e| e.mix.get_mut(ix)) {
+        let Some(ed) = self.editor.as_mut() else {
+            return;
+        };
+        let before = ed.state();
+        if let Some(mix) = ed.mix.get_mut(ix) {
             mix.gain = gain.clamp(0.0, MAX_GAIN);
+            ed.record(before);
             self.push_gains();
             cx.notify();
         }

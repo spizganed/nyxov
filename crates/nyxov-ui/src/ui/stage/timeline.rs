@@ -77,7 +77,7 @@ impl Stage {
         match grabbed {
             Some((mode, grab)) => {
                 ed.drag = Some(mode);
-                ed.drag_from = ed.trim.clone();
+                ed.begin_gesture();
                 ed.grab = grab;
                 if let (DragMode::MoveSegment(ix), Some(trim)) = (mode, ed.trim.as_mut()) {
                     trim.select_segment(ix);
@@ -145,12 +145,7 @@ impl Stage {
         if ed.drag.take().is_none() {
             return;
         }
-        if let Some(before) = ed.drag_from.take()
-            && ed.trim.as_ref() != Some(&before)
-        {
-            ed.undo.push(before);
-            ed.redo.clear();
-        }
+        ed.end_gesture();
         self.seek(self.position, cx);
     }
 

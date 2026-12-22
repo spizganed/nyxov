@@ -1430,10 +1430,10 @@ impl Render for NyxovApp {
             }))
             .on_action(cx.listener(|this, _: &UndoTrim, _, cx| match this.page {
                 Page::Library if this.screen == Screen::Main => this.undo_delete(cx),
-                _ => this.on_stage(cx, |s, cx| s.undo_trim(false, cx)),
+                _ => this.on_stage(cx, |s, cx| s.undo_edit(false, cx)),
             }))
             .on_action(cx.listener(|this, _: &RedoTrim, _, cx| {
-                this.on_stage(cx, |s, cx| s.undo_trim(true, cx));
+                this.on_stage(cx, |s, cx| s.undo_edit(true, cx));
             }))
             .on_action(cx.listener(
                 |this, _: &SaveClip, _, cx| match (this.screen, &this.setup) {

@@ -107,9 +107,9 @@ gpui_kit::actions!(
         SetOut,
         /// Split the kept part at the playhead.
         SplitAtPlayhead,
-        /// Undo the last trim change.
+        /// Undo the last edit; in the library, the last delete.
         UndoTrim,
-        /// Redo the trim change that Undo took back.
+        /// Redo the edit that Undo took back.
         RedoTrim,
         /// Save the edit as a new file.
         SaveClip,

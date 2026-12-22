@@ -42,6 +42,7 @@ use gpui_kit::{
 };
 
 use dialogs::{Modal, ShareOpts};
+use edits::EditState;
 use jobs::Job;
 
 use super::widgets::{ClipAction, Toast, message};
@@ -165,14 +166,14 @@ struct Editor {
     wave: Vec<f32>,
     /// Set when the decoder reports the duration.
     trim: Option<Trim>,
-    /// Trims before each edit (Undo) and after each undo (Redo).
-    undo: Vec<Trim>,
-    redo: Vec<Trim>,
+    /// The edit before each change (Undo) and after each undo (Redo).
+    undo: Vec<EditState>,
+    redo: Vec<EditState>,
+    /// The edit at the start of a drag: the whole drag is one Undo step.
+    gesture: Option<EditState>,
     mix: Vec<TrackMix>,
     sliders: Vec<Entity<SliderState>>,
     drag: Option<DragMode>,
-    /// The trim at the press of a drag, for Undo.
-    drag_from: Option<Trim>,
     /// Fraction of the clip from the pointer to the grabbed handle or
     /// segment start at press.
     grab: f32,
@@ -328,6 +329,8 @@ pub struct Stage {
     speed_menu_open: bool,
     /// Sync the censor hex text input value on the next render.
     sync_censor_hex_value: bool,
+    /// Put the track sliders on their levels on the next render.
+    sync_sliders: bool,
     /// The views redrawn on each video frame, in `LivePart` order.
     live: Vec<Entity<Live>>,
 }
@@ -405,6 +408,7 @@ impl Stage {
             rest: None,
             speed_menu_open: false,
             sync_censor_hex_value: false,
+            sync_sliders: false,
             live: Vec::new(),
         }
     }
@@ -568,6 +572,16 @@ impl Stage {
 
     pub fn position(&self) -> Duration {
         self.position
+    }
+
+    /// The video effects of the edit.
+    pub fn effects(&self) -> Option<&nyxov_core::effects::VideoEffects> {
+        self.editor.as_ref().map(|e| &e.effects)
+    }
+
+    /// Mute and level of each audio track.
+    pub fn mix(&self) -> &[TrackMix] {
+        self.editor.as_ref().map_or(&[], |e| &e.mix)
     }
 
     pub fn trim(&self) -> Option<Trim> {
@@ -1162,6 +1176,7 @@ impl Render for Stage {
         if let Some(ix) = self.snap.take() {
             self.snap_to_unity(ix, window, cx);
         }
+        self.sync_track_sliders(window, cx);
         let look = *Look::global(cx);
         let has_clip = self.clip.is_some();
         let failed = match &self.phase {

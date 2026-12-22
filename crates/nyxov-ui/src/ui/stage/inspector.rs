@@ -411,6 +411,7 @@ impl Stage {
                             .disabled(mix.muted || busy)
                             .accessibility_label(tf("{0} volume", &[&title])),
                     )
+                    .test_support()
             });
         let readout = format!("{:.0}%", mix.gain * 100.0);
         v_flex()

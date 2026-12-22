@@ -232,7 +232,7 @@ impl Stage {
             mix: Vec::new(),
             sliders: Vec::new(),
             drag: None,
-            drag_from: None,
+            gesture: None,
             grab: 0.0,
             press: 0.0,
             effects: nyxov_core::effects::VideoEffects::default(),
@@ -285,7 +285,15 @@ impl Stage {
                                 percent: percent.round() as u16,
                             });
                         }
+                        if let Some(ed) = this.editor.as_mut() {
+                            ed.begin_gesture();
+                        }
                         this.set_gain(ix, percent / 100.0, cx);
+                        if let SliderEvent::Release(_) = ev
+                            && let Some(ed) = this.editor.as_mut()
+                        {
+                            ed.end_gesture();
+                        }
                     }));
                     sliders.push(slider);
                 }

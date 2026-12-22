@@ -262,14 +262,14 @@ impl Stage {
                             .icon(Icon::new(Lucide::Undo2))
                             .tooltip(t("Undo"))
                             .disabled(!editable || !can_undo)
-                            .on_click(cx.listener(|this, _, _, cx| this.undo_trim(false, cx))),
+                            .on_click(cx.listener(|this, _, _, cx| this.undo_edit(false, cx))),
                     )
                     .child(
                         tool("redo")
                             .icon(Icon::new(Lucide::Redo2))
                             .tooltip(t("Redo"))
                             .disabled(!editable || !can_redo)
-                            .on_click(cx.listener(|this, _, _, cx| this.undo_trim(true, cx))),
+                            .on_click(cx.listener(|this, _, _, cx| this.undo_edit(true, cx))),
                     )
                     .child(
                         tool("mark-in")

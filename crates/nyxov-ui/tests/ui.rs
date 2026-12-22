@@ -477,6 +477,11 @@ async fn theme_action_changes_the_look(cx: &mut TestAppContext) {
 /// A real clip: `secs` of 320x180 H.264 (libx264, no B-frames) at 30 fps
 /// with a keyframe each 0.5 s, in MKV. No audio.
 fn video_clip(path: &Path, secs: u32) {
+    test_clip(path, secs, false);
+}
+
+/// `video_clip`, with a silent AAC track if `sound`.
+fn test_clip(path: &Path, secs: u32, sound: bool) {
     use ff::format::Pixel;
     use ffmpeg_next as ff;
     const FPS: i32 = 30;
@@ -512,6 +517,22 @@ fn video_clip(path: &Path, secs: u32) {
         ost.set_time_base(ff::Rational(1, FPS));
         ost.index()
     };
+    let mut audio = sound.then(|| {
+        let codec = ff::encoder::find_by_name("aac").expect("AAC encoder");
+        let mut enc = ff::codec::context::Context::new_with_codec(codec)
+            .encoder()
+            .audio()
+            .unwrap();
+        enc.set_rate(48_000);
+        enc.set_channel_layout(ff::ChannelLayout::STEREO);
+        enc.set_format(ff::format::Sample::F32(ff::format::sample::Type::Planar));
+        enc.set_time_base(ff::Rational(1, 48_000));
+        enc.set_flags(ff::codec::Flags::GLOBAL_HEADER);
+        let enc = enc.open_as(codec).unwrap();
+        let mut ost = octx.add_stream(codec).unwrap();
+        ost.set_parameters(&enc);
+        (enc, ost.index())
+    });
     octx.write_header().unwrap();
     let ost_tb = octx.stream(index).unwrap().time_base();
     let drain = |enc: &mut ff::encoder::Video, octx: &mut ff::format::context::Output| {
@@ -538,6 +559,29 @@ fn video_clip(path: &Path, secs: u32) {
     }
     enc.send_eof().unwrap();
     drain(&mut enc, &mut octx);
+    if let Some((enc, index)) = audio.as_mut() {
+        let tb = octx.stream(*index).unwrap().time_base();
+        let mut frame = ff::frame::Audio::new(enc.format(), 1024, ff::ChannelLayout::STEREO);
+        frame.set_rate(48_000);
+        for ch in 0..2 {
+            frame.data_mut(ch).fill(0);
+        }
+        let blocks = i64::from(secs) * 48_000 / 1024;
+        for n in 0..=blocks {
+            if n < blocks {
+                frame.set_pts(Some(n * 1024));
+                enc.send_frame(&frame).unwrap();
+            } else {
+                enc.send_eof().unwrap();
+            }
+            let mut pkt = ff::Packet::empty();
+            while enc.receive_packet(&mut pkt).is_ok() {
+                pkt.set_stream(*index);
+                pkt.rescale_ts(ff::Rational(1, 48_000), tb);
+                pkt.write_interleaved(&mut octx).unwrap();
+            }
+        }
+    }
     octx.write_trailer().unwrap();
 }
 
@@ -986,6 +1030,139 @@ async fn x_removes_the_active_part_and_keys_rest_behind_a_dialog(cx: &mut TestAp
     assert_eq!(parts(cx), 1);
     press_all(handle, &["ctrl-z"], cx);
     assert_eq!(parts(cx), 2);
+}
+
+#[gpui_kit::test]
+async fn ctrl_z_takes_back_speed_censor_and_crop_edits(cx: &mut TestAppContext) {
+    use nyxov_core::effects::{CensorStyle, VideoEffects};
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    video_clip(&dir.path().join("clip.mkv"), 3);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
+    let stage = cx.update(|cx| app.read(cx).stage().clone());
+    let effects = |cx: &mut TestAppContext| -> VideoEffects {
+        cx.update(|cx| stage.read(cx).effects().unwrap().clone())
+    };
+    let click = |id: &'static str, cx: &mut TestAppContext| {
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(id, cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    let drag = |id: gpui_kit::ElementId, cx: &mut TestAppContext| {
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let from = window.find(id).bounds().center();
+            let to = gpui_kit::point(from.x + px(60.), from.y + px(20.));
+            window.drag(from, to, cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+
+    // Speed.
+    click("speed-toggle", cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.click(("speed-preset", 50usize), cx);
+    })
+    .unwrap();
+    assert_eq!(effects(cx).speed, 0.5);
+    press_all(handle, &["ctrl-z"], cx);
+    assert_eq!(effects(cx).speed, 1.0);
+    press_all(handle, &["ctrl-shift-z"], cx);
+    assert_eq!(effects(cx).speed, 0.5);
+    press_all(handle, &["ctrl-z"], cx);
+
+    // A censor box: add, style, time, move, remove.
+    click("censor-add-btn", cx);
+    let added = effects(cx).censors[0].clone();
+    click("censor-style-solid", cx);
+    assert!(matches!(
+        effects(cx).censors[0].style,
+        CensorStyle::Solid { .. }
+    ));
+    press_all(handle, &["ctrl-z"], cx);
+    assert_eq!(effects(cx).censors[0].style, CensorStyle::Blur);
+    cx.update(|cx| stage.update(cx, |s, cx| s.seek(secs(1.0), cx)));
+    click("censor-snap-start", cx);
+    assert!(effects(cx).censors[0].start_ns > added.start_ns);
+    press_all(handle, &["ctrl-z"], cx);
+    assert_eq!(effects(cx).censors[0].start_ns, added.start_ns);
+    cx.update(|cx| stage.update(cx, |s, cx| s.seek(Duration::ZERO, cx)));
+    drag(("censor-box", 0usize).into(), cx);
+    let moved = effects(cx).censors[0].clone();
+    assert!(moved.x > added.x && moved.y > added.y, "{moved:?}");
+    // The whole drag is one step.
+    press_all(handle, &["ctrl-z"], cx);
+    let back = effects(cx).censors[0].clone();
+    assert_eq!((back.x, back.y), (added.x, added.y));
+    press_all(handle, &["ctrl-shift-z"], cx);
+    assert_eq!(effects(cx).censors[0].x, moved.x);
+    click("censor-remove", cx);
+    assert!(effects(cx).censors.is_empty());
+    press_all(handle, &["ctrl-z"], cx);
+    assert_eq!(effects(cx).censors.len(), 1);
+    press_all(handle, &["ctrl-z", "ctrl-z"], cx);
+    assert!(effects(cx).censors.is_empty());
+
+    // Crop: turn on, drag, then undo both.
+    click("crop-toggle-btn", cx);
+    let first = effects(cx).crop.unwrap();
+    drag("crop-rect".into(), cx);
+    assert!(effects(cx).crop.unwrap().x > first.x);
+    press_all(handle, &["ctrl-z"], cx);
+    assert_eq!(effects(cx).crop.unwrap().x, first.x);
+    press_all(handle, &["ctrl-z"], cx);
+    assert!(effects(cx).crop.is_none());
+    press_all(handle, &["ctrl-shift-z"], cx);
+    assert!(effects(cx).crop.is_some());
+
+    // Behind a dialog Undo rests.
+    press_all(handle, &["delete", "ctrl-z"], cx);
+    assert!(effects(cx).crop.is_some());
+}
+
+#[gpui_kit::test]
+async fn ctrl_z_takes_back_mute_and_a_volume_drag(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    test_clip(&dir.path().join("clip.mkv"), 3, true);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
+    wait_for(cx, handle, &app, "the audio track", |app, cx| {
+        !app.stage().read(cx).mix().is_empty()
+    });
+    let stage = cx.update(|cx| app.read(cx).stage().clone());
+    let track = |cx: &mut TestAppContext| cx.update(|cx| stage.read(cx).mix()[0]);
+    press_all(handle, &["alt-1"], cx);
+    assert!(track(cx).muted);
+    press_all(handle, &["ctrl-z"], cx);
+    assert!(!track(cx).muted);
+    press_all(handle, &["ctrl-shift-z", "ctrl-z"], cx);
+    assert!(!track(cx).muted);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let slider = window.find(("gain", 0usize)).bounds();
+        let from = slider.center();
+        let to = gpui_kit::point(from.x + slider.size.width * 0.3, from.y);
+        window.drag(from, to, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let louder = track(cx).gain;
+    assert!(louder > 1.2, "{louder}");
+    cx.update(|cx| assert!(!app.read(cx).prefs().track_gains.is_empty()));
+    // One step, also for the level that the next clips start with.
+    press_all(handle, &["ctrl-z"], cx);
+    assert_eq!(track(cx).gain, 1.0);
+    press_all(handle, &["ctrl-shift-z"], cx);
+    assert_eq!(track(cx).gain, louder);
 }
 
 #[gpui_kit::test]
@@ -2868,9 +3045,9 @@ async fn a_released_file_reopens_with_the_same_edits(cx: &mut TestAppContext) {
     // The undo history survived too: both steps go back.
     cx.update(|cx| {
         stage.update(cx, |s, cx| {
-            s.undo_trim(false, cx);
+            s.undo_edit(false, cx);
             assert_eq!(s.trim().unwrap().segments().len(), 2);
-            s.undo_trim(false, cx);
+            s.undo_edit(false, cx);
             assert!(s.trim().unwrap().is_full());
         })
     });
