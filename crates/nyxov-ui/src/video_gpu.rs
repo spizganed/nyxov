@@ -102,11 +102,13 @@ const CU_MEMORYTYPE_DEVICE: c_uint = 2;
 const CU_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD: c_uint = 1;
 const CUDA_EXTERNAL_MEMORY_DEDICATED: c_uint = 1;
 const CU_STREAM_NON_BLOCKING: c_uint = 1;
+const CU_LIMIT_STACK_SIZE: c_uint = 0;
 
 /// The driver API calls we use. FFmpeg loaded libcuda already.
 struct Cuda {
     push: unsafe extern "C" fn(CuContext) -> CuResult,
     pop: unsafe extern "C" fn(*mut CuContext) -> CuResult,
+    set_limit: unsafe extern "C" fn(c_uint, usize) -> CuResult,
     get_device: unsafe extern "C" fn(*mut c_int) -> CuResult,
     uuid: unsafe extern "C" fn(*mut [u8; 16], c_int) -> CuResult,
     import: unsafe extern "C" fn(*mut CuExternalMemory, *const ExternalMemoryDesc) -> CuResult,
@@ -144,6 +146,7 @@ fn cuda() -> Result<&'static Cuda, String> {
         Some(Cuda {
             push: find(lib, "cuCtxPushCurrent_v2")?,
             pop: find(lib, "cuCtxPopCurrent_v2")?,
+            set_limit: find(lib, "cuCtxSetLimit")?,
             get_device: find(lib, "cuCtxGetDevice")?,
             uuid: find(lib, "cuDeviceGetUuid")?,
             import: find(lib, "cuImportExternalMemory")?,
@@ -184,6 +187,23 @@ impl Drop for Current {
         let mut old = std::ptr::null_mut();
         // SAFETY: pops the context that `push` made current.
         unsafe { (self.0.pop)(&mut old) };
+    }
+}
+
+/// Shrink the stack that CUDA keeps in VRAM for every GPU thread, on the
+/// device of `ctx` (a decoder that is not open yet). 30 MiB less; the driver
+/// grows it when a kernel needs more.
+pub fn small_stack(ctx: &mut ffmpeg_next::codec::context::Context) {
+    let Ok(cu) = cuda() else { return };
+    // SAFETY: `attach_hw` set a CUDA device on this valid context.
+    unsafe {
+        let device = (*(*ctx.as_mut_ptr()).hw_device_ctx)
+            .data
+            .cast::<ffi::AVHWDeviceContext>();
+        let hw = (*device).hwctx.cast::<AvCudaDeviceContext>();
+        if let Ok(_current) = Current::push(cu, (*hw).cuda_ctx) {
+            (cu.set_limit)(CU_LIMIT_STACK_SIZE, 16);
+        }
     }
 }
 

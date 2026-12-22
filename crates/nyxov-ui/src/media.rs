@@ -133,6 +133,10 @@ impl VideoInput {
             let Some(format) = format else {
                 continue;
             };
+            #[cfg(target_os = "linux")]
+            if api == HwDecode::Cuda {
+                crate::video_gpu::small_stack(&mut ctx);
+            }
             if let Ok(decoder) = ctx.decoder().video() {
                 return Ok(Self {
                     ictx,
