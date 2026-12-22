@@ -132,7 +132,7 @@ impl Stage {
     pub fn set_speed(&mut self, speed: f32, cx: &mut Context<Self>) {
         let clamped = edit::clamp_speed(speed);
         let now_media = self.media_now();
-        if let Some(ed) = self.editor.as_mut() {
+        if let Some(ed) = self.editable() {
             let before = ed.state();
             ed.effects.speed = clamped;
             ed.record(before);
@@ -162,7 +162,7 @@ impl Stage {
     pub fn add_censor(&mut self, cx: &mut Context<Self>) {
         let pos = self.position;
         let dur = self.duration();
-        let Some(ed) = self.editor.as_mut() else {
+        let Some(ed) = self.editable() else {
             return;
         };
         let before = ed.state();
@@ -187,7 +187,7 @@ impl Stage {
     }
 
     pub fn remove_selected_censor(&mut self, cx: &mut Context<Self>) {
-        let Some(ed) = self.editor.as_mut() else {
+        let Some(ed) = self.editable() else {
             return;
         };
         let Some(ix) = ed.selected_censor else {
@@ -208,7 +208,7 @@ impl Stage {
     }
 
     pub fn set_censor_style(&mut self, style: CensorStyle, cx: &mut Context<Self>) {
-        let Some(ed) = self.editor.as_mut() else {
+        let Some(ed) = self.editable() else {
             return;
         };
         let Some(ix) = ed.selected_censor else {
@@ -225,7 +225,7 @@ impl Stage {
 
     pub fn set_censor_rgb(&mut self, rgb: u32, cx: &mut Context<Self>) {
         let rgb = rgb & 0xFFFFFF;
-        let Some(ed) = self.editor.as_mut() else {
+        let Some(ed) = self.editable() else {
             return;
         };
         let Some(ix) = ed.selected_censor else {
@@ -245,7 +245,7 @@ impl Stage {
 
     pub fn snap_censor_start(&mut self, cx: &mut Context<Self>) {
         let ns = duration_to_ns(self.position.min(self.duration()));
-        let Some(ed) = self.editor.as_mut() else {
+        let Some(ed) = self.editable() else {
             return;
         };
         let Some(ix) = ed.selected_censor else {
@@ -261,7 +261,7 @@ impl Stage {
 
     pub fn snap_censor_end(&mut self, cx: &mut Context<Self>) {
         let ns = duration_to_ns(self.position.min(self.duration()));
-        let Some(ed) = self.editor.as_mut() else {
+        let Some(ed) = self.editable() else {
             return;
         };
         let Some(ix) = ed.selected_censor else {
@@ -277,7 +277,7 @@ impl Stage {
 
     pub fn set_censor_whole_clip(&mut self, cx: &mut Context<Self>) {
         let end = duration_to_ns(self.duration());
-        let Some(ed) = self.editor.as_mut() else {
+        let Some(ed) = self.editable() else {
             return;
         };
         let Some(ix) = ed.selected_censor else {
@@ -299,7 +299,7 @@ impl Stage {
     }
 
     pub fn toggle_crop_editing(&mut self, cx: &mut Context<Self>) {
-        let Some(ed) = self.editor.as_mut() else {
+        let Some(ed) = self.editable() else {
             return;
         };
         let before = ed.state();
@@ -313,7 +313,7 @@ impl Stage {
     }
 
     pub fn reset_crop(&mut self, cx: &mut Context<Self>) {
-        let Some(ed) = self.editor.as_mut() else {
+        let Some(ed) = self.editable() else {
             return;
         };
         let before = ed.state();
@@ -379,7 +379,7 @@ impl Stage {
     }
 
     fn apply_effects_drag(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
-        let Some(ed) = self.editor.as_mut() else {
+        let Some(ed) = self.editable() else {
             return;
         };
         let Some(drag) = ed.effects_drag else {

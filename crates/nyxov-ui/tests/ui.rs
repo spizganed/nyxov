@@ -3444,6 +3444,37 @@ async fn f2_renames_the_clip_on_disk(cx: &mut TestAppContext) {
     assert_eq!(shown_titles(&app, cx), ["boss fight", "bravo"]);
 }
 
+/// The end of Replace Original opens the clip with a new editor: a change
+/// made while it runs would be lost.
+#[gpui_kit::test]
+async fn the_edits_are_locked_while_replace_original_runs(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    test_clip(&dir.path().join("clip.mkv"), 3, true);
+    let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
+    wait_for(cx, handle, &app, "the audio track", |app, cx| {
+        !app.stage().read(cx).mix().is_empty()
+    });
+    let stage = cx.update(|cx| app.read(cx).stage().clone());
+    cx.update(|cx| {
+        stage.update(cx, |s, cx| {
+            s.add_censor(cx);
+            s.replace_original(cx);
+            assert!(s.job_source().is_some());
+            s.add_censor(cx);
+            s.remove_selected_censor(cx);
+            s.snap_censor_end(cx);
+            s.set_speed(2.0, cx);
+            s.toggle_crop_editing(cx);
+            s.toggle_mute(0, cx);
+            let effects = s.effects().unwrap();
+            assert_eq!(effects.censors.len(), 1);
+            assert!(effects.crop.is_none() && s.speed() == 1.0);
+            assert!(!s.mix()[0].muted);
+        })
+    });
+}
+
 /// Rename and Delete on Windows close the file under the open editor.
 #[gpui_kit::test]
 async fn a_released_file_reopens_with_the_same_edits(cx: &mut TestAppContext) {

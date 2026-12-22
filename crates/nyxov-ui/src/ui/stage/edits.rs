@@ -54,6 +54,15 @@ impl Editor {
 }
 
 impl Stage {
+    /// The editor for a change. `None` while Replace Original runs: its end
+    /// opens the new file with a new editor, so the change would be lost.
+    pub(super) fn editable(&mut self) -> Option<&mut Editor> {
+        if self.replacing() {
+            return None;
+        }
+        self.editor.as_mut()
+    }
+
     /// Change the trim with `f`, kept for Undo when it changed something.
     fn edit_trim(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Trim) -> bool) {
         if self.clip_job().is_some() {
@@ -208,7 +217,7 @@ impl Stage {
 
     /// Mute or unmute audio track `ix` (0-based).
     pub fn toggle_mute(&mut self, ix: usize, cx: &mut Context<Self>) {
-        let Some(ed) = self.editor.as_mut() else {
+        let Some(ed) = self.editable() else {
             return;
         };
         let before = ed.state();
@@ -221,7 +230,7 @@ impl Stage {
     }
 
     pub(super) fn set_gain(&mut self, ix: usize, gain: f32, cx: &mut Context<Self>) {
-        let Some(ed) = self.editor.as_mut() else {
+        let Some(ed) = self.editable() else {
             return;
         };
         let before = ed.state();
