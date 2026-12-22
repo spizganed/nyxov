@@ -63,7 +63,7 @@ Set an age, a total size, or both. Nyxov first shows how many clips would go. Fr
 
 ### How long is the replay?
 
-60 seconds by default. Change **Replay length** in Settings > Capture & Video: 15 seconds to 5 minutes with one click, or your own value up to 30 minutes. For up to 1 hour, set `buffer_seconds = 3600` in `config.toml`.
+60 seconds by default. Change **Replay length** in Settings > Capture & Video: 15 seconds to 5 minutes with one click, or your own value up to 1 hour (30 minutes in 0.2.0).
 
 A longer replay uses more memory: about 190 MB per minute at 25 Mbit/s. With constant quality (the default) the size depends on the game. With a fixed bitrate the setting shows an estimate.
 

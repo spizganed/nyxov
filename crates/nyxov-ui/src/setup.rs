@@ -259,8 +259,8 @@ pub const QUALITY_RANGE: (u32, u32) = (1, 51);
 pub const BITRATE_RANGE: (u32, u32) = (1_000, 200_000);
 pub const BFRAMES_MAX: u32 = 4;
 pub const GOP_RANGE: (u32, u32) = (1, 10);
-/// Replay length in seconds: 5 s to 30 min.
-pub const BUFFER_RANGE: (u32, u32) = (5, 1800);
+/// Replay length in seconds: 5 s to 1 hour.
+pub const BUFFER_RANGE: (u32, u32) = (5, 3600);
 /// Frame rate in frames per second.
 pub const FPS_RANGE: (u32, u32) = (1, 240);
 

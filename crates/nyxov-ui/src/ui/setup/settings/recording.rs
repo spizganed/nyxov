@@ -191,10 +191,10 @@ impl Setup {
                 &[&format_duration(Duration::from_secs(s.into()))],
             ),
             (None, Some(kbps)) => tf(
-                "Kept in memory (RAM). {0}",
+                "Kept in memory (RAM), above 2 GB on your drive. {0}",
                 &[&setup::buffer_ram_text(kbps, buffer)],
             ),
-            (None, None) => t("Kept in memory (RAM). Longer uses more.").to_string(),
+            (None, None) => t("Kept in memory (RAM), above 2 GB on your drive. Longer uses more.").to_string(),
         }
         .into();
         let quality_hint: SharedString = match (quality, self.draft.encode.quality) {
