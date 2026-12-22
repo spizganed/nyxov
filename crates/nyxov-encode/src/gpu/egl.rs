@@ -180,15 +180,21 @@ fn egl_str(p: *const c_char) -> String {
 
 /// Which EGL device to open.
 pub(super) enum DeviceMatch<'a> {
-    /// The first NVIDIA device (`EGL_NV_device_cuda`).
-    Cuda,
+    /// The NVIDIA device with this CUDA ordinal, or the first one
+    /// (`EGL_NV_device_cuda`).
+    Cuda(Option<i32>),
     /// The device of this render node.
     RenderNode(&'a Path),
 }
 
-/// An initialized EGL display on one GPU device. Nothing terminates it, so a
-/// copy stays valid.
-#[derive(Clone)]
+/// The CUDA ordinal of an EGL device with `EGL_NV_device_cuda`.
+fn cuda_ordinal(egl: &Egl, dev: EGLDeviceEXT) -> Option<i32> {
+    let mut v: EGLAttrib = 0;
+    // SAFETY: `dev` comes from eglQueryDevicesEXT; `v` is a valid out pointer.
+    (unsafe { (egl.query_device_attrib)(dev, EGL_CUDA_DEVICE_NV, &mut v) } != 0).then_some(v as i32)
+}
+
+/// An initialized EGL display on one GPU device.
 pub(super) struct Display {
     egl: &'static Egl,
     dpy: EGLDisplay,
@@ -215,7 +221,10 @@ impl Display {
             // SAFETY: `dev` comes from eglQueryDevicesEXT.
             let exts = egl_str(unsafe { (egl.query_device_string)(dev, EGL_EXTENSIONS) });
             let ok = match &which {
-                DeviceMatch::Cuda => exts.contains("EGL_NV_device_cuda"),
+                DeviceMatch::Cuda(want) => {
+                    exts.contains("EGL_NV_device_cuda")
+                        && want.is_none_or(|w| cuda_ordinal(egl, dev) == Some(w))
+                }
                 DeviceMatch::RenderNode(node) => {
                     exts.contains("EGL_EXT_device_drm_render_node")
                         && egl_str(unsafe {
@@ -231,12 +240,7 @@ impl Display {
         }
         let dev = found.ok_or_else(|| ImportError::new("no matching EGL device"))?;
         let cuda_device = match which {
-            DeviceMatch::Cuda => {
-                let mut v: EGLAttrib = 0;
-                // SAFETY: `dev` is a valid device; `v` is a valid out pointer.
-                (unsafe { (egl.query_device_attrib)(dev, EGL_CUDA_DEVICE_NV, &mut v) } != 0)
-                    .then_some(v as i32)
-            }
+            DeviceMatch::Cuda(_) => cuda_ordinal(egl, dev),
             DeviceMatch::RenderNode(_) => None,
         };
         // SAFETY: `dev` is a valid device for EGL_PLATFORM_DEVICE_EXT. The
@@ -537,6 +541,10 @@ impl Gl {
             return Err(egl.error("eglBindAPI"));
         }
         Ok(())
+    }
+
+    pub(super) fn display(&self) -> &Display {
+        &self.display
     }
 
     /// Whether the target texture has this size and format.

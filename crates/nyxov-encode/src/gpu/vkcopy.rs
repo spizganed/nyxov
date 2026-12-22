@@ -31,6 +31,8 @@ const IMAGE_MAX_IDLE: u64 = 300;
 const MAX_BUFFERS: usize = 24;
 /// The row alignment of the buffers, as FFmpeg aligns CUDA frames.
 const PITCH_ALIGN: u32 = 256;
+/// `DRM_FORMAT_MOD_LINEAR`.
+const LINEAR: u64 = 0;
 
 fn vk_err(what: &'static str) -> impl Fn(vk::Result) -> ImportError {
     move |e| ImportError::new(format!("{what}: {e}"))
@@ -53,8 +55,7 @@ const DRIVER_INTERFACE: u32 = 5;
 fn instance() -> Result<&'static ash::Instance, ImportError> {
     static INSTANCE: OnceLock<Result<(ash::Instance, Library), String>> = OnceLock::new();
     let open = || {
-        // SAFETY: the EGL display of the importer has loaded the first library
-        // already. It runs no init code that depends on us.
+        // SAFETY: the driver runs no init code that depends on us.
         let lib = unsafe {
             Library::new("libEGL_nvidia.so.0").or_else(|_| Library::new("libGLX_nvidia.so.0"))
         }
@@ -93,7 +94,9 @@ fn instance() -> Result<&'static ash::Instance, ImportError> {
 }
 
 /// A Vulkan device with one queue of a transfer-only family.
-struct Device {
+pub(super) struct Device {
+    /// The UUID of the GPU. CUDA gives the same one.
+    pub(super) uuid: [u8; 16],
     device: ash::Device,
     memory_fd: ash::khr::external_memory_fd::Device,
     physical: vk::PhysicalDevice,
@@ -130,21 +133,21 @@ fn transfer_family(families: &[vk::QueueFamilyProperties]) -> Option<u32> {
 }
 
 impl Device {
-    /// Opens the GPU with the CUDA device UUID `uuid`.
-    fn open(uuid: [u8; 16]) -> Result<Self, ImportError> {
+    /// Opens the first GPU of the NVIDIA driver.
+    pub(super) fn open() -> Result<Self, ImportError> {
         let vki = instance()?;
         // SAFETY: plain queries on a live instance.
-        let physical = unsafe { vki.enumerate_physical_devices() }
+        let (physical, uuid) = unsafe { vki.enumerate_physical_devices() }
             .map_err(vk_err("vkEnumeratePhysicalDevices"))?
             .into_iter()
-            .find(|&p| {
+            .find_map(|p| {
                 let mut id = vk::PhysicalDeviceIDProperties::default();
                 let mut props = vk::PhysicalDeviceProperties2::default().push_next(&mut id);
                 // SAFETY: `p` is a device of the instance; `props` is valid.
                 unsafe { vki.get_physical_device_properties2(p, &mut props) };
-                props.properties.api_version >= vk::API_VERSION_1_2 && id.device_uuid == uuid
+                (props.properties.api_version >= vk::API_VERSION_1_2).then_some((p, id.device_uuid))
             })
-            .ok_or_else(|| ImportError::new("no Vulkan device for the CUDA device"))?;
+            .ok_or_else(|| ImportError::new("no NVIDIA GPU with Vulkan 1.2"))?;
         // SAFETY: `physical` is a device of the instance.
         let (families, memory) = unsafe {
             (
@@ -171,6 +174,7 @@ impl Device {
         let device = unsafe { vki.create_device(physical, &info, None) }
             .map_err(vk_err("vkCreateDevice"))?;
         Ok(Self {
+            uuid,
             memory_fd: ash::khr::external_memory_fd::Device::new(vki, &device),
             // SAFETY: the device has one queue of this family.
             queue: unsafe { device.get_device_queue(family, 0) },
@@ -192,13 +196,8 @@ impl Device {
         })
     }
 
-    /// Fails when an image of this layout cannot be imported and copied from.
-    fn check_layout(
-        &self,
-        format: vk::Format,
-        modifier: u64,
-        (w, h): (u32, u32),
-    ) -> Result<(), ImportError> {
+    /// The modifiers of `format` that the copy can read.
+    fn modifiers(&self, format: vk::Format) -> Vec<u64> {
         let vki = self.instance;
         let mut list = vk::DrmFormatModifierPropertiesListEXT::default();
         let mut props = vk::FormatProperties2::default().push_next(&mut list);
@@ -211,13 +210,25 @@ impl Device {
         let mut props = vk::FormatProperties2::default().push_next(&mut list);
         // SAFETY: the list has room for `n` entries.
         unsafe { vki.get_physical_device_format_properties2(self.physical, format, &mut props) };
-        let usable = mods.iter().any(|m| {
-            m.drm_format_modifier == modifier
-                && m.drm_format_modifier_plane_count == 1
-                && m.drm_format_modifier_tiling_features
-                    .contains(vk::FormatFeatureFlags::TRANSFER_SRC)
-        });
-        if !usable {
+        mods.into_iter()
+            .filter(|m| {
+                m.drm_format_modifier_plane_count == 1
+                    && m.drm_format_modifier_tiling_features
+                        .contains(vk::FormatFeatureFlags::TRANSFER_SRC)
+            })
+            .map(|m| m.drm_format_modifier)
+            .collect()
+    }
+
+    /// Fails when an image of this layout cannot be imported and copied from.
+    fn check_layout(
+        &self,
+        format: vk::Format,
+        modifier: u64,
+        (w, h): (u32, u32),
+    ) -> Result<(), ImportError> {
+        let vki = self.instance;
+        if !self.modifiers(format).contains(&modifier) {
             return err(format!("Vulkan cannot copy from modifier {modifier:#x}"));
         }
         let mut drm = vk::PhysicalDeviceImageDrmFormatModifierInfoEXT::default()
@@ -700,8 +711,8 @@ pub(super) struct VkCopy {
 }
 
 impl VkCopy {
-    pub(super) fn open(cuda: CudaMemoryApi) -> Result<Self, ImportError> {
-        let vk = Arc::new(Device::open(cuda.uuid()?)?);
+    pub(super) fn open(vk: Device, cuda: CudaMemoryApi) -> Result<Self, ImportError> {
+        let vk = Arc::new(vk);
         log::info!("Vulkan copy: queue family {} (transfer only)", vk.family);
         Ok(Self {
             images: Vec::new(),
@@ -720,13 +731,26 @@ impl VkCopy {
         self.copies
     }
 
+    /// The modifiers to offer to the compositor for a DRM fourcc.
+    pub(super) fn modifiers(&self, fourcc: u32) -> Vec<u64> {
+        let mut mods = formats(fourcc).map_or(Vec::new(), |(f, _)| self.vk.modifiers(f));
+        // GL cannot scale a linear buffer, and it is slow to draw into.
+        mods.retain(|&m| m != LINEAR && self.can_copy_now(fourcc, m));
+        // The order of the EGL list.
+        mods.sort_unstable();
+        mods
+    }
+
+    fn can_copy_now(&self, fourcc: u32, modifier: u64) -> bool {
+        formats(fourcc).is_some_and(|(f, _)| self.vk.check_layout(f, modifier, (1, 1)).is_ok())
+    }
+
     /// Whether the copy can read buffers of this format and modifier.
     pub(super) fn can_copy(&mut self, fourcc: u32, modifier: u64) -> bool {
         match self.copyable {
             Some((f, m, ok)) if (f, m) == (fourcc, modifier) => ok,
             _ => {
-                let ok = formats(fourcc)
-                    .is_some_and(|(f, _)| self.vk.check_layout(f, modifier, (1, 1)).is_ok());
+                let ok = self.can_copy_now(fourcc, modifier);
                 self.copyable = Some((fourcc, modifier, ok));
                 ok
             }

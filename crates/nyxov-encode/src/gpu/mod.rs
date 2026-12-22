@@ -680,23 +680,13 @@ impl Importer {
 
     /// The modifiers that the importer can import for a DRM fourcc, best
     /// first. Empty when the format is not supported.
-    pub fn modifiers(&mut self, fourcc: u32) -> Vec<u64> {
-        self.modifiers_by_cost(fourcc).0
-    }
-
-    /// The modifiers that cost the game more than those of `modifiers`. Offer
-    /// them only to a producer that has none of the others.
-    pub fn costly_modifiers(&mut self, fourcc: u32) -> Vec<u64> {
-        self.modifiers_by_cost(fourcc).1
-    }
-
-    fn modifiers_by_cost(&mut self, fourcc: u32) -> (Vec<u64>, Vec<u64>) {
+    pub fn modifiers(&self, fourcc: u32) -> Vec<u64> {
         if sw_format(fourcc).is_none() {
-            return Default::default();
+            return Vec::new();
         }
-        match &mut self.inner {
+        match &self.inner {
             ImporterInner::Cuda(i) => i.modifiers(fourcc),
-            ImporterInner::Vaapi(i) => (i.modifiers(fourcc), Vec::new()),
+            ImporterInner::Vaapi(i) => i.modifiers(fourcc),
         }
     }
 

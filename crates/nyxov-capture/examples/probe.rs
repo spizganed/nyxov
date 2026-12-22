@@ -34,7 +34,7 @@ fn main() {
         }
     };
     println!("backend: {:?}", source.kind());
-    if let Some(i) = &mut importer {
+    if let Some(i) = &importer {
         let formats = DmaBufFormats::query(|f| i.modifiers(f));
         println!("dmabuf formats: {formats:?}");
         source.set_dmabuf_formats(formats);

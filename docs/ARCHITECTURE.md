@@ -197,7 +197,7 @@ NVENC takes a BGRA frame as it is and converts it on the GPU, so a BGRA source h
 `nyxov-encode::gpu` imports DMA-BUF frames with no CPU copy.
 
 - `Importer::open(vendor)` loads its libraries with `dlopen` (`libloading`), so the binary also runs without them.
-- `Importer::modifiers(fourcc)` lists the modifiers that it imports at the lowest cost. `Importer::costly_modifiers(fourcc)` lists the others. The capture offers them after all of the first ones, so a compositor takes them only when it has nothing else.
+- `Importer::modifiers(fourcc)` lists the modifiers that it imports.
 - `Importer::import` returns a `GpuFrame`, and only after the GPU has read the DMA-BUF.
 - `Importer::import_deferred` can return earlier, with a `PendingRead`. Its drop waits for the GPU. The pipeline gives the frame to the encoder, then drops the `PendingRead`, then the captured buffer.
 
@@ -209,9 +209,11 @@ NVENC takes a BGRA frame as it is and converts it on the GPU, so a BGRA source h
 4. CUDA maps the memory of that buffer (an opaque fd), and the frame for NVENC (`BGR0` or `RGB0`) points to it. The buffers belong to the frames context, which lives as long as the encoder.
 5. NVENC converts the RGB itself, with the matrix of the VUI. FFmpeg writes BT.601 there for RGB frames, so the encoder opens with an NV12 frames context and BT.709 tags (`gpu::nvenc_open_frames`). The clips are BT.709 limited, as on the GL path.
 
-The copy cannot scale. While the encoder is open for such frames, a frame of another size goes through a GL blit into a frame of the same context, so the encoder and the replay go on. The next frame that fits takes the copy engine again. A Vulkan error turns the copy engine off, and GL makes the RGB frames from then on. The GL context is made for the first frame that needs it.
+The copy cannot scale. While the encoder is open for such frames, a frame of another size goes through a GL blit into a frame of the same context, so the encoder and the replay go on. The next frame that fits takes the copy engine again. A Vulkan error turns the copy engine off, and GL makes the RGB frames from then on. EGL and GL load for the first frame that needs them, so Mesa's EGL (glvnd loads it next to NVIDIA's) stays out of the process until then.
 
-GL makes all frames, as NV12, when the first frame of the encoder needs scaling (a resolution cap), when the compositor has only compressed modifiers (Vulkan cannot copy from them), without the Vulkan driver, and with `NYXOV_VK_COPY=0`.
+The capture offers the modifiers that Vulkan can copy from. These are the uncompressed block-linear ones; GL reads them too. A compositor without them gives shared memory.
+
+GL makes all frames, as NV12, when the first frame of the encoder needs scaling (a resolution cap), without the Vulkan driver, and with `NYXOV_VK_COPY=0`.
 
 **NVIDIA, GL** (`gpu/cuda.rs`, `gpu/egl.rs`):
 
@@ -221,7 +223,7 @@ GL makes all frames, as NV12, when the first frame of the encoder needs scaling 
 4. `cuGraphicsGLRegisterImage` maps that texture, and one `cuMemcpy2DAsync` copies it into a CUDA frame (`AV_PIX_FMT_CUDA`, software format `NV12`) from the CUDA device that FFmpeg creates.
 5. NVENC gets the frame before the CPU waits for the GPU (`import_deferred`), but not when the encoder must open or repeats are due.
 
-If the shader pass is not available, or with `NYXOV_NV12=0`, a GL blit into an RGBA8 texture gives an `RGB0` frame, and NVENC converts it. The modifier list comes from `eglQueryDmaBufModifiersEXT`, only entries with `external_only` false (a plain 2D texture target).
+If the shader pass is not available, or with `NYXOV_NV12=0`, a GL blit into an RGBA8 texture gives an `RGB0` frame, and NVENC converts it. Without the copy engine, the modifier list comes from `eglQueryDmaBufModifiersEXT`, only entries with `external_only` false (a plain 2D texture target).
 
 **AMD and Intel** (`gpu/vaapi.rs`): the DMA-BUF becomes an `AV_PIX_FMT_DRM_PRIME` frame. A filter graph `hwmap,scale_vaapi=format=nv12` (with `w=...:h=...` when scaling) gives a VA-API NV12 frame. A new source size makes a new graph on the same VA-API device, so the encoder takes its frames. This path is built and unit-tested for its pure parts. It is not tested on hardware.
 

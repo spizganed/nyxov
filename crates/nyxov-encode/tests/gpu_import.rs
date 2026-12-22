@@ -85,11 +85,9 @@ fn record() -> ((u64, u64), Option<String>) {
 #[test]
 #[ignore = "needs an NVIDIA GPU"]
 fn starts_and_stops_without_a_leak() {
-    // The other test runs this binary again for itself.
-    let rounds: usize = std::env::var("ROUNDS").map_or(12, |v| v.parse().unwrap());
     // The first rounds load the libraries.
     let mut after = None;
-    for round in 0..rounds {
+    for round in 0..12 {
         let ((heap, files), video) = record();
         println!(
             "round {round}: heap {heap} MB, files {files} MB, video {video:?}; closed: {} fds, {:?}",
@@ -107,27 +105,50 @@ fn starts_and_stops_without_a_leak() {
     }
 }
 
-/// Prints the memory of the first recording of a process, for each path.
+/// Opens the importer as the recorder does at its start, and prints the memory
+/// before and after. No GBM here: it loads Mesa.
+#[test]
+#[ignore = "needs an NVIDIA GPU"]
+fn open_importer() {
+    std::thread::spawn(|| {
+        let before = memory();
+        let imp = Importer::open(Vendor::Nvidia).unwrap();
+        assert!(!imp.modifiers(XRGB8888).is_empty());
+        let after = memory();
+        println!("heap and files before {before:?}, after {after:?} MB");
+        let maps = std::fs::read_to_string("/proc/self/maps").unwrap();
+        let copy = std::env::var("NYXOV_VK_COPY").is_ok_and(|v| v == "1");
+        for lib in [
+            "libEGL_mesa",
+            "libLLVM",
+            "MangoHud",
+            "steam",
+            "libGLdispatch",
+        ] {
+            assert!(!copy || !maps.contains(lib), "{lib} is in the process");
+        }
+    })
+    .join()
+    .unwrap();
+}
+
+/// Prints the memory that each path takes in a new process.
 #[test]
 #[ignore = "needs an NVIDIA GPU"]
 fn memory_per_path() {
-    for (name, copy) in [("GL", "0"), ("Vulkan copy", "1")] {
-        let out = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--ignored",
-                "--exact",
-                "--nocapture",
-                "starts_and_stops_without_a_leak",
-            ])
-            .env("ROUNDS", "1")
-            .env("NYXOV_VK_COPY", copy)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{name}");
-        let out = String::from_utf8_lossy(&out.stdout).into_owned();
-        println!(
-            "{name}: {}",
-            out.lines().find(|l| l.contains("heap")).unwrap()
-        );
+    for _ in 0..6 {
+        for (name, copy) in [("GL", "0"), ("Vulkan copy", "1")] {
+            let out = Command::new(std::env::current_exe().unwrap())
+                .args(["--ignored", "--exact", "--nocapture", "open_importer"])
+                .env("NYXOV_VK_COPY", copy)
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&out.stdout).into_owned();
+            assert!(out.status.success(), "{name}: {text}");
+            println!(
+                "{name}: {}",
+                text.lines().find(|l| l.contains("heap")).unwrap()
+            );
+        }
     }
 }

@@ -263,13 +263,10 @@ pub fn parse_format_device_id(pod: &spa::pod::Pod) -> Option<u64> {
 /// frame rate.
 pub fn enum_formats(dmabuf: &DmaBufFormats, fps: u32) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
-    for (fourcc, mods) in dmabuf.offers() {
-        if let Some(i) = OFFERED_FOURCCS.iter().position(|&f| f == fourcc) {
-            out.push(serialize(enum_format(
-                &[OFFERED_FORMATS[i]],
-                Some(mods),
-                fps,
-            )));
+    for (format, fourcc) in OFFERED_FORMATS.iter().zip(OFFERED_FOURCCS) {
+        let mods = dmabuf.modifiers(fourcc);
+        if !mods.is_empty() {
+            out.push(serialize(enum_format(&[*format], Some(mods), fps)));
         }
     }
     out.push(serialize(enum_format(&OFFERED_FORMATS, None, fps)));
@@ -345,15 +342,6 @@ mod tests {
         // An import failure of modifier 1 leaves one DMA-BUF format.
         dmabuf.remove(1);
         assert_eq!(enum_formats(&dmabuf, 60).len(), 2);
-
-        // A second list for the same format comes after the first.
-        let all = dmabuf.then(DmaBufFormats::query(|_| vec![9]));
-        assert_eq!(enum_formats(&all, 60).len(), 6);
-        assert_eq!(
-            all.offers().next(),
-            Some((crate::frame::drm::XRGB8888, &[2u64][..]))
-        );
-        assert_eq!(all.offers().nth(1).unwrap().1, [9]);
     }
 
     #[test]

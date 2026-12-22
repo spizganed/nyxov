@@ -21,7 +21,7 @@ use ffmpeg_next::frame;
 use libloading::Library;
 
 use super::egl::{DeviceMatch, Display, Gl, nv12_size};
-use super::vkcopy::{VkCopy, formats};
+use super::vkcopy::{self, VkCopy, formats};
 use super::{BufRef, DmaBuf, ImportError, err, hw_device, hw_frame, hw_frames};
 
 type CUresult = i32;
@@ -210,16 +210,40 @@ struct ExternalBufferDesc {
     reserved: [u32; 16],
 }
 
-fn open_vk(cuda: &Arc<Cuda>, device: &BufRef) -> Result<VkCopy, ImportError> {
-    VkCopy::open(CudaMemoryApi::new(cuda, device)?)
+/// The Vulkan part, or `None` with a warning when it failed.
+fn off_with_warning<T>(r: Result<T, ImportError>) -> Option<T> {
+    r.inspect_err(|e| log::warn!("Vulkan copy not available: {e}, using GL"))
+        .ok()
+}
+
+/// The CUDA ordinal of the GPU with this UUID.
+fn ordinal_of(cuda: &Cuda, uuid: [u8; 16]) -> Result<i32, ImportError> {
+    type Init = unsafe extern "C" fn(u32) -> CUresult;
+    type Count = unsafe extern "C" fn(*mut i32) -> CUresult;
+    type Uuid = unsafe extern "C" fn(*mut [u8; 16], i32) -> CUresult;
+    let init: Init = sym!(cuda._lib, "cuInit");
+    let count: Count = sym!(cuda._lib, "cuDeviceGetCount");
+    let get_uuid: Uuid = sym!(cuda._lib, "cuDeviceGetUuid_v2");
+    let mut n = 0;
+    // SAFETY: cuInit can run more than once; `n` is a valid out pointer.
+    unsafe {
+        check(init(0), "cuInit")?;
+        check(count(&mut n), "cuDeviceGetCount")?;
+    }
+    (0..n)
+        .find(|&i| {
+            let mut id = [0; 16];
+            // A device handle is its ordinal.
+            // SAFETY: `i` is a device; `id` is a valid out pointer.
+            (unsafe { get_uuid(&mut id, i) }) == 0 && id == uuid
+        })
+        .ok_or_else(|| ImportError::new("no CUDA device for the Vulkan device"))
 }
 
 /// Maps memory of another API into the CUDA device.
 pub(super) struct CudaMemoryApi {
     cuda: Arc<Cuda>,
     device: BufRef,
-    get_device: unsafe extern "C" fn(*mut i32) -> CUresult,
-    get_uuid: unsafe extern "C" fn(*mut [u8; 16], i32) -> CUresult,
     import: unsafe extern "C" fn(*mut CUexternalMemory, *const ExternalMemoryDesc) -> CUresult,
     map: unsafe extern "C" fn(*mut u64, CUexternalMemory, *const ExternalBufferDesc) -> CUresult,
     destroy: unsafe extern "C" fn(CUexternalMemory) -> CUresult,
@@ -230,8 +254,6 @@ impl CudaMemoryApi {
     fn new(cuda: &Arc<Cuda>, device: &BufRef) -> Result<Self, ImportError> {
         let lib = &cuda._lib;
         Ok(Self {
-            get_device: sym!(lib, "cuCtxGetDevice"),
-            get_uuid: sym!(lib, "cuDeviceGetUuid_v2"),
             import: sym!(lib, "cuImportExternalMemory"),
             map: sym!(lib, "cuExternalMemoryGetMappedBuffer"),
             destroy: sym!(lib, "cuDestroyExternalMemory"),
@@ -243,19 +265,6 @@ impl CudaMemoryApi {
 
     pub(super) fn device(&self) -> &BufRef {
         &self.device
-    }
-
-    /// The UUID of the CUDA device, which Vulkan reports as well.
-    pub(super) fn uuid(&self) -> Result<[u8; 16], ImportError> {
-        let (mut device, mut uuid) = (0, [0; 16]);
-        with_cuda_ctx(&self.cuda, ctx_of(&self.device), || {
-            // SAFETY: the context is current and both out pointers are valid.
-            unsafe {
-                check((self.get_device)(&mut device), "cuCtxGetDevice")?;
-                check((self.get_uuid)(&mut uuid, device), "cuDeviceGetUuid")
-            }
-        })?;
-        Ok(uuid)
     }
 
     /// Maps the first `bytes` of a dedicated Vulkan allocation of `size`
@@ -377,8 +386,10 @@ pub struct CudaImporter {
     /// The target texture registered with CUDA. Null before the first
     /// frame.
     resource: CUgraphicsResource,
-    display: Display,
-    /// Made for the first frame that needs it.
+    /// The CUDA ordinal of the GPU.
+    ordinal: i32,
+    /// Made for the first frame that needs it: EGL also loads Mesa and LLVM
+    /// into the process.
     gl: Option<Gl>,
     device: BufRef,
     cuda_ctx: CUcontext,
@@ -399,10 +410,20 @@ unsafe impl Send for CudaImporter {}
 impl CudaImporter {
     pub(super) fn open() -> Result<Self, ImportError> {
         let cuda = Arc::new(Cuda::load()?);
-        let display = Display::open(DeviceMatch::Cuda)?;
-        let ordinal = display
-            .cuda_device
-            .ok_or_else(|| ImportError::new("EGL device has no CUDA device"))?;
+        let copy = std::env::var_os("NYXOV_VK_COPY").is_none_or(|v| v != "0");
+        let vk = copy
+            .then(|| {
+                let d = vkcopy::Device::open()?;
+                Ok((ordinal_of(&cuda, d.uuid)?, d))
+            })
+            .and_then(off_with_warning);
+        // The EGL display stays initialized, so `open_gl` gets the same one.
+        let ordinal = match &vk {
+            Some((ordinal, _)) => *ordinal,
+            None => Display::open(DeviceMatch::Cuda(None))?
+                .cuda_device
+                .ok_or_else(|| ImportError::new("EGL device has no CUDA device"))?,
+        };
         let device = hw_device(
             ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_CUDA,
             Some(&ordinal.to_string()),
@@ -435,13 +456,9 @@ impl CudaImporter {
             (cuda_ctx, stream)
         };
         nyxov_core::debug::vram_step("cuda-ctx");
-        let vk = if std::env::var_os("NYXOV_VK_COPY").is_none_or(|v| v != "0") {
-            open_vk(&cuda, &device)
-                .inspect_err(|e| log::warn!("Vulkan copy not available: {e}, using GL"))
-                .ok()
-        } else {
-            None
-        };
+        let vk = vk
+            .map(|(_, d)| VkCopy::open(d, CudaMemoryApi::new(&cuda, &device)?))
+            .and_then(off_with_warning);
         let mut out = Self {
             cuda,
             event: None,
@@ -449,7 +466,7 @@ impl CudaImporter {
             size: (0, 0),
             rgb: None,
             resource: std::ptr::null_mut(),
-            display,
+            ordinal,
             gl: None,
             device,
             cuda_ctx,
@@ -466,7 +483,7 @@ impl CudaImporter {
     /// Makes the GL context when there is none.
     fn open_gl(&mut self) -> Result<&mut Gl, ImportError> {
         if self.gl.is_none() {
-            let mut gl = Gl::new(self.display.clone())?;
+            let mut gl = Gl::new(Display::open(DeviceMatch::Cuda(Some(self.ordinal)))?)?;
             nyxov_core::debug::vram_step("gl-ctx");
             self.nv12 = self.nv12
                 && gl
@@ -478,14 +495,13 @@ impl CudaImporter {
         Ok(self.gl.as_mut().expect("GL is open"))
     }
 
-    /// The modifiers for the copy engine, then those that only GL can read
-    /// (the compressed ones). Without the copy engine all are in the first
-    /// list.
-    pub(super) fn modifiers(&mut self, fourcc: u32) -> (Vec<u64>, Vec<u64>) {
-        let all = self.display.modifiers(fourcc);
-        match &mut self.vk {
-            Some(vk) => all.into_iter().partition(|&m| vk.can_copy(fourcc, m)),
-            None => (all, Vec::new()),
+    /// The modifiers to offer. With the copy engine, those that Vulkan can
+    /// copy from; GL can read them too.
+    pub(super) fn modifiers(&self, fourcc: u32) -> Vec<u64> {
+        match (&self.vk, &self.gl) {
+            (Some(vk), _) => vk.modifiers(fourcc),
+            (None, Some(gl)) => gl.display().modifiers(fourcc),
+            (None, None) => Vec::new(),
         }
     }
 
@@ -841,7 +857,7 @@ mod tests {
         use std::time::{Duration, Instant};
         let (w, h) = (1920, 1080);
         let mut raw = open_path("GL NV12");
-        let b = gpu_buffer(w, h, &raw.modifiers(XRGB8888).0);
+        let b = gpu_buffer(w, h, &raw.modifiers(XRGB8888));
         let buf = dmabuf(&b, w, h);
         for seed in 1..20 {
             raw.open_gl()
@@ -911,6 +927,7 @@ mod tests {
             assert!(imp.vk.is_some());
         } else {
             imp.vk = None;
+            imp.open_gl().unwrap();
             imp.nv12 = path == "GL NV12";
         }
         imp
@@ -923,9 +940,14 @@ mod tests {
     fn vulkan_copy_gives_the_pixels_of_gl() {
         let mut gl = open_path("GL RGB");
         let mut vk = open_path("Vulkan copy");
-        let (first, costly) = vk.modifiers(XRGB8888);
-        println!("copy engine {first:#x?}, GL only {costly:#x?}");
+        let first = vk.modifiers(XRGB8888);
+        let egl = gl.modifiers(XRGB8888);
+        println!("Vulkan {first:#x?}, EGL {egl:#x?}");
         assert!(!first.is_empty());
+        for fourcc in [b"XR24", b"AR24", b"XB24", b"AB24"].map(|f| u32::from_le_bytes(*f)) {
+            let egl = gl.modifiers(fourcc);
+            assert!(vk.modifiers(fourcc).iter().all(|m| egl.contains(m)));
+        }
         for modifier in first {
             for (w, h) in [(1920, 1080), (1366, 768)] {
                 let b = gpu_buffer(w, h, &[modifier]);
@@ -962,11 +984,13 @@ mod tests {
     /// and the copy engine stays for the next stream.
     #[test]
     #[ignore = "needs an NVIDIA GPU"]
-    fn costly_modifiers_go_through_gl() {
+    fn compressed_buffers_go_through_gl() {
         let mut imp = open_path("Vulkan copy");
-        let (first, costly) = imp.modifiers(XRGB8888);
-        let b = gpu_buffer(1920, 1080, &costly);
-        assert!(costly.contains(&b.2));
+        let first = imp.modifiers(XRGB8888);
+        let mut compressed = open_path("GL RGB").modifiers(XRGB8888);
+        compressed.retain(|m| !first.contains(m));
+        let b = gpu_buffer(1920, 1080, &compressed);
+        assert!(compressed.contains(&b.2));
         let (f, _) = imp
             .import(&dmabuf(&b, 1920, 1080), 1920, 1080, false)
             .unwrap();
@@ -988,7 +1012,7 @@ mod tests {
         let c = nvenc_candidates();
         for out in [(1920, 1080), (1365, 767)] {
             let mut imp = open_path("Vulkan copy");
-            let (modifiers, _) = imp.modifiers(XRGB8888);
+            let modifiers = imp.modifiers(XRGB8888);
             let mut enc: Option<crate::Encoder> = None;
             let (mut n, mut packets) = (0, 0);
             for (step, (w, h), fourcc) in [
@@ -1070,7 +1094,7 @@ mod tests {
             }
         }
         let mut imp = open_path(path);
-        let b = gpu_buffer(w, h, &imp.modifiers(XRGB8888).0);
+        let b = gpu_buffer(w, h, &imp.modifiers(XRGB8888));
         let buf = dmabuf(&b, w, h);
         imp.open_gl().unwrap().fill(&buf, rgba).unwrap();
         let (frame, _) = imp.import(&buf, w, h, false).unwrap();
@@ -1226,7 +1250,7 @@ mod tests {
         let (w, h) = (1920, 1080);
         for path in ["GL NV12", "GL RGB", "Vulkan copy"] {
             let mut imp = open_path(path);
-            let b = gpu_buffer(w, h, &imp.modifiers(XRGB8888).0);
+            let b = gpu_buffer(w, h, &imp.modifiers(XRGB8888));
             let buf = dmabuf(&b, w, h);
             for pause in [0, 16] {
                 let mut times: Vec<Duration> = (0..200)
@@ -1289,7 +1313,7 @@ mod tests {
     fn nv12_covers_odd_and_scaled_sizes_and_rgb_still_works() {
         let mut imp = open_path("GL NV12");
         assert!(imp.nv12, "NV12 is the default");
-        let (modifiers, _) = imp.modifiers(XRGB8888);
+        let modifiers = imp.modifiers(XRGB8888);
         for (src, out, want) in [
             ((1920, 1080), (1920, 1080), (1920, 1080)),
             ((1365, 767), (1365, 767), (1364, 766)),
