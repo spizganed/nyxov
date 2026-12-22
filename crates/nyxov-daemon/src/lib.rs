@@ -896,7 +896,8 @@ impl Daemon {
         let me = self.me.clone();
         let on_error: record::OnError = Box::new(move |e| {
             if let Some(d) = me.upgrade() {
-                d.cue_error(&format!("Recording stopped: {e}"));
+                let e = e.to_string();
+                d.warn(true, move || (t("Recording stopped"), e));
             }
         });
         *rec = Some(
@@ -1221,6 +1222,12 @@ impl Daemon {
     pub(crate) fn cue_error(&self, reason: &str) {
         let reason = reason.to_string();
         self.warn(true, move || (t("Clip failed"), reason));
+    }
+
+    /// A key or the tray could not start a recording. No sound: these have
+    /// none. An IPC client shows the error itself.
+    pub(crate) fn warn_not_recording(&self, reason: String) {
+        self.warn(false, move || (t("Recording did not start"), reason));
     }
 
     /// Show a warning in the background: a desktop notification with the
@@ -1673,6 +1680,7 @@ pub fn run(listener: &IpcListener, daemon: &Arc<Daemon>, desktop: bool) {
         let toggle_recording = action("nyxov-hotkey-record", |d| {
             if let Err(e) = d.toggle_recording() {
                 log::warn!("hotkey record: {e}");
+                d.warn_not_recording(e);
             }
         });
         let keys = &daemon.config.hotkey;
@@ -1922,6 +1930,50 @@ mod tests {
         d.reconcile();
         let body = "Nothing is being recorded until this is fixed: no profile \"x\"";
         assert_eq!(*lock(&d.warned), [("Capture stopped", body.to_string())]);
+    }
+
+    #[test]
+    fn a_recording_that_cannot_write_warns_once_with_the_reason() {
+        let tmp = tempfile::tempdir().unwrap();
+        // A file where the clip folder should go.
+        let dir = tmp.path().join("clips");
+        std::fs::write(&dir, b"x").unwrap();
+        let d = synthetic_daemon(Config {
+            save_dir: dir.clone(),
+            ..Config::default()
+        });
+        d.start_recording().unwrap();
+        d.reconcile();
+        let end = Instant::now() + Duration::from_secs(20);
+        while d.recording() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!d.recording());
+        d.shutdown();
+        let w = lock(&d.warned);
+        assert_eq!(w.len(), 1, "{w:?}");
+        assert_eq!(w[0].0, "Recording stopped");
+        let reason = format!("cannot create {}", dir.display());
+        assert!(w[0].1.starts_with(&reason), "{w:?}");
+    }
+
+    #[test]
+    fn a_normal_recording_end_is_silent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = synthetic_daemon(Config {
+            save_dir: tmp.path().to_path_buf(),
+            ..Config::default()
+        });
+        d.start_recording().unwrap();
+        d.reconcile();
+        let end = Instant::now() + Duration::from_secs(20);
+        while d.status().recording_path.is_none() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(d.status().recording_path.is_some());
+        d.stop_recording();
+        d.shutdown();
+        assert!(lock(&d.warned).is_empty(), "{:?}", lock(&d.warned));
     }
 
     #[test]

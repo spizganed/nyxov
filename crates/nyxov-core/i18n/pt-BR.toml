@@ -728,3 +728,4 @@
 "A save, shrink or upload is still running. Closing stops it, and its result is lost." = "Um salvamento, uma redução ou um envio ainda está em andamento. Fechar interrompe o processo, e o resultado se perde."
 "Nothing is being recorded. Nyxov keeps trying. Run nyxov doctor to find the cause." = "Nada está sendo gravado. O Nyxov continua tentando. Execute nyxov doctor para encontrar a causa."
 "Nothing is being recorded until this is fixed: {0}" = "Nada será gravado até que isto seja corrigido: {0}"
+"Recording did not start" = "A gravação não começou"

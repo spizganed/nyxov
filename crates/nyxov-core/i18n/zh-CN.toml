@@ -728,3 +728,4 @@
 "A save, shrink or upload is still running. Closing stops it, and its result is lost." = "保存、压缩或上传仍在进行。关闭会将其停止，结果将丢失。"
 "Nothing is being recorded. Nyxov keeps trying. Run nyxov doctor to find the cause." = "当前没有录制任何内容。Nyxov 会继续重试。请运行 nyxov doctor 查找原因。"
 "Nothing is being recorded until this is fixed: {0}" = "解决此问题之前不会录制任何内容：{0}"
+"Recording did not start" = "录制未能开始"

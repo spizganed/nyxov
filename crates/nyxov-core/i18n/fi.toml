@@ -728,3 +728,4 @@
 "A save, shrink or upload is still running. Closing stops it, and its result is lost." = "Tallennus, pienennys tai lähetys on vielä käynnissä. Sulkeminen pysäyttää sen, ja tulos menetetään."
 "Nothing is being recorded. Nyxov keeps trying. Run nyxov doctor to find the cause." = "Mitään ei tallenneta. Nyxov yrittää edelleen. Selvitä syy komennolla nyxov doctor."
 "Nothing is being recorded until this is fixed: {0}" = "Mitään ei tallenneta, ennen kuin tämä on korjattu: {0}"
+"Recording did not start" = "Tallennus ei käynnistynyt"

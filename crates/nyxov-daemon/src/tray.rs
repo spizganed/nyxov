@@ -304,6 +304,7 @@ fn run(daemon: &Arc<Daemon>) {
                 std::thread::spawn(move || {
                     if let Err(e) = d.toggle_recording() {
                         log::warn!("tray record: {e}");
+                        d.warn_not_recording(e);
                     }
                 });
                 next_update = Instant::now();

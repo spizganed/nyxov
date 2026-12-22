@@ -728,3 +728,4 @@
 "A save, shrink or upload is still running. Closing stops it, and its result is lost." = "保存、圧縮、アップロードのいずれかがまだ実行中です。閉じると中止され、結果は失われます。"
 "Nothing is being recorded. Nyxov keeps trying. Run nyxov doctor to find the cause." = "現在、何も録画されていません。Nyxov は再試行を続けます。原因を調べるには nyxov doctor を実行してください。"
 "Nothing is being recorded until this is fixed: {0}" = "この問題が解決するまで何も録画されません: {0}"
+"Recording did not start" = "録画を開始できませんでした"

@@ -728,3 +728,4 @@
 "A save, shrink or upload is still running. Closing stops it, and its result is lost." = "Сохранение, сжатие или загрузка ещё выполняется. При закрытии процесс остановится, а результат будет потерян."
 "Nothing is being recorded. Nyxov keeps trying. Run nyxov doctor to find the cause." = "Запись не идёт. Nyxov продолжает попытки. Запустите nyxov doctor, чтобы найти причину."
 "Nothing is being recorded until this is fixed: {0}" = "Запись не идёт, пока это не исправлено: {0}"
+"Recording did not start" = "Запись не началась"

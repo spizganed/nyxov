@@ -728,3 +728,4 @@
 "A save, shrink or upload is still running. Closing stops it, and its result is lost." = "Ukládání, zmenšování nebo nahrávání stále běží. Zavřením se zastaví a jeho výsledek se ztratí."
 "Nothing is being recorded. Nyxov keeps trying. Run nyxov doctor to find the cause." = "Nic se nenahrává. Nyxov to zkouší dál. Příčinu najdete pomocí nyxov doctor."
 "Nothing is being recorded until this is fixed: {0}" = "Dokud se toto neopraví, nic se nenahrává: {0}"
+"Recording did not start" = "Nahrávání se nespustilo"
