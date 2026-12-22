@@ -18,13 +18,16 @@ How to read this page:
 | X11 capture, 1080p60, CPU | 21 % | about 7 % |
 | Frame pacer on a 165 Hz monitor, daemon CPU | 6.7 to 8.6 % | 2.4 % |
 | Windows capture with WGC instead of DXGI, FPS cost in CS2 | -15.7 % | -8.6 % |
+| Linux capture on the copy engine of the NVIDIA card, FPS cost in CS2 | -7.3 % | -3.5 % |
 | Lost frames on a 165 Hz screen, 20 s test | 372 | 0 |
 
 ## Capture
 
 ### Linux
 
-- **Frames stay on the GPU** (`nyxov-capture`, `nyxov-encode::gpu`). The portal hands over DMA-BUF frames. On NVIDIA they go through EGL into CUDA and straight to NVENC. On AMD and Intel the path is DRM PRIME and VA-API (not tested yet on hardware). Why: a CPU copy of every frame costs time, and some compositors offer no shared memory. Effect: (not measured yet as a separate A/B).
+- **Frames stay on the GPU** (`nyxov-capture`, `nyxov-encode::gpu`). The portal hands over DMA-BUF frames. On NVIDIA they go through Vulkan and CUDA straight to NVENC. On AMD and Intel the path is DRM PRIME and VA-API (not tested yet on hardware). Why: a CPU copy of every frame costs time, and some compositors offer no shared memory. Effect: (not measured yet as a separate A/B).
+- **The copy engine copies the frames, not the graphics engine** (`nyxov-encode::gpu::vkcopy`, NVIDIA). The GL pass and the CUDA copy took the graphics engine from the game 60 times a second. Now a transfer-only Vulkan queue copies the frame, and NVENC converts the colours. CS2 on KDE, 30 s flights, 2 passes each (2026-12-22, `cs2-1222-1946`): -3.5 % FPS, before -7.3 %. CPU 3.6 instead of 4.4 % of a core, 0 dropped frames. It took more memory: video memory 126 instead of 120 MiB, RAM 378 instead of 358 MB. Since that run the NVIDIA driver loads without the Vulkan loader, and EGL and GL only when a frame needs them. A test program that opens the importer now takes 4 to 17 MB less than with the GL path (PSS: it depends on what else on the desktop uses the same libraries). The recorder: (not measured yet).
+- **NVENC gets the frame before we wait for the GPU** (`nyxov-daemon`, NVIDIA through GL). The wait for the CUDA copy came between the copy and the encoder. Now it comes after. Same round: -5.9 % FPS, before -7.3 %. This is the path for frames that need scaling.
 - **The CUDA copy has its own stream** (`nyxov-encode::gpu::cuda`). `cuMemcpy2DAsync` on a non-blocking stream waits for that stream only, not for the encode work in flight. Effect: (not measured yet).
 - **Wait for the GPU before dropping a frame** (`nyxov-capture`). KWin on NVIDIA hands over buffers before the GPU finished them. A 20 s test on a 165 Hz screen went from 372 drops and 830 of 1200 unique frames to 0 drops and 1196 of 1200 (commit 3fcaeab). The test waited 3 ms at most. Now it is 20 ms.
 - **X11: BGRA straight to NVENC, XDamage, shared frame buffers** (`nyxov-capture::x11`). About 7 % CPU instead of 21 % at 1080p60 with a moving window (commit cb66de6).
@@ -102,6 +105,7 @@ Linux, 1080p60 H.264 in a window, CPU as a share of one core ([all numbers](BENC
 
 - **`scale_d3d11` for the Windows player** (commit 74d3815). On NVIDIA, FFmpeg could not create the filter's output textures, even as plain render targets (`E_INVALIDARG`). The player calls the D3D11 video processor itself, with swscale as the fallback.
 - **gpui-fast PRs #269 and #270.** A tie in an A B B A test: 1080p full screen 13.6 vs 13.6 %, window 7.0 vs 7.0 % ([numbers](BENCHMARKS.md#gpui-fast-prs-269-and-270)).
+- **A low priority GL context for the import** (`EGL_IMG_context_priority`). The NVIDIA driver accepts it, but CS2 lost as many FPS as before (`cs2-1222-1946`).
 - **NVIDIA-only EGL vendor** (commit e83430f, reverted in 337df9c). Loading only NVIDIA's EGL kept Mesa's libraries (about 7 MB) out of the daemon, but NVIDIA's EGL then mapped more of its own. Private memory 295 to 296 MB (no change), PSS 308 to 324 MB (worse), RSS 389 to 360 MB.
 
 ## Open ideas

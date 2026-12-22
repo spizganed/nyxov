@@ -30,7 +30,7 @@ Two processes share the work. The daemon (`nyxov-daemon`) has no window and does
 | Linux, X11 | MIT-SHM, with RandR to pick the monitor |
 | Windows | Windows.Graphics.Capture, with DXGI Desktop Duplication as the fallback. Frames are Direct3D 11. |
 
-On Linux, `nyxov-encode::gpu` hands the DMA-BUF frames to the encoder: CUDA and EGL for NVIDIA, VA-API for AMD and Intel. The libraries load with `dlopen`.
+On Linux, `nyxov-encode::gpu` hands the DMA-BUF frames to the encoder: Vulkan and CUDA for NVIDIA (EGL when a frame needs scaling), VA-API for AMD and Intel. The libraries load with `dlopen`.
 
 Hotkeys use the GlobalShortcuts portal on Wayland, `XGrabKey` on X11 and `RegisterHotKey` on Windows. evdev is an option on Linux.
 
