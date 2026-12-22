@@ -10,6 +10,8 @@ use ff::format::Pixel;
 use ff::frame;
 use ffmpeg_next as ff;
 
+use crate::gpu::{self, BufRef};
+
 /// The GPU decoder API that a decoder uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HwDecode {
@@ -82,9 +84,18 @@ unsafe extern "C" fn pick_hw_format(
 /// Returns the hardware pixel format, or `None` if the codec or the system
 /// cannot use `api`.
 pub fn attach_hw(ctx: &mut codec::context::Context, api: HwDecode) -> Option<Pixel> {
+    attach_device(ctx, api, None)
+}
+
+/// [`attach_hw`] on `device` (of the type of `api`), or on a new device.
+fn attach_device(
+    ctx: &mut codec::context::Context,
+    api: HwDecode,
+    device: Option<BufRef>,
+) -> Option<Pixel> {
     // SAFETY: `ctx` is a valid, unopened codec context that we own. The
-    // config list of the codec is static. The device reference that we
-    // create is moved into the context (it frees it) or freed here.
+    // config list of the codec is static. The device reference is moved
+    // into the context, which frees it.
     unsafe {
         let raw = ctx.as_mut_ptr();
         let codec = ffi::avcodec_find_decoder((*raw).codec_id);
@@ -104,35 +115,50 @@ pub fn attach_hw(ctx: &mut codec::context::Context, api: HwDecode) -> Option<Pix
             }
         }
         let format = format?;
-        let mut device: *mut ffi::AVBufferRef = std::ptr::null_mut();
-        let rc = ffi::av_hwdevice_ctx_create(
-            &mut device,
-            api.device_type(),
-            std::ptr::null(),
-            std::ptr::null_mut(),
-            0,
-        );
-        if rc < 0 || device.is_null() {
-            return None;
-        }
-        (*raw).hw_device_ctx = device;
+        let device = match device {
+            Some(d) => d,
+            None => gpu::hw_device(api.device_type(), None, &[]).ok()?,
+        };
+        (*raw).hw_device_ctx = device.into_raw();
         (*raw).opaque = format as c_int as isize as *mut c_void;
         (*raw).get_format = Some(pick_hw_format);
         Some(Pixel::from(format))
     }
 }
 
+/// The CUDA device of the open encoder `enc`, if it has one.
+fn cuda_device_of(enc: &ff::encoder::Video) -> Option<BufRef> {
+    // SAFETY: `enc` owns a valid codec context. A non-null `hw_device_ctx`
+    // is a valid reference to an `AVHWDeviceContext`; `av_buffer_ref` makes
+    // a new one.
+    unsafe {
+        let device = (*enc.as_ptr()).hw_device_ctx;
+        if device.is_null()
+            || (*(*device).data.cast::<ffi::AVHWDeviceContext>()).type_
+                != ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_CUDA
+        {
+            return None;
+        }
+        BufRef::from_raw(ffi::av_buffer_ref(device))
+    }
+}
+
 /// Open a video decoder for `vst`, trying each hardware API in `hw` before
-/// falling back to software decoding.
+/// falling back to software decoding. NVDEC shares the CUDA device of `enc`:
+/// a CUDA context of its own costs VRAM.
 pub fn open_video_decoder(
     vst: &format::stream::Stream<'_>,
     hw: &[HwDecode],
+    enc: &ff::encoder::Video,
 ) -> Result<(ff::decoder::Video, Option<(HwDecode, Pixel)>), ff::Error> {
     for &api in hw {
         let Ok(mut ctx) = codec::context::Context::from_parameters(vst.parameters()) else {
             continue;
         };
-        if let Some(format) = attach_hw(&mut ctx, api) {
+        let shared = (api == HwDecode::Cuda)
+            .then(|| cuda_device_of(enc))
+            .flatten();
+        if let Some(format) = attach_device(&mut ctx, api, shared) {
             let mut dec = ctx.decoder();
             dec.set_packet_time_base(vst.time_base());
             if let Ok(video) = dec.video() {

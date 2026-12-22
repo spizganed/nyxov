@@ -894,7 +894,8 @@ impl<'a> VideoPipe<'a> {
         window_ns: Option<(i64, i64)>,
         out_index: usize,
     ) -> Result<Self, EncodeError> {
-        let (dec, hw) = crate::hwdec::open_video_decoder(vst, &crate::hwdec::HwDecode::order())?;
+        let (dec, hw) =
+            crate::hwdec::open_video_decoder(vst, &crate::hwdec::HwDecode::order(), &enc)?;
         let coded = (dec.width(), dec.height());
         let (width, height) = (enc.width(), enc.height());
         Ok(Self {
@@ -939,7 +940,8 @@ impl<'a> VideoPipe<'a> {
         to_ns: i64,
         out_offset_ns: i64,
     ) -> Result<(), EncodeError> {
-        let (dec, hw) = crate::hwdec::open_video_decoder(vst, &crate::hwdec::HwDecode::order())?;
+        let (dec, hw) =
+            crate::hwdec::open_video_decoder(vst, &crate::hwdec::HwDecode::order(), &self.enc)?;
         self.dec = dec;
         self.hw = hw;
         self.in_tb = vst.time_base();
@@ -1372,40 +1374,55 @@ pub(crate) fn open_video(
     upload: Option<&BufRef>,
     tags: ColorTags,
 ) -> Result<encoder::Video, ff::Error> {
-    let codec = encoder::find_by_name(c.encoder).ok_or(ff::Error::EncoderNotFound)?;
-    let mut enc = codec::context::Context::new_with_codec(codec)
-        .encoder()
-        .video()?;
-    enc.set_width(width);
-    enc.set_height(height);
-    match upload {
-        Some(frames) => {
-            enc.set_format(Pixel::VAAPI);
-            let r = frames
-                .new_ref()
-                .map_err(|_| ff::Error::from(ff::ffi::AVERROR(ff::ffi::ENOMEM)))?;
-            // SAFETY: the context is valid and not open. It takes ownership
-            // of the new reference and frees it on close.
-            unsafe { (*enc.as_mut_ptr()).hw_frames_ctx = r.into_raw() };
-        }
-        None => {
-            enc.set_format(fmt);
-            if let Some(d) = gpu::adapter_device(c.backend) {
-                // SAFETY: the context is valid and not open. It takes
-                // ownership of the reference and frees it on close.
-                unsafe { (*enc.as_mut_ptr()).hw_device_ctx = d.into_raw() };
+    let open = |device: Option<BufRef>| {
+        let codec = encoder::find_by_name(c.encoder).ok_or(ff::Error::EncoderNotFound)?;
+        let mut enc = codec::context::Context::new_with_codec(codec)
+            .encoder()
+            .video()?;
+        enc.set_width(width);
+        enc.set_height(height);
+        match upload {
+            Some(frames) => {
+                enc.set_format(Pixel::VAAPI);
+                let r = frames
+                    .new_ref()
+                    .map_err(|_| ff::Error::from(ff::ffi::AVERROR(ff::ffi::ENOMEM)))?;
+                // SAFETY: the context is valid and not open. It takes ownership
+                // of the new reference and frees it on close.
+                unsafe { (*enc.as_mut_ptr()).hw_frames_ctx = r.into_raw() };
+            }
+            None => {
+                enc.set_format(fmt);
+                if let Some(d) = device {
+                    // SAFETY: the context is valid and not open. It takes
+                    // ownership of the reference and frees it on close.
+                    unsafe { (*enc.as_mut_ptr()).hw_device_ctx = d.into_raw() };
+                }
             }
         }
+        tags.apply(&mut enc);
+        enc.set_time_base(ENC_TB);
+        enc.set_frame_rate(Some(fps));
+        enc.set_flags(codec::Flags::GLOBAL_HEADER);
+        let mut dict = Dictionary::new();
+        for (k, v) in options {
+            dict.set(k, v);
+        }
+        enc.open_with(dict)
+    };
+    if cfg!(target_os = "linux") && c.backend == Backend::Nvenc {
+        // The decoder of the job shares this CUDA device (see
+        // `open_video_decoder`). Without it, NVENC makes its own context on
+        // the first GPU that can do the job.
+        match gpu::hw_device(ff::ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_CUDA, None, &[])
+            .map_err(|e| e.to_string())
+            .and_then(|d| open(Some(d)).map_err(|e| e.to_string()))
+        {
+            Ok(enc) => return Ok(enc),
+            Err(e) => log::debug!("{} on a shared CUDA device: {e}", c.encoder),
+        }
     }
-    tags.apply(&mut enc);
-    enc.set_time_base(ENC_TB);
-    enc.set_frame_rate(Some(fps));
-    enc.set_flags(codec::Flags::GLOBAL_HEADER);
-    let mut dict = Dictionary::new();
-    for (k, v) in options {
-        dict.set(k, v);
-    }
-    enc.open_with(dict)
+    open(gpu::adapter_device(c.backend))
 }
 
 /// Progress of the job: the span of the current pass in 0..1.
