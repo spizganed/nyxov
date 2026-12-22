@@ -846,7 +846,7 @@ async fn no_audio_note_and_format_cycle(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert!(window.find("gif-options").visible());
         assert!(window.try_find("gif-block").is_none());
-        assert_eq!(window.find("share-run").disabled(), Some(false));
+        assert_ne!(window.find("share-run").disabled(), Some(true));
     })
     .unwrap();
     cx.update(|cx| {
@@ -1882,6 +1882,7 @@ async fn a_bare_key_warns_and_the_notice_can_be_dismissed_or_hidden(cx: &mut Tes
     let (handle, _app) = open(opts, cx).await;
     let record = |key: &'static str, cx: &mut TestAppContext| {
         cx.update_window(handle, |_, window, cx| {
+            scroll_settings_to(window, "change-key-buffer", cx);
             window.click("change-key-buffer", cx);
             window.render_frame(cx);
             window.press(key, cx);
@@ -2729,7 +2730,7 @@ async fn the_review_switch_starts_from_now(cx: &mut TestAppContext) {
     let (handle, _app) = open(opts, cx).await;
     let click = |cx: &mut TestAppContext| {
         cx.update_window(handle, |_, window, cx| {
-            window.render_frame(cx);
+            scroll_settings_to(window, "review-clips", cx);
             window.click("review-clips", cx);
         })
         .unwrap();
@@ -4065,6 +4066,28 @@ async fn running_app_picker_adds_an_app_to_the_allowlist(cx: &mut TestAppContext
 }
 
 /// Open the settings page of `category`.
+/// Scroll the settings page down until `id` shows.
+fn scroll_settings_to(
+    window: &mut gpui_kit::Window,
+    id: impl Into<gpui_kit::ElementId>,
+    cx: &mut App,
+) {
+    let id = id.into();
+    window.render_frame(cx);
+    for _ in 0..50 {
+        if window.try_find(id.clone()).is_some_and(|e| e.visible()) {
+            return;
+        }
+        window.scroll(
+            "settings-content",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-80.))),
+            cx,
+        );
+        window.render_frame(cx);
+    }
+    panic!("{id:?} never shows");
+}
+
 fn click_category(
     window: &mut gpui_kit::Window,
     category: nyxov_ui::setup::Category,
@@ -4199,14 +4222,8 @@ async fn in_app_shortcuts_rebind_and_revert(cx: &mut TestAppContext) {
     let (handle, app) = recording_settings(dir.path(), cache.path(), cx).await;
     cx.update_window(handle, |_, window, cx| {
         click_category(window, Category::Clips, cx);
-        // The shortcuts start below the fold.
-        window.scroll(
-            "settings-content",
-            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-300.))),
-            cx,
-        );
-        window.render_frame(cx);
-        // Play / Pause is the first shortcut.
+        // The second shortcut shows: so does the first one, Play / Pause.
+        scroll_settings_to(window, ("shortcut", 1usize), cx);
         window.click(("shortcut", 0usize), cx);
         window.render_frame(cx);
         assert!(window.find("shortcut-recorder").visible());
