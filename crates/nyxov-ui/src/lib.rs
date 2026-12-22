@@ -19,6 +19,7 @@ pub mod media;
 pub mod playback;
 pub mod prefs;
 pub mod pwapps;
+pub mod review;
 pub mod running;
 pub mod setup;
 pub mod thumbs;

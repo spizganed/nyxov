@@ -777,3 +777,8 @@
 "Next marker" = "다음 마커"
 "Previous / next marker" = "이전 / 다음 마커"
 "Set a marker" = "마커 추가"
+"Review new clips" = "새 클립 검토"
+"Go through the clips saved from now on, one by one: keep, star or delete each with one key." = "지금부터 저장되는 클립을 하나씩 보면서 키 하나로 유지, 즐겨찾기 또는 삭제합니다."
+"Review ({0})" = "검토 ({0})"
+"Keep" = "유지"
+"{0} of {1}" = "{1}개 중 {0}번째"

@@ -777,3 +777,8 @@
 "Next marker" = "Další značka"
 "Previous / next marker" = "Předchozí / další značka"
 "Set a marker" = "Přidat značku"
+"Review new clips" = "Procházet nové klipy"
+"Go through the clips saved from now on, one by one: keep, star or delete each with one key." = "Projděte klipy uložené od této chvíle jeden po druhém: každý ponecháte, označíte hvězdičkou nebo smažete jednou klávesou."
+"Review ({0})" = "Projít ({0})"
+"Keep" = "Ponechat"
+"{0} of {1}" = "{0} z {1}"

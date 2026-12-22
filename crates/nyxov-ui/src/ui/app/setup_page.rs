@@ -23,6 +23,7 @@ impl NyxovApp {
             custom_titlebar: self.prefs.custom_titlebar,
             shortcuts: self.prefs.shortcuts.clone(),
             hidden_notices: self.prefs.hidden_notices.clone(),
+            review_clips: self.prefs.reviewed.is_some(),
         }
     }
 
@@ -128,6 +129,7 @@ impl NyxovApp {
                 self.prefs.hidden_notices = ids;
                 self.save_prefs();
             }
+            SetupEvent::ReviewClips(on) => self.set_review_clips(on),
             SetupEvent::MicDevice(device) => {
                 self.prefs.mic_device = device;
                 self.save_prefs();
@@ -206,6 +208,7 @@ impl NyxovApp {
         if all {
             self.prefs.updates = Default::default();
             self.prefs.shortcuts.clear();
+            self.set_review_clips(false);
             super::rebind_keys(&self.prefs.shortcuts, cx);
         }
         if self.opts.background {

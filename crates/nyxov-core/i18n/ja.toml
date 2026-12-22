@@ -777,3 +777,8 @@
 "Next marker" = "次のマーカー"
 "Previous / next marker" = "前 / 次のマーカー"
 "Set a marker" = "マーカーを付ける"
+"Review new clips" = "新しいクリップを確認"
+"Go through the clips saved from now on, one by one: keep, star or delete each with one key." = "これから保存されるクリップを 1 つずつ確認し、それぞれキー 1 つで残す、スターを付ける、削除することができます。"
+"Review ({0})" = "確認 ({0})"
+"Keep" = "残す"
+"{0} of {1}" = "{0}/{1}"

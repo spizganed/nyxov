@@ -550,6 +550,7 @@ When a warning shows:
 | `video_gpu.rs`, `video_gpu_win.rs` | the player's GPU path on Linux (CUDA to Vulkan) and Windows (D3D11) |
 | `playback.rs` | the preview audio |
 | `edit.rs` | the editor rules (pure): trim, estimate, Save rules, output names, error text |
+| `review.rs` | which clips are new for the review mode (pure) |
 | `files.rs` | clip file actions: Trash, restore, show in the file manager |
 | `daemon.rs` | IPC poll, Resume, Shrink, start of `nyxov-daemon`, and the footer text (pure) |
 | `autostart.rs` | the autostart entry |
@@ -591,6 +592,8 @@ When a warning shows:
 - `show_in_file_manager`: D-Bus `org.freedesktop.FileManager1.ShowItems` with `zbus`; `xdg-open` of the folder when the call fails.
 
 Delete moves the clip and selects the next one, or the one before it. The Clip page opens it, or goes back to the library when none is left. A toast "Clip moved to Trash" has Undo (`restore_clip`, then rescan and open). There is no confirm dialog.
+
+**Review mode** (off by default) runs on the Clip page with a bar on top (`ui/app/review.rs`). `review.rs` says which clips are new: `ui.toml` `reviewed` keeps, per clip folder, a start time and the names decided since. Only names that Nyxov gives count, so edits, shrunk and renamed files do not.
 
 ### The Clip page
 

@@ -777,3 +777,8 @@
 "Next marker" = "下一個標記"
 "Previous / next marker" = "上一個 / 下一個標記"
 "Set a marker" = "加入標記"
+"Review new clips" = "檢視新片段"
+"Go through the clips saved from now on, one by one: keep, star or delete each with one key." = "逐一檢視從現在起儲存的片段：用一個按鍵保留、加星號或刪除每個片段。"
+"Review ({0})" = "檢視 ({0})"
+"Keep" = "保留"
+"{0} of {1}" = "第 {0} 個，共 {1} 個"

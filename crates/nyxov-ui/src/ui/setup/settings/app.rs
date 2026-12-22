@@ -59,6 +59,7 @@ impl Setup {
                 cx,
             ));
         }
+        rows.push(self.review_row(look, cx));
         // Windows can delete for good on a drive without a Recycle Bin, and
         // a Flatpak app has no way to the Trash of the desktop.
         if cfg!(target_os = "linux") && self.opts.install != InstallKind::Flatpak {
@@ -89,6 +90,32 @@ impl Setup {
             ),
         ]);
         rows
+    }
+
+    /// "Review new clips" is in `ui.toml` and applies at once.
+    fn review_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+        let title = t("Review new clips");
+        let toggle = switch("review-clips", title, self.review_clips)
+            .on_click(cx.listener(|this, on: &bool, _, cx| this.set_review_clips(*on, cx)));
+        setting_row(
+            title,
+            Some(t("Go through the clips saved from now on, one by one: keep, star or delete each with one key.").into()),
+            self.with_revert(
+                toggle,
+                "review-clips",
+                self.review_clips,
+                |this, cx| this.set_review_clips(false, cx),
+                cx,
+            ),
+            look,
+        )
+        .into_any_element()
+    }
+
+    pub(in crate::ui::setup) fn set_review_clips(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.review_clips = on;
+        cx.emit(SetupEvent::ReviewClips(on));
+        cx.notify();
     }
 
     fn auto_delete_rows(&self, look: &Look, cx: &mut Context<Self>) -> [AnyElement; 3] {

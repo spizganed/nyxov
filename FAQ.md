@@ -7,7 +7,7 @@ Something broken? Look in [known issues](KNOWN_ISSUES.md) first.
 ## Contents
 
 - **[Getting started](#1-getting-started):** [Windows](#windows-quick-start) · [Linux](#linux-quick-start) · [where clips go](#where-are-my-clips) · [delete old clips](#can-nyxov-delete-old-clips-for-me) · [replay length](#how-long-is-the-replay) · [change the keys](#how-do-i-change-the-keys) · [save key per desktop](#how-do-i-set-the-save-key-on-my-desktop) · [turn off or uninstall](#how-do-i-turn-it-off-or-uninstall-it)
-- **[Recording and clips](#2-recording-and-clips):** [clip or full recording](#what-is-the-difference-between-saving-a-clip-and-a-full-recording) · [mark a moment](#can-i-mark-a-moment-in-a-long-recording) · [MP4 and MKV](#why-are-clips-mp4-and-recordings-mkv) · [only one game](#can-i-record-only-one-game) · [screen-share dialog](#why-does-it-ask-to-share-my-screen-on-linux) · [no overlays](#why-are-there-no-in-game-overlays) · [clips on kills](#can-nyxov-save-clips-on-kills-or-name-clips-after-the-game-event)
+- **[Recording and clips](#2-recording-and-clips):** [clip or full recording](#what-is-the-difference-between-saving-a-clip-and-a-full-recording) · [mark a moment](#can-i-mark-a-moment-in-a-long-recording) · [MP4 and MKV](#why-are-clips-mp4-and-recordings-mkv) · [only one game](#can-i-record-only-one-game) · [screen-share dialog](#why-does-it-ask-to-share-my-screen-on-linux) · [no overlays](#why-are-there-no-in-game-overlays) · [go through new clips](#can-i-go-through-my-new-clips-quickly) · [clips on kills](#can-nyxov-save-clips-on-kills-or-name-clips-after-the-game-event)
 - **[Sound](#3-sound):** [microphone](#does-it-record-my-microphone) · [only one app](#can-i-record-only-one-apps-sound) · [silent clip](#why-is-my-clip-silent-or-missing-an-apps-sound)
 - **[Sharing and file size](#4-sharing-and-file-size):** [clip size](#how-big-is-a-clip) · [Discord](#how-do-i-share-a-clip-on-discord)
 - **[Performance](#5-performance-and-your-games):** [FPS cost](#does-it-slow-my-game) · [other recorders](#how-does-nyxov-compare-to-medal-the-nvidia-app-steelseries-gg-and-obs) · [NVIDIA profile file](#what-is-the-nvidia-profile-file-nyxov-writes-on-linux)
@@ -160,6 +160,10 @@ Because Wayland does not let apps read the screen without your permission. It is
 Overlays can trigger anti-cheat, so Nyxov stays out of your game. You hear a short sound when a clip is saved.
 
 There is also a notification for each saved clip, off by default: **Desktop notification on save** in Settings > Clips & Hotkeys (on Windows not tested yet). KDE [hides it while Nyxov records](KNOWN_ISSUES.md#linux). You can turn the sounds and the warnings off on the same page.
+
+### Can I go through my new clips quickly?
+
+Yes (from the next release on, not tested yet). Turn on **Review new clips** in Settings > Clips & Hotkeys. The library then shows **Review** when there are new clips. It plays them one by one: Enter keeps a clip, B stars it, Del moves it to the Trash (Ctrl+Z brings it back).
 
 ### Can Nyxov save clips on kills, or name clips after the game event?
 

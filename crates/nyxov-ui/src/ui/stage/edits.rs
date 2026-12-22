@@ -126,6 +126,10 @@ impl Stage {
         });
     }
 
+    pub fn can_undo(&self) -> bool {
+        self.editor.as_ref().is_some_and(|e| !e.undo.is_empty())
+    }
+
     /// Step all edits back (`redo` false) or forward through their history.
     pub fn undo_edit(&mut self, redo: bool, cx: &mut Context<Self>) {
         if self.clip_job().is_some() {

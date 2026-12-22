@@ -777,3 +777,8 @@
 "Next marker" = "Наступна мітка"
 "Previous / next marker" = "Попередня / наступна мітка"
 "Set a marker" = "Поставити мітку"
+"Review new clips" = "Переглядати нові кліпи"
+"Go through the clips saved from now on, one by one: keep, star or delete each with one key." = "Переглядайте по одному кліпи, збережені відтепер: залиште, позначте або видаліть кожен однією клавішею."
+"Review ({0})" = "Переглянути ({0})"
+"Keep" = "Залишити"
+"{0} of {1}" = "{0} з {1}"

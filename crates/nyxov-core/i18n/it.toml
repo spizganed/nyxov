@@ -777,3 +777,8 @@
 "Next marker" = "Marcatore successivo"
 "Previous / next marker" = "Marcatore precedente / successivo"
 "Set a marker" = "Aggiungi un marcatore"
+"Review new clips" = "Rivedi le nuove clip"
+"Go through the clips saved from now on, one by one: keep, star or delete each with one key." = "Scorri una a una le clip salvate da ora in poi: tieni, aggiungi ai preferiti o elimina ciascuna con un tasto."
+"Review ({0})" = "Rivedi ({0})"
+"Keep" = "Tieni"
+"{0} of {1}" = "{0} di {1}"

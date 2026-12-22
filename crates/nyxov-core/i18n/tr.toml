@@ -777,3 +777,8 @@
 "Next marker" = "Sonraki işaret"
 "Previous / next marker" = "Önceki / sonraki işaret"
 "Set a marker" = "İşaret koy"
+"Review new clips" = "Yeni klipleri gözden geçir"
+"Go through the clips saved from now on, one by one: keep, star or delete each with one key." = "Bundan sonra kaydedilen klipleri tek tek gözden geçirin: her birini tek tuşla saklayın, yıldızlayın veya silin."
+"Review ({0})" = "Gözden geçir ({0})"
+"Keep" = "Sakla"
+"{0} of {1}" = "{0} / {1}"

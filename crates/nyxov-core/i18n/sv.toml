@@ -777,3 +777,8 @@
 "Next marker" = "Nästa markör"
 "Previous / next marker" = "Föregående / nästa markör"
 "Set a marker" = "Sätt en markör"
+"Review new clips" = "Gå igenom nya klipp"
+"Go through the clips saved from now on, one by one: keep, star or delete each with one key." = "Gå igenom klipp som sparas från och med nu, ett i taget: behåll, stjärnmärk eller ta bort varje klipp med en tangent."
+"Review ({0})" = "Gå igenom ({0})"
+"Keep" = "Behåll"
+"{0} of {1}" = "{0} av {1}"
