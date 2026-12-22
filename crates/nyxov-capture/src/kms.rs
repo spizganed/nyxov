@@ -34,7 +34,7 @@ use std::time::Duration;
 use ashpd::zbus;
 use crossbeam_channel::{Sender, TrySendError};
 use futures_util::StreamExt;
-use nyxov_kms_probe::{drm as ioc, wire};
+use nyxov_kms::{drm as ioc, wire};
 
 use crate::diagnostics::{BackendKind, BufferDataType, CapturePath, Diagnostics, PathDecision};
 use crate::formats::{DmaBufFormats, SCANOUT_FOURCCS};

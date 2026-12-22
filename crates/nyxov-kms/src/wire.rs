@@ -1,10 +1,26 @@
-//! The messages between the daemon and the probe: one fixed-size struct per
+//! The messages between the daemon and the helper: one fixed-size struct per
 //! packet of a `SOCK_SEQPACKET` socket, with the plane fds as `SCM_RIGHTS`.
 
 use std::io;
 use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 
-pub const VERSION: u32 = 2;
+/// Raise it with every change of the messages or of their meaning. The
+/// helper is a copy that only root can replace, so it can be older or newer
+/// than the daemon. The version stays the first field of both messages.
+pub const VERSION: u32 = 1;
+
+/// `Answer::status`: not the version of the helper.
+pub const WRONG_VERSION: i32 = libc::EPROTO;
+/// The helper has no right to read the screen: it is not set up.
+pub const NO_RIGHT: i32 = libc::EPERM;
+/// The terminal on the screen is not the one of the caller.
+pub const OTHER_TERMINAL: i32 = libc::EACCES;
+/// The plane shows nothing now.
+pub const NO_PICTURE: i32 = libc::ENOENT;
+/// Too many requests in this second.
+pub const TOO_MANY: i32 = libc::EAGAIN;
+/// A card or a plane that the helper does not give out.
+pub const BAD_REQUEST: i32 = libc::EINVAL;
 
 /// Asks for the picture that is now on `plane`.
 #[repr(C)]
@@ -21,7 +37,7 @@ pub struct Request {
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub struct Answer {
     pub version: u32,
-    /// 0, or an errno (then no fds). `ENOENT`: no picture now.
+    /// 0, or an errno (then no fds), see [`WRONG_VERSION`] and the next.
     pub status: i32,
     pub fb: u32,
     pub width: u32,
@@ -83,6 +99,7 @@ pub fn send<T: Message>(socket: BorrowedFd, msg: &T, fds: &[OwnedFd]) -> io::Res
 }
 
 /// Receives one message with its fds. `None`: the other end is closed.
+/// `InvalidData`: a message of another size, so of another version.
 pub fn recv<T: Message>(socket: BorrowedFd) -> io::Result<Option<(T, Vec<OwnedFd>)>> {
     let mut msg = T::default();
     let mut iov = libc::iovec {
@@ -126,7 +143,7 @@ pub fn recv<T: Message>(socket: BorrowedFd) -> io::Result<Option<(T, Vec<OwnedFd
         return Ok(None);
     }
     if n != size_of::<T>() || flags & (libc::MSG_TRUNC | libc::MSG_CTRUNC) != 0 {
-        return Err(io::Error::other("message of a wrong size"));
+        return Err(io::ErrorKind::InvalidData.into());
     }
     Ok(Some((msg, fds)))
 }
@@ -188,7 +205,8 @@ mod tests {
         );
         // A message of another size is an error, not a wrong value.
         send(a.as_fd(), &Request::default(), &[]).unwrap();
-        assert!(recv::<Answer>(b.as_fd()).is_err());
+        let e = recv::<Answer>(b.as_fd()).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::InvalidData);
         drop(a);
         assert!(recv::<Answer>(b.as_fd()).unwrap().is_none());
     }

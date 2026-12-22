@@ -1,8 +1,9 @@
-//! The DRM ioctls of the KMS capture (`drm.h`, `drm_mode.h`).
+//! The DRM ioctls of the direct capture (`drm.h`, `drm_mode.h`).
 
 use std::fs::File;
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
 
 #[repr(C)]
 #[derive(Default)]
@@ -158,6 +159,16 @@ pub unsafe fn ioctl<T>(card: &File, request: libc::Ioctl, arg: &mut T) -> io::Re
     }
 }
 
+/// The major number of DRM devices.
+const DRM_MAJOR: u32 = 226;
+/// `DRM_MODE_OBJECT_PLANE`
+pub const OBJECT_PLANE: u32 = 0xeeee_eeee;
+const CLIENT_CAP_ATOMIC: u64 = 3;
+/// Values of the plane property `type`.
+pub const PLANE_OVERLAY: u64 = 0;
+pub const PLANE_PRIMARY: u64 = 1;
+pub const PLANE_CURSOR: u64 = 2;
+
 /// Opens `/dev/dri/card<n>` and gives up DRM master at once: the first
 /// opener of a card without a master becomes master, and a compositor that
 /// starts later could not take it.
@@ -165,10 +176,61 @@ pub fn open_card(n: u32) -> io::Result<File> {
     let card = File::options()
         .read(true)
         .write(true)
+        .custom_flags(libc::O_NOFOLLOW)
         .open(format!("/dev/dri/card{n}"))?;
+    let m = card.metadata()?;
+    if !m.file_type().is_char_device() || m.rdev() != libc::makedev(DRM_MAJOR, n) {
+        return Err(io::Error::from_raw_os_error(libc::ENODEV));
+    }
     // SAFETY: the ioctl has no argument. It fails when we are not master.
     unsafe { libc::ioctl(card.as_raw_fd(), DROP_MASTER) };
     Ok(card)
+}
+
+/// Id and type of each plane. Turns the atomic properties on, which also
+/// shows the primary and cursor planes.
+pub fn planes(card: &File) -> io::Result<Vec<(u32, u64)>> {
+    let mut cap = SetClientCap {
+        capability: CLIENT_CAP_ATOMIC,
+        value: 1,
+    };
+    // SAFETY: the struct of this ioctl, without pointers.
+    unsafe { ioctl(card, SET_CLIENT_CAP, &mut cap) }?;
+    let mut ids = [0u32; 256];
+    let mut r = PlaneRes {
+        plane_id_ptr: ids.as_mut_ptr() as u64,
+        count_planes: ids.len() as u32,
+    };
+    // SAFETY: the struct of this ioctl; room for `count_planes` ids.
+    unsafe { ioctl(card, GETPLANERESOURCES, &mut r) }?;
+    let ids = ids.iter().take(r.count_planes as usize);
+    ids.map(|&id| Ok((id, plane_type(card, id)?))).collect()
+}
+
+fn plane_type(card: &File, plane: u32) -> io::Result<u64> {
+    let (mut ids, mut values) = ([0u32; 128], [0u64; 128]);
+    let mut r = ObjProperties {
+        props_ptr: ids.as_mut_ptr() as u64,
+        prop_values_ptr: values.as_mut_ptr() as u64,
+        count_props: ids.len() as u32,
+        obj_id: plane,
+        obj_type: OBJECT_PLANE,
+    };
+    // SAFETY: the struct of this ioctl; room for `count_props` values.
+    unsafe { ioctl(card, OBJ_GETPROPERTIES, &mut r) }?;
+    for (&prop_id, &value) in ids.iter().zip(&values).take(r.count_props as usize) {
+        let mut p = Property {
+            prop_id,
+            ..Default::default()
+        };
+        // SAFETY: the struct of this ioctl; with counts of 0 it writes
+        // through no pointer.
+        unsafe { ioctl(card, GETPROPERTY, &mut p) }?;
+        if p.name.starts_with(b"type\0") {
+            return Ok(value);
+        }
+    }
+    Err(io::Error::from_raw_os_error(libc::ENODATA))
 }
 
 /// A new DMA-BUF fd of the GEM `handle`.
