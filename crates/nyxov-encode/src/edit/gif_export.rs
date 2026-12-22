@@ -143,7 +143,12 @@ impl GifSink {
             .chunks(f.stride(0))
             .zip(self.shown.chunks_exact_mut(row))
         {
-            for (new, old) in new.chunks_exact(4).zip(old.chunks_exact_mut(4)) {
+            for (new, old) in new
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(old.as_chunks_mut::<4>().0)
+            {
                 let paint = first || (0..3).any(|c| new[c].abs_diff(old[c]) > KEEP);
                 painted.push(paint);
                 if paint {
@@ -210,14 +215,18 @@ fn quantize(pixels: &[u8]) -> (Vec<u8>, Vec<u8>) {
     let mut exact: HashMap<&[u8], u8> = HashMap::new();
     let mut palette = Vec::new();
     let mut colors = Vec::with_capacity(pixels.len() / 4);
-    for p in pixels.chunks_exact(4) {
+    for p in pixels.as_chunks::<4>().0 {
         let n = exact.len();
         let color = *exact.entry(p).or_insert(n as u8);
         if exact.len() > COLORS {
             // About 10 000 samples are enough to train the palette.
             let sample = (pixels.len() / 4 / 10_000).clamp(1, 10) as i32;
             let nq = NeuQuant::new(sample, COLORS, pixels);
-            let colors = pixels.chunks_exact(4).map(|p| nq.index_of(p) as u8);
+            let colors = pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|p| nq.index_of(p) as u8);
             return (nq.color_map_rgb(), colors.collect());
         }
         if exact.len() > n {
@@ -317,7 +326,12 @@ mod tests {
         let mut f = frame::Video::new(Pixel::RGBA, w, 4);
         let stride = f.stride(0);
         for row in f.data_mut(0).chunks_mut(stride) {
-            for (n, p) in row[..w as usize * 4].chunks_exact_mut(4).enumerate() {
+            for (n, p) in row[..w as usize * 4]
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .enumerate()
+            {
                 p.copy_from_slice(if n == x {
                     &[220, 0, 0, 255]
                 } else {
@@ -338,7 +352,13 @@ mod tests {
         let mut canvas = vec![0; usize::from(d.width()) * usize::from(d.height()) * 4];
         let mut all = Vec::new();
         while let Some(f) = d.read_next_frame().unwrap() {
-            for (new, old) in f.buffer.chunks_exact(4).zip(canvas.chunks_exact_mut(4)) {
+            for (new, old) in f
+                .buffer
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(canvas.as_chunks_mut::<4>().0)
+            {
                 if new[3] != 0 {
                     old.copy_from_slice(new);
                 }
@@ -407,7 +427,7 @@ mod tests {
         assert_eq!(frames.len(), 4);
         assert_eq!(frames.iter().map(|f| u32::from(f.0)).sum::<u32>(), 100);
         for (x, (_, canvas)) in frames.iter().enumerate() {
-            for (n, p) in canvas[..32].chunks_exact(4).enumerate() {
+            for (n, p) in canvas[..32].as_chunks::<4>().0.iter().enumerate() {
                 let want: &[u8] = if n == x {
                     &[220, 0, 0, 255]
                 } else {

@@ -212,7 +212,7 @@ impl Image {
             .size(self.width as u32, self.height as u32)
             .render_into(&mut mask, None);
         let [b, g, r, _] = color.to_le_bytes();
-        for (pixel, coverage) in self.pixels.chunks_exact_mut(4).zip(mask) {
+        for (pixel, coverage) in self.pixels.as_chunks_mut::<4>().0.iter_mut().zip(mask) {
             let a = f32::from(coverage) / 255.0 * alpha;
             for (old, new) in pixel.iter_mut().zip([b, g, r, 255]) {
                 *old = (f32::from(new) * a + f32::from(*old) * (1.0 - a)).round() as u8;
