@@ -47,7 +47,7 @@ sudo apt install ./nyxov_amd64.deb
 
 `apt` pulls all required runtime dependencies automatically.
 
-We tested this install in containers on Debian 12, 13 and testing, Ubuntu 24.04, 25.10 and 26.04 and Mint 22 (daemon with a synthetic source, save, shrink, `nyxov doctor`). On Ubuntu 24.04 with GNOME 46 (a virtual machine, CPU encoding) we also tested the real desktop: the screen-share dialog, capture with desktop and microphone tracks, a saved clip, and the next start without the dialog (restore token). On the other systems capture on a real desktop is not tested yet.
+We tested this install in containers on Debian 12, 13 and testing, Ubuntu 24.04, 25.10 and 26.04 and Mint 22 (daemon with a synthetic source, save, shrink, `nyxov doctor`). On Ubuntu 26.04 with GNOME 50 (a virtual machine) the first start, the keys of the desktop and the next start without a dialog work too. On Ubuntu 24.04 with GNOME 46 (a virtual machine, CPU encoding) we also tested the real desktop: the screen-share dialog, capture with desktop and microphone tracks, a saved clip, and the next start without the dialog (restore token). On the other systems capture on a real desktop is not tested yet.
 
 ### Fedora 40 to 45 (`.rpm`)
 

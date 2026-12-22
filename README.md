@@ -176,7 +176,7 @@ Both update themselves from inside the app. The AppImage runs on most distributi
 | Debian 12, 13 and testing, Ubuntu 24.04, 25.10 and 26.04, Linux Mint 22 | [`nyxov_amd64.deb`](https://github.com/spizganed/nyxov/releases/latest/download/nyxov_amd64.deb) | `sudo apt install ./nyxov_amd64.deb` |
 | Fedora 40 to 45 | [`nyxov.x86_64.rpm`](https://github.com/spizganed/nyxov/releases/latest/download/nyxov.x86_64.rpm) | `sudo dnf install ./nyxov.x86_64.rpm` |
 
-The Linux packages bundle Nyxov's own FFmpeg build, so you need no distribution FFmpeg or RPM Fusion. We tested install, a daemon with a synthetic source, save, shrink and `nyxov doctor` in containers on these distributions. Capture on a real desktop is tested on CachyOS and on Ubuntu 24.04 with GNOME 46 (in a virtual machine, so encoding on the CPU); not tested yet on the others. Other versions with glibc 2.36+ and PipeWire 0.3.65+ should work too (not tested yet).
+The Linux packages bundle Nyxov's own FFmpeg build, so you need no distribution FFmpeg or RPM Fusion. We tested install, a daemon with a synthetic source, save, shrink and `nyxov doctor` in containers on these distributions. Capture on a real desktop is tested on CachyOS and on Ubuntu 24.04 with GNOME 46 and Ubuntu 26.04 with GNOME 50 (in a virtual machine, so encoding on the CPU); not tested yet on the others. Other versions with glibc 2.36+ and PipeWire 0.3.65+ should work too (not tested yet).
 
 - **Arch:** there is no AUR package yet (AUR sign-ups are locked). This builds a pacman package from the latest release with its dependencies; run it again to update (install tested on CachyOS; update not tested yet):
   ```sh
