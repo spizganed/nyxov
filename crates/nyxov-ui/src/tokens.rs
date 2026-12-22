@@ -414,7 +414,7 @@ pub mod size {
     /// Time ruler above the timeline strip.
     pub const RULER: Rems = rems(1.5);
     /// Timeline thumbnail strip.
-    pub const STRIP: Rems = rems(5.5);
+    pub const STRIP: Rems = rems(4.5);
     /// Width of a trim handle.
     pub const HANDLE_W: Rems = rems(1.);
     /// Grip line inside a trim handle.

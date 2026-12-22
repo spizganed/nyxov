@@ -13,8 +13,8 @@ use gpui_kit::component::{IconName, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Context, CursorStyle, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement, Pixels, Rems,
-    StatefulInteractiveElement, Styled, StyledImage, canvas, div, img, relative, rems,
+    MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement, Pixels, StatefulInteractiveElement,
+    Styled, StyledImage, canvas, div, img, relative,
 };
 
 use super::{LivePart, Stage, reveal, tick_steps};
@@ -26,14 +26,6 @@ use crate::ui::widgets::Eased;
 
 /// Pointer travel in pixels before a press on a kept part slides it.
 const MOVE_SLOP: f32 = 3.0;
-/// Filmstrip height bounds. On tall windows the 16:9 picture cap leaves room
-/// below the video, which goes to a taller filmstrip and waveform instead of
-/// letterbox bars.
-const FILMSTRIP_MIN: Rems = rems(4.5);
-const FILMSTRIP_MAX: Rems = rems(9.0);
-/// Approximate vertical chrome around the picture and filmstrip (top bar,
-/// scrubber, transport row, ruler and timeline padding).
-const CHROME_H: Rems = rems(9.5);
 /// Bars of the waveform.
 pub(super) const WAVE_BARS: usize = 200;
 /// Share of the filmstrip height the loudest bar takes.
@@ -152,17 +144,7 @@ impl Stage {
         self.seek(self.position, cx);
     }
 
-    pub(super) fn render_timeline(
-        &self,
-        window: &gpui_kit::gpui::Window,
-        picture_max_h: Pixels,
-        look: &Look,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let rem = window.rem_size().as_f32();
-        let avail = window.viewport_size().height.as_f32() - CHROME_H.0 * rem;
-        let leftover = avail - picture_max_h.as_f32();
-        let strip_h = gpui_kit::px(leftover.clamp(FILMSTRIP_MIN.0 * rem, FILMSTRIP_MAX.0 * rem));
+    pub(super) fn render_timeline(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let Some(ed) = &self.editor else {
             return div().into_any_element();
         };
@@ -398,7 +380,7 @@ impl Stage {
         let strip = self
             .seek_control(div().id("strip"), look, cx)
             .rounded(size::RADIUS)
-            .h(strip_h)
+            .h(size::STRIP)
             .px(size::HANDLE_W)
             .when(ready, |el| {
                 el.cursor_pointer()
