@@ -71,6 +71,7 @@ The daemon listens on a Unix domain socket. Clients are `nyxov` and `nyxov-ui`. 
 - The daemon answers each request with one response. One connection can carry many requests. The daemon closes a connection that sends no request for 30 s or does not read an answer for 10 s. `ipc::reply_timeout` gives the client wait: 10 s, 120 s for `Clip` and `ClipLast`, no limit for `Shrink` (the job ends when the client leaves). `Resume` answers before the capture starts.
 - The daemon runs one thread for each client. State is behind a `Mutex`. `Clip` waits for the save and then answers.
 - At start, the daemon removes an old socket file only if no daemon answers on it. If a daemon answers, the new daemon logs one line and exits with code 0.
+- After an update the UI, or a starting daemon, stops a daemon of an older protocol (`ipc::stop_outdated`) and waits until it is gone, at most `STOP_WAIT` (90 s): a stopping daemon ends its saves (30 s) and track merges (30 s) first.
 - On SIGINT or SIGTERM, the daemon removes the socket and exits.
 - If the daemon is not running, `nyxov` prints an error and exits with code 1.
 

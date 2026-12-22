@@ -28,13 +28,16 @@ impl NyxovApp {
 
     /// Set the daemon state (the poller and tests call it).
     pub fn on_daemon(&mut self, state: DaemonState, cx: &mut Context<Self>) {
+        // The old daemon can take a minute to stop and does not answer then.
+        if self.replacing_daemon == Some(true) && !matches!(state, DaemonState::Running(_)) {
+            return;
+        }
         // A `--bench` run only measures: it never stops or starts a daemon.
-        if matches!(state, DaemonState::Outdated(_)) && self.opts.bench.is_none() {
-            match self.replacing_daemon {
-                None => return self.replace_outdated_daemon(cx),
-                Some(true) => return,
-                Some(false) => {}
-            }
+        if matches!(state, DaemonState::Outdated(_))
+            && self.opts.bench.is_none()
+            && self.replacing_daemon.is_none()
+        {
+            return self.replace_outdated_daemon(cx);
         }
         if matches!(state, DaemonState::Running(_)) {
             self.daemon_was_running = true;
@@ -107,7 +110,8 @@ impl NyxovApp {
     fn replace_outdated_daemon(&mut self, cx: &mut Context<Self>) {
         let socket = self.opts.socket.clone();
         self.replacing_daemon = Some(true);
-        self.start_at = Some(Instant::now());
+        // This starts the daemon, not the first poll.
+        self.polled = true;
         self.daemon = DaemonState::Starting;
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -118,9 +122,12 @@ impl NyxovApp {
             let _ = this.update(cx, |this, cx| {
                 this.replacing_daemon = Some(false);
                 let failed = match stopped {
-                    Ok(true) => daemon::start(&this.opts.daemon_program)
-                        .map(|()| this.toast_when_up = true)
-                        .err(),
+                    Ok(true) => {
+                        this.start_at = Some(Instant::now());
+                        daemon::start(&this.opts.daemon_program)
+                            .map(|()| this.toast_when_up = true)
+                            .err()
+                    }
                     Ok(false) => None,
                     Err(e) => Some(e),
                 };

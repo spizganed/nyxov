@@ -9,7 +9,7 @@ use std::net::Shutdown;
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
@@ -310,11 +310,21 @@ pub fn peer_version(err: &io::Error) -> Option<u8> {
         .map(|m| m.0)
 }
 
+/// How long [`stop_outdated`] waits. A daemon that stops ends its recording
+/// (1 s) and the capture (5 s), and waits for saves and Shrink jobs (30 s),
+/// then for track merges (30 s). The rest is for slow disks.
+pub const STOP_WAIT: Duration = Duration::from_secs(90);
+
 /// Stop a daemon that speaks another protocol version. `Request::Shutdown`
 /// is variant 4 since protocol 1, so a frame with the peer's version byte
 /// stops it. `Ok(true)` once its socket is gone, `Ok(false)` when the
-/// daemon has our version or a newer one (left alone).
+/// daemon has our version or a newer one (left alone). Blocks up to
+/// [`STOP_WAIT`].
 pub fn stop_outdated(socket: &Path) -> io::Result<bool> {
+    stop_outdated_within(socket, STOP_WAIT)
+}
+
+fn stop_outdated_within(socket: &Path, wait: Duration) -> io::Result<bool> {
     let timeout = Some(Duration::from_secs(2));
     let mut stream = IpcStream::connect(socket)?;
     stream.set_read_timeout(timeout)?;
@@ -332,9 +342,20 @@ pub fn stop_outdated(socket: &Path) -> io::Result<bool> {
     let mut stream = IpcStream::connect(socket)?;
     stream.set_write_timeout(timeout)?;
     write_frame_as(&mut stream, &Request::Shutdown, version)?;
-    for _ in 0..50 {
-        if IpcStream::connect(socket).is_err() {
+    let end = Instant::now() + wait;
+    while Instant::now() < end {
+        let Ok(mut stream) = IpcStream::connect(socket) else {
             return Ok(true);
+        };
+        // A daemon that stops answers no more: this read ends when it exits,
+        // or after the timeout.
+        let _ = stream.set_read_timeout(timeout);
+        let _ = stream.set_write_timeout(timeout);
+        if write_frame(&mut stream, &Request::Status).is_ok()
+            && read_frame::<_, Response>(&mut stream).is_ok()
+        {
+            // Another starter was faster: a daemon of our version runs.
+            return Ok(false);
         }
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -835,6 +856,58 @@ mod tests {
         });
         assert!(stop_outdated(&sock).unwrap());
         assert_eq!(old.join().unwrap(), [1, 0, 0, 1, 4]);
+    }
+
+    /// An old daemon that takes the shutdown and is then busy for `busy`
+    /// before `end` gets its listener.
+    fn slow_old_daemon(
+        sock: &Path,
+        busy: Duration,
+        end: impl FnOnce(IpcListener) + Send + 'static,
+    ) -> std::thread::JoinHandle<()> {
+        let listener = IpcListener::bind(sock).unwrap();
+        std::thread::spawn(move || {
+            let mut s = listener.accept().unwrap();
+            let _ = s.read_exact(&mut [0u8; 5]);
+            write_frame_as(&mut s, &Response::Error("bad".into()), 1).unwrap();
+            drop(s);
+            let mut s = listener.accept().unwrap();
+            s.read_exact(&mut [0u8; 5]).unwrap();
+            std::thread::sleep(busy);
+            end(listener);
+        })
+    }
+
+    #[test]
+    fn stop_outdated_waits_for_a_busy_daemon_and_ends_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("d.sock");
+        let busy = Duration::from_millis(600);
+        let old = slow_old_daemon(&sock, busy, drop);
+        let start = Instant::now();
+        assert!(stop_outdated(&sock).unwrap());
+        assert!(start.elapsed() >= busy && start.elapsed() < Duration::from_secs(10));
+        old.join().unwrap();
+
+        // Longer than the wait: an error.
+        let sock = dir.path().join("e.sock");
+        let old = slow_old_daemon(&sock, Duration::from_secs(3), drop);
+        let err = stop_outdated_within(&sock, Duration::from_millis(100)).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+        old.join().unwrap();
+    }
+
+    #[test]
+    fn stop_outdated_ends_when_a_daemon_of_our_version_took_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("d.sock");
+        let old = slow_old_daemon(&sock, Duration::ZERO, |listener| {
+            let mut s = listener.accept().unwrap();
+            read_frame::<_, Request>(&mut s).unwrap();
+            write_frame(&mut s, &Response::Ok).unwrap();
+        });
+        assert!(!stop_outdated(&sock).unwrap());
+        old.join().unwrap();
     }
 
     #[test]

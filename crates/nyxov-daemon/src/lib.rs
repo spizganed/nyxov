@@ -98,6 +98,8 @@ pub fn self_exe() -> PathBuf {
 }
 /// Shutdown waits this long for Shrink jobs to clean up.
 const JOB_WAIT: Duration = Duration::from_secs(30);
+// The next version waits for both waits of `shutdown` and the thread joins.
+const _: () = assert!(ipc::STOP_WAIT.as_secs() >= 2 * JOB_WAIT.as_secs() + 10);
 /// A new pipeline must hold this many seconds (at most) before the start
 /// counts as good. A shorter run that fails keeps the backoff growing.
 const PROVEN_MAX_SECONDS: u32 = 10;
