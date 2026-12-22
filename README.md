@@ -37,7 +37,7 @@ It stays out of your game: no overlay, no injection, no hooks.
 Saving the last minute is a small job. Most apps that do it want a lot in return.
 
 - **An account before the first clip.** [Medal](https://medal.tv/auto-clipping) records nothing until you sign in, and the [SteelSeries guide](https://steelseries.com/blog/how-to-record-your-screen-desktop-862) starts with a login too.
-- **Paying to get rid of things.** Free Medal [shows ads and adds a watermark](https://support.medal.tv/support/solutions/articles/48001218475-medal-premium-faq). Recording your desktop is free, [uploading that clip is not](https://support.medal.tv/support/solutions/articles/48001157616-how-to-choose-your-recording-method).
+- **Paying to get rid of things.** Free Medal [shows ads and adds a watermark](https://support.medal.tv/support/solutions/articles/48001218475-medal-premium-faq). To download your own clip without it, you watch an ad or pay. Recording your desktop is free, [uploading that clip is not](https://support.medal.tv/support/solutions/articles/48001157616-how-to-choose-your-recording-method).
 - **Your clips as AI training data.** Medal's [privacy policy](https://medal.tv/privacy) covers that, unless you opt out.
 - **No Linux.** Medal, SteelSeries GG and the NVIDIA App are Windows apps.
 
