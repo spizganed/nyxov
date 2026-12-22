@@ -39,8 +39,8 @@ use gpui_kit::{
     Context, DevicePixels, Div, DynamicTexture, ElementId, Entity, EventEmitter,
     InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, ObjectFit, Orientation, ParentElement, Pixels, Point, Rems, Render, Role,
-    SharedString, Size, Stateful, StatefulInteractiveElement, Styled, Subscription, Task,
-    WeakEntity, Window, accesskit::ActionData, canvas, div, relative, rems,
+    ScrollHandle, SharedString, Size, Stateful, StatefulInteractiveElement, Styled, Subscription,
+    Task, WeakEntity, Window, accesskit::ActionData, canvas, div, relative, rems,
 };
 
 use dialogs::{Modal, ShareOpts};
@@ -339,6 +339,8 @@ pub struct Stage {
     _held: Option<std::fs::File>,
     /// Sync the censor hex text input value on the next render.
     sync_censor_hex_value: bool,
+    /// The scroll position of the inspector.
+    panel_scroll: ScrollHandle,
     /// Put the track sliders on their levels on the next render.
     sync_sliders: bool,
     /// The views redrawn on each video frame, in `LivePart` order.
@@ -421,6 +423,7 @@ impl Stage {
             #[cfg(target_os = "linux")]
             _held: None,
             sync_censor_hex_value: false,
+            panel_scroll: ScrollHandle::new(),
             sync_sliders: false,
             live: Vec::new(),
         }

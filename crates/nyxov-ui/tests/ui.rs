@@ -1097,6 +1097,82 @@ async fn the_timeline_shows_a_waveform_only_with_sound(cx: &mut TestAppContext) 
     assert_eq!(heights[0], heights[1]);
 }
 
+/// A clip with `count` audio tracks.
+fn many_tracks(dir: &Path, count: usize) {
+    use ffmpeg_next as ff;
+    let plain = dir.join("plain.mkv.tmp");
+    let source = dir.join("one.mkv");
+    test_clip(&source, 1, Some(0.1));
+    std::fs::rename(&source, &plain).unwrap();
+    let mut ictx = ff::format::input(&plain).unwrap();
+    let mut octx = ff::format::output(&dir.join("clip.mkv")).unwrap();
+    for n in 0..=count {
+        let ist = ictx.stream(n.min(1)).unwrap();
+        let mut ost = octx
+            .add_stream(ff::encoder::find(ff::codec::Id::None))
+            .unwrap();
+        ost.set_parameters(ist.parameters());
+        let mut meta = ff::Dictionary::new();
+        meta.set("title", &format!("App {n}"));
+        ost.set_metadata(meta);
+    }
+    octx.write_header().unwrap();
+    for (stream, pkt) in ictx.packets() {
+        let to = if stream.index() == 0 {
+            0..=0
+        } else {
+            1..=count
+        };
+        for n in to {
+            let mut pkt = pkt.clone();
+            pkt.set_stream(n);
+            pkt.rescale_ts(stream.time_base(), octx.stream(n).unwrap().time_base());
+            pkt.write_interleaved(&mut octx).unwrap();
+        }
+    }
+    octx.write_trailer().unwrap();
+}
+
+/// Twelve tracks scroll, also with the wheel over a volume slider, which
+/// keeps its value.
+#[gpui_kit::test]
+async fn twelve_tracks_scroll_and_the_wheel_leaves_the_volume(cx: &mut TestAppContext) {
+    use nyxov_ui::tokens::UiScale;
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    many_tracks(dir.path(), 12);
+    for (w, h) in [(1920., 1040.), (1040., 680.)] {
+        let mut opts = options(dir.path(), cache.path());
+        opts.prefs.ui_scale = UiScale::Larger;
+        let (handle, app) = open_at(opts, size(px(w), px(h)), cx).await;
+        press_all(handle, &["right", "enter"], cx);
+        wait_for(cx, handle, &app, "the tracks", |app, cx| {
+            let stage = app.stage().read(cx);
+            stage.is_ready() && stage.mix().len() == 12
+        });
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let before = window.find(("track", 0usize)).bounds().top();
+            let wheel = |y: f32| gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(y)));
+            window.scroll(("gain", 1usize), wheel(-40.), cx);
+            window.render_frame(cx);
+            let after = window.find(("track", 0usize)).bounds().top();
+            assert_eq!(before - after, px(40.), "{w}x{h}");
+            // Down to the last control, above Save & Share.
+            window.scroll("inspector-scroll", wheel(-5000.), cx);
+            window.render_frame(cx);
+            let speed = window.find(("speed-preset", 200usize)).bounds();
+            assert!(speed.bottom() <= window.find("save").bounds().top());
+        })
+        .unwrap();
+        cx.update(|cx| {
+            let stage = app.read(cx).stage().read(cx);
+            assert!(stage.mix().iter().all(|m| m.gain == 1.0 && !m.muted));
+        });
+    }
+}
+
 /// The timeline is the seek bar of the editor: press, drag, keys and the
 /// time under the pointer. Full screen has a bar of its own.
 #[gpui_kit::test]

@@ -20,6 +20,7 @@ impl Stage {
         self.handle_hover = None;
         self.segment_hover = None;
         self.scrub_hover = None;
+        self.panel_scroll.set_offset(Point::default());
         self.copied = None;
         self.star_pops = 0;
         // A dialog belongs to the clip it was opened for.

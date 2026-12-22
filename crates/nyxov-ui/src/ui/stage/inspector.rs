@@ -6,6 +6,7 @@
 use gpui_kit::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Escape, Input};
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::component::slider::Slider;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
@@ -73,17 +74,31 @@ impl Stage {
         v_flex()
             .size_full()
             .child(
-                v_flex()
-                    .id("inspector-scroll")
+                div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .child(self.render_header(look, cx))
-                    .child(self.render_tracks(look, cx))
-                    .child(self.render_censor(look, cx))
-                    .child(self.render_crop(look, cx))
-                    .child(self.render_speed(look, cx))
-                    .test_support(),
+                    .child(
+                        v_flex()
+                            .id("inspector-scroll")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.panel_scroll)
+                            .child(self.render_header(look, cx))
+                            .child(self.render_tracks(look, cx))
+                            .child(self.render_censor(look, cx))
+                            .child(self.render_crop(look, cx))
+                            .child(self.render_speed(look, cx))
+                            .test_support(),
+                    )
+                    // Always there when the panel has more than it shows.
+                    .child(
+                        div().absolute().inset_0().child(
+                            Scrollbar::vertical(&self.panel_scroll)
+                                .mode(ScrollbarMode::Always)
+                                .viewport_from_layout(),
+                        ),
+                    ),
             )
             .child(self.render_export_box(look, cx))
     }
