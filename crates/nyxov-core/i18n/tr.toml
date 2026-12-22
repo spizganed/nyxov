@@ -388,7 +388,7 @@
 "Paused" = "Duraklatıldı"
 "Paused: last {0} s kept" = "Duraklatıldı: son {0} sn tutuluyor"
 "Pauses or resumes the replay buffer. Empty: no key." = "Tekrar arabelleğini duraklatır veya sürdürür. Boş: tuş yok."
-"Pauses the replay buffer while the PC is locked (on Linux also while it is idle). A full recording keeps running." = "Bilgisayar kilitliyken tekrar arabelleğini duraklatır (Linux'ta boştayken de). Tam kayıt devam eder."
+"Pauses the replay buffer while the PC is locked. A full recording keeps running." = "Bilgisayar kilitliyken tekrar arabelleğini duraklatır. Tam kayıt devam eder."
 "Pick Running App" = "Çalışan uygulamayı seç"
 "Pick running app" = "Çalışan uygulamayı seç"
 "Play (Space)" = "Oynat (Space)"

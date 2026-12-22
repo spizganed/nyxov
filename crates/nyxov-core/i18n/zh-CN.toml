@@ -388,7 +388,7 @@
 "Paused" = "已暂停"
 "Paused: last {0} s kept" = "已暂停：保留最近 {0} 秒"
 "Pauses or resumes the replay buffer. Empty: no key." = "暂停或恢复回放缓冲。留空：不设按键。"
-"Pauses the replay buffer while the PC is locked (on Linux also while it is idle). A full recording keeps running." = "电脑锁定时暂停回放缓冲（在 Linux 上空闲时也会暂停）。完整录制会继续。"
+"Pauses the replay buffer while the PC is locked. A full recording keeps running." = "电脑锁定时暂停回放缓冲。完整录制会继续。"
 "Pick Running App" = "选择运行中的应用"
 "Pick running app" = "选择运行中的应用"
 "Play (Space)" = "播放 (Space)"

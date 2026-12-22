@@ -388,7 +388,7 @@
 "Paused" = "Pausad"
 "Paused: last {0} s kept" = "Pausad: senaste {0} s sparas"
 "Pauses or resumes the replay buffer. Empty: no key." = "Pausar eller återupptar återuppspelningsbufferten. Tomt: ingen knapp."
-"Pauses the replay buffer while the PC is locked (on Linux also while it is idle). A full recording keeps running." = "Pausar reprisbufferten medan datorn är låst (på Linux även när den är inaktiv). En hel inspelning fortsätter."
+"Pauses the replay buffer while the PC is locked. A full recording keeps running." = "Pausar reprisbufferten medan datorn är låst. En hel inspelning fortsätter."
 "Pick Running App" = "Välj körande app"
 "Pick running app" = "Välj körande app"
 "Play (Space)" = "Spela (Mellanslag)"

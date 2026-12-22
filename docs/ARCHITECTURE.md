@@ -436,12 +436,12 @@ The controller thread calls `reconcile` every 500 ms. It starts the pipeline whe
 
 ### Pause while locked
 
-With `pause_when_locked` (off by default) `session.rs` reports a locked or idle session to `Daemon::set_away`. The watchers start when the setting is first on and block on signals:
+With `pause_when_locked` (on by default) `session.rs` reports a locked session to `Daemon::set_away`. The watchers start when the setting is first on and block on signals:
 
-- Linux: `LockedHint` and `IdleHint` of the logind session, and `ActiveChanged` of any `*.ScreenSaver` on the session bus.
+- Linux: `LockedHint` of the logind session, and `ActiveChanged` of any `*.ScreenSaver` on the session bus.
 - Windows: `WM_WTSSESSION_CHANGE` (lock and unlock only).
 
-Tested on KDE with `LockedHint`. Idle, the screen saver signal and Windows are (not tested yet).
+Idle does not count, because a desktop can call a game with a controller idle. Tested on KDE with `LockedHint`. The screen saver signal and Windows are (not tested yet).
 
 - `Inner.away` is separate from `paused` and `halted`, so the unlock never resumes what the user paused.
 - While a recording runs, the lock has no effect. When it ends in a locked session, the buffer pauses.

@@ -388,7 +388,7 @@
 "Paused" = "Пауза"
 "Paused: last {0} s kept" = "Пауза: збережено останні {0} с"
 "Pauses or resumes the replay buffer. Empty: no key." = "Призупиняє або поновлює буфер повтору. Порожньо: без клавіші."
-"Pauses the replay buffer while the PC is locked (on Linux also while it is idle). A full recording keeps running." = "Призупиняє буфер повтору, поки ПК заблоковано (у Linux також під час бездіяльності). Повний запис триває."
+"Pauses the replay buffer while the PC is locked. A full recording keeps running." = "Призупиняє буфер повтору, поки ПК заблоковано. Повний запис триває."
 "Pick Running App" = "Вибрати запущений застосунок"
 "Pick running app" = "Вибрати запущений застосунок"
 "Play (Space)" = "Відтворити (Space)"

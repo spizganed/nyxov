@@ -1,6 +1,6 @@
-//! Tells the daemon when the session is locked or idle, for
-//! `pause_when_locked`. The desktop decides what idle is. Each watcher
-//! blocks on a signal, so it costs nothing in between.
+//! Tells the daemon when the session is locked, for `pause_when_locked`.
+//! Idle does not count: a desktop can call a game with a controller idle.
+//! Each watcher blocks on a signal, so it costs nothing in between.
 
 use std::sync::Weak;
 
@@ -58,7 +58,7 @@ pub(crate) fn spawn(daemon: Weak<Daemon>) {
     }
 }
 
-/// `LockedHint` and `IdleHint` of the logind session.
+/// `LockedHint` of the logind session.
 #[cfg(target_os = "linux")]
 fn watch_logind(daemon: &Weak<Daemon>) -> zbus::Result<()> {
     use zbus::blocking::{Connection, Proxy, proxy};
@@ -93,8 +93,7 @@ fn watch_logind(daemon: &Weak<Daemon>) -> zbus::Result<()> {
         .receive_signal("PropertiesChanged")?;
     let mut last = None;
     loop {
-        let away = session.get_property::<bool>("LockedHint")?
-            || session.get_property::<bool>("IdleHint")?;
+        let away = session.get_property::<bool>("LockedHint")?;
         if !report_change(daemon, SESSION, &mut last, away) || changes.next().is_none() {
             return Ok(());
         }
@@ -103,7 +102,7 @@ fn watch_logind(daemon: &Weak<Daemon>) -> zbus::Result<()> {
 
 /// `ActiveChanged` of the screen saver: `org.freedesktop.ScreenSaver` (KDE)
 /// or the one of the desktop (`org.gnome`, `org.cinnamon`, ...). Not every
-/// desktop sets the logind hints.
+/// desktop sets the logind hint.
 #[cfg(target_os = "linux")]
 fn watch_screen_saver(daemon: &Weak<Daemon>) -> zbus::Result<()> {
     let conn = zbus::blocking::Connection::session()?;

@@ -116,7 +116,7 @@ If no key is set, the Nyxov window says "Save key not bound" and shows what to d
 Pause it with `Alt+F8` (`Alt+F11` on GNOME) or the tray icon. If you uninstall Nyxov, your clips and settings stay.
 
 - **Keep it from starting with the PC:** turn off **Start with system** in Settings > App & Appearance.
-- **Pause while the PC is locked:** turn on **Pause when locked** in Settings > Capture & Video (from the next release on, tested on KDE). Full recordings keep running.
+- **Pause while the PC is locked:** from the next release on, the replay pauses by itself while the PC is locked (tested on KDE). Turn it off with **Pause when locked** in Settings > Capture & Video. Full recordings keep running.
 - **Uninstall on Windows:** Windows Settings > Apps > Nyxov > Uninstall.
 - **Uninstall the AppImage:** Settings > System & About > **Remove Nyxov from this PC**.
 - **Uninstall a package:** `sudo apt remove nyxov`, `sudo dnf remove nyxov` or `sudo pacman -R nyxov`.

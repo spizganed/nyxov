@@ -1718,7 +1718,10 @@ async fn only_pipeline_settings_restart_the_daemon(cx: &mut TestAppContext) {
     })
     .unwrap();
     cx.update(|cx| {
-        assert!(setup.read(cx).draft().pause_when_locked);
+        assert!(
+            !setup.read(cx).draft().pause_when_locked,
+            "it is on by default"
+        );
         assert!(!setup.read(cx).restarts_daemon());
     });
     // The replay length needs a restart.

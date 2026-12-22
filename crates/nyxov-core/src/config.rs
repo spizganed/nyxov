@@ -405,8 +405,8 @@ pub struct Config {
     pub notify_warnings: bool,
     #[serde(skip_serializing_if = "OverlayConfig::is_default")]
     pub overlay: OverlayConfig,
-    /// Pause the replay buffer while the session is locked or (Linux) the
-    /// desktop reports idle. A full recording keeps it running.
+    /// Pause the replay buffer while the session is locked. A full
+    /// recording keeps it running.
     pub pause_when_locked: bool,
     /// Move old clips to the Trash after a save, by the limits below. Linux
     /// only. See [`crate::cleanup`].
@@ -502,7 +502,7 @@ impl Default for Config {
             notify: false,
             notify_warnings: true,
             overlay: OverlayConfig::default(),
-            pause_when_locked: false,
+            pause_when_locked: true,
             auto_delete: false,
             auto_delete_days: None,
             auto_delete_gb: None,
@@ -1233,7 +1233,7 @@ mod tests {
         );
         assert_eq!(c.hotkey.marker, "");
         assert!(c.save_cue && c.audio_split && !c.notify && !c.hotkey.evdev);
-        assert!(!c.mic_noise_suppression && !c.pause_when_locked);
+        assert!(!c.mic_noise_suppression && c.pause_when_locked);
         // An old config with only `save_cue` keeps the old sound.
         assert_eq!(c.cue_sound, CueSound::Chime);
         assert_eq!(c.container, ContainerKind::Mp4);
@@ -1282,7 +1282,7 @@ mod tests {
             save_cue = false
             cue_sound = "soft_pop"
             notify = true
-            pause_when_locked = true
+            pause_when_locked = false
             profile = "turing"
             gpu = "1002:743F"
             buffer_seconds = 30
@@ -1307,7 +1307,7 @@ mod tests {
         assert!(!c.audio_split && !c.record_mic && !c.save_cue && c.notify && c.hotkey.evdev);
         assert!(Config::default().record_mic);
         assert!(c.mic_noise_suppression && !Config::default().mic_noise_suppression);
-        assert!(c.pause_when_locked && c.live().pause_when_locked);
+        assert!(!c.pause_when_locked && !c.live().pause_when_locked);
         assert_eq!(c.profile.as_deref(), Some("turing"));
         assert_eq!(c.buffer_seconds, Some(30));
         assert_eq!(c.buffer_storage, Some(BufferStorage::Disk));
