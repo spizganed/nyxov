@@ -1,7 +1,7 @@
 //! The window content: the top bar (navigation, capture pills, help and
 //! window buttons) and the page (library grid, clip or settings).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
@@ -28,7 +28,7 @@ use super::stage::{Stage, StageClip, StageEvent};
 use super::thumb_cache::ThumbCache;
 use super::widgets::{
     ClipAction, Eased, Segment, Toast, clip_menu, command_box, control, dialog_first, dot, enter,
-    error_line, favorite_icon, key_hint, message, modal, note, segmented, sort_menu,
+    error_line, favorite_icon, key_hint, keycap, message, modal, note, segmented, sort_menu,
 };
 use super::*;
 use crate::assets::{ARROW_UP_DOWN, Lucide, NYXOV_MARK, TRASH};
@@ -57,6 +57,7 @@ mod closing;
 mod filters;
 mod grid;
 mod help;
+mod review;
 mod scan;
 mod setup_page;
 mod top_bar;
@@ -138,6 +139,8 @@ pub struct NyxovApp {
     /// Filtered and sorted indices into `clips`, refreshed on state changes.
     shown_cache: Vec<usize>,
     page: Page,
+    /// A review runs on the Clip page: how many clips it decided.
+    review: Option<usize>,
     /// The grid list: only the lines in view render.
     grid_list: ListState,
     /// The grid lines and card width of the last frame, and the id of the
@@ -308,7 +311,11 @@ impl NyxovApp {
             &stage,
             window,
             |this, _, ev: &StageEvent, window, cx| match ev {
-                StageEvent::Created { .. } => this.rescan(cx),
+                StageEvent::Created { path } => {
+                    // Replace Original gives an old clip a new time.
+                    this.mark_reviewed(path);
+                    this.rescan(cx)
+                }
                 StageEvent::Open(path) => this.open_path(path, cx),
                 StageEvent::Volume { volume, muted } => {
                     this.prefs.volume = *volume;
@@ -558,6 +565,7 @@ impl NyxovApp {
             clips: Vec::new(),
             shown_cache: Vec::new(),
             page: Page::Library,
+            review: None,
             grid_list: ListState::new(0, ListAlignment::Top, px(400.)),
             grid_lines: Vec::new(),
             grid_heads: Vec::new(),
@@ -1003,10 +1011,15 @@ impl NyxovApp {
         if self.page == Page::Library {
             return;
         }
+        self.leave_clip(cx);
+        window.focus(&self.focus, cx);
+    }
+
+    fn leave_clip(&mut self, cx: &mut Context<Self>) {
         self.rename = None;
+        self.review = None;
         self.page = Page::Library;
         self.stage.update(cx, |stage, cx| stage.close(cx));
-        window.focus(&self.focus, cx);
         self.scroll_to_selected();
         cx.notify();
     }
@@ -1122,7 +1135,7 @@ impl NyxovApp {
     }
 
     /// The Clip page: the stage. The rename field shows in its inspector.
-    fn render_clip_page(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_clip_page(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let renaming = self
             .rename
             .as_ref()
@@ -1131,6 +1144,7 @@ impl NyxovApp {
         v_flex()
             .id("clip-page")
             .size_full()
+            .children(self.render_review_bar(look, cx))
             .child(div().flex_1().min_h_0().child(self.stage.clone()))
             .into_any_element()
     }
@@ -1195,7 +1209,7 @@ impl NyxovApp {
         if self.picked.len() >= 2 {
             self.confirm_delete = true;
             cx.notify();
-        } else if self.page == Page::Clip {
+        } else if self.page == Page::Clip && self.review.is_none() {
             self.stage.update(cx, |stage, cx| stage.ask_delete(cx));
         } else if let Some(path) = self.target_path(cx) {
             self.delete_clip(path, cx)
@@ -1406,7 +1420,7 @@ impl Render for NyxovApp {
             _ => {
                 let page = match self.page {
                     Page::Library => self.render_library(&look, window, cx),
-                    Page::Clip => self.render_clip_page(cx),
+                    Page::Clip => self.render_clip_page(&look, cx),
                 };
                 let page = page_in(div().size_full().child(page));
                 self.render_shell(&look, page, window, cx)
@@ -1497,6 +1511,9 @@ impl Render for NyxovApp {
             }))
             .on_action(cx.listener(|this, _: &UndoTrim, _, cx| match this.page {
                 Page::Library if this.screen == Screen::Main => this.undo_delete(None, cx),
+                _ if this.reviewing() && !this.stage.read(cx).can_undo() => {
+                    this.undo_delete(None, cx)
+                }
                 _ => this.on_stage(cx, |s, cx| s.undo_edit(false, cx)),
             }))
             .on_action(cx.listener(|this, _: &RedoTrim, _, cx| {
@@ -1548,6 +1565,8 @@ impl Render for NyxovApp {
             .on_action(cx.listener(|this, _: &OpenClip, _, cx| {
                 if this.screen == Screen::Main && this.page == Page::Library {
                     this.open_selected(cx)
+                } else if this.reviewing() {
+                    this.press_once(Self::review_keep, cx);
                 }
             }))
             .on_action(
@@ -1582,6 +1601,8 @@ impl Render for NyxovApp {
             .on_action(cx.listener(|this, _: &ToggleFavorite, _, cx| {
                 if this.screen == Screen::Main && this.page == Page::Library {
                     this.toggle_stars(&this.targets(cx), cx)
+                } else if this.reviewing() {
+                    this.press_once(Self::review_star, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &ExtendLeft, _, cx| {

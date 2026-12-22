@@ -222,15 +222,14 @@ impl NyxovApp {
         // `refresh_shown` drops a selection that left the list.
         let was_selected = self.selected.as_ref() == Some(&path);
         self.refresh_shown(cx);
+        self.review = self.review.map(|n| n + 1);
         if was_selected {
             self.selected = None;
             match neighbor {
+                _ if self.review.is_some() => self.review_next(cx),
                 Some(next) if self.page == Page::Clip => self.open_path(&next, cx),
                 Some(next) => self.select_path(&next, cx),
-                None => {
-                    self.page = Page::Library;
-                    self.stage.update(cx, |stage, cx| stage.close(cx));
-                }
+                None => self.leave_clip(cx),
             }
         }
         self.show_toast(false, t("Clip moved to Trash"), Some(vec![path]), cx);
@@ -284,6 +283,9 @@ impl NyxovApp {
                     // stays in step with it.
                     if this.page == Page::Library {
                         this.select_path(first, cx);
+                    } else if let Some(decided) = this.review {
+                        this.review = Some(decided.saturating_sub(restored.len()));
+                        this.review_open(first, cx);
                     }
                 }
                 match errors.len() {

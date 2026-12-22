@@ -97,6 +97,8 @@ pub enum SetupEvent {
     StartWithSystem(bool),
     /// The user changed what happens when closing the window. `ui.toml` keeps it.
     CloseAction(Option<CloseAction>),
+    /// The user turned "Review new clips" on or off. `ui.toml` keeps it.
+    ReviewClips(bool),
     /// The user selected a microphone device. `ui.toml` keeps it.
     MicDevice(Option<String>),
     /// The confirm of "Delete old clips" opened: write `ui.toml`, then call
@@ -140,6 +142,7 @@ pub struct SetupOptions {
     pub shortcuts: BTreeMap<String, String>,
     /// Ids of the notices the user hid for good.
     pub hidden_notices: Vec<String>,
+    pub review_clips: bool,
 }
 
 /// The hotkey a row edits.
@@ -415,6 +418,7 @@ pub struct Setup {
     tint_icons: bool,
     custom_titlebar: bool,
     shortcuts: BTreeMap<String, String>,
+    review_clips: bool,
     notices: Notices,
     gpu: Gpu,
     /// The GPUs of this PC, for the GPU selector.
@@ -574,6 +578,7 @@ impl Setup {
             tint_icons: opts.tint_icons,
             custom_titlebar: opts.custom_titlebar,
             shortcuts: opts.shortcuts.clone(),
+            review_clips: opts.review_clips,
             notices: Notices::new(opts.hidden_notices.clone()),
             gpu,
             gpus: Vec::new(),
@@ -683,6 +688,7 @@ impl Setup {
         self.tint_icons = prefs.tint_icons;
         self.custom_titlebar = prefs.custom_titlebar;
         self.shortcuts = prefs.shortcuts.clone();
+        self.review_clips = prefs.reviewed.is_some();
         self.notices.set_hidden(prefs.hidden_notices.clone());
         self.sync_inputs = true;
         cx.notify();
@@ -845,14 +851,19 @@ impl Setup {
     }
 
     /// Reset category: the draft values of a daemon tab (the in-app
-    /// shortcuts of Clips & Hotkeys apply at once), or the `ui.toml` values
+    /// shortcuts and the review of Clips & Hotkeys apply at once), or the `ui.toml` values
     /// of App & Appearance.
     pub(super) fn reset_recommended(&mut self, category: Category, cx: &mut Context<Self>) {
         match category {
             Category::App => return cx.emit(SetupEvent::ResetApp),
-            Category::Clips if !self.shortcuts.is_empty() => {
-                self.shortcuts.clear();
-                cx.emit(SetupEvent::Shortcuts(BTreeMap::new()));
+            Category::Clips => {
+                if !self.shortcuts.is_empty() {
+                    self.shortcuts.clear();
+                    cx.emit(SetupEvent::Shortcuts(BTreeMap::new()));
+                }
+                if self.review_clips {
+                    self.set_review_clips(false, cx);
+                }
             }
             _ => {}
         }

@@ -233,6 +233,7 @@ impl NyxovApp {
                     .flex_shrink_0()
                     .ml_auto()
                     .gap(space::MD)
+                    .children(self.review_button(cx))
                     .when(has_any_filter, |el| {
                         el.child(
                             Button::new("filters-clear-bar")

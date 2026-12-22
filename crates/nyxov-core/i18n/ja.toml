@@ -770,3 +770,8 @@
 "Recording did not start" = "録画を開始できませんでした"
 "Low disk space" = "ディスクの空き容量が不足しています"
 "Less than 2 GB are free in {0}. Delete some clips or pick another folder before saves fail." = "{0} の空き容量が 2 GB 未満です。保存に失敗する前に、クリップを削除するか別のフォルダを選択してください。"
+"Review new clips" = "新しいクリップを確認"
+"Go through the clips saved from now on, one by one: keep, star or delete each with one key." = "これから保存されるクリップを 1 つずつ確認し、それぞれキー 1 つで残す、スターを付ける、削除することができます。"
+"Review ({0})" = "確認 ({0})"
+"Keep" = "残す"
+"{0} of {1}" = "{0}/{1}"

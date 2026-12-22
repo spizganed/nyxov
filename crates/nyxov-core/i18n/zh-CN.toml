@@ -770,3 +770,8 @@
 "Recording did not start" = "录制未能开始"
 "Low disk space" = "磁盘空间不足"
 "Less than 2 GB are free in {0}. Delete some clips or pick another folder before saves fail." = "{0} 的可用空间不足 2 GB。请删除一些片段或选择其他文件夹，以免保存失败。"
+"Review new clips" = "查看新片段"
+"Go through the clips saved from now on, one by one: keep, star or delete each with one key." = "逐个查看从现在起保存的片段：用一个按键保留、加星标或删除每个片段。"
+"Review ({0})" = "查看 ({0})"
+"Keep" = "保留"
+"{0} of {1}" = "第 {0} 个，共 {1} 个"

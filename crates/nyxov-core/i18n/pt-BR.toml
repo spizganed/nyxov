@@ -770,3 +770,8 @@
 "Recording did not start" = "A gravação não começou"
 "Low disk space" = "Pouco espaço em disco"
 "Less than 2 GB are free in {0}. Delete some clips or pick another folder before saves fail." = "Há menos de 2 GB livres em {0}. Exclua alguns clipes ou escolha outra pasta antes que o salvamento falhe."
+"Review new clips" = "Revisar novos clipes"
+"Go through the clips saved from now on, one by one: keep, star or delete each with one key." = "Veja um por um os clipes salvos a partir de agora: mantenha, favorite ou exclua cada um com uma tecla."
+"Review ({0})" = "Revisar ({0})"
+"Keep" = "Manter"
+"{0} of {1}" = "{0} de {1}"

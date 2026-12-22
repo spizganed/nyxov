@@ -770,3 +770,8 @@
 "Recording did not start" = "녹화를 시작하지 못했습니다"
 "Low disk space" = "디스크 공간 부족"
 "Less than 2 GB are free in {0}. Delete some clips or pick another folder before saves fail." = "{0}의 여유 공간이 2GB 미만입니다. 저장에 실패하기 전에 클립을 삭제하거나 다른 폴더를 선택하세요."
+"Review new clips" = "새 클립 검토"
+"Go through the clips saved from now on, one by one: keep, star or delete each with one key." = "지금부터 저장되는 클립을 하나씩 보면서 키 하나로 유지, 즐겨찾기 또는 삭제합니다."
+"Review ({0})" = "검토 ({0})"
+"Keep" = "유지"
+"{0} of {1}" = "{1}개 중 {0}번째"

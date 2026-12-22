@@ -770,3 +770,8 @@
 "Recording did not start" = "Inspelningen startade inte"
 "Low disk space" = "Ont om diskutrymme"
 "Less than 2 GB are free in {0}. Delete some clips or pick another folder before saves fail." = "Mindre än 2 GB är ledigt i {0}. Ta bort några klipp eller välj en annan mapp innan det inte går att spara."
+"Review new clips" = "Gå igenom nya klipp"
+"Go through the clips saved from now on, one by one: keep, star or delete each with one key." = "Gå igenom klipp som sparas från och med nu, ett i taget: behåll, stjärnmärk eller ta bort varje klipp med en tangent."
+"Review ({0})" = "Gå igenom ({0})"
+"Keep" = "Behåll"
+"{0} of {1}" = "{0} av {1}"

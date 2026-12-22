@@ -2578,6 +2578,123 @@ async fn undo_steps_back_through_the_deletes(cx: &mut TestAppContext) {
     assert_eq!(left(cx), 5);
 }
 
+/// The review goes through the new clips, oldest first: keep, delete with
+/// Undo, star. A clip saved meanwhile joins, and what is undecided stays new.
+#[gpui_kit::test]
+async fn review_goes_through_the_new_clips(cx: &mut TestAppContext) {
+    use nyxov_ui::review::Reviewed;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let name = |n: u64| format!("Nyxov_2026-12-01_10-00-0{n}.mkv");
+    clip(dir.path(), &name(0), 5000);
+    for n in 1..=4 {
+        clip(dir.path(), &name(n), 100 - n * 10);
+    }
+    clip(dir.path(), "ace.mkv", 10);
+    let mut opts = options(dir.path(), cache.path());
+    let ui_toml = cache.path().join("ui.toml");
+    opts.prefs_path = Some(ui_toml.clone());
+    let key = dir.path().to_string_lossy().into_owned();
+    let since = nyxov_ui::update::unix_now() - 1000;
+    opts.prefs.reviewed = Some([(key, Reviewed::new(since))].into());
+    let (handle, app) = open(opts, cx).await;
+    let place = |cx: &mut TestAppContext| {
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let bar = window.try_find("review-bar")?;
+            bar.label().map(str::to_string)
+        })
+        .unwrap()
+    };
+    let at = |cx: &mut TestAppContext, n: u64, text: &str| {
+        assert_eq!(selected_name(&app, cx), name(n));
+        assert_eq!(place(cx).as_deref(), Some(text));
+    };
+    let start = |cx: &mut TestAppContext, label: &str| {
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("review").label(), Some(label));
+            window.click("review", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    start(cx, "Review (4)");
+    at(cx, 1, "1 of 4");
+    press_all(handle, &["enter"], cx);
+    at(cx, 2, "2 of 4");
+    press_all(handle, &["delete"], cx);
+    assert!(!dir.path().join(name(2)).exists());
+    at(cx, 3, "3 of 4");
+    press_all(handle, &["ctrl-z"], cx);
+    assert!(dir.path().join(name(2)).exists());
+    at(cx, 2, "2 of 4");
+    press_all(handle, &["b"], cx);
+    at(cx, 3, "3 of 4");
+    clip(dir.path(), &name(5), 1);
+    cx.update(|cx| app.update(cx, |app, cx| app.rescan(cx)));
+    cx.run_until_parked();
+    at(cx, 3, "3 of 5");
+    press_all(handle, &["escape"], cx);
+    assert_eq!(place(cx), None);
+    // The choices are in the file.
+    let saved = Prefs::load(&ui_toml);
+    assert!(saved.is_starred(Path::new(&name(2))));
+    assert_eq!(
+        saved.reviewed,
+        cx.update(|cx| app.read(cx).prefs().reviewed.clone())
+    );
+    start(cx, "Review (3)");
+    press_all(handle, &["enter", "enter", "enter"], cx);
+    assert_eq!(place(cx), None);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("review").is_none());
+    })
+    .unwrap();
+}
+
+/// The switch starts from now: the clips of today are not new. Off leaves
+/// nothing in the file.
+#[gpui_kit::test]
+async fn the_review_switch_starts_from_now(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    clip(dir.path(), "Nyxov_2026-12-01_10-00-00.mkv", 10);
+    let mut opts = options(dir.path(), cache.path());
+    let ui_toml = cache.path().join("ui.toml");
+    opts.prefs_path = Some(ui_toml.clone());
+    let (handle, _app) = open(opts, cx).await;
+    let click = |cx: &mut TestAppContext| {
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("review-clips", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-,", cx);
+        window.render_frame(cx);
+        window.click(("settings-category", 2usize), cx);
+    })
+    .unwrap();
+    click(cx);
+    assert_eq!(Prefs::load(&ui_toml).reviewed.map(|f| f.len()), Some(1));
+    cx.update_window(handle, |_, window, cx| {
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("review").is_none());
+        window.press("ctrl-,", cx);
+    })
+    .unwrap();
+    click(cx);
+    let text = std::fs::read_to_string(&ui_toml).unwrap();
+    assert!(!text.contains("reviewed"), "{text}");
+}
+
 /// Undo waits for the delete before it, and what it could not restore stays
 /// on its list.
 #[gpui_kit::test]

@@ -770,3 +770,8 @@
 "Recording did not start" = "Запис не почався"
 "Low disk space" = "Мало місця на диску"
 "Less than 2 GB are free in {0}. Delete some clips or pick another folder before saves fail." = "У {0} вільно менше ніж 2 ГБ. Видаліть частину кліпів або виберіть іншу теку, доки збереження не перестало працювати."
+"Review new clips" = "Переглядати нові кліпи"
+"Go through the clips saved from now on, one by one: keep, star or delete each with one key." = "Переглядайте по одному кліпи, збережені відтепер: залиште, позначте або видаліть кожен однією клавішею."
+"Review ({0})" = "Переглянути ({0})"
+"Keep" = "Залишити"
+"{0} of {1}" = "{0} з {1}"

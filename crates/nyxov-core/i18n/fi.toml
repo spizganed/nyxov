@@ -770,3 +770,8 @@
 "Recording did not start" = "Tallennus ei käynnistynyt"
 "Low disk space" = "Levytila on vähissä"
 "Less than 2 GB are free in {0}. Delete some clips or pick another folder before saves fail." = "Kohteessa {0} on vapaana alle 2 Gt. Poista leikkeitä tai valitse toinen kansio, ennen kuin tallennus epäonnistuu."
+"Review new clips" = "Käy läpi uudet leikkeet"
+"Go through the clips saved from now on, one by one: keep, star or delete each with one key." = "Käy tästä lähtien tallennetut leikkeet läpi yksi kerrallaan: säilytä, merkitse tähdellä tai poista kukin yhdellä näppäimellä."
+"Review ({0})" = "Käy läpi ({0})"
+"Keep" = "Säilytä"
+"{0} of {1}" = "{0}/{1}"

@@ -60,6 +60,12 @@ impl Stage {
             .filter(|t| !t.is_full() && !t.length().is_zero())
     }
 
+    /// Play a clip that just opened, from its first picture on.
+    pub fn play_from_open(&mut self) {
+        self.playing = self.decoder.is_some();
+        self.waking = self.playing;
+    }
+
     pub fn toggle_play(&mut self, cx: &mut Context<Self>) {
         self.wake_up();
         if self.decoder.is_none() || matches!(self.phase, Phase::Failed(_)) {
