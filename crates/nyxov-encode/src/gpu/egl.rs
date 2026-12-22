@@ -9,6 +9,7 @@
 #![allow(clippy::missing_transmute_annotations)]
 
 use std::ffi::{CStr, c_char, c_void};
+use std::os::fd::OwnedFd;
 use std::path::Path;
 use std::sync::OnceLock;
 
@@ -375,7 +376,7 @@ const IMAGE_MAX_IDLE: u64 = 300;
 /// buffer, the plane layout and the format. The fds of a frame are
 /// duplicates, so the fd numbers change from frame to frame, but the inode
 /// of a buffer stays. An inode is not used again while a cached image
-/// holds its buffer.
+/// keeps an fd of its buffer (`Image::_fds`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ImageKey {
     /// (device, inode, offset, pitch) of each plane.
@@ -417,6 +418,9 @@ impl ImageKey {
 /// once per buffer, not once per frame.
 struct Image {
     key: Option<ImageKey>,
+    /// Keep the DMA-BUFs, and so the inodes of the key, in use. The
+    /// EGLImage alone may hold only the memory behind them.
+    _fds: Vec<OwnedFd>,
     image: EGLImage,
     texture: u32,
     fbo: u32,
@@ -688,8 +692,17 @@ impl Gl {
             let e = egl.error("eglCreateImage");
             return Err(ImportError::rejected(e.msg));
         }
+        let fds = buf
+            .planes
+            .iter()
+            .map(|p| p.fd.try_clone_to_owned())
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap_or_default();
+        log::debug!("DMA-BUF import: new buffer {key:?}");
         let mut out = Image {
-            key,
+            // Without the fds an inode could come back for another buffer.
+            key: key.filter(|_| !fds.is_empty()),
+            _fds: fds,
             image,
             texture: 0,
             fbo: 0,

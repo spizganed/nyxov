@@ -391,6 +391,9 @@ pub(crate) fn sw_format(fourcc: u32) -> Option<ffi::AVPixelFormat> {
         b"AR24" => P::AV_PIX_FMT_BGRA,
         b"XB24" => P::AV_PIX_FMT_RGB0,
         b"AB24" => P::AV_PIX_FMT_RGBA,
+        // KMS scanout buffers. FFmpeg has no format with the 2 alpha bits.
+        b"XR30" | b"AR30" => P::AV_PIX_FMT_X2RGB10LE,
+        b"XB30" | b"AB30" => P::AV_PIX_FMT_X2BGR10LE,
         _ => return None,
     })
 }
@@ -830,6 +833,8 @@ mod tests {
         let fourcc = |s: &[u8; 4]| u32::from_le_bytes(*s);
         assert_eq!(sw_format(fourcc(b"XR24")), Some(P::AV_PIX_FMT_BGR0));
         assert_eq!(sw_format(fourcc(b"XB24")), Some(P::AV_PIX_FMT_RGB0));
+        assert_eq!(sw_format(fourcc(b"XR30")), Some(P::AV_PIX_FMT_X2RGB10LE));
+        assert_eq!(sw_format(0x3033_4241), Some(P::AV_PIX_FMT_X2BGR10LE));
         assert_eq!(sw_format(fourcc(b"NV12")), None);
     }
 }

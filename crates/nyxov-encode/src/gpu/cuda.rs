@@ -410,7 +410,7 @@ mod tests {
     const XRGB8888: u32 = u32::from_le_bytes(*b"XR24");
 
     /// An empty GPU buffer from GBM: its fd, pitch and modifier.
-    fn gpu_buffer(w: u32, h: u32, modifiers: &[u64]) -> (OwnedFd, u32, u64) {
+    fn gpu_buffer(fourcc: u32, w: u32, h: u32, modifiers: &[u64]) -> (OwnedFd, u32, u64) {
         type Ptr = *mut c_void;
         let node = std::fs::File::options()
             .read(true)
@@ -436,7 +436,7 @@ mod tests {
             let dev = create_device(node.as_raw_fd());
             assert!(!dev.is_null());
             let n = modifiers.len() as u32;
-            let bo = create(dev, w, h, XRGB8888, modifiers.as_ptr(), n);
+            let bo = create(dev, w, h, fourcc, modifiers.as_ptr(), n);
             assert!(!bo.is_null(), "no {w}x{h} buffer");
             let out = (
                 OwnedFd::from_raw_fd(get_fd(bo)),
@@ -467,7 +467,7 @@ mod tests {
         let sizes = [(1920, 1080), (1280, 960), (1920, 1080), (2560, 1440)];
         for i in 0..120i64 {
             let (w, h) = sizes[i as usize / 30];
-            let (fd, pitch, modifier) = gpu_buffer(w, h, &modifiers);
+            let (fd, pitch, modifier) = gpu_buffer(XRGB8888, w, h, &modifiers);
             let buf = DmaBuf {
                 width: w,
                 height: h,
@@ -488,7 +488,7 @@ mod tests {
         assert_eq!(packets, 120);
 
         imp.follow_size();
-        let (fd, pitch, modifier) = gpu_buffer(1280, 960, &modifiers);
+        let (fd, pitch, modifier) = gpu_buffer(XRGB8888, 1280, 960, &modifiers);
         let buf = DmaBuf {
             width: 1280,
             height: 960,
@@ -511,18 +511,21 @@ mod tests {
     fn nv12_covers_odd_and_scaled_sizes_and_rgb_still_works() {
         let mut imp = CudaImporter::open().unwrap();
         assert!(imp.nv12, "NV12 is the default");
-        let modifiers = imp.modifiers(XRGB8888);
-        for (src, out, want) in [
-            ((1920, 1080), (1920, 1080), (1920, 1080)),
-            ((1365, 767), (1365, 767), (1364, 766)),
-            ((1919, 1079), (1280, 720), (1280, 720)),
-            ((2560, 1440), (1706, 960), (1706, 960)),
+        // AB30: a KMS scanout buffer.
+        let ab30 = u32::from_le_bytes(*b"AB30");
+        for (fourcc, src, out, want) in [
+            (XRGB8888, (1920, 1080), (1920, 1080), (1920, 1080)),
+            (ab30, (1920, 1080), (1920, 1080), (1920, 1080)),
+            (XRGB8888, (1365, 767), (1365, 767), (1364, 766)),
+            (XRGB8888, (1919, 1079), (1280, 720), (1280, 720)),
+            (XRGB8888, (2560, 1440), (1706, 960), (1706, 960)),
         ] {
-            let (fd, pitch, modifier) = gpu_buffer(src.0, src.1, &modifiers);
+            let modifiers = imp.modifiers(fourcc);
+            let (fd, pitch, modifier) = gpu_buffer(fourcc, src.0, src.1, &modifiers);
             let buf = DmaBuf {
                 width: src.0,
                 height: src.1,
-                fourcc: XRGB8888,
+                fourcc,
                 modifier,
                 planes: vec![DmaBufPlane {
                     fd: fd.as_fd(),
