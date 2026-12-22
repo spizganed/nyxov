@@ -435,7 +435,7 @@ impl Stage {
     fn render_wave(&self, look: &Look, cx: &App) -> impl IntoElement {
         let wave = self.editor.as_ref().map(|ed| ed.wave.clone());
         let wave = wave.unwrap_or_default();
-        let bar = look.c(|p| p.text_muted);
+        let bar = look.c(|p| p.text).opacity(0.85);
         div()
             .id("waveform")
             .absolute()

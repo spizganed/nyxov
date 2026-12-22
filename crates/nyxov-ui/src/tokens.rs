@@ -414,8 +414,8 @@ pub mod size {
     /// Time ruler above the timeline strip.
     pub const RULER: Rems = rems(1.5);
     /// Timeline: the small pictures and the waveform under them.
-    pub const STRIP: Rems = rems(4.75);
-    pub const WAVE: Rems = rems(1.25);
+    pub const STRIP: Rems = rems(5.25);
+    pub const WAVE: Rems = rems(1.75);
     /// Width of a trim handle.
     pub const HANDLE_W: Rems = rems(1.);
     /// Grip line inside a trim handle.
