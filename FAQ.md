@@ -90,7 +90,7 @@ Every clip carries a `game` tag: the app that had the focus for most of the clip
 
 ### Can Nyxov delete old clips for me?
 
-**TL;DR:** Yes on Linux, when you turn it on: Settings › Clips & Hotkeys › **Delete old clips** (not tested yet on a real desktop).
+**TL;DR:** Yes on Linux, when you turn it on: Settings › Clips & Hotkeys › **Delete old clips**.
 
 It is off by default. Set an age in days, a total size in GB, or both. Before it turns on, Nyxov shows the number, the size and the oldest of the clips that would go. After each saved clip it then moves old ones to the Trash, the oldest first, at most 50 at a time.
 
@@ -155,7 +155,7 @@ When no key is bound, `nyxov-ui` shows "Save key not bound" and the bind line fo
 
 - Clip (`Alt+F10`): Nyxov copies the replay buffer to a file. The moment already happened. Default container MP4.
 - Full recording (`Alt+F7` to start and stop): records from now on until you stop it. Recordings are always MKV.
-- Short clip: `nyxov clip --last 30` saves only the last 30 seconds. For a key, set **Short save key** and **Short clip length** in Settings > Clips & Hotkeys (no key by default). The clip starts at a keyframe, so it can be a little longer. If the buffer holds less, you get all of it (not tested yet on a real desktop).
+- Short clip: `nyxov clip --last 30` saves only the last 30 seconds. For a key, set **Short save key** and **Short clip length** in Settings > Clips & Hotkeys (no key by default). The clip starts at a keyframe, so it can be a little longer. If the buffer holds less, you get all of it (the key is tested on KDE; on X11 and Windows not tested yet). KDE asks once before it gives Nyxov a new key, and no Nyxov key works until you answer.
 - `Alt+F8` only pauses and resumes the replay buffer.
 - Both hold the same separate audio tracks.
 
