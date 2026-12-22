@@ -191,6 +191,12 @@ impl D3d11Frame {
         if rc < 0 {
             return Err(ff::Error::from(rc).into());
         }
+        // The transfer copies the pixels only. SAFETY: both frames are valid.
+        unsafe {
+            let (to, from) = (cpu.as_mut_ptr(), self.raw);
+            (*to).colorspace = (*from).colorspace;
+            (*to).color_range = (*from).color_range;
+        }
         media::to_bgra_bytes(&cpu, (self.out_w, self.out_h))
     }
 }
