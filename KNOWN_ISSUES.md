@@ -6,6 +6,8 @@ What does not work yet in the current version, and what you can do about it. Fou
 
 - **AMD and Intel GPUs are not tested yet.** We only have an NVIDIA RTX 2060. PCs with two GPUs, such as many laptops, are not tested yet either. If Nyxov records on the wrong GPU, pick the right one under **Encoder** in Settings > Capture & Video.
 - **AV1 hardware encoding is not tested yet.** It needs an RTX 40, RX 7000 or Intel Arc GPU.
+- **Clips and memory use are much too large with AV1 in 0.2.0.** AV1 is the default on RTX 40 and 50 cards, and 0.2.0 asks them for a far higher quality than intended. A test with a software AV1 encoder gave files about 2.4 times as large. Pick **HEVC** under **Video format (codec)** in Settings > Capture & Video. The next release fixes it.
+- **AMD on Linux, HEVC at 1080p with Mesa older than 26.2:** some players may show 8 extra lines at the bottom of a clip (read from the driver source, not seen on hardware). Pick H.264 or update Mesa.
 - **Only some desktops are tested.** Those are KDE Plasma, GNOME, Hyprland, sway and Cinnamon (X11) on CachyOS with NVIDIA, and GNOME on Ubuntu 24.04 and 26.04 in a virtual machine.
 - **Windows 10 has no separate track for each app** (not tested yet). It records Desktop + Mic. Separate tracks need Windows 11 (build 20348 or newer).
 
