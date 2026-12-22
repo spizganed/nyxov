@@ -133,20 +133,31 @@ fn transfer_family(families: &[vk::QueueFamilyProperties]) -> Option<u32> {
 }
 
 impl Device {
-    /// Opens the first GPU of the NVIDIA driver.
+    /// Opens the GPU from [`super::set_render_gpu`], else the first one of the
+    /// NVIDIA driver.
     pub(super) fn open() -> Result<Self, ImportError> {
         let vki = instance()?;
-        // SAFETY: plain queries on a live instance.
-        let (physical, uuid) = unsafe { vki.enumerate_physical_devices() }
+        let render = super::render_gpu();
+        // SAFETY: a plain query on a live instance.
+        let mut gpus: Vec<_> = unsafe { vki.enumerate_physical_devices() }
             .map_err(vk_err("vkEnumeratePhysicalDevices"))?
             .into_iter()
-            .find_map(|p| {
+            .filter_map(|p| {
                 let mut id = vk::PhysicalDeviceIDProperties::default();
                 let mut props = vk::PhysicalDeviceProperties2::default().push_next(&mut id);
                 // SAFETY: `p` is a device of the instance; `props` is valid.
                 unsafe { vki.get_physical_device_properties2(p, &mut props) };
-                (props.properties.api_version >= vk::API_VERSION_1_2).then_some((p, id.device_uuid))
+                let props = props.properties;
+                let chosen = render.is_some_and(|(v, d)| {
+                    (props.vendor_id, props.device_id) == (v.into(), d.into())
+                });
+                (props.api_version >= vk::API_VERSION_1_2).then_some((!chosen, p, id.device_uuid))
             })
+            .collect();
+        // Stable: the driver's order stays among the others.
+        gpus.sort_by_key(|&(other, ..)| other);
+        let &(_, physical, uuid) = gpus
+            .first()
             .ok_or_else(|| ImportError::new("no NVIDIA GPU with Vulkan 1.2"))?;
         // SAFETY: `physical` is a device of the instance.
         let (families, memory) = unsafe {
