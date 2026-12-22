@@ -121,7 +121,7 @@ Recording is never free. This is what it costs in Counter-Strike 2, with every a
   <img src="docs/media/charts/recorder-cpu-light.svg" alt="CPU use of the recorder: on Linux Nyxov 5 %, GPU Screen Recorder 9 %, OBS 46 %. On Windows 11 Nyxov 5 %, NVIDIA App 9 %, OBS 11 %, SteelSeries GG 11 %, Medal 20 %." width="720">
 </picture>
 
-One PC (Ryzen 5 5600X, RTX 2060, 1080p). Windows: a pre-release build of Nyxov 0.3, all apps at 25 Mbit/s (SteelSeries GG at 21, it has no such setting). The NVIDIA App loses about 1 % less FPS than Nyxov, OBS and Nyxov are a tie. Linux: the same build, KDE Plasma on Wayland, the same settings. GPU Screen Recorder loses about 2 % less FPS than Nyxov, because it reads the screen from the kernel with extra rights; Nyxov asks the desktop. The Windows apps do not run there.
+One PC (Ryzen 5 5600X, RTX 2060, 1080p). Windows: a pre-release build of Nyxov 0.3, all apps at 25 Mbit/s (SteelSeries GG at 21, it has no such setting). The NVIDIA App loses about 1 % less FPS than Nyxov, OBS and Nyxov are a tie. Linux: the same build, KDE Plasma on Wayland, the same settings. GPU Screen Recorder loses about 2 % less FPS than Nyxov, partly because it reads the screen from the kernel with extra rights; Nyxov asks the desktop. The Windows apps do not run there.
 
 [All numbers and how we measure](docs/BENCHMARKS.md) · [What we optimized, and what did not work](docs/OPTIMIZATIONS.md)
 

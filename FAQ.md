@@ -249,7 +249,7 @@ This is one PC and one game at 1080p. AMD, Intel, 1440p and 4K are not measured 
 
 ### How does Nyxov compare to Medal, the NVIDIA App, SteelSeries GG and OBS?
 
-Against OBS, Nyxov costs the same FPS on Windows and less on Linux, with less CPU and memory on both. GPU Screen Recorder (Linux only) costs about 2 % less FPS than Nyxov, because it reads the screen from the kernel with extra rights. Nyxov uses about half its CPU. The numbers are in [the table above](#does-it-slow-my-game).
+Against OBS, Nyxov costs the same FPS on Windows and less on Linux, with less CPU and memory on both. GPU Screen Recorder (Linux only) costs about 2 % less FPS than Nyxov, partly because it reads the screen from the kernel with extra rights. Nyxov uses about half its CPU. The numbers are in [the table above](#does-it-slow-my-game).
 
 All five on Windows, in Counter-Strike 2, in the tray, at about the same bit rate:
 

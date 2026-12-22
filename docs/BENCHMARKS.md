@@ -78,7 +78,7 @@ What the clips were:
 | **Nyxov 0.3 (pre-release)** | -6.9% | 93.3 | 5% | 396 MB | 120 MB | 1 | 0 |
 | OBS Studio 33 | -14.8% | 87.1 | 46% | 584 MB | 284 MB | 1 | 1 |
 
-- **GPU Screen Recorder is ahead in FPS.** It reads the picture from the kernel, with a helper that has the right to read the whole screen (`cap_sys_admin`). Nyxov and OBS ask the desktop for it, through the screen-sharing portal.
+- **GPU Screen Recorder is ahead in FPS.** It reads the picture from the kernel, with a helper that has the right to read the whole screen (`cap_sys_admin`). Nyxov and OBS ask the desktop for it, through the screen-sharing portal. That explains only a part of the gap: taking the frames from KDE alone costs 1.6% ([capture and encode](#capture-and-encode)).
 - **The same program through the portal** costs 8.7%, against 4.6% through the kernel and 6.8% for Nyxov (second round, 3 passes each, no recorder: 227.5 FPS, `cs2-1222-1647.csv`).
 - With its own default settings GPU Screen Recorder costs the same (-4.8%) and uses less video memory (133 MB).
 - The 1% low of the runs without a recorder differs by several FPS from run to run, so the 1% low differences in this table are noise.
@@ -233,7 +233,8 @@ Source: 2026-12-21, `cs2-1221-1341.csv`, `cs2-1221-1357.csv`.
 | HEVC without B-frames against 2 B-frames (Windows, CS2, 25 Mbit/s CBR, 3 passes each) | FPS +1.0 % (259.1 against 256.6), VRAM 135 against 144 MiB, private memory 304 against 363 MB. H.264 +0.6 %, H.264 without B-frames +0.5 %, preset p3 -0.3 % (all within about 1 FPS of noise). Picture quality without B-frames not compared yet | 2026-12-22, `comp-1222/notes` |
 | On-screen notes shown one after the other for 30 s (Windows, CS2, 3 passes each) | FPS 255.8 against 256.6 without notes, 1% low 138.6 against 145.6 (the other builds of the round without notes: 137.3 to 142.2). The game stays in independent flip for every frame | 2026-12-22, `comp-1222/notes` |
 | NVENC adaptive quantization (spatial and temporal) off against on (Linux, CS2, 130 s full run, 3 passes each) | FPS 212.6 against 209.3 (-6.9 against -8.3 % of 228.3 without a recorder), recorder VRAM 120 against 124 MiB. Off is the default for RTX 20 and 30 | 2026-12-22, `cs2-1222-1545` |
-| The same, picture (HEVC p5, 6 clips of 20 s, bit rate for the same VMAF) | off needs less in all: CS2 -9 %, foliage -5 %, confetti -4 %, dark scene -34 %, skiing -13 %, fireworks -6 %. The darkest areas look slightly smoother, without blocks | 2026-12-22, `results-noaq.csv` |
+| KDE's share of the cost (Linux, CS2, 130 s full run, 2 passes each): frames taken from the desktop and dropped, without conversion and encoder | FPS 225.1 against 228.7 without a recorder (-1.6 %). The full recorder in the same round: 212.1 (-7.3 %). So most of the cost is our conversion and the encoder | 2026-12-22, `cs2-1222-1734` |
+| Adaptive quantization off, picture (HEVC p5, 6 clips of 20 s, bit rate for the same VMAF) | off needs less in all: CS2 -9 %, foliage -5 %, confetti -4 %, dark scene -34 %, skiing -13 %, fireworks -6 %. The darkest areas look slightly smoother, without blocks | 2026-12-22, `results-noaq.csv` |
 | Encoder probe cache (Windows) | saves about 450 ms of an 870 ms daemon start | commit 3ae62cb |
 | Opus compression level 5 | 31 % less audio CPU on the CS2 bench | commit f9de0d9 |
 
