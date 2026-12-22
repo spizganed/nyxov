@@ -1903,6 +1903,7 @@ async fn a_bare_key_warns_and_the_notice_can_be_dismissed_or_hidden(cx: &mut Tes
     record("home", cx);
     cx.update_window(handle, |_, window, cx| {
         window.find("notice-bare-key");
+        scroll_settings_to(window, "notice-bare-key-dismiss", cx);
         window.click("notice-bare-key-dismiss", cx);
         window.render_frame(cx);
         assert!(window.try_find("notice-bare-key").is_none());
@@ -1913,6 +1914,7 @@ async fn a_bare_key_warns_and_the_notice_can_be_dismissed_or_hidden(cx: &mut Tes
     record("k", cx);
     cx.update_window(handle, |_, window, cx| {
         window.find("notice-bare-key");
+        scroll_settings_to(window, "notice-bare-key-hide", cx);
         window.click("notice-bare-key-hide", cx);
         window.render_frame(cx);
         assert!(window.try_find("notice-bare-key").is_none());
@@ -2730,6 +2732,7 @@ async fn the_review_switch_starts_from_now(cx: &mut TestAppContext) {
     let (handle, _app) = open(opts, cx).await;
     let click = |cx: &mut TestAppContext| {
         cx.update_window(handle, |_, window, cx| {
+            click_category(window, nyxov_ui::setup::Category::Clips, cx);
             scroll_settings_to(window, "review-clips", cx);
             window.click("review-clips", cx);
         })
@@ -2739,8 +2742,6 @@ async fn the_review_switch_starts_from_now(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         window.press("ctrl-,", cx);
-        window.render_frame(cx);
-        window.click(("settings-category", 2usize), cx);
     })
     .unwrap();
     click(cx);
@@ -4066,24 +4067,30 @@ async fn running_app_picker_adds_an_app_to_the_allowlist(cx: &mut TestAppContext
 }
 
 /// Open the settings page of `category`.
-/// Scroll the settings page down until `id` shows.
+/// Scroll the settings page from its top until all of `id` shows.
 fn scroll_settings_to(
     window: &mut gpui_kit::Window,
     id: impl Into<gpui_kit::ElementId>,
     cx: &mut App,
 ) {
     let id = id.into();
-    window.render_frame(cx);
-    for _ in 0..50 {
-        if window.try_find(id.clone()).is_some_and(|e| e.visible()) {
-            return;
-        }
+    let scroll = |window: &mut gpui_kit::Window, y: f32, cx: &mut App| {
         window.scroll(
             "settings-content",
-            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-80.))),
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(y))),
             cx,
         );
         window.render_frame(cx);
+    };
+    window.render_frame(cx);
+    scroll(window, 9999., cx);
+    for _ in 0..50 {
+        let bottom = window.find("settings-content").bounds().bottom();
+        let found = window.try_find(id.clone());
+        if found.is_some_and(|e| e.visible() && e.bounds().bottom() <= bottom) {
+            return;
+        }
+        scroll(window, -80., cx);
     }
     panic!("{id:?} never shows");
 }
@@ -4245,9 +4252,10 @@ async fn in_app_shortcuts_rebind_and_revert(cx: &mut TestAppContext) {
         window.render_frame(cx);
         window.press("ctrl-p", cx);
         window.render_frame(cx);
-        assert!(window.find("shortcut-error").visible());
+        scroll_settings_to(window, "shortcut-error", cx);
         window.press("escape", cx);
         window.render_frame(cx);
+        scroll_settings_to(window, "revert-play", cx);
         window.click("revert-play", cx);
     })
     .unwrap();
