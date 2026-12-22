@@ -70,7 +70,7 @@ What the clips were:
 
 ### Linux (CS2)
 
-2026-12-22, CachyOS, KDE Plasma 6 on Wayland. No recorder: 228.3 FPS, 1% low 91.0. 3 passes each, all in the tray: 1080p60, HEVC, quality 20 to 22, preset p5, 2 B-frames, 30 s replay, 3 audio tracks. Source: `cs2-1222-1545.csv`.
+2026-12-22, CachyOS, KDE Plasma 6 on Wayland. No recorder: 228.3 FPS, 1% low 91.0. 3 passes each, all in the tray: 1080p60, HEVC, constant QP 22, preset p5, 2 B-frames, 30 s replay, 3 audio tracks. Source: `cs2-1222-1545.csv`.
 
 | Recorder | FPS cost | 1% low | CPU | RAM (PSS) | Video memory | Processes | Lost frames in 3 clips |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -123,15 +123,15 @@ Counter-Strike 2 with the workshop map "CS2 FPS BENCHMARK DUST2" (id 3240880604)
 
 ### Recorder settings
 
-Nyxov and OBS Studio use the same settings:
+Nyxov, OBS Studio and GPU Screen Recorder use the same settings:
 
 - HEVC on NVENC, constant QP 22, preset p5, 2 B-frames, 2 s keyframe interval, 60 FPS, full 1920x1080.
 - 30 s replay buffer in memory.
 - Opus audio, MKV files.
-- Capture through Windows.Graphics.Capture on Windows and the screen-sharing portal (PipeWire) on Linux.
+- Capture through Windows.Graphics.Capture on Windows and the screen-sharing portal (PipeWire) on Linux. GPU Screen Recorder reads the screen from the kernel.
 - Windows closed, running in the tray.
 
-One difference: Nyxov records separate audio tracks (all apps, microphone, each app with sound), OBS records 3 audio tracks.
+One difference: Nyxov records separate audio tracks (all apps, microphone, each app with sound), OBS and GPU Screen Recorder record 3 audio tracks.
 
 The round with [five recorders](#five-recorders-windows-11-cs2) uses a constant 25 Mbit/s instead, because most of these apps have only a bit rate. Constant QP is also not the same in both apps: at "22", OBS gives every frame QP 22, and FFmpeg (Nyxov) gives B-frames about QP 29. In one test flight that was 46 Mbit/s for OBS and 30 for Nyxov.
 

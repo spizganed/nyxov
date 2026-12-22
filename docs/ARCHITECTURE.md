@@ -142,7 +142,7 @@ A DMA-BUF buffer becomes a `FrameData::DmaBuf` with the duplicated fds, the offs
 With a DMA-BUF format, the stream also asks for explicit sync when a DRM render node has timeline syncobjs (`syncobj.rs`):
 
 - A Buffers param with the mandatory meta `SPA_META_SyncTimeline` comes first, then the plain DMA-BUF param.
-- Mutter on NVIDIA gives DMA-BUF buffers only with this meta (the NVIDIA driver puts no implicit fences on DMA-BUFs), and else falls back to SHM. KWin, xdg-desktop-portal-wlr and xdg-desktop-portal-hyprland do not offer the meta and take the plain param.
+- Mutter on NVIDIA gives DMA-BUF buffers only with this meta (the NVIDIA driver puts no implicit fences on DMA-BUFs), and else falls back to SHM. KWin (Plasma 6) offers it too. xdg-desktop-portal-wlr and xdg-desktop-portal-hyprland do not offer the meta and take the plain param.
 - A buffer with the meta has two `SPA_DATA_SyncObj` blocks after its planes: the acquire and the release timeline.
 - **Acquire:** `on_process` does not wait. It puts the acquire point (a duplicated timeline fd, `AcquirePoint`) into the frame. The video loop waits for it before the import, 20 ms at most, else the frame is an `acquire_timeout` drop and gives its slot back. So the PipeWire thread never blocks.
 - **Release:** the buffer holds a `ReleasePoint`, which signals the release point on drop: at once for a buffer that Nyxov does not use, else when the `BufferHold` drops after the GPU import. The producer reuses a buffer only after its release point signals.
