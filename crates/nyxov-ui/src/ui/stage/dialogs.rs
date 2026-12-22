@@ -397,6 +397,8 @@ impl Stage {
                 .small()
                 .h_full()
                 .label(label)
+                .role(gpui_kit::Role::RadioButton)
+                .toggled(on)
                 .selected(on)
                 .map(|b| {
                     if on {

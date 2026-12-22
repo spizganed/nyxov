@@ -2689,17 +2689,21 @@ async fn delete_in_settings_does_not_touch_the_clip_behind_it(cx: &mut TestAppCo
 }
 
 /// Press Tab until the control `id` has the focus.
-fn tab_to(window: &mut gpui_kit::Window, id: &'static str, cx: &mut App) {
+fn tab_to(
+    window: &mut gpui_kit::Window,
+    id: impl Into<gpui_kit::ElementId> + Clone + std::fmt::Debug,
+    cx: &mut App,
+) {
     for _ in 0..100 {
         window.press("tab", cx);
-        if focused(window, id) {
+        if focused(window, id.clone()) {
             return;
         }
     }
-    panic!("Tab does not reach {id}");
+    panic!("Tab does not reach {id:?}");
 }
 
-fn focused(window: &gpui_kit::Window, id: &'static str) -> bool {
+fn focused(window: &gpui_kit::Window, id: impl Into<gpui_kit::ElementId>) -> bool {
     window.find(id).focused() == Some(true)
 }
 
@@ -2866,6 +2870,124 @@ async fn space_and_enter_press_the_focused_control(cx: &mut TestAppContext) {
     .unwrap();
 }
 
+/// A screen reader gets the role, the name and the state of a control.
+#[track_caller]
+fn assert_control(
+    window: &gpui_kit::Window,
+    id: impl Into<gpui_kit::ElementId>,
+    role: gpui_kit::Role,
+    name: &str,
+    on: bool,
+) {
+    let found = window.find(id);
+    assert_eq!(found.role(), Some(role));
+    assert_eq!(found.label(), Some(name));
+    let state = if role == gpui_kit::Role::Tab {
+        found.selected()
+    } else {
+        found.checked()
+    };
+    assert_eq!(state, Some(on), "{name}");
+}
+
+/// Segments, filter chips, the top bar tabs, color dots and preset cards are
+/// controls: Tab reaches them and Space or Enter picks.
+#[gpui_kit::test]
+async fn mouse_controls_are_named_controls(cx: &mut TestAppContext) {
+    use gpui_kit::Role::{RadioButton, Tab};
+    use nyxov_ui::setup::Category;
+    use nyxov_ui::tokens::ACCENTS;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    std::fs::create_dir_all(dir.path().join("CS2")).unwrap();
+    clip(&dir.path().join("CS2"), "ace.mkv", 10);
+    let (handle, _app) = open(options(dir.path(), cache.path()), cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_control(window, "nav-clips", Tab, "Clips", true);
+        assert_control(window, "nav-settings", Tab, "Settings", false);
+        assert_control(window, ("filter", 1usize), RadioButton, "Starred", false);
+        tab_to(window, ("filter", 1usize), cx);
+        window.press("space", cx);
+        window.render_frame(cx);
+        assert_control(window, ("filter", 1usize), RadioButton, "Starred", true);
+        tab_to(window, ("filter", 0usize), cx);
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert_control(window, ("filter", 0usize), RadioButton, "All", true);
+        // The chips All and CS2 are behind Sort.
+        let chip = ("game-chip", 0usize);
+        assert_control(window, chip, gpui_kit::Role::Button, "CS2 \u{b7} 1", false);
+        tab_to(window, "sort", cx);
+        window.press("tab", cx);
+        window.press("tab", cx);
+        window.press("space", cx);
+        window.render_frame(cx);
+        assert_control(window, chip, gpui_kit::Role::Button, "CS2 \u{b7} 1", true);
+
+        window.press("ctrl-,", cx);
+        click_category(window, Category::App, cx);
+        window.render_frame(cx);
+        assert_control(window, "nav-settings", Tab, "Settings", true);
+        assert_control(window, ("accent", 1usize), RadioButton, ACCENTS[1], false);
+        tab_to(window, ("theme", ThemeName::ALL.len() - 1), cx);
+        window.press("tab", cx);
+        window.press("tab", cx);
+        window.press("space", cx);
+        window.render_frame(cx);
+        assert_control(window, ("accent", 1usize), RadioButton, ACCENTS[1], true);
+
+        click_category(window, Category::Audio, cx);
+        window.render_frame(cx);
+        let preset = ("audio-preset", 1usize);
+        assert_control(window, preset, RadioButton, "Game + Discord + Mic", false);
+        // The five cards are right before the "Split tracks" switch.
+        tab_to(window, "audio-split", cx);
+        for _ in 0..4 {
+            window.press("shift-tab", cx);
+        }
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert_control(window, preset, RadioButton, "Game + Discord + Mic", true);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn censor_swatches_and_share_modes_are_named_controls(cx: &mut TestAppContext) {
+    use gpui_kit::Role::RadioButton;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    video_clip(&dir.path().join("clip.mkv"), 1);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (handle, _app) = open_clip(dir.path(), cache.path(), cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("censor-add-btn", cx);
+        window.click("censor-style-solid", cx);
+        window.render_frame(cx);
+        let swatch = ("censor-swatch", nyxov_ui::edit::CENSOR_SWATCHES[1] as usize);
+        let name = format!("#{:06X}", nyxov_ui::edit::CENSOR_SWATCHES[1] & 0xFFFFFF);
+        assert_control(window, swatch, RadioButton, &name, false);
+        tab_to(window, "censor-style-tape", cx);
+        window.press("tab", cx);
+        window.press("tab", cx);
+        window.press("space", cx);
+        window.render_frame(cx);
+        assert_control(window, swatch, RadioButton, &name, true);
+
+        window.press("ctrl-u", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("mode-shrink").role(), Some(RadioButton));
+        tab_to(window, "mode-shrink", cx);
+        window.press("space", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("mode-shrink").checked(), Some(true));
+    })
+    .unwrap();
+}
+
 #[gpui_kit::test]
 async fn editor_keys_go_to_a_focused_button_or_slider(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
@@ -2953,6 +3075,26 @@ async fn the_wizard_works_with_the_keyboard_only(cx: &mut TestAppContext) {
     let config_path = opts.config_path.clone();
     let (handle, app) = open(opts, cx).await;
     let setup = setup_of(&app, cx);
+    cx.update_window(handle, |_, window, cx| {
+        let card = ("capture-mode", 1usize);
+        window.render_frame(cx);
+        assert_eq!(window.find(card).role(), Some(gpui_kit::Role::RadioButton));
+        assert_eq!(window.find(card).label(), Some("Specific apps"));
+        assert_eq!(window.find(card).checked(), Some(false));
+        // The two cards follow the Skip button of the header.
+        tab_to(window, "wizard-skip", cx);
+        window.press("tab", cx);
+        window.press("tab", cx);
+        window.press("space", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find(card).checked(), Some(true));
+        // Back to Desktop: a list without apps holds Next.
+        window.press("shift-tab", cx);
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find(card).checked(), Some(false));
+    })
+    .unwrap();
     for step in nyxov_ui::setup::Step::ALL {
         cx.update(|cx| assert_eq!(setup.read(cx).mode(), Mode::Wizard(step)));
         cx.update_window(handle, |_, window, cx| {

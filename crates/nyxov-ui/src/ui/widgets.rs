@@ -143,10 +143,13 @@ pub fn key_hint(sentence: &str, key: &str, look: &Look) -> Div {
 
 /// Style a button as one choice of a set (a segment): no fill of its own,
 /// on-accent text when selected, muted text otherwise. A disabled choice keeps
-/// the kit disabled colours.
+/// the kit disabled colours. A screen reader gets a radio button and whether
+/// it is the picked one.
 pub fn choice(button: Button, selected: bool, disabled: bool, look: &Look) -> Button {
     button
         .ghost()
+        .role(Role::RadioButton)
+        .toggled(selected)
         .selected(selected)
         .bg(transparent_black())
         .when(!disabled, |b| {

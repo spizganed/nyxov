@@ -1064,6 +1064,7 @@ impl Stage {
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.set_censor_rgb(sw, cx);
                                 }))
+                                .test_support()
                         }))
                         .when_some(ed.censor_hex_input.as_ref(), |row, input| {
                             row.child(
