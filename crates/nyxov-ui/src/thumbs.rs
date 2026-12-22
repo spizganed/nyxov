@@ -49,6 +49,12 @@ impl Queue {
         }
     }
 
+    /// The clips in view that still wait.
+    pub fn waiting_in_view(&self) -> Vec<PathBuf> {
+        let clip = |id| self.pending.get(id).map(|c| c.path.clone());
+        self.in_view.iter().filter_map(clip).collect()
+    }
+
     /// The next clip, and if its card is in view.
     pub fn pop(&mut self) -> Option<(Clip, bool)> {
         while let Some(id) = self.in_view.pop_front() {

@@ -643,8 +643,8 @@ impl NyxovApp {
         app
     }
 
-    /// `--bench-library`: time the scan, the thumbnails, a scroll to the end
-    /// and a search, print `bench-library: <phase> <value>`, then quit. The
+    /// `--bench-library`: time the scan, the thumbnails, a jump to the middle
+    /// while they load (until its cards are done), a scroll to the end and a search, print `bench-library: <phase> <value>`, then quit. The
     /// "stall" is the longest wait of a 1 ms timer on the UI thread.
     fn bench_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let t0 = Instant::now();
@@ -652,6 +652,9 @@ impl NyxovApp {
             let out = |k: &str, v: String| eprintln!("bench-library: {k} {v}");
             let ms = |d: Duration| format!("{:.1}", d.as_secs_f64() * 1e3);
             let (mut scan, mut stall, mut last) = (false, Duration::ZERO, Instant::now());
+            // The jump: when it is due, then its start and the cards that wait.
+            let mut jump_at = None;
+            let mut jump: Option<(Instant, Vec<PathBuf>)> = None;
             loop {
                 cx.background_executor()
                     .timer(Duration::from_millis(1))
@@ -667,6 +670,33 @@ impl NyxovApp {
                     scan = true;
                     out("clips", n.to_string());
                     out("scan_ms", ms(t0.elapsed()));
+                    jump_at = Some(Instant::now() + Duration::from_secs(1));
+                }
+                if jump_at.is_some_and(|at| at <= Instant::now()) {
+                    jump_at = None;
+                    let t = Instant::now();
+                    let (tx, rx) = async_channel::bounded(1);
+                    let _ = this.update_in(cx, |t, window, cx| {
+                        t.grid_list.scroll_to(ListOffset {
+                            item_ix: t.grid_lines.len() / 2,
+                            offset_in_item: px(0.),
+                        });
+                        cx.notify();
+                        cx.on_next_frame(window, move |t, _, _| {
+                            let _ = tx.try_send(t.thumb_queue.waiting_in_view());
+                        });
+                    });
+                    let cards = rx.recv().await.unwrap_or_default();
+                    out("jump_cards", cards.len().to_string());
+                    jump = Some((t, cards));
+                }
+                if let Some((t, cards)) = &jump
+                    && this
+                        .read_with(cx, |t, _| cards.iter().all(|c| t.meta.contains_key(c)))
+                        .unwrap_or(true)
+                {
+                    out("jump_thumbs_ms", ms(t.elapsed()));
+                    jump = None;
                 }
                 if ready && (n == 0 || (queued > 0 && done >= queued)) {
                     break;
