@@ -216,18 +216,6 @@ impl NyxovApp {
             .collect()
     }
 
-    /// The favorite key: star the selected clips, or unstar them when all
-    /// have a star.
-    pub(super) fn toggle_favorites(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let targets = self.targets(cx);
-        let star = targets.iter().any(|p| !self.prefs.is_starred(p));
-        for path in targets {
-            if self.prefs.is_starred(&path) != star {
-                self.clip_action(ClipAction::ToggleStar, path, window, cx);
-            }
-        }
-    }
-
     /// Enter in the grid: open the selected clip.
     pub(super) fn open_selected(&mut self, cx: &mut Context<Self>) {
         if let Some(path) = self.selected.clone() {

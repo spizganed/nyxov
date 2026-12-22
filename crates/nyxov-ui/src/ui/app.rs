@@ -1516,9 +1516,9 @@ impl Render for NyxovApp {
                     this.copy_clips(this.targets(cx), cx)
                 }
             }))
-            .on_action(cx.listener(|this, _: &ToggleFavorite, window, cx| {
+            .on_action(cx.listener(|this, _: &ToggleFavorite, _, cx| {
                 if this.screen == Screen::Main && this.page == Page::Library {
-                    this.toggle_favorites(window, cx)
+                    this.toggle_stars(&this.targets(cx), cx)
                 }
             }))
             .on_action(cx.listener(|this, _: &ExtendLeft, _, cx| {

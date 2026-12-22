@@ -30,6 +30,38 @@ impl NyxovApp {
         cx.notify();
     }
 
+    /// Star the clips, or unstar them when all have a star. One write of
+    /// the preferences and one toast, however many clips there are.
+    pub(super) fn toggle_stars(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
+        if paths.is_empty() {
+            return;
+        }
+        let starred = !paths.iter().all(|p| self.prefs.is_starred(p));
+        let shown = self.stage.read(cx).clip().map(|c| c.path.clone());
+        for path in paths {
+            if self.prefs.is_starred(path) == starred {
+                continue;
+            }
+            self.prefs.toggle_star(path);
+            if shown.as_ref() == Some(path) {
+                self.stage.update(cx, |s, cx| s.star_toggled(starred, cx));
+            }
+        }
+        self.save_prefs();
+        self.refresh_shown(cx);
+        self.show_toast(
+            false,
+            if starred {
+                t("Added to favorites")
+            } else {
+                t("Removed from favorites")
+            },
+            None,
+            cx,
+        );
+        cx.notify();
+    }
+
     /// Put the clip files on the clipboard.
     pub(super) fn copy_clips(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         let count = paths.len();
@@ -64,25 +96,7 @@ impl NyxovApp {
         cx: &mut Context<Self>,
     ) {
         match action {
-            ClipAction::ToggleStar => {
-                let starred = self.prefs.toggle_star(&path);
-                self.save_prefs();
-                if self.stage.read(cx).clip().map(|c| &c.path) == Some(&path) {
-                    self.stage.update(cx, |s, cx| s.star_toggled(starred, cx));
-                }
-                self.refresh_shown(cx);
-                self.show_toast(
-                    false,
-                    if starred {
-                        t("Added to favorites")
-                    } else {
-                        t("Removed from favorites")
-                    },
-                    None,
-                    cx,
-                );
-                cx.notify();
-            }
+            ClipAction::ToggleStar => self.toggle_stars(&[path], cx),
             ClipAction::CopyFile => self.copy_clips(vec![path], cx),
             ClipAction::Rename => self.start_rename(path, window, cx),
             ClipAction::ShowInFileManager => {

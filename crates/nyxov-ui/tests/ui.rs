@@ -2610,6 +2610,36 @@ async fn b_stars_the_selection_and_ctrl_c_copies_it(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn b_stars_and_unstars_several_picked_clips(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    for i in 0..5 {
+        clip(dir.path(), &format!("c{i:02}.mkv"), 100 + i * 10);
+    }
+    let prefs_path = cache.path().join("ui.toml");
+    let mut opts = options(dir.path(), cache.path());
+    opts.prefs_path = Some(prefs_path.clone());
+    let (handle, _app) = open(opts, cx).await;
+    let ctrl = gpui_kit::Modifiers::control();
+    let saved = || {
+        let prefs = Prefs::load(&prefs_path);
+        let paths = (0..5).map(|i| dir.path().join(format!("c{i:02}.mkv")));
+        paths.map(|p| prefs.is_starred(&p)).collect::<Vec<_>>()
+    };
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click_with_modifiers(card(dir.path(), "c01.mkv"), ctrl, cx);
+        window.click_with_modifiers(card(dir.path(), "c03.mkv"), ctrl, cx);
+        window.click_with_modifiers(card(dir.path(), "c04.mkv"), ctrl, cx);
+    })
+    .unwrap();
+    press_all(handle, &["b"], cx);
+    assert_eq!(saved(), [false, true, false, true, true]);
+    press_all(handle, &["b"], cx);
+    assert_eq!(saved(), [false; 5]);
+}
+
+#[gpui_kit::test]
 async fn ctrl_c_and_b_stay_in_the_search_field(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
