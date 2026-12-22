@@ -449,6 +449,61 @@ mod tests {
         }
     }
 
+    /// A new source size goes on in the open NVENC encoder.
+    #[test]
+    #[ignore = "needs an NVIDIA GPU"]
+    fn nvenc_goes_on_when_the_source_size_changes() {
+        use crate::gpu::Importer;
+        use nyxov_core::{ProfileSet, Vendor};
+        let profile = ProfileSet::builtin()
+            .resolve(Vendor::Nvidia, "turing", None)
+            .unwrap()
+            .clone();
+        let c = crate::candidates(&profile, u32::MAX, crate::BackendPreference::Auto).unwrap();
+        let mut imp = Importer::open(Vendor::Nvidia).unwrap();
+        let modifiers = imp.modifiers(XRGB8888);
+        let mut enc: Option<crate::Encoder> = None;
+        let mut packets = 0;
+        let sizes = [(1920, 1080), (1280, 960), (1920, 1080), (2560, 1440)];
+        for i in 0..120i64 {
+            let (w, h) = sizes[i as usize / 30];
+            let (fd, pitch, modifier) = gpu_buffer(w, h, &modifiers);
+            let buf = DmaBuf {
+                width: w,
+                height: h,
+                fourcc: XRGB8888,
+                modifier,
+                planes: vec![DmaBufPlane {
+                    fd: fd.as_fd(),
+                    offset: 0,
+                    pitch,
+                }],
+            };
+            let f = imp.import(&buf, i * 16_666_667).unwrap();
+            assert_eq!((f.width(), f.height()), (1920, 1080), "{w}x{h}");
+            let enc = enc.get_or_insert_with(|| crate::Encoder::open_gpu(&c, &f, 60).unwrap());
+            packets += enc.encode_gpu(f).unwrap().len();
+        }
+        packets += enc.unwrap().finish().unwrap().len();
+        assert_eq!(packets, 120);
+
+        imp.follow_size();
+        let (fd, pitch, modifier) = gpu_buffer(1280, 960, &modifiers);
+        let buf = DmaBuf {
+            width: 1280,
+            height: 960,
+            fourcc: XRGB8888,
+            modifier,
+            planes: vec![DmaBufPlane {
+                fd: fd.as_fd(),
+                offset: 0,
+                pitch,
+            }],
+        };
+        let f = imp.import(&buf, 0).unwrap();
+        assert_eq!((f.width(), f.height()), (1280, 960));
+    }
+
     /// A black source must give black in every pixel of both planes, for
     /// odd and downscaled sizes too.
     #[test]

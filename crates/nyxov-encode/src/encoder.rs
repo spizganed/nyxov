@@ -472,14 +472,13 @@ impl Encoder {
             )));
         }
         // The encoder is bound to the frames context that it opened with.
-        // An importer that builds a new context (VA-API, after a change of
-        // the source format) needs a new encoder.
-        // SAFETY: both pointers come from valid contexts and are only
-        // compared, not dereferenced beyond the `data` field read.
+        // An importer with a new device or format needs a new encoder.
+        // SAFETY: both references belong to valid contexts.
         let same_frames = unsafe {
-            let enc_ctx = (*self.enc.as_ptr()).hw_frames_ctx;
-            let frame_ctx = (*f.frame.as_ptr()).hw_frames_ctx;
-            !enc_ctx.is_null() && !frame_ctx.is_null() && (*enc_ctx).data == (*frame_ctx).data
+            gpu::same_frames(
+                (*self.enc.as_ptr()).hw_frames_ctx,
+                (*f.frame.as_ptr()).hw_frames_ctx,
+            )
         };
         if !same_frames {
             return Err(EncodeError::BadFrame(

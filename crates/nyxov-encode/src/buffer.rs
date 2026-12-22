@@ -412,6 +412,11 @@ impl ReplayBuffer {
     pub fn set_tap(&self, tap: Option<SyncSender<EncodedPacket>>) {
         self.lock().tap = tap;
     }
+
+    /// `true` while a tap is open.
+    pub fn has_tap(&self) -> bool {
+        self.lock().tap.is_some()
+    }
 }
 
 /// Waits for the spill thread (at most one GOP write), so no `gop-*.bin`

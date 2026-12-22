@@ -323,7 +323,8 @@ fn run_loop(
                     return Ok(());
                 }
                 thread::sleep(Duration::from_millis(500));
-                match Session::open(monitor_index, None, fps) {
+                // The same device: the encoder and the replay buffer go on.
+                match Session::open(monitor_index, Some(&s.d3d), fps) {
                     Ok(n) => {
                         reopened = Some(n);
                         break;

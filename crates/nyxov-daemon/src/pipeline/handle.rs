@@ -46,6 +46,9 @@ pub struct BufferHandle {
     /// Recent loudness (mean square, smoothed over about a second) of
     /// each stream. Only dynamic app tracks update it.
     pub(super) levels: Arc<Mutex<Vec<f32>>>,
+    /// Packet time up to which a clip of the whole buffer is on disk (see
+    /// [`BufferHandle::mark_saved`]).
+    pub(super) saved_to: Arc<AtomicI64>,
     /// The last field, so it drops after `buffer`.
     _trim: Arc<TrimOnDrop>,
 }
@@ -88,6 +91,7 @@ impl BufferHandle {
             audible: Arc::new(Mutex::new(vec![i64::MAX; streams.len()])),
             levels: Arc::new(Mutex::new(vec![0.0; streams.len()])),
             streams: Arc::new(Mutex::new(streams)),
+            saved_to: Arc::new(AtomicI64::new(0)),
             _trim: Arc::new(TrimOnDrop),
         }
     }
@@ -164,6 +168,12 @@ impl BufferHandle {
         }
         trim_end(&mut snap.packets);
         Some((snap, kept))
+    }
+
+    /// A clip with the whole buffer up to packet time `end` is on disk.
+    /// The encoder may then open again at a larger picture size.
+    pub fn mark_saved(&self, end: i64) {
+        self.saved_to.fetch_max(end, Ordering::Relaxed);
     }
 
     /// The title of the loudest app track that played in about the last

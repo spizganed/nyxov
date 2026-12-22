@@ -1,6 +1,7 @@
 //! AMD and Intel importer: DMA-BUF -> FFmpeg DRM PRIME frame -> VA-API NV12
-//! frame (filter graph `hwmap=derive_device=vaapi,scale_vaapi=format=nv12`,
-//! the same chain as the FFmpeg `kmsgrab` example).
+//! frame (filter graph `hwmap,scale_vaapi=format=nv12`, nearly the chain of
+//! the FFmpeg `kmsgrab` example). All graphs use one VA-API device, so the
+//! encoder goes on when a new source size needs a new graph.
 //!
 //! The modifier list comes from the EGL device of the same render node.
 //! Not tested on hardware.
@@ -70,13 +71,12 @@ fn filter_chain(src_w: u32, src_h: u32, out_w: u32, out_h: u32) -> String {
     } else {
         format!("w={out_w}:h={out_h}:")
     };
-    format!(
-        "hwmap=derive_device=vaapi,scale_vaapi={size}format=nv12:out_color_matrix=bt709:out_range=tv"
-    )
+    format!("hwmap,scale_vaapi={size}format=nv12:out_color_matrix=bt709:out_range=tv")
 }
 
 impl Graph {
     fn new(
+        device: &BufRef,
         drm_frames: &BufRef,
         width: u32,
         height: u32,
@@ -157,6 +157,10 @@ impl Graph {
             ffi::avfilter_inout_free(&mut outputs);
             ffi::avfilter_inout_free(&mut inputs);
             av_check(ret, "avfilter_graph_parse_ptr")?;
+            // `hwmap` maps to its device. Each filter frees its reference.
+            for i in 0..(*graph).nb_filters as usize {
+                (**(*graph).filters.add(i)).hw_device_ctx = device.new_ref()?.into_raw();
+            }
             av_check(
                 ffi::avfilter_graph_config(graph, std::ptr::null_mut()),
                 "avfilter_graph_config",
@@ -251,6 +255,8 @@ pub struct VaapiImporter {
     va: Va,
     display: Display,
     drm: BufRef,
+    /// The VA-API device of `drm`.
+    device: BufRef,
     state: Option<VaapiState>,
 }
 
@@ -266,10 +272,25 @@ impl VaapiImporter {
             Some(&node.to_string_lossy()),
             &[],
         )?;
+        let mut device = std::ptr::null_mut();
+        // SAFETY: `device` is a valid out pointer and `drm` a valid device.
+        let ret = unsafe {
+            ffi::av_hwdevice_ctx_create_derived(
+                &mut device,
+                ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_VAAPI,
+                drm.as_ptr(),
+                0,
+            )
+        };
+        av_check(ret, "av_hwdevice_ctx_create_derived vaapi")?;
+        // SAFETY: on success `device` is a new reference that we own.
+        let device = unsafe { BufRef::from_raw(device) }
+            .ok_or_else(|| ImportError::new("no VA-API device"))?;
         Ok(Self {
             va: Va::load()?,
             display,
             drm,
+            device,
             state: None,
         })
     }
@@ -302,7 +323,7 @@ impl VaapiImporter {
                 h,
                 0,
             )?;
-            let graph = Graph::new(&frames, w, h, out_w, out_h)?;
+            let graph = Graph::new(&self.device, &frames, w, h, out_w, out_h)?;
             self.state = Some(VaapiState {
                 graph,
                 frames,
@@ -462,11 +483,11 @@ mod tests {
     fn filter_chain_adds_scale_only_when_resized() {
         assert_eq!(
             filter_chain(1920, 1080, 1920, 1080),
-            "hwmap=derive_device=vaapi,scale_vaapi=format=nv12:out_color_matrix=bt709:out_range=tv"
+            "hwmap,scale_vaapi=format=nv12:out_color_matrix=bt709:out_range=tv"
         );
         assert_eq!(
             filter_chain(3840, 2160, 2560, 1440),
-            "hwmap=derive_device=vaapi,scale_vaapi=w=2560:h=1440:format=nv12:out_color_matrix=bt709:out_range=tv"
+            "hwmap,scale_vaapi=w=2560:h=1440:format=nv12:out_color_matrix=bt709:out_range=tv"
         );
     }
 }

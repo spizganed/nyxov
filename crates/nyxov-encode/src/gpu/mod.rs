@@ -293,6 +293,34 @@ pub(crate) fn sw_format_of(frames: &BufRef) -> ffmpeg_next::format::Pixel {
     }
 }
 
+/// Whether an encoder that opened with the frames context `enc` takes
+/// frames of `frame`: the same context, or on VA-API another one of the same
+/// device and format (the import graph makes a new one for a new source
+/// size). The caller compares the frame size.
+///
+/// # Safety
+/// Both are null or valid references to an `AVHWFramesContext`.
+pub(crate) unsafe fn same_frames(
+    enc: *const ffi::AVBufferRef,
+    frame: *const ffi::AVBufferRef,
+) -> bool {
+    // SAFETY: see the function contract.
+    unsafe {
+        if enc.is_null() || frame.is_null() {
+            return false;
+        }
+        if (*enc).data == (*frame).data {
+            return true;
+        }
+        let a = &*(*enc).data.cast::<ffi::AVHWFramesContext>();
+        let b = &*(*frame).data.cast::<ffi::AVHWFramesContext>();
+        a.format == ffi::AVPixelFormat::AV_PIX_FMT_VAAPI
+            && b.format == a.format
+            && b.sw_format == a.sw_format
+            && b.device_ctx == a.device_ctx
+    }
+}
+
 /// A new reference to the hardware frames context of `f`.
 pub(crate) fn frames_of(f: &frame::Video) -> Option<BufRef> {
     // SAFETY: `f` owns a valid `AVFrame`. A non-null `hw_frames_ctx` is a
@@ -548,6 +576,8 @@ pub struct Importer {
     inner: ImporterInner,
     /// Optional `(max_w, max_h)` cap applied on the GPU during import.
     max_resolution: Option<(u32, u32)>,
+    /// Output size of the first frame. Later frames scale to it.
+    output: Option<(u32, u32)>,
 }
 
 #[cfg(target_os = "linux")]
@@ -575,6 +605,7 @@ impl Importer {
         Ok(Self {
             inner,
             max_resolution: None,
+            output: None,
         })
     }
 
@@ -583,6 +614,13 @@ impl Importer {
     /// ratio and even dimensions.
     pub fn set_max_resolution(&mut self, max: Option<(u32, u32)>) {
         self.max_resolution = max;
+    }
+
+    /// The next frame sets the output size again. Without this call a frame
+    /// of another size is scaled to the size of the first one, so the open
+    /// encoder goes on.
+    pub fn follow_size(&mut self) {
+        self.output = None;
     }
 
     /// The encoder backend of the frames.
@@ -622,10 +660,11 @@ impl Importer {
         {
             return Err(ImportError::rejected("forced rejection (test build)"));
         }
-        let (out_w, out_h) = match self.max_resolution {
+        let max = self.max_resolution;
+        let (out_w, out_h) = *self.output.get_or_insert_with(|| match max {
             Some((mw, mh)) => nyxov_core::cap_resolution(buf.width, buf.height, mw, mh),
             None => (buf.width, buf.height),
-        };
+        });
         let frame = match &mut self.inner {
             ImporterInner::Cuda(i) => i.import(buf, out_w, out_h)?,
             ImporterInner::Vaapi(i) => i.import(buf, out_w, out_h)?,
@@ -663,6 +702,8 @@ impl Importer {
     }
 
     pub fn set_max_resolution(&mut self, _max: Option<(u32, u32)>) {}
+
+    pub fn follow_size(&mut self) {}
 
     pub fn backend(&self) -> Backend {
         Backend::Nvenc
