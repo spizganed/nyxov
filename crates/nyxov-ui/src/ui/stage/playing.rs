@@ -148,6 +148,34 @@ impl Stage {
         }
     }
 
+    /// The `,` and `.` keys: pause, then show the frame before or after.
+    pub fn step_frame(&mut self, back: bool, cx: &mut Context<Self>) {
+        let Some(frame) = self.info.map(|i| i.frame) else {
+            return;
+        };
+        if self.playing {
+            self.toggle_play(cx);
+        }
+        // From the frame on screen; while a seek runs, from its target.
+        let from = match &self.current {
+            Some(shown) if !self.seeking => shown.pts,
+            _ => self.position,
+        };
+        let last = self.duration().saturating_sub(frame / 2);
+        self.seek(edit::step(from, back, frame, last), cx);
+    }
+
+    /// The Home and End keys: the first or the last frame.
+    pub fn jump(&mut self, end: bool, cx: &mut Context<Self>) {
+        let half = self.info.map_or(Duration::ZERO, |i| i.frame / 2);
+        let to = if end {
+            self.duration().saturating_sub(half)
+        } else {
+            Duration::ZERO
+        };
+        self.seek(to, cx);
+    }
+
     /// Seek by `step` back or forward.
     pub fn seek_by(&mut self, back: bool, step: Duration, cx: &mut Context<Self>) {
         let to = edit::step(self.media_now(), back, step, self.duration());

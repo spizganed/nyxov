@@ -926,6 +926,69 @@ async fn split_key_slide_delete_and_undo_parts(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn comma_and_period_step_frames_home_and_end_jump(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    video_clip(&dir.path().join("clip.mkv"), 3);
+    let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
+    let stage = cx.update(|cx| app.read(cx).stage().clone());
+    // The clip has 30 frames a second.
+    let frame = secs(1.0 / 30.0);
+    let near = |cx: &mut TestAppContext, to: Duration| {
+        let at = cx.update(|cx| stage.read(cx).position());
+        assert!(at.abs_diff(to) < secs(0.005), "{at:?} != {to:?}");
+    };
+    cx.update(|cx| stage.update(cx, |s, cx| s.seek(secs(1.0), cx)));
+    press_all(handle, &["."], cx);
+    near(cx, secs(1.0) + frame);
+    press_all(handle, &[".", ","], cx);
+    near(cx, secs(1.0) + frame);
+    // A step pauses first.
+    press_all(handle, &["space"], cx);
+    cx.update(|cx| assert!(stage.read(cx).is_playing()));
+    press_all(handle, &[","], cx);
+    cx.update(|cx| assert!(!stage.read(cx).is_playing()));
+    press_all(handle, &["home"], cx);
+    near(cx, Duration::ZERO);
+    press_all(handle, &[","], cx);
+    near(cx, Duration::ZERO);
+    press_all(handle, &["end"], cx);
+    // The container and the decoder round the length a little differently.
+    let at = cx.update(|cx| stage.read(cx).position());
+    assert!(at.abs_diff(secs(3.0)) <= frame + secs(0.005), "{at:?}");
+}
+
+#[gpui_kit::test]
+async fn x_removes_the_active_part_and_keys_rest_behind_a_dialog(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    video_clip(&dir.path().join("clip.mkv"), 3);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
+    let stage = cx.update(|cx| app.read(cx).stage().clone());
+    let parts =
+        |cx: &mut TestAppContext| cx.update(|cx| stage.read(cx).trim().unwrap().segments().len());
+    // One part: it stays.
+    press_all(handle, &["x"], cx);
+    assert_eq!(parts(cx), 1);
+    cx.update(|cx| stage.update(cx, |s, cx| s.seek(secs(1.5), cx)));
+    press_all(handle, &["s"], cx);
+    assert_eq!(parts(cx), 2);
+    // Delete asks about the clip; the editor keys rest behind the question.
+    press_all(handle, &["delete", "x", ",", ".", "home", "end"], cx);
+    cx.update_window(handle, |_, window, _| {
+        assert!(window.find("delete-clip-dialog").visible());
+    })
+    .unwrap();
+    assert_eq!(parts(cx), 2);
+    cx.update(|cx| assert!(stage.read(cx).position().abs_diff(secs(1.5)) < secs(0.05)));
+    press_all(handle, &["escape", "x"], cx);
+    assert_eq!(parts(cx), 1);
+    press_all(handle, &["ctrl-z"], cx);
+    assert_eq!(parts(cx), 2);
+}
+
+#[gpui_kit::test]
 async fn save_and_share_shrinks_the_kept_parts_and_the_mix(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();

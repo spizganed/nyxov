@@ -72,10 +72,16 @@ gpui_kit::actions!(
         ExtendUp,
         /// Extend the selection one row down.
         ExtendDown,
-        /// Go to the first clip.
+        /// Go to the first clip; in the editor, to the start of the clip.
         JumpStart,
-        /// Go to the last clip.
+        /// Go to the last clip; in the editor, to the end of the clip.
         JumpEnd,
+        /// Show the frame before this one.
+        FrameBack,
+        /// Show the frame after this one.
+        FrameForward,
+        /// Remove the active part of the timeline.
+        RemovePart,
         /// Go a screen of cards up in the library.
         PagePrev,
         /// Go a screen of cards down in the library.
@@ -311,6 +317,9 @@ pub fn bind_keys(shortcuts: &BTreeMap<String, String>, cx: &mut App) {
         KeyBinding::new("end", JumpEnd, control),
         KeyBinding::new("pageup", PagePrev, control),
         KeyBinding::new("pagedown", PageNext, control),
+        KeyBinding::new(",", FrameBack, plain),
+        KeyBinding::new(".", FrameForward, plain),
+        KeyBinding::new("x", RemovePart, plain),
         KeyBinding::new("ctrl-shift-s", OpenShrink, ctx),
         KeyBinding::new("ctrl-,", OpenSettings, ctx),
         KeyBinding::new("alt-1", MuteTrack1, ctx),

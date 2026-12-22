@@ -1416,6 +1416,15 @@ impl Render for NyxovApp {
             .on_action(cx.listener(|this, _: &SetOut, _, cx| {
                 this.on_stage(cx, |s, cx| s.mark_out(cx));
             }))
+            .on_action(cx.listener(|this, _: &FrameBack, _, cx| {
+                this.on_stage(cx, |s, cx| s.step_frame(true, cx));
+            }))
+            .on_action(cx.listener(|this, _: &FrameForward, _, cx| {
+                this.on_stage(cx, |s, cx| s.step_frame(false, cx));
+            }))
+            .on_action(cx.listener(|this, _: &RemovePart, _, cx| {
+                this.on_stage(cx, |s, cx| s.remove_active_part(cx));
+            }))
             .on_action(cx.listener(|this, _: &SplitAtPlayhead, _, cx| {
                 this.on_stage(cx, |s, cx| s.split_at_playhead(cx));
             }))
@@ -1533,11 +1542,13 @@ impl Render for NyxovApp {
                 if this.screen == Screen::Main && this.page == Page::Library {
                     this.select_at(0, false, cx)
                 }
+                this.on_stage(cx, |s, cx| s.jump(false, cx));
             }))
             .on_action(cx.listener(|this, _: &JumpEnd, _, cx| {
                 if this.screen == Screen::Main && this.page == Page::Library {
                     this.select_at(usize::MAX, false, cx)
                 }
+                this.on_stage(cx, |s, cx| s.jump(true, cx));
             }))
             .on_action(cx.listener(|this, _: &PagePrev, _, cx| {
                 if this.screen == Screen::Main && this.page == Page::Library {

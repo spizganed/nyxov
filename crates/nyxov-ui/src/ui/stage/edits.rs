@@ -52,6 +52,13 @@ impl Stage {
         self.edit_trim(cx, |t| t.remove_segment(ix));
     }
 
+    /// The X key: remove the active part, as its hover button does.
+    pub fn remove_active_part(&mut self, cx: &mut Context<Self>) {
+        if let Some(trim) = self.editor.as_ref().and_then(|e| e.trim.as_ref()) {
+            self.remove_trim_segment(trim.active_index(), cx);
+        }
+    }
+
     /// Reset: one part over the whole clip.
     pub fn reset_trim(&mut self, cx: &mut Context<Self>) {
         self.edit_trim(cx, |t| {
