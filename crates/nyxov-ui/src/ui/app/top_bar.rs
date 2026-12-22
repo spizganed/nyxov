@@ -102,21 +102,22 @@ impl NyxovApp {
                     cx,
                 ))
             });
+        // Over the bar, not in its row: so the middle is the middle of the
+        // window, whatever the tabs and the window buttons take.
         let center = h_flex()
-            .flex_1()
-            .min_w_0()
-            .h_full()
+            .absolute()
+            .inset_0()
             .justify_center()
             .items_center()
-            .gap(space::LG)
-            .when(full, |el| el.child(self.render_capture_pills(look, cx)))
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .text_size(text::BODY)
-                    .text_color(look.c(|p| p.text_muted))
-                    .child("Nyxov"),
-            );
+            .map(|el| {
+                if full {
+                    el.child(self.render_capture_pills(look, cx))
+                } else {
+                    el.text_size(text::BODY)
+                        .text_color(look.c(|p| p.text_muted))
+                        .child("Nyxov")
+                }
+            });
         let right = h_flex()
             .h_full()
             .items_center()
@@ -152,7 +153,7 @@ impl NyxovApp {
                 )
             })
             .when(!csd, |el| el.pr(space::SM));
-        gpui_kit::component::TitleBar::new()
+        let bar = gpui_kit::component::TitleBar::new()
             .h(size::TOP_BAR)
             .pl(space::MD)
             .bg(look.c(|p| p.panel))
@@ -164,8 +165,12 @@ impl NyxovApp {
                 }
             }))
             .child(left)
+            .child(right);
+        div()
+            .relative()
+            .flex_shrink_0()
+            .child(bar)
             .child(center)
-            .child(right)
             .into_any_element()
     }
 }
