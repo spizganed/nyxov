@@ -8,6 +8,7 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Escape, Input};
 use gpui_kit::component::slider::Slider;
 use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -22,7 +23,7 @@ use crate::edit::{MAX_GAIN, TrackMix};
 use crate::i18n::{t, tf};
 use crate::library::format_size;
 use crate::tokens::{Look, size, space, text};
-use crate::ui::widgets::{ClipAction, error_line, favorite_icon, note, star_pop};
+use crate::ui::widgets::{ClipAction, error_line, favorite_icon, star_pop};
 
 /// Tracks with a mute key (Alt+1 to Alt+9).
 const MUTE_KEYS: usize = 9;
@@ -31,8 +32,10 @@ const TILE_H: gpui_kit::Rems = rems(3.5);
 /// Least height of the audio tracks: the title and one track. In a lower
 /// window the inspector scrolls.
 const TRACKS_MIN_H: gpui_kit::Rems = rems(8.);
-/// Width of the percent readout of a track.
-const PERCENT_W: gpui_kit::Rems = rems(2.75);
+/// Width of the name and of the percent readout of a track. A longer name is
+/// cut; its tooltip shows all of it.
+const NAME_W: gpui_kit::Rems = rems(5.);
+const PERCENT_W: gpui_kit::Rems = rems(2.5);
 
 impl Stage {
     pub(super) fn render_inspector(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
@@ -281,7 +284,7 @@ impl Stage {
         cx.notify();
     }
 
-    /// "Audio Tracks": one card per track, one "All Audio" card for a
+    /// "Audio Tracks": one line per track, one "All Audio" line for a
     /// single mixed track, or a note when the clip has none.
     fn render_tracks(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
         let section = v_flex()
@@ -335,7 +338,7 @@ impl Stage {
             );
         }
         let single = facts.audio.len() == 1;
-        let cards = facts.audio.iter().enumerate().map(|(ix, track)| {
+        let lines = facts.audio.iter().enumerate().map(|(ix, track)| {
             let mix = ed.mix.get(ix).copied().unwrap_or_default();
             let name = if single {
                 t("All Audio").to_string()
@@ -349,15 +352,15 @@ impl Stage {
                 .id("audio-lanes")
                 .flex_1()
                 .min_h_0()
-                .gap(space::SM)
+                .gap(space::XS)
                 .overflow_y_scroll()
-                .children(cards),
+                .children(lines),
             ("audio-lanes", self.editor_seq as usize),
             cx,
         ))
     }
 
-    /// A track card: the name, mute, Always Mute, the 0 to 200 % slider
+    /// A track line: the name, mute, Always Mute, the 0 to 200 % slider
     /// with its 100 % tick (double click snaps there) and the percent.
     #[allow(clippy::too_many_arguments)]
     fn render_track(
@@ -381,11 +384,7 @@ impl Stage {
         let always = self.is_default_muted(title);
         let owned = title.to_string();
         let icon_button = |id: (&'static str, usize)| {
-            Button::new(id)
-                .outline()
-                .xsmall()
-                .w(rems(1.75))
-                .h(rems(1.75))
+            Button::new(id).ghost().xsmall().w(rems(1.75)).h(rems(1.75))
         };
         let slider = self
             .editor
@@ -428,17 +427,27 @@ impl Stage {
                     .test_support()
             });
         let readout = format!("{:.0}%", mix.gain * 100.0);
-        v_flex()
+        let full = if single {
+            t("Single mixed audio track").to_string()
+        } else {
+            name.clone()
+        };
+        h_flex()
             .id(("track", ix))
             .flex_shrink_0()
-            .gap(space::XS)
-            .p(space::SM)
-            .rounded(size::RADIUS)
-            .border_1()
-            .border_color(look.c(|p| p.border))
-            .bg(look.c(|p| p.canvas))
+            .gap(space::SM)
             .child(
                 div()
+                    .id(("track-name", ix))
+                    .flex_shrink_0()
+                    // One name has no column to keep.
+                    .map(|el| {
+                        if single {
+                            el.max_w(NAME_W * 1.5)
+                        } else {
+                            el.w(NAME_W)
+                        }
+                    })
                     .truncate()
                     .text_size(text::BODY)
                     .text_color(if mix.muted {
@@ -446,11 +455,13 @@ impl Stage {
                     } else {
                         look.c(|p| p.text)
                     })
-                    .child(name),
+                    .child(name)
+                    .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx)),
             )
             .child(
                 h_flex()
-                    .gap(space::SM)
+                    .flex_shrink_0()
+                    .gap(space::XXS)
                     .child(
                         icon_button(("mute", ix))
                             .child(Icon::empty().path(icon).small())
@@ -467,9 +478,7 @@ impl Stage {
                             .child(Icon::new(Lucide::Pin).small())
                             .selected(always)
                             .toggled(always)
-                            .when(always, |b| {
-                                b.border_color(look.accent()).text_color(look.accent())
-                            })
+                            .when(always, |b| b.text_color(look.accent()))
                             .tooltip(if always {
                                 tf("Stop auto-muting {0} on new clips", &[&title])
                             } else {
@@ -489,22 +498,20 @@ impl Stage {
                                 }
                                 cx.emit(StageEvent::ToggleDefaultMute(owned.clone()));
                             })),
-                    )
-                    .children(slider)
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .w(PERCENT_W)
-                            .text_right()
-                            .font_features(crate::fonts::tnum())
-                            .text_size(text::DETAIL)
-                            .text_color(look.c(|p| p.text_muted))
-                            .child(readout),
                     ),
             )
-            .when(single, |el| {
-                el.child(note(t("Single mixed audio track"), look))
-            })
+            .children(slider)
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .w(PERCENT_W)
+                    .text_right()
+                    .font_features(crate::fonts::tnum())
+                    .text_size(text::DETAIL)
+                    .text_color(look.c(|p| p.text_muted))
+                    .child(readout),
+            )
+            .test_support()
             .into_any_element()
     }
 
