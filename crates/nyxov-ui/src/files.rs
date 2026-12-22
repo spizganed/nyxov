@@ -241,7 +241,13 @@ fn spawn_reaped(cmd: &mut std::process::Command) -> std::io::Result<()> {
 /// manager without the D-Bus interface opens the folder.
 #[cfg(target_os = "linux")]
 pub fn show_in_file_manager(path: &Path) -> Result<(), String> {
-    if show_items(path).is_ok() {
+    // A Flatpak may not talk to the file manager itself.
+    let shown = if crate::update::in_flatpak() {
+        show_by_portal(path)
+    } else {
+        show_items(path)
+    };
+    if shown.is_ok() {
         return Ok(());
     }
     let dir = path.parent().unwrap_or(path);
@@ -291,6 +297,19 @@ pub fn open_folder(dir: &Path) -> Result<(), String> {
         c
     };
     spawn_reaped(&mut cmd).map_err(|e| crate::i18n::tf("Cannot open the folder: {0}.", &[&e]))
+}
+
+/// The portal opens the folder of the file.
+#[cfg(target_os = "linux")]
+fn show_by_portal(path: &Path) -> zbus::Result<()> {
+    let file = std::fs::File::open(path).map_err(|e| zbus::Error::InputOutput(e.into()))?;
+    let options = std::collections::HashMap::<&str, zbus::zvariant::Value>::new();
+    portal(
+        "org.freedesktop.portal.OpenURI",
+        "OpenDirectory",
+        &("", zbus::zvariant::Fd::from(file.as_fd()), options),
+    )?;
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
