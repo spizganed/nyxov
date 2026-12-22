@@ -46,7 +46,7 @@ fn run_pass(
         let vst = ictx
             .stream(probe.video)
             .ok_or_else(|| ShrinkError::BadInput("video stream vanished".into()))?;
-        let vparams = stream_parameters(&venc);
+        let vparams = export_parameters(&venc)?;
         let mut vpipe = VideoPipe::open(
             &vst,
             Sink::Encoder(venc),
