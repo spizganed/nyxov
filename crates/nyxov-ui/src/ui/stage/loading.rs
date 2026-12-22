@@ -111,6 +111,47 @@ impl Stage {
         cx.notify();
     }
 
+    /// The clip was paused for `REST_AFTER`: let go of the decoder, its GPU
+    /// memory and the audio stream. The picture stays, from memory. The next
+    /// play or seek opens them again (see `wake_up`).
+    pub(super) fn rest(&mut self, cx: &mut Context<Self>) {
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
+        if let Some(frame) = &mut self.current
+            && let PictureData::Gpu(gpu) = &frame.picture.data
+        {
+            let Ok(bgra) = gpu.download() else {
+                return;
+            };
+            frame.picture = Arc::new(Picture {
+                width: frame.picture.width,
+                height: frame.picture.height,
+                data: PictureData::Bgra(bgra),
+            });
+        }
+        self.next = None;
+        self.audio = None;
+        self.decoder = None;
+        // As in `close`: the old GPU texture would keep the CUDA context.
+        self.screen = Rc::default();
+        cx.notify();
+    }
+
+    /// Open the decoder and the audio again after `rest`, at the playhead.
+    pub(super) fn wake_up(&mut self) {
+        let Some(clip) = self.clip.as_ref() else {
+            return;
+        };
+        if self.decoder.is_some() || self.phase != Phase::Ready {
+            return;
+        }
+        self.generation += 1;
+        let decoder = Decoder::open(clip.path.clone(), self.picture_px, self.generation);
+        decoder.seek(self.position, self.generation);
+        self.decoder = Some(decoder);
+        self.seeking = true;
+        self.start_audio();
+    }
+
     /// Start the loader task of a clip. Without `with_facts` it leaves the
     /// audio facts, and the mix that hangs on them, alone.
     pub(super) fn loader(

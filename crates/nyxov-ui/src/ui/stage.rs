@@ -66,6 +66,8 @@ const EARLY_WAKE: Duration = Duration::from_millis(2);
 /// follows the sound, so at the wake it can be a little behind the plan. With
 /// the same value the wake came again and again, about 10 times per frame.
 const EARLY_SHOW: Duration = Duration::from_millis(3);
+/// Pause this long and the decoder, its GPU memory and the audio stream go.
+const REST_AFTER: Duration = Duration::from_secs(30);
 /// Width of the right inspector (about 315 px).
 const INSPECTOR_W: Rems = rems(22.);
 /// Height of the scrubber hit area under the picture.
@@ -320,6 +322,8 @@ pub struct Stage {
     wake: Option<Task<()>>,
     /// A tick waits for the next display frame.
     tick_queued: bool,
+    /// Runs while the clip is paused (see `rest`).
+    rest: Option<Task<()>>,
     /// Whether the transport speed preset pill strip is open.
     speed_menu_open: bool,
     /// Sync the censor hex text input value on the next render.
@@ -398,6 +402,7 @@ impl Stage {
             hide_task: None,
             wake: None,
             tick_queued: false,
+            rest: None,
             speed_menu_open: false,
             sync_censor_hex_value: false,
             live: Vec::new(),

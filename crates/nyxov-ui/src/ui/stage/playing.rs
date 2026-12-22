@@ -61,6 +61,7 @@ impl Stage {
     }
 
     pub fn toggle_play(&mut self, cx: &mut Context<Self>) {
+        self.wake_up();
         if self.decoder.is_none() || matches!(self.phase, Phase::Failed(_)) {
             return;
         }
@@ -168,6 +169,7 @@ impl Stage {
     }
 
     fn seek_mode(&mut self, to: Duration, scrub: bool) {
+        self.wake_up();
         let Some(decoder) = &self.decoder else {
             return;
         };
@@ -340,11 +342,18 @@ impl Stage {
     /// is due, or on the next display frame. One tick waits at a time; a
     /// newer timer replaces (cancels) the older one.
     pub(super) fn schedule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let live = self.playing
-            || self.seeking
-            || matches!(self.phase, Phase::Opening { .. })
-            || !self.screen.borrow().retired.is_empty();
-        if self.decoder.is_none() || !live || self.tick_queued {
+        let running = self.decoder.is_some()
+            && (self.playing || self.seeking || matches!(self.phase, Phase::Opening { .. }));
+        if running || self.decoder.is_none() {
+            self.rest = None;
+        } else if self.rest.is_none() && self.phase == Phase::Ready {
+            self.rest = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(REST_AFTER).await;
+                let _ = this.update(cx, |s, cx| s.rest(cx));
+            }));
+        }
+        let live = running || !self.screen.borrow().retired.is_empty();
+        if !live || self.tick_queued {
             return;
         }
         match self.frame_due() {
