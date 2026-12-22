@@ -388,7 +388,7 @@
 "Paused" = "一時停止"
 "Paused: last {0} s kept" = "一時停止中: 直近 {0} 秒を保持"
 "Pauses or resumes the replay buffer. Empty: no key." = "リプレイバッファを一時停止または再開します。空欄: キーなし。"
-"Pauses the replay buffer while the PC is locked (on Linux also while it is idle). A full recording keeps running." = "PC のロック中はリプレイバッファを一時停止します (Linux ではアイドル中も)。フル録画は続きます。"
+"Pauses the replay buffer while the PC is locked. A full recording keeps running." = "PC のロック中はリプレイバッファを一時停止します。フル録画は続きます。"
 "Pick Running App" = "実行中のアプリを選択"
 "Pick running app" = "実行中のアプリを選択"
 "Play (Space)" = "再生 (Space)"

@@ -388,7 +388,7 @@
 "Paused" = "In pausa"
 "Paused: last {0} s kept" = "In pausa: ultimi {0} s conservati"
 "Pauses or resumes the replay buffer. Empty: no key." = "Mette in pausa o riprende il buffer di replay. Vuoto: nessun tasto."
-"Pauses the replay buffer while the PC is locked (on Linux also while it is idle). A full recording keeps running." = "Mette in pausa il buffer di replay mentre il PC è bloccato (su Linux anche quando è inattivo). Una registrazione completa continua."
+"Pauses the replay buffer while the PC is locked. A full recording keeps running." = "Mette in pausa il buffer di replay mentre il PC è bloccato. Una registrazione completa continua."
 "Pick Running App" = "Scegli app in esecuzione"
 "Pick running app" = "Scegli app in esecuzione"
 "Play (Space)" = "Riproduci (Spazio)"

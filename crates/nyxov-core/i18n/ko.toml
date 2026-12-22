@@ -388,7 +388,7 @@
 "Paused" = "일시정지"
 "Paused: last {0} s kept" = "일시정지: 최근 {0}초 보관"
 "Pauses or resumes the replay buffer. Empty: no key." = "리플레이 버퍼를 일시정지하거나 다시 시작합니다. 비어 있으면 키 없음."
-"Pauses the replay buffer while the PC is locked (on Linux also while it is idle). A full recording keeps running." = "PC가 잠겨 있는 동안 리플레이 버퍼를 일시정지합니다(Linux에서는 유휴 상태일 때도). 전체 녹화는 계속됩니다."
+"Pauses the replay buffer while the PC is locked. A full recording keeps running." = "PC가 잠겨 있는 동안 리플레이 버퍼를 일시정지합니다. 전체 녹화는 계속됩니다."
 "Pick Running App" = "실행 중인 앱 선택"
 "Pick running app" = "실행 중인 앱 선택"
 "Play (Space)" = "재생 (Space)"

@@ -388,7 +388,7 @@
 "Paused" = "Tauolla"
 "Paused: last {0} s kept" = "Tauolla: viimeiset {0} s säilytetään"
 "Pauses or resumes the replay buffer. Empty: no key." = "Keskeyttää tai jatkaa toistopuskuria. Tyhjä: ei näppäintä."
-"Pauses the replay buffer while the PC is locked (on Linux also while it is idle). A full recording keeps running." = "Keskeyttää toistopuskurin, kun tietokone on lukittu (Linuxissa myös sen ollessa käyttämättömänä). Kokonainen tallennus jatkuu."
+"Pauses the replay buffer while the PC is locked. A full recording keeps running." = "Keskeyttää toistopuskurin, kun tietokone on lukittu. Kokonainen tallennus jatkuu."
 "Pick Running App" = "Valitse käynnissä oleva sovellus"
 "Pick running app" = "Valitse käynnissä oleva sovellus"
 "Play (Space)" = "Toista (Välilyönti)"
