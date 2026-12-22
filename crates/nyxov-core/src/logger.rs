@@ -277,17 +277,48 @@ fn system_line() -> String {
 
 #[cfg(windows)]
 fn os() -> String {
-    use std::os::windows::process::CommandExt;
-    // The GUI programs must not flash a console window.
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    std::process::Command::new("cmd")
-        .args(["/C", "ver"])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| "Windows".into())
+    let build = registry_string(windows::core::w!("CurrentBuildNumber"));
+    let name = registry_string(windows::core::w!("DisplayVersion"));
+    match (build, name) {
+        // Windows 11 still calls itself Windows 10 in the registry.
+        (Some(build), name) => {
+            let version = if build.parse().unwrap_or(0) >= 22000 {
+                11
+            } else {
+                10
+            };
+            let name = name.unwrap_or_default();
+            format!("Windows {version} {name} (build {build})").replace("  ", " ")
+        }
+        _ => "Windows".into(),
+    }
+}
+
+/// A text value of the Windows version key. `cmd /C ver` started a process
+/// for this at each start.
+#[cfg(windows)]
+fn registry_string(value: windows::core::PCWSTR) -> Option<String> {
+    use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
+
+    let mut buf = [0u16; 64];
+    let mut bytes = size_of_val(&buf) as u32;
+    // SAFETY: both names are NUL-terminated, `buf` holds `bytes` bytes, and
+    // the call ends the text with a NUL.
+    unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            windows::core::w!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion"),
+            value,
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr().cast()),
+            Some(&mut bytes),
+        )
+    }
+    .ok()
+    .ok()?;
+    let len = buf.iter().position(|&c| c == 0)?;
+    Some(String::from_utf16_lossy(&buf[..len]))
 }
 
 #[cfg(not(windows))]
@@ -328,6 +359,13 @@ pub fn startup_mark(phase: &str) {
 mod tests {
     use super::{LogFile, ROTATE_BYTES, redact, redact_folded};
     use std::io::Write as _;
+
+    #[cfg(windows)]
+    #[test]
+    fn the_windows_version_has_a_build() {
+        let os = super::os();
+        assert!(os.contains("(build "), "{os}");
+    }
 
     #[test]
     fn a_full_log_rotates_while_open_only_when_allowed() {
