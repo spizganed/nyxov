@@ -257,6 +257,9 @@ pub struct Stage {
     generation: u64,
     /// A seek waits for its first frame.
     seeking: bool,
+    /// The decoder opens again after a rest: the sound waits for its first
+    /// picture (about 0.2 s), or the picture would jump to catch up.
+    waking: bool,
     playing: bool,
     /// Play loops inside the kept parts.
     looping: bool,
@@ -360,6 +363,7 @@ impl Stage {
             info: None,
             generation: 0,
             seeking: false,
+            waking: false,
             playing: false,
             looping: false,
             clock: None,

@@ -149,6 +149,7 @@ impl Stage {
         decoder.seek(self.position, self.generation);
         self.decoder = Some(decoder);
         self.seeking = true;
+        self.waking = true;
         self.start_audio();
     }
 

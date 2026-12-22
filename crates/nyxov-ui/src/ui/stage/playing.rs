@@ -79,7 +79,7 @@ impl Stage {
             self.clock = Some((Instant::now(), self.position));
         }
         if let Some(audio) = &self.audio {
-            audio.set_playing(self.playing);
+            audio.set_playing(self.playing && !self.waking);
         }
         cx.notify();
     }
@@ -249,6 +249,7 @@ impl Stage {
                     if generation == self.generation {
                         self.ended = true;
                         self.seeking = false;
+                        self.waking = false;
                         // `reopen` found no frame at the old playhead.
                         if matches!(self.phase, Phase::Opening { .. }) && !self.position.is_zero() {
                             self.seek_to(Duration::ZERO);
@@ -260,6 +261,7 @@ impl Stage {
                     if self.seeking {
                         // The first frame after open or seek shows at once.
                         self.seeking = false;
+                        self.waking = false;
                         self.phase = Phase::Ready;
                         if self.playing {
                             self.clock = Some((Instant::now(), frame.pts));
@@ -309,7 +311,7 @@ impl Stage {
             }
         }
         if let Some(audio) = &self.audio {
-            audio.set_playing(self.playing);
+            audio.set_playing(self.playing && !self.waking);
         }
     }
 
