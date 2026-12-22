@@ -63,9 +63,11 @@ Set an age, a total size, or both. Nyxov first shows how many clips would go. Fr
 
 ### How long is the replay?
 
-60 seconds by default. Change **Replay length** in Settings > Capture & Video: 15 seconds to 5 minutes with one click, or your own value up to 1 hour.
+60 seconds by default. Change **Replay length** in Settings > Capture & Video: 15 seconds to 5 minutes with one click, or your own value up to 30 minutes. For up to 1 hour, set `buffer_seconds = 3600` in `config.toml`.
 
-A longer replay uses more memory. The setting shows an estimate.
+A longer replay uses more memory: about 190 MB per minute at 25 Mbit/s. With constant quality (the default) the size depends on the game. With a fixed bitrate the setting shows an estimate.
+
+From the next release on, Nyxov keeps up to 2 GB of the replay in RAM and moves the older part to your drive (not tested yet). It leaves 5 GB of the drive free. If the full length does not fit, the setting shows how much the replay holds. A shorter replay, such as the default 60 seconds, writes nothing to the drive. Version 0.2.0 stops at 2 GB, which is about 11 minutes at 25 Mbit/s.
 
 ### How do I change the keys?
 

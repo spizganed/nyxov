@@ -1,6 +1,9 @@
 //! Settings rows for capture, the encoder and the recording.
 
+use std::time::Duration;
+
 use super::*;
+use crate::library::format_duration;
 
 impl Setup {
     pub(super) fn capture_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -181,15 +184,19 @@ impl Setup {
                 entity.update(cx, |this, cx| this.edit(cx, |c| c.encode.quality = v));
             },
         );
-        let buffer_hint: SharedString =
-            match setup::video_bitrate_kbps(self.recommended(), &self.draft.encode) {
-                Some(kbps) => tf(
-                    "Kept in memory (RAM). {0}",
-                    &[&setup::buffer_ram_text(kbps, buffer)],
-                ),
-                None => t("Kept in memory (RAM). Longer uses more.").to_string(),
-            }
-            .into();
+        let bitrate = setup::video_bitrate_kbps(self.recommended(), &self.draft.encode);
+        let buffer_hint: SharedString = match (self.capped_seconds, bitrate) {
+            (Some(s), _) => tf(
+                "Not enough room for the full length. The replay now holds {0}.",
+                &[&format_duration(Duration::from_secs(s.into()))],
+            ),
+            (None, Some(kbps)) => tf(
+                "Kept in memory (RAM). {0}",
+                &[&setup::buffer_ram_text(kbps, buffer)],
+            ),
+            (None, None) => t("Kept in memory (RAM). Longer uses more.").to_string(),
+        }
+        .into();
         let quality_hint: SharedString = match (quality, self.draft.encode.quality) {
             (None, Some(v)) => tf("Now a custom value, {0}. See Advanced.", &[&v]).into(),
             _ => tf(

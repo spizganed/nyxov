@@ -143,6 +143,7 @@ fn run(cmd: Cmd) -> Result<(), String> {
             println!("paused: {}", s.paused);
             println!("halted: {}", s.halted);
             println!("buffer_seconds: {}", s.buffer_seconds);
+            println!("capped: {}", s.capped);
             println!("retained_seconds: {}", s.retained_seconds);
             println!("drops: {}", s.drops);
             println!("recording: {}", s.recording);

@@ -34,6 +34,8 @@ impl NyxovApp {
         let info = self.info.clone();
         let running = matches!(self.daemon, DaemonState::Running(_));
         let setup = cx.new(|cx| Setup::new(mode, config, look, opts, info, running, cx));
+        let capped = self.daemon.capped_seconds();
+        setup.update(cx, |s, cx| s.set_capped_seconds(capped, cx));
         self._setup_events = Some(cx.subscribe_in(
             &setup,
             window,

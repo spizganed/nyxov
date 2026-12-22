@@ -222,14 +222,14 @@ impl Pipeline {
     /// Open the audio encoders, start the sources and the encode threads.
     /// `cancel` ends a capture start that waits for the portal dialog.
     pub fn start(spec: &PipelineSpec, cancel: &Cancel) -> Result<Self, StartError> {
-        let buffer = match spec.buffer_storage {
-            BufferStorage::Ram => Arc::new(ReplayBuffer::new(spec.buffer_seconds, 0)),
+        let dir = nyxov_core::config::cache_dir().join("nyxov-buffer");
+        let buffer = Arc::new(match spec.buffer_storage {
+            BufferStorage::Ram => ReplayBuffer::with_overflow_dir(spec.buffer_seconds, 0, dir),
             BufferStorage::Disk => {
-                let dir = nyxov_core::config::cache_dir().join("nyxov-buffer");
                 log::info!("buffer: disk-backed storage in {}", dir.display());
-                Arc::new(ReplayBuffer::with_disk_dir(spec.buffer_seconds, 0, dir))
+                ReplayBuffer::with_disk_dir(spec.buffer_seconds, 0, dir)
             }
-        };
+        });
         let tracks = spec.routing.tracks();
         let mut audio_encoders = Vec::new();
         let mut streams = vec![None];

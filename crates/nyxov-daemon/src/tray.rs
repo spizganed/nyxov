@@ -613,6 +613,7 @@ mod tests {
             paused: false,
             halted: false,
             buffer_seconds: 42,
+            capped: false,
             retained_seconds: 0,
             drops: 0,
             hotkey_hint: None,

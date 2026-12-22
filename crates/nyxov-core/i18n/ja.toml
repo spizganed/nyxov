@@ -795,3 +795,4 @@
 "Top right" = "右上"
 "Bottom left" = "左下"
 "Bottom right" = "右下"
+"Not enough room for the full length. The replay now holds {0}." = "全体の長さを保存する空きがありません。現在のリプレイは {0} です。"

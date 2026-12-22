@@ -429,6 +429,8 @@ pub struct Setup {
     gpus: Vec<PciGpu>,
     info: Option<DaemonInfo>,
     daemon_running: bool,
+    /// See [`crate::daemon::DaemonState::capped_seconds`].
+    capped_seconds: Option<u32>,
     apps: Apps,
     sources: Sources,
     mic_error: Option<String>,
@@ -588,6 +590,7 @@ impl Setup {
             gpus: Vec::new(),
             info,
             daemon_running,
+            capped_seconds: None,
             apps: if opts.background {
                 Apps::Loading
             } else {
@@ -766,6 +769,13 @@ impl Setup {
     pub fn set_daemon_running(&mut self, running: bool, cx: &mut Context<Self>) {
         if self.daemon_running != running {
             self.daemon_running = running;
+            cx.notify();
+        }
+    }
+
+    pub fn set_capped_seconds(&mut self, seconds: Option<u32>, cx: &mut Context<Self>) {
+        if self.capped_seconds != seconds {
+            self.capped_seconds = seconds;
             cx.notify();
         }
     }

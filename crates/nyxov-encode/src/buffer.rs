@@ -1,4 +1,5 @@
-//! Replay buffer of encoded packets (RAM by default, optional disk spill).
+//! Replay buffer of encoded packets: in RAM, with the part above 2 GiB on
+//! disk, or all on disk.
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -60,10 +61,37 @@ impl Snapshot {
     }
 }
 
-/// Default byte cap of the buffer (2 GiB). A profile sizes the bitrate for
-/// the buffer time, but a busy scene or a high rate control value can run
-/// far above it, and the buffer lives in RAM.
+/// Default byte cap of a buffer in RAM (2 GiB). A profile sizes the bitrate
+/// for the buffer time, but a busy scene or a high rate control value can
+/// run far above it.
 pub const DEFAULT_MAX_BYTES: usize = 2 << 30;
+
+/// The disk space that a buffer on disk leaves free (5 GiB).
+const DISK_RESERVE: u64 = 5 << 30;
+
+/// The byte limits of a buffer.
+#[derive(Debug, Clone, Copy, Default)]
+struct Limits {
+    /// Above this much in RAM the oldest finished GOPs move to disk.
+    spill_above: usize,
+    /// RAM and disk together. The spill thread sets it from the free space.
+    total: usize,
+    /// The most that stays in RAM while the disk is slow or fails.
+    ram: usize,
+}
+
+/// `Limits::total` for `on_disk` bytes in the files of the buffer and `free`
+/// bytes left on that disk. Without free space above the reserve the disk
+/// part stops to grow. It does not shrink then: a file system can take a
+/// while to count deleted files as free. The total never goes below the cap
+/// of a buffer in RAM.
+fn total_limit(spill_above: usize, on_disk: usize, free: u64) -> usize {
+    let room = usize::try_from(free.saturating_sub(DISK_RESERVE)).unwrap_or(usize::MAX);
+    spill_above
+        .saturating_add(on_disk)
+        .saturating_add(room)
+        .max(DEFAULT_MAX_BYTES)
+}
 
 /// Next id for `gop-<id>.bin`. One counter for the process: a kept old
 /// buffer or a running save can still read files while a new buffer writes
@@ -170,6 +198,14 @@ struct Inner {
     pending: VecDeque<EncodedPacket>,
     packets: VecDeque<StoredPacket>,
     bytes: usize,
+    /// The part of `bytes` that is in RAM.
+    ram_bytes: usize,
+    limits: Limits,
+    /// The last eviction was for a byte limit: the buffer holds less than
+    /// its time.
+    capped: bool,
+    /// The log has the line about `capped`.
+    capped_told: bool,
     /// Largest `pts + duration` in the buffer.
     newest_end: i64,
     /// Files of packets that left the buffer. The spill thread drops them:
@@ -186,10 +222,9 @@ struct Inner {
 #[derive(Debug)]
 pub struct ReplayBuffer {
     keep: i64,
-    max_bytes: usize,
     reference_stream: usize,
     inner: Arc<Mutex<Inner>>,
-    /// Disk mode only.
+    /// Not for a buffer that stays in RAM.
     spill: Option<Spill>,
 }
 
@@ -213,9 +248,15 @@ impl ReplayBuffer {
     pub fn with_max_bytes(buffer_seconds: u32, reference_stream: usize, max_bytes: usize) -> Self {
         Self {
             keep: i64::from(buffer_seconds) * i64::from(TIME_BASE_DEN),
-            max_bytes,
             reference_stream,
-            inner: Arc::default(),
+            inner: Arc::new(Mutex::new(Inner {
+                limits: Limits {
+                    spill_above: 0,
+                    total: max_bytes,
+                    ram: usize::MAX,
+                },
+                ..Inner::default()
+            })),
             spill: None,
         }
     }
@@ -224,23 +265,42 @@ impl ReplayBuffer {
     /// inside `dir`. Any stale `gop-*.bin` files left in `dir` are removed
     /// on startup. The newest (incomplete) GOP stays in RAM until the next
     /// keyframe arrives. A thread writes the files, so `push` never waits
-    /// for the disk; a GOP that cannot be written stays in RAM.
+    /// for the disk; a GOP that cannot be written stays in RAM. The byte cap
+    /// follows the free space of the disk (see [`total_limit`]).
     pub fn with_disk_dir(buffer_seconds: u32, reference_stream: usize, dir: PathBuf) -> Self {
-        Self::with_max_bytes_and_disk_dir(buffer_seconds, reference_stream, DEFAULT_MAX_BYTES, dir)
+        Self::spilling(buffer_seconds, reference_stream, 0, DEFAULT_MAX_BYTES, dir)
     }
 
-    /// Like `with_disk_dir`, with an explicit byte cap.
-    pub fn with_max_bytes_and_disk_dir(
+    /// Like `with_disk_dir`, but only what does not fit into 2 GiB of RAM
+    /// goes to `dir`, the oldest GOPs first. Until then the spill thread
+    /// sleeps and nothing touches the disk. While the disk is slow, 1/8 more
+    /// can wait in RAM.
+    pub fn with_overflow_dir(buffer_seconds: u32, reference_stream: usize, dir: PathBuf) -> Self {
+        let (limit, slack) = (DEFAULT_MAX_BYTES, DEFAULT_MAX_BYTES / 8);
+        Self::spilling(buffer_seconds, reference_stream, limit, limit + slack, dir)
+    }
+
+    fn spilling(
         buffer_seconds: u32,
         reference_stream: usize,
-        max_bytes: usize,
+        spill_above: usize,
+        ram: usize,
         dir: PathBuf,
     ) -> Self {
         cleanup_stale_gops(&dir);
-        let mut buf = Self::with_max_bytes(buffer_seconds, reference_stream, max_bytes);
-        buf.spill = start_spill_thread(&buf.inner, reference_stream, dir)
-            .map_err(|e| log::warn!("buffer: no spill thread, the buffer stays in RAM: {e}"))
-            .ok();
+        let mut buf = Self::new(buffer_seconds, reference_stream);
+        match start_spill_thread(&buf.inner, reference_stream, dir) {
+            Ok(spill) => {
+                buf.lock().limits = Limits {
+                    spill_above,
+                    // The thread sets it before the first write.
+                    total: usize::MAX,
+                    ram,
+                };
+                buf.spill = Some(spill);
+            }
+            Err(e) => log::warn!("buffer: no spill thread, the buffer stays in RAM: {e}"),
+        }
         buf
     }
 
@@ -296,7 +356,9 @@ impl ReplayBuffer {
             Self::append(&mut g, packet.into());
         }
         // Drop the oldest GOP while the rest still holds `keep` of content,
-        // or while the payload is above the byte cap. The newest GOP stays.
+        // or while the payload is above a byte limit. The newest GOP stays.
+        // Too much in RAM means that the disk does not take the GOPs. The
+        // files of the oldest part go first then: a clip has no gap.
         while let Some(next) = g
             .packets
             .iter()
@@ -305,8 +367,19 @@ impl ReplayBuffer {
             .map(|i| i + 1)
         {
             let start = g.packets[next].pts;
-            if g.newest_end - start < self.keep && g.bytes <= self.max_bytes {
+            let short = g.newest_end - start < self.keep;
+            if short && g.bytes <= g.limits.total && g.ram_bytes <= g.limits.ram {
                 break;
+            }
+            g.capped = short;
+            if short && !std::mem::replace(&mut g.capped_told, true) {
+                log::warn!(
+                    "buffer: no room for the full {} s; it holds {} s now ({} MiB in RAM, {} MiB on disk)",
+                    self.keep / i64::from(TIME_BASE_DEN),
+                    (g.newest_end - start) / i64::from(TIME_BASE_DEN),
+                    g.ram_bytes >> 20,
+                    (g.bytes - g.ram_bytes) >> 20
+                );
             }
             // A video encoder with delay pushes the keyframe after audio
             // of the same time. Other streams thus keep their packets at
@@ -318,6 +391,9 @@ impl ReplayBuffer {
                     kept.push(p);
                 } else {
                     g.bytes -= p.payload.len();
+                    if matches!(p.payload, Payload::Ram(_)) {
+                        g.ram_bytes -= p.payload.len();
+                    }
                     Self::retire(&mut g, p);
                 }
             }
@@ -328,7 +404,9 @@ impl ReplayBuffer {
             }
             g.packets.push_front(key);
         }
-        let wake = gop_done || !g.retired.is_empty();
+        // `capped`: the thread looks if the disk has room again.
+        let wake =
+            !g.retired.is_empty() || gop_done && (g.capped || g.ram_bytes > g.limits.spill_above);
         drop(g);
         if wake {
             self.wake_spill();
@@ -359,7 +437,9 @@ impl ReplayBuffer {
 
     fn append(g: &mut Inner, packet: StoredPacket) {
         g.newest_end = g.newest_end.max(packet.pts + packet.duration);
+        // New packets are always in RAM.
         g.bytes += packet.payload.len();
+        g.ram_bytes += packet.payload.len();
         g.packets.push_back(packet);
     }
 
@@ -391,12 +471,19 @@ impl ReplayBuffer {
         g.packets.front().map_or(0, |f| g.newest_end - f.pts)
     }
 
+    /// True when a byte limit keeps the buffer shorter than its time.
+    pub fn capped(&self) -> bool {
+        self.lock().capped
+    }
+
     /// Remove all packets. The tap closes too: the next packets belong
     /// to a new stream (see [`ReplayBuffer::set_tap`]).
     pub fn clear(&self) {
         let mut g = self.lock();
         let old = std::mem::take(&mut *g);
         g.retired = old.retired;
+        g.limits = old.limits;
+        g.capped_told = old.capped_told;
         for p in old.packets {
             Self::retire(&mut g, p);
         }
@@ -429,7 +516,8 @@ fn lock(inner: &Mutex<Inner>) -> MutexGuard<'_, Inner> {
 }
 
 /// Start the thread that moves completed GOPs to `dir`, one at a time and
-/// oldest first, and deletes retired files, each time it is woken.
+/// oldest first, and deletes retired files, each time it is woken. It
+/// sets the total limit before each write.
 fn start_spill_thread(
     inner: &Arc<Mutex<Inner>>,
     reference_stream: usize,
@@ -441,8 +529,16 @@ fn start_spill_thread(
         .name("nyxov-spill".into())
         .spawn(move || {
             let mut failing = false;
+            let set_total = |free| {
+                let mut g = lock(&inner);
+                let on_disk = g.bytes - g.ram_bytes;
+                g.limits.total = total_limit(g.limits.spill_above, on_disk, free);
+            };
             while rx.recv().is_ok() {
+                // The free space needs a folder. An error shows at the write.
+                let _ = std::fs::create_dir_all(&dir);
                 loop {
+                    set_total(nyxov_core::config::free_space(&dir).unwrap_or(0));
                     match spill_next_gop(&inner, reference_stream, &dir) {
                         Ok(true) => failing = false,
                         Ok(false) => break,
@@ -456,6 +552,8 @@ fn start_spill_thread(
                                 );
                             }
                             failing = true;
+                            // Drop the oldest part instead of growing in RAM.
+                            set_total(0);
                             break;
                         }
                     }
@@ -466,7 +564,8 @@ fn start_spill_thread(
 }
 
 /// Delete the retired files, then move one GOP to disk. The lock is not
-/// held for either. `Ok(false)` when there is no GOP to move. After an
+/// held for either. `Ok(false)` when there is no GOP to move: the rest fits
+/// into RAM, or the disk has no room (`push` drops the oldest GOP then). After an
 /// error the GOP stays in RAM, and the next wake-up tries it again.
 fn spill_next_gop(
     inner: &Mutex<Inner>,
@@ -476,14 +575,22 @@ fn spill_next_gop(
     let (retired, gop) = {
         let mut g = lock(inner);
         let retired = std::mem::take(&mut g.retired);
-        (retired, oldest_ram_gop(&g, reference_stream))
+        let Limits {
+            spill_above, total, ..
+        } = g.limits;
+        let gop = if g.ram_bytes > spill_above && total > spill_above {
+            oldest_ram_gop(&g, reference_stream)
+        } else {
+            Vec::new()
+        };
+        (retired, gop)
     };
     drop(retired);
     if gop.is_empty() {
         return Ok(false);
     }
     let spilled = write_gop(&gop, dir)?;
-    use_spilled(&mut lock(inner), &spilled);
+    use_spilled(&mut lock(inner), reference_stream, &spilled);
     Ok(true)
 }
 
@@ -526,13 +633,18 @@ fn write_gop(gop: &[Arc<[u8]>], dir: &Path) -> std::io::Result<HashMap<*const u8
 
 /// Point the packets that are still in the buffer to their spilled payload.
 /// Packets evicted during the write are gone; the file goes with `spilled`
-/// when no packet uses it.
-fn use_spilled(g: &mut Inner, spilled: &HashMap<*const u8, Payload>) {
+/// when no packet uses it. Later GOPs can share a payload (silent audio)
+/// and keep it: else they would hold this file.
+fn use_spilled(g: &mut Inner, reference_stream: usize, spilled: &HashMap<*const u8, Payload>) {
     for p in &mut g.packets {
-        if let Payload::Ram(data) = &p.payload
-            && let Some(on_disk) = spilled.get(&data.as_ptr())
-        {
+        let Payload::Ram(data) = &p.payload else {
+            continue;
+        };
+        if let Some(on_disk) = spilled.get(&data.as_ptr()) {
+            g.ram_bytes -= data.len();
             p.payload = on_disk.clone();
+        } else if p.keyframe && p.stream_index == reference_stream {
+            break;
         }
     }
 }
@@ -681,6 +793,129 @@ mod tests {
         assert!(s.packets[0].keyframe);
         assert_eq!(s.packets[0].pts, 30 * 3 * FRAME);
         assert_eq!(buf.len(), 5);
+    }
+
+    #[test]
+    fn capped_only_while_the_byte_cap_cuts_the_time() {
+        let buf = ReplayBuffer::with_max_bytes(10, 0, 7000);
+        fill(&buf, 30 * 6 + 1);
+        assert!(buf.capped());
+        buf.clear();
+        assert!(!buf.capped());
+        fill(&buf, 30 * 2);
+        assert!(!buf.capped(), "not full yet");
+        buf.clear();
+        fill(&buf, 30 * 6 + 1);
+        assert!(buf.bytes() <= 7000, "a clear keeps the cap");
+        // The time is the limit.
+        let buf = ReplayBuffer::new(1, 0);
+        fill(&buf, 30 * 6 + 1);
+        assert!(!buf.capped());
+    }
+
+    #[test]
+    fn the_total_limit_follows_the_free_space() {
+        const GIB: usize = 1 << 30;
+        let disk = |on_disk: usize, free: u64| total_limit(0, on_disk * GIB, free << 30);
+        assert_eq!(disk(0, 100), 95 * GIB);
+        assert_eq!(disk(20, 80), 95 * GIB, "the own files do not count");
+        assert_eq!(disk(20, 5), 20 * GIB, "no growth into the reserve");
+        assert_eq!(disk(20, 0), 20 * GIB);
+        assert_eq!(disk(0, 0), 2 * GIB);
+        // 2 GiB in RAM and the rest on disk.
+        let both = |on_disk: usize, free: u64| total_limit(2 * GIB, on_disk * GIB, free << 30);
+        assert_eq!(both(0, 100), 97 * GIB);
+        assert_eq!(both(20, 5), 22 * GIB);
+        assert_eq!(both(0, 5), 2 * GIB, "RAM only");
+    }
+
+    /// Wait until the spill thread has done its work and `files` are left.
+    fn settle(buf: &ReplayBuffer, dir: &Path, files: usize) {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while {
+            let g = buf.lock();
+            g.ram_bytes > g.limits.spill_above || !g.retired.is_empty()
+        } || count_gop_files(dir) != files
+        {
+            assert!(
+                std::time::Instant::now() < end,
+                "{} files, not {files}",
+                count_gop_files(dir)
+            );
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn only_the_part_above_the_ram_limit_goes_to_disk() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("over");
+        // A GOP has 3000 B. Room for four in RAM.
+        let buf = ReplayBuffer::spilling(8, 0, 12_000, 1 << 20, dir.clone());
+        let ram = ReplayBuffer::new(8, 0);
+        let push = |frames: std::ops::Range<i64>| {
+            for i in frames {
+                buf.push(pkt(0, i, i % 30 == 0, 100));
+                ram.push(pkt(0, i, i % 30 == 0, 100));
+            }
+        };
+        push(0..30 * 4);
+        assert!(!dir.exists(), "it fits into RAM");
+        // Over the limit: the oldest GOP goes.
+        push(30 * 4..30 * 5 + 1);
+        settle(&buf, &dir, 2);
+        let s = buf.snapshot();
+        assert!(s.packets[..60].iter().all(on_disk));
+        assert!(!s.packets[60..].iter().any(on_disk));
+        assert_eq!(loaded(&s), loaded(&ram.snapshot()));
+        // Full by time: 8 GOPs, 5 of them on disk. The rest of the files is
+        // gone, but the clip in `s` keeps its two.
+        push(30 * 5 + 1..30 * 20 + 1);
+        settle(&buf, &dir, 2 + 5);
+        assert!(!buf.capped());
+        assert_eq!(loaded(&buf.snapshot()), loaded(&ram.snapshot()));
+        assert_eq!(loaded(&s)[0].pts, 0);
+        assert_eq!(buf.bytes(), ram.bytes());
+        assert!(buf.lock().ram_bytes <= 12_000);
+        drop(s);
+        assert_eq!(count_gop_files(&dir), 5);
+        buf.clear();
+        settle(&buf, &dir, 0);
+        assert_eq!((buf.bytes(), buf.lock().ram_bytes), (0, 0));
+    }
+
+    #[test]
+    fn a_failing_disk_drops_the_oldest_part_and_keeps_recording() {
+        let tmp = tempfile::tempdir().unwrap();
+        // A file in place of the directory: every write fails.
+        let dir = tmp.path().join("blocked");
+        std::fs::write(&dir, b"").unwrap();
+        let buf = ReplayBuffer::spilling(60, 0, 6000, 12_000, dir);
+        fill(&buf, 30 * 20 + 1);
+        assert!(buf.capped());
+        assert!(buf.bytes() <= 12_000, "{}", buf.bytes());
+        let s = buf.snapshot();
+        assert!(s.packets[0].keyframe);
+        assert_eq!(s.packets.last().unwrap().pts, 30 * 20 * FRAME);
+    }
+
+    #[test]
+    fn without_room_on_the_disk_the_buffer_stays_in_ram() {
+        let tmp = tempfile::tempdir().unwrap();
+        let buf = ReplayBuffer::new(60, 0);
+        fill(&buf, 30 * 4);
+        let set = |total| {
+            buf.lock().limits = Limits {
+                spill_above: 6000,
+                total,
+                ram: usize::MAX,
+            }
+        };
+        set(6000);
+        assert!(!spill_next_gop(&buf.inner, 0, tmp.path()).unwrap());
+        assert_eq!(count_gop_files(tmp.path()), 0);
+        set(6001);
+        assert!(spill_next_gop(&buf.inner, 0, tmp.path()).unwrap());
     }
 
     #[test]
@@ -863,10 +1098,11 @@ mod tests {
 
         // Byte cap evicts old GOP files too.
         let cap_dir = tmp.path().join("cap");
-        let mut capped = ReplayBuffer::with_max_bytes_and_disk_dir(10, 0, 7000, cap_dir.clone());
+        let capped = ReplayBuffer::with_max_bytes(10, 0, 7000);
+        let done = || while spill_next_gop(&capped.inner, 0, &cap_dir).unwrap() {};
         fill_patterned(&capped, 30 * 6 + 1, 100);
         assert!(capped.bytes() <= 7000, "{}", capped.bytes());
-        capped.stop_spill();
+        done();
         assert_eq!(count_gop_files(&cap_dir), 2);
 
         // Drop cleans up all remaining GOP files.
@@ -925,7 +1161,7 @@ mod tests {
         assert_eq!(gop.len(), 30);
         let spilled = write_gop(&gop, tmp.path()).unwrap();
         let during = buf.snapshot();
-        use_spilled(&mut buf.lock(), &spilled);
+        use_spilled(&mut buf.lock(), 0, &spilled);
         let after = buf.snapshot();
         assert!(!during.packets.iter().any(on_disk));
         assert_eq!(after.packets.iter().filter(|p| on_disk(p)).count(), 30);
@@ -943,7 +1179,7 @@ mod tests {
         let spilled = write_gop(&gop, tmp.path()).unwrap();
         buf.clear();
         fill_patterned(&buf, 10, 64);
-        use_spilled(&mut buf.lock(), &spilled);
+        use_spilled(&mut buf.lock(), 0, &spilled);
         assert!(!buf.snapshot().packets.iter().any(on_disk));
         assert_eq!(count_gop_files(tmp.path()), 1);
         drop(spilled);
@@ -1045,7 +1281,7 @@ mod tests {
             let gop = oldest_ram_gop(&disk.lock(), 0);
             let spilled = write_gop(&gop, tmp.path()).unwrap();
             push_gops(step * 3..step * 3 + 3);
-            use_spilled(&mut disk.lock(), &spilled);
+            use_spilled(&mut disk.lock(), 0, &spilled);
             assert!(disk.bytes() <= CAP);
             assert_eq!(disk.bytes(), ram.bytes());
             assert_eq!(loaded(&disk.snapshot()), loaded(&ram.snapshot()));

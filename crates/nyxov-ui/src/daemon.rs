@@ -74,6 +74,14 @@ impl FooterAction {
 }
 
 impl DaemonState {
+    /// The content of a buffer that is short for lack of room.
+    pub fn capped_seconds(&self) -> Option<u32> {
+        match self {
+            Self::Running(s) if s.capped => Some(s.buffer_seconds),
+            _ => None,
+        }
+    }
+
     /// One-word status for the top bar pill; the footer text is the tooltip.
     pub fn short(&self) -> String {
         use crate::i18n::t;
@@ -556,6 +564,7 @@ mod tests {
             paused,
             halted,
             buffer_seconds: 60,
+            capped: false,
             retained_seconds: 0,
             drops: 0,
             hotkey_hint: hotkey_hint.map(str::to_string),
@@ -576,6 +585,7 @@ mod tests {
             paused: false,
             halted: false,
             buffer_seconds: 60,
+            capped: false,
             retained_seconds: 0,
             drops: 12,
             hotkey_hint: None,
@@ -737,6 +747,7 @@ mod tests {
                 paused: false,
                 halted: false,
                 buffer_seconds: 42,
+                capped: false,
                 retained_seconds: 0,
                 drops: 0,
                 hotkey_hint: None,

@@ -757,7 +757,7 @@ impl Daemon {
         let _control = lock(&self.control);
         let pause_away = self.pause_away();
         // A long pause must not hold a buffer that no clip can use. The drop
-        // frees up to 2 GiB or deletes files, so not under the lock.
+        // frees gigabytes or deletes files, so not under the lock.
         let stale = lock(&self.inner).take_stale(Instant::now(), self.max_age());
         drop(stale);
         let mut g = lock(&self.inner);
@@ -1191,6 +1191,10 @@ impl Daemon {
                 .pipeline
                 .as_ref()
                 .map_or(0, |p| p.handle().seconds().min(cap)),
+            capped: g
+                .pipeline
+                .as_ref()
+                .is_some_and(|p| p.handle().buffer.capped()),
             retained_seconds: g
                 .fresh_retained(Instant::now(), self.max_age())
                 .map_or(0, |h| h.seconds().min(cap)),

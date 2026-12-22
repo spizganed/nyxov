@@ -217,13 +217,16 @@ If the shader pass is not available, or with `NYXOV_NV12=0`, a GL blit into an R
 
 ### Replay buffer
 
-`ReplayBuffer` keeps the packets in RAM behind a `Mutex`.
+`ReplayBuffer` keeps the packets behind a `Mutex`: up to 2 GiB in RAM, the older rest on disk.
 
 - **Streams:** each packet has a stream index. Video is 0, audio tracks follow.
-- **Eviction** drops whole video GOPs and keeps at least `buffer_seconds`, so the buffer always starts at a video keyframe. A 2 GiB byte cap can evict earlier. Packets of other streams at or after the new keyframe stay, because a video encoder with delay pushes them before the keyframe.
+- **Eviction** drops whole video GOPs and keeps at least `buffer_seconds`, so the buffer always starts at a video keyframe. Without room for that it evicts earlier (one log line, `StatusInfo.capped`). Packets of other streams at or after the new keyframe stay, because a video encoder with delay pushes them before the keyframe.
 - **`snapshot()`** copies the packet list. The data is shared through `Arc`, so a save does not block the encoder.
 - **`save`** writes MKV or fragmented MP4 by stream copy with timestamps from 0. It drops audio packets that start before the first video keyframe, and writes the track title (`StreamParams.title`) and the language `und` for audio.
-- **On disk instead:** with `buffer_storage = "disk"` in `config.toml` or the profile, the packets live in `nyxov-buffer` in the cache folder. A thread writes each finished GOP to its own file, and a save reads the packets back one by one.
+- **Above 2 GiB** (`with_overflow_dir`): when a GOP ends and the RAM part is over 2 GiB, the spill thread moves the oldest finished GOPs to `nyxov-buffer` in the cache folder, each once, one file per GOP. A replay that fits into 2 GiB writes nothing: the thread sleeps and the folder is not made. `push` never waits for the disk.
+- **Limit on disk** (`total_limit`): before each write the thread reads the free space. It leaves 5 GiB free; at that point the disk part stops to grow. After a write error the oldest GOPs go instead. A slow disk can leave 256 MiB more in RAM; above that the oldest GOPs go, those on disk first, because a clip has no gap.
+- **All on disk:** with `buffer_storage = "disk"` in `config.toml` or the profile, the thread writes every finished GOP at once. The same disk limit counts, but the total never goes below 2 GiB.
+- **A save** reads the packets back from disk one by one. A snapshot keeps the files it uses until it drops, also after an eviction.
 
 `trim` and `mute_tracks` remux a file by stream copy and keep the title and the language. A trim starts at the keyframe at or before the in point.
 
@@ -326,7 +329,7 @@ Requests: `Clip`, `ClipLast(seconds)` (0 is an error), `Marker`, `Status`, `Paus
 
 Responses: `Ok`, `Status(StatusInfo)`, `Info(DaemonInfo)`, `Clip(path)`, `Shrunk(path)`, `Progress(permille)`, `Error(String)`.
 
-- **`Status`** has, among others, `buffering`, `paused`, `halted`, `buffer_seconds`, `retained_seconds`, `drops` and `hotkey_hint`. `buffer_seconds` is the content in the live buffer now, and `retained_seconds` is the kept buffer of the last pipeline.
+- **`Status`** has, among others, `buffering`, `paused`, `halted`, `buffer_seconds`, `capped`, `retained_seconds`, `drops` and `hotkey_hint`. `buffer_seconds` is the content in the live buffer now, `capped` says that a byte limit keeps it shorter than the replay length, and `retained_seconds` is the kept buffer of the last pipeline.
 - **`Info`** reports the GPU (PCI id and vendor), the two profiles, the profile error if any, and the hotkey (`HotkeyInfo`: backend, bound trigger and `hint`). `recommended` is the probe pick, with no config key and no `[encode]` overrides. `active` has both applied and the B-frames clamped.
 - **`Restart`** answers `Ok`, then the daemon stops like `Shutdown` and `main` runs `exec` on `/proc/self/exe` (valid after a package upgrade replaced the file) with the same `argv`. So the process keeps its PID and reads `config.toml` again.
 - **`SetLive`** carries `LiveSettings` and applies them without a restart: save folder, `organize_by_game`, container, save sound, volume, key sounds, notifications, `pause_when_locked` and the limits of `auto_delete`. The UI sends it when `Config::restart_needed` is false and `Restart` otherwise.

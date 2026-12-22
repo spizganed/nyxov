@@ -19,7 +19,7 @@ pub const MAX_FRAME_SIZE: u32 = 1024 * 1024;
 /// The frame format version. `postcard` is not self-describing, so bump
 /// this when `Request` or `Response` change. A peer with another version
 /// gets a clear error, not a garbled message.
-pub const PROTOCOL_VERSION: u8 = 6;
+pub const PROTOCOL_VERSION: u8 = 7;
 
 /// A command from a client to the daemon. Add new variants at the end:
 /// `stop_outdated` relies on `Shutdown` keeping its index.
@@ -132,6 +132,9 @@ pub struct StatusInfo {
     pub halted: bool,
     /// Seconds of content in the live buffer. 0 when no pipeline runs.
     pub buffer_seconds: u32,
+    /// The disk has no room for the rest of the replay length, or fails: the
+    /// live buffer stays shorter.
+    pub capped: bool,
     /// Seconds in the kept buffer of the last pipeline. A clip uses it
     /// while the live buffer is empty. 0 when it is too old.
     pub retained_seconds: u32,
@@ -741,6 +744,7 @@ mod tests {
             paused: false,
             halted: true,
             buffer_seconds: 30,
+            capped: false,
             retained_seconds: 12,
             drops: 7,
             hotkey_hint: Some("Bind nyxov clip".into()),

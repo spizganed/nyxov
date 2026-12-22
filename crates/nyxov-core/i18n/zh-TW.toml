@@ -795,3 +795,4 @@
 "Top right" = "右上"
 "Bottom left" = "左下"
 "Bottom right" = "右下"
+"Not enough room for the full length. The replay now holds {0}." = "空間不足，無法保留完整長度。重播目前為 {0}。"
