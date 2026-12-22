@@ -26,7 +26,8 @@ finish-args:
   # Limit clip storage to ~/Videos/Nyxov by default. Changing save_dir in
   # config.toml requires `flatpak override --filesystem=... io.github.spizganed.Nyxov`
   # (or Flatseal).
-  - --filesystem=xdg-videos/Nyxov:create
+  # Not xdg-videos: the app uses ~/Videos also where that folder is translated.
+  - --filesystem=~/Videos/Nyxov:create
   - --talk-name=org.kde.StatusNotifierWatcher   # tray
   - --talk-name=org.freedesktop.Notifications
 modules:
