@@ -239,6 +239,12 @@ impl NyxovApp {
         )
     }
 
+    /// The default clip folder is missing and no clip was ever starred: the
+    /// first save makes the folder. Any other missing folder is a lost one.
+    fn new_install(&self) -> bool {
+        self.prefs.starred.is_empty() && self.opts.save_dir == Config::default().resolved_save_dir()
+    }
+
     /// The Library page: header, then the grid or a message.
     pub(super) fn render_library(
         &mut self,
@@ -267,6 +273,32 @@ impl NyxovApp {
                     ),
                     look,
                 ))
+                .test_support()
+                .into_any_element(),
+            Library::Missing if !self.new_install() => v_flex()
+                .id("library-missing")
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .gap(space::MD)
+                .p(space::XL)
+                .child(message(
+                    t("Cannot read the clip folder"),
+                    tf(
+                        "{0} does not exist. Connect its drive or pick another folder in Settings.",
+                        &[&self.opts.save_dir.display()],
+                    ),
+                    look,
+                ))
+                .child(
+                    Button::new("missing-settings")
+                        .outline()
+                        .label(t("Settings"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_settings(Category::Clips, window, cx)
+                        })),
+                )
+                .test_support()
                 .into_any_element(),
             Library::Missing | Library::Ready if self.clips.is_empty() => v_flex()
                 .id("library-empty")

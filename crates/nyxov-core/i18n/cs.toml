@@ -696,6 +696,7 @@
 "{0} clips · {1}" = "{0} klipů · {1}"
 "{0} doctor exited with status {1} and produced no output." = "{0} doctor skončil se stavem {1} a nevytvořil žádný výstup."
 "{0} does not exist" = "{0} neexistuje"
+"{0} does not exist. Connect its drive or pick another folder in Settings." = "{0} neexistuje. Připojte příslušný disk nebo vyberte jinou složku v Nastavení."
 "{0} has no valid entry for {1}. Not installing." = "{0} nemá platný záznam pro {1}. Neinstaluje se."
 "{0} is not text. Not installing." = "{0} není text. Neinstaluje se."
 "{0} moves to the Trash." = "{0} se přesune do koše."

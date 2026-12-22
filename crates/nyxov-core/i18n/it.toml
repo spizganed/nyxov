@@ -696,6 +696,7 @@
 "{0} clips · {1}" = "{0} clip · {1}"
 "{0} doctor exited with status {1} and produced no output." = "{0} doctor è terminato con stato {1} e non ha prodotto output."
 "{0} does not exist" = "{0} non esiste"
+"{0} does not exist. Connect its drive or pick another folder in Settings." = "{0} non esiste. Collega la sua unità o scegli un'altra cartella nelle Impostazioni."
 "{0} has no valid entry for {1}. Not installing." = "{0} non ha una voce valida per {1}. Non installo."
 "{0} is not text. Not installing." = "{0} non è testo. Installazione annullata."
 "{0} moves to the Trash." = "{0} verrà spostato nel cestino."

@@ -124,6 +124,59 @@ async fn empty_library_says_how_to_save_a_clip(cx: &mut TestAppContext) {
     cx.update(|cx| assert!(app.read(cx).clips().is_empty()));
 }
 
+/// A lost or locked clip folder must not look like an empty library.
+#[gpui_kit::test]
+async fn a_lost_clip_folder_says_so_and_names_it(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let gone = dir.path().join("unplugged");
+    let (handle, app) = open(options(&gone, cache.path()), cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("library-empty").is_none());
+        assert!(window.find("library-missing").visible());
+        window.click("missing-settings", cx);
+        window.render_frame(cx);
+        assert!(window.find("folder-input").visible());
+        window.press("escape", cx);
+    })
+    .unwrap();
+    // The folder is back: the library shows it again.
+    std::fs::create_dir(&gone).unwrap();
+    cx.update(|cx| app.update(cx, |app, cx| app.rescan(cx)));
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("library-empty").visible());
+    })
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |m| std::fs::set_permissions(&gone, std::fs::Permissions::from_mode(m));
+        mode(0o000).unwrap();
+        cx.update(|cx| app.update(cx, |app, cx| app.rescan(cx)));
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("library-error").visible());
+        })
+        .unwrap();
+        mode(0o755).unwrap();
+    }
+    // A new install has no clip folder yet: that is not an error.
+    let mut opts = options(dir.path(), cache.path());
+    opts.save_dir = nyxov_core::Config::default().resolved_save_dir();
+    if !opts.save_dir.exists() {
+        let (handle, _app) = open(opts, cx).await;
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("library-empty").visible());
+        })
+        .unwrap();
+    }
+}
+
 #[gpui_kit::test]
 async fn arrow_keys_select_enter_opens_and_escape_goes_back(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();

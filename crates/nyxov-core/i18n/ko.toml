@@ -696,6 +696,7 @@
 "{0} clips · {1}" = "클립 {0}개 · {1}"
 "{0} doctor exited with status {1} and produced no output." = "{0} doctor가 상태 {1}(으)로 종료되었고 출력이 없습니다."
 "{0} does not exist" = "{0}이(가) 없습니다"
+"{0} does not exist. Connect its drive or pick another folder in Settings." = "{0}이(가) 없습니다. 해당 드라이브를 연결하거나 설정에서 다른 폴더를 선택하세요."
 "{0} has no valid entry for {1}. Not installing." = "{0}에 {1}의 올바른 항목이 없습니다. 설치하지 않습니다."
 "{0} is not text. Not installing." = "{0}은(는) 텍스트가 아닙니다. 설치하지 않습니다."
 "{0} moves to the Trash." = "{0} 파일이 휴지통으로 이동합니다."
