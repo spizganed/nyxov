@@ -151,6 +151,11 @@ Clips go to `~/Videos/Nyxov`. To save them elsewhere, give the sandbox access to
 flatpak override --user --filesystem=/path/to/folder io.github.spizganed.Nyxov
 ```
 
+Limits of the sandbox (not tested yet):
+
+- Nyxov sees no games outside the sandbox, so game names, per-game folders and Steam libraries do not work.
+- The `evdev` hotkey fallback cannot open `/dev/input`. Use a desktop that binds the key, or another package.
+
 ## Save key per desktop
 
 The save key is `Alt+F10`, and `Alt+F9` on GNOME.
