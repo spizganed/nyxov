@@ -511,7 +511,6 @@ fn synthetic_full_recording() {
     );
 }
 
-/// The systemd unit does not restart the daemon on this exit code.
 #[test]
 fn a_config_that_does_not_load_has_its_own_exit_code() {
     let tmp = tempfile::tempdir().unwrap();
@@ -525,4 +524,28 @@ fn a_config_that_does_not_load_has_its_own_exit_code() {
         .status()
         .unwrap();
     assert_eq!(status.code(), Some(78));
+}
+
+/// An old unit file restarts the daemon on each failure, so it ends with 0
+/// there. A pid that a terminal inherited does not count.
+#[cfg(unix)]
+#[test]
+fn a_config_that_does_not_load_is_no_failure_for_systemd() {
+    let tmp = tempfile::tempdir().unwrap();
+    let config = tmp.path().join("config.toml");
+    std::fs::write(&config, "[encode]\ncodec = \"vp9\"\n").unwrap();
+    for (pid, code) in [("$$", 0), ("$PPID", 78)] {
+        // `exec` keeps the pid of the shell.
+        let status = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(format!("SYSTEMD_EXEC_PID={pid} exec \"$0\" \"$@\""))
+            .arg(env!("CARGO_BIN_EXE_nyxov-daemon"))
+            .args(["--headless", "--config"])
+            .arg(&config)
+            .env("XDG_STATE_HOME", tmp.path())
+            .env("NYXOV_STATE_DIR", tmp.path())
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(code), "{pid}");
+    }
 }

@@ -15,7 +15,7 @@
 
 Startup:
 
-1. The daemon reads `$XDG_CONFIG_HOME/nyxov/config.toml`. A missing file or key gives the default. `Config::load` rejects a file that does not parse and a value out of range (`Config::validate`: `buffer_seconds`, `encode.fps`, `encode.keyframe_interval_sec`, `encode.codec`, `encode.rate_control`). The daemon then exits with the error, and the UI shows it.
+1. The daemon reads `$XDG_CONFIG_HOME/nyxov/config.toml`. A missing file or key gives the default. `Config::load` rejects a file that does not parse and a value out of range (`Config::validate`: `buffer_seconds`, `encode.fps`, `encode.keyframe_interval_sec`, `encode.codec`, `encode.rate_control`). The daemon then shows a warning and exits with code 78, or with 0 when systemd started this very process (`SYSTEMD_EXEC_PID` is its pid): no unit file then restarts it. The UI shows the error too.
 2. The prober reads the PCI IDs in `/sys/class/drm/card*/device/{vendor,device}`.
 3. `nyxov-core` resolves a profile from the built-in copy of `profiles/gpus/*.toml`.
 4. The capture mode controller starts the pipeline. Capture and encode fill the ring buffer.

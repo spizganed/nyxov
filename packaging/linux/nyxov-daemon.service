@@ -9,7 +9,8 @@ Type=simple
 ExecStart=/usr/bin/nyxov-daemon
 Restart=on-failure
 RestartSec=3
-# A config.toml that does not load: a restart cannot fix it.
+# A config.toml that does not load: a restart cannot fix it. The daemon exits
+# with 0 when it sees systemd (SYSTEMD_EXEC_PID, systemd 248+), else with 78.
 RestartPreventExitStatus=78
 
 [Install]

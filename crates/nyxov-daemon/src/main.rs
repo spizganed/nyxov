@@ -12,7 +12,7 @@ use nyxov_daemon::pipeline::SyntheticVideo;
 use nyxov_daemon::{Daemon, Options, bind, run};
 
 /// The exit code for a config that does not load (`EX_CONFIG` of
-/// sysexits.h). The systemd unit does not restart the daemon on it.
+/// sysexits.h). Not used under systemd, see [`run_by_systemd`].
 const EX_CONFIG: u8 = 78;
 
 #[derive(Parser)]
@@ -108,7 +108,15 @@ fn main() -> ExitCode {
                 let body = tf("Nothing is being recorded until this is fixed: {0}", &[&e]);
                 nyxov_daemon::cue::notify_warning(t("Capture stopped"), &body);
             }
-            return ExitCode::from(EX_CONFIG);
+            // A restart cannot fix the config, and `Restart=on-failure` would
+            // show the popup every 3 s. A unit file that the user copied can
+            // be older than `RestartPreventExitStatus=78`; no unit restarts
+            // on 0.
+            return if run_by_systemd() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(EX_CONFIG)
+            };
         }
     };
     // Before any encoder probe or CUDA init in this process: the driver
@@ -213,6 +221,12 @@ fn main() -> ExitCode {
         }
     }
     ExitCode::SUCCESS
+}
+
+/// True when systemd started this very process. A child process inherits the
+/// variable too (a terminal, `INVOCATION_ID` as well), but has another pid.
+fn run_by_systemd() -> bool {
+    std::env::var("SYSTEMD_EXEC_PID").is_ok_and(|p| p == std::process::id().to_string())
 }
 
 /// Set the process name (`comm`) to the base name of `argv[0]`. An exec of
