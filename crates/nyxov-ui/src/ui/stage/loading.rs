@@ -280,6 +280,9 @@ impl Stage {
     /// Close the clip (it left the library or the editor).
     pub fn close(&mut self, cx: &mut Context<Self>) {
         self.close_decoder();
+        // Free the textures now, no later tick does it: a GPU texture keeps
+        // the CUDA context, and with it 80 MiB and the higher GPU clocks.
+        self.screen = Rc::default();
         self.clip = None;
         self.editor = None;
         // The strip leaves without a hover-out event.
