@@ -577,6 +577,21 @@ fn short_reason(e: &EncodeError) -> String {
     text.rsplit(": ").next().unwrap_or_default().to_string()
 }
 
+/// The line for a codec that does not open. `others`: another codec opened,
+/// so the driver works.
+fn unavailable(name: &str, reason: &str, others: bool) -> String {
+    // What NVENC and the other drivers give for a codec that they lack.
+    let lacks = [
+        ff::Error::External,
+        ff::Error::from(ff::ffi::AVERROR(ff::ffi::ENOSYS)),
+    ];
+    if others && lacks.iter().any(|e| e.to_string() == reason) {
+        format!("[--] {name}: this GPU or its driver cannot encode {name}. This is not an error.")
+    } else {
+        format!("[--] {name}: not available ({reason})")
+    }
+}
+
 /// Test H.264, HEVC and AV1 on the GPU of `profile` (see
 /// [`crate::gpu::set_render_gpu`]) and give each line of the result to
 /// `out` as soon as it is known: a driver that crashes then loses only the
@@ -607,10 +622,7 @@ pub fn run(profile: &GpuProfile, out: &mut dyn FnMut(&str)) -> bool {
                 ));
                 ok = false;
             }
-            Err(e) => out(&format!(
-                "[--] {name}: not available ({})",
-                short_reason(&e)
-            )),
+            Err(e) => out(&unavailable(name, &short_reason(&e), !all.is_empty())),
         }
     }
     // A failed codec has no numbers to compare.
@@ -685,6 +697,17 @@ mod tests {
         assert!(m.stats.b_frames > 0);
         assert_eq!(m.stats.tag, "avc1");
         assert!(m.line().starts_with("[ok] H.264 (libx264): "));
+    }
+
+    #[test]
+    fn a_codec_that_the_gpu_lacks_gets_a_plain_text() {
+        let external = ff::Error::External.to_string();
+        let plain = "[--] AV1: this GPU or its driver cannot encode AV1. This is not an error.";
+        assert_eq!(unavailable("AV1", &external, true), plain);
+        // Nothing opened before: the driver can be the problem.
+        let text = unavailable("H.264", &external, false);
+        assert_eq!(text, format!("[--] H.264: not available ({external})"));
+        assert!(unavailable("AV1", "Encoder not found", true).contains("not found"));
     }
 
     #[test]
