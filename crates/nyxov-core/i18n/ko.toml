@@ -729,3 +729,5 @@
 "Nothing is being recorded. Nyxov keeps trying. Run nyxov doctor to find the cause." = "지금 아무것도 녹화되지 않습니다. Nyxov가 계속 다시 시도합니다. 원인을 찾으려면 nyxov doctor를 실행하세요."
 "Nothing is being recorded until this is fixed: {0}" = "이 문제를 해결할 때까지 아무것도 녹화되지 않습니다: {0}"
 "Recording did not start" = "녹화를 시작하지 못했습니다"
+"Low disk space" = "디스크 공간 부족"
+"Less than 2 GB are free in {0}. Delete some clips or pick another folder before saves fail." = "{0}의 여유 공간이 2GB 미만입니다. 저장에 실패하기 전에 클립을 삭제하거나 다른 폴더를 선택하세요."

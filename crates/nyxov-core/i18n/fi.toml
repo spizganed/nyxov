@@ -729,3 +729,5 @@
 "Nothing is being recorded. Nyxov keeps trying. Run nyxov doctor to find the cause." = "Mitään ei tallenneta. Nyxov yrittää edelleen. Selvitä syy komennolla nyxov doctor."
 "Nothing is being recorded until this is fixed: {0}" = "Mitään ei tallenneta, ennen kuin tämä on korjattu: {0}"
 "Recording did not start" = "Tallennus ei käynnistynyt"
+"Low disk space" = "Levytila on vähissä"
+"Less than 2 GB are free in {0}. Delete some clips or pick another folder before saves fail." = "Kohteessa {0} on vapaana alle 2 Gt. Poista leikkeitä tai valitse toinen kansio, ennen kuin tallennus epäonnistuu."

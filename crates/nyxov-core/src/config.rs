@@ -833,6 +833,33 @@ pub fn clip_file_name(time: &jiff::civil::DateTime, container: ContainerKind) ->
     )
 }
 
+/// The bytes that this user can still write in the folder `dir`. `None` when
+/// the system does not tell. Can be slow on a network drive.
+pub fn free_space(dir: &Path) -> Option<u64> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
+        // SAFETY: all-zero is a valid `statvfs`.
+        let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+        // SAFETY: `path` ends with NUL and `st` is writable.
+        if unsafe { libc::statvfs(path.as_ptr(), &mut st) } != 0 {
+            return None;
+        }
+        #[allow(clippy::unnecessary_cast)] // The field types differ per target.
+        Some((st.f_bavail as u64).saturating_mul(st.f_frsize as u64))
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+        let mut free = 0u64;
+        let path = windows::core::HSTRING::from(dir);
+        // SAFETY: `path` ends with NUL and `free` is writable.
+        unsafe { GetDiskFreeSpaceExW(&path, Some(&mut free), None, None) }.ok()?;
+        Some(free)
+    }
+}
+
 /// Reserve a free clip path in `dir` for the current local time: create
 /// the empty file with `create_new`, so two callers never get one path.
 /// If the name is taken (two clips in one second), a `_2`, `_3`, ...
@@ -868,6 +895,13 @@ mod tests {
     use super::*;
 
     #[cfg(unix)]
+    #[test]
+    fn free_space_of_a_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert!(free_space(tmp.path()).is_some_and(|b| b > 0));
+        assert_eq!(free_space(&tmp.path().join("missing")), None);
+    }
+
     #[test]
     fn private_dir_and_file_are_owner_only() {
         use std::os::unix::fs::PermissionsExt;

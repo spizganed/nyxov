@@ -92,6 +92,8 @@ const JOB_WAIT: Duration = Duration::from_secs(30);
 /// A new pipeline must hold this many seconds (at most) before the start
 /// counts as good. A shorter run that fails keeps the backoff growing.
 const PROVEN_MAX_SECONDS: u32 = 10;
+/// Less free space than this in the clip folder after a save gives a warning.
+const LOW_DISK: u64 = 2_000_000_000;
 /// A halt is told to the user after this time. At logout the screen share
 /// can end before the daemon gets its SIGTERM; that stays silent.
 const HALT_GRACE: Duration = Duration::from_secs(5);
@@ -484,6 +486,8 @@ pub struct Daemon {
     record_merges: Arc<record::Merges>,
     /// The focused app once per second, for the game of a clip.
     focus: Mutex<focus::FocusRing>,
+    /// The free space was under [`LOW_DISK`] after the last save.
+    low_disk: AtomicBool,
     /// The warnings that [`Daemon::warn`] would show.
     #[cfg(test)]
     warned: Mutex<Vec<(&'static str, String)>>,
@@ -564,6 +568,7 @@ impl Daemon {
             focus: Mutex::new(focus::FocusRing::new(Duration::from_secs(u64::from(
                 *nyxov_core::config::BUFFER_SECONDS.end(),
             )))),
+            low_disk: AtomicBool::new(false),
             #[cfg(test)]
             warned: Mutex::default(),
         })
@@ -1035,7 +1040,7 @@ impl Daemon {
         let started = Instant::now();
         let worker = std::thread::Builder::new()
             .name("nyxov-save".into())
-            .spawn(move || -> Result<PathBuf, String> {
+            .spawn(move || -> Result<(PathBuf, Option<u64>), String> {
                 nyxov_core::debug::background_thread();
                 std::fs::create_dir_all(&dir)
                     .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
@@ -1072,10 +1077,10 @@ impl Daemon {
                     .map_err(|e| format!("save failed: {e}"))?;
                 std::fs::rename(&part, &path).map_err(|e| format!("save failed: {e}"))?;
                 guard.2 = true;
-                Ok(path)
+                Ok((path, nyxov_core::config::free_space(&dir)))
             })
             .map_err(|e| format!("save thread: {e}"))?;
-        let path = worker.join().map_err(|_| "save thread panicked")??;
+        let (path, free) = worker.join().map_err(|_| "save thread panicked")??;
         log::info!(
             "clip: {} ({} bytes, {} ms)",
             path.display(),
@@ -1083,7 +1088,32 @@ impl Daemon {
             started.elapsed().as_millis()
         );
         self.cue(&path);
+        if let Some(free) = free {
+            self.check_disk(free);
+        }
         Ok(path)
+    }
+
+    /// Warn when `free`, the free bytes of the clip folder after a save, went
+    /// under [`LOW_DISK`]. The next warning needs a save above it in between.
+    fn check_disk(&self, free: u64) {
+        let low = free < LOW_DISK;
+        if self.low_disk.swap(low, Ordering::Relaxed) || !low {
+            return;
+        }
+        let dir = self.save_dir();
+        log::warn!(
+            "clip: only {} MB free in {}",
+            free / 1_000_000,
+            dir.display()
+        );
+        self.warn(false, move || {
+            let body = tf(
+                "Less than 2 GB are free in {0}. Delete some clips or pick another folder before saves fail.",
+                &[&dir.display()],
+            );
+            (t("Low disk space"), body)
+        });
     }
 
     /// Shrink `input` to at most `target_mb` MB. The output goes next to
@@ -1974,6 +2004,29 @@ mod tests {
         d.stop_recording();
         d.shutdown();
         assert!(lock(&d.warned).is_empty(), "{:?}", lock(&d.warned));
+    }
+
+    #[test]
+    fn low_disk_warns_once_until_there_was_space_again() {
+        let d = synthetic_daemon(Config {
+            save_dir: "/clips".into(),
+            ..Config::default()
+        });
+        let warned = || lock(&d.warned).len();
+        d.check_disk(LOW_DISK);
+        assert_eq!(warned(), 0, "the limit itself is enough");
+        d.check_disk(LOW_DISK - 1);
+        d.check_disk(0);
+        assert_eq!(warned(), 1);
+        d.check_disk(LOW_DISK);
+        d.check_disk(1);
+        assert_eq!(warned(), 2);
+        let (title, body) = lock(&d.warned)[0].clone();
+        assert_eq!(title, "Low disk space");
+        assert!(
+            body.starts_with("Less than 2 GB are free in /clips. "),
+            "{body}"
+        );
     }
 
     #[test]

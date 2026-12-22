@@ -729,3 +729,5 @@
 "Nothing is being recorded. Nyxov keeps trying. Run nyxov doctor to find the cause." = "Rien n'est enregistré. Nyxov continue d'essayer. Lancez nyxov doctor pour trouver la cause."
 "Nothing is being recorded until this is fixed: {0}" = "Rien n'est enregistré tant que ceci n'est pas corrigé : {0}"
 "Recording did not start" = "L'enregistrement n'a pas démarré"
+"Low disk space" = "Espace disque faible"
+"Less than 2 GB are free in {0}. Delete some clips or pick another folder before saves fail." = "Il reste moins de 2 Go dans {0}. Supprimez des clips ou choisissez un autre dossier avant que l'enregistrement n'échoue."

@@ -729,3 +729,5 @@
 "Nothing is being recorded. Nyxov keeps trying. Run nyxov doctor to find the cause." = "現在、何も録画されていません。Nyxov は再試行を続けます。原因を調べるには nyxov doctor を実行してください。"
 "Nothing is being recorded until this is fixed: {0}" = "この問題が解決するまで何も録画されません: {0}"
 "Recording did not start" = "録画を開始できませんでした"
+"Low disk space" = "ディスクの空き容量が不足しています"
+"Less than 2 GB are free in {0}. Delete some clips or pick another folder before saves fail." = "{0} の空き容量が 2 GB 未満です。保存に失敗する前に、クリップを削除するか別のフォルダを選択してください。"

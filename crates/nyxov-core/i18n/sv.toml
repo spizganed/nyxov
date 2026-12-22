@@ -729,3 +729,5 @@
 "Nothing is being recorded. Nyxov keeps trying. Run nyxov doctor to find the cause." = "Inget spelas in. Nyxov fortsätter att försöka. Kör nyxov doctor för att hitta orsaken."
 "Nothing is being recorded until this is fixed: {0}" = "Inget spelas in förrän detta är åtgärdat: {0}"
 "Recording did not start" = "Inspelningen startade inte"
+"Low disk space" = "Ont om diskutrymme"
+"Less than 2 GB are free in {0}. Delete some clips or pick another folder before saves fail." = "Mindre än 2 GB är ledigt i {0}. Ta bort några klipp eller välj en annan mapp innan det inte går att spara."

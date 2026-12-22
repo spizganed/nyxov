@@ -729,3 +729,5 @@
 "Nothing is being recorded. Nyxov keeps trying. Run nyxov doctor to find the cause." = "目前沒有錄製任何內容。Nyxov 會繼續重試。請執行 nyxov doctor 找出原因。"
 "Nothing is being recorded until this is fixed: {0}" = "解決此問題之前不會錄製任何內容：{0}"
 "Recording did not start" = "錄製未能開始"
+"Low disk space" = "磁碟空間不足"
+"Less than 2 GB are free in {0}. Delete some clips or pick another folder before saves fail." = "{0} 的可用空間不足 2 GB。請刪除一些片段或選擇其他資料夾，以免儲存失敗。"

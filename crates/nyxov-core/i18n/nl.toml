@@ -729,3 +729,5 @@
 "Nothing is being recorded. Nyxov keeps trying. Run nyxov doctor to find the cause." = "Er wordt niets opgenomen. Nyxov blijft het proberen. Voer nyxov doctor uit om de oorzaak te vinden."
 "Nothing is being recorded until this is fixed: {0}" = "Er wordt niets opgenomen tot dit is opgelost: {0}"
 "Recording did not start" = "Opname niet gestart"
+"Low disk space" = "Weinig schijfruimte"
+"Less than 2 GB are free in {0}. Delete some clips or pick another folder before saves fail." = "Er is minder dan 2 GB vrij in {0}. Verwijder een paar clips of kies een andere map voordat opslaan mislukt."
