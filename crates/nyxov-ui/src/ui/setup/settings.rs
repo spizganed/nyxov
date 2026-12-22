@@ -32,8 +32,8 @@ use crate::setup::{self, BUFFER_CHOICES, Category, FPS_CHOICES, Quality};
 use crate::tokens::{self, ACCENTS, Look, ThemeName, UiScale, size, space, text};
 use crate::ui::stage::reveal;
 use crate::ui::widgets::{
-    Eased, Segment, command_box, control, dialog_first, error_line, keycap, list_keys, modal, note,
-    segmented, setting_block, setting_row,
+    Eased, Segment, command_box, control, dialog_first, error_line, keycap, modal, note, segmented,
+    setting_block, setting_row,
 };
 use crate::ui::{FAQ, FAQ_ENCODER, SHORTCUTS, SITE};
 use crate::update::{self, UpdateMode, UpdateState};

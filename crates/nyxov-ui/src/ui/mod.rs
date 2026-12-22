@@ -46,6 +46,10 @@ gpui_kit::actions!(
         SelectPrev,
         /// Select the card below in the library grid.
         SelectNext,
+        /// Focus the choice above in an open popover list.
+        ListPrev,
+        /// Focus the choice below in an open popover list.
+        ListNext,
         /// Open the selected clip.
         OpenClip,
         /// Focus the clip search field.
@@ -295,6 +299,8 @@ pub fn bind_keys(shortcuts: &BTreeMap<String, String>, cx: &mut App) {
         KeyBinding::new("alt-right", NextClip, ctx),
         KeyBinding::new("ctrl-/", ShowHelp, ctx),
         KeyBinding::new("ctrl-q", Quit, None),
+        KeyBinding::new("up", ListPrev, Some("PopoverContent && !Input")),
+        KeyBinding::new("down", ListNext, Some("PopoverContent && !Input")),
         // Esc closes a dialog from its text fields too, and also when the
         // user moved "Cancel job" to another key.
         KeyBinding::new("escape", Dismiss, Some("NyxovApp && Modal && !KeyRecorder")),

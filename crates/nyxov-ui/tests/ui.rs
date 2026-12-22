@@ -2330,7 +2330,7 @@ async fn editor_and_settings_dialogs_hold_the_keyboard(cx: &mut TestAppContext) 
         assert!(focused(window, "clip-delete-cancel"));
         window.press("enter", cx);
         window.render_frame(cx);
-        assert!(stage.read(cx).dialog().is_none());
+        assert!(window.try_find("delete-clip-dialog").is_none());
         assert!(stage.read(cx).is_fullscreen());
         window.press("f", cx);
         window.press("ctrl-,", cx);
@@ -2439,6 +2439,38 @@ async fn editor_keys_go_to_a_focused_button_or_slider(cx: &mut TestAppContext) {
         assert!(app.read(cx).prefs().volume < volume);
         assert_eq!(stage.read(cx).position(), position);
     });
+}
+
+/// The arrows walk the choices of an open popover list, Enter picks one.
+#[gpui_kit::test]
+async fn the_language_list_works_with_the_keyboard(cx: &mut TestAppContext) {
+    use nyxov_ui::i18n::Language;
+    use nyxov_ui::setup::Category;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (handle, app) = recording_settings(dir.path(), cache.path(), cx).await;
+    let press = |key: &str, cx: &mut TestAppContext| {
+        cx.update_window(handle, |_, window, cx| window.press(key, cx))
+            .unwrap();
+        cx.run_until_parked();
+    };
+    cx.update_window(handle, |_, window, cx| {
+        click_category(window, Category::App, cx);
+        tab_to(window, "language-picker", cx);
+    })
+    .unwrap();
+    press("enter", cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("language-list").visible());
+    })
+    .unwrap();
+    // Auto, then English: the same texts, so other tests see no change.
+    for key in ["down", "down", "down", "up", "enter"] {
+        press(key, cx);
+    }
+    cx.update(|cx| assert_eq!(app.read(cx).prefs().language, Language::ALL[1]));
 }
 
 #[gpui_kit::test]

@@ -1445,6 +1445,8 @@ impl Render for NyxovApp {
                     this.select_step(Arrow::Down, cx)
                 }
             }))
+            .on_action(|_: &ListPrev, window, cx| window.focus_prev(cx))
+            .on_action(|_: &ListNext, window, cx| window.focus_next(cx))
             .on_action(cx.listener(|this, _: &OpenClip, _, cx| {
                 if this.screen == Screen::Main && this.page == Page::Library {
                     this.open_selected(cx)

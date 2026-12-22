@@ -12,9 +12,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Animation, AnimationExt, AnyElement};
 use gpui_kit::{
     App, BoxShadow, ClickEvent, ClipboardItem, Div, ElementId, FocusHandle, FontWeight, Global,
-    Hsla, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, Rems,
-    RenderOnce, Role, SharedString, Stateful, Styled, Window, div, point, px, rems,
-    transparent_black,
+    Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement, Rems, RenderOnce, Role,
+    SharedString, Stateful, Styled, Window, div, point, px, rems, transparent_black,
 };
 
 use crate::assets::{PENCIL, TRASH};
@@ -185,16 +184,6 @@ pub fn control(
             _ => el.aria_toggled(on.into()),
         })
         .focus_visible(move |s| s.shadow(vec![ring]))
-}
-
-/// Up and Down move between the choices of an open popover list.
-pub fn list_keys(ev: &KeyDownEvent, window: &mut Window, cx: &mut App) {
-    match ev.keystroke.key.as_str() {
-        "down" => window.focus_next(cx),
-        "up" => window.focus_prev(cx),
-        _ => return,
-    }
-    cx.stop_propagation();
 }
 
 /// One choice of a segmented control.
