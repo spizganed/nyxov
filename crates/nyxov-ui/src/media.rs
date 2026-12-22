@@ -611,6 +611,93 @@ pub fn thumbnail(path: &Path, out: &Path, max: (u32, u32)) -> Thumbnail {
     }
 }
 
+/// Save the frame of `clip` shown at `at` as `<stem>.png` next to the clip
+/// (`<stem>_2.png`, ... when taken), in the size and colours of the clip.
+pub fn save_frame(clip: &Path, at: Duration) -> Result<PathBuf, MediaError> {
+    use ff::color::TransferCharacteristic as Trc;
+    init();
+    let mut input = VideoInput::open(clip, 0, &[])?;
+    if !at.is_zero() {
+        input.seek(at)?;
+    }
+    let mut f = frame::Video::empty();
+    let mut eof = false;
+    loop {
+        if !input.next_frame(&mut f, &mut eof)? {
+            return Err(err(t("the file has no video frames")));
+        }
+        if input.pts(&f) + Duration::from_millis(1) >= at {
+            break;
+        }
+    }
+    if matches!(
+        f.color_transfer_characteristic(),
+        Trc::SMPTE2084 | Trc::ARIB_STD_B67
+    ) {
+        return Err(err(t("A picture of an HDR clip would have wrong colors.")));
+    }
+    let rgb = to_rgb(&f)?;
+    // Reserve the name, so two saves at once never write one file.
+    let stem = clip.file_stem().unwrap_or_default().to_string_lossy();
+    let mut n = 1;
+    let out = loop {
+        let out = clip.with_file_name(match n {
+            1 => format!("{stem}.png"),
+            n => format!("{stem}_{n}.png"),
+        });
+        match std::fs::File::create_new(&out) {
+            Ok(_) => break out,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+            Err(e) => return Err(MediaError(e.to_string())),
+        }
+    };
+    if let Err(e) = save_png(&rgb, &out) {
+        let _ = std::fs::remove_file(&out);
+        return Err(e);
+    }
+    Ok(out)
+}
+
+/// `f` as RGB in its own size, with the matrix and range of the frame
+/// (swscale takes BT.601 in limited range unless told).
+fn to_rgb(f: &frame::Video) -> Result<frame::Video, MediaError> {
+    use scaling::Flags;
+    let (w, h) = (f.width(), f.height());
+    let mut ctx = scaling::Context::get(
+        f.format(),
+        w,
+        h,
+        Pixel::RGB24,
+        w,
+        h,
+        Flags::BICUBIC | Flags::ACCURATE_RND | Flags::FULL_CHR_H_INT,
+    )?;
+    let space = match f.color_space() {
+        // As players do: HD without a tag is BT.709.
+        ff::color::Space::Unspecified if h >= 720 => ff::color::Space::BT709,
+        space => space,
+    };
+    let full = f.color_range() == ff::color::Range::JPEG;
+    // SAFETY: the context is valid and the coefficient table is static. An
+    // error means that the format has no matrix (RGB): nothing to set.
+    unsafe {
+        let table = ffi::sws_getCoefficients(ffi::AVColorSpace::from(space) as c_int);
+        ffi::sws_setColorspaceDetails(
+            ctx.as_mut_ptr(),
+            table,
+            full.into(),
+            table,
+            0,
+            0,
+            1 << 16,
+            1 << 16,
+        );
+    }
+    let mut rgb = frame::Video::new(Pixel::RGB24, w, h);
+    ctx.run(f, &mut rgb)?;
+    Ok(rgb)
+}
+
 /// What one open of a clip gave.
 pub struct Thumbnail {
     pub duration: Option<Duration>,
@@ -1311,6 +1398,97 @@ fn save_png(rgb: &frame::Video, out: &Path) -> Result<(), MediaError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A lossless 10 fps clip of flat colours, one YUV value per frame.
+    fn flat_clip(
+        path: &Path,
+        frames: &[[u8; 3]],
+        range: ff::color::Range,
+        trc: ffi::AVColorTransferCharacteristic,
+    ) {
+        init();
+        let mut octx = ff::format::output(path).unwrap();
+        let codec = ff::encoder::find_by_name("libx264").expect("libx264 encoder");
+        let mut enc = codec::context::Context::new_with_codec(codec)
+            .encoder()
+            .video()
+            .unwrap();
+        enc.set_width(1280);
+        enc.set_height(722);
+        enc.set_format(Pixel::YUV420P);
+        enc.set_time_base(ff::Rational(1, 10));
+        enc.set_frame_rate(Some(ff::Rational(10, 1)));
+        enc.set_colorspace(ff::color::Space::BT709);
+        enc.set_color_range(range);
+        enc.set_flags(codec::Flags::GLOBAL_HEADER);
+        // SAFETY: a plain field of a context that is not open yet.
+        unsafe { (*enc.as_mut_ptr()).color_trc = trc };
+        let mut opts = ff::Dictionary::new();
+        opts.set("preset", "ultrafast");
+        opts.set("qp", "0");
+        let mut enc = enc.open_as_with(codec, opts).unwrap();
+        octx.add_stream(codec).unwrap().set_parameters(&enc);
+        octx.write_header().unwrap();
+        let tb = octx.stream(0).unwrap().time_base();
+        let mut write = |enc: &mut ff::encoder::Video| {
+            let mut packet = ff::Packet::empty();
+            while enc.receive_packet(&mut packet).is_ok() {
+                packet.set_stream(0);
+                packet.rescale_ts(ff::Rational(1, 10), tb);
+                packet.write_interleaved(&mut octx).unwrap();
+            }
+        };
+        let mut f = frame::Video::new(Pixel::YUV420P, 1280, 722);
+        for (n, yuv) in frames.iter().enumerate() {
+            for (plane, value) in yuv.iter().enumerate() {
+                f.data_mut(plane).fill(*value);
+            }
+            f.set_pts(Some(n as i64));
+            enc.send_frame(&f).unwrap();
+            write(&mut enc);
+        }
+        enc.send_eof().unwrap();
+        write(&mut enc);
+        octx.write_trailer().unwrap();
+    }
+
+    #[test]
+    fn save_frame_keeps_the_size_and_the_colours() {
+        use ff::color::Range;
+        use ffi::AVColorTransferCharacteristic::{AVCOL_TRC_BT709, AVCOL_TRC_SMPTE2084};
+        let dir = tempfile::tempdir().unwrap();
+        // BT.709 blue, then red, in both ranges.
+        for (name, range, yuv) in [
+            ("tv", Range::MPEG, [[32, 240, 118], [63, 102, 240]]),
+            ("pc", Range::JPEG, [[18, 255, 116], [54, 99, 255]]),
+        ] {
+            let clip = dir.path().join(format!("{name}.mkv"));
+            let frames = [yuv[0], yuv[0], yuv[0], yuv[1], yuv[1]];
+            flat_clip(&clip, &frames, range, AVCOL_TRC_BT709);
+            for (ms, file, want) in [
+                (200, format!("{name}.png"), [0, 0, 255]),
+                // The name is taken now.
+                (300, format!("{name}_2.png"), [255, 0, 0]),
+            ] {
+                let out = save_frame(&clip, Duration::from_millis(ms)).unwrap();
+                assert_eq!(out, dir.path().join(file));
+                let png = image::open(&out).unwrap().to_rgb8();
+                assert_eq!(png.dimensions(), (1280, 722));
+                for (x, y) in [(0, 0), (640, 361), (1279, 721)] {
+                    let got = png.get_pixel(x, y).0;
+                    assert!(
+                        got.iter().zip(want).all(|(g, w)| g.abs_diff(w) <= 3),
+                        "{name} at {ms} ms, {x},{y}: {got:?}, want {want:?}"
+                    );
+                }
+            }
+        }
+        // An HDR clip gives an error and no file.
+        let clip = dir.path().join("hdr.mkv");
+        flat_clip(&clip, &[[63, 102, 240]], Range::MPEG, AVCOL_TRC_SMPTE2084);
+        assert!(save_frame(&clip, Duration::ZERO).is_err());
+        assert!(!dir.path().join("hdr.png").exists());
+    }
 
     #[test]
     fn formats_frame_rates() {

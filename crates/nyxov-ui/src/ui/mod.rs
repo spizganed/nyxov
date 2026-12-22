@@ -117,6 +117,8 @@ gpui_kit::actions!(
         UndoTrim,
         /// Redo the edit that Undo took back.
         RedoTrim,
+        /// Save the frame on screen as a PNG next to the clip.
+        SaveFrame,
         /// Save the edit as a new file.
         SaveClip,
         /// Open Save & Share on Shrink to Size.
@@ -312,6 +314,7 @@ pub fn bind_keys(shortcuts: &BTreeMap<String, String>, cx: &mut App) {
         KeyBinding::new("down", SelectNext, control),
         KeyBinding::new("enter", OpenClip, control),
         KeyBinding::new("f", ToggleFullscreen, plain),
+        KeyBinding::new("p", SaveFrame, plain),
         KeyBinding::new("f2", RenameClip, plain),
         KeyBinding::new("delete", DeleteClip, plain),
         KeyBinding::new("ctrl-a", SelectAll, plain),

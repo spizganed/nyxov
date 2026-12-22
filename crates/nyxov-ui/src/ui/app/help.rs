@@ -88,6 +88,7 @@ impl NyxovApp {
                 ("Home / End", t("Jump to start / end")),
                 (&undo, t("Undo")),
                 (&redo, t("Redo")),
+                ("P", t("Save frame as PNG")),
                 ("F", t("Full screen")),
                 ("M", t("Mute")),
                 ("Alt + 1..9", t("Mute track")),

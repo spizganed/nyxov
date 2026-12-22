@@ -228,6 +228,26 @@ impl Stage {
         }
     }
 
+    /// Save the frame on screen as a PNG next to the clip. The edits of the
+    /// editor are not in it.
+    pub fn save_frame(&mut self, cx: &mut Context<Self>) {
+        let (Some(clip), Some(frame)) = (&self.clip, &self.current) else {
+            return;
+        };
+        let (path, at) = (clip.path.clone(), frame.pts);
+        cx.spawn(async move |this, cx| {
+            let saved = cx
+                .background_executor()
+                .spawn(async move { crate::media::save_frame(&path, at) })
+                .await;
+            let _ = this.update(cx, |this, cx| match saved {
+                Ok(out) => this.show_snack(false, tf("Saved \"{0}\"", &[&file_name(&out)]), cx),
+                Err(e) => this.show_snack(true, tf("Save failed. {0}", &[&e]), cx),
+            });
+        })
+        .detach();
+    }
+
     /// Replace Original (after its confirm): the edit over the clip file.
     pub fn replace_original(&mut self, cx: &mut Context<Self>) {
         self.modal = None;

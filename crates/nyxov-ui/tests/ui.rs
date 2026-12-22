@@ -4021,6 +4021,7 @@ async fn the_smallest_window_keeps_every_control_in_reach(cx: &mut TestAppContex
                     "censor-add-btn",
                     "crop-toggle-btn",
                     "speed-toggle",
+                    "save-frame",
                     "mute",
                     "fullscreen",
                     "strip",
@@ -4058,4 +4059,29 @@ async fn the_smallest_window_keeps_every_control_in_reach(cx: &mut TestAppContex
         })
         .unwrap();
     }
+}
+
+#[gpui_kit::test]
+async fn p_saves_the_frame_on_screen_next_to_the_clip(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    video_clip(&dir.path().join("clip.mkv"), 1);
+    let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
+    let stage = cx.update(|cx| app.read(cx).stage().clone());
+    cx.update_window(handle, |_, window, cx| window.press("p", cx))
+        .unwrap();
+    wait_for(cx, handle, &app, "the message", |_, cx| {
+        stage.read(cx).snack_error() == Some(false)
+    });
+    let png = image::open(dir.path().join("clip.png")).unwrap();
+    assert_eq!((png.width(), png.height()), (320, 180));
+    // The button does the same, with a free name.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("save-frame", cx);
+    })
+    .unwrap();
+    wait_for(cx, handle, &app, "the second picture", |_, _| {
+        dir.path().join("clip_2.png").exists()
+    });
 }

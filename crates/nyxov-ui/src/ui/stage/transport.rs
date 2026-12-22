@@ -347,6 +347,13 @@ impl Stage {
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_crop_editing(cx))),
                     )
                     .child(self.render_speed_control(look, cx))
+                    .child(
+                        tool("save-frame")
+                            .icon(Icon::new(Lucide::Camera))
+                            .tooltip(t("Save this frame as a PNG, without edits (P)"))
+                            .disabled(!ready)
+                            .on_click(cx.listener(|this, _, _, cx| this.save_frame(cx))),
+                    )
             })
             .child(
                 h_flex()

@@ -43,7 +43,8 @@ gpui_kit::assets::icon_assets!(
         Repeat,
         Pin,
         Clipboard,
-        Save
+        Save,
+        Camera
     ]
 );
 
