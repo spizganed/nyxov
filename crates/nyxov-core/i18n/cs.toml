@@ -645,6 +645,7 @@
 "Tint app & tray icons with accent" = "Obarvit ikony aplikace a lišty barvou zvýraznění"
 "To" = "Do"
 "To update, install the new release the same way you installed this one. On Arch, run the install command again. The AppImage updates itself." = "Pro aktualizaci nainstalujte novou verzi stejně jako tuto. Na Archu znovu spusťte instalační příkaz. AppImage se aktualizuje sám."
+"To update, use your AUR helper." = "Pro aktualizaci použijte svého pomocníka pro AUR."
 "Today" = "Dnes"
 "Toggle format" = "Přepnout formát"
 "Total size over" = "Celková velikost nad"

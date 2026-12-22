@@ -645,6 +645,7 @@
 "Tint app & tray icons with accent" = "Färga app- och fältikoner med accenten"
 "To" = "Till"
 "To update, install the new release the same way you installed this one. On Arch, run the install command again. The AppImage updates itself." = "Uppdatera genom att installera den nya versionen på samma sätt som den här. På Arch kör du installationskommandot igen. AppImage uppdaterar sig själv."
+"To update, use your AUR helper." = "Uppdatera med din AUR-hjälpare."
 "Today" = "Idag"
 "Toggle format" = "Växla format"
 "Total size over" = "Total storlek över"
