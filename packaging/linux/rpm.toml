@@ -14,6 +14,8 @@ assets = [
   { source = "target/release/nyxov", dest = "/usr/bin/nyxov", mode = "755" },
   { source = "target/release/nyxov-daemon", dest = "/usr/bin/nyxov-daemon", mode = "755" },
   { source = "target/release/nyxov-ui", dest = "/usr/bin/nyxov-ui", mode = "755" },
+  # Without any right: `nyxov setup-direct-capture` makes its own copy.
+  { source = "target/release/nyxov-kms", dest = "/usr/bin/nyxov-kms", mode = "755" },
   { source = "packaging/linux/nyxov.desktop", dest = "/usr/share/applications/io.github.spizganed.Nyxov.desktop", mode = "644" },
   { source = "assets/icons/hicolor/16x16.png", dest = "/usr/share/icons/hicolor/16x16/apps/nyxov.png", mode = "644" },
   { source = "assets/icons/hicolor/32x32.png", dest = "/usr/share/icons/hicolor/32x32/apps/nyxov.png", mode = "644" },

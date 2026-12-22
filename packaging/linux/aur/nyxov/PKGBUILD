@@ -33,7 +33,7 @@ build() {
   cd "$pkgname-$_ver"
   export CARGO_TARGET_DIR=target
   export NYXOV_PACKAGE=aur  # the app tells how to update
-  cargo build --release --frozen -p nyxov-cli -p nyxov-daemon -p nyxov-ui
+  cargo build --release --frozen -p nyxov-cli -p nyxov-daemon -p nyxov-ui -p nyxov-kms
 }
 
 package() {
@@ -41,6 +41,8 @@ package() {
   install -Dm755 target/release/nyxov "$pkgdir/usr/bin/nyxov"
   install -Dm755 target/release/nyxov-daemon "$pkgdir/usr/bin/nyxov-daemon"
   install -Dm755 target/release/nyxov-ui "$pkgdir/usr/bin/nyxov-ui"
+  # Without any right: `nyxov setup-direct-capture` makes its own copy.
+  install -Dm755 target/release/nyxov-kms "$pkgdir/usr/bin/nyxov-kms"
   for s in 16 32 48 64 128 256 512; do
     install -Dm644 "assets/icons/hicolor/${s}x${s}.png" "$pkgdir/usr/share/icons/hicolor/${s}x${s}/apps/nyxov.png"
   done
