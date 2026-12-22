@@ -640,8 +640,6 @@ mod tests {
             vendor: nyxov_core::profile::Vendor::Nvidia,
             #[cfg(target_os = "linux")]
             importer_device: None,
-            #[cfg(target_os = "linux")]
-            late_wait: false,
             flags,
             capture: None,
             pacer: FramePacer::new(60),

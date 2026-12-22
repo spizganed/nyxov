@@ -47,6 +47,10 @@ pub struct Encoder {
     upload: Option<BufRef>,
     /// The encoder takes GPU frames (`encode_gpu`), not CPU frames.
     gpu: bool,
+    /// The context of the GPU frames when the encoder opened with another one
+    /// (`gpu::nvenc_open_frames`). It keeps the memory that NVENC registered,
+    /// so it is dropped after `enc`.
+    frames: Option<BufRef>,
 }
 
 /// Pixel format of the CPU frames for the encoder. VA-API gets them
@@ -347,6 +351,9 @@ impl Encoder {
         gpu_input: Option<(&BufRef, Pixel)>,
     ) -> Result<Self, EncodeError> {
         init()?;
+        let frames = gpu_input.map(|(f, _)| f);
+        let twin = frames.and_then(gpu::nvenc_open_frames);
+        let gpu_input = gpu_input.map(|(f, p)| (twin.as_ref().unwrap_or(f), p));
         if src_width == 0 || src_height == 0 || width == 0 || height == 0 || fps == 0 {
             return Err(EncodeError::BadFrame("zero width, height or fps".into()));
         }
@@ -410,6 +417,12 @@ impl Encoder {
                             params_changed: false,
                             upload,
                             gpu: gpu_input.is_some(),
+                            frames: match (&twin, frames) {
+                                (Some(_), Some(f)) => {
+                                    Some(f.new_ref().map_err(|e| EncodeError::Hw(e.msg))?)
+                                }
+                                _ => None,
+                            },
                         });
                     }
                     Err(e) => {
@@ -476,7 +489,9 @@ impl Encoder {
         // SAFETY: both references belong to valid contexts.
         let same_frames = unsafe {
             gpu::same_frames(
-                (*self.enc.as_ptr()).hw_frames_ctx,
+                self.frames
+                    .as_ref()
+                    .map_or((*self.enc.as_ptr()).hw_frames_ctx, |f| f.as_ptr()),
                 (*f.frame.as_ptr()).hw_frames_ctx,
             )
         };

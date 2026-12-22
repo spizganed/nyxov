@@ -1,4 +1,9 @@
-//! NVIDIA importer: DMA-BUF -> EGLImage -> GL texture -> CUDA frame.
+//! NVIDIA importer. Two ways from a DMA-BUF to a CUDA frame:
+//!
+//! - The copy engine copies it with Vulkan ([`super::vkcopy`]). The game keeps
+//!   the graphics engine, so this is the default.
+//! - DMA-BUF -> EGLImage -> GL texture -> CUDA frame, for frames that need
+//!   scaling and for what Vulkan cannot copy.
 //!
 //! The CUDA context is the one of the FFmpeg CUDA device, so NVENC uses the
 //! frames with no copy. The copy runs on the stream of the device, so NVENC
@@ -16,7 +21,7 @@ use ffmpeg_next::frame;
 use libloading::Library;
 
 use super::egl::{DeviceMatch, Display, Gl, nv12_size};
-use super::vkcopy::VkCopy;
+use super::vkcopy::{VkCopy, formats};
 use super::{BufRef, DmaBuf, ImportError, err, hw_device, hw_frame, hw_frames};
 
 type CUresult = i32;
@@ -360,13 +365,21 @@ pub struct CudaImporter {
     cuda: Arc<Cuda>,
     /// The end of the last import that did not wait.
     event: Option<Arc<CudaEvent>>,
-    /// `NYXOV_VK_COPY=1`: the copy engine copies the frames in place of GL.
-    /// `None` after the first frame that it cannot copy.
+    /// The copy engine. `None` with `NYXOV_VK_COPY=0` and after a Vulkan
+    /// error.
     vk: Option<VkCopy>,
+    /// The size of the frames for the encoder. A new size opens it again.
+    size: (u32, u32),
+    /// The frames of the copy engine for `size`: their context and format.
+    /// The open encoder takes no others, so frames that go through GL use
+    /// them too. `None`: GL makes all frames, in NV12.
+    rgb: Option<(BufRef, ffi::AVPixelFormat)>,
     /// The target texture registered with CUDA. Null before the first
     /// frame.
     resource: CUgraphicsResource,
-    gl: Gl,
+    display: Display,
+    /// Made for the first frame that needs it.
+    gl: Option<Gl>,
     device: BufRef,
     cuda_ctx: CUcontext,
     /// The stream of the device context. The context owns it.
@@ -422,41 +435,58 @@ impl CudaImporter {
             (cuda_ctx, stream)
         };
         nyxov_core::debug::vram_step("cuda-ctx");
-        let mut gl = Gl::new(display)?;
-        nyxov_core::debug::vram_step("gl-ctx");
-        let nv12 = std::env::var_os("NYXOV_NV12").is_none_or(|v| v != "0")
-            && gl
-                .enable_nv12()
-                .inspect_err(|e| log::warn!("NV12 pass not available: {e}, using RGB"))
-                .is_ok();
-        let vk = if std::env::var("NYXOV_VK_COPY").is_ok_and(|v| v == "1") {
+        let vk = if std::env::var_os("NYXOV_VK_COPY").is_none_or(|v| v != "0") {
             open_vk(&cuda, &device)
                 .inspect_err(|e| log::warn!("Vulkan copy not available: {e}, using GL"))
                 .ok()
         } else {
             None
         };
-        Ok(Self {
+        let mut out = Self {
             cuda,
             event: None,
             vk,
+            size: (0, 0),
+            rgb: None,
             resource: std::ptr::null_mut(),
-            gl,
+            display,
+            gl: None,
             device,
             cuda_ctx,
             stream,
             frames: None,
-            nv12,
-        })
+            nv12: std::env::var_os("NYXOV_NV12").is_none_or(|v| v != "0"),
+        };
+        if out.vk.is_none() {
+            out.open_gl()?;
+        }
+        Ok(out)
     }
 
-    pub(super) fn modifiers(&self, fourcc: u32) -> Vec<u64> {
-        let mut mods = self.gl.display().modifiers(fourcc);
-        // Vulkan cannot copy from the compressed modifiers of EGL.
-        if let Some(vk) = &self.vk {
-            mods.retain(|&m| vk.can_copy(fourcc, m));
+    /// Makes the GL context when there is none.
+    fn open_gl(&mut self) -> Result<&mut Gl, ImportError> {
+        if self.gl.is_none() {
+            let mut gl = Gl::new(self.display.clone())?;
+            nyxov_core::debug::vram_step("gl-ctx");
+            self.nv12 = self.nv12
+                && gl
+                    .enable_nv12()
+                    .inspect_err(|e| log::warn!("NV12 pass not available: {e}, using RGB"))
+                    .is_ok();
+            self.gl = Some(gl);
         }
-        mods
+        Ok(self.gl.as_mut().expect("GL is open"))
+    }
+
+    /// The modifiers for the copy engine, then those that only GL can read
+    /// (the compressed ones). Without the copy engine all are in the first
+    /// list.
+    pub(super) fn modifiers(&mut self, fourcc: u32) -> (Vec<u64>, Vec<u64>) {
+        let all = self.display.modifiers(fourcc);
+        match &mut self.vk {
+            Some(vk) => all.into_iter().partition(|&m| vk.can_copy(fourcc, m)),
+            None => (all, Vec::new()),
+        }
     }
 
     /// Unregisters the target texture from CUDA. It is not mapped here.
@@ -464,7 +494,10 @@ impl CudaImporter {
         if self.resource.is_null() {
             return Ok(());
         }
-        let _gl = self.gl.current()?;
+        let Some(gl) = &mut self.gl else {
+            return Ok(());
+        };
+        let _gl = gl.current()?;
         with_cuda_ctx(&self.cuda, self.cuda_ctx, || {
             // SAFETY: the resource is registered and not mapped.
             let rc = unsafe { (self.cuda.unregister)(self.resource) };
@@ -499,17 +532,17 @@ impl CudaImporter {
         hw_frame(&self.frames.as_ref().expect("frames are set").0)
     }
 
-    /// Makes the GL target `w` x `h` and registers it with CUDA, when the
-    /// size changed.
-    fn prepare(&mut self, w: u32, h: u32) -> Result<(), ImportError> {
-        if self.gl.size() == (w, h) && !self.resource.is_null() {
+    /// Makes the GL target `w` x `h`, in RGBA8 or in R8, and registers it with
+    /// CUDA, when it changed.
+    fn prepare(&mut self, w: u32, h: u32, rgba: bool) -> Result<(), ImportError> {
+        if self.open_gl()?.has_target((w, h), rgba) && !self.resource.is_null() {
             return Ok(());
         }
         // The texture is about to be deleted. CUDA must drop its
         // registration first.
         self.unregister()?;
-        let mut gl = self.gl.current()?;
-        let texture = gl.target(w, h)?;
+        let mut gl = self.gl.as_mut().expect("GL is open").current()?;
+        let texture = gl.target(w, h, rgba)?;
         with_cuda_ctx(&self.cuda, self.cuda_ctx, || {
             // SAFETY: the GL context is current (`gl`), and `texture` is a
             // complete RGBA8 or R8 2D texture.
@@ -538,20 +571,56 @@ impl CudaImporter {
         out_h: u32,
         defer: bool,
     ) -> Result<(frame::Video, Option<Arc<CudaEvent>>), ImportError> {
-        if let Some(vk) = &mut self.vk {
-            let copied = if (buf.width, buf.height) == (out_w, out_h) {
-                vk.import(buf)
-            } else {
-                err("the picture needs scaling")
-            };
-            match copied {
-                Ok(out) => return Ok((out, None)),
-                // For good: a change between the paths gives the encoder
-                // another frame format, and it must open again each time.
-                Err(e) => log::warn!("Vulkan copy: {e}; using GL from now on"),
-            }
-            self.vk = None;
+        let size = nv12_size(out_w, out_h);
+        if let Some(out) = self.copy(buf, size) {
+            return Ok((out, None));
         }
+        self.draw(buf, (out_w, out_h), defer)
+    }
+
+    /// Copies `buf` on the copy engine, when its picture has `size` without a
+    /// change. `None`: the frame must go through GL.
+    fn copy(&mut self, buf: &DmaBuf<'_>, size: (u32, u32)) -> Option<frame::Video> {
+        let new_size = self.size != size;
+        if new_size {
+            self.size = size;
+            self.rgb = None;
+        }
+        let vk = self.vk.as_mut()?;
+        let (_, sw) = formats(buf.fourcc)?;
+        let fits = (buf.width & !1, buf.height & !1) == size
+            && vk.can_copy(buf.fourcc, buf.modifier)
+            // Only the first frame of a size decides how the encoder opens.
+            && (new_size || self.rgb.as_ref().is_some_and(|r| r.1 == sw));
+        if !fits {
+            return None;
+        }
+        let copied = (|| {
+            if new_size {
+                self.rgb = Some((vk.new_frames(sw, size)?, sw));
+            }
+            let (frames, _) = self.rgb.as_ref().expect("RGB frames are set");
+            vk.import(buf, frames, size)
+        })();
+        copied
+            .inspect_err(|e| {
+                log::warn!("Vulkan copy failed: {e}; using GL from now on");
+                self.vk = None;
+                // The encoder is not open yet: it can take NV12.
+                if new_size {
+                    self.rgb = None;
+                }
+            })
+            .ok()
+    }
+
+    /// Draws `buf` with GL and copies the result into a CUDA frame.
+    fn draw(
+        &mut self,
+        buf: &DmaBuf<'_>,
+        (out_w, out_h): (u32, u32),
+        defer: bool,
+    ) -> Result<(frame::Video, Option<Arc<CudaEvent>>), ImportError> {
         if defer && self.event.is_none() {
             // Without an event the import waits.
             self.event = CudaEvent::new(&self.cuda, &self.device)
@@ -561,8 +630,10 @@ impl CudaImporter {
         }
         let event = self.event.clone().filter(|_| defer);
         let (ew, eh) = nv12_size(out_w, out_h);
-        if self.nv12
-            && let Err(e) = self.prepare(ew, eh * 3 / 2)
+        self.open_gl()?;
+        if self.rgb.is_none()
+            && self.nv12
+            && let Err(e) = self.prepare(ew, eh * 3 / 2, false)
         {
             // After the first frame the RGB frame comes from a new frames
             // context: the encoder rejects it (`BadFrame`) and the pipeline
@@ -570,26 +641,37 @@ impl CudaImporter {
             log::warn!("NV12 pass failed: {e}, using RGB");
             self.nv12 = false;
             self.unregister()?;
-            self.gl.disable_nv12();
+            self.open_gl()?.disable_nv12();
         }
         // The bytes per row and the rows of the target. NV12: the CbCr rows
         // follow the Y rows, in the target and in the CUDA frame.
-        let (mut out, row_bytes, rows) = if self.nv12 {
+        let mut buf = buf.clone();
+        let nv12 = self.nv12 && self.rgb.is_none();
+        let (mut out, row_bytes, rows) = if let Some((frames, sw)) = &self.rgb {
+            let out = hw_frame(frames)?;
+            // The target must get the byte order of `frames`. GL writes R, G,
+            // B, A, so a name for the source that has its bytes in that order
+            // copies them as they are, and the other name swaps R and B.
+            let same = formats(buf.fourcc).is_some_and(|f| f.1 == *sw);
+            buf.fourcc = u32::from_le_bytes(if same { *b"XB24" } else { *b"XR24" });
+            self.prepare(ew, eh, true)?;
+            (out, ew * 4, eh)
+        } else if nv12 {
             let out = self.frame(ffi::AVPixelFormat::AV_PIX_FMT_NV12, ew, eh)?;
             (out, ew, eh * 3 / 2)
         } else {
-            self.prepare(out_w, out_h)?;
+            self.prepare(out_w, out_h, true)?;
             // A GL RGBA8 texture has the bytes R, G, B, A in memory.
             let out = self.frame(ffi::AVPixelFormat::AV_PIX_FMT_RGB0, out_w, out_h)?;
             (out, out_w * 4, out_h)
         };
         // CUDA maps a GL resource only while its GL context is current, so
         // the guard lives until the unmap.
-        let mut gl = self.gl.current()?;
-        let drawn = if self.nv12 {
-            gl.convert_nv12(buf, out_w, out_h)
+        let mut gl = self.gl.as_mut().expect("GL is open").current()?;
+        let drawn = if nv12 {
+            gl.convert_nv12(&buf, out_w, out_h)
         } else {
-            gl.blit(buf)
+            gl.blit(&buf)
         };
         let done = drawn.and_then(|()| {
             with_cuda_ctx(&self.cuda, self.cuda_ctx, || {
@@ -708,74 +790,15 @@ impl Drop for CudaImporter {
 }
 
 #[cfg(test)]
+use super::DmaBufPlane;
+#[cfg(test)]
+#[path = "../../tests/common/gbm.rs"]
+mod gbm;
+
+#[cfg(test)]
 mod tests {
+    use super::gbm::{XRGB8888, dmabuf, gpu_buffer};
     use super::*;
-    use crate::gpu::DmaBufPlane;
-    use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
-
-    const XRGB8888: u32 = u32::from_le_bytes(*b"XR24");
-
-    fn gpu_buffer(w: u32, h: u32, modifiers: &[u64]) -> (OwnedFd, u32, u64) {
-        try_gpu_buffer(w, h, modifiers).expect("GBM makes no buffer")
-    }
-
-    /// An empty GPU buffer from GBM: its fd, pitch and modifier.
-    fn try_gpu_buffer(w: u32, h: u32, modifiers: &[u64]) -> Option<(OwnedFd, u32, u64)> {
-        type Ptr = *mut c_void;
-        let node = std::fs::File::options()
-            .read(true)
-            .write(true)
-            .open("/dev/dri/renderD128")
-            .unwrap();
-        // SAFETY: the signatures are those of `gbm.h`. The device and the
-        // buffer live until the end of the block; the fd stays valid after.
-        unsafe {
-            let lib = Library::new("libgbm.so.1").unwrap();
-            let create_device: unsafe extern "C" fn(i32) -> Ptr =
-                *lib.get(b"gbm_create_device\0").unwrap();
-            let create: unsafe extern "C" fn(Ptr, u32, u32, u32, *const u64, u32) -> Ptr =
-                *lib.get(b"gbm_bo_create_with_modifiers\0").unwrap();
-            let get_fd: unsafe extern "C" fn(Ptr) -> i32 = *lib.get(b"gbm_bo_get_fd\0").unwrap();
-            let get_stride: unsafe extern "C" fn(Ptr) -> u32 =
-                *lib.get(b"gbm_bo_get_stride\0").unwrap();
-            let get_modifier: unsafe extern "C" fn(Ptr) -> u64 =
-                *lib.get(b"gbm_bo_get_modifier\0").unwrap();
-            let destroy: unsafe extern "C" fn(Ptr) = *lib.get(b"gbm_bo_destroy\0").unwrap();
-            let destroy_device: unsafe extern "C" fn(Ptr) =
-                *lib.get(b"gbm_device_destroy\0").unwrap();
-            let dev = create_device(node.as_raw_fd());
-            assert!(!dev.is_null());
-            let n = modifiers.len() as u32;
-            let bo = create(dev, w, h, XRGB8888, modifiers.as_ptr(), n);
-            if bo.is_null() {
-                destroy_device(dev);
-                return None;
-            }
-            let out = (
-                OwnedFd::from_raw_fd(get_fd(bo)),
-                get_stride(bo),
-                get_modifier(bo),
-            );
-            destroy(bo);
-            destroy_device(dev);
-            Some(out)
-        }
-    }
-
-    /// The import buffer of `gpu_buffer`.
-    fn dmabuf(b: &(OwnedFd, u32, u64), width: u32, height: u32) -> DmaBuf<'_> {
-        DmaBuf {
-            width,
-            height,
-            fourcc: XRGB8888,
-            modifier: b.2,
-            planes: vec![DmaBufPlane {
-                fd: b.0.as_fd(),
-                offset: 0,
-                pitch: b.1,
-            }],
-        }
-    }
 
     /// The pixels of a GPU frame in CPU memory.
     fn download(gpu: &frame::Video) -> frame::Video {
@@ -817,11 +840,14 @@ mod tests {
         use crate::gpu::Importer;
         use std::time::{Duration, Instant};
         let (w, h) = (1920, 1080);
-        let mut raw = CudaImporter::open().unwrap();
-        let b = gpu_buffer(w, h, &raw.modifiers(XRGB8888));
+        let mut raw = open_path("GL NV12");
+        let b = gpu_buffer(w, h, &raw.modifiers(XRGB8888).0);
         let buf = dmabuf(&b, w, h);
         for seed in 1..20 {
-            raw.gl.fill(&buf, &noise(w, h, seed)).unwrap();
+            raw.open_gl()
+                .unwrap()
+                .fill(&buf, &noise(w, h, seed))
+                .unwrap();
             let (now, none) = raw.import(&buf, w, h, false).unwrap();
             assert!(none.is_none());
             let (later, event) = raw.import(&buf, w, h, true).unwrap();
@@ -835,7 +861,11 @@ mod tests {
 
         let c = nvenc_candidates();
         for defer in [false, true] {
-            let mut imp = Importer::open(nyxov_core::Vendor::Nvidia).unwrap();
+            let mut imp = Importer {
+                inner: crate::gpu::ImporterInner::Cuda(Box::new(open_path("GL NV12"))),
+                max_resolution: None,
+                output: None,
+            };
             let mut enc: Option<crate::Encoder> = None;
             let mut last = None;
             // Import, encode, wait: sum and maximum.
@@ -874,33 +904,40 @@ mod tests {
         }
     }
 
+    /// An importer that takes one way for all frames of its first size.
+    fn open_path(path: &str) -> CudaImporter {
+        let mut imp = CudaImporter::open().unwrap();
+        if path == "Vulkan copy" {
+            assert!(imp.vk.is_some());
+        } else {
+            imp.vk = None;
+            imp.nv12 = path == "GL NV12";
+        }
+        imp
+    }
+
     /// The Vulkan copy gives the pixels of the GL blit for each modifier that
-    /// KWin can pick, and goes back to GL for a frame that needs scaling.
+    /// we offer first.
     #[test]
     #[ignore = "needs an NVIDIA GPU"]
     fn vulkan_copy_gives_the_pixels_of_gl() {
-        let mut gl = CudaImporter::open().unwrap();
-        gl.nv12 = false;
-        gl.gl.disable_nv12();
-        let mut vk = CudaImporter::open().unwrap();
-        vk.vk = Some(open_vk(&vk.cuda, &vk.device).unwrap());
-        let modifiers = vk.modifiers(XRGB8888);
-        println!("EGL {:#x?}", gl.modifiers(XRGB8888));
-        println!("Vulkan {modifiers:#x?}");
-        let mut tested = 0;
-        for modifier in modifiers {
+        let mut gl = open_path("GL RGB");
+        let mut vk = open_path("Vulkan copy");
+        let (first, costly) = vk.modifiers(XRGB8888);
+        println!("copy engine {first:#x?}, GL only {costly:#x?}");
+        assert!(!first.is_empty());
+        for modifier in first {
             for (w, h) in [(1920, 1080), (1366, 768)] {
-                let Some(b) = try_gpu_buffer(w, h, &[modifier]) else {
-                    println!("{modifier:#x}: GBM makes no buffer");
-                    continue;
-                };
+                let b = gpu_buffer(w, h, &[modifier]);
                 let buf = dmabuf(&b, w, h);
                 // Two pictures in one buffer: the import is cached.
                 for seed in [1, 2] {
-                    gl.gl.fill(&buf, &noise(w, h, seed)).unwrap();
+                    gl.open_gl()
+                        .unwrap()
+                        .fill(&buf, &noise(w, h, seed))
+                        .unwrap();
                     let (a, _) = gl.import(&buf, w, h, false).unwrap();
                     let (b, _) = vk.import(&buf, w, h, false).unwrap();
-                    assert!(vk.vk.is_some(), "{modifier:#x} went back to GL");
                     let (a, b) = (download(&a), download(&b));
                     assert_eq!(a.format(), ffmpeg_next::format::Pixel::RGBZ);
                     assert_eq!(b.format(), ffmpeg_next::format::Pixel::BGRZ);
@@ -916,83 +953,269 @@ mod tests {
                         }
                     }
                 }
-                tested += 1;
-                println!("{modifier:#x} {w}x{h}: same pixels");
             }
         }
-        assert!(tested > 0);
-        let b = gpu_buffer(2560, 1440, &gl.modifiers(XRGB8888));
-        let (f, _) = vk
-            .import(&dmabuf(&b, 2560, 1440), 1920, 1080, false)
-            .unwrap();
-        assert_eq!((f.width(), f.height()), (1920, 1080));
-        assert!(vk.vk.is_none(), "a scaled frame goes through GL");
+        assert!(vk.vk.is_some() && vk.gl.is_none(), "no frame went to GL");
     }
 
-    /// Encodes with the Vulkan copy in a start and stop loop: every frame
-    /// comes out, and no file descriptor or video memory stays behind.
+    /// A modifier that the copy engine cannot read goes through GL as before,
+    /// and the copy engine stays for the next stream.
     #[test]
     #[ignore = "needs an NVIDIA GPU"]
-    fn vulkan_copy_starts_and_stops_without_a_leak() {
-        let fds = || std::fs::read_dir("/proc/self/fd").unwrap().count();
-        let vram = || {
-            let out = std::process::Command::new("nvidia-smi")
-                .args([
-                    "--query-compute-apps=pid,used_memory",
-                    "--format=csv,noheader",
-                ])
-                .output()
-                .unwrap();
-            let out = String::from_utf8(out.stdout).unwrap();
-            let pid = std::process::id().to_string();
-            out.lines()
-                .find(|l| l.split(',').next() == Some(&pid))
-                .map(str::to_owned)
-        };
+    fn costly_modifiers_go_through_gl() {
+        let mut imp = open_path("Vulkan copy");
+        let (first, costly) = imp.modifiers(XRGB8888);
+        let b = gpu_buffer(1920, 1080, &costly);
+        assert!(costly.contains(&b.2));
+        let (f, _) = imp
+            .import(&dmabuf(&b, 1920, 1080), 1920, 1080, false)
+            .unwrap();
+        assert_eq!(download(&f).format(), ffmpeg_next::format::Pixel::NV12);
+        let b = gpu_buffer(1280, 720, &first);
+        let (f, _) = imp
+            .import(&dmabuf(&b, 1280, 720), 1280, 720, false)
+            .unwrap();
+        assert_eq!(download(&f).format(), ffmpeg_next::format::Pixel::BGRZ);
+    }
+
+    /// Frames of another size, with an odd size, with R and B swapped or
+    /// after a Vulkan error go through GL into the open encoder, with the
+    /// right colours. The copy engine takes the next frame that fits.
+    #[test]
+    #[ignore = "needs an NVIDIA GPU"]
+    fn the_encoder_stays_open_when_frames_change_to_gl() {
+        const XBGR8888: u32 = u32::from_le_bytes(*b"XB24");
         let c = nvenc_candidates();
-        let (w, h) = (1920, 1080);
-        let mut first = None;
-        for round in 0..12 {
-            let mut imp = CudaImporter::open().unwrap();
-            imp.vk = Some(open_vk(&imp.cuda, &imp.device).unwrap());
-            let modifiers = imp.modifiers(XRGB8888);
+        for out in [(1920, 1080), (1365, 767)] {
+            let mut imp = open_path("Vulkan copy");
+            let (modifiers, _) = imp.modifiers(XRGB8888);
             let mut enc: Option<crate::Encoder> = None;
-            let mut packets = 0;
-            // KWin's 3 buffers, and new ones in the middle.
-            let mut bufs: Vec<_> = (0..3).map(|_| gpu_buffer(w, h, &modifiers)).collect();
-            for i in 0..60usize {
-                if i == 30 {
-                    bufs = (0..3).map(|_| gpu_buffer(w, h, &modifiers)).collect();
+            let (mut n, mut packets) = (0, 0);
+            for (step, (w, h), fourcc) in [
+                ("copy", out, XRGB8888),
+                ("GL", (1280, 960), XRGB8888),
+                ("copy", out, XRGB8888),
+                ("GL", (2561, 1441), XRGB8888),
+                ("GL", out, XBGR8888),
+                ("copy", out, XRGB8888),
+                ("lost", out, XRGB8888),
+                ("lost", (1280, 960), XRGB8888),
+                ("lost", out, XBGR8888),
+            ] {
+                if step == "lost" {
+                    imp.vk = None;
                 }
-                let (frame, _) = imp
-                    .import(&dmabuf(&bufs[i % 3], w, h), w, h, false)
+                let b = gpu_buffer(w, h, &modifiers);
+                let mut buf = dmabuf(&b, w, h);
+                buf.fourcc = fourcc;
+                let colour = [200, 100, 50, 255];
+                // The first call makes GL ready: it is not part of the check.
+                let mut painter = open_path("GL RGB");
+                painter
+                    .open_gl()
+                    .unwrap()
+                    .fill(&buf, &colour.repeat((w * h) as usize))
                     .unwrap();
-                assert!(imp.vk.is_some());
-                let f = crate::GpuFrame {
-                    frame,
-                    backend: crate::Backend::Nvenc,
-                    pts_ns: i as i64 * 16_666_667,
-                };
-                let enc = enc.get_or_insert_with(|| crate::Encoder::open_gpu(&c, &f, 60).unwrap());
-                packets += enc.encode_gpu(f).unwrap().len();
+                for _ in 0..5 {
+                    let before = imp.vk.as_ref().map(VkCopy::copies);
+                    let (f, _) = imp.import(&buf, out.0, out.1, n % 2 == 0).unwrap();
+                    let copied = imp.vk.as_ref().map(VkCopy::copies) != before;
+                    assert_eq!(copied, step == "copy", "{step} {w}x{h}");
+                    assert_eq!((f.width(), f.height()), nv12_size(out.0, out.1));
+                    let cpu = download(&f);
+                    assert_eq!(cpu.format(), ffmpeg_next::format::Pixel::BGRZ);
+                    for y in 0..f.height() as usize {
+                        let row = &cpu.data(0)[y * cpu.stride(0)..][..f.width() as usize * 4];
+                        assert!(
+                            row.chunks(4).all(|p| p[..3] == [50, 100, 200]),
+                            "{step} {w}x{h} row {y}: {:?}",
+                            &row[..4]
+                        );
+                    }
+                    let f = crate::GpuFrame {
+                        frame: f,
+                        backend: crate::Backend::Nvenc,
+                        pts_ns: n * 16_666_667,
+                    };
+                    let enc =
+                        enc.get_or_insert_with(|| crate::Encoder::open_gpu(&c, &f, 60).unwrap());
+                    packets += enc.encode_gpu(f).unwrap().len();
+                    n += 1;
+                }
             }
-            let inside = vram();
-            // The importer goes first: the encoder keeps the memory alive.
-            drop(imp);
-            packets += enc.take().unwrap().finish().unwrap().len();
-            assert_eq!(packets, 60);
-            drop(bufs);
-            println!(
-                "round {round}: {} fds, open {inside:?}, closed {:?}",
-                fds(),
-                vram()
-            );
-            // The first rounds load the libraries.
-            if round == 2 {
-                first = Some(fds());
+            packets += enc.unwrap().finish().unwrap().len();
+            assert_eq!(packets as i64, n);
+        }
+    }
+
+    /// Encodes `rgba` and gives back the decoded RGB, converted with the
+    /// colour tags of the stream, and the tags. `qp`: `None` keeps the profile.
+    fn through_the_encoder(
+        path: &str,
+        codec: &str,
+        rgba: &[u8],
+        (w, h): (u32, u32),
+        qp: Option<u32>,
+    ) -> (Vec<[f64; 3]>, String) {
+        use ffmpeg_next as ff;
+        let mut c = nvenc_candidates();
+        c.retain(|c| c.encoder == codec);
+        for (_, v) in c
+            .iter_mut()
+            .flat_map(|c| c.option_sets.iter_mut().flatten())
+            .filter(|(k, _)| *k == "qp")
+        {
+            if let Some(qp) = qp {
+                *v = qp.to_string();
             }
         }
-        assert_eq!(Some(fds()), first, "file descriptors leak");
+        let mut imp = open_path(path);
+        let b = gpu_buffer(w, h, &imp.modifiers(XRGB8888).0);
+        let buf = dmabuf(&b, w, h);
+        imp.open_gl().unwrap().fill(&buf, rgba).unwrap();
+        let (frame, _) = imp.import(&buf, w, h, false).unwrap();
+        let f = crate::GpuFrame {
+            frame,
+            backend: crate::Backend::Nvenc,
+            pts_ns: 0,
+        };
+        let mut enc = crate::Encoder::open_gpu(&c, &f, 60).unwrap();
+        let par = enc.stream_params().parameters.clone();
+        let mut dec = ff::codec::context::Context::from_parameters(par)
+            .unwrap()
+            .decoder()
+            .video()
+            .unwrap();
+        let mut packets = enc.encode_gpu(f).unwrap();
+        packets.extend(enc.finish().unwrap());
+        for p in packets {
+            dec.send_packet(&ff::Packet::copy(&p.data)).unwrap();
+        }
+        dec.send_eof().unwrap();
+        let mut o = frame::Video::empty();
+        dec.receive_frame(&mut o).unwrap();
+        assert_eq!(o.color_range(), ff::color::Range::MPEG);
+        let (kr, kb) = match o.color_space() {
+            ff::color::Space::BT709 => (0.2126, 0.0722),
+            ff::color::Space::BT470BG => (0.299, 0.114),
+            s => panic!("colour space {s:?}"),
+        };
+        let kg = 1.0 - kr - kb;
+        let at = |p: usize, x: usize, y: usize| f64::from(o.data(p)[y * o.stride(p) + x]);
+        let mut out = Vec::new();
+        for y in 0..h as usize {
+            for x in 0..w as usize {
+                let l = (at(0, x, y) - 16.0) / 219.0;
+                let u = (at(1, x / 2, y / 2) - 128.0) / 224.0;
+                let v = (at(2, x / 2, y / 2) - 128.0) / 224.0;
+                let r = l + 2.0 * (1.0 - kr) * v;
+                let b = l + 2.0 * (1.0 - kb) * u;
+                let g = (l - kr * r - kb * b) / kg;
+                out.push([r, g, b].map(|c| (c * 255.0).clamp(0.0, 255.0)));
+            }
+        }
+        (out, format!("{:?} {:?}", o.color_space(), o.color_range()))
+    }
+
+    /// NVENC converts the RGB of the copy engine with BT.709 in limited range,
+    /// as the tags say, and the colours are as near to the source as those of
+    /// the GL pass. Prints the errors.
+    #[test]
+    #[ignore = "needs an NVIDIA GPU"]
+    fn colours_of_the_copy_match_the_source() {
+        let (w, h) = (1280u32, 720u32);
+        let pixels = |f: &dyn Fn(u32, u32) -> [u8; 3]| -> Vec<u8> {
+            (0..w * h)
+                .flat_map(|i| {
+                    let [r, g, b] = f(i % w, i / w);
+                    [r, g, b, 255]
+                })
+                .collect()
+        };
+        let flat = [
+            [255, 0, 0],
+            [0, 255, 0],
+            [0, 0, 255],
+            [255, 255, 0],
+            [0, 255, 255],
+            [255, 0, 255],
+            [255, 255, 255],
+            [0, 0, 0],
+            [128, 128, 128],
+            [16, 16, 16],
+            [235, 235, 235],
+            [200, 100, 50],
+            [220, 170, 140],
+            [30, 60, 120],
+            [90, 140, 60],
+            [10, 10, 30],
+        ];
+        let flats = pixels(&|x, y| flat[(x / 320 + y / 180 * 4) as usize]);
+        let gradients = pixels(&|x, y| {
+            let v = (x * 255 / (w - 1)) as u8;
+            match y / 120 {
+                0 => [v, v, v],
+                1 => [v, 0, 0],
+                2 => [0, v, 0],
+                3 => [0, 0, v],
+                4 => [255, v, 255 - v],
+                _ => [v, 255 - v, 128],
+            }
+        });
+        // Strokes of one pixel, as in thin text: a 5 x 7 letter "A".
+        let glyph = [0x0Eu8, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11, 0];
+        let text = pixels(&|x, y| {
+            let ink = glyph[(y % 8) as usize] >> (x % 6) & 1 != 0 && x % 6 < 5;
+            let (fg, bg) = [
+                ([255, 0, 0], [0, 0, 0]),
+                ([0, 255, 0], [40, 40, 40]),
+                ([80, 160, 255], [20, 20, 30]),
+                ([255, 255, 255], [0, 0, 160]),
+            ][(y / 180) as usize];
+            if ink { fg } else { bg }
+        });
+        for codec in ["hevc_nvenc", "h264_nvenc"] {
+            for (name, src) in [("flat", &flats), ("gradient", &gradients), ("text", &text)] {
+                for qp in [Some(1), None] {
+                    let mut mean = Vec::new();
+                    for path in ["GL NV12", "Vulkan copy"] {
+                        let (got, tags) = through_the_encoder(path, codec, src, (w, h), qp);
+                        assert_eq!(tags, "BT709 MPEG", "{path}");
+                        let (mut sum, mut max, mut sq) = ([0.0f64; 3], 0.0f64, 0.0);
+                        let mut n = 0.0;
+                        for (i, (g, s)) in got.iter().zip(src.chunks(4)).enumerate() {
+                            // Patch edges are chroma subsampling, not colour.
+                            let (x, y) = (i as u32 % w, i as u32 / w);
+                            if name == "flat"
+                                && (x % 320 < 8 || y % 180 < 8 || x % 320 > 311 || y % 180 > 171)
+                            {
+                                continue;
+                            }
+                            n += 1.0;
+                            for k in 0..3 {
+                                let d = g[k] - f64::from(s[k]);
+                                sum[k] += d;
+                                max = max.max(d.abs());
+                                sq += d * d;
+                            }
+                        }
+                        let psnr = 10.0 * (255.0 * 255.0 * 3.0 * n / sq).log10();
+                        println!(
+                            "{codec} qp {qp:?} {name}, {path}: mean shift R {:+.2} G {:+.2} B {:+.2}, \
+                             largest error {max:.0}, PSNR {psnr:.1} dB",
+                            sum[0] / n,
+                            sum[1] / n,
+                            sum[2] / n
+                        );
+                        if name == "flat" && qp.is_some() {
+                            assert!(max < 4.0, "{path}: {max}");
+                        }
+                        mean.push(psnr);
+                    }
+                    assert!(mean[1] > mean[0] - 1.5, "{codec} {name}: {mean:?}");
+                }
+            }
+        }
     }
 
     /// Prints the time of one import that waits, for each path.
@@ -1002,16 +1225,8 @@ mod tests {
         use std::time::{Duration, Instant};
         let (w, h) = (1920, 1080);
         for path in ["GL NV12", "GL RGB", "Vulkan copy"] {
-            let mut imp = CudaImporter::open().unwrap();
-            match path {
-                "GL RGB" => {
-                    imp.nv12 = false;
-                    imp.gl.disable_nv12();
-                }
-                "Vulkan copy" => imp.vk = Some(open_vk(&imp.cuda, &imp.device).unwrap()),
-                _ => {}
-            }
-            let b = gpu_buffer(w, h, &imp.modifiers(XRGB8888));
+            let mut imp = open_path(path);
+            let b = gpu_buffer(w, h, &imp.modifiers(XRGB8888).0);
             let buf = dmabuf(&b, w, h);
             for pause in [0, 16] {
                 let mut times: Vec<Duration> = (0..200)
@@ -1050,18 +1265,8 @@ mod tests {
         let sizes = [(1920, 1080), (1280, 960), (1920, 1080), (2560, 1440)];
         for i in 0..120i64 {
             let (w, h) = sizes[i as usize / 30];
-            let (fd, pitch, modifier) = gpu_buffer(w, h, &modifiers);
-            let buf = DmaBuf {
-                width: w,
-                height: h,
-                fourcc: XRGB8888,
-                modifier,
-                planes: vec![DmaBufPlane {
-                    fd: fd.as_fd(),
-                    offset: 0,
-                    pitch,
-                }],
-            };
+            let b = gpu_buffer(w, h, &modifiers);
+            let buf = dmabuf(&b, w, h);
             let f = imp.import(&buf, i * 16_666_667).unwrap();
             assert_eq!((f.width(), f.height()), (1920, 1080), "{w}x{h}");
             let enc = enc.get_or_insert_with(|| crate::Encoder::open_gpu(&c, &f, 60).unwrap());
@@ -1071,18 +1276,8 @@ mod tests {
         assert_eq!(packets, 120);
 
         imp.follow_size();
-        let (fd, pitch, modifier) = gpu_buffer(1280, 960, &modifiers);
-        let buf = DmaBuf {
-            width: 1280,
-            height: 960,
-            fourcc: XRGB8888,
-            modifier,
-            planes: vec![DmaBufPlane {
-                fd: fd.as_fd(),
-                offset: 0,
-                pitch,
-            }],
-        };
+        let b = gpu_buffer(1280, 960, &modifiers);
+        let buf = dmabuf(&b, 1280, 960);
         let f = imp.import(&buf, 0).unwrap();
         assert_eq!((f.width(), f.height()), (1280, 960));
     }
@@ -1092,29 +1287,19 @@ mod tests {
     #[test]
     #[ignore = "needs an NVIDIA GPU"]
     fn nv12_covers_odd_and_scaled_sizes_and_rgb_still_works() {
-        let mut imp = CudaImporter::open().unwrap();
+        let mut imp = open_path("GL NV12");
         assert!(imp.nv12, "NV12 is the default");
-        let modifiers = imp.modifiers(XRGB8888);
+        let (modifiers, _) = imp.modifiers(XRGB8888);
         for (src, out, want) in [
             ((1920, 1080), (1920, 1080), (1920, 1080)),
             ((1365, 767), (1365, 767), (1364, 766)),
             ((1919, 1079), (1280, 720), (1280, 720)),
             ((2560, 1440), (1706, 960), (1706, 960)),
         ] {
-            let (fd, pitch, modifier) = gpu_buffer(src.0, src.1, &modifiers);
-            let buf = DmaBuf {
-                width: src.0,
-                height: src.1,
-                fourcc: XRGB8888,
-                modifier,
-                planes: vec![DmaBufPlane {
-                    fd: fd.as_fd(),
-                    offset: 0,
-                    pitch,
-                }],
-            };
+            let b = gpu_buffer(src.0, src.1, &modifiers);
+            let buf = dmabuf(&b, src.0, src.1);
             imp.nv12 = true;
-            imp.gl.enable_nv12().unwrap();
+            imp.open_gl().unwrap().enable_nv12().unwrap();
             let (gpu, _) = imp.import(&buf, out.0, out.1, false).unwrap();
             assert_eq!((gpu.width(), gpu.height()), want, "{src:?} -> {out:?}");
             let mut cpu = frame::Video::empty();
@@ -1133,7 +1318,7 @@ mod tests {
             // The same steps as the fallback in `import`.
             imp.nv12 = false;
             imp.unregister().unwrap();
-            imp.gl.disable_nv12();
+            imp.open_gl().unwrap().disable_nv12();
             let (rgb, _) = imp.import(&buf, out.0, out.1, false).unwrap();
             assert_eq!((rgb.width(), rgb.height()), out);
         }

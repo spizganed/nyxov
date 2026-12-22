@@ -251,10 +251,6 @@ pub(super) struct VideoLoop<'a> {
     pub(super) vendor: nyxov_core::profile::Vendor,
     #[cfg(target_os = "linux")]
     pub(super) importer_device: Option<u64>,
-    /// `NYXOV_LATE_WAIT=1`: give the frame to the encoder first, then wait
-    /// until the GPU has read the captured buffer.
-    #[cfg(target_os = "linux")]
-    pub(super) late_wait: bool,
     pub(super) flags: &'a Flags,
     pub(super) capture: Option<&'a Mutex<CaptureSource>>,
     pub(super) pacer: FramePacer,
@@ -368,11 +364,11 @@ impl VideoLoop<'_> {
                 }
             }
             let slot_pts = i64::try_from(self.pacer.slot_ns(slot)).unwrap_or(i64::MAX);
-            // The producer has few buffers (KWin: 3). An encoder open or a
-            // row of repeats takes long, so the buffer goes back before it.
-            let defer = self.late_wait
-                && self.sink.encoder.is_some()
-                && self.out_slot.is_some_and(|o| o + 1 == slot);
+            // The encoder gets the frame before the wait for the GPU: the
+            // game then loses less (NVIDIA, GL path). But the producer has few
+            // buffers (KWin: 3), and an encoder open or a row of repeats takes
+            // long, so the buffer goes back before those.
+            let defer = self.sink.encoder.is_some() && self.out_slot.is_some_and(|o| o + 1 == slot);
             let gpu = import_dmabuf(
                 &frame,
                 slot_pts,
@@ -569,8 +565,6 @@ pub(super) fn video_loop(
         vendor,
         #[cfg(target_os = "linux")]
         importer_device: capture.and_then(|c| lock(c).drm_device()),
-        #[cfg(target_os = "linux")]
-        late_wait: std::env::var("NYXOV_LATE_WAIT").is_ok_and(|v| v == "1"),
         flags,
         capture,
         pacer: FramePacer::new(fps),

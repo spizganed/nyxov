@@ -3,9 +3,8 @@
 //! maps the memory of the buffer, so NVENC reads the copy as it is and
 //! converts the RGB itself.
 //!
-//! The copy keeps the size and the bytes. For a scaled frame, or a layout
-//! that Vulkan cannot copy, [`VkCopy::import`] fails and the caller goes on
-//! with the GL path.
+//! The copy keeps the size (an odd one loses its last row or column) and the
+//! bytes. The caller sends other frames through GL.
 //!
 //! All unsafe Vulkan calls are in this module.
 
@@ -17,6 +16,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use ash::{Entry, vk};
 use ffmpeg_next::ffi;
 use ffmpeg_next::frame;
+use libloading::Library;
 
 use super::cuda::{CudaBuffer, CudaMemoryApi};
 use super::egl::ImageKey;
@@ -36,23 +36,54 @@ fn vk_err(what: &'static str) -> impl Fn(vk::Result) -> ImportError {
     move |e| ImportError::new(format!("{what}: {e}"))
 }
 
-/// The process-wide Vulkan instance. It is never destroyed: with the driver
-/// 620.85, `vkDestroyInstance` also shuts down the EGL display of the
-/// process, and the GL path then fails with `EGL_NOT_INITIALIZED`.
+type NegotiateVersion = unsafe extern "system" fn(*mut u32) -> vk::Result;
+
+/// The version of the interface between the Vulkan loader and a driver that
+/// we ask for. All drivers that we support know it.
+const DRIVER_INTERFACE: u32 = 5;
+
+/// The process-wide Vulkan instance, straight from the NVIDIA driver (the
+/// entry points that the Vulkan loader uses). The loader would also load the
+/// drivers of the other vendors, and the implicit layers of Steam and MangoHud
+/// could hook the instance.
+///
+/// It is never destroyed: with the driver 620.85, `vkDestroyInstance` also
+/// shuts down the EGL display of the process, and the GL path then fails with
+/// `EGL_NOT_INITIALIZED`.
 fn instance() -> Result<&'static ash::Instance, ImportError> {
-    static INSTANCE: OnceLock<Result<(ash::Instance, Entry), String>> = OnceLock::new();
+    static INSTANCE: OnceLock<Result<(ash::Instance, Library), String>> = OnceLock::new();
     let open = || {
-        // SAFETY: the loader runs no init code that depends on us.
-        let entry = unsafe { Entry::load() }.map_err(|e| format!("libvulkan: {e}"))?;
+        // SAFETY: the EGL display of the importer has loaded the first library
+        // already. It runs no init code that depends on us.
+        let lib = unsafe {
+            Library::new("libEGL_nvidia.so.0").or_else(|_| Library::new("libGLX_nvidia.so.0"))
+        }
+        .map_err(|e| format!("NVIDIA Vulkan driver: {e}"))?;
+        // SAFETY: both symbols have these types in the driver interface of
+        // the Vulkan loader. The library stays loaded next to the instance.
+        let entry = unsafe {
+            let negotiate = *lib
+                .get::<NegotiateVersion>(b"vk_icdNegotiateLoaderICDInterfaceVersion\0")
+                .map_err(|e| e.to_string())?;
+            let get_instance_proc_addr = *lib
+                .get::<vk::PFN_vkGetInstanceProcAddr>(b"vk_icdGetInstanceProcAddr\0")
+                .map_err(|e| e.to_string())?;
+            let mut version = DRIVER_INTERFACE;
+            negotiate(&mut version)
+                .result()
+                .map_err(|e| format!("Vulkan driver interface: {e}"))?;
+            Entry::from_static_fn(ash::StaticFn {
+                get_instance_proc_addr,
+            })
+        };
         let app = vk::ApplicationInfo::default()
             .application_name(c"nyxov")
             .api_version(vk::API_VERSION_1_2);
         let info = vk::InstanceCreateInfo::default().application_info(&app);
-        // SAFETY: `info` and `app` live during the call. The library stays
-        // loaded next to the instance.
+        // SAFETY: `info` and `app` live during the call.
         let instance = unsafe { entry.create_instance(&info, None) }
             .map_err(|e| format!("vkCreateInstance: {e}"))?;
-        Ok((instance, entry))
+        Ok((instance, lib))
     };
     INSTANCE
         .get_or_init(open)
@@ -391,7 +422,7 @@ fn export_buffer(
 
 /// The Vulkan format of a DRM fourcc and the format of the frame for NVENC.
 /// The frame ignores the alpha bytes, so ARGB and XRGB give the same one.
-fn formats(fourcc: u32) -> Option<(vk::Format, ffi::AVPixelFormat)> {
+pub(super) fn formats(fourcc: u32) -> Option<(vk::Format, ffi::AVPixelFormat)> {
     use ffi::AVPixelFormat as P;
     Some(match &fourcc.to_le_bytes() {
         b"XR24" | b"AR24" => (vk::Format::B8G8R8A8_UNORM, P::AV_PIX_FMT_BGR0),
@@ -655,19 +686,14 @@ struct Image {
     used: u64,
 }
 
-/// The frames context and the buffers for one format and size.
-struct Frames {
-    ctx: BufRef,
-    pool: Arc<Pool>,
-    sw: ffi::AVPixelFormat,
-    size: (u32, u32),
-}
-
 /// The copy-engine importer.
 pub(super) struct VkCopy {
     images: Vec<Image>,
     copies: u64,
-    frames: Option<Frames>,
+    /// The buffers of the frames context of the last `new_frames`.
+    pool: Option<Arc<Pool>>,
+    /// The last answer of `can_copy`: each frame asks.
+    copyable: Option<(u32, u64, bool)>,
     commands: Commands,
     cuda: CudaMemoryApi,
     vk: Arc<Device>,
@@ -680,39 +706,56 @@ impl VkCopy {
         Ok(Self {
             images: Vec::new(),
             copies: 0,
-            frames: None,
+            pool: None,
+            copyable: None,
             commands: Commands::new(&vk)?,
             cuda,
             vk,
         })
     }
 
-    /// Whether the copy can read buffers of this format and modifier.
-    pub(super) fn can_copy(&self, fourcc: u32, modifier: u64) -> bool {
-        formats(fourcc).is_some_and(|(f, _)| self.vk.check_layout(f, modifier, (1, 1)).is_ok())
+    /// How many copies there were.
+    #[cfg(test)]
+    pub(super) fn copies(&self) -> u64 {
+        self.copies
     }
 
-    /// Copies `buf` into a new CUDA frame of the same size. On return, also
-    /// with an error, the GPU does not read `buf` any more.
-    pub(super) fn import(&mut self, buf: &DmaBuf<'_>) -> Result<frame::Video, ImportError> {
-        let size = (buf.width, buf.height);
-        if !size.0.is_multiple_of(2) || !size.1.is_multiple_of(2) {
-            return err("the picture has an odd size");
+    /// Whether the copy can read buffers of this format and modifier.
+    pub(super) fn can_copy(&mut self, fourcc: u32, modifier: u64) -> bool {
+        match self.copyable {
+            Some((f, m, ok)) if (f, m) == (fourcc, modifier) => ok,
+            _ => {
+                let ok = formats(fourcc)
+                    .is_some_and(|(f, _)| self.vk.check_layout(f, modifier, (1, 1)).is_ok());
+                self.copyable = Some((fourcc, modifier, ok));
+                ok
+            }
         }
-        let (format, sw) = formats(buf.fourcc)
+    }
+
+    /// Copies the top left `w` x `h` pixels of `buf` into a new frame of
+    /// `frames`, the context of the last `new_frames`. `buf` is at least that
+    /// large. On return, also with an error, the GPU does not read `buf` any
+    /// more.
+    pub(super) fn import(
+        &mut self,
+        buf: &DmaBuf<'_>,
+        frames: &BufRef,
+        (w, h): (u32, u32),
+    ) -> Result<frame::Video, ImportError> {
+        let (format, _) = formats(buf.fourcc)
             .ok_or_else(|| ImportError::new(format!("no Vulkan format for {:#x}", buf.fourcc)))?;
         self.copies += 1;
         let image = self.image(buf, format)?;
-        if !matches!(&self.frames, Some(f) if f.sw == sw && f.size == size) {
-            self.frames = None;
-            self.frames = Some(self.new_frames(sw, size)?);
-        }
-        let Frames { ctx, pool, .. } = self.frames.as_ref().expect("frames are set");
+        let pool = self
+            .pool
+            .as_ref()
+            .ok_or_else(|| ImportError::new("no Vulkan buffers"))?;
         let slot = pool.take(&self.vk, &self.cuda)?;
         let buffer = slot.buffer.handle;
         // The frame owns the slot from here on, also when the copy fails.
-        let out = wrap(slot, pool, ctx, size)?;
-        self.commands.copy(image, buffer, pool.pitch, size)?;
+        let out = wrap(slot, pool, frames, (w, h))?;
+        self.commands.copy(image, buffer, pool.pitch, (w, h))?;
         Ok(out)
     }
 
@@ -740,7 +783,13 @@ impl VkCopy {
         Ok(handle)
     }
 
-    fn new_frames(&self, sw: ffi::AVPixelFormat, size: (u32, u32)) -> Result<Frames, ImportError> {
+    /// A new frames context of `sw` data for `import`. The buffers live until
+    /// the last reference to it goes.
+    pub(super) fn new_frames(
+        &mut self,
+        sw: ffi::AVPixelFormat,
+        size: (u32, u32),
+    ) -> Result<BufRef, ImportError> {
         let ctx = hw_frames(
             self.cuda.device(),
             ffi::AVPixelFormat::AV_PIX_FMT_CUDA,
@@ -761,12 +810,8 @@ impl VkCopy {
             (*c).user_opaque = Arc::into_raw(Arc::clone(&pool)).cast_mut().cast();
             (*c).free = Some(release_pool);
         }
-        Ok(Frames {
-            ctx,
-            pool,
-            sw,
-            size,
-        })
+        self.pool = Some(pool);
+        Ok(ctx)
     }
 }
 

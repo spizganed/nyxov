@@ -197,15 +197,29 @@ NVENC takes a BGRA frame as it is and converts it on the GPU, so a BGRA source h
 `nyxov-encode::gpu` imports DMA-BUF frames with no CPU copy.
 
 - `Importer::open(vendor)` loads its libraries with `dlopen` (`libloading`), so the binary also runs without them.
-- `Importer::modifiers(fourcc)` lists the modifiers that it can import.
+- `Importer::modifiers(fourcc)` lists the modifiers that it imports at the lowest cost. `Importer::costly_modifiers(fourcc)` lists the others. The capture offers them after all of the first ones, so a compositor takes them only when it has nothing else.
 - `Importer::import` returns a `GpuFrame`, and only after the GPU has read the DMA-BUF.
+- `Importer::import_deferred` can return earlier, with a `PendingRead`. Its drop waits for the GPU. The pipeline gives the frame to the encoder, then drops the `PendingRead`, then the captured buffer.
 
-**NVIDIA** (`gpu/cuda.rs`, `gpu/egl.rs`):
+**NVIDIA, the copy engine** (`gpu/vkcopy.rs`, the default):
+
+1. A Vulkan device on the CUDA GPU gets one queue of a family that can only transfer. That is the copy engine of the card, so the game keeps the graphics engine. The Vulkan functions come straight from the NVIDIA driver (`libEGL_nvidia.so.0`), not from the Vulkan loader: no other driver loads, and no implicit layer (Steam, MangoHud) can hook the instance.
+2. The DMA-BUF becomes a `VkImage` with its modifier, once per buffer. The cache has the same rules as `Gl` below.
+3. The queue copies the image into a linear buffer in video memory, and the CPU waits for the fence. The capture buffer can then go back.
+4. CUDA maps the memory of that buffer (an opaque fd), and the frame for NVENC (`BGR0` or `RGB0`) points to it. The buffers belong to the frames context, which lives as long as the encoder.
+5. NVENC converts the RGB itself, with the matrix of the VUI. FFmpeg writes BT.601 there for RGB frames, so the encoder opens with an NV12 frames context and BT.709 tags (`gpu::nvenc_open_frames`). The clips are BT.709 limited, as on the GL path.
+
+The copy cannot scale. While the encoder is open for such frames, a frame of another size goes through a GL blit into a frame of the same context, so the encoder and the replay go on. The next frame that fits takes the copy engine again. A Vulkan error turns the copy engine off, and GL makes the RGB frames from then on. The GL context is made for the first frame that needs it.
+
+GL makes all frames, as NV12, when the first frame of the encoder needs scaling (a resolution cap), when the compositor has only compressed modifiers (Vulkan cannot copy from them), without the Vulkan driver, and with `NYXOV_VK_COPY=0`.
+
+**NVIDIA, GL** (`gpu/cuda.rs`, `gpu/egl.rs`):
 
 1. The EGL device of the CUDA GPU (`EGL_PLATFORM_DEVICE_EXT`) gets a surfaceless desktop GL context.
 2. The DMA-BUF becomes an `EGLImage` (`EGL_EXT_image_dma_buf_import_modifiers`). `Gl` keeps up to 8 images with their texture and framebuffer, keyed by the device and inode of each plane buffer. So a PipeWire buffer is imported once and not for each frame (the import is the main driver cost). An image that 300 blits do not use is freed.
 3. One shader pass converts it to NV12 (BT.709, limited range) in one R8 texture, the CbCr rows below the Y rows. It also scales with `GL_LINEAR` when `Importer::set_max_resolution` caps the size or the source size changed.
 4. `cuGraphicsGLRegisterImage` maps that texture, and one `cuMemcpy2DAsync` copies it into a CUDA frame (`AV_PIX_FMT_CUDA`, software format `NV12`) from the CUDA device that FFmpeg creates.
+5. NVENC gets the frame before the CPU waits for the GPU (`import_deferred`), but not when the encoder must open or repeats are due.
 
 If the shader pass is not available, or with `NYXOV_NV12=0`, a GL blit into an RGBA8 texture gives an `RGB0` frame, and NVENC converts it. The modifier list comes from `eglQueryDmaBufModifiersEXT`, only entries with `external_only` false (a plain 2D texture target).
 

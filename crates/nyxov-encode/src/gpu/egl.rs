@@ -35,8 +35,6 @@ const EGL_LINUX_DMA_BUF_EXT: EGLenum = 0x3270;
 const EGL_WIDTH: EGLAttrib = 0x3057;
 const EGL_HEIGHT: EGLAttrib = 0x3056;
 const EGL_LINUX_DRM_FOURCC_EXT: EGLAttrib = 0x3271;
-const EGL_CONTEXT_PRIORITY_LEVEL_IMG: EGLint = 0x3100;
-const EGL_CONTEXT_PRIORITY_LOW_IMG: EGLint = 0x3103;
 const EGL_IMAGE_PRESERVED_KHR: EGLAttrib = 0x30D2;
 /// FD, OFFSET, PITCH, MODIFIER_LO, MODIFIER_HI for planes 0 to 3.
 const PLANE_ATTRIBS: [[EGLAttrib; 5]; 4] = [
@@ -102,7 +100,6 @@ struct Egl {
     create_context:
         unsafe extern "C" fn(EGLDisplay, *mut c_void, EGLContext, *const EGLint) -> EGLContext,
     destroy_context: unsafe extern "C" fn(EGLDisplay, EGLContext) -> EGLBoolean,
-    query_context: unsafe extern "C" fn(EGLDisplay, EGLContext, EGLint, *mut EGLint) -> EGLBoolean,
     make_current:
         unsafe extern "C" fn(EGLDisplay, *mut c_void, *mut c_void, EGLContext) -> EGLBoolean,
     create_image: unsafe extern "C" fn(
@@ -151,7 +148,6 @@ impl Egl {
             bind_api: load!(lib, "eglBindAPI"),
             create_context: load!(lib, "eglCreateContext"),
             destroy_context: load!(lib, "eglDestroyContext"),
-            query_context: load!(lib, "eglQueryContext"),
             make_current: load!(lib, "eglMakeCurrent"),
             create_image: load!(lib, "eglCreateImage"),
             destroy_image: load!(lib, "eglDestroyImage"),
@@ -190,7 +186,9 @@ pub(super) enum DeviceMatch<'a> {
     RenderNode(&'a Path),
 }
 
-/// An initialized EGL display on one GPU device.
+/// An initialized EGL display on one GPU device. Nothing terminates it, so a
+/// copy stays valid.
+#[derive(Clone)]
 pub(super) struct Display {
     egl: &'static Egl,
     dpy: EGLDisplay,
@@ -259,21 +257,17 @@ impl Display {
             dpy,
             cuda_device,
         };
+        // SAFETY: `dpy` is initialized.
+        let exts = egl_str(unsafe { (d.egl.query_string)(d.dpy, EGL_EXTENSIONS) });
         for need in [
             "EGL_EXT_image_dma_buf_import",
             "EGL_EXT_image_dma_buf_import_modifiers",
         ] {
-            if !d.has_extension(need) {
+            if !exts.split(' ').any(|e| e == need) {
                 return err(format!("EGL display has no {need}"));
             }
         }
         Ok(d)
-    }
-
-    fn has_extension(&self, name: &str) -> bool {
-        // SAFETY: `dpy` is initialized.
-        let exts = egl_str(unsafe { (self.egl.query_string)(self.dpy, EGL_EXTENSIONS) });
-        exts.split(' ').any(|e| e == name)
     }
 
     /// The modifiers for `fourcc` that import into a plain 2D texture
@@ -442,6 +436,8 @@ pub(super) struct Gl {
     target: u32,
     draw_fbo: u32,
     size: (u32, u32),
+    /// The target is RGBA8, not R8 for NV12.
+    rgba: bool,
     /// Imported DMA-BUF buffers, at most `IMAGE_CACHE`.
     images: Vec<Image>,
     blits: u64,
@@ -466,20 +462,8 @@ impl Drop for GlCurrent<'_> {
 impl Gl {
     pub(super) fn new(display: Display) -> Result<Self, ImportError> {
         let egl = &display.egl;
-        // `NYXOV_GL_PRIO=low`: the GPU scheduler prefers other programs.
-        let low = std::env::var("NYXOV_GL_PRIO").is_ok_and(|v| v == "low");
-        let attribs = if low && display.has_extension("EGL_IMG_context_priority") {
-            vec![
-                EGL_CONTEXT_PRIORITY_LEVEL_IMG,
-                EGL_CONTEXT_PRIORITY_LOW_IMG,
-                EGL_NONE,
-            ]
-        } else {
-            vec![EGL_NONE]
-        };
         // SAFETY: plain EGL calls on an initialized display. The context
-        // has no config (EGL_KHR_no_config_context), and `attribs` ends in
-        // EGL_NONE.
+        // has no config (EGL_KHR_no_config_context) and no attributes.
         let ctx = unsafe {
             if (egl.bind_api)(EGL_OPENGL_API) == 0 {
                 return Err(egl.error("eglBindAPI"));
@@ -488,28 +472,11 @@ impl Gl {
                 display.dpy,
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
-                attribs.as_ptr(),
+                [EGL_NONE].as_ptr(),
             )
         };
         if ctx.is_null() {
             return Err(egl.error("eglCreateContext"));
-        }
-        if low && attribs.len() == 1 {
-            log::warn!("NYXOV_GL_PRIO: the driver has no EGL_IMG_context_priority");
-        } else if low {
-            let mut got = 0;
-            // SAFETY: `ctx` is a context of `dpy`; `got` is a valid out pointer.
-            let ok = unsafe {
-                (egl.query_context)(display.dpy, ctx, EGL_CONTEXT_PRIORITY_LEVEL_IMG, &mut got)
-            };
-            let name = match (ok, got) {
-                (0, _) => "unknown",
-                (_, 0x3101) => "high",
-                (_, 0x3102) => "medium",
-                (_, EGL_CONTEXT_PRIORITY_LOW_IMG) => "low",
-                _ => "other",
-            };
-            log::info!("NYXOV_GL_PRIO: GL context priority {name} ({got:#x})");
         }
         let gpa = egl.get_proc_address;
         let load = || -> Result<GlFns, ImportError> {
@@ -545,6 +512,7 @@ impl Gl {
             target: 0,
             draw_fbo: 0,
             size: (0, 0),
+            rgba: false,
             images: Vec::new(),
             blits: 0,
             nv12: None,
@@ -560,10 +528,6 @@ impl Gl {
         Ok(gl)
     }
 
-    pub(super) fn display(&self) -> &Display {
-        &self.display
-    }
-
     /// Binds the desktop GL API. The binding is per thread, and
     /// `eglMakeCurrent` acts on the context of the bound API.
     fn bind_api(&self) -> Result<(), ImportError> {
@@ -575,9 +539,9 @@ impl Gl {
         Ok(())
     }
 
-    /// The size of the target texture.
-    pub(super) fn size(&self) -> (u32, u32) {
-        self.size
+    /// Whether the target texture has this size and format.
+    pub(super) fn has_target(&self, size: (u32, u32), rgba: bool) -> bool {
+        self.size == size && self.rgba == rgba
     }
 
     /// Makes the context current on this thread until the guard drops.
@@ -649,7 +613,11 @@ impl Gl {
         let (dw, dh) = (self.size.0 as i32, self.size.1 as i32);
         self.with_image(buf, |gl, image| {
             let f = &gl.fns;
-            let (sw, sh) = (buf.width as i32, buf.height as i32);
+            let (mut sw, mut sh) = (buf.width as i32, buf.height as i32);
+            // An odd picture for an even target loses its last row or column.
+            if (sw & !1, sh & !1) == (dw, dh) {
+                (sw, sh) = (dw, dh);
+            }
             let filter = if (sw, sh) == (dw, dh) {
                 GL_NEAREST as u32
             } else {
@@ -853,19 +821,26 @@ impl Gl {
 }
 
 impl GlCurrent<'_> {
-    /// Makes the target texture `width` x `height` (R8 with the NV12 pass,
-    /// else RGBA8) if its size is different. Returns its GL name.
-    pub(super) fn target(&mut self, width: u32, height: u32) -> Result<u32, ImportError> {
+    /// Makes the target texture `width` x `height`, in RGBA8 or in R8 for the
+    /// NV12 pass, if it is different. Returns its GL name.
+    pub(super) fn target(
+        &mut self,
+        width: u32,
+        height: u32,
+        rgba: bool,
+    ) -> Result<u32, ImportError> {
         let gl = &mut *self.0;
-        if gl.size == (width, height) {
+        if gl.has_target((width, height), rgba) {
             return Ok(gl.target);
         }
         // Clear size before replacing the texture so a failed resize does not
         // leave a stale size pointing at an incomplete texture.
         gl.size = (0, 0);
-        let (internal, format) = match gl.nv12 {
-            Some(_) => (GL_R8, GL_RED),
-            None => (GL_RGBA8, GL_RGBA),
+        gl.rgba = rgba;
+        let (internal, format) = if rgba {
+            (GL_RGBA8, GL_RGBA)
+        } else {
+            (GL_R8, GL_RED)
         };
         let mut target = gl.target;
         let r = gl.attach_new_texture(&mut target, gl.draw_fbo, internal, format, width, height);
@@ -1067,10 +1042,8 @@ impl Gl {
         }
     }
 
-    /// Turns the NV12 pass off and frees it. The next `target` makes a new
-    /// RGBA8 texture.
+    /// Turns the NV12 pass off and frees it.
     pub(super) fn disable_nv12(&mut self) {
-        self.size = (0, 0);
         if let Ok(cur) = self.current()
             && let Some(n) = cur.0.nv12.take()
         {
@@ -1200,30 +1173,6 @@ mod tests {
     use super::*;
     use crate::gpu::DmaBufPlane;
     use std::os::fd::{AsFd, AsRawFd};
-
-    /// Prints the priority that the driver gives a low priority context.
-    #[test]
-    #[ignore = "needs an NVIDIA GPU"]
-    fn driver_context_priority() {
-        let d = Display::open(DeviceMatch::Cuda).unwrap();
-        println!("listed: {}", d.has_extension("EGL_IMG_context_priority"));
-        for want in [0x3101, 0x3102, EGL_CONTEXT_PRIORITY_LOW_IMG] {
-            let mut got = 0;
-            // SAFETY: `d` is an initialized display, the attributes end in
-            // EGL_NONE, and the context is destroyed once.
-            unsafe {
-                assert_ne!((d.egl.bind_api)(EGL_OPENGL_API), 0);
-                let null = std::ptr::null_mut();
-                let attribs = [EGL_CONTEXT_PRIORITY_LEVEL_IMG, want, EGL_NONE];
-                let ctx = (d.egl.create_context)(d.dpy, null, null, attribs.as_ptr());
-                assert!(!ctx.is_null());
-                let ok =
-                    (d.egl.query_context)(d.dpy, ctx, EGL_CONTEXT_PRIORITY_LEVEL_IMG, &mut got);
-                println!("asked {want:#x}, got {got:#x} (ok {ok})");
-                (d.egl.destroy_context)(d.dpy, ctx);
-            }
-        }
-    }
 
     #[test]
     fn image_attribs_per_plane() {

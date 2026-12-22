@@ -24,7 +24,9 @@ pub(super) fn open_importer(spec: &PipelineSpec, cap: &mut CaptureSource) -> Opt
             }
         };
         importer.set_max_resolution(spec.profile.recommended.max_resolution_bounds());
-        let formats = DmaBufFormats::query(|fourcc| importer.modifiers(fourcc));
+        let formats = DmaBufFormats::query(|fourcc| importer.modifiers(fourcc)).then(
+            DmaBufFormats::query(|fourcc| importer.costly_modifiers(fourcc)),
+        );
         if formats.is_empty() {
             log::info!("DMA-BUF import is off: no importable modifier; capture uses SHM");
             return None;

@@ -16,6 +16,7 @@ pub const OFFERED_FOURCCS: [u32; 4] = [drm::XRGB8888, drm::ARGB8888, drm::XBGR88
 /// modifier gets no DMA-BUF offer. The default value is empty: SHM only.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DmaBufFormats {
+    /// A format can come twice: see [`DmaBufFormats::then`].
     formats: Vec<(u32, Vec<u64>)>,
 }
 
@@ -38,7 +39,22 @@ impl DmaBufFormats {
         Self { formats }
     }
 
-    /// The modifiers of `fourcc`. Empty if the format has no DMA-BUF offer.
+    /// Adds the offers of `other` after all of these: the producer takes them
+    /// only when it has no modifier of the first ones.
+    pub fn then(mut self, other: Self) -> Self {
+        self.formats.extend(other.formats);
+        self
+    }
+
+    /// The formats that have modifiers, best first.
+    pub fn offers(&self) -> impl Iterator<Item = (u32, &[u64])> {
+        self.formats
+            .iter()
+            .filter(|(_, m)| !m.is_empty())
+            .map(|(f, m)| (*f, m.as_slice()))
+    }
+
+    /// The first modifiers of `fourcc`. Empty if the format has no DMA-BUF offer.
     pub fn modifiers(&self, fourcc: u32) -> &[u64] {
         self.formats
             .iter()

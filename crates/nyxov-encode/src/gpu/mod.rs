@@ -1,10 +1,9 @@
 //! GPU import of DMA-BUF frames for the hardware encoders (zero-copy
 //! capture).
 //!
-//! - NVIDIA ([`cuda`]): the DMA-BUF becomes an EGLImage on the EGL device
-//!   of the GPU. A GL blit copies it into a GL texture that CUDA can map.
-//!   One `cuMemcpy2D` copies the texture into an FFmpeg CUDA frame
-//!   (`RGB0`). NVENC converts RGB to YUV itself.
+//! - NVIDIA ([`cuda`]): the copy engine copies the DMA-BUF with Vulkan into
+//!   memory that CUDA maps, and NVENC converts the RGB to YUV itself. Frames
+//!   that need scaling go through GL and a `cuMemcpy2D`.
 //! - AMD and Intel ([`vaapi`]): the DMA-BUF becomes an FFmpeg DRM PRIME
 //!   frame. A filter graph maps it to VA-API (`hwmap`) and converts it to
 //!   NV12 (`scale_vaapi`). Not tested on hardware.
@@ -321,6 +320,35 @@ pub(crate) unsafe fn same_frames(
             && b.sw_format == a.sw_format
             && b.device_ctx == a.device_ctx
     }
+}
+
+/// An NV12 frames context next to `frames` when those are CUDA frames with RGB
+/// data. An NVENC encoder that opens with it gets the matrix of its colour
+/// tags in the VUI, and NVENC converts RGB input with the matrix of the VUI.
+/// FFmpeg would write BT.601 there for RGB frames. `None` for other frames.
+#[cfg(target_os = "linux")]
+pub(crate) fn nvenc_open_frames(frames: &BufRef) -> Option<BufRef> {
+    use ffi::AVPixelFormat as P;
+    // SAFETY: `frames` is a valid reference to an `AVHWFramesContext`, whose
+    // `device_ref` is a valid reference; `av_buffer_ref` makes a new one.
+    let (device, w, h) = unsafe {
+        let c = &*(*frames.as_ptr()).data.cast::<ffi::AVHWFramesContext>();
+        let rgb = matches!(c.sw_format, P::AV_PIX_FMT_BGR0 | P::AV_PIX_FMT_RGB0);
+        if c.format != P::AV_PIX_FMT_CUDA || !rgb {
+            return None;
+        }
+        let device = BufRef::from_raw(ffi::av_buffer_ref(c.device_ref))?;
+        (device, c.width as u32, c.height as u32)
+    };
+    // It allocates no frame.
+    hw_frames(&device, P::AV_PIX_FMT_CUDA, P::AV_PIX_FMT_NV12, w, h, 0)
+        .inspect_err(|e| log::warn!("BT.709 for RGB frames: {e}"))
+        .ok()
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn nvenc_open_frames(_frames: &BufRef) -> Option<BufRef> {
+    None
 }
 
 /// A new reference to the hardware frames context of `f`.
@@ -652,13 +680,23 @@ impl Importer {
 
     /// The modifiers that the importer can import for a DRM fourcc, best
     /// first. Empty when the format is not supported.
-    pub fn modifiers(&self, fourcc: u32) -> Vec<u64> {
+    pub fn modifiers(&mut self, fourcc: u32) -> Vec<u64> {
+        self.modifiers_by_cost(fourcc).0
+    }
+
+    /// The modifiers that cost the game more than those of `modifiers`. Offer
+    /// them only to a producer that has none of the others.
+    pub fn costly_modifiers(&mut self, fourcc: u32) -> Vec<u64> {
+        self.modifiers_by_cost(fourcc).1
+    }
+
+    fn modifiers_by_cost(&mut self, fourcc: u32) -> (Vec<u64>, Vec<u64>) {
         if sw_format(fourcc).is_none() {
-            return Vec::new();
+            return Default::default();
         }
-        match &self.inner {
+        match &mut self.inner {
             ImporterInner::Cuda(i) => i.modifiers(fourcc),
-            ImporterInner::Vaapi(i) => i.modifiers(fourcc),
+            ImporterInner::Vaapi(i) => (i.modifiers(fourcc), Vec::new()),
         }
     }
 
