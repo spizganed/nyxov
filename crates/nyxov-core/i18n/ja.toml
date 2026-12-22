@@ -642,6 +642,7 @@
 "This install cannot update itself." = "このインストールは自己更新できません。"
 "This will overwrite {0} with your current cuts (keeps {2} of {1}) and audio mix. The original file cannot be recovered." = "{0} を現在のカット (全体 {1} のうち {2} を残す) と音声ミックスで上書きします。元のファイルは復元できません。"
 "Thread priority" = "スレッド優先度"
+"Timeline" = "タイムライン"
 "Tint app & tray icons with accent" = "アプリとトレイのアイコンにアクセントカラーを適用"
 "To" = "〜"
 "To update, install the new release the same way you installed this one. On Arch, run the install command again. The AppImage updates itself." = "更新するには、このバージョンと同じ方法で新しいリリースをインストールしてください。Arch ではインストールコマンドをもう一度実行します。AppImage は自動で更新されます。"

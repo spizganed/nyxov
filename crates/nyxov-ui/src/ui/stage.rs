@@ -1,6 +1,5 @@
-//! The editor: one screen. The left column holds the 16:9 picture, the
-//! scrubber, the transport row and the timeline (ruler and filmstrip with
-//! the kept parts). The right inspector holds the clip header, the action
+//! The editor: one screen. The left column holds the picture, the
+//! transport row and the timeline (ruler and filmstrip with the kept parts). The right inspector holds the clip header, the action
 //! tiles, the audio tracks and the Save & Share box. Save, Save & Share
 //! and Replace Original run as one job at a time.
 //!
@@ -27,6 +26,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
+use gpui_kit::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
@@ -34,18 +34,20 @@ use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, App, AppContext, Bounds, ClickEvent, Context,
-    DevicePixels, DynamicTexture, ElementId, Entity, EventEmitter, InteractiveElement, IntoElement,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement, Pixels,
-    Point, Rems, Render, SharedString, Size, StatefulInteractiveElement, Styled, Subscription,
-    Task, WeakEntity, Window, canvas, div, relative, rems,
+    AccessibleAction, Animation, AnimationExt, AnyElement, App, AppContext, Bounds, ClickEvent,
+    Context, DevicePixels, Div, DynamicTexture, ElementId, Entity, EventEmitter,
+    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ObjectFit, Orientation, ParentElement, Pixels, Point, Rems, Render, Role,
+    SharedString, Size, Stateful, StatefulInteractiveElement, Styled, Subscription, Task,
+    WeakEntity, Window, accesskit::ActionData, canvas, div, relative, rems,
 };
 
 use dialogs::{Modal, ShareOpts};
 use edits::EditState;
 use jobs::Job;
 
-use super::widgets::{ClipAction, Toast, message};
+use super::SEEK_STEP;
+use super::widgets::{ClipAction, Toast, focus_ring, message};
 use crate::assets::{Lucide, VOLUME_ON, VOLUME_X};
 use crate::edit::{self, DragMode, Format, MAX_GAIN, SaveBlock, SaveFacts, TrackMix, Trim};
 use crate::i18n::{t, tf};
@@ -71,15 +73,15 @@ const EARLY_SHOW: Duration = Duration::from_millis(3);
 const REST_AFTER: Duration = Duration::from_secs(30);
 /// Width of the right inspector (about 315 px).
 const INSPECTOR_W: Rems = rems(22.);
-/// Height of the scrubber hit area under the picture.
+/// Height of the scrubber hit area (full screen).
 const SCRUB_HIT: Rems = rems(1.);
 /// Height of the scrubber bar.
 const SCRUB_BAR: Pixels = gpui_kit::px(4.);
 /// Size of the scrubber thumb, and its shift to center it on the playhead.
 const SCRUB_THUMB: Pixels = gpui_kit::px(12.);
 const SCRUB_THUMB_SHIFT: Pixels = gpui_kit::px(-6.);
-/// Shift of the time tooltip so it centers on the pointer.
-const SCRUB_TIP_SHIFT: Pixels = gpui_kit::px(-30.);
+/// Room for the time at the pointer, which sits in the middle of it.
+const TIP_W: Rems = rems(5.);
 
 /// Player counters, for the spike and the bench mode.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -291,7 +293,7 @@ pub struct Stage {
     /// Kept segment under the pointer, for its delete button.
     segment_hover: Option<usize>,
     scrub_bounds: Rc<Cell<Bounds<Pixels>>>,
-    /// Fraction of the clip under the pointer on the scrubber.
+    /// Fraction of the clip under the pointer on the timeline or the scrubber.
     scrub_hover: Option<f32>,
     scrubbing: bool,
     /// A track slider let go near 100 %: the next render snaps it there.
@@ -445,6 +447,7 @@ impl Stage {
             return;
         }
         self.fullscreen = on;
+        self.scrub_hover = None;
         self.fullscreen_seen = false;
         window.toggle_fullscreen();
         self.note_motion(cx);
@@ -465,6 +468,7 @@ impl Stage {
             self.fullscreen_seen = true;
         } else if self.fullscreen_seen {
             self.fullscreen = false;
+            self.scrub_hover = None;
         }
     }
 
@@ -1105,10 +1109,10 @@ struct Live {
 }
 
 impl Render for Live {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let look = *Look::global(cx);
         match self.stage.upgrade() {
-            Some(stage) => stage.read(cx).render_live(self.part, &look),
+            Some(stage) => stage.read(cx).render_live(self.part, &look, window),
             None => div().into_any_element(),
         }
     }
@@ -1119,22 +1123,18 @@ impl Stage {
         self.live[part as usize].clone()
     }
 
-    fn render_live(&self, part: LivePart, look: &Look) -> AnyElement {
+    fn render_live(&self, part: LivePart, look: &Look, window: &Window) -> AnyElement {
         let playhead = |id: &'static str| {
-            div()
-                .absolute()
-                .inset_0()
-                .child(
-                    div()
-                        .id(id)
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .left(relative(edit::fraction(self.position, self.duration())))
-                        .w(size::STRIP_PLAYHEAD_W)
-                        .bg(look.accent()),
-                )
-                .into_any_element()
+            div().absolute().inset_0().child(
+                div()
+                    .id(id)
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(relative(edit::fraction(self.position, self.duration())))
+                    .w(size::STRIP_PLAYHEAD_W)
+                    .bg(look.accent()),
+            )
         };
         match part {
             LivePart::Picture => match &self.current {
@@ -1160,13 +1160,18 @@ impl Stage {
                 }
                 None => div().absolute().into_any_element(),
             },
-            LivePart::Scrubber => self.render_scrub_live(look),
+            LivePart::Scrubber => self.render_scrub_live(look, window),
             LivePart::Time => div()
                 .text_color(look.c(|p| p.text))
                 .child(format_timecode(self.position))
                 .into_any_element(),
-            LivePart::StripPlayhead => playhead("strip-playhead"),
-            LivePart::RulerPlayhead => playhead("playhead"),
+            LivePart::StripPlayhead => playhead("strip-playhead").into_any_element(),
+            LivePart::RulerPlayhead => playhead("playhead")
+                .children(
+                    self.time_tip(self.strip_bounds.get(), look, window)
+                        .map(|tip| tip.test_support()),
+                )
+                .into_any_element(),
         }
     }
 }
@@ -1230,7 +1235,6 @@ impl Render for Stage {
                 .min_w_0()
                 .h_full()
                 .child(self.render_picture(Some(max_16_9), &look, cx))
-                .child(self.render_scrubber(&look, cx))
                 .child(self.render_transport(&look, cx))
                 .child(self.render_timeline(window, max_16_9, &look, cx)),
         };

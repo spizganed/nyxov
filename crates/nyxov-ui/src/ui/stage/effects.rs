@@ -15,7 +15,7 @@ use gpui_kit::{
 };
 use nyxov_core::effects::{CensorRegion, CensorStyle, CropRect, DEFAULT_TAPE_RGB};
 
-use super::Stage;
+use super::{LivePart, Stage};
 use crate::assets::TRASH;
 use crate::edit::{
     self, CENSOR_SWATCHES, DEFAULT_CROP, MIN_EFFECT_SIZE, RectHandle, SPEED_PRESETS,
@@ -292,8 +292,8 @@ impl Stage {
         }
     }
 
-    pub(super) fn notify_picture(&self, cx: &mut Context<Self>) {
-        if let Some(view) = self.live.get(super::LivePart::Picture as usize) {
+    pub(super) fn notify_part(&self, part: LivePart, cx: &mut Context<Self>) {
+        if let Some(view) = self.live.get(part as usize) {
             view.update(cx, |_, cx| cx.notify());
         }
     }
@@ -308,7 +308,7 @@ impl Stage {
             ed.effects.crop = Some(DEFAULT_CROP);
         }
         ed.record(before);
-        self.notify_picture(cx);
+        self.notify_part(LivePart::Picture, cx);
         cx.notify();
     }
 
@@ -320,7 +320,7 @@ impl Stage {
         ed.effects.crop = None;
         ed.crop_editing = false;
         ed.record(before);
-        self.notify_picture(cx);
+        self.notify_part(LivePart::Picture, cx);
         cx.notify();
     }
 

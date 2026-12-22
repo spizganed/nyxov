@@ -642,6 +642,7 @@
 "This install cannot update itself." = "Tämä asennus ei voi päivittää itseään."
 "This will overwrite {0} with your current cuts (keeps {2} of {1}) and audio mix. The original file cannot be recovered." = "Tämä korvaa tiedoston {0} nykyisillä leikkauksilla (säilyy {2} / {1}) ja äänimiksauksella. Alkuperäistä tiedostoa ei voi palauttaa."
 "Thread priority" = "Säikeiden prioriteetti"
+"Timeline" = "Aikajana"
 "Tint app & tray icons with accent" = "Väritä sovelluksen ja ilmaisinalueen kuvakkeet korostusvärillä"
 "To" = "Asti"
 "To update, install the new release the same way you installed this one. On Arch, run the install command again. The AppImage updates itself." = "Päivitä asentamalla uusi versio samalla tavalla kuin tämä. Archissa suorita asennuskomento uudelleen. AppImage päivittyy itse."

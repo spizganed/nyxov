@@ -642,6 +642,7 @@
 "This install cannot update itself." = "Эта установка не может обновляться сама."
 "This will overwrite {0} with your current cuts (keeps {2} of {1}) and audio mix. The original file cannot be recovered." = "Файл {0} будет перезаписан текущими разрезами (останется {2} из {1}) и сведением звука. Исходный файл не восстановить."
 "Thread priority" = "Приоритет потоков"
+"Timeline" = "Шкала времени"
 "Tint app & tray icons with accent" = "Окрасить значки приложения и трея в акцентный цвет"
 "To" = "До"
 "To update, install the new release the same way you installed this one. On Arch, run the install command again. The AppImage updates itself." = "Чтобы обновить, установите новый выпуск так же, как этот. В Arch снова выполните команду установки. AppImage обновляется сам."

@@ -189,7 +189,7 @@ impl Stage {
         self.segment_hover = None;
         self.sync_sliders = true;
         self.sync_censor_hex_value = true;
-        self.notify_picture(cx);
+        self.notify_part(LivePart::Picture, cx);
         cx.notify();
     }
 

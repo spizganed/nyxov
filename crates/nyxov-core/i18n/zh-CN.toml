@@ -642,6 +642,7 @@
 "This install cannot update itself." = "此安装无法自行更新。"
 "This will overwrite {0} with your current cuts (keeps {2} of {1}) and audio mix. The original file cannot be recovered." = "这将用当前的剪切（保留 {1} 中的 {2}）和音频混合覆盖 {0}。原始文件将无法恢复。"
 "Thread priority" = "线程优先级"
+"Timeline" = "时间轴"
 "Tint app & tray icons with accent" = "用强调色为应用和托盘图标着色"
 "To" = "至"
 "To update, install the new release the same way you installed this one. On Arch, run the install command again. The AppImage updates itself." = "要更新，请用安装此版本的相同方式安装新版本。在 Arch 上，请再次运行安装命令。AppImage 会自行更新。"

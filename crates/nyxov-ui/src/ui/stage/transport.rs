@@ -1,4 +1,4 @@
-//! The scrubber, the transport buttons and the volume control.
+//! The scrubber (full screen), the transport buttons and the volume control.
 
 use super::*;
 
@@ -24,15 +24,113 @@ impl Stage {
         }
     }
 
-    /// The thin accent bar under the picture: a press or a drag seeks; the
-    /// time under the pointer floats over it.
+    /// Make a bar the seek control of the keyboard and the screen reader.
+    pub(super) fn seek_control(
+        &self,
+        el: Stateful<Div>,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let ring = focus_ring(false, look);
+        let (at, duration) = (self.position, self.duration());
+        let step = |back: bool| {
+            let this = cx.entity().downgrade();
+            move |_: Option<&ActionData>, _: &mut Window, cx: &mut App| {
+                let _ = this.update(cx, |s, cx| s.seek_by(back, SEEK_STEP, cx));
+            }
+        };
+        let this = cx.entity().downgrade();
+        el.tab_index(0)
+            .role(Role::Slider)
+            .aria_label(t("Timeline"))
+            .aria_value(format_timecode(at))
+            .aria_numeric_value(at.as_secs_f64())
+            .aria_min_numeric_value(0.0)
+            .aria_max_numeric_value(duration.as_secs_f64())
+            .aria_numeric_value_step(SEEK_STEP.as_secs_f64())
+            .aria_orientation(Orientation::Horizontal)
+            .focus_visible(move |s| s.shadow(vec![ring]))
+            .on_a11y_action(AccessibleAction::Increment, step(false))
+            .on_a11y_action(AccessibleAction::Decrement, step(true))
+            .on_a11y_action(AccessibleAction::SetValue, move |data, _, cx| {
+                if let Some(ActionData::NumericValue(secs)) = data
+                    && let Ok(to) = Duration::try_from_secs_f64(*secs)
+                {
+                    let _ = this.update(cx, |s, cx| s.seek(to, cx));
+                }
+            })
+            // The app leaves these keys to a control that has the focus.
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+                if ev.keystroke.modifiers.modified() {
+                    return;
+                }
+                match ev.keystroke.key.as_str() {
+                    "left" | "down" => this.seek_by(true, SEEK_STEP, cx),
+                    "right" | "up" => this.seek_by(false, SEEK_STEP, cx),
+                    "home" => this.jump(false, cx),
+                    "end" => this.jump(true, cx),
+                    _ => return,
+                }
+                cx.stop_propagation();
+            }))
+    }
+
+    /// The pointer holds the playhead, a trim handle or a kept part.
+    pub(super) fn dragging(&self) -> bool {
+        self.scrubbing || self.editor.as_ref().is_some_and(|e| e.drag.is_some())
+    }
+
+    /// The time at the pointer (or at the drag) over `bar`, kept inside the
+    /// column of the picture.
+    pub(super) fn time_tip(
+        &self,
+        bar: Bounds<Pixels>,
+        look: &Look,
+        window: &Window,
+    ) -> Option<Stateful<Div>> {
+        let duration = self.duration();
+        let at = if self.dragging() {
+            edit::fraction(self.position, duration)
+        } else {
+            self.scrub_hover?
+        };
+        let width = TIP_W.to_pixels(window.rem_size());
+        let margin = bar.origin.x;
+        let left = (bar.size.width * at - width / 2.0)
+            .min(bar.size.width + margin - width)
+            .max(-margin);
+        Some(
+            div()
+                .id("scrub-tip")
+                .absolute()
+                .left(left)
+                .w(TIP_W)
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .px(space::XS)
+                        .rounded(size::RADIUS)
+                        .bg(look.c(|p| p.panel))
+                        .border_1()
+                        .border_color(look.c(|p| p.border))
+                        .font_features(crate::fonts::tnum())
+                        .text_size(text::DETAIL)
+                        .text_color(look.c(|p| p.text))
+                        .whitespace_nowrap()
+                        .child(format_timecode(duration.mul_f32(at))),
+                ),
+        )
+    }
+
+    /// The thin accent bar of full screen, where no timeline shows: a press
+    /// or a drag seeks; the time under the pointer floats over it.
     pub(super) fn render_scrubber(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
         let ready = self.phase == Phase::Ready;
         let bounds = self.scrub_bounds.clone();
         let scrubbing = self.scrubbing;
         let this = cx.entity().downgrade();
-        div()
-            .id("scrubber")
+        self.seek_control(div().id("scrubber"), look, cx)
             .flex_shrink_0()
             .h(SCRUB_HIT)
             .mx(space::MD)
@@ -132,18 +230,14 @@ impl Stage {
                     .bg(look.accent())
             }))
             .child(self.live_view(LivePart::Scrubber))
+            .test_support()
     }
 
     /// Over the scrubber: the played part, the thumb and the time tip.
-    pub(super) fn render_scrub_live(&self, look: &Look) -> AnyElement {
+    pub(super) fn render_scrub_live(&self, look: &Look, window: &Window) -> AnyElement {
         let ready = self.phase == Phase::Ready;
-        let duration = self.duration();
-        let played = edit::fraction(self.position, duration);
-        let tip = if self.scrubbing {
-            Some(played)
-        } else {
-            self.scrub_hover
-        };
+        let played = edit::fraction(self.position, self.duration());
+        let tip = self.time_tip(self.scrub_bounds.get(), look, window);
         div()
             .absolute()
             .inset_0()
@@ -172,30 +266,7 @@ impl Stage {
                         .bg(look.accent()),
                 )
             })
-            .when_some(tip.filter(|_| ready), |el, at| {
-                el.child(
-                    div()
-                        .id("scrub-tip")
-                        .absolute()
-                        .bottom(SCRUB_HIT)
-                        .left(relative(at))
-                        .child(
-                            div()
-                                .relative()
-                                .left(SCRUB_TIP_SHIFT)
-                                .px(space::XS)
-                                .rounded(size::RADIUS)
-                                .bg(look.c(|p| p.panel))
-                                .border_1()
-                                .border_color(look.c(|p| p.border))
-                                .font_features(crate::fonts::tnum())
-                                .text_size(text::DETAIL)
-                                .text_color(look.c(|p| p.text))
-                                .whitespace_nowrap()
-                                .child(format_timecode(duration.mul_f32(at))),
-                        ),
-                )
-            })
+            .children(tip.filter(|_| ready).map(|tip| tip.bottom(SCRUB_HIT)))
             .into_any_element()
     }
 

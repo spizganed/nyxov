@@ -642,6 +642,7 @@
 "This install cannot update itself." = "Cette installation ne peut pas se mettre à jour elle-même."
 "This will overwrite {0} with your current cuts (keeps {2} of {1}) and audio mix. The original file cannot be recovered." = "Cela écrasera {0} avec vos coupes actuelles (garde {2} sur {1}) et le mixage audio. Le fichier d'origine ne pourra pas être récupéré."
 "Thread priority" = "Priorité des threads"
+"Timeline" = "Timeline"
 "Tint app & tray icons with accent" = "Teinter les icônes de l'appli et de la zone de notification avec l'accent"
 "To" = "À"
 "To update, install the new release the same way you installed this one. On Arch, run the install command again. The AppImage updates itself." = "Pour mettre à jour, installez la nouvelle version comme celle-ci. Sur Arch, relancez la commande d'installation. L'AppImage se met à jour toute seule."

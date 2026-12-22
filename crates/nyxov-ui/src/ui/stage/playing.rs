@@ -283,10 +283,15 @@ impl Stage {
                         self.seeking = false;
                         self.waking = false;
                         self.phase = Phase::Ready;
-                        if self.playing {
-                            self.clock = Some((Instant::now(), frame.pts));
+                        // A drag shows the keyframe before its target: the
+                        // playhead stays at the pointer, and the release
+                        // seeks there.
+                        if !self.dragging() {
+                            self.position = frame.pts;
                         }
-                        self.position = frame.pts;
+                        if self.playing {
+                            self.clock = Some((Instant::now(), self.position));
+                        }
                         self.show(frame);
                     } else if self.playing
                         && frame.pts <= self.media_now().saturating_add(EARLY_SHOW)

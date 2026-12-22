@@ -146,6 +146,9 @@ impl Stage {
             return;
         }
         ed.end_gesture();
+        // The release may be off the strip: a move over it shows the time
+        // again.
+        self.scrub_hover = None;
         self.seek(self.position, cx);
     }
 
@@ -345,9 +348,17 @@ impl Stage {
                         }
                         let moved = this.clone();
                         window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
-                            if phase.bubble() && ev.pressed_button == Some(MouseButton::Left) {
-                                let _ = moved.update(cx, |t, cx| t.strip_move(ev.position.x, cx));
+                            if !phase.bubble() {
+                                return;
                             }
+                            let _ = moved.update(cx, |t, cx| {
+                                if ev.pressed_button == Some(MouseButton::Left) {
+                                    t.strip_move(ev.position.x, cx);
+                                } else {
+                                    // The release happened outside the window.
+                                    t.strip_release(cx);
+                                }
+                            });
                         });
                         let released = this.clone();
                         window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
@@ -384,8 +395,9 @@ impl Stage {
                 .child(handle("handle-in", true))
                 .child(handle("handle-out", false))
             });
-        let strip = div()
-            .id("strip")
+        let strip = self
+            .seek_control(div().id("strip"), look, cx)
+            .rounded(size::RADIUS)
             .h(strip_h)
             .px(size::HANDLE_W)
             .when(ready, |el| {
@@ -418,6 +430,19 @@ impl Stage {
             .gap(space::XXS)
             .border_t_1()
             .border_color(look.c(|p| p.border))
+            // The time under the pointer shows in the ruler.
+            .when(ready, |el| {
+                el.on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                    let at = this.strip_fraction(ev.position.x).clamp(0.0, 1.0);
+                    this.scrub_hover = Some(at);
+                    this.notify_part(LivePart::RulerPlayhead, cx);
+                }))
+                .on_hover(cx.listener(|this, on: &bool, _, cx| {
+                    if !*on && this.scrub_hover.take().is_some() {
+                        this.notify_part(LivePart::RulerPlayhead, cx);
+                    }
+                }))
+            })
             .child(self.render_ruler(ready, look, cx))
             .child(strip)
             .into_any_element()

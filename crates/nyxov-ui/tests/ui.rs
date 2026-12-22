@@ -1035,6 +1035,75 @@ async fn split_key_slide_delete_and_undo_parts(cx: &mut TestAppContext) {
     cx.update(|cx| assert_eq!(stage.read(cx).trim().unwrap().segments().len(), 1));
 }
 
+/// The timeline is the seek bar of the editor: press, drag, keys and the
+/// time under the pointer. Full screen has a bar of its own.
+#[gpui_kit::test]
+async fn the_timeline_seeks_and_full_screen_keeps_a_bar(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    video_clip(&dir.path().join("clip.mkv"), 12);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
+    let stage = cx.update(|cx| app.read(cx).stage().clone());
+    let near = |cx: &mut TestAppContext, to: f64| {
+        let at = cx.update(|cx| stage.read(cx).position());
+        assert!(at.abs_diff(secs(to)) < secs(0.15), "{at:?} != {to}");
+    };
+    // The pictures lie between the handles.
+    let at = |window: &gpui_kit::Window, id: &'static str, fraction: f32| {
+        let b = window.find(id).bounds();
+        let handle = nyxov_ui::tokens::size::HANDLE_W.to_pixels(window.rem_size());
+        let (left, width) = match id {
+            "strip" => (b.left() + handle, b.size.width - handle * 2.),
+            _ => (b.left(), b.size.width),
+        };
+        gpui_kit::point(left + width * fraction, b.center().y)
+    };
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("scrubber").is_none());
+        let to = at(window, "strip", 0.5);
+        let strip = window.find("strip").bounds().origin;
+        window.click_at("strip", to - strip, cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    near(cx, 6.0);
+    cx.update_window(handle, |_, window, cx| {
+        let (from, to) = (at(window, "strip", 0.5), at(window, "strip", 0.25));
+        window.drag(from, to, cx);
+        window.render_frame(cx);
+        let strip = window.find("strip");
+        assert_eq!(strip.role(), Some(gpui_kit::Role::Slider));
+        assert_eq!(strip.label(), Some("Timeline"));
+        assert!((strip.numeric_value().unwrap() - 3.0).abs() < 0.15);
+        window.hover("strip", cx);
+        window.render_frame(cx);
+        assert!(window.find("scrub-tip").visible());
+        // The next stop after the last button of the row.
+        tab_to(window, "fullscreen", cx);
+        window.press("tab", cx);
+    })
+    .unwrap();
+    near(cx, 3.0);
+    // The keys of the focused timeline.
+    press_all(handle, &["right"], cx);
+    near(cx, 8.0);
+    press_all(handle, &["left"], cx);
+    near(cx, 3.0);
+    press_all(handle, &["home"], cx);
+    near(cx, 0.0);
+    press_all(handle, &["f"], cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("strip").is_none());
+        let bar = window.find("scrubber").bounds();
+        window.click_at("scrubber", at(window, "scrubber", 0.75) - bar.origin, cx);
+    })
+    .unwrap();
+    near(cx, 9.0);
+}
+
 #[gpui_kit::test]
 async fn comma_and_period_step_frames_home_and_end_jump(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();

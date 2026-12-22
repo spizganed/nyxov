@@ -173,14 +173,8 @@ pub fn control(
     on: bool,
     look: &Look,
 ) -> Stateful<Div> {
-    let ring = BoxShadow {
-        color: look.c(|p| p.focus),
-        offset: point(px(0.), px(0.)),
-        blur_radius: px(0.),
-        spread_radius: size::FOCUS,
-        // A tab fills the height of its bar, which would cut a ring outside.
-        inset: role == Role::Tab,
-    };
+    // A tab fills the height of its bar, which would cut a ring outside.
+    let ring = focus_ring(role == Role::Tab, look);
     el.tab_index(0)
         .role(role)
         .aria_label(name)
@@ -189,6 +183,17 @@ pub fn control(
             _ => el.aria_toggled(on.into()),
         })
         .focus_visible(move |s| s.shadow(vec![ring]))
+}
+
+/// The mark of the keyboard focus around an element.
+pub fn focus_ring(inset: bool, look: &Look) -> BoxShadow {
+    BoxShadow {
+        color: look.c(|p| p.focus),
+        offset: point(px(0.), px(0.)),
+        blur_radius: px(0.),
+        spread_radius: size::FOCUS,
+        inset,
+    }
 }
 
 /// One choice of a segmented control.
