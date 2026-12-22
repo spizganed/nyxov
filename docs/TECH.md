@@ -56,9 +56,9 @@ Each track is encoded as Opus in 20 ms blocks and stays a separate stream in the
 
 ## Player and editor
 
-- The player decodes with NVDEC or VA-API when it can, else on the CPU. `scale_cuda` scales NVDEC frames on the GPU.
+- The player decodes with NVDEC, VA-API or D3D11VA when it can, else on the CPU. `scale_cuda` scales NVDEC frames on the GPU.
 - On Linux the preview sound plays through PipeWire, mixed from the tracks of the clip.
-- Trim and track mute use stream copy. An exact cut encodes only what it needs to.
+- Save keeps the video as a stream copy when the cut starts on a keyframe, else it encodes the kept video again. The audio becomes one `All` track.
 
 Details: [ARCHITECTURE.md](ARCHITECTURE.md#ui).
 
@@ -70,7 +70,7 @@ We patch in two upstream fixes and our own Windows player path from our fork, se
 
 ## Our FFmpeg build
 
-The packages bundle a trimmed FFmpeg 9.1 (GPL). You get the same codecs on every system, with no need for the distro's FFmpeg or RPM Fusion.
+The deb, rpm, tarball, AppImage and Windows packages bundle a trimmed FFmpeg 9.1 (GPL). You get the same codecs on every system, with no need for the distro's FFmpeg or RPM Fusion.
 
 - **Only what Nyxov uses:** `--disable-everything`, no network, only the `file` protocol, only matroska, webm, mp4 and mov output.
 - **Encoders:** libx264, libsvtav1 (AV1 on the CPU), libopus, AAC, NVENC. Plus VA-API on Linux, and AMF, QSV and Media Foundation H.264 on Windows.
@@ -108,7 +108,7 @@ Rust 1.100 (pinned in `rust-toolchain.toml`), edition 2024.
 | `x11rb` | 0.13 | X11 capture and hotkeys |
 | `windows` | 0.62 | Windows APIs |
 | `tray-icon` | 0.28 | tray |
-| `rodio` | 0.23 | save chime |
+| `rodio` | 0.23 | save chime, preview sound on Windows |
 | `ureq` / `rustls` | 3 / 0.23 | uploads and update checks |
 | `serde`, `toml`, `postcard` | 1, 0.8, 1 | config and IPC |
 | `clap` | 4 | command line |

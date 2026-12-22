@@ -428,6 +428,7 @@ pub fn init(opts: &AppOptions, cx: &mut App) {
 
 /// Window options of the main window. `custom_titlebar` (Linux) asks for
 /// client-side decorations: the top bar then holds the window buttons.
+/// On Windows it always does.
 pub fn window_options(custom_titlebar: bool, cx: &App) -> WindowOptions {
     use tokens::size::*;
     let bounds = Bounds::centered(None, size(WINDOW_W, WINDOW_H), cx);
@@ -436,6 +437,7 @@ pub fn window_options(custom_titlebar: bool, cx: &App) -> WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
             title: Some("Nyxov".into()),
+            appears_transparent: cfg!(windows),
             ..Default::default()
         }),
         window_decorations: Some(if csd {

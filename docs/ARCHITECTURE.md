@@ -31,13 +31,13 @@ How Nyxov works inside, for contributors. The short version is [TECH.md](TECH.md
 ### Startup
 
 1. The daemon reads `$XDG_CONFIG_HOME/nyxov/config.toml`. A missing file or key gives the default.
-2. The prober reads the PCI IDs in `/sys/class/drm/card*/device/{vendor,device}`.
+2. The prober reads the PCI IDs in `/sys/class/drm/card*/device/{vendor,device}` (on Windows, from the DXGI adapters).
 3. `nyxov-core` resolves a profile from the built-in copy of `profiles/gpus/*.toml`.
 4. The capture mode controller starts the pipeline. Capture and encode fill the ring buffer.
 
 A bad config stops the start:
 
-- `Config::load` rejects a file that does not parse and a value out of range (`Config::validate`: `buffer_seconds`, `encode.fps`, `encode.keyframe_interval_sec`, `encode.codec`, `encode.rate_control`).
+- `Config::load` rejects a file that does not parse and a value out of range (`Config::validate`: `buffer_seconds`, `hotkey.save_last_seconds`, `encode.fps`, `encode.keyframe_interval_sec`, `encode.codec`, `encode.rate_control`, `debug.capture`, `debug.log_level`).
 - The daemon then shows a warning and exits with code 78, or with 0 when systemd started this very process (`SYSTEMD_EXEC_PID` is its pid). No unit file then restarts it.
 - The UI shows the error too.
 
@@ -45,7 +45,7 @@ A bad config stops the start:
 
 - **The systemd user unit** of the deb, rpm and AUR packages.
 - **An XDG autostart entry**, see below.
-- **The UI.** Its first status poll that finds no daemon starts one (not during the first-launch wizard, which starts it at the end). The footer Start button does it later. In an AppImage the UI runs `$APPIMAGE daemon`, so the daemon has its own mount and outlives the UI.
+- **The UI.** Its first status poll that finds no daemon starts one (not during the first-launch wizard, which starts it at the end). The Start button in the top bar does it later. In an AppImage the UI runs `$APPIMAGE daemon`, so the daemon has its own mount and outlives the UI.
 
 `nyxov daemon` replaces the CLI process with the `nyxov-daemon` next to it, else from `PATH`. Two starters are harmless: a daemon that finds a live socket logs one line and exits with code 0.
 
@@ -61,7 +61,7 @@ An AppImage also writes its launcher `$XDG_DATA_HOME/applications/io.github.spiz
 
 1. The user presses the hotkey, selects "Save clip" in the tray, or runs `nyxov clip`.
 2. The daemon copies the ring buffer (a snapshot). A worker thread writes it to `Nyxov_YYYY-MM-DD_HH-MM-SS.<ext>`: MP4 by default, MKV when the container is set to `mkv`.
-3. The daemon sends the file path to the client, then plays a short chime.
+3. The daemon plays a short chime and sends the file path to the client.
 
 **Where the clip ends.** The snapshot ends every stream at the shorter of the audio and video ends (`trim_end`), so the tracks finish together: audio lags the clock by the mixer latency, video by the encoder queue. An audio track whose newest packet is over 1 s older than the rest (an app that went quiet) does not set the cut.
 
@@ -88,9 +88,9 @@ The Settings control "Encoder" writes the config keys `gpu` and `encode.software
 Auto (`gpu::auto_gpu`) takes the only GPU. With several GPUs:
 
 1. It takes the GPU that drives the display when that one has an encoder, so the frames need no copy between GPUs. It finds it before the capture starts, as the one GPU with a connected DRM connector (`gpu::display_gpu_in`, Linux only).
-2. If no GPU or several have a connected output, or the display GPU has no encoder, `pick_gpu` decides: NVIDIA first, then the most VRAM (`mem_info_vram_total`), then the lowest card number. That selects the discrete GPU on a hybrid system.
+2. If no GPU or several have a connected output, or the display GPU has no encoder, `pick_gpu` decides: a GPU with an encoder first, then a discrete GPU, then NVIDIA, then the most VRAM (`mem_info_vram_total`), then the lowest card number. That selects the discrete GPU on a hybrid system.
 
-The importer and the VA-API encoder use the GPU whose DMA-BUFs the capture delivers, and open again when it changes (not tested yet on two GPUs).
+The VA-API importer and encoder use the selected GPU. Only when none is set do they use the GPU whose DMA-BUFs the capture delivers, and the importer opens again when it changes (not tested yet on two GPUs).
 
 #### The encoder probe
 
@@ -111,7 +111,7 @@ The importer and the VA-API encoder use the GPU whose DMA-BUFs the capture deliv
 Caps that decide nothing give the vendor baseline: NVIDIA `turing`, AMD `apu` or `rdna2`, Intel `igpu` or `qsv`.
 
 - `select_gpu` probes the configured GPU first. A GPU where no encoder opens (Navi 24, MX parts with NVENC fused off) hands over to the next GPU. When none opens, the daemon encodes with libx264 and the status hint warns the user.
-- The daemon runs the probe once at start (`pipeline_spec`) and the result stays in the process.
+- The daemon asks for the probe once at start (`pipeline_spec`). The result is cached in the state folder for the same GPU, driver, libavcodec and Nyxov version (`probe_cached`).
 - The probe lowers `recommended.b_frames` of the profile to the probed limit, so the recording encoder and Shrink never ask for more.
 
 ## Capture
@@ -131,7 +131,7 @@ Capture opens a ScreenCast portal session and a PipeWire stream. Frames are SHM 
 ### Wayland: frame rate
 
 - Each format object has `framerate` 0/1 (variable rate) and `maxFramerate` up to the target `fps`, so the compositor sends at most `fps` frames per second. KWin and xdg-desktop-portal-wlr honor it; the log shows the negotiated value.
-- For a producer that ignores the cap, the video loop is the only `FramePacer` and drops the frames above `fps`.
+- For a producer that ignores the cap, the `FramePacer` of the video loop drops the frames above `fps`.
 - The video loop commits its pacer to a `PaceGate` once a frame keeps its slot (after the acquire wait). `on_process` gives back, before any copy or hold, the buffers that this pacer drops, so a 144 or 240 Hz monitor does not fill the channel.
 - The consumer's pacer only moves forward from a committed state, so the gate drops only frames that the video loop would drop.
 
@@ -180,7 +180,7 @@ Without a portal, capture uses X11 MIT-SHM. The X server writes the root window 
 
 - `backend::candidates` turns a GPU profile into an ordered list of encoders with option sets: NVENC for NVIDIA, VA-API (Linux) or AMF and Quick Sync (Windows) for AMD and Intel. The profile codec goes first, then HEVC, then H.264.
 - A VA-API candidate has a full option set and a minimal set. `Encoder::open` tries each set in order and takes the first that opens.
-- Software encoders (`libx264`, `libx265`) appear only when the caller asks for them.
+- Software encoders (`libx264`, `libx265`) appear when the caller asks for them, and on Windows also as the last fallback.
 
 ### Frames into the encoder
 
@@ -205,7 +205,7 @@ NVENC takes a BGRA frame as it is and converts it on the GPU, so a BGRA source h
 1. The EGL device of the CUDA GPU (`EGL_PLATFORM_DEVICE_EXT`) gets a surfaceless desktop GL context.
 2. The DMA-BUF becomes an `EGLImage` (`EGL_EXT_image_dma_buf_import_modifiers`). `Gl` keeps up to 8 images with their texture and framebuffer, keyed by the device and inode of each plane buffer. So a PipeWire buffer is imported once and not for each frame (the import is the main driver cost). An image that 300 blits do not use is freed.
 3. One shader pass converts it to NV12 (BT.709, limited range) in one R8 texture, the CbCr rows below the Y rows. It also downscales with `GL_LINEAR` when `Importer::set_max_resolution` caps the size.
-4. `cuGraphicsGLRegisterImage` maps that texture, and one `cuMemcpy2D` copies it into a CUDA frame (`AV_PIX_FMT_CUDA`, software format `NV12`) from the CUDA device that FFmpeg creates.
+4. `cuGraphicsGLRegisterImage` maps that texture, and one `cuMemcpy2DAsync` copies it into a CUDA frame (`AV_PIX_FMT_CUDA`, software format `NV12`) from the CUDA device that FFmpeg creates.
 
 If the shader pass is not available, or with `NYXOV_NV12=0`, a GL blit into an RGBA8 texture gives an `RGB0` frame, and NVENC converts it. The modifier list comes from `eglQueryDmaBufModifiersEXT`, only entries with `external_only` false (a plain 2D texture target).
 
@@ -213,14 +213,14 @@ If the shader pass is not available, or with `NYXOV_NV12=0`, a GL blit into an R
 
 ### Audio encoder
 
-`AudioEncoder` encodes one audio track with `libopus` (48 kHz stereo, 20 ms frames, 128 kbit/s by default). Its packets also have times in microseconds.
+`AudioEncoder` encodes one audio track with `libopus` (48 kHz stereo, 20 ms frames, 128 kbit/s by default), or with FFmpeg's `aac` for MP4 exports. Its packets also have times in microseconds.
 
 ### Replay buffer
 
 `ReplayBuffer` keeps the packets in RAM behind a `Mutex`.
 
 - **Streams:** each packet has a stream index. Video is 0, audio tracks follow.
-- **Eviction** drops whole video GOPs and keeps at least `buffer_seconds`, so the buffer always starts at a video keyframe. Packets of other streams at or after the new keyframe stay, because a video encoder with delay pushes them before the keyframe.
+- **Eviction** drops whole video GOPs and keeps at least `buffer_seconds`, so the buffer always starts at a video keyframe. A 2 GiB byte cap can evict earlier. Packets of other streams at or after the new keyframe stay, because a video encoder with delay pushes them before the keyframe.
 - **`snapshot()`** copies the packet list. The data is shared through `Arc`, so a save does not block the encoder.
 - **`save`** writes MKV or fragmented MP4 by stream copy with timestamps from 0. It drops audio packets that start before the first video keyframe, and writes the track title (`StreamParams.title`) and the language `und` for audio.
 - **On disk instead:** with `buffer_storage = "disk"` in `config.toml` or the profile, the packets live in `nyxov-buffer` in the cache folder. A thread writes each finished GOP to its own file, and a save reads the packets back one by one.
@@ -233,13 +233,13 @@ If the shader pass is not available, or with `NYXOV_NV12=0`, a GL blit into an R
 
 **Video.** The trim start is exact.
 
-- If the video has a keyframe at the in point (1 ms tolerance) or there is no range, the video keeps its stream copy.
+- If the video has a keyframe at the in point (1 ms tolerance) or there is no range, the video keeps its stream copy. A WebM output, two or more kept parts and video effects always encode it again.
 - Else `export` decodes the video from the keyframe before the in point, drops the frames outside the range, and encodes it again with the Shrink encoder path (`backend::candidates`, `open_single_pass`, `VideoPipe`).
 - That encode uses the codec of the source video (H.264, HEVC or AV1) and VBR at its bitrate. The candidates of that codec go first; the next candidate of the profile is the fallback when it cannot open.
 - `ExportOptions::profile` and `backend` pick the encoder. Without a profile `export` detects the GPU.
 - `export_gif` (`edit/gif_export.rs`) sends the same decoded and filtered frames to a GIF writer in place of the encoder (`Sink::Gif`): no audio, one palette for each frame, and only the pixels that changed are painted. The library does not list `.gif` files.
 
-**Audio.** The tracks do not stay separate. `mix::Mixer` makes one track titled "All":
+**Audio.** The tracks do not stay separate. The output has one track titled "All". When the video is copied, the container and gains stay as they are and at most one non-derived track is left, that track is copied and retitled. Else `mix::Mixer` makes it:
 
 - It decodes each track that is not muted (gain 0.0), resamples it to 48 kHz stereo F32, multiplies it by its gain and adds the tracks. `AudioEncoder` encodes the sum: AAC in MP4, Opus in MKV and WebM (`DEFAULT_AUDIO_BITRATE`).
 - The sum has no fixed divisor, so a quiet or silent track never lowers the others. A soft limiter bends only the peaks above 0.8 towards 1.0.
@@ -250,20 +250,20 @@ If the shader pass is not available, or with `NYXOV_NV12=0`, a GL blit into an R
 
 **Files, errors, progress.**
 
-- `export` writes to a hidden `.<name>.part` file next to the output and renames it on success. On an error or a cancel it removes that file.
+- `export` writes to a hidden `.<name>.<pid>.<seq>.part` file next to the output and renames it on success. On an error or a cancel it removes that file.
 - It fails with `ExportError::Io` if the output exists or is the input. `ExportError::errno()` gives the OS error number of a file system failure.
 - The progress callback gets the output time over the output length of the video, at most 100 times, and 1.0 at the end.
 - The cancel `AtomicBool` is read for each packet.
 
 ### Shrink
 
-`shrink` re-encodes a clip to a target size or a CRF. The UI presets are 20 MB (Discord without Nitro), 25, 50 and 500 MB, and custom MB. CRF is only in the internal Rust API. 1 MB is 1 000 000 bytes.
+`shrink` re-encodes a clip to a target size. The UI presets are 20 MB (Discord without Nitro), 25, 50 and 500 MB, and custom MB. 1 MB is 1 000 000 bytes.
 
 **Budget.**
 
 - `plan_bitrate` gives the video bitrate: 97 % of the target, minus the audio, with a floor of 150 kbit/s. A target below the floor is an error (`TargetTooSmall`).
 - A low budget also lowers the resolution (`plan_resolution`).
-- The audio is one track titled "All", from the same `mix::Mixer` as Save: all tracks except a derived "All", at gain 1.0.
+- The audio is one track titled "All", from the same `mix::Mixer` as Save: all tracks except a derived "All", at the gains of the editor (1.0 by default).
 
 | Output | Video | Audio | Audio when that is more than a quarter of the budget |
 | :--- | :--- | :--- | :--- |
@@ -271,25 +271,25 @@ If the shader pass is not available, or with `NYXOV_NV12=0`, a GL blit into an R
 | MKV | H.264 | Opus, 96 kbit/s | 48 kbit/s |
 | WebM | AV1 (hardware first, then `libsvtav1`) | Opus, 96 kbit/s | 48 kbit/s |
 
-Opus uses VBR, so `shrink` first encodes the mix alone to measure its real size, then sets the video bitrate.
+The real audio size differs from the nominal rate, so `shrink` first encodes the mix alone to measure it, then sets the video bitrate.
 
 **Encoders.** The candidates come from the GPU profile. Each one tries its option sets with the Shrink rate control on top.
 
 - NVENC runs one pass with `rc=vbr` and `multipass=qres`. The slower high-efficiency pass uses `fullres` and preset p7.
 - VA-API runs one pass in VBR mode, because VA-API has no 2-pass mode. It uploads the decoded frames in NV12 (`gpu::vaapi_upload_frames`).
 - `libx264` and `libx265` run a real 2-pass with a stats file in a temporary directory.
-- Fast `Auto` has no software fallback. High-efficiency `Auto` prefers the software 2-pass.
+- Fast `Auto` has no software fallback, except on Windows and `libsvtav1` for WebM. High-efficiency `Auto` prefers the software 2-pass.
 - `shrink::has_encoder(profile, preference)` tells up front whether any candidate can run. `shrink` fails with `NoEncoder` before it makes a file when none can.
 
-**The size target is a hard limit.** When the output is still over it, `shrink` encodes the video again, at most 2 times. It scales the video bitrate to fit the target minus the measured audio, with a 95 % margin (`ShrinkReport::retries`). The progress of a retry maps into the rest of the 0..1 range. If the output is still over, or the new bitrate is below the floor, the result is `TargetMissed` and no output file stays.
+**The size target is a hard limit.** When the output is still over it, `shrink` encodes the video again. It scales the video bitrate to fit the target minus the measured audio, with a 95 % margin, at most 2 times (`ShrinkReport::retries` counts the tries). After that, or when the new bitrate is below the floor, it steps the resolution down. The progress of a retry maps into the rest of the 0..1 range. If the output is still over at the lowest step, the result is `TargetMissed` and no output file stays.
 
 **Files.**
 
 - `shrink` decodes with `libavcodec`, writes MP4 (with `faststart`), MKV or WebM, and reports progress from 0.0 to 1.0 through a callback.
-- It writes to a hidden `.<name>.<pid>.part` file next to the output and renames it on success. On an error or a cancel (`AtomicBool`) it removes only that file, so an existing output stays.
+- It writes to a hidden `.<name>.<pid>.<seq>.part` file next to the output and renames it on success. On an error or a cancel (`AtomicBool`) it removes only that file, so an existing output stays.
 - It reads the container frame crop of the input video (for example the AV1 padding rows) and cuts it before scaling, so the output has the displayed size.
 
-The daemon runs Shrink for `Request::Shrink` (`nyxov shrink <file> --target <MB>`) and writes `<stem>_<N>mb.mp4` next to the input. See [Shrink jobs](#shrink-jobs).
+The daemon runs Shrink for `Request::Shrink` (`nyxov shrink <file> --target <MB>`) and writes `<stem>_<N>mb.<ext>` (`mp4`, `mkv` or `webm`) next to the input. See [Shrink jobs](#shrink-jobs).
 
 ## Audio
 
@@ -358,11 +358,11 @@ Responses: `Ok`, `Status(StatusInfo)`, `Info(DaemonInfo)`, `Clip(path)`, `Shrunk
 3. **Audio source.** `AudioCapture` (PipeWire), or sine tones with `--synthetic`. The `nyxov-audio-run` thread starts `AudioCapture` again after a failed start (PipeWire is not up yet at login) or a lost connection (an error on the PipeWire core), with the `Backoff` delay. Until then the tracks stay silent.
 4. **Audio encode.** The `Mixer` makes 20 ms blocks for each track. An `AudioEncoder` for each track pushes Opus packets as the streams after the video, in the order of the [track table](#audio). `mux::save` marks the first audio stream as the default one.
 
-The audio encode thread sleeps until a chunk comes or the next block is ready. After 5 silent blocks in a row, a track reuses the last silent packet with a new time and does not encode, so a track with no sound costs almost no CPU.
+The audio encode thread sleeps until the next block is ready, then takes all chunks that came. After 5 silent blocks in a row, a track reuses the last silent packet with a new time and does not encode, so a track with no sound costs almost no CPU.
 
 Each pipeline thread holds an `ExitGuard`. A thread that ends before the stop, also by a panic, sets `failed`, and `reconcile` starts a new pipeline.
 
-Drops are the count of the source and of the capture backend (`Diagnostics::dropped`). The log reports them at most once in 30 s.
+Drops count the frames lost before the encoder, by cause, and in the capture backend (`Diagnostics::dropped`). The log reports them at most once in 30 s.
 
 #### Constant frame rate
 
@@ -376,8 +376,8 @@ The output has the profile `fps`.
 
 - `convert::to_video_frame` turns an SHM frame (BGRA order or NV12) into a `VideoFrame` with no copy. Other 4-byte orders are reordered into BGRA.
 - A DMA-BUF frame goes to the GPU `Importer` (`convert::to_dmabuf` describes it), the capture buffer goes back to the stream, and the encoder takes the `GpuFrame`.
-- The pipeline opens the importer for the profile vendor before the capture starts and gives the capture its modifiers. A failed import or a failed GPU encoder open makes the capture drop that modifier (all of them if the encoder fails).
-- The encoder opens on the first frame, from the profile candidates (hardware, or libx264 with `--synthetic`).
+- The pipeline opens the importer for the profile vendor before the capture starts and gives the capture its modifiers. A rejected buffer makes the capture drop that modifier. 30 failed imports in a row or a failed GPU encoder open drop all of them.
+- The encoder opens on the first frame, from the profile candidates (hardware, or libx264 when it records on the CPU or with `--synthetic`).
 - A switch between DMA-BUF and SHM frames, or a new frame size, clears the buffer and opens the encoder again.
 
 #### AV1 crop
@@ -414,7 +414,7 @@ The controller thread calls `reconcile` every 500 ms. It starts the pipeline whe
 
 **Start.** `Pipeline::start` runs on a helper thread that `run_start` polls every 100 ms, with the `control` lock held. When the stop flag is set or the state no longer wants a pipeline (pause, halt, allowlist app gone), `run_start` cancels the start (`Cancel`: the portal session and its dialog close) and joins the helper. So SIGTERM, Quit and `nyxov pause` do not wait for the user, only one start runs at a time, and the token file is complete before a `Restart` exec.
 
-**Retry.** A pipeline that failed or stopped by itself restarts with exponential backoff (`backoff.rs`: 2 s, doubled, at most 300 s). The backoff resets only when the new buffer holds min(`buffer_seconds`, 10) s, or when the user resumes. A pipeline that fails sooner keeps the backoff growing.
+**Retry.** A pipeline that failed or stopped by itself restarts with exponential backoff (`backoff.rs`: 2 s, doubled, at most 300 s). The backoff resets only when the new buffer holds min(`buffer_seconds`, 10) s, when the user resumes, after a suspend, or when a locked or idle session comes back. A pipeline that fails sooner keeps the backoff growing.
 
 **Halt.** A portal cancel, or a stop of the share in the compositor (`Pipeline::share_ended`), sets `halted`: no start until the user resumes. `StatusInfo.halted` shows it, `nyxov status` prints it and the tray shows Start recording.
 
@@ -498,7 +498,7 @@ On an error, the daemon also removes the output file that `reserve_shrunk_path` 
 
 ### Hotkeys
 
-The hotkeys, the tray, the sounds and the notifications are the desktop parts. They do not run with `--headless`, and each one fails soft with one log line.
+The hotkeys, the tray, the sounds and the notifications are the desktop parts. Each one fails soft with one log line. The hotkeys and the tray do not run with `--headless`.
 
 `hotkey.rs` has these actions: `save-clip`, `toggle-buffer`, `toggle-recording`, `save-last` and `marker` (the last two have no default key). They share one backend.
 
@@ -509,23 +509,23 @@ The hotkeys, the tray, the sounds and the notifications are the desktop parts. T
 
 The default save key is `Alt+F10`, and `Alt+F9` on GNOME, where `Alt+F10` is "Toggle maximization" (`nyxov_core::gnome::default_save_key`).
 
-**The hint.** `HotkeyInfo.hint` tells the user what to fix. `Status.hotkey_hint` copies it, and the UI footer shows it. It is `None` while a backend still binds and when a key is bound with no clash.
+**The hint.** `HotkeyInfo.hint` tells the user what to fix. `Status.hotkey_hint` copies it (after a warning when it records on the CPU), and the UI top bar shows it. It is `None` while a backend still binds and when a key is bound with no clash.
 
 - If no backend works, or the portal binds `save-clip` with an empty trigger (Hyprland), the hint is a bind line for `XDG_CURRENT_DESKTOP` (`bind_hint`: sway `bindsym`, Hyprland `bind = ..., global, <app_id>:save-clip`, or the `hl.bind` line when it reads `hyprland.lua`, GNOME, else generic).
-- When a backend binds on GNOME, the daemon runs `gsettings` (`gnome::installed_conflict`). If a GNOME shortcut uses the same key, the hint is a warning.
+- When a backend binds on GNOME, the daemon runs `gsettings` (`gnome::installed_conflicts`). If a GNOME shortcut uses the same key, the hint is a warning.
 
 **Portal support.** sway has no `GlobalShortcuts` backend, so its portal bind fails. GNOME needs `org.gnome.Settings.GlobalShortcutsProvider` from `gnome-control-center`. `nyxov doctor` reports `GlobalShortcuts` from the portals config of the session (`<desktop>-portals.conf`, then `portals.conf`, and the `.portal` files) and, on GNOME, from the bus names.
 
 ### Tray
 
-`tray.rs` uses `tray-icon` with the `ksni` backend (D-Bus StatusNotifierItem, no GTK). A left click opens Nyxov. The right click opens the menu: status line, Save clip, Stop recording or Start recording (the IPC `Pause` and `Resume`), Open Nyxov, Open clips folder, Quit.
+`tray.rs` uses `tray-icon` with the `ksni` backend (D-Bus StatusNotifierItem, no GTK). A left click opens Nyxov. The right click opens the menu: Open Nyxov, status line, Save clip, Stop recording or Start recording (the IPC `Pause` and `Resume`), Start or Stop full recording, Open clips folder, Quit.
 
 ### Sounds and notifications
 
-- **Save cue** (`cue.rs`): a chime that the code synthesizes (two sine tones, 0.2 s), played with `rodio`. `nyxov-daemon --play-cue` (hidden) plays it once and exits.
+- **Save cue** (`cue.rs`): a sound that the code synthesizes (`cue_sound`; the default chime is two sine tones, 0.2 s), played with `rodio`. `nyxov-daemon --play-cue` (hidden) plays it once and exits.
 - **Clip notification** (`notify = true`): `notify-rust` on Linux, a balloon of the tray icon on Windows (`tray::balloon`, not tested yet).
 - **Key cues** (`Daemon::pause_key`, `Daemon::record_key`, `Daemon::marker_key`): a quiet synthesized sound on pause, resume, recording start, recording stop and a marker, after the action, at `cue_volume`. Only the global keys give it, not the tray, the UI or the CLI. `key_cue = false` turns it off.
-- **Warnings** (`Daemon::warn`): a desktop notification (on Windows not tested yet). A sound plays before its notification. While the notification server hangs (5 s), further ones are only log lines. `notify_warnings = false` leaves only the log line; `notify` is for saved clips only.
+- **Warnings** (`Daemon::warn`): a desktop notification (on Windows not tested yet). A sound plays before its notification. While the notification server hangs (5 s), further ones are only log lines. `notify_warnings = false` leaves the log line and the sound; `notify` is for saved clips only.
 
 When a warning shows:
 
@@ -543,7 +543,7 @@ When a warning shows:
 | :--- | :--- |
 | `tokens.rs` | the only colours, sizes, type sizes and durations |
 | `ui/app.rs`, `ui/app/` | `NyxovApp`, the window content: grid, filters, clip files, scan, capture, settings page, updates, dialogs |
-| `ui/stage.rs`, `ui/stage/` | `Stage`, the Clip page: `deck.rs` draws the deck, `jobs.rs` runs the jobs and draws the action strip and the Shrink popover |
+| `ui/stage.rs`, `ui/stage/` | `Stage`, the Clip page: `inspector.rs` draws the right column, `jobs.rs` runs the jobs and draws the job card and the message, `dialogs.rs` draws Save & Share |
 | `ui/widgets.rs` | shared widgets, `ClipAction` and `clip_menu` |
 | `library.rs` | folder scan, the text of cards and the grid math (pure) |
 | `thumbs.rs` | cached PNG thumbnails and durations, on the GPUI background executor |
@@ -555,7 +555,7 @@ When a warning shows:
 | `files.rs` | clip file actions: Trash, restore, show in the file manager |
 | `daemon.rs` | IPC poll, Resume, Shrink, start of `nyxov-daemon`, and the footer text (pure) |
 | `autostart.rs` | the autostart entry |
-| `prefs.rs` | `ui.toml` (theme, type, sort, updates, player volume and mute) |
+| `prefs.rs` | `ui.toml` (theme, sort, updates, player volume and mute) |
 
 ### Look and motion
 
@@ -563,14 +563,14 @@ When a warning shows:
 - The UI is flat: solid surfaces, 1 px borders, no gradients or shadows. A card is `palette.panel`, one step above the page (`canvas`).
 - The accent (`ui.toml` `accent`) fills `palette.signal`. `signal_text` and `on_signal` keep it readable.
 - Geist (`fonts.rs`) is the one UI font. Numbers use `fonts::tnum()`.
-- `Motion` has one role for each kind of change: `Press` (hover spring), `Panel` (a deleted card collapses), `Enter` (page, toast and new card: fade and 8 px rise), `Reveal`, `Slide`, `Pulse`. With reduced motion `Enter` keeps its fade and loses its rise, and the other movement roles take no time.
+- `Motion` has one role for each kind of change: `Press` (hover spring), `Panel` (a deleted card collapses), `Enter` (page, toast and new card: fade and 8 px rise), `Reveal`, `Slide`, `Pulse`, `Pop` (a new star). With reduced motion `Enter` keeps its fade and loses its rise, and the other movement roles take no time.
 
 ### The window
 
 `NyxovApp` owns the clip list, the selection, the daemon state and the page.
 
 - **Screens.** `Screen::Main` has two pages (`Page`): the Library grid and the Clip page (the stage). Settings and the first-launch wizard are other screens; the wizard shows the minimal top bar (`TopBar::Minimal`).
-- **Top bar** (`render_top_bar`, 38 px): the owl mark, Clips and Settings, the capture pills (replay buffer with pause, full recording; `Daemon stopped · Start` when the daemon is down), `?` (Shortcuts & Help) and, on Linux with client-side decorations (`ui.toml` `custom_titlebar`), the window buttons. The close button follows `close_action`. Below it are the page and the update note.
+- **Top bar** (`render_top_bar`, 38 px): the owl mark, Clips and Settings, the capture pills (replay buffer with pause, full recording; `Daemon stopped · Start` when the daemon is down), `?` (Shortcuts & Help) and, on Windows and on Linux with client-side decorations (`ui.toml` `custom_titlebar`), the window buttons. The close button follows `close_action`. Below it are the page and the update note.
 - **Dialogs** use `widgets::modal`, messages use `widgets::Toast`.
 - **Actions** (`ui/mod.rs`) carry every command, so each one has a key.
 - **Page change:** it builds the final layout and runs one `Enter` animation (key `("page", n)`).
@@ -579,20 +579,20 @@ When a warning shows:
 
 `render_grid` is one scroll area.
 
-- Its lines are day headers ("Today", "Yesterday", then the date; only for the sort by date) and rows of cards, so `ScrollHandle::scroll_to_item` can reach a row.
-- The column count comes from the window width and `size::CARD_MIN_W`; the cards fill the row. The pure grid math is in `library.rs` (`grid_columns`, `card_width`, `day_groups`, `grid_lines`, `grid_step`).
+- Its lines are rows of cards in a virtual list (`grid_list`, a `ListState`), so only the lines in view render.
+- The column count comes from the window width and `size::CARD_MIN_W`; the cards fill the row. The pure grid math is in `library.rs` (`grid_columns`, `card_width`, `grid_rows`, `grid_step`).
 - A card eases its colour and rise with `Eased` (a `Press` spring on the hover state that the app keeps).
 - A new clip fades in (`entering`), and a deleted card collapses (`leaving`, `Panel`) before its clip leaves the list.
 
 ### Clip actions
 
-`ClipAction` has Rename, ShowInFileManager and Delete. `clip_menu` is the right-click menu. `NyxovApp::clip_action` runs an action for a path; a card, the stage title and the keys (F2, Delete) all call it. The file work is blocking and runs on the background executor (`files.rs`):
+`ClipAction` has ToggleStar, CopyFile, Rename, ShowInFileManager and Delete. `clip_menu` is the right-click menu. `NyxovApp::clip_action` runs an action for a path; a card, the stage buttons and the keys (F2, Delete) all call it. The file work is blocking and runs on the background executor (`files.rs`):
 
 - `trash_clip`: freedesktop Trash with the `trash` crate, then the thumbnail cache files.
 - `restore_clip`: the newest Trash entry of the path.
 - `show_in_file_manager`: D-Bus `org.freedesktop.FileManager1.ShowItems` with `zbus`; `xdg-open` of the folder when the call fails.
 
-Delete moves the clip and selects the next one, or the one before it. The Clip page opens it, or goes back to the library when none is left. A toast "Clip moved to Trash" has Undo (`restore_clip`, then rescan and open). There is no confirm dialog.
+Delete moves the clip and selects the next one, or the one before it. The Clip page opens it, or goes back to the library when none is left. A toast "Clip moved to Trash" has Undo (`restore_clip`, then rescan and open). Deleting one clip in the library has no confirm dialog; the Clip page and a delete of several clips ask first.
 
 **Review mode** (off by default) runs on the Clip page with a bar on top (`ui/app/review.rs`). `review.rs` says which clips are new: `ui.toml` `reviewed` keeps, per clip folder, a start time and the names decided since. Only names that Nyxov gives count, so edits, shrunk and renamed files do not.
 
@@ -601,12 +601,12 @@ Delete moves the clip and selects the next one, or the one before it. The Clip p
 `Stage` is its own entity, so only the stage redraws at the video frame rate. It draws nothing while no clip is open.
 
 - It owns the decoder, the play clock, the transport, the editor (trim, audio mix, format), the running Save or Shrink job and the message.
-- It sends `StageEvent::Created` when a job made a clip, `StageEvent::Clip(ClipAction)` for the pencil button and the right-click menu of the title, and `StageEvent::Back` for the back button.
-- It lists only the separate tracks of a clip: it drops a track titled "All" (`nyxov_encode::derived_all`).
-- The Audio tab is a mixer: one vertical strip per track (level, fader, mute, name, Always mute), equal widths, scrolling sideways.
+- It sends `StageEvent::Created` when a job made a clip and `StageEvent::Clip(ClipAction)` for the clip buttons of the inspector (star, copy, rename, show, delete).
+- It lists only the separate tracks of a clip: it drops a track titled "All" when separate app tracks exist (`playback::derived_all_tracks`).
+- The Audio Tracks list is a mixer: one card per track (name, mute, Always mute, 0 to 200 % slider), scrolling down.
 - Shift+F switches the output format.
 
-**Full screen** is a flag of `Stage`. F, the button at the right end of the transport or a double click on the picture turn it on. Escape leaves it before any other role.
+**Full screen** is a flag of `Stage`. F, the button at the right end of the transport or a double click on the picture turn it on. Escape leaves it before any other role, except an open dialog.
 
 - `set_fullscreen` toggles the window. `NyxovApp` then draws only the stage, without the top bar, and the stage draws the picture with the transport over it (`render_overlay`). The decoder and the clock do not change.
 - The controls fade out after `CONTROLS_HIDE` without pointer movement and back in on movement (`Reveal` role). GPUI has no hidden pointer, so the pointer stays.
@@ -617,11 +617,11 @@ Delete moves the clip and selects the next one, or the one before it. The Clip p
 
 1. **Start:** read `config.toml` (save folder, hotkey) and `ui.toml`, register the bundled fonts, apply the look, open the window.
 2. **Library:** scan the folder, newest first, and send each clip to the thumbnail workers. Their results come back over an async channel and update the cards. The poll task checks the folder time each second and scans again on a change.
-3. **Status:** each second a background task sends `Status` and the footer shows the result. A missing socket means "Daemon not running" with Start. The first poll starts the daemon on its own (see [Who starts the daemon](#who-starts-the-daemon)).
+3. **Status:** each second a background task sends `Status` and the top bar shows the result. A missing socket means "Daemon stopped" with Start. The first poll starts the daemon on its own (see [Who starts the daemon](#who-starts-the-daemon)).
 
 ### Play a clip
 
-Enter or a click on a card shows the Clip page and opens a `Decoder` (one thread). The arrow keys move the selection in the grid; they do not open a clip. Escape first cancels a running job or closes a popover. Then it, or the back button, closes the stage and returns to the grid with the same selection and scroll position.
+Enter or a click on a card shows the Clip page and opens a `Decoder` (one thread). The arrow keys move the selection in the grid; they do not open a clip. Escape first closes a dialog, leaves full screen, cancels a running job or hides the message. Then it, or the Clips tab, returns to the grid with the same selection and scroll position.
 
 **Picture.**
 
@@ -634,7 +634,7 @@ Enter or a click on a card shows the Clip page and opens a `Decoder` (one thread
 
 - The mixer opens each audio stream of the clip, resamples to 48 kHz F32 stereo, adds the tracks at the gains of the editor (`TrackMix::output_gain`, so a muted track is silent) with the soft limiter of Save, and keeps 100 ms in a ring.
 - The PipeWire stream takes frames from the ring and counts them. That count is the audio clock: while the audio plays, `Stage::media_now` is `base + played / 48000`, so the picture follows the sound. Without PipeWire or without a playable track, the wall clock runs.
-- A track titled "All" is not played when separate tracks exist; a clip with only that track plays it.
+- A track titled "All" is not played when separate app tracks exist; a clip with only that track, or that track and `Mic`, plays it.
 - A seek empties the ring and starts a new epoch; the mixer then seeks its inputs. A gap in the timestamps of a track plays silence (`place`).
 - The master volume and mute act in the PipeWire callback. The transport bar has a speaker button (M) and a slider, and `ui.toml` keeps them (`volume` in percent, `muted`).
 
@@ -645,14 +645,14 @@ Enter or a click on a card shows the Clip page and opens a `Decoder` (one thread
 - A marker is a Matroska chapter. `Recording::mark` keeps the press time, and `StreamWriter::add_chapters` adds the chapters before the trailer of the file. The editor reads them in `clip_facts` and shows a tick for each. Save and Shrink write no chapters.
 - Opening a clip also starts a loader task (audio tracks, strip frames).
 - I, O and the handles set the range at any frame time (no keyframe snap). A press on a handle keeps the grab offset, so the handle does not jump. The drag follows the pointer by its delta, also outside the strip (the strip canvas registers window mouse events while a handle is held).
-- Save runs `nyxov_encode::export` on the background executor and writes a new file next to the clip. Shrink sends `Request::Shrink` to the daemon.
+- Save runs `nyxov_encode::export` on the background executor and writes a new file next to the clip. Replace Original runs `export_replace` over the clip. Shrink sends `Request::Shrink` to the daemon.
 - A new file makes the app scan the folder and open it on the Clip page.
 
 ## Why this design
 
 - **Two processes.** The UI costs nothing when closed.
 - **New cards** in a known generation work without a code change.
-- **MP4 for clips, MKV for recordings.** Clips get shared, MP4 plays almost everywhere, and a fragmented file still plays when the save is cut off. A partial MKV recording stays playable after a crash or a power loss. Both hold many audio tracks, and trim and track mute use stream copy. Export for sharing remuxes to MP4 with stream copy.
+- **MP4 for clips, MKV for recordings.** Clips get shared, MP4 plays almost everywhere, and a fragmented file still plays when the save is cut off. A partial MKV recording stays playable after a crash or a power loss. Both hold many audio tracks, and a cut at a keyframe keeps the video as a stream copy.
 - **FFmpeg, not direct NVENC and VA-API code** (`ffmpeg-next`). One code path covers all backends, FFmpeg handles driver quirks, and tests run on any machine with `libx264`. Nyxov is not an OBS fork. The cost is a dependency on FFmpeg (8 or 9 development files) and on `libclang` at build time.
 - **DMA-BUF import.** Some compositors (sway with the GLES renderer and `xdg-desktop-portal-wlr`) offer no shared memory buffers, and a CPU copy of each frame costs time. `libEGL` and `libcuda` load with `dlopen`, so the binary runs without NVIDIA.
 - **`gpui-kit` with the GPUI Fast engine.** Its retained mode redraws only the views that changed. The player redraws the stage at the video frame rate, and the rest of the window must cost no CPU then. `gpui-fast` needs Rust 1.100, so `rust-toolchain.toml` pins it.
