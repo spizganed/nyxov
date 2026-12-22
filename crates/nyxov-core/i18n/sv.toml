@@ -87,6 +87,7 @@
 "Cannot run tar: {0}" = "Kan inte köra tar: {0}"
 "Cannot run {0} doctor: {1}." = "Kan inte köra {0} doctor: {1}."
 "Cannot save the report: {0}" = "Kan inte spara rapporten: {0}"
+"Cannot save the stars: {0}" = "Det går inte att spara stjärnorna: {0}"
 "Cannot set the mode of {0}: {1}" = "Kan inte ställa in behörigheter för {0}: {1}"
 "Cannot start or stop the recording: {0}" = "Det går inte att starta eller stoppa inspelningen: {0}"
 "Cannot start recording: {0}" = "Det gick inte att starta inspelningen: {0}"

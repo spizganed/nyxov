@@ -1082,11 +1082,17 @@ impl NyxovApp {
     }
 
     fn save_prefs(&self) {
-        if let Some(path) = &self.opts.prefs_path
-            && let Err(e) = self.prefs.save(path)
-        {
-            log::warn!("cannot save {}: {e}", path.display());
-        }
+        // Logged there.
+        let _ = self.try_save_prefs();
+    }
+
+    fn try_save_prefs(&self) -> std::io::Result<()> {
+        let Some(path) = &self.opts.prefs_path else {
+            return Ok(());
+        };
+        self.prefs
+            .save(path)
+            .inspect_err(|e| log::warn!("cannot save {}: {e}", path.display()))
     }
 
     fn mute(&mut self, ix: usize, cx: &mut Context<Self>) {

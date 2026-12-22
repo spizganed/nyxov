@@ -1,7 +1,9 @@
 //! UI preferences: `$XDG_CONFIG_HOME/nyxov/ui.toml`, next to `config.toml`.
 //!
 //! The daemon reads only `language` (`nyxov_core::i18n::ui_language`). A
-//! missing file or key gives the default. A bad file gives the defaults, one log line and a `ui.toml.bak` copy.
+//! missing file or key gives the default. A bad file gives the defaults, one
+//! log line and a `ui.toml.bak` copy. Without that copy the file is never
+//! written, so its stars are not lost.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -86,6 +88,9 @@ pub struct Prefs {
     /// (`widgets::Notices`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hidden_notices: Vec<String>,
+    /// The file is broken and has no copy: `save` leaves it alone.
+    #[serde(skip)]
+    keep_file: bool,
 }
 
 impl Default for Prefs {
@@ -110,6 +115,7 @@ impl Default for Prefs {
             track_gains: BTreeMap::new(),
             shortcuts: BTreeMap::new(),
             hidden_notices: Vec::new(),
+            keep_file: false,
         }
     }
 }
@@ -156,31 +162,54 @@ impl Prefs {
     }
 
     pub fn load(path: &Path) -> Self {
-        match std::fs::read_to_string(path) {
-            Ok(text) => toml::from_str(&text).unwrap_or_else(|err| {
-                // Keep the bad file: the next save overwrites `ui.toml`.
-                let bak = path.with_extension("toml.bak");
-                let kept = std::fs::copy(path, &bak).is_ok();
-                log::warn!(
-                    "ignoring {}: {err}; copy kept at {} ({kept})",
-                    path.display(),
-                    bak.display()
-                );
-                Self::default()
-            }),
-            Err(_) => Self::default(),
+        let err = match std::fs::read_to_string(path) {
+            // `save` never writes an empty file: a crash cut it short.
+            Ok(text) if text.trim().is_empty() => "the file is empty".to_string(),
+            Ok(text) => match toml::from_str(&text) {
+                Ok(prefs) => return prefs,
+                Err(e) => e.to_string(),
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Self::default(),
+            Err(e) => e.to_string(),
+        };
+        // Keep the bad file: the next save overwrites `ui.toml`.
+        let bak = path.with_extension("toml.bak");
+        let copy = std::fs::copy(path, &bak);
+        match &copy {
+            Ok(_) => log::warn!(
+                "ignoring {}: {err}; copy kept at {}",
+                path.display(),
+                bak.display()
+            ),
+            Err(e) => log::error!(
+                "ignoring {}: {err}; no copy ({e}), so no change is saved until it is fixed",
+                path.display()
+            ),
+        }
+        Self {
+            keep_file: copy.is_err(),
+            ..Self::default()
         }
     }
 
-    /// Write the file. The write goes to a temporary file first, so a crash
-    /// does not leave half a file.
+    /// Write the file. The write goes to a temporary file first and to the
+    /// disk before the rename, so a crash does not leave half a file.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        if self.keep_file {
+            return Err(std::io::Error::other(format!(
+                "{} is broken and has no copy, fix it first",
+                path.display()
+            )));
+        }
         let text = toml::to_string(self).map_err(std::io::Error::other)?;
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
         let tmp = path.with_extension("toml.tmp");
-        std::fs::write(&tmp, text)?;
+        let mut file = std::fs::File::create(&tmp)?;
+        std::io::Write::write_all(&mut file, text.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
         std::fs::rename(&tmp, path)
     }
 
@@ -295,6 +324,43 @@ mod tests {
     }
 
     #[test]
+    fn a_broken_file_is_copied_or_never_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ui.toml");
+        let bak = path.with_extension("toml.bak");
+        // Missing: clean defaults, no copy.
+        assert_eq!(Prefs::load(&path), Prefs::default());
+        assert!(!bak.exists());
+        let bad: [&[u8]; 4] = [
+            b"",
+            b" \n",
+            b"starred = [\"a.mkv\"",
+            b"starred = [\"\xff.mkv\"]",
+        ];
+        for bad in bad {
+            std::fs::write(&path, bad).unwrap();
+            let p = Prefs::load(&path);
+            assert_eq!(p, Prefs::default());
+            assert_eq!(std::fs::read(&bak).unwrap(), bad);
+            p.save(&path).unwrap();
+            assert_eq!(Prefs::load(&path), p);
+            std::fs::remove_file(&bak).unwrap();
+        }
+        // The copy fails: the file stays as it is.
+        std::fs::create_dir(&bak).unwrap();
+        std::fs::write(&path, "starred = [\"a.mkv\"").unwrap();
+        let mut p = Prefs::load(&path);
+        p.reset_app();
+        assert!(p.starred.is_empty() && p.save(&path).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"starred = [\"a.mkv\"");
+        // A read error (a folder in its place) has no copy either.
+        let folder = dir.path().join("x/ui.toml");
+        std::fs::create_dir_all(&folder).unwrap();
+        assert!(Prefs::load(&folder).save(&folder).is_err());
+        assert!(!folder.with_extension("toml.tmp").exists());
+    }
+
+    #[test]
     fn round_trip_and_defaults() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("nyxov/ui.toml");
@@ -319,6 +385,7 @@ mod tests {
             track_gains: [("mic".to_string(), 40)].into(),
             hidden_notices: vec!["bare-key".into()],
             shortcuts: [("play".to_string(), "ctrl-p".to_string())].into(),
+            keep_file: false,
         };
         prefs.save(&path).unwrap();
         assert_eq!(Prefs::load(&path), prefs);

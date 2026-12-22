@@ -87,6 +87,7 @@
 "Cannot run tar: {0}" = "Tar-komentoa ei voi ajaa: {0}"
 "Cannot run {0} doctor: {1}." = "Ei voi ajaa {0} doctor: {1}."
 "Cannot save the report: {0}" = "Raporttia ei voi tallentaa: {0}"
+"Cannot save the stars: {0}" = "Tähtiä ei voi tallentaa: {0}"
 "Cannot set the mode of {0}: {1}" = "Ei voi asettaa käyttöoikeuksia kohteelle {0}: {1}"
 "Cannot start or stop the recording: {0}" = "Tallennusta ei voi aloittaa tai lopettaa: {0}"
 "Cannot start recording: {0}" = "Tallennusta ei voi aloittaa: {0}"

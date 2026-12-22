@@ -31,23 +31,32 @@ impl NyxovApp {
     }
 
     /// Star the clips, or unstar them when all have a star. One write of
-    /// the preferences and one toast, however many clips there are.
+    /// the preferences and one toast, however many clips there are. When the
+    /// write fails, the stars go back to what the file holds.
     pub(super) fn toggle_stars(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
         if paths.is_empty() {
             return;
         }
         let starred = !paths.iter().all(|p| self.prefs.is_starred(p));
         let shown = self.stage.read(cx).clip().map(|c| c.path.clone());
+        let before = self.prefs.starred.clone();
+        let mut pop = false;
         for path in paths {
             if self.prefs.is_starred(path) == starred {
                 continue;
             }
             self.prefs.toggle_star(path);
-            if shown.as_ref() == Some(path) {
-                self.stage.update(cx, |s, cx| s.star_toggled(starred, cx));
-            }
+            pop |= shown.as_ref() == Some(path);
         }
-        self.save_prefs();
+        if let Err(e) = self.try_save_prefs() {
+            self.prefs.starred = before;
+            self.show_toast(true, tf("Cannot save the stars: {0}", &[&e]), None, cx);
+            cx.notify();
+            return;
+        }
+        if pop {
+            self.stage.update(cx, |s, cx| s.star_toggled(starred, cx));
+        }
         self.refresh_shown(cx);
         self.show_toast(
             false,

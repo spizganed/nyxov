@@ -87,6 +87,7 @@
 "Cannot run tar: {0}" = "无法运行 tar：{0}"
 "Cannot run {0} doctor: {1}." = "无法运行 {0} doctor：{1}。"
 "Cannot save the report: {0}" = "无法保存报告:{0}"
+"Cannot save the stars: {0}" = "无法保存星标：{0}"
 "Cannot set the mode of {0}: {1}" = "无法设置 {0} 的权限模式：{1}"
 "Cannot start or stop the recording: {0}" = "无法开始或停止录制：{0}"
 "Cannot start recording: {0}" = "无法开始录制：{0}"

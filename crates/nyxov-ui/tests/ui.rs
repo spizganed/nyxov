@@ -2580,6 +2580,40 @@ async fn shift_arrows_extend_and_home_end_page_keys_move(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
+async fn a_star_that_cannot_be_saved_goes_back(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let prefs_path = cache.path().join("ui.toml");
+    clip(dir.path(), "a.mkv", 10);
+    let mut opts = options(dir.path(), cache.path());
+    opts.prefs_path = Some(prefs_path.clone());
+    let (handle, app) = open(opts, cx).await;
+    let starred = |cx: &mut TestAppContext| {
+        cx.update(|cx| app.read(cx).prefs().is_starred(&dir.path().join("a.mkv")))
+    };
+    press_all(handle, &["right", "b"], cx);
+    assert!(starred(cx));
+    // A folder in the place of the temporary file: the write fails.
+    let tmp = prefs_path.with_extension("toml.tmp");
+    std::fs::create_dir(&tmp).unwrap();
+    press_all(handle, &["b"], cx);
+    assert!(starred(cx), "the file still has the star");
+    assert_eq!(Prefs::load(&prefs_path).starred.len(), 1);
+    std::fs::remove_dir(&tmp).unwrap();
+    press_all(handle, &["b"], cx);
+    assert!(!starred(cx));
+    // The same way for a new star.
+    std::fs::create_dir(&tmp).unwrap();
+    press_all(handle, &["b"], cx);
+    assert!(!starred(cx));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("toast-text").visible());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 async fn b_stars_the_selection_and_ctrl_c_copies_it(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();

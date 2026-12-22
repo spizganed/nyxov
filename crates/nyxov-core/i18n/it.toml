@@ -87,6 +87,7 @@
 "Cannot run tar: {0}" = "Impossibile eseguire tar: {0}"
 "Cannot run {0} doctor: {1}." = "Impossibile eseguire {0} doctor: {1}."
 "Cannot save the report: {0}" = "Impossibile salvare il report: {0}"
+"Cannot save the stars: {0}" = "Impossibile salvare i preferiti: {0}"
 "Cannot set the mode of {0}: {1}" = "Impossibile impostare i permessi di {0}: {1}"
 "Cannot start or stop the recording: {0}" = "Impossibile avviare o fermare la registrazione: {0}"
 "Cannot start recording: {0}" = "Impossibile avviare la registrazione: {0}"

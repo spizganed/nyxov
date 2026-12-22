@@ -87,6 +87,7 @@
 "Cannot run tar: {0}" = "Nelze spustit tar: {0}"
 "Cannot run {0} doctor: {1}." = "Nelze spustit {0} doctor: {1}."
 "Cannot save the report: {0}" = "Zprávu nelze uložit: {0}"
+"Cannot save the stars: {0}" = "Hvězdičky nelze uložit: {0}"
 "Cannot set the mode of {0}: {1}" = "Nelze nastavit oprávnění pro {0}: {1}"
 "Cannot start or stop the recording: {0}" = "Nahrávání nelze spustit ani zastavit: {0}"
 "Cannot start recording: {0}" = "Nahrávání nelze spustit: {0}"

@@ -87,6 +87,7 @@
 "Cannot run tar: {0}" = "Не удалось запустить tar: {0}"
 "Cannot run {0} doctor: {1}." = "Не удалось запустить {0} doctor: {1}."
 "Cannot save the report: {0}" = "Не удалось сохранить отчёт: {0}"
+"Cannot save the stars: {0}" = "Не удаётся сохранить отметки: {0}"
 "Cannot set the mode of {0}: {1}" = "Не удалось задать права для {0}: {1}"
 "Cannot start or stop the recording: {0}" = "Не удалось начать или остановить запись: {0}"
 "Cannot start recording: {0}" = "Не удалось начать запись: {0}"

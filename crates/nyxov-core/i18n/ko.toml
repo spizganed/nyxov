@@ -87,6 +87,7 @@
 "Cannot run tar: {0}" = "tar를 실행할 수 없습니다: {0}"
 "Cannot run {0} doctor: {1}." = "{0} doctor를 실행할 수 없습니다: {1}."
 "Cannot save the report: {0}" = "보고서를 저장할 수 없습니다: {0}"
+"Cannot save the stars: {0}" = "즐겨찾기를 저장할 수 없습니다: {0}"
 "Cannot set the mode of {0}: {1}" = "{0}의 모드를 설정할 수 없습니다: {1}"
 "Cannot start or stop the recording: {0}" = "녹화를 시작하거나 중지할 수 없습니다: {0}"
 "Cannot start recording: {0}" = "녹화를 시작할 수 없습니다: {0}"

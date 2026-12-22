@@ -87,6 +87,7 @@
 "Cannot run tar: {0}" = "Kan tar niet uitvoeren: {0}"
 "Cannot run {0} doctor: {1}." = "Kan {0} doctor niet uitvoeren: {1}."
 "Cannot save the report: {0}" = "Rapport kan niet worden opgeslagen: {0}"
+"Cannot save the stars: {0}" = "Kan de sterren niet opslaan: {0}"
 "Cannot set the mode of {0}: {1}" = "Kan de rechten van {0} niet instellen: {1}"
 "Cannot start or stop the recording: {0}" = "Kan de opname niet starten of stoppen: {0}"
 "Cannot start recording: {0}" = "Kan de opname niet starten: {0}"
