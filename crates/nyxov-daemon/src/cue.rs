@@ -161,6 +161,8 @@ pub fn notify_warning(summary: &str, body: &str) {
             .summary(summary)
             .body(body)
             .icon("dialog-error")
+            // KDE hides all others while the screen is shared, so always.
+            .urgency(notify_rust::Urgency::Critical)
             .timeout(notify_rust::Timeout::Milliseconds(10_000))
             .show();
         if let Err(e) = r {

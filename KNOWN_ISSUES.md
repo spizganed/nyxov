@@ -13,6 +13,7 @@ Problems we know about in the current version, and what to do about them. Found 
 
 - **Hyprland sends no frames while nothing on the screen changes.** A clip saved from a still desktop can have sound but no picture. In a game or a video it works.
 - **GNOME: the save key from the portal did not fire in our test** (GNOME 51). Nyxov shows the binding, but GNOME did not pass the key presses on. Bind a shortcut that runs `nyxov clip` in Settings > Keyboard instead.
+- **KDE hides the "Clip saved" notification while Nyxov records.** Plasma turns on Do Not Disturb during screen sharing. The save sound still plays, and warnings still show. To see it, turn that option off under System Settings > Notifications.
 - **Ubuntu 22.04 and Linux Mint 21 are too old** for the Linux packages (they need glibc 2.36 and PipeWire 0.3.65).
 - **No AUR or Flathub package yet.** Use the `nyxov.PKGBUILD` from the release or build the Flatpak locally ([docs/INSTALL.md](docs/INSTALL.md)).
 
@@ -22,4 +23,5 @@ Problems we know about in the current version, and what to do about them. Found 
 
 ## Windows
 
+- **No notifications yet.** The option "Desktop notification on save" does nothing on Windows; the save sound works.
 - **The microphone timestamps drifted by about 3.6 s on one test run.** We could not repeat it yet and are investigating. If your mic track goes out of sync, send a report.
