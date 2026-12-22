@@ -132,12 +132,21 @@ pub fn rename_noreplace(from: &Path, to: &Path) -> Result<(), String> {
     std::fs::rename(from, to).map_err(|e| crate::i18n::tf("Cannot rename the file: {0}.", &[&e]))
 }
 
-/// Put the newest Trash entry of `original` back where it was.
+/// Put the newest Trash entry of `original` back where it was. The Trash
+/// keeps the real folder: no symlink, no short (8.3) name, the case on disk.
 pub fn restore_clip(original: &Path) -> Result<(), String> {
+    let folder = |p: &Path| p.parent().and_then(|d| d.canonicalize().ok());
+    let real = folder(original);
     let mut items: Vec<_> = trash::os_limited::list()
         .map_err(|e| crate::i18n::tf("Cannot read the Trash: {0}.", &[&e]))?
         .into_iter()
-        .filter(|item| item.original_path() == original)
+        .filter(|item| {
+            let path = item.original_path();
+            path == original
+                || path.file_name() == original.file_name()
+                    && real.is_some()
+                    && folder(&path) == real
+        })
         .collect();
     items.sort_by_key(|item| item.time_deleted);
     let newest = items
@@ -370,5 +379,22 @@ mod tests {
             file_uri(Path::new("/home/a b/Clip é.mkv")),
             "file:///home/a%20b/Clip%20%C3%A9.mkv"
         );
+    }
+
+    /// The Trash lists the real folder, the library the one of the config.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn restore_finds_a_clip_of_a_symlinked_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (real, link) = (tmp.path().join("real"), tmp.path().join("link"));
+        std::fs::create_dir(&real).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let clip = link.join("nyxov restore test.mkv");
+        std::fs::write(&clip, b"clip").unwrap();
+        trash::delete(&clip).unwrap();
+        assert!(!clip.exists());
+        restore_clip(&clip).unwrap();
+        assert_eq!(std::fs::read(&clip).unwrap(), b"clip");
+        assert!(restore_clip(&clip).is_err());
     }
 }
