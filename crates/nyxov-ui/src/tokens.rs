@@ -440,6 +440,8 @@ pub mod size {
     pub const SEGMENT_W: Rems = rems(3.75);
     /// Height of a segmented control.
     pub const SEGMENT_H: Rems = rems(2.25);
+    /// One segment when the control wraps: `SEGMENT_H` without its padding.
+    pub const SEGMENT_INNER_H: Rems = rems(1.875);
     /// Height of the underline of the selected deck tab.
     pub const TAB_LINE: Pixels = px(2.);
     /// Icon in an icon button.

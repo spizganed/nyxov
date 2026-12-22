@@ -175,10 +175,17 @@ impl Stage {
                 })
                 .child(
                     v_flex()
+                        .w_full()
                         .items_center()
                         .gap(space::XXS)
                         .child(icon)
-                        .child(div().text_size(text::DETAIL).child(label)),
+                        .child(
+                            div()
+                                .max_w_full()
+                                .truncate()
+                                .text_size(text::DETAIL)
+                                .child(label),
+                        ),
                 )
         };
         let copied = self.copied.is_some();

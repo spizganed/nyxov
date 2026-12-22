@@ -4466,3 +4466,41 @@ async fn the_shortcuts_help_fits_the_smallest_window(cx: &mut TestAppContext) {
     })
     .unwrap();
 }
+
+/// A wide segmented control shrinks or wraps, it never leaves its card.
+#[gpui_kit::test]
+async fn segments_stay_in_their_card_at_the_largest_size(cx: &mut TestAppContext) {
+    use nyxov_ui::setup::Category;
+    use nyxov_ui::tokens::{UiScale, size::WINDOW_MIN_H, size::WINDOW_MIN_W};
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let mut opts = options(dir.path(), cache.path());
+    opts.prefs.ui_scale = UiScale::Largest;
+    let (handle, _app) = open_at(opts, size(WINDOW_MIN_W, WINDOW_MIN_H), cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.press("ctrl-,", cx);
+        window.render_frame(cx);
+        let mut seen = 0;
+        for category in Category::ALL {
+            click_category(window, category, cx);
+            window.render_frame(cx);
+            for id in ["capture-mode", "buffer", "quality", "cue-sound", "theme"] {
+                for ix in 0..9usize {
+                    let Some(segment) = window.try_find((id, ix)) else {
+                        break;
+                    };
+                    let b = segment.bounds();
+                    // The inner edges of the card.
+                    assert!(
+                        b.left() >= px(448.) && b.right() <= px(956.),
+                        "{id} {ix}: {b:?}"
+                    );
+                    seen += 1;
+                }
+            }
+        }
+        assert!(seen > 15, "{seen}");
+    })
+    .unwrap();
+}

@@ -94,6 +94,9 @@ impl Setup {
             .icon(Icon::new(Lucide::RotateCcw))
             .tooltip(crate::i18n::t("Back to the default"));
         h_flex()
+            // Without it a wide control keeps its full width and leaves the
+            // card at a large interface size.
+            .max_w_full()
             .gap(space::XS)
             .child(control)
             .child(if changed {

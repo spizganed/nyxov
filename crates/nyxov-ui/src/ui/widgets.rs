@@ -21,7 +21,7 @@ use gpui_kit::{
 use crate::assets::{PENCIL, TRASH};
 use crate::i18n::{t, tf};
 use crate::library::SortKey;
-use crate::tokens::{Look, Motion, size, space, text};
+use crate::tokens::{Look, Motion, UiScale, size, space, text};
 
 /// Fade `el` in and let it rise from `Motion::Enter.shift` to its place
 /// (Enter role). A new `id` replays it. With reduced motion only the fade
@@ -229,7 +229,8 @@ pub fn switch(id: &'static str, title: impl Into<SharedString>, on: bool) -> Swi
 /// value). `on_pick` gets the index.
 ///
 /// The segments share `width` × count. A narrow row (a large interface
-/// size) shrinks them down to their labels, so no label is cut.
+/// size) shrinks them down to their labels, so no label is cut. At the two
+/// largest sizes the segments take the width of their labels and wrap.
 pub fn segmented(
     id: &'static str,
     segments: Vec<Segment>,
@@ -240,6 +241,7 @@ pub fn segmented(
 ) -> Stateful<Div> {
     let on_pick = Rc::new(on_pick);
     let count = segments.len();
+    let wrap = matches!(look.scale, UiScale::Larger | UiScale::Largest);
     let buttons = segments.into_iter().enumerate().map(|(ix, s)| {
         let on_pick = on_pick.clone();
         let disabled = s.disabled.is_some();
@@ -261,7 +263,10 @@ pub fn segmented(
             .border_1()
             .border_color(if on { thumb } else { transparent_black() })
             .when(on, |b| b.bg(thumb))
-            .h_full()
+            .map(|b| match wrap {
+                true => b.flex_grow(1.).h(size::SEGMENT_INNER_H),
+                false => b.h_full(),
+            })
             .label(s.label)
             .tooltip(tip)
             .disabled(disabled)
@@ -270,11 +275,15 @@ pub fn segmented(
     div()
         .id(id)
         .relative()
-        .grid()
-        .grid_cols_min_content(count as u16)
+        .map(|el| match wrap {
+            true => el.flex().flex_wrap().min_h(size::SEGMENT_H),
+            false => el
+                .grid()
+                .grid_cols_min_content(count as u16)
+                .h(size::SEGMENT_H),
+        })
         .w(rems(width.0 * count as f32))
         .max_w_full()
-        .h(size::SEGMENT_H)
         .p(space::XXS)
         .bg(look.c(|p| p.canvas))
         .border_1()
