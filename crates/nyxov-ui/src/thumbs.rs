@@ -22,7 +22,6 @@ pub struct Queue {
     pending: HashMap<u64, Clip>,
     /// Can hold ids that are no longer pending; `pop` skips them.
     order: VecDeque<u64>,
-    in_view: VecDeque<u64>,
 }
 
 impl Queue {
@@ -37,27 +36,14 @@ impl Queue {
         new
     }
 
-    /// A new frame starts: forget the cards of the last one.
-    pub fn clear_view(&mut self) {
-        self.in_view.clear();
+    /// The clip `id`, if it still waits.
+    pub fn waiting(&self, id: u64) -> Option<&Clip> {
+        self.pending.get(&id)
     }
 
-    /// The card of clip `id` is in view.
-    pub fn view(&mut self, id: u64) {
-        if self.pending.contains_key(&id) {
-            self.in_view.push_back(id);
-        }
-    }
-
-    /// The clips in view that still wait.
-    pub fn waiting_in_view(&self) -> Vec<PathBuf> {
-        let clip = |id| self.pending.get(id).map(|c| c.path.clone());
-        self.in_view.iter().filter_map(clip).collect()
-    }
-
-    /// The next clip, and if its card is in view.
-    pub fn pop(&mut self) -> Option<(Clip, bool)> {
-        while let Some(id) = self.in_view.pop_front() {
+    /// The next clip, and if its card is one of `in_view`.
+    pub fn pop(&mut self, in_view: impl IntoIterator<Item = u64>) -> Option<(Clip, bool)> {
+        for id in in_view {
             if let Some(clip) = self.pending.remove(&id) {
                 return Some((clip, true));
             }
@@ -230,25 +216,21 @@ mod tests {
         for c in &clips {
             assert!(q.push(c.clone()));
         }
-        // A scroll: only the cards of the last frame count.
-        q.view(clips[1].id());
-        q.clear_view();
-        for n in [4, 3, 4] {
-            q.view(clips[n].id());
-        }
-        let got: Vec<(Clip, bool)> = std::iter::from_fn(|| q.pop()).collect();
+        // Card 1 is taken with 1 and 2 in view, then a scroll to 4 and 3.
+        let id = |n: usize| clips[n].id();
+        let mut got = vec![q.pop([id(1), id(2)]).unwrap()];
+        got.extend(std::iter::from_fn(|| q.pop([id(4), id(3), id(4)])));
         let want = [
+            (1, true),
             (4, true),
             (3, true),
             (0, false),
-            (1, false),
             (2, false),
             (5, false),
         ];
         assert_eq!(got, want.map(|(n, seen)| (clips[n].clone(), seen)));
         // A card without a waiting job adds nothing.
-        q.view(clips[0].id());
-        assert!(q.pop().is_none());
+        assert!(q.pop([id(0)]).is_none());
     }
 
     #[test]
@@ -257,12 +239,12 @@ mod tests {
         assert!(q.push(clip("/c/a", 1)));
         assert!(q.push(clip("/c/b", 1)));
         assert!(!q.push(clip("/c/a", 2)));
-        assert_eq!(q.pop(), Some((clip("/c/a", 2), false)));
+        assert_eq!(q.pop([]), Some((clip("/c/a", 2), false)));
         // Taken, then changed: a new job.
         assert!(q.push(clip("/c/a", 3)));
-        assert_eq!(q.pop(), Some((clip("/c/b", 1), false)));
-        assert_eq!(q.pop(), Some((clip("/c/a", 3), false)));
-        assert_eq!(q.pop(), None);
+        assert_eq!(q.pop([]), Some((clip("/c/b", 1), false)));
+        assert_eq!(q.pop([]), Some((clip("/c/a", 3), false)));
+        assert_eq!(q.pop([]), None);
     }
 
     #[test]

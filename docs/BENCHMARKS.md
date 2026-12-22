@@ -169,7 +169,7 @@ Valorant Practice Range with some background apps open, no recorder: 463 FPS. Th
 | 5,000 | 922 -> 171 ms | 84 s | 8 ms | 1,856 -> 385 MB | 147 MiB |
 | 20,000 | 11.2 s -> 0.58 s | 5.8 min | 14 -> 8 ms | 6,624 -> 428 MB | 147 MiB |
 
-"Before" is `f5da755`, "after" is `d09d079` (an O(N^2) check removed, time-based refresh, cached search keys, decoded thumbnails capped at 300). The first run is bound by FFmpeg decoding one frame per clip. Later work (commits 3a2c928 and 3b13feb) brought it from 84-104 s to 50 s with 5,000 clips; 20,000 is not measured again. The worst scroll frame stays at 13 to 24 ms at every size (165 Hz screen, one run each).
+"Before" is `f5da755`, "after" is `d09d079` (an O(N^2) check removed, time-based refresh, cached search keys, decoded thumbnails capped at 300). The first run is bound by FFmpeg decoding one frame per clip. Later work (commits 3a2c928 and 3b13feb) brought it from 84-104 s to 50 s with 5,000 clips, and from 5.8 to 3.4 min with 20,000 (2026-12-22, one run each, UI memory after a full scroll 453 and 357 MB). A jump to the middle of 5,000 clips while they load shows its thumbnails after 0.16 s (13 cards in view); before, the cards in view lost their place in the queue and waited 24 s. The worst scroll frame stays at 13 to 24 ms at every size (165 Hz screen, one run each).
 
 ### UI window cost (Linux)
 

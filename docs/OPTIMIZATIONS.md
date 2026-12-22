@@ -56,7 +56,7 @@ Full screen: 13.4 -> 11.5 % in the last step. 1440p HEVC window: 7.8 -> 6.7 %. m
 ## UI
 
 - **Retained views** (`nyxov-ui`, gpui-fast). The editor outside the video is drawn from the last frame. This is the 7.7 % step above.
-- **Library thumbnails** come from a PNG cache and two background workers (`nyxov-ui::thumbs`).
+- **Library thumbnails** come from a PNG cache and up to four background workers (`nyxov-ui::thumbs`); the cards in view go first.
 - **Resizing the window is expensive.** 85 resizes a second cost 33 % of a core while it resizes. We have not changed this.
 
 ## Packaging and build

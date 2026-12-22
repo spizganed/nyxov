@@ -67,6 +67,19 @@ impl NyxovApp {
         grid_rows(self.shown_cache.len(), self.columns)
     }
 
+    /// The clip ids of the cards in view. From the list, not from
+    /// `render_grid_line`: the list keeps the rows that did not change.
+    pub(super) fn cards_in_view(&self) -> Vec<u64> {
+        let top = self.grid_list.logical_scroll_top().item_ix;
+        (top..self.grid_lines.len())
+            .take_while(|&line| self.grid_list.item_is_below_viewport(line) == Some(false))
+            .filter_map(|line| self.shown_cache.get(self.grid_lines[line].clone()))
+            .flatten()
+            .filter_map(|&ix| self.clips.get(ix))
+            .map(Clip::id)
+            .collect()
+    }
+
     /// Scroll the selected card into view in the next frame, when the grid
     /// has its new lines.
     pub(super) fn scroll_to_selected(&mut self) {
@@ -385,8 +398,6 @@ impl NyxovApp {
                 .collect();
         }
         self.card_w = width;
-        // The lines of this frame fill it again (`render_grid_line`).
-        self.thumb_queue.clear_view();
         let look = *look;
         div()
             .id("clip-grid")
@@ -420,9 +431,6 @@ impl NyxovApp {
         let Some(range) = self.grid_lines.get(ix) else {
             return div().into_any_element();
         };
-        for &clip in &self.shown_cache[range.clone()] {
-            self.thumb_queue.view(self.clips[clip].id());
-        }
         let focused = self.focus.is_focused(window);
         h_flex()
             .id(("row", ix))

@@ -406,7 +406,10 @@ impl NyxovApp {
             let (jobs, dir) = (thumb_rx.clone(), opts.thumbs_dir.clone());
             tasks.push(cx.spawn(async move |this, cx| {
                 while jobs.recv().await.is_ok() {
-                    let Ok(job) = this.update(cx, |this, _| this.thumb_queue.pop()) else {
+                    let Ok(job) = this.update(cx, |this, _| {
+                        let in_view = this.cards_in_view();
+                        this.thumb_queue.pop(in_view)
+                    }) else {
                         return;
                     };
                     let Some((clip, in_view)) = job else {
@@ -682,11 +685,17 @@ impl NyxovApp {
                             offset_in_item: px(0.),
                         });
                         cx.notify();
-                        cx.on_next_frame(window, move |t, _, _| {
-                            let _ = tx.try_send(t.thumb_queue.waiting_in_view());
+                        // The first callback runs before the new rows are drawn.
+                        cx.on_next_frame(window, move |_, window, cx| {
+                            cx.on_next_frame(window, move |t, _, _| {
+                                let waiting = |id| Some(t.thumb_queue.waiting(id)?.path.clone());
+                                let cards = t.cards_in_view();
+                                let _ =
+                                    tx.try_send(cards.into_iter().filter_map(waiting).collect());
+                            });
                         });
                     });
-                    let cards = rx.recv().await.unwrap_or_default();
+                    let cards: Vec<PathBuf> = rx.recv().await.unwrap_or_default();
                     out("jump_cards", cards.len().to_string());
                     jump = Some((t, cards));
                 }
