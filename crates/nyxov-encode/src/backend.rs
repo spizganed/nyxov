@@ -342,8 +342,11 @@ fn amf_core(rec: &Recommended, codec: Codec) -> Result<EncoderOptions, EncodeErr
         }
         RateControl::Vbr => {
             o.push(("rc", "vbr_peak".into()));
-            if let Some(b) = bitrate(rec) {
-                o.push(("b", b));
+            if let Some(kbps) = rec.average_bitrate.filter(|&b| b > 0) {
+                o.push(("b", format!("{kbps}k")));
+                // Without it the driver takes its own peak (AMF documents
+                // 20 or 30 Mbit/s), also below the average.
+                o.push(("maxrate", format!("{}k", kbps.saturating_add(kbps / 2))));
             }
         }
         RateControl::Cbr => {
@@ -738,6 +741,7 @@ mod tests {
         let vbr_sets = amf_option_sets(&vbr.recommended, Codec::Hevc, 0).unwrap();
         assert_eq!(get(&vbr_sets[0], "rc"), Some("vbr_peak"));
         assert_eq!(get(&vbr_sets[0], "b"), Some("12000k"));
+        assert_eq!(get(&vbr_sets[0], "maxrate"), Some("18000k"));
 
         vbr.recommended.rate_control = "cbr".into();
         let cbr_sets = amf_option_sets(&vbr.recommended, Codec::Hevc, 0).unwrap();
