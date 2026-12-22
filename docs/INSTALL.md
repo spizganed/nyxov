@@ -1,161 +1,224 @@
-# Advanced Installation & Setup
+# Install and set up Nyxov
 
-This guide covers detailed installation steps, platform-specific notes, runtime dependencies, desktop hotkeys, and manual configuration. For the quick overview, see the [README](../README.md).
+Pick your system, copy the command, set the save key. This page also covers `config.toml`.
 
-All release files and `SHA256SUMS` are published on [GitHub Releases](https://github.com/spizganed/nyxov/releases/latest) ([older versions](https://github.com/spizganed/nyxov/releases)). The direct links below (`.../releases/latest/download/<name>`) work from the next release on (not tested yet); until then download from the releases page.
+New here? Start with the [README](../README.md). Building from source: [BUILD.md](BUILD.md). Something does not work: [known issues](../KNOWN_ISSUES.md) and the [FAQ](../FAQ.md).
 
-## Verify downloads
+## Pick your system
+
+| Your system | Use | Section |
+| :--- | :--- | :--- |
+| Windows 11 | installer | [Windows 11](#windows-11) |
+| Debian 12, 13, testing; Ubuntu 24.04, 25.10, 26.04; Linux Mint 22 | `.deb` | [Debian, Ubuntu, Mint](#debian-ubuntu-mint) |
+| Fedora 40 to 45 | `.rpm` | [Fedora](#fedora) |
+| Arch, CachyOS, EndeavourOS | native package or AppImage | [Arch](#arch-cachyos-endeavouros) |
+| Any other Linux | AppImage | [AppImage](#appimage) |
+| You want plain files, no package | tarball | [Tarball](#tarball) |
+| You want a sandbox | Flatpak, built locally (not tested yet) | [Flatpak](#flatpak) |
+
+All prebuilt Linux packages need glibc 2.36 and PipeWire 0.3.65 or newer. Ubuntu 22.04 and Linux Mint 21 are too old.
+
+They bundle Nyxov's own FFmpeg 9.1 build, so your distro's FFmpeg does not matter and stays untouched.
+
+The download links always point to the latest release. Older versions are on the [releases page](https://github.com/spizganed/nyxov/releases).
+
+### Verify a download
+
+Optional. Get [`SHA256SUMS`](https://github.com/spizganed/nyxov/releases/latest/download/SHA256SUMS) into the same folder, then:
 
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS
 ```
 
----
-
-## Platform details
-
-### Windows 11
+## Windows 11
 
 Download [`nyxov-windows-x64-setup.exe`](https://github.com/spizganed/nyxov/releases/latest/download/nyxov-windows-x64-setup.exe) and run it.
 
-- Per-user Inno Setup installer (no admin rights required).
-- Bundles `nyxov.exe`, `nyxov-daemon.exe`, `nyxov-ui.exe`, and the DLLs of Nyxov's own FFmpeg 9.1 build, so it needs no extra dependencies.
+- It installs for your user only and needs no admin rights.
+- Everything is inside, FFmpeg included. Nothing else to install.
 
-### AppImage (Universal Linux)
+## Debian, Ubuntu, Mint
 
-Download [`nyxov-x86_64.AppImage`](https://github.com/spizganed/nyxov/releases/latest/download/nyxov-x86_64.AppImage), make it executable, and run it (or double-click it in your file manager):
+Download [`nyxov_amd64.deb`](https://github.com/spizganed/nyxov/releases/latest/download/nyxov_amd64.deb), then:
+
+```sh
+sudo apt install ./nyxov_amd64.deb
+```
+
+- `apt` pulls in the libraries it needs.
+- The bundled FFmpeg lives in `/usr/lib/nyxov`.
+
+## Fedora
+
+Download [`nyxov.x86_64.rpm`](https://github.com/spizganed/nyxov/releases/latest/download/nyxov.x86_64.rpm), then:
+
+```sh
+sudo dnf install ./nyxov.x86_64.rpm
+```
+
+- You do not need RPM Fusion.
+- The bundled FFmpeg lives in `/usr/lib/nyxov`.
+
+## Arch, CachyOS, EndeavourOS
+
+There is no AUR package right now, because AUR submissions are locked. You have two options.
+
+### Native package
+
+This builds a package from the `PKGBUILD` of the latest release. It installs the build dependencies and asks for your password once. Works in bash and fish:
+
+```sh
+mkdir -p ~/nyxov-pkg && cd ~/nyxov-pkg && curl -fLo PKGBUILD https://github.com/spizganed/nyxov/releases/latest/download/nyxov.PKGBUILD && makepkg -si
+```
+
+- Nyxov shows up in pacman and your package manager. Remove it with `sudo pacman -R nyxov`.
+- `pacman -Syu` does not update it, because it is in no Arch repository. Nyxov tells you when a new release is out. Run the same command again to update (not tested yet).
+- It links the FFmpeg you have. Arch moves to new FFmpeg majors before a prebuilt package can follow, so the package is built on your PC.
+
+With a `PKGBUILD` you downloaded yourself:
+
+```sh
+makepkg -si -p nyxov.PKGBUILD
+```
+
+From a cloned repo (`nyxov` builds the release, `nyxov-git` the main branch):
+
+```sh
+cd packaging/linux/aur/nyxov      # or packaging/linux/aur/nyxov-git
+makepkg -si
+```
+
+### No build step
+
+Use the [AppImage](#appimage).
+
+## AppImage
+
+Download [`nyxov-x86_64.AppImage`](https://github.com/spizganed/nyxov/releases/latest/download/nyxov-x86_64.AppImage), then:
 
 ```sh
 chmod +x nyxov-x86_64.AppImage
 ./nyxov-x86_64.AppImage
 ```
 
-- Bundles Nyxov's own FFmpeg 9.1 build and core runtime libraries, so it works whatever FFmpeg your distro ships (including Arch and Fedora 45+).
-- Built on Debian 12: needs glibc 2.36+ and PipeWire 0.3.65+. Ubuntu 22.04 and Linux Mint 21 are too old.
-- Opening the app starts the background daemon automatically.
-- The setup wizard asks whether the daemon starts at login. You can change it later under **Settings → App & Appearance → Startup & Window → Start with system**.
-- On each start, the AppImage adds Nyxov to your app menu (`~/.local/share/applications/io.github.spizganed.Nyxov.desktop`) and links the `nyxov` command (`~/.local/bin/nyxov`), so `nyxov clip` and `nyxov doctor` work in a terminal. The save key needs the menu entry on Wayland. To remove Nyxov, delete the AppImage, those two files, and `~/.config/autostart/io.github.spizganed.Nyxov.Daemon.desktop`.
-- To run the daemon in the foreground manually, use `nyxov daemon`.
+Or make it executable and double-click it in your file manager.
 
-### Debian 12, 13 and testing, Ubuntu 24.04, 25.10 and 26.04, Linux Mint 22 (`.deb`)
+- Opening the app starts the background recorder (the daemon).
+- The setup wizard asks if the daemon should start at login. Change it later in **Settings > App & Appearance > Startup & Window > Start with system**.
+- `nyxov daemon` runs the daemon in the foreground.
 
-The `.deb` bundles Nyxov's own FFmpeg in `/usr/lib/nyxov` (libraries suffixed `-nyxov`), so it does not touch the system FFmpeg. It needs glibc 2.36+ and PipeWire 0.3.65+.
+On each start the AppImage adds two files:
 
-```sh
-sudo apt install ./nyxov_amd64.deb
-```
+- `~/.local/share/applications/io.github.spizganed.Nyxov.desktop`: the app menu entry. The save key needs it on Wayland.
+- `~/.local/bin/nyxov`: a link, so `nyxov clip` and `nyxov doctor` work in a terminal.
 
-`apt` pulls all required runtime dependencies automatically.
+To remove Nyxov, delete the AppImage, those two files and `~/.config/autostart/io.github.spizganed.Nyxov.Daemon.desktop`.
 
-We tested this install in containers on Debian 12, 13 and testing, Ubuntu 24.04, 25.10 and 26.04 and Mint 22 (daemon with a synthetic source, save, shrink, `nyxov doctor`). On Ubuntu 26.04 with GNOME 50 (a virtual machine) the first start, the keys of the desktop and the next start without a dialog work too. On Ubuntu 24.04 with GNOME 46 (a virtual machine, CPU encoding) we also tested the real desktop: the screen-share dialog, capture with desktop and microphone tracks, a saved clip, and the next start without the dialog (restore token). On the other systems capture on a real desktop is not tested yet.
+## Tarball
 
-### Fedora 40 to 45 (`.rpm`)
+Download [`nyxov-x86_64-linux.tar.gz`](https://github.com/spizganed/nyxov/releases/latest/download/nyxov-x86_64-linux.tar.gz). You may need some [system libraries](#runtime-dependencies).
 
-The `.rpm` bundles Nyxov's own FFmpeg in `/usr/lib/nyxov`, so you need no RPM Fusion. Install the package:
+1. Extract the whole tarball into one folder, for example `~/.local/bin` or anywhere on your `PATH`.
+2. Keep the files together. FFmpeg is in `lib/` next to the binaries. The updater and the launcher installer look for `nyxov-daemon.service` to see that this is a tarball install.
+3. Start Nyxov. It installs its own menu entry (`~/.local/share/applications/io.github.spizganed.Nyxov.desktop`) and icon with the absolute path to `nyxov`, so the screen-share and shortcut portals accept the app ID.
 
-```sh
-sudo dnf install ./nyxov.x86_64.rpm
-```
-
-We tested this install in containers on Fedora 40 to 45 (daemon with a synthetic source, save, shrink, `nyxov doctor`). Capture on a real desktop there is not tested yet.
-
-### Arch / CachyOS / EndeavourOS
-
-> **No AUR package:** There is currently no AUR package because AUR submissions are locked.
-
-You have two easy options:
-
-1. **AppImage (fastest, no build step):** Download [`nyxov-x86_64.AppImage`](https://github.com/spizganed/nyxov/releases/latest/download/nyxov-x86_64.AppImage), run `chmod +x nyxov-*.AppImage && ./nyxov-*.AppImage`.
-2. **Native package via `makepkg`:** Arch moves to new FFmpeg majors before a prebuilt package can follow. The tarball and AppImage bundle their own FFmpeg and also run on Arch (container test), but the PKGBUILD links the FFmpeg you have. Build a native package from the `nyxov.PKGBUILD` of the latest release (tested on CachyOS; EndeavourOS and Manjaro not tested yet). It shows up in pacman and your package manager. Copy and paste this (bash and fish). It installs the build dependencies and asks for your password once:
+Optional: run the daemon as a systemd user service. Copy `nyxov-daemon.service` to `~/.config/systemd/user/`, change `ExecStart=/usr/bin/nyxov-daemon` to the place of your `nyxov-daemon`, then:
 
 ```sh
-mkdir -p ~/nyxov-pkg && cd ~/nyxov-pkg && curl -fLo PKGBUILD https://github.com/spizganed/nyxov/releases/latest/download/nyxov.PKGBUILD && makepkg -si
+systemctl --user enable --now nyxov-daemon.service
 ```
 
-The package is not in an Arch repository, so `pacman -Syu` does not update it. Nyxov tells you when a new release is out: run the same command again to update (not tested yet). Remove it with `sudo pacman -R nyxov`.
+## Flatpak
 
-```sh
-# Or with a PKGBUILD you downloaded:
-makepkg -si -p nyxov.PKGBUILD
+Not on Flathub, and not tested yet. You can build it from a cloned repo.
 
-# Or from a cloned repo (release or main branch):
-cd packaging/linux/aur/nyxov      # or packaging/linux/aur/nyxov-git
-makepkg -si
-```
+1. Generate the offline crate list from `Cargo.lock`:
 
-### Flatpak
-
-> Not tested yet.
-
-A Flatpak manifest lives in `packaging/linux/flatpak/io.github.spizganed.Nyxov.yml`. To build and install it locally:
-
-1. Generate the offline Rust crate manifest from `Cargo.lock` (using `flatpak-cargo-generator.py`):
    ```sh
    flatpak-cargo-generator.py Cargo.lock -o packaging/linux/flatpak/cargo-sources.json
    ```
-2. Build and install for your user:
+
+2. Build and install it for your user:
+
    ```sh
    flatpak-builder --user --install --force-clean build packaging/linux/flatpak/io.github.spizganed.Nyxov.yml
    ```
 
-**Flatpak sandbox notes:**
-- `save_dir` defaults to `~/Videos/Nyxov`. To save clips elsewhere, grant access with:
-  ```sh
-  flatpak override --user --filesystem=/path/to/folder io.github.spizganed.Nyxov
-  ```
+Clips go to `~/Videos/Nyxov`. To save them elsewhere, give the sandbox access to that folder:
 
-### Linux Tarball (`.tar.gz`)
-
-Download [`nyxov-x86_64-linux.tar.gz`](https://github.com/spizganed/nyxov/releases/latest/download/nyxov-x86_64-linux.tar.gz) (bundles Nyxov's own FFmpeg in `lib/` next to the binaries; needs glibc 2.36+ and PipeWire 0.3.65+):
-
-1. Extract the whole tarball into one folder (for example `~/.local/bin`, or anywhere on your `PATH`). Keep `nyxov-daemon.service` next to the binaries: the in-app updater and launcher installer use it to tell a tarball install apart.
-2. On start, Nyxov installs its launcher (`~/.local/share/applications/io.github.spizganed.Nyxov.desktop`) and icon itself with the absolute path to `nyxov`, so the screen-share and shortcut portals accept the app ID (not tested yet).
-3. Optional systemd user service: copy `nyxov-daemon.service` to `~/.config/systemd/user/` and update `ExecStart=/usr/bin/nyxov-daemon` to match where you placed `nyxov-daemon`, then run:
-   ```sh
-   systemctl --user enable --now nyxov-daemon.service
-   ```
-
----
-
-## Runtime dependencies (reference)
-
-You do **not** need to install these manually when using the Windows installer, `.deb`, `.rpm`, `makepkg`, AppImage, or Flatpak. This list is only for tarball installs or troubleshooting.
-
-The prebuilt Linux packages bundle FFmpeg (`libavcodec-nyxov.so.63` and friends), so you need no FFmpeg package. They need glibc 2.36+ and PipeWire 0.3.65+. The system libraries below are still needed (names from Ubuntu, Fedora and Arch):
-
-- **Debian / Ubuntu:** `libpipewire-0.3-0t64` (`libpipewire-0.3-0` on Debian 12), `libasound2t64`, `libxkbcommon0`, `libxkbcommon-x11-0`, `libxcb1`, `libva2`, `libva-drm2`, `libdrm2`, `zlib1g`, `libfontconfig1`, `libfreetype6`, `libwayland-client0`, `xdg-desktop-portal`.
-- **Fedora:** `pipewire-libs`, `alsa-lib`, `libva`, `libdrm`, `libxkbcommon`, `libxkbcommon-x11`, `libxcb`, `libwayland-client`, `fontconfig`, `freetype`, `xdg-desktop-portal`.
-- **Arch / CachyOS / EndeavourOS:** `pipewire`, `libva`, `libxkbcommon`, `libxkbcommon-x11`, `xdg-desktop-portal`.
-
----
+```sh
+flatpak override --user --filesystem=/path/to/folder io.github.spizganed.Nyxov
+```
 
 ## Save key per desktop
 
-- **KDE Plasma:** The `GlobalShortcuts` portal binds `Alt+F10`. Click **Change shortcut** in Nyxov Settings (or change it in Plasma System Settings).
-- **GNOME:** The portal binds the key (requires `gnome-control-center`; without it, bind `nyxov clip` in **Settings → Keyboard**). Because GNOME uses `Alt+F10` for "Toggle maximization", the default save key on GNOME is `Alt+F9`. GNOME also uses `Alt+F7` and `Alt+F8` for move and resize, so the toggle keys default to `Alt+F11` (buffer) and `Alt+F12` (recording) there. If your save key conflicts with a GNOME shortcut, the app footer and `nyxov doctor` will warn you. In our GNOME 51 test the portal bound the keys but GNOME did not pass the key presses on; a shortcut that runs `nyxov clip` in Settings > Keyboard worked.
-- **Hyprland:** Add to `hyprland.lua` (Hyprland 0.57 and newer):
-  ```lua
-  hl.bind("ALT + F10", hl.dsp.global("io.github.spizganed.Nyxov:save-clip"))
-  ```
-  or to `hyprland.conf` (older versions):
-  ```conf
-  bind = ALT, F10, global, io.github.spizganed.Nyxov:save-clip
-  ```
-- **sway:** Add to your sway config (sway has no `GlobalShortcuts` portal):
-  ```conf
-  bindsym Alt+F10 exec nyxov clip
-  ```
-- **X11:** Nyxov grabs the key directly.
-- **Windows 11:** Nyxov binds the key globally via Win32 `RegisterHotKey`.
-- **Other desktops:** Bind `nyxov clip` in your desktop's shortcut settings, or set `evdev = true` under `[hotkey]` in `config.toml` and join the `input` group so Nyxov can read `/dev/input/event*`.
+The save key is `Alt+F10`, and `Alt+F9` on GNOME.
 
-If no key is bound, Nyxov shows **"Save key not bound"** along with the bind line for your desktop. Run `nyxov doctor` to inspect `GlobalShortcuts` status.
+| Desktop | What you do |
+| :--- | :--- |
+| Windows 11 | Nothing. Nyxov binds the key itself (`RegisterHotKey`). |
+| KDE Plasma | Nothing. The `GlobalShortcuts` portal binds it. |
+| GNOME | Nothing if `gnome-control-center` is installed. See [GNOME](#gnome). |
+| X11 | Nothing. Nyxov grabs the key directly. |
+| Hyprland | Add one line to your config. See [Hyprland](#hyprland). |
+| sway | Add one line to your config. See [sway](#sway). |
+| Anything else | See [other desktops](#other-desktops). |
 
----
+To change the key, click **Change shortcut** in Nyxov Settings. On KDE you can also do it in Plasma System Settings.
+
+If no key is bound, Nyxov shows "Save key not bound" and the bind line for your desktop. `nyxov doctor` shows the state of `GlobalShortcuts`.
+
+### GNOME
+
+GNOME already uses some of the usual keys, so Nyxov has other defaults there:
+
+| Action | GNOME | Everywhere else | GNOME uses that key for |
+| :--- | :--- | :--- | :--- |
+| Save a clip | `Alt+F9` | `Alt+F10` | Toggle maximization |
+| Buffer on or off | `Alt+F11` | `Alt+F8` | resize |
+| Recording on or off | `Alt+F12` | `Alt+F7` | move |
+
+- The portal binds the keys and needs `gnome-control-center`. Without it, bind `nyxov clip` in **Settings > Keyboard**.
+- If your save key clashes with a GNOME shortcut, the app footer and `nyxov doctor` warn you.
+- On Ubuntu 26.04 with GNOME 50 all three keys work through the portal.
+- Key bound but nothing happens? In our GNOME 51 test under another login manager than GDM, GNOME did not pass the key presses on. A shortcut that runs `nyxov clip` in **Settings > Keyboard** worked. See [known issues](../KNOWN_ISSUES.md#linux).
+
+### Hyprland
+
+Hyprland 0.57 and newer, in `hyprland.lua`:
+
+```lua
+hl.bind("ALT + F10", hl.dsp.global("io.github.spizganed.Nyxov:save-clip"))
+```
+
+Older versions, in `hyprland.conf`:
+
+```conf
+bind = ALT, F10, global, io.github.spizganed.Nyxov:save-clip
+```
+
+### sway
+
+sway has no `GlobalShortcuts` portal. Add this to your sway config:
+
+```conf
+bindsym Alt+F10 exec nyxov clip
+```
+
+### Other desktops
+
+Bind `nyxov clip` in the shortcut settings of your desktop.
+
+If it has none, set `evdev = true` under `[hotkey]` in `config.toml` and join the `input` group, so Nyxov can read `/dev/input/event*`.
 
 ## Configuration
 
-Nyxov reads `$XDG_CONFIG_HOME/nyxov/config.toml` (usually `~/.config/nyxov/config.toml`; on Windows `%APPDATA%\nyxov\config.toml`). Missing files or keys fall back to defaults. The **Settings** page in the app edits this same file.
+The **Settings** page edits this file. You can also edit it by hand:
+
+- Linux: `$XDG_CONFIG_HOME/nyxov/config.toml`, usually `~/.config/nyxov/config.toml`
+- Windows: `%APPDATA%\nyxov\config.toml`
+
+A missing file or key means the default.
 
 ```toml
 save_dir = "~/Videos/Nyxov"
@@ -179,6 +242,8 @@ monitor = "active"
 
 [hotkey]
 save_clip = "Alt+F10"
+# toggle_buffer = "Alt+F8"    # pause or resume the buffer
+# toggle_recording = "Alt+F7" # start or stop a full recording
 # save_last = "Alt+F6"     # optional: a second key that saves only the last seconds
 # save_last_seconds = 30
 # evdev = false            # optional: opt-in /dev/input/event* fallback
@@ -196,4 +261,30 @@ bitrate_kbps = 40000
 # nvidia_keep_p0 = false   # Linux, NVIDIA: skip the app profile that keeps the GPU in P0 (default true)
 ```
 
-GPU profiles in `profiles/gpus/` set the defaults for `buffer_seconds` and `[encode]`. Any omitted key inherits from the resolved profile; any key you set overrides it.
+The `[encode]` values above are examples. The defaults of `buffer_seconds` and `[encode]` come from the GPU profile in `profiles/gpus/`. A key you set wins over the profile.
+
+## What is tested
+
+"Container" means: install, run the daemon with a synthetic source, save, shrink and `nyxov doctor`. It does not cover capture on a real desktop.
+
+| System | Where | What we checked |
+| :--- | :--- | :--- |
+| Windows 11 | real PC, NVIDIA | recording and saved clips, see [BENCHMARKS.md](BENCHMARKS.md) |
+| CachyOS | real PC, NVIDIA | KDE Plasma, GNOME, Hyprland, sway and Cinnamon (X11); the `PKGBUILD` |
+| Ubuntu 26.04 | container, virtual machine with GNOME 50 | first start, the desktop's keys, next start without a dialog |
+| Ubuntu 24.04 | container, virtual machine with GNOME 46 and CPU encoding | screen-share dialog, desktop and microphone tracks, a saved clip, next start without the dialog |
+| Debian 12, 13 and testing, Ubuntu 25.10, Mint 22 | container | real desktop (not tested yet) |
+| Fedora 40 to 45 | container | real desktop (not tested yet) |
+| Arch | container | tarball and AppImage run |
+| EndeavourOS, Manjaro | nowhere | (not tested yet) |
+| Flatpak | nowhere | (not tested yet) |
+
+## Runtime dependencies
+
+Only for tarball installs and troubleshooting. The Windows installer, `.deb`, `.rpm`, `makepkg`, AppImage and Flatpak bring or install what they need.
+
+You need no FFmpeg package: it is bundled (`libavcodec-nyxov.so.63` and friends). These system libraries are still needed:
+
+- **Debian, Ubuntu:** `libpipewire-0.3-0t64` (`libpipewire-0.3-0` on Debian 12), `libasound2t64`, `libxkbcommon0`, `libxkbcommon-x11-0`, `libxcb1`, `libva2`, `libva-drm2`, `libdrm2`, `zlib1g`, `libfontconfig1`, `libfreetype6`, `libwayland-client0`, `xdg-desktop-portal`
+- **Fedora:** `pipewire-libs`, `alsa-lib`, `libva`, `libdrm`, `libxkbcommon`, `libxkbcommon-x11`, `libxcb`, `libwayland-client`, `fontconfig`, `freetype`, `xdg-desktop-portal`
+- **Arch, CachyOS, EndeavourOS:** `pipewire`, `libva`, `libxkbcommon`, `libxkbcommon-x11`, `xdg-desktop-portal`

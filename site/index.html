@@ -17,7 +17,7 @@
 <meta property="og:url" content="https://spizganed.github.io/nyxov/">
 <meta property="og:image" content="https://spizganed.github.io/nyxov/og.jpg">
 <meta property="og:image:width" content="1200">
-<meta property="og:image:height" content="793">
+<meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Nyxov — Open-Source Instant Replay Clip Recorder">
 <meta name="twitter:description" content="Free instant replay for Linux and Windows 11. Per-app audio tracks, no overlay, no account.">
@@ -50,51 +50,115 @@
 <label for="nav-toggle" class="nav-btn" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path class="l1" d="M4 7h16"/><path class="l2" d="M4 12h16"/><path class="l3" d="M4 17h16"/></svg></label>
 <nav class="nav" aria-label="Main">
 <a class="l" href="#features">Features</a>
+<a class="l" href="#benchmarks">Speed</a>
 <a class="l" href="#compare">Compare</a>
-<a class="l" href="#install">Install</a>
 <a class="l" href="faq.html">FAQ</a>
 <a class="l" href="https://github.com/spizganed/nyxov">GitHub</a>
+<a class="l get" href="#install">Download</a>
 </nav>
 </div></header>
 <!-- /site-header -->
 
 <main id="main">
-<div class="wrap">
-<div class="hero">
-<h1>Instant replay for Linux and Windows. <em>No overlay.</em></h1>
-<p class="lead">Nyxov keeps the last minute of your screen and sound in memory (up to 5 minutes). Press one key and it becomes a clip. Free, open source, and no account.</p>
-<p class="lead">Fast and light on every system: it uses each platform's own capture, audio and hardware encoders, without cutting features or a polished UI to get there.</p>
+<div class="hero"><div class="wrap">
+<h1>Clip it <em>after</em> it happened.</h1>
+<p class="lead">Nyxov keeps the last minute of your screen and sound in memory. Something great happens, you press a key, and it is a clip. Free and open source, for Linux and Windows 11.</p>
+<div class="demo" aria-hidden="true">
+<div class="tape"><i></i><b></b></div>
+<div class="scale"><span>a minute ago</span><span class="keys"><kbd>Alt</kbd><kbd>F10</kbd></span><span>now</span></div>
+</div>
 <div class="cta">
-<a class="btn p" id="dl-linux" href="https://github.com/spizganed/nyxov/releases/latest/download/nyxov-x86_64.AppImage"><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-linux"/></svg><span>Download for Linux (AppImage)</span></a>
+<a class="btn p" id="dl-linux" href="https://github.com/spizganed/nyxov/releases/latest/download/nyxov-x86_64.AppImage"><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-linux"/></svg><span>Download for Linux</span></a>
 <a class="btn p" id="dl-win" href="https://github.com/spizganed/nyxov/releases/latest/download/nyxov-windows-x64-setup.exe"><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-windows"/></svg><span>Download for Windows 11</span></a>
 </div>
-<p class="note"><a href="https://github.com/spizganed/nyxov/releases/latest" id="rel">Latest release on GitHub</a> · <a href="https://github.com/spizganed/nyxov/releases">Older versions</a> · MIT license · <a href="#install">Other install options</a> · <a href="https://ko-fi.com/spizganed">Support on Ko-fi</a></p>
-<div class="shot"><img src="library-oled.webp" width="1570" height="1038" alt="Nyxov clip library in the OLED theme"></div>
-</div>
-</div>
+<p class="note"><a href="https://github.com/spizganed/nyxov/releases/latest" id="rel">Latest release</a> · <a href="#install">deb, rpm, Arch and more</a> · <a href="https://ko-fi.com/spizganed">Support on Ko-fi</a></p>
+<div class="shot"><img src="library-oled.webp" width="1600" height="1000" fetchpriority="high" alt="The Nyxov library: a grid of game clips with search, filters and stars"></div>
+<ul class="facts">
+<li><strong>Nothing in your game</strong>No overlay, no injection, no hooks. A short sound tells you the clip is saved.</li>
+<li><strong>5 % of one CPU core</strong>The graphics card does the video work. <a href="#benchmarks">See the numbers</a>.</li>
+<li><strong>No account</strong>No telemetry and no ads. Your clips stay on your PC until you share one.</li>
+</ul>
+</div></div>
 
 <section id="features"><div class="wrap">
-<h2>Features</h2>
-<p class="sub">A ShadowPlay-style replay buffer that runs the same on Linux and Windows, written in Rust.</p>
-<div class="grid">
-<div class="card"><h3>Hardware encoding on any GPU</h3><p>NVIDIA (NVENC), AMD and Intel (AMD and Intel not tested yet). H.264, HEVC or AV1, with tuned defaults for your GPU.</p></div>
-<div class="card"><h3>Native capture, no injection</h3><p>PipeWire screen capture on Wayland, X11 capture, and Windows Graphics Capture on Windows by default (DXGI Desktop Duplication as a fallback). No DLL injection or hooks, so anti-cheat stays happy.</p></div>
-<div class="card"><h3>Per-app audio tracks</h3><p>Game, voice chat, mic and background apps each get their own track (PipeWire on Linux, WASAPI process loopback on Windows 11). Choose from 5 audio presets, exclude any app, and enable opt-in RNNoise mic noise suppression.</p></div>
-<div class="card"><h3>Flexible hotkeys &amp; RAM buffer</h3><p>Save with <code>Alt+F10</code> (<code>Alt+F9</code> on GNOME), any key, or mouse side buttons. Buffers in RAM by default to avoid SSD wear, with an optional Disk buffer in Settings.</p></div>
-<div class="card"><h3>Built-in editor</h3><p>16:9 player with filmstrip and waveform: trim, multi-part split, censor boxes (blur, color, or recolorable CENSORED tape), drag-to-crop/zoom, and slow-mo (0.25x–2x) with Undo and Redo. Untouched clips stream-copy cleanly.</p></div>
-<div class="card"><h3>Audio per track</h3><p>Mute any track or change its volume: turn the game down and your voice chat up. Nyxov remembers your levels.</p></div>
-<div class="card"><h3>Shrink and upload</h3><p>One click fits a clip into Discord's 20 MB (MP4, MKV or WebM), or pick any size. Nyxov steps the resolution down if the target is missed, and Replace Original swaps in the shrunk file. Get a Litterbox, Catbox or Gofile link with no account, or copy the clip and paste it.</p></div>
-<div class="card"><h3>Library</h3><p>A grid of clips grouped by day, with search, filters, sorting, stars, rename and batch delete. Opens faster from the tray.</p></div>
-<div class="card"><h3>Local-first</h3><p>No account, no telemetry, no ads. It uses the network for a daily update check against GitHub (you can turn it off) and for uploads you start. Updates are verified with an Ed25519 signature before they install.</p></div>
-<div class="card"><h3>Themes and languages</h3><p>OLED (default), Dark and Light themes with your accent colour, a 5-category Settings, 18 languages, a tray icon and a setup wizard.</p></div>
-<div class="card"><h3>CLI</h3><p>Drive Nyxov from scripts and compositor keybinds with <code>nyxov clip</code>. Bug reports: Settings, System &amp; About, Copy report.</p></div>
+<h2>From “did you see that” to a link</h2>
+<p class="sub">Everything between the moment and your friends, in one app.</p>
+<div class="row wide">
+<div class="txt"><h3>Cut it down to the good part</h3>
+<p>Trim the ends, split out the boring middle, crop in, slow it down. Blur a name or put a CENSORED tape over it. Undo takes back any step you do not like.</p><p>If you only trim, the video is copied as it is wherever possible, so it does not lose quality.</p></div>
+<div class="pic"><img src="editor-oled.webp" width="1920" height="1200" loading="lazy" decoding="async" alt="The Nyxov editor: video, filmstrip timeline with the cut, and volume sliders for game, voice, music and mic"></div>
 </div>
-<div class="shot"><img src="editor-oled.webp" width="1570" height="1038" loading="lazy" decoding="async" alt="Nyxov clip editor with trim and per-app audio tracks"></div>
+<div class="row ">
+<div class="txt"><h3>Game down, friends up</h3>
+<p>Every app gets its own audio track, and so does your mic. Change the mix after the clip is saved, or mute voice chat for a clean version.</p><p>Want music left out for good? Exclude the app once and it never lands in a clip.</p></div>
+<div class="pic"><img src="tracks.webp" width="408" height="475" loading="lazy" decoding="async" alt="Four audio tracks: game at 100 %, voice at 145 %, music at 32 %, mic at 100 %"></div>
+</div>
+<div class="row flip">
+<div class="txt"><h3>Fits in Discord</h3>
+<p>One click shrinks a clip to 20 MB, or to any size you set. Paste it right into the chat.</p><p>Too big for that? Get a link from Litterbox, Catbox or Gofile, no account needed.</p></div>
+<div class="pic"><img src="share.webp" width="522" height="628" loading="lazy" decoding="async" alt="The Save and Share dialog with the 20 MB Discord preset picked"></div>
+</div>
+<div class="row wide">
+<div class="txt"><h3>Looks the way you like it</h3>
+<p>OLED black, dark or light, with your own accent colour. In 18 languages, with a short setup that picks good defaults for your graphics card.</p></div>
+<div class="pic"><img src="library-light.webp" width="1600" height="900" loading="lazy" decoding="async" alt="The library in the light theme"></div>
+</div>
+<div class="more">
+<h3>Also in there</h3>
+<ul>
+<li><strong>Any key you want</strong>A combo, a single key or a mouse side button.</li>
+<li><strong>Full recordings</strong>Start and stop with a key, for when a minute is not enough.</li>
+<li><strong>Up to 5 minutes back</strong>Pick 15 seconds to 5 minutes, or type your own length.</li>
+<li><strong>Only one game</strong>Let the replay run only while the apps you pick are open.</li>
+<li><strong>Sorted by game</strong>Clips know which game they came from. Search, filter and star them.</li>
+<li><strong>Mic noise suppression</strong>Built in, off until you turn it on.</li>
+<li><strong>Light when closed</strong>The window is its own process. Close it and only the small recorder stays in the tray.</li>
+<li><strong>Command line</strong><code>nyxov clip</code> for scripts and window managers.</li>
+</ul>
+</div>
+</div></section>
+
+<section id="benchmarks"><div class="wrap">
+<h2>What it costs your game</h2>
+<p class="sub">Recording is never free, so we measured it: Counter-Strike 2, next to OBS with the same settings. Shorter is better.</p>
+<!-- BENCH:START -->
+<div class="panels">
+<div class="panel"><h3>Linux</h3>
+<p class="metric">FPS lost</p><dl class="bars">
+<div class="me"><dt>Nyxov</dt><dd><i style="width:67%"></i></dd><dd>10.0 %</dd></div>
+<div><dt>OBS</dt><dd><i style="width:100%"></i></dd><dd>15.0 %</dd></div>
+</dl>
+<p class="metric">CPU, share of one core</p><dl class="bars">
+<div class="me"><dt>Nyxov</dt><dd><i style="width:11%"></i></dd><dd>5 %</dd></div>
+<div><dt>OBS</dt><dd><i style="width:100%"></i></dd><dd>46 %</dd></div>
+</dl>
+<p class="metric">Memory</p><dl class="bars">
+<div class="me"><dt>Nyxov</dt><dd><i style="width:66%"></i></dd><dd>389 MB</dd></div>
+<div><dt>OBS</dt><dd><i style="width:100%"></i></dd><dd>590 MB</dd></div>
+</dl>
+<p class="fine">Without a recorder: 232.2 FPS.</p></div>
+<div class="panel"><h3>Windows 11</h3>
+<p class="metric">FPS lost</p><dl class="bars">
+<div class="me"><dt>Nyxov</dt><dd><i style="width:95%"></i></dd><dd>8.7 %</dd></div>
+<div><dt>OBS</dt><dd><i style="width:100%"></i></dd><dd>9.2 %</dd></div>
+</dl>
+<p class="metric">CPU, share of one core</p><dl class="bars">
+<div class="me"><dt>Nyxov</dt><dd><i style="width:38%"></i></dd><dd>4-5 %</dd></div>
+<div><dt>OBS</dt><dd><i style="width:100%"></i></dd><dd>12 %</dd></div>
+</dl>
+<p class="metric">Memory</p><dl class="bars">
+<div class="me"><dt>Nyxov</dt><dd><i style="width:87%"></i></dd><dd>472 MB</dd></div>
+<div><dt>OBS</dt><dd><i style="width:100%"></i></dd><dd>544 MB</dd></div>
+</dl>
+<p class="fine">Without a recorder: 360.5 FPS.</p></div>
+</div>
+<!-- BENCH:END -->
+<p class="fine">Ryzen 5 5600X, RTX 2060, 1080p, medium settings. Both record HEVC on the graphics card with a 30 second replay and sit in the tray. The open Nyxov window adds about 120 MB on Windows. On Windows the FPS difference is a tie. <a href="https://github.com/spizganed/nyxov/blob/main/docs/BENCHMARKS.md">All numbers and how we measure</a>.</p>
 </div></section>
 
 <section id="compare"><div class="wrap">
-<h2>How Nyxov compares</h2>
-<p class="sub">Looking for a ShadowPlay alternative, a Medal.tv alternative or a SteelSeries GG Moments alternative that also runs on Linux? A short, fair comparison. A dash means unknown or it depends.</p>
+<h2>Next to the others</h2>
+<p class="sub">Looking for a ShadowPlay, Medal.tv or SteelSeries Moments alternative that also runs on Linux? The short version:</p>
 <div class="tw"><table>
 <thead><tr><th scope="col"></th><th scope="col" class="me">Nyxov</th><th scope="col">SteelSeries GG / Moments</th><th scope="col">Medal.tv</th><th scope="col">NVIDIA App (ShadowPlay)</th><th scope="col">OBS Studio</th></tr></thead>
 <tbody>
@@ -107,70 +171,56 @@
 <tr><td>Per-app audio tracks</td><td class="me">Built in</td><td>Game, chat and mic only</td><td>Game, mic and Discord only</td><td>Game and mic only</td><td>Manual source setup</td></tr>
 <tr><td>Instant replay out of the box</td><td class="me">Yes</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Replay buffer, manual setup</td></tr>
 </tbody></table></div>
-<p class="fine">Based on Nyxov's README and public information about each product. Other tools change over time, so check their sites. Corrections welcome on <a href="https://github.com/spizganed/nyxov/issues">GitHub</a>.</p>
-</div></section>
-
-<section id="benchmarks"><div class="wrap">
-<h2>Benchmarks</h2>
-<p class="sub">In-game FPS, CPU and memory cost against other recorders, on the same PC and game on Windows and Linux. <a href="https://github.com/spizganed/nyxov/blob/main/docs/BENCHMARKS.md">How we measure and keep it fair</a>. <a href="https://github.com/spizganed/nyxov/blob/main/docs/OPTIMIZATIONS.md">What we optimized and dropped</a>.</p>
-<!-- BENCH:START -->
-<p style="margin:0 0 12px">In-game FPS cost of each recorder while its replay buffer runs. Test PC: Ryzen 5 5600X, RTX 2060, 16 GB RAM, 1080p. Counter-Strike 2, "CS2 FPS BENCHMARK DUST2" workshop map (fixed flythrough), Medium, uncapped FPS. Nyxov and OBS use the same settings: HEVC NVENC, CQP 22, p5, 2 B-frames, 30 s buffer, Opus, MKV. CPU is the share of one core.</p>
-<div class="shot" style="margin-top:20px"><img src="charts/fps-cost-dark.svg" width="720" loading="lazy" alt="In-game FPS cost vs no recorder: Windows 11 CS2 Nyxov 0.2.0 -8.7% (1% low -13.9%) vs OBS 33 -9.2% (-13.8%); Linux CS2 Nyxov 0.2.0 -10.0% (-9.0%) vs OBS 33 -15.0% (-13.5%); older Valorant round Medal.tv -5.9%, NVIDIA App -6.7%, OBS 33 -10.9%, SteelSeries GG Moments -18.2%"></div>
-<p class="fine"><a href="https://github.com/spizganed/nyxov/blob/main/docs/BENCHMARKS.md#results">Exact numbers and method</a>. Windows no recorder: 360.5 FPS (1% low 163.4). Linux no recorder: 232.2 FPS (1% low 99.6). Older Valorant round (v0.1.0, Windows 11): no recorder 463 FPS; Game Bar not measured.</p>
-<div class="shot" style="margin-top:24px"><img src="charts/recorder-cpu-dark.svg" width="720" loading="lazy" alt="Recorder CPU (% of one core): Windows 11 CS2 Nyxov 0.2.0 4-5% vs OBS 33 12%; Linux CS2 Nyxov 0.2.0 5% vs OBS 33 46%; older Valorant round NVIDIA App 6%, SteelSeries GG Moments 12%, OBS 33 20%, Medal.tv 27%"></div>
-<p class="fine"><a href="https://github.com/spizganed/nyxov/blob/main/docs/BENCHMARKS.md#results">Exact numbers and method</a>. On Windows both capture through Windows.Graphics.Capture and encode on NVENC, so FPS cost is the same; Nyxov uses less than half the CPU. On Linux both capture through the screen-sharing portal.</p>
-<div class="shot" style="margin-top:24px"><img src="charts/recorder-ram-dark.svg" width="720" loading="lazy" alt="Recorder peak RAM: Windows 11 CS2 (private) Nyxov 0.2.0 472 MB vs OBS 33 544 MB; Linux CS2 (PSS) Nyxov 0.2.0 389 MB vs OBS 33 590 MB; older Valorant round OBS 33 495 MB, NVIDIA App 892 MB, Medal.tv 1525 MB, SteelSeries GG Moments 1897 MB"></div>
-<p class="fine"><a href="https://github.com/spizganed/nyxov/blob/main/docs/BENCHMARKS.md#results">Exact numbers and method</a>. Saving a clip mid-run costs no measurable FPS.</p>
-<h3 style="margin-top:32px">Player CPU (Linux)</h3>
-<div class="shot" style="margin-top:16px"><img src="charts/player-history-dark.svg" width="720" loading="lazy" alt="Nyxov Linux player CPU over time (1080p60 H.264 window, NVDEC): 30% -> 21% -> 12.7% -> 11.4% -> 7.7% -> 6.5% -> GPU-to-GPU 5.0%, vs mpv 0.41 at 3%"></div>
-<p class="fine"><a href="https://github.com/spizganed/nyxov/blob/main/docs/BENCHMARKS.md#player-cost-linux">Exact numbers and method</a>.</p>
-<div class="shot" style="margin-top:24px"><img src="charts/player-modes-dark.svg" width="720" loading="lazy" alt="Linux player CPU by mode: 1080p H.264 window 6.5% CPU-copy vs 5.0% GPU-to-GPU vs 3% mpv; 1080p H.264 full screen 11.5% vs 4.9% vs 3%; 1440p HEVC window 6.7% vs 5.3% vs 3%; 1440p HEVC full screen 13.7% vs 5.1%"></div>
-<p class="fine"><a href="https://github.com/spizganed/nyxov/blob/main/docs/BENCHMARKS.md#player-cost-linux">Exact numbers and method</a>.</p>
-<!-- BENCH:END -->
+<p class="fine">From public information about each product, and those change. Something wrong? <a href="https://github.com/spizganed/nyxov/issues">Tell us</a>.</p>
 </div></section>
 
 <section id="install"><div class="wrap">
-<h2>Install</h2>
-<p class="sub">Click the file for your system to download it. Both update themselves from inside the app. <a href="https://github.com/spizganed/nyxov/releases">All files and older versions</a>.</p>
-<p class="fine">Direct links point to the latest release (<a href="https://github.com/spizganed/nyxov/releases">older versions</a>).</p>
-<div class="tw"><table class="install-tbl">
-<thead><tr><th scope="col">System</th><th scope="col">Download</th><th scope="col">Install</th></tr></thead>
-<tbody>
-<tr><td><span class="distro-inline"><svg class="ico" width="16" height="16" aria-hidden="true"><use href="#i-windows"/></svg> Windows 11</span></td><td><a class="nowrap" href="https://github.com/spizganed/nyxov/releases/latest/download/nyxov-windows-x64-setup.exe"><code>nyxov-windows-x64-setup.exe</code></a></td><td>Run the installer</td></tr>
-<tr><td><div class="sys"><span class="distro-inline"><svg class="ico" width="16" height="16" aria-hidden="true"><use href="#i-linux"/></svg> Linux (recommended)</span><span class="icons-row"><svg class="ico" width="16" height="16" aria-hidden="true"><use href="#i-appimage"/></svg> AppImage</span></div></td><td><a class="nowrap" href="https://github.com/spizganed/nyxov/releases/latest/download/nyxov-x86_64.AppImage"><code>nyxov-x86_64.AppImage</code></a></td><td><code class="nowrap">chmod +x nyxov-*.AppImage &amp;&amp; ./nyxov-*.AppImage</code></td></tr>
-<tr><td><div class="sys"><span class="icons-row"><span class="distro-inline"><svg class="ico" width="16" height="16" aria-hidden="true"><use href="#i-debian"/></svg> Debian 12 / 13 / testing</span><span class="distro-inline"><svg class="ico" width="16" height="16" aria-hidden="true"><use href="#i-ubuntu"/></svg> Ubuntu 24.04, 25.10 &amp; 26.04</span><span class="distro-inline"><svg class="ico" width="16" height="16" aria-hidden="true"><use href="#i-linuxmint"/></svg> Linux Mint 22</span></span></div></td><td><a class="nowrap" href="https://github.com/spizganed/nyxov/releases/latest/download/nyxov_amd64.deb"><code>nyxov_amd64.deb</code></a></td><td><code class="nowrap">sudo apt install ./nyxov_amd64.deb</code></td></tr>
-<tr><td><span class="distro-inline"><svg class="ico" width="16" height="16" aria-hidden="true"><use href="#i-fedora"/></svg> Fedora 40 to 45</span></td><td><a class="nowrap" href="https://github.com/spizganed/nyxov/releases/latest/download/nyxov.x86_64.rpm"><code>nyxov.x86_64.rpm</code></a></td><td><code class="nowrap">sudo dnf install ./nyxov.x86_64.rpm</code></td></tr>
-</tbody></table></div>
-<p class="fine">The Linux packages bundle their own FFmpeg. They need glibc 2.36 or newer and PipeWire 0.3.65 or newer. Ubuntu 22.04 and Linux Mint 21 are too old. Packages are not in distribution repositories, so your system updater will not update them.</p>
-<p class="distro-line"><span class="distro-inline"><svg class="ico" width="16" height="16" aria-hidden="true"><use href="#i-archlinux"/></svg> Arch</span>, <span class="distro-inline"><svg class="ico" width="16" height="16" aria-hidden="true"><use href="#i-cachyos"/></svg> CachyOS</span>, <span class="distro-inline"><svg class="ico" width="16" height="16" aria-hidden="true"><use href="#i-endeavouros"/></svg> EndeavourOS</span> and <span class="distro-inline"><svg class="ico" width="16" height="16" aria-hidden="true"><use href="#i-manjaro"/></svg> Manjaro</span> build a native package from the latest release:</p>
-<pre><code>mkdir -p ~/nyxov-pkg &amp;&amp; cd ~/nyxov-pkg &amp;&amp; curl -fLo PKGBUILD https://github.com/spizganed/nyxov/releases/latest/download/nyxov.PKGBUILD &amp;&amp; makepkg -si</code></pre>
-<p>More options (<span class="distro-inline"><svg class="ico" width="16" height="16" aria-hidden="true"><use href="#i-flatpak"/></svg> Flatpak</span> build, tarball, save key per desktop, <code>config.toml</code>): <a href="https://github.com/spizganed/nyxov/blob/main/docs/INSTALL.md">docs/INSTALL.md</a>. Questions: <a href="faq.html">FAQ</a>.</p>
-
-<h3 style="margin-top:36px">CLI reference</h3>
-<p class="sub" style="margin-bottom:0">Clips go to <code>Videos/Nyxov</code> in your home folder. Run these from a terminal or PowerShell.</p>
-<pre><code>nyxov clip                          # save the buffer as a clip
-nyxov status                        # show daemon status
-nyxov pause                         # stop buffering
-nyxov resume                        # start buffering again
-nyxov shrink clip.mkv --target 25   # shrink a clip to 25 MB or less
-nyxov doctor                        # print a paste-ready system report
-nyxov doctor --report               # add logs, config and newest clip info for a bug report
-nyxov ui                            # open the desktop app
-nyxov daemon                        # run the daemon in this process
-nyxov quit                          # stop the daemon</code></pre>
-<p class="fine">On Wayland, bind <code>nyxov clip</code> in your compositor if your desktop has no GlobalShortcuts portal (sway, for example: <code>bindsym Alt+F10 exec nyxov clip</code>).</p>
+<h2>Get Nyxov</h2>
+<p class="sub">The Windows installer and the AppImage update themselves from inside the app.</p>
+<div class="get-grid">
+<div class="card"><h3><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-windows"/></svg> Windows 11</h3>
+<p>Run the installer. It needs no admin rights.</p>
+<a class="btn p" href="https://github.com/spizganed/nyxov/releases/latest/download/nyxov-windows-x64-setup.exe">Download installer</a></div>
+<div class="card"><h3><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-linux"/></svg> Any Linux</h3>
+<p>One file. Make it executable and start it.</p>
+<a class="btn p" href="https://github.com/spizganed/nyxov/releases/latest/download/nyxov-x86_64.AppImage">Download AppImage</a>
+<pre><code>chmod +x nyxov-*.AppImage
+./nyxov-*.AppImage</code></pre></div>
+<div class="card"><h3><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-debian"/></svg><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-ubuntu"/></svg><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-linuxmint"/></svg> Debian, Ubuntu, Mint</h3>
+<p>Debian 12 and newer, Ubuntu 24.04 to 26.04, Mint 22.</p>
+<a class="btn" href="https://github.com/spizganed/nyxov/releases/latest/download/nyxov_amd64.deb">Download .deb</a>
+<pre><code>sudo apt install ./nyxov_amd64.deb</code></pre></div>
+<div class="card"><h3><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-fedora"/></svg> Fedora</h3>
+<p>Fedora 40 to 45. No RPM Fusion needed.</p>
+<a class="btn" href="https://github.com/spizganed/nyxov/releases/latest/download/nyxov.x86_64.rpm">Download .rpm</a>
+<pre><code>sudo dnf install ./nyxov.x86_64.rpm</code></pre></div>
+<div class="card full"><h3><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-archlinux"/></svg><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-cachyos"/></svg><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-endeavouros"/></svg><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-manjaro"/></svg> Arch, CachyOS, EndeavourOS, Manjaro</h3>
+<p>Builds a normal pacman package from the latest release. Run it again to update (not tested yet).</p>
+<pre><code>mkdir -p ~/nyxov-pkg &amp;&amp; cd ~/nyxov-pkg
+curl -fLo PKGBUILD https://github.com/spizganed/nyxov/releases/latest/download/nyxov.PKGBUILD
+makepkg -si</code></pre></div>
+</div>
+<div class="tested">
+<h3>What we tested</h3>
+<ul>
+<li><strong>Graphics cards:</strong> one, an NVIDIA RTX 2060. AMD and Intel are built in but not tested yet. Without a supported card Nyxov records on the CPU.</li>
+<li><strong>Linux desktops:</strong> KDE Plasma, GNOME, Hyprland, sway and Cinnamon.</li>
+<li><strong>Linux needs</strong> glibc 2.36 and PipeWire 0.3.65 or newer. Ubuntu 22.04 and Mint 21 are too old.</li>
+</ul>
+<p>On Hyprland and sway you add <a href="https://github.com/spizganed/nyxov/blob/main/docs/INSTALL.md#save-key-per-desktop">one line for the save key</a>. Flatpak, tarball and settings file: <a href="https://github.com/spizganed/nyxov/blob/main/docs/INSTALL.md">install guide</a>. Anything else: <a href="faq.html">FAQ</a> and <a href="https://github.com/spizganed/nyxov/blob/main/KNOWN_ISSUES.md">known issues</a>.</p>
+</div>
 </div></section>
 </main>
 
 <!-- site-footer -->
 <footer><div class="wrap">
-<p>Nyxov is <a href="https://github.com/spizganed/nyxov/blob/main/LICENSE">MIT licensed</a>. The Windows installer and the Linux packages bundle FFmpeg (GPL). Platform and distro icons from <a href="https://github.com/simple-icons/simple-icons">Simple Icons</a> (CC0).</p>
-<p class="flinks"><a href="faq.html">FAQ</a> · <a href="https://ko-fi.com/spizganed">Ko-fi</a> · <a href="https://github.com/spizganed/nyxov">Source</a> · <a href="https://github.com/spizganed/nyxov/releases">Releases</a> · <a href="https://github.com/spizganed/nyxov/issues">Issues</a> · <a href="https://github.com/spizganed/nyxov/blob/main/SECURITY.md">Security</a> · <a href="https://github.com/spizganed/nyxov/blob/main/CONTRIBUTING.md">Contributing</a> · <a href="https://github.com/spizganed/nyxov/blob/main/docs/OPTIMIZATIONS.md#help-wanted">Help make it faster</a></p>
+<p class="flinks"><a href="faq.html">FAQ</a> <a href="https://github.com/spizganed/nyxov">Source</a> <a href="https://github.com/spizganed/nyxov/releases">All releases</a> <a href="https://github.com/spizganed/nyxov/issues">Report a bug</a> <a href="https://github.com/spizganed/nyxov/blob/main/CONTRIBUTING.md">Contribute</a> <a href="https://github.com/spizganed/nyxov/blob/main/SECURITY.md">Security</a> <a href="https://ko-fi.com/spizganed">Ko-fi</a></p>
+<p>Nyxov is <a href="https://github.com/spizganed/nyxov/blob/main/LICENSE">MIT licensed</a>. The downloads include FFmpeg (GPL). System icons from <a href="https://github.com/simple-icons/simple-icons">Simple Icons</a> (CC0).</p>
 </div></footer>
 <!-- /site-footer -->
 <script>
 (function(){var u=(navigator.userAgentData&&navigator.userAgentData.platform)||navigator.userAgent,w=/Win/i.test(u),l=/Linux|X11/i.test(u)&&!/Android/i.test(u);if(w||l){var a=document.getElementById(w?"dl-win":"dl-linux"),c=a&&a.parentNode;if(c)c.insertBefore(a,c.firstChild)}})();
-fetch("https://api.github.com/repos/spizganed/nyxov/releases/latest").then(function(r){return r.ok?r.json():null}).then(function(j){if(j&&j.tag_name)document.getElementById("rel").textContent="Latest release: "+j.tag_name}).catch(function(){});
+fetch("https://api.github.com/repos/spizganed/nyxov/releases/latest").then(function(r){return r.ok?r.json():null}).then(function(j){if(j&&j.tag_name)document.getElementById("rel").textContent="Version "+j.tag_name.replace(/^v/,"")}).catch(function(){});
 </script>
 </body>
 </html>

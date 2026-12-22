@@ -46,7 +46,6 @@ md = markdown.Markdown(
 faq = re.sub(r"^ {2,3}(?=[-*+] |\d+\. )", "    ", (ROOT / "FAQ.md").read_text(encoding="utf-8"), flags=re.M)
 body = md.convert(faq)
 body = re.sub(r'(href=)"([^"]*)"', fix_link, body)
-body = body.replace("<p><strong>TL;DR:", '<p class="tldr"><strong>TL;DR:')
 
 title = "Nyxov FAQ"
 desc = "Answers about Nyxov, the open-source instant replay recorder for Linux and Windows 11."
@@ -69,7 +68,7 @@ page = f"""<!doctype html>
 <meta property="og:url" content="{SITE}faq.html">
 <meta property="og:image" content="{SITE}og.jpg">
 <meta property="og:image:width" content="1200">
-<meta property="og:image:height" content="793">
+<meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="{title}">
 <meta name="twitter:description" content="{html.escape(desc)}">
