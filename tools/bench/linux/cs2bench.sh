@@ -22,6 +22,8 @@ declare -A n VAR=(
   [midsave]="nyxov --midsave 40"
   [delay0]="nyxov --env NYXOV_NVENC=delay=0"
   [nv12]="nyxov --env NYXOV_NV12=1"
+  [bf0]="nyxov --env NYXOV_NVENC=bf=0"
+  [taq0]="nyxov --env NYXOV_NVENC=temporal-aq=0"
   [nvenc]="nyxov --env NYXOV_NVENC=preset=p4,temporal-aq=0,bf=0"
   [prio]="nyxov --env NYXOV_PRIO=capture=10,encode=10"
   [none3]="none --audio-apps 3"

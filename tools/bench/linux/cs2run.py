@@ -5,6 +5,7 @@ between "VProfLite started" and "FPS: Avg=", saves a clip, stops everything. App
 Needs env.sh sourced and guard.sh clean done. Steam must be running."""
 import argparse, csv, json, os, re, subprocess as sp, time
 B = os.path.expanduser("~/nyxov-bench")
+NX = os.environ.get("BIN") or f"{B}/bin"  # dir with nyxov + nyxov-daemon
 LOG = os.path.expanduser("~/.local/share/Steam/steamapps/common/Counter-Strike Global Offensive/game/csgo/console.log")
 ap = argparse.ArgumentParser(); ap.add_argument("app"); ap.add_argument("tag")
 ap.add_argument("--csv", default=f"{B}/results/cs2.csv")
@@ -33,6 +34,14 @@ def ticks(p):
 def pss(pids):
     out = sh("sudo -n cat " + " ".join(f"/proc/{p}/smaps_rollup" for p in pids) + " 2>/dev/null")
     return sum(int(l.split()[1]) for l in out.splitlines() if l.startswith("Pss:")) / 1024
+def vram(pids):
+    # Per-process "Used GPU Memory" (MiB) from nvidia-smi, summed over pids.
+    tot, cur = 0, None
+    for l in sh("nvidia-smi -q -d PIDS").splitlines():
+        k, _, v = l.partition(":"); k, v = k.strip(), v.strip()
+        if k == "Process ID": cur = int(v)
+        elif k == "Used GPU Memory" and cur in pids and v.split()[0].isdigit(): tot += int(v.split()[0])
+    return tot
 def gpu():
     v = sh("nvidia-smi --query-gpu=temperature.gpu,utilization.gpu,utilization.encoder,clocks.mem,pstate --format=csv,noheader,nounits").split(",")
     return [float(x) for x in v[:4]] + [v[4].strip()]
@@ -65,7 +74,7 @@ if a.app == "nyxov":
     os.makedirs(f"{RUN}/rt", mode=0o700, exist_ok=True)
     renv = dict(env, XDG_CONFIG_HOME=cfg, XDG_STATE_HOME=f"{RUN}/state", XDG_RUNTIME_DIR=f"{RUN}/rt")
     renv.update(kv.split("=", 1) for kv in a.env)
-    proc = sp.Popen([f"{B}/bin/nyxov-daemon"], env=renv, stdout=open(f"{RUN}/app.log", "w"), stderr=sp.STDOUT)
+    proc = sp.Popen([f"{NX}/nyxov-daemon"], env=renv, stdout=open(f"{RUN}/app.log", "w"), stderr=sp.STDOUT)
 elif a.app == "obs":
     ini = os.path.expanduser("~/.config/obs-studio/basic/profiles/Bench/basic.ini"); t = open(ini).read()
     open(ini, "w").write(re.sub(r'(?m)^RecFilePath=.*$', f'RecFilePath={OUT}', t))
@@ -94,7 +103,7 @@ def new_log():
             else: f.seek(start)
             return f.read().decode(errors="replace")
     except OSError: return ""
-last, acc, mem, temps, gutil, enc, memclk, pst = {}, 0, [], [], [], [], [], []
+last, acc, mem, vmem, temps, gutil, enc, memclk, pst = {}, 0, [], [], [], [], [], [], []
 def threads(pid):
     out = {}
     try:
@@ -117,14 +126,14 @@ while time.time() < t_end:
         started = time.time(); th0 = threads(proc.pid) if proc else None
     if started is None: continue
     if a.midsave and a.app == "nyxov" and not midsaved and time.time() - started >= a.midsave:
-        sp.run([f"{B}/bin/nyxov", "clip"], env=renv, capture_output=True, timeout=60); midsaved = time.time()
+        sp.run([f"{NX}/nyxov", "clip"], env=renv, capture_output=True, timeout=60); midsaved = time.time()
     for p in (tree(proc.pid) if proc else ()):
         v = ticks(p)
         if v is None: continue
         if p in last: acc += v - last[p]
         last[p] = v
     g = gpu(); temps.append(g[0]); gutil.append(g[1]); enc.append(g[2]); memclk.append(g[3]); pst.append(g[4])
-    if proc and i % 10 == 0: mem.append(pss(tree(proc.pid)))
+    if proc and i % 10 == 0: t = set(tree(proc.pid)); mem.append(pss(t)); vmem.append(vram(t))
     i += 1
 win = time.time() - started if started else 0
 if proc and th0:
@@ -137,7 +146,7 @@ if proc and th0:
 save = ""
 if proc and res:
     if a.app == "nyxov":
-        r = sp.run([f"{B}/bin/nyxov", "clip"], env=renv, capture_output=True, text=True, timeout=60)
+        r = sp.run([f"{NX}/nyxov", "clip"], env=renv, capture_output=True, text=True, timeout=60)
         save = f"rc={r.returncode}"
     elif a.app == "obs":
         from websockets.sync.client import connect
@@ -153,7 +162,7 @@ if proc and res:
         sizes = now
 time.sleep(2)  # back to the menu
 if proc:
-    if a.app == "nyxov": sp.run([f"{B}/bin/nyxov", "quit"], env=renv, capture_output=True, timeout=30)
+    if a.app == "nyxov": sp.run([f"{NX}/nyxov", "quit"], env=renv, capture_output=True, timeout=30)
     else: proc.terminate()
     try: proc.wait(timeout=20)
     except sp.TimeoutExpired: proc.kill(); proc.wait()
@@ -161,10 +170,11 @@ for g in gens: g.terminate()
 row = dict(tag=a.tag, app=a.app, env=" ".join(a.env) + (" software" if a.software else ""), audio_apps=a.audio_apps, split=a.split or "", time=time.strftime("%F %T"),
            avg=res[0] if res else "", p1=res[1] if res else "",
            app_cpu_pct=round(100 * acc / TCK / win, 1) if proc and win else "",
-           pss_mb=round(max(mem), 0) if mem else "", gpu_util=round(sum(gutil) / len(gutil), 1) if gutil else "",
+           pss_mb=round(max(mem), 0) if mem else "", vram_mb=max(vmem) if vmem else "", gpu_util=round(sum(gutil) / len(gutil), 1) if gutil else "",
            nvenc_util=round(sum(enc) / len(enc), 1) if enc else "", temp_max=max(temps) if temps else "",
            mem_clk_avg=round(sum(memclk) / len(memclk)) if memclk else "", p0_share=round(pst.count("P0") / len(pst), 2) if pst else "",
-           window_s=round(win, 1), clips=len(os.listdir(OUT)), save=save)
+           window_s=round(win, 1), clips=len(os.listdir(OUT)), save=save,
+           clip_mb=round(sum(os.path.getsize(f"{OUT}/{c}") for c in os.listdir(OUT)) / 1e6, 1))
 new = not os.path.exists(a.csv)
 with open(a.csv, "a", newline="") as f:
     w = csv.DictWriter(f, fieldnames=list(row)); new and w.writeheader(); w.writerow(row)
