@@ -93,11 +93,36 @@ fn sync_file(path: &Path, want: Option<&str>) -> io::Result<bool> {
     Ok(true)
 }
 
+#[cfg(target_os = "linux")]
+/// Ask the desktop to start the daemon at login, or to stop doing that.
+fn request_background(autostart: bool) -> zbus::Result<()> {
+    use zbus::zvariant::Value;
+    let options = std::collections::HashMap::from([
+        ("autostart", Value::from(autostart)),
+        ("commandline", Value::from(vec!["nyxov", "daemon"])),
+    ]);
+    crate::files::portal(
+        "org.freedesktop.portal.Background",
+        "RequestBackground",
+        &("", options),
+    )
+    .map(drop)
+}
+
 #[cfg(not(target_os = "windows"))]
 /// `reconcile` with the real environment. Logs a failure.
 pub fn apply(enabled: bool) {
-    // Flatpak needs the Background portal for this. Not done yet.
-    if std::env::var_os("FLATPAK_ID").is_some() {
+    // A Flatpak cannot write the entry: the Background portal does it.
+    #[cfg(target_os = "linux")]
+    if crate::update::in_flatpak() {
+        // Off the UI thread: the portal can take a moment to start.
+        let _ = std::thread::Builder::new()
+            .name("nyxov-ui-portal".into())
+            .spawn(move || {
+                if let Err(e) = request_background(enabled) {
+                    log::warn!("autostart through the portal: {e}");
+                }
+            });
         return;
     }
     // `config.toml` is `<config home>/nyxov/config.toml`.
