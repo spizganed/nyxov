@@ -185,6 +185,8 @@ Yes, by default, on its own **Mic** track. You can mute it later without touchin
 
 To never record it, turn off **Record microphone** in Settings > Audio.
 
+From the next release on, Nyxov warns you when your microphone does not work, for example because the Windows privacy settings block it (not tested yet).
+
 ### Can I record only one app's sound?
 
 Yes. Each app gets its own track, so you can mute the rest in the editor or change their volume.

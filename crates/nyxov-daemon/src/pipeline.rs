@@ -43,7 +43,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver as FrameRx, RecvTimeoutError, Sender as FrameTx, TrySendError};
-use nyxov_audio::{AudioCapture, AudioChunk, Mixer, RoutingRules, Track};
+use nyxov_audio::{AudioCapture, AudioChunk, MicStatus, Mixer, RoutingRules, Track};
 pub use nyxov_capture::Cancel;
 #[cfg(target_os = "linux")]
 use nyxov_capture::DmaBufFormats;
@@ -142,6 +142,8 @@ struct Flags {
     failed: AtomicBool,
     /// The user stopped the screen share. A new start would ask again.
     share_ended: AtomicBool,
+    /// The microphone of the running audio capture.
+    mic: Mutex<MicStatus>,
     /// Frames dropped before the encoder, by cause (see [`DROP_CAUSES`]).
     /// The capture backend counts its own drops.
     acquire_timeout: AtomicU64,
@@ -351,6 +353,10 @@ impl Pipeline {
     /// share. The owner must not start again by itself.
     pub fn share_ended(&self) -> bool {
         self.flags.share_ended.load(Ordering::Relaxed)
+    }
+
+    pub fn mic_status(&self) -> MicStatus {
+        *lock(&self.flags.mic)
     }
 
     /// Dropped video frames: before the encoder and in the capture backend.

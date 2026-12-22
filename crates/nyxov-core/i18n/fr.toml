@@ -796,3 +796,8 @@
 "Bottom left" = "En bas à gauche"
 "Bottom right" = "En bas à droite"
 "Not enough room for the full length. The replay now holds {0}." = "Pas assez de place pour la durée complète. Le replay contient maintenant {0}."
+"Microphone not recorded" = "Micro non enregistré"
+"Windows blocks the microphone. Allow microphone access for desktop apps in the Windows privacy settings." = "Windows bloque le micro. Autorise les applications de bureau à accéder au micro dans les paramètres de confidentialité de Windows."
+"Another app uses the microphone and does not share it." = "Une autre application utilise le micro et ne le partage pas."
+"The microphone is no longer connected." = "Le micro n'est plus connecté."
+"The microphone does not start. Check it in the sound settings of your system." = "Le micro ne démarre pas. Vérifie-le dans les paramètres de son de ton système."

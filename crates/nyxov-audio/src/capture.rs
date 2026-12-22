@@ -28,6 +28,7 @@ use crate::graph::{CaptureTarget, Graph, NodeInfo, parse_default_source};
 use crate::mixer::{CHANNELS, SAMPLE_RATE};
 use crate::monotonic_ns;
 use crate::rules::{RoutingRules, Track};
+use crate::{MicFault, MicStatus};
 
 /// Samples of one captured node.
 #[derive(Debug, Clone, PartialEq)]
@@ -82,6 +83,7 @@ pub struct AudioCapture {
     cmd: pw::channel::Sender<Cmd>,
     thread: Option<JoinHandle<()>>,
     nodes: Arc<Mutex<Vec<NodeInfo>>>,
+    mic: Arc<Mutex<MicStatus>>,
 }
 
 impl AudioCapture {
@@ -92,10 +94,12 @@ impl AudioCapture {
         let nodes = Arc::new(Mutex::new(Vec::new()));
         let (ready_tx, ready_rx) = mpsc::channel();
         let shared = nodes.clone();
+        let mic = Arc::new(Mutex::new(MicStatus::Off));
+        let mic_bg = mic.clone();
         let thread = std::thread::Builder::new()
             .name("nyxov-audio".into())
             .spawn(move || {
-                if let Err(e) = run(rules, chunks, shared, &ready_tx) {
+                if let Err(e) = run(rules, chunks, shared, mic_bg, &ready_tx) {
                     log::error!("audio capture: {e}");
                     let _ = ready_tx.send(Err(e));
                 }
@@ -106,6 +110,7 @@ impl AudioCapture {
             cmd,
             thread: Some(thread),
             nodes,
+            mic,
         })
     }
 
@@ -129,6 +134,10 @@ impl AudioCapture {
     /// The audio output streams and sources that PipeWire has now.
     pub fn nodes(&self) -> Vec<NodeInfo> {
         self.nodes.lock().map(|n| n.clone()).unwrap_or_default()
+    }
+
+    pub fn mic_status(&self) -> MicStatus {
+        *self.mic.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Stop the capture and wait for the thread.
@@ -173,6 +182,11 @@ struct StreamData {
     dead: Arc<AtomicBool>,
     dropped: u64,
     cmd: pw::channel::Sender<Cmd>,
+    mic: Arc<Mutex<MicStatus>>,
+}
+
+fn set_mic(mic: &Mutex<MicStatus>, status: MicStatus) {
+    *mic.lock().unwrap_or_else(|e| e.into_inner()) = status;
 }
 
 struct State {
@@ -186,6 +200,7 @@ struct State {
     captures: HashMap<u32, Capture>,
     chunks: SyncSender<AudioChunk>,
     nodes_out: Arc<Mutex<Vec<NodeInfo>>>,
+    mic: Arc<Mutex<MicStatus>>,
     cmd: pw::channel::Sender<Cmd>,
 }
 
@@ -201,11 +216,21 @@ impl State {
             }
             keep
         });
+        if !self.rules.mic {
+            set_mic(&self.mic, MicStatus::Off);
+        } else if !plan.iter().any(|t| t.track == Track::Mic) {
+            set_mic(&self.mic, MicStatus::Missing);
+        }
         for t in plan {
             if self.captures.contains_key(&t.id) {
                 continue;
             }
-            match open_capture(&self.core, &t, self.chunks.clone(), self.cmd.clone()) {
+            if t.track == Track::Mic {
+                // Until the stream runs (see `open_capture`).
+                set_mic(&self.mic, MicStatus::Failed(MicFault::Other));
+            }
+            let (chunks, cmd) = (self.chunks.clone(), self.cmd.clone());
+            match open_capture(&self.core, &t, chunks, cmd, self.mic.clone()) {
                 Ok(c) => {
                     log::info!(
                         "audio: capture node {} (serial {}) -> {:?}",
@@ -234,6 +259,7 @@ fn run(
     rules: RoutingRules,
     chunks: SyncSender<AudioChunk>,
     nodes_out: Arc<Mutex<Vec<NodeInfo>>>,
+    mic: Arc<Mutex<MicStatus>>,
     ready: &Ready,
 ) -> Result<(), AudioError> {
     pw::init();
@@ -267,6 +293,7 @@ fn run(
         captures: HashMap::new(),
         chunks,
         nodes_out,
+        mic,
         cmd: cmd_tx.clone(),
     }));
 
@@ -449,6 +476,7 @@ fn open_capture(
     t: &CaptureTarget,
     chunks: SyncSender<AudioChunk>,
     cmd: pw::channel::Sender<Cmd>,
+    mic: Arc<Mutex<MicStatus>>,
 ) -> Result<Capture, AudioError> {
     let stream = pw::stream::StreamRc::new(core.clone(), "nyxov-audio", stream_props(t))?;
     let dead = Arc::new(AtomicBool::new(false));
@@ -459,10 +487,18 @@ fn open_capture(
         dead: Arc::clone(&dead),
         dropped: 0,
         cmd,
+        mic,
     };
     let listener = stream
         .add_local_listener_with_user_data(data)
         .state_changed(|_, d, _old, new| {
+            if d.track == Track::Mic {
+                let status = match new {
+                    pw::stream::StreamState::Streaming => MicStatus::Works,
+                    _ => MicStatus::Failed(MicFault::Other),
+                };
+                set_mic(&d.mic, status);
+            }
             if let pw::stream::StreamState::Error(msg) = new {
                 log::warn!("audio: stream for node {} failed: {msg}", d.node_id);
                 d.dead.store(true, Ordering::Relaxed);

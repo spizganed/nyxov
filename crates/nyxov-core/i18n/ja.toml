@@ -796,3 +796,8 @@
 "Bottom left" = "左下"
 "Bottom right" = "右下"
 "Not enough room for the full length. The replay now holds {0}." = "全体の長さを保存する空きがありません。現在のリプレイは {0} です。"
+"Microphone not recorded" = "マイクが録音されていません"
+"Windows blocks the microphone. Allow microphone access for desktop apps in the Windows privacy settings." = "Windows がマイクをブロックしています。Windows のプライバシー設定で、デスクトップ アプリのマイクへのアクセスを許可してください。"
+"Another app uses the microphone and does not share it." = "別のアプリがマイクを占有しています。"
+"The microphone is no longer connected." = "マイクが接続されていません。"
+"The microphone does not start. Check it in the sound settings of your system." = "マイクを開始できません。システムのサウンド設定で確認してください。"

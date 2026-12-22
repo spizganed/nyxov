@@ -26,8 +26,10 @@ pub(super) fn audio_capture(
                 Ok(capture) => {
                     let started = Instant::now();
                     while !stopped() && capture.is_running() {
+                        *lock(&flags.mic) = capture.mic_status();
                         std::thread::sleep(AUDIO_POLL);
                     }
+                    *lock(&flags.mic) = MicStatus::Off;
                     if stopped() {
                         capture.stop();
                         return;

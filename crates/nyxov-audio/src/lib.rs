@@ -27,6 +27,28 @@ pub use rules::{AudioConfig, AudioScope, RoutingRules, Track, classify};
 #[cfg(target_os = "windows")]
 pub use win_wasapi::{AudioCapture, AudioChunk, AudioError, default_mic_name, playing_apps};
 
+/// What the running capture knows about the microphone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MicStatus {
+    /// Not recorded, or not looked at yet.
+    #[default]
+    Off,
+    Works,
+    /// The system has no microphone.
+    Missing,
+    Failed(MicFault),
+}
+
+/// Why a microphone that is there gives no sound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MicFault {
+    /// The Windows privacy settings do not allow it.
+    Blocked,
+    /// Another app has it for itself (WASAPI exclusive mode).
+    InUse,
+    Other,
+}
+
 /// Reads the monotonic clock in nanoseconds (`CLOCK_MONOTONIC` on Unix,
 /// `QueryPerformanceCounter` on Windows).
 ///

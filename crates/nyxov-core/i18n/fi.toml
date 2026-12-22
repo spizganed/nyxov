@@ -796,3 +796,8 @@
 "Bottom left" = "Alavasen"
 "Bottom right" = "Alaoikea"
 "Not enough room for the full length. The replay now holds {0}." = "Tila ei riitä koko pituudelle. Uusinnassa on nyt {0}."
+"Microphone not recorded" = "Mikrofonia ei tallenneta"
+"Windows blocks the microphone. Allow microphone access for desktop apps in the Windows privacy settings." = "Windows estää mikrofonin. Salli työpöytäsovellusten käyttää mikrofonia Windowsin tietosuoja-asetuksissa."
+"Another app uses the microphone and does not share it." = "Toinen sovellus käyttää mikrofonia eikä jaa sitä."
+"The microphone is no longer connected." = "Mikrofoni ei ole enää yhdistettynä."
+"The microphone does not start. Check it in the sound settings of your system." = "Mikrofoni ei käynnisty. Tarkista se järjestelmän ääniasetuksista."

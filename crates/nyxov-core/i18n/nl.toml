@@ -796,3 +796,8 @@
 "Bottom left" = "Linksonder"
 "Bottom right" = "Rechtsonder"
 "Not enough room for the full length. The replay now holds {0}." = "Niet genoeg ruimte voor de volledige lengte. De replay bevat nu {0}."
+"Microphone not recorded" = "Microfoon wordt niet opgenomen"
+"Windows blocks the microphone. Allow microphone access for desktop apps in the Windows privacy settings." = "Windows blokkeert de microfoon. Geef bureaublad-apps toegang tot de microfoon in de privacyinstellingen van Windows."
+"Another app uses the microphone and does not share it." = "Een andere app gebruikt de microfoon en deelt die niet."
+"The microphone is no longer connected." = "De microfoon is niet meer verbonden."
+"The microphone does not start. Check it in the sound settings of your system." = "De microfoon start niet. Controleer hem in de geluidsinstellingen van je systeem."

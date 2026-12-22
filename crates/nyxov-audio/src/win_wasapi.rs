@@ -21,20 +21,22 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
-use windows::Win32::Foundation::{CloseHandle, HANDLE, PROPERTYKEY, S_OK};
+use windows::Win32::Foundation::{
+    CloseHandle, E_ACCESSDENIED, ERROR_NOT_FOUND, HANDLE, PROPERTYKEY, S_OK,
+};
 use windows::Win32::Media::Audio::{
-    AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR, AUDCLNT_SHAREMODE_SHARED,
-    AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
-    AUDCLNT_STREAMFLAGS_LOOPBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
-    AUDIOCLIENT_ACTIVATION_PARAMS, AUDIOCLIENT_ACTIVATION_PARAMS_0,
-    AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK, AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS,
-    ActivateAudioInterfaceAsync, AudioSessionStateActive, AudioSessionStateExpired, DEVICE_STATE,
-    DEVICE_STATE_ACTIVE, EDataFlow, ERole, IActivateAudioInterfaceAsyncOperation,
-    IActivateAudioInterfaceCompletionHandler, IActivateAudioInterfaceCompletionHandler_Impl,
-    IAudioCaptureClient, IAudioClient, IAudioSessionControl, IAudioSessionControl2,
-    IAudioSessionEnumerator, IAudioSessionManager2, IAudioSessionNotification,
-    IAudioSessionNotification_Impl, IMMDeviceEnumerator, IMMNotificationClient,
-    IMMNotificationClient_Impl, MMDeviceEnumerator, PROCESS_LOOPBACK_MODE,
+    AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR, AUDCLNT_E_DEVICE_IN_USE,
+    AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
+    AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_LOOPBACK,
+    AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, AUDIOCLIENT_ACTIVATION_PARAMS,
+    AUDIOCLIENT_ACTIVATION_PARAMS_0, AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
+    AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS, ActivateAudioInterfaceAsync, AudioSessionStateActive,
+    AudioSessionStateExpired, DEVICE_STATE, DEVICE_STATE_ACTIVE, EDataFlow, ERole,
+    IActivateAudioInterfaceAsyncOperation, IActivateAudioInterfaceCompletionHandler,
+    IActivateAudioInterfaceCompletionHandler_Impl, IAudioCaptureClient, IAudioClient,
+    IAudioSessionControl, IAudioSessionControl2, IAudioSessionEnumerator, IAudioSessionManager2,
+    IAudioSessionNotification, IAudioSessionNotification_Impl, IMMDeviceEnumerator,
+    IMMNotificationClient, IMMNotificationClient_Impl, MMDeviceEnumerator, PROCESS_LOOPBACK_MODE,
     PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE, VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
     WAVEFORMATEX, eCapture, eConsole, eRender,
 };
@@ -63,6 +65,7 @@ use crate::mixer::{CHANNELS, SAMPLE_RATE};
 use crate::monotonic_ns;
 use crate::proc_tree::select_roots;
 use crate::rules::{RoutingRules, Track, classify, clean_label, is_nyxov_name};
+use crate::{MicFault, MicStatus};
 
 const WAVE_FORMAT_IEEE_FLOAT: u16 = 3;
 const DESKTOP_NODE_ID: u32 = 1;
@@ -99,6 +102,8 @@ pub struct AudioChunk {
 #[derive(Debug)]
 pub enum AudioError {
     Wasapi(String),
+    /// A call on a device failed: the call and its error.
+    Device(&'static str, windows::core::Error),
     /// The capture thread stopped before it was ready.
     Thread,
 }
@@ -107,6 +112,7 @@ impl fmt::Display for AudioError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Wasapi(m) => write!(f, "WASAPI: {m}"),
+            Self::Device(call, e) => write!(f, "WASAPI: {call}: {e}"),
             Self::Thread => write!(f, "audio capture thread stopped"),
         }
     }
@@ -121,6 +127,7 @@ pub struct AudioCapture {
     rules_dirty: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
     nodes: Arc<Mutex<Vec<NodeInfo>>>,
+    mic: Arc<Mutex<MicStatus>>,
 }
 
 impl AudioCapture {
@@ -134,10 +141,12 @@ impl AudioCapture {
         let rules_bg = Arc::clone(&shared_rules);
         let dirty_bg = Arc::clone(&rules_dirty);
         let nodes_bg = Arc::clone(&nodes);
+        let mic = Arc::new(Mutex::new(MicStatus::Off));
+        let mic_bg = Arc::clone(&mic);
         let thread = thread::Builder::new()
             .name("nyxov-wasapi".into())
             .spawn(move || {
-                if let Err(e) = run_wasapi(stop_bg, rules_bg, dirty_bg, nodes_bg, chunks) {
+                if let Err(e) = run_wasapi(stop_bg, rules_bg, dirty_bg, nodes_bg, mic_bg, chunks) {
                     log::error!("WASAPI capture stopped: {e}");
                 }
             })
@@ -149,6 +158,7 @@ impl AudioCapture {
             rules_dirty,
             thread: Some(thread),
             nodes,
+            mic,
         })
     }
 
@@ -167,6 +177,10 @@ impl AudioCapture {
 
     pub fn nodes(&self) -> Vec<NodeInfo> {
         self.nodes.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
+    pub fn mic_status(&self) -> MicStatus {
+        *self.mic.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     pub fn stop(mut self) {
@@ -515,9 +529,9 @@ impl WasapiStream {
     ) -> Result<Self, AudioError> {
         let flow = if loopback { eRender } else { eCapture };
         let device = unsafe { enumerator.GetDefaultAudioEndpoint(flow, eConsole) }
-            .map_err(|e| AudioError::Wasapi(format!("GetDefaultAudioEndpoint: {e}")))?;
+            .map_err(|e| AudioError::Device("GetDefaultAudioEndpoint", e))?;
         let client: IAudioClient = unsafe { device.Activate(CLSCTX_ALL, None) }
-            .map_err(|e| AudioError::Wasapi(format!("Activate IAudioClient: {e}")))?;
+            .map_err(|e| AudioError::Device("Activate IAudioClient", e))?;
 
         let mut flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
             | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY
@@ -593,7 +607,7 @@ impl WasapiStream {
                 None,
             )
         }
-        .map_err(|e| AudioError::Wasapi(format!("IAudioClient::Initialize: {e}")))?;
+        .map_err(|e| AudioError::Device("IAudioClient::Initialize", e))?;
         Self::start_client(client, node_id, event)
     }
 
@@ -606,8 +620,7 @@ impl WasapiStream {
             .map_err(|e| AudioError::Wasapi(format!("GetService IAudioCaptureClient: {e}")))?;
         // The requested 100 ms when the client does not tell.
         let capacity = unsafe { client.GetBufferSize() }.unwrap_or(SAMPLE_RATE / 10);
-        unsafe { client.Start() }
-            .map_err(|e| AudioError::Wasapi(format!("IAudioClient::Start: {e}")))?;
+        unsafe { client.Start() }.map_err(|e| AudioError::Device("IAudioClient::Start", e))?;
 
         Ok(Self {
             client,
@@ -738,10 +751,30 @@ fn default_device_id(enumerator: &IMMDeviceEnumerator, flow: EDataFlow) -> Optio
     take_co_string(unsafe { device.GetId() }.ok()?)
 }
 
-fn open_mic(enumerator: &IMMDeviceEnumerator, event: HANDLE) -> Option<WasapiStream> {
-    WasapiStream::open_endpoint(enumerator, false, MIC_NODE_ID, event)
-        .map_err(|e| log::info!("WASAPI microphone unavailable: {e}"))
-        .ok()
+fn open_mic(
+    enumerator: &IMMDeviceEnumerator,
+    event: HANDLE,
+    status: &Mutex<MicStatus>,
+) -> Result<WasapiStream, AudioError> {
+    let r = WasapiStream::open_endpoint(enumerator, false, MIC_NODE_ID, event);
+    *status.lock().unwrap_or_else(|p| p.into_inner()) = match &r {
+        Ok(_) => MicStatus::Works,
+        Err(AudioError::Device(_, e)) => mic_error(e.code()),
+        Err(_) => MicStatus::Failed(MicFault::Other),
+    };
+    r
+}
+
+fn mic_error(code: HRESULT) -> MicStatus {
+    if code == ERROR_NOT_FOUND.to_hresult() {
+        MicStatus::Missing
+    } else if code == E_ACCESSDENIED {
+        MicStatus::Failed(MicFault::Blocked)
+    } else if code == AUDCLNT_E_DEVICE_IN_USE {
+        MicStatus::Failed(MicFault::InUse)
+    } else {
+        MicStatus::Failed(MicFault::Other)
+    }
 }
 
 /// Reopens `stream` with `open` when the default device is no longer
@@ -1202,6 +1235,7 @@ fn run_wasapi(
     rules: Arc<Mutex<RoutingRules>>,
     rules_dirty: Arc<AtomicBool>,
     nodes: Arc<Mutex<Vec<NodeInfo>>>,
+    mic_status: Arc<Mutex<MicStatus>>,
     chunks: SyncSender<AudioChunk>,
 ) -> Result<(), AudioError> {
     let _mmcss = MmcssGuard::enter();
@@ -1216,8 +1250,15 @@ fn run_wasapi(
 
     let mut mic_id = default_device_id(&enumerator, eCapture);
     let mut current_rules = rules.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    // Each failed try, also those every second, is only a status here. The
+    // daemon warns.
+    let open_first = || {
+        open_mic(&enumerator, event, &mic_status)
+            .map_err(|e| log::info!("WASAPI microphone unavailable: {e}"))
+            .ok()
+    };
     let mut mic = if current_rules.mic {
-        let s = open_mic(&enumerator, event);
+        let s = open_first();
         if s.is_none() {
             mic_id = None;
         }
@@ -1276,8 +1317,9 @@ fn run_wasapi(
             if !current_rules.mic {
                 mic = None;
                 mic_id = None;
+                *mic_status.lock().unwrap_or_else(|p| p.into_inner()) = MicStatus::Off;
             } else if mic.is_none() {
-                mic = open_mic(&enumerator, event);
+                mic = open_first();
                 mic_id = if mic.is_some() {
                     default_device_id(&enumerator, eCapture)
                 } else {
@@ -1305,7 +1347,7 @@ fn run_wasapi(
             }
             if current_rules.mic && (devices_changed || mic.is_none()) {
                 follow_default(&enumerator, false, &mut mic_id, &mut mic, || {
-                    WasapiStream::open_endpoint(&enumerator, false, MIC_NODE_ID, event)
+                    open_mic(&enumerator, event, &mic_status)
                 });
             }
             last_device_retry = Instant::now();
@@ -1389,6 +1431,15 @@ fn run_wasapi(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_reason_of_a_mic_error() {
+        let failed = |code: u32| mic_error(HRESULT(code as i32));
+        assert_eq!(failed(0x8007_0490), MicStatus::Missing);
+        assert_eq!(failed(0x8007_0005), MicStatus::Failed(MicFault::Blocked));
+        assert_eq!(failed(0x8889_000a), MicStatus::Failed(MicFault::InUse));
+        assert_eq!(failed(0x8889_0004), MicStatus::Failed(MicFault::Other));
+    }
 
     #[test]
     fn device_pts_uses_qpc_position() {

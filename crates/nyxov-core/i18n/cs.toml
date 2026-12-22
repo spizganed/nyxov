@@ -796,3 +796,8 @@
 "Bottom left" = "Vlevo dole"
 "Bottom right" = "Vpravo dole"
 "Not enough room for the full length. The replay now holds {0}." = "Na celou délku není dost místa. Záznam teď obsahuje {0}."
+"Microphone not recorded" = "Mikrofon se nenahrává"
+"Windows blocks the microphone. Allow microphone access for desktop apps in the Windows privacy settings." = "Windows blokuje mikrofon. Povol desktopovým aplikacím přístup k mikrofonu v nastavení soukromí Windows."
+"Another app uses the microphone and does not share it." = "Mikrofon používá jiná aplikace a nesdílí ho."
+"The microphone is no longer connected." = "Mikrofon už není připojený."
+"The microphone does not start. Check it in the sound settings of your system." = "Mikrofon se nespustil. Zkontroluj ho v nastavení zvuku systému."

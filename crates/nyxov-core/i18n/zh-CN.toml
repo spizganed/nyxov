@@ -796,3 +796,8 @@
 "Bottom left" = "左下"
 "Bottom right" = "右下"
 "Not enough room for the full length. The replay now holds {0}." = "空间不足，无法保留完整时长。回放目前为 {0}。"
+"Microphone not recorded" = "麦克风未录制"
+"Windows blocks the microphone. Allow microphone access for desktop apps in the Windows privacy settings." = "Windows 阻止了麦克风。请在 Windows 隐私设置中允许桌面应用访问麦克风。"
+"Another app uses the microphone and does not share it." = "另一个应用正在独占麦克风。"
+"The microphone is no longer connected." = "麦克风已断开连接。"
+"The microphone does not start. Check it in the sound settings of your system." = "麦克风无法启动。请在系统声音设置中检查。"

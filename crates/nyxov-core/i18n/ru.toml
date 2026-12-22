@@ -796,3 +796,8 @@
 "Bottom left" = "Слева внизу"
 "Bottom right" = "Справа внизу"
 "Not enough room for the full length. The replay now holds {0}." = "Не хватает места на всю длину. Сейчас в повторе {0}."
+"Microphone not recorded" = "Микрофон не записывается"
+"Windows blocks the microphone. Allow microphone access for desktop apps in the Windows privacy settings." = "Windows блокирует микрофон. Разреши классическим приложениям доступ к микрофону в настройках конфиденциальности Windows."
+"Another app uses the microphone and does not share it." = "Другое приложение использует микрофон и не даёт к нему доступ."
+"The microphone is no longer connected." = "Микрофон больше не подключён."
+"The microphone does not start. Check it in the sound settings of your system." = "Микрофон не запускается. Проверь его в настройках звука системы."

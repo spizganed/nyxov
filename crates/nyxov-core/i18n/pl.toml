@@ -796,3 +796,8 @@
 "Bottom left" = "Lewy dolny"
 "Bottom right" = "Prawy dolny"
 "Not enough room for the full length. The replay now holds {0}." = "Za mało miejsca na pełną długość. Powtórka obejmuje teraz {0}."
+"Microphone not recorded" = "Mikrofon nie jest nagrywany"
+"Windows blocks the microphone. Allow microphone access for desktop apps in the Windows privacy settings." = "Windows blokuje mikrofon. Zezwól aplikacjom klasycznym na dostęp do mikrofonu w ustawieniach prywatności Windows."
+"Another app uses the microphone and does not share it." = "Inna aplikacja używa mikrofonu i go nie udostępnia."
+"The microphone is no longer connected." = "Mikrofon nie jest już podłączony."
+"The microphone does not start. Check it in the sound settings of your system." = "Mikrofon się nie uruchamia. Sprawdź go w ustawieniach dźwięku systemu."

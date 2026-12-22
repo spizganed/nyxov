@@ -543,6 +543,7 @@ When a warning shows:
 
 - **The buffer stopped,** one for each incident: 5 s after a halt (a pause, a resume or an exit in that time keeps it silent), after the 5th failure in a row (`Backoff::lasting`, about 30 s after the first), or at once when the config gives no pipeline. Only the failures have the error sound, and only after a buffer ran: not at login, not when the user ended the share.
 - **A recording** ends by an error, or does not start from its key or the tray. The warning has the reason.
+- **The microphone** should be recorded but gives nothing for 10 s (`mic.rs`), with the reason and the error sound. One for each incident: the next only after it worked for 10 s. A PC that has no microphone gives none.
 - **The disk is almost full.** After a clip save the save thread reads the free space of the clip folder (`config::free_space`). Under 2 GB gives one, and the next only after a save with more free space.
 
 ## UI

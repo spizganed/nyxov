@@ -796,3 +796,8 @@
 "Bottom left" = "Nere till vänster"
 "Bottom right" = "Nere till höger"
 "Not enough room for the full length. The replay now holds {0}." = "Det finns inte plats för hela längden. Reprisen rymmer nu {0}."
+"Microphone not recorded" = "Mikrofonen spelas inte in"
+"Windows blocks the microphone. Allow microphone access for desktop apps in the Windows privacy settings." = "Windows blockerar mikrofonen. Ge skrivbordsappar åtkomst till mikrofonen i Windows sekretessinställningar."
+"Another app uses the microphone and does not share it." = "En annan app använder mikrofonen och delar den inte."
+"The microphone is no longer connected." = "Mikrofonen är inte längre ansluten."
+"The microphone does not start. Check it in the sound settings of your system." = "Mikrofonen startar inte. Kontrollera den i systemets ljudinställningar."

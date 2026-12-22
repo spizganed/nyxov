@@ -9,6 +9,7 @@ pub mod convert;
 pub mod cue;
 pub mod focus;
 pub mod hotkey;
+mod mic;
 pub mod monitor;
 pub mod overlay;
 pub mod pipeline;
@@ -385,6 +386,7 @@ struct Inner {
     /// The lock of the session ended the share (GNOME does it): the unlock
     /// takes the halt back.
     halted_by_lock: bool,
+    mic: mic::MicWatch,
     /// A pipeline was proven since the start of the daemon.
     recorded: bool,
     /// The user was told that the config gives no pipeline.
@@ -774,6 +776,12 @@ impl Daemon {
             s.buffer_seconds.min(PROVEN_MAX_SECONDS)
         });
         g.settle(proven);
+        let mic = g.pipeline.as_ref().map(Pipeline::mic_status);
+        if let Some(status) = g.mic.check(mic.unwrap_or_default(), Instant::now()) {
+            self.warn(true, move || {
+                (t("Microphone not recorded"), mic::warning(status).into())
+            });
+        }
         let quiet = g.paused || g.sleeping || self.stop.load(Ordering::Relaxed);
         if !quiet && g.halt_notice.is_some_and(|at| Instant::now() >= at) {
             g.halt_notice = None;

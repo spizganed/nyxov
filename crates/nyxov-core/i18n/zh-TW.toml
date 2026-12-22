@@ -796,3 +796,8 @@
 "Bottom left" = "左下"
 "Bottom right" = "右下"
 "Not enough room for the full length. The replay now holds {0}." = "空間不足，無法保留完整長度。重播目前為 {0}。"
+"Microphone not recorded" = "麥克風未錄製"
+"Windows blocks the microphone. Allow microphone access for desktop apps in the Windows privacy settings." = "Windows 封鎖了麥克風。請在 Windows 隱私權設定中允許傳統型應用程式存取麥克風。"
+"Another app uses the microphone and does not share it." = "另一個應用程式正在獨占麥克風。"
+"The microphone is no longer connected." = "麥克風已中斷連線。"
+"The microphone does not start. Check it in the sound settings of your system." = "麥克風無法啟動。請在系統音效設定中檢查。"
