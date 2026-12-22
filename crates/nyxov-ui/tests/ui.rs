@@ -997,9 +997,13 @@ async fn comma_and_period_step_frames_home_and_end_jump(cx: &mut TestAppContext)
     press_all(handle, &[","], cx);
     near(cx, Duration::ZERO);
     press_all(handle, &["end"], cx);
-    // The container and the decoder round the length a little differently.
+    // The container and the decoder round the length a little differently, and
+    // until its picture comes the seek is half a frame before the last one.
     let at = cx.update(|cx| stage.read(cx).position());
-    assert!(at.abs_diff(secs(3.0)) <= frame + secs(0.005), "{at:?}");
+    assert!(
+        at.abs_diff(secs(3.0)) <= frame * 3 / 2 + secs(0.005),
+        "{at:?}"
+    );
 }
 
 #[gpui_kit::test]
