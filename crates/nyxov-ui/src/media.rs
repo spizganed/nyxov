@@ -351,12 +351,12 @@ impl GpuScale {
     }
 }
 
-/// Convert a CPU video frame into tightly packed BGRA bytes fitted to `max`
+/// Convert a CPU video frame into tightly packed BGRA bytes of exactly `size`
 /// (fallback path when Windows D3D11 GPU blitting is disabled or fails).
-#[cfg(target_os = "windows")]
-pub(crate) fn to_bgra_bytes(src: &frame::Video, max: (u32, u32)) -> Result<Vec<u8>, MediaError> {
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn to_bgra_bytes(src: &frame::Video, size: (u32, u32)) -> Result<Vec<u8>, MediaError> {
     let mut conv = None;
-    let bgra = Converter::run(&mut conv, src, Pixel::BGRA, max)?;
+    let bgra = Converter::run_exact(&mut conv, src, Pixel::BGRA, size)?;
     Ok(packed(bgra, 4))
 }
 
@@ -554,7 +554,7 @@ fn set_colours(ctx: &mut scaling::Context, (space, full): Colours) {
 
 /// Converts decoded frames to packed pixels of one size.
 struct Converter {
-    /// Source format, size and colours, and the largest output size.
+    /// Source format, size and colours, and the output size.
     key: (Pixel, u32, u32, Colours, (u32, u32)),
     ctx: scaling::Context,
     /// Output frame, reused for every run.
@@ -562,15 +562,26 @@ struct Converter {
 }
 
 impl Converter {
+    /// `f` scaled down to fit `max`.
     fn run<'a>(
         slot: &'a mut Option<Converter>,
         f: &frame::Video,
         format: Pixel,
         max: (u32, u32),
     ) -> Result<&'a frame::Video, MediaError> {
-        let key = (f.format(), f.width(), f.height(), colours(f), max);
+        Self::run_exact(slot, f, format, fit((f.width(), f.height()), max))
+    }
+
+    /// `f` in the size `out`. A size from `fit` must not go through `fit`
+    /// again: the rounding can make it smaller.
+    fn run_exact<'a>(
+        slot: &'a mut Option<Converter>,
+        f: &frame::Video,
+        format: Pixel,
+        out: (u32, u32),
+    ) -> Result<&'a frame::Video, MediaError> {
+        let key = (f.format(), f.width(), f.height(), colours(f), out);
         if slot.as_ref().is_none_or(|c| c.key != key) {
-            let out = fit((key.1, key.2), max);
             let mut ctx = scaling::Context::get(
                 key.0,
                 key.1,
@@ -1417,6 +1428,21 @@ fn save_png(rgb: &frame::Video, out: &Path) -> Result<(), MediaError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The player labels the bytes with the size it asked for.
+    #[test]
+    fn bgra_bytes_have_the_size_that_was_asked_for() {
+        init();
+        let src = frame::Video::new(Pixel::YUV420P, 320, 180);
+        let mut refit = 0;
+        for w in 20..=320 {
+            let size = fit((320, 180), (w, 180));
+            refit += usize::from(fit((320, 180), size) != size);
+            let bytes = to_bgra_bytes(&src, size).unwrap();
+            assert_eq!(bytes.len(), (size.0 * size.1 * 4) as usize, "{size:?}");
+        }
+        assert!(refit > 0, "no size that a second `fit` changes");
+    }
 
     /// A 10 fps clip of flat colours, one YUV value per frame.
     fn flat_clip(
