@@ -545,7 +545,9 @@ fn check_picture(a: &wire::Answer, nvidia: bool) -> Result<(), Off> {
     // A buffer that was registered without its modifier reads back as
     // linear. NVIDIA scans out tiled buffers: the picture would be garbage.
     if nvidia && a.modifier == drm::MOD_LINEAR {
-        return Err(String::from("the NVIDIA scanout buffer has no modifier").into());
+        // The text console has such a buffer: only for now.
+        let why = "the NVIDIA scanout buffer has no modifier";
+        return Err(Off::unsupported(why));
     }
     Ok(())
 }
@@ -896,6 +898,12 @@ fn give_up(off: &Off) {
     *lock(&STATE) = DirectCapture::Portal(off.reason());
 }
 
+/// The terminal of this user is on the screen.
+fn in_front() -> bool {
+    // SAFETY: no preconditions.
+    terminal::in_front(unsafe { libc::getuid() })
+}
+
 /// Captures directly, and through the portal while that cannot be, until
 /// `stop`, until the consumer drops the channel, or until the portal fails.
 fn run(
@@ -916,10 +924,27 @@ fn run(
         };
         let back = matches!(off, Off::ForNow(..));
         if back {
-            log::warn!("direct capture pauses: {off}; using the portal");
+            log::warn!("direct capture pauses: {off}");
             *lock(&STATE) = DirectCapture::Portal(off.reason());
         } else {
             give_up(&off);
+        }
+        if off.reason() == PortalReason::OtherSession {
+            // The portal cannot start there either. The consumer repeats the
+            // last frame.
+            loop {
+                std::thread::sleep(OFF_WAIT);
+                if s.stop.load(Ordering::Relaxed) {
+                    return Ok(());
+                }
+                if in_front() {
+                    break;
+                }
+            }
+            // The desktop draws its first picture.
+            std::thread::sleep(OFF_WAIT * 5);
+            log::info!("direct capture goes on");
+            continue;
         }
         let mut portal = WaylandCapture::new(fps);
         portal.set_dmabuf_formats(lock(&s.formats).clone());
@@ -943,12 +968,7 @@ fn run(
                 continue;
             }
             desktop.renew();
-            // SAFETY: no preconditions.
-            let uid = unsafe { libc::getuid() };
-            if desktop.check().is_ok()
-                && terminal::in_front(uid)
-                && matches!(s.card.layout(), Ok(Some(_)))
-            {
+            if desktop.check().is_ok() && in_front() && matches!(s.card.layout(), Ok(Some(_))) {
                 break Ok(true);
             }
         };
@@ -1376,7 +1396,8 @@ mod tests {
         let tiled = 0x0300_0000_0060_6014;
         assert!(check_picture(&a(0x3033_4241, tiled), true).is_ok());
         assert!(check_picture(&a(drm::XRGB8888, tiled), true).is_ok());
-        assert!(check_picture(&a(drm::XRGB8888, 0), true).is_err());
+        let console = check_picture(&a(drm::XRGB8888, 0), true);
+        assert!(matches!(console, Err(Off::ForNow(..))));
         assert!(check_picture(&a(drm::XRGB8888, 0), false).is_ok());
         // FP16: HDR.
         assert!(check_picture(&a(u32::from_le_bytes(*b"AB4H"), tiled), true).is_err());
