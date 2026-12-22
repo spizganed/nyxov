@@ -693,6 +693,8 @@
 "{0} clip could not be deleted" = "Impossibile eliminare {0} clip"
 "{0} clip · {1}" = "{0} clip · {1}"
 "{0} clips could not be deleted" = "Impossibile eliminare {0} clip"
+"{0} clips could not be restored" = "Impossibile ripristinare {0} clip"
+"{0} clips moved to Trash" = "{0} clip spostate nel Cestino"
 "{0} clips · {1}" = "{0} clip · {1}"
 "{0} doctor exited with status {1} and produced no output." = "{0} doctor è terminato con stato {1} e non ha prodotto output."
 "{0} does not exist" = "{0} non esiste"

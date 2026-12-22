@@ -693,6 +693,8 @@
 "{0} clip could not be deleted" = "Не удалось удалить клип: {0}"
 "{0} clip · {1}" = "Клипов: {0} · {1}"
 "{0} clips could not be deleted" = "Не удалось удалить клипы: {0}"
+"{0} clips could not be restored" = "Не удалось восстановить клипы: {0}"
+"{0} clips moved to Trash" = "Клипов перемещено в корзину: {0}"
 "{0} clips · {1}" = "Клипов: {0} · {1}"
 "{0} doctor exited with status {1} and produced no output." = "{0} doctor завершился со статусом {1} и ничего не вывел."
 "{0} does not exist" = "{0} не существует"

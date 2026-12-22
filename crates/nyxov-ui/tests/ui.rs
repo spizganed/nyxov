@@ -2127,6 +2127,40 @@ async fn batch_delete_asks_once_then_trashes_the_picked_clips(cx: &mut TestAppCo
     assert!(exists("c01.mkv") && exists("c04.mkv"));
     assert!(picked_names(&app, cx).is_empty());
     assert_eq!(shown_titles(&app, cx).len(), 2);
+    // The toast offers Undo and is still there after 7 s, not after 9 s.
+    let toast = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.try_find("toast-undo").is_some()
+        })
+        .unwrap()
+    };
+    cx.executor().advance_clock(Duration::from_secs(7));
+    assert!(toast(cx));
+    cx.executor().advance_clock(Duration::from_secs(2));
+    assert!(!toast(cx));
+    // Ctrl+Z brings all of them back, once.
+    for _ in 0..2 {
+        cx.update_window(handle, |_, window, cx| window.press("ctrl-z", cx))
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(shown_titles(&app, cx).len(), 5);
+        assert!(!toast(cx), "no error");
+    }
+    assert!(exists("c00.mkv") && exists("c02.mkv") && exists("c03.mkv"));
+    // One clip: the Delete key, then Ctrl+Z.
+    cx.update_window(handle, |_, window, cx| {
+        window.press("right", cx);
+        window.press("delete", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(shown_titles(&app, cx).len(), 4);
+    cx.update_window(handle, |_, window, cx| window.press("ctrl-z", cx))
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(shown_titles(&app, cx).len(), 5);
 }
 
 /// The hover Delete button of c01 asks about c01 while c00 is selected.

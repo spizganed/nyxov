@@ -45,7 +45,8 @@ use crate::prefs::{CloseAction, Prefs};
 use crate::setup::{Category, Step};
 use crate::thumbs::{self, ClipMeta};
 use crate::tokens::{
-    DAEMON_START_TIMEOUT, Look, Motion, SNACK_HIDE, STATUS_POLL, ThemeName, size, space, text,
+    DAEMON_START_TIMEOUT, Look, Motion, SNACK_HIDE, STATUS_POLL, ThemeName, UNDO_HIDE, size, space,
+    text,
 };
 use crate::update::{self, Release, UpdateMode, UpdateState};
 use gpui_kit::component::collapsible::Collapsible;
@@ -202,8 +203,11 @@ pub struct NyxovApp {
     rename: Option<Rename>,
     /// A short message over the window. A delete shows Undo.
     toast: Option<Toast>,
-    /// The clip that the Undo of the toast brings back from the Trash.
-    toast_undo: Option<PathBuf>,
+    /// The toast is about `deleted` and shows Undo.
+    toast_undo: bool,
+    /// The clips of the last delete. Undo (the toast, Ctrl+Z in the library)
+    /// brings them back from the Trash.
+    deleted: Vec<PathBuf>,
     toast_id: u64,
     stage: Entity<Stage>,
     daemon: DaemonState,
@@ -580,7 +584,8 @@ impl NyxovApp {
             rename_input,
             rename: None,
             toast: None,
-            toast_undo: None,
+            toast_undo: false,
+            deleted: Vec::new(),
             toast_id: 0,
             stage,
             daemon: if opts.background {
@@ -1000,22 +1005,31 @@ impl NyxovApp {
         .detach();
     }
 
-    /// Show a message over the window. A success hides after `SNACK_HIDE`;
-    /// an error stays until closed.
+    /// Show a message over the window. A success hides after `SNACK_HIDE`,
+    /// one with Undo for the clips of `undo` after `UNDO_HIDE`; an error
+    /// stays until closed.
     fn show_toast(
         &mut self,
         error: bool,
         text: impl Into<SharedString>,
-        undo: Option<PathBuf>,
+        undo: Option<Vec<PathBuf>>,
         cx: &mut Context<Self>,
     ) {
         self.toast_id += 1;
         let id = self.toast_id;
         self.toast = Some(Toast::new(id, error, text));
-        self.toast_undo = undo;
+        self.toast_undo = undo.is_some();
+        let hide = if undo.is_some() {
+            UNDO_HIDE
+        } else {
+            SNACK_HIDE
+        };
+        if let Some(paths) = undo {
+            self.deleted = paths;
+        }
         if !error {
             cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(SNACK_HIDE).await;
+                cx.background_executor().timer(hide).await;
                 let _ = this.update(cx, |this, cx| {
                     if this.toast.as_ref().is_some_and(|t| t.id == id) {
                         this.hide_toast(cx);
@@ -1056,12 +1070,12 @@ impl NyxovApp {
 
     fn render_toast(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
         let toast = self.toast.as_ref()?;
-        let undo = self.toast_undo.clone().map(|path| {
+        let undo = self.toast_undo.then(|| {
             Button::new("toast-undo")
                 .ghost()
                 .small()
                 .label(t("Undo"))
-                .on_click(cx.listener(move |this, _, _, cx| this.undo_delete(path.clone(), cx)))
+                .on_click(cx.listener(|this, _, _, cx| this.undo_delete(cx)))
         });
         let close = cx.listener(|this, _, _, cx| this.hide_toast(cx));
         Some(toast.render("toast", undo, close, look, cx.reduce_motion()))
@@ -1401,8 +1415,9 @@ impl Render for NyxovApp {
             .on_action(cx.listener(|this, _: &SplitAtPlayhead, _, cx| {
                 this.on_stage(cx, |s, cx| s.split_at_playhead(cx));
             }))
-            .on_action(cx.listener(|this, _: &UndoTrim, _, cx| {
-                this.on_stage(cx, |s, cx| s.undo_trim(false, cx));
+            .on_action(cx.listener(|this, _: &UndoTrim, _, cx| match this.page {
+                Page::Library if this.screen == Screen::Main => this.undo_delete(cx),
+                _ => this.on_stage(cx, |s, cx| s.undo_trim(false, cx)),
             }))
             .on_action(cx.listener(|this, _: &RedoTrim, _, cx| {
                 this.on_stage(cx, |s, cx| s.undo_trim(true, cx));

@@ -463,6 +463,8 @@ pub const DIM_OUTSIDE: f32 = 0.72;
 pub const HANDLE_HOVER: f32 = 0.8;
 /// A success toast hides after this time. An error stays until closed.
 pub const SNACK_HIDE: Duration = Duration::from_secs(3);
+/// A toast with Undo stays longer.
+pub const UNDO_HIDE: Duration = Duration::from_secs(8);
 
 /// In full screen the player controls hide after this time without pointer
 /// movement.

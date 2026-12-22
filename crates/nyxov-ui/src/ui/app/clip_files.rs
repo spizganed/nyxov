@@ -198,33 +198,52 @@ impl NyxovApp {
                 }
             }
         }
-        self.show_toast(false, t("Clip moved to Trash"), Some(path), cx);
+        self.show_toast(false, t("Clip moved to Trash"), Some(vec![path]), cx);
         self.rescan(cx);
     }
 
-    /// Bring the deleted clip back from the Trash. Its card fades in.
-    pub(super) fn undo_delete(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        // A second click while the toast fades out must not restore twice.
-        if self.toast.as_ref().is_none_or(|t| t.leaving) {
+    /// Bring the clips of the last delete back from the Trash. Their cards
+    /// fade in.
+    pub(super) fn undo_delete(&mut self, cx: &mut Context<Self>) {
+        // Taken: a second Undo must not restore twice.
+        let mut paths = std::mem::take(&mut self.deleted);
+        if paths.is_empty() {
             return;
         }
-        self.hide_toast(cx);
-        let original = path.clone();
-        let task = cx
-            .background_executor()
-            .spawn(async move { files::restore_clip(&original) });
+        if self.toast_undo {
+            self.hide_toast(cx);
+        }
+        let task = cx.background_executor().spawn(async move {
+            let mut errors = Vec::new();
+            paths.retain(|path| match files::restore_clip(path) {
+                Ok(()) => true,
+                Err(e) => {
+                    log::warn!("cannot restore {}: {e}", path.display());
+                    errors.push(e);
+                    false
+                }
+            });
+            (paths, errors)
+        });
         cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| match result {
-                Ok(()) => {
+            let (restored, mut errors) = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(first) = restored.first() {
                     this.rescan(cx);
                     // On the Clip page the stage keeps its clip and `selected`
                     // stays in step with it.
                     if this.page == Page::Library {
-                        this.select_path(&path, cx);
+                        this.select_path(first, cx);
                     }
                 }
-                Err(e) => this.show_toast(true, e, None, cx),
+                match errors.len() {
+                    0 => {}
+                    1 => this.show_toast(true, errors.remove(0), None, cx),
+                    n => {
+                        let text = tf("{0} clips could not be restored", &[&n]);
+                        this.show_toast(true, text, None, cx)
+                    }
+                }
             });
         })
         .detach();
@@ -476,6 +495,7 @@ impl NyxovApp {
             let done = task.await;
             let _ = this.update(cx, |this, cx| {
                 let mut failed = 0;
+                let mut deleted = Vec::new();
                 for (path, result) in done {
                     match result {
                         Ok(()) => {
@@ -486,6 +506,7 @@ impl NyxovApp {
                             if this.rename.as_ref().is_some_and(|r| r.path == path) {
                                 this.rename = None;
                             }
+                            deleted.push(path);
                         }
                         Err(e) => {
                             failed += 1;
@@ -494,17 +515,15 @@ impl NyxovApp {
                     }
                 }
                 this.refresh_shown(cx);
-                if failed > 0 {
-                    this.show_toast(
-                        true,
-                        if failed == 1 {
-                            tf("{0} clip could not be deleted", &[&failed])
-                        } else {
-                            tf("{0} clips could not be deleted", &[&failed])
-                        },
-                        None,
-                        cx,
-                    );
+                let text = match (failed, deleted.len()) {
+                    (0, 1) => t("Clip moved to Trash").to_string(),
+                    (0, n) => tf("{0} clips moved to Trash", &[&n]),
+                    (1, _) => tf("{0} clip could not be deleted", &[&failed]),
+                    _ => tf("{0} clips could not be deleted", &[&failed]),
+                };
+                let undo = Some(deleted).filter(|d| !d.is_empty());
+                if failed > 0 || undo.is_some() {
+                    this.show_toast(failed > 0, text, undo, cx);
                 }
                 this.rescan(cx);
                 cx.notify();

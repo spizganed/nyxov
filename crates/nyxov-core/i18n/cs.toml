@@ -693,6 +693,8 @@
 "{0} clip could not be deleted" = "Klip, který nelze smazat: {0}"
 "{0} clip · {1}" = "{0} klip · {1}"
 "{0} clips could not be deleted" = "Klipy, které nelze smazat: {0}"
+"{0} clips could not be restored" = "Klipy, které nelze obnovit: {0}"
+"{0} clips moved to Trash" = "Klipy přesunuté do koše: {0}"
 "{0} clips · {1}" = "{0} klipů · {1}"
 "{0} doctor exited with status {1} and produced no output." = "{0} doctor skončil se stavem {1} a nevytvořil žádný výstup."
 "{0} does not exist" = "{0} neexistuje"
