@@ -228,15 +228,18 @@ This is one PC and one game at 1080p. AMD, Intel, 1440p and 4K are not measured 
 
 Against OBS, Nyxov costs the same FPS on Windows and less on Linux, with less CPU and memory on both. The numbers are in [the table above](#does-it-slow-my-game).
 
-We measured the others only in an older round, in Valorant on Windows:
+All five on Windows, in Counter-Strike 2, in the tray, at about the same bit rate:
 
-| Recorder | FPS cost | CPU (of one core) | Memory |
-| --- | ---: | ---: | ---: |
-| Medal.tv | -5.9 % | 27 % | 1525 MB |
-| NVIDIA App | -6.7 % | 6 % | 892 MB |
-| SteelSeries GG Moments | -18.2 % | 12 % | 1897 MB |
+| Recorder | FPS cost | CPU (of one core) | Memory | Video memory |
+| --- | ---: | ---: | ---: | ---: |
+| **Nyxov** (0.3 pre-release) | -8.0 % | 5 % | 364 MB | 144 MB |
+| OBS Studio | -8.3 % | 11 % | 488 MB | 217 MB |
+| NVIDIA App | -7.1 % | 9 % | 679 MB | 602 MB |
+| SteelSeries GG Moments | -8 to -14 % | 11 % | 1213 MB | 263 MB |
+| Medal.tv | -13.6 % | 20 % | 1165 MB | 264 MB |
 
-Another game, other settings: do not compare these directly with the table above.
+- The NVIDIA App costs about 1 % less FPS than Nyxov. It records H.264 on our card, the others except GG record HEVC.
+- Settings, open windows and clips: [benchmarks](docs/BENCHMARKS.md#five-recorders-windows-11-cs2).
 
 ### What is the NVIDIA profile file Nyxov writes on Linux?
 

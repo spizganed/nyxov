@@ -8,6 +8,7 @@ What we did to get here: [OPTIMIZATIONS.md](OPTIMIZATIONS.md). The scripts: [too
 
 - **Windows 11:** Nyxov costs 8.7% FPS, OBS Studio 9.2%. That is a tie. Nyxov uses less than half the CPU and less memory.
 - **Linux (KDE Plasma, Wayland):** Nyxov costs 10.0% FPS, OBS Studio 15.0%. Nyxov uses 5% of one core, OBS 46%.
+- **Five recorders on Windows, same bit rate:** in the tray Nyxov, OBS and the NVIDIA App cost about the same FPS (7 to 8%), Medal 13.6%. Nyxov uses the least CPU, memory and video memory of all.
 - AMD and Intel GPUs are (not measured yet).
 
 Jump to: [results](#results), [method](#method), [limits](#limits), [other measurements](#other-measurements), [player on Linux](#player-cost-linux), [player on Windows](#player-cost-windows), [open window](#ui-window-cost-linux), [big libraries](#clip-library-at-scale-linux), [clip quality](#clip-quality-and-size-nvenc-hevc-linux).
@@ -27,6 +28,46 @@ No recorder: 360.5 FPS, 1% low 163.4.
 
 Both capture through Windows.Graphics.Capture and encode on NVENC, so their FPS cost is the same.
 
+### Five recorders (Windows 11, CS2)
+
+2026-12-22, a pre-release build of Nyxov 0.3. Every app records 1080p at 60 FPS with a 30 s buffer, at 25 Mbit/s where it lets you choose. 3 passes each, in mixed order. No recorder: 278.8 FPS, 1% low 160.8 (tray part of the flight).
+
+With the window closed, the app in the tray:
+
+| Recorder | FPS cost | 1% low cost | CPU | RAM (private) | Video memory | Processes | Internet addresses |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Nyxov 0.3 pre-release** | -8.0% | -13.3% | 5% | 364 MB | 144 MB | 1 | 0 |
+| OBS Studio 33.0.3 | -8.3% | -14.4% | 11% | 488 MB | 217 MB | 1 | 1 |
+| NVIDIA App 11.0.9 | -7.1% | -10.4% | 9% | 679 MB | 602 MB | 12 | 6 |
+| SteelSeries GG 125 | -8% to -14% | -14.4% | 11% | 1213 MB | 263 MB | 7 | 7 |
+| Medal 2651.753 | -13.6% | -15.4% | 20% | 1165 MB | 264 MB | 8 | 81 |
+
+With the window open:
+
+| Recorder | FPS cost | CPU | RAM (private) | Video memory | Processes |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| **Nyxov 0.3 pre-release** | -7.5% | 4% | 434 MB | 172 MB | 2 |
+| OBS Studio 33.0.3 | -9.9% | 14% | 488 MB | 217 MB | 1 |
+| NVIDIA App 11.0.9 | -7.6% | 13% | 1035 MB | 683 MB | 16 |
+| SteelSeries GG 125 | -7% to -12% | 17% | 1790 MB | 368 MB | 15 |
+| Medal 2651.753 | -13.8% | 52% | 1163 MB | 278 MB | 8 |
+
+What the clips were:
+
+| Recorder | Codec | Bit rate of the clips | Lost frames |
+| :--- | :--- | ---: | ---: |
+| **Nyxov** | HEVC, 2 B-frames | 25 Mbit/s | 0 |
+| OBS Studio | HEVC, 2 B-frames | 25 Mbit/s | 2 in one of 3 clips |
+| NVIDIA App | H.264 (no choice on this card) | 27 Mbit/s | 0 |
+| SteelSeries GG | H.264 (no choice) | 21 Mbit/s ("Medium", the nearest step) | 0 |
+| Medal | HEVC | 26 Mbit/s | 0 |
+
+- **FPS:** Nyxov and OBS are a tie. The NVIDIA App is about 1% ahead of both, with the older H.264 codec.
+- **GG has two speeds.** Some passes cost about 8%, others 14%, with the same settings. We do not know why, so the table has the range. Its numbers come from an extra round on the same day.
+- **Power and heat:** no difference that we can measure. The card runs at its power limit in this game, so recording costs frames, not watts. The whole PC (CPU and graphics card) stayed within 3 W of the run without a recorder.
+- **Disk:** while it records in the tray, the NVIDIA App writes about 190 MB per minute. The others write next to nothing until you save.
+- **Internet addresses** are the different addresses outside the home network that the app had connections to during a pass.
+
 ### Linux (CS2)
 
 CachyOS, KDE Plasma 6 on Wayland. No recorder: 232.2 FPS, 1% low 99.6.
@@ -44,7 +85,7 @@ Saving a clip in the middle of a run costs no measurable FPS. A 2-hour run with 
 
 ### Older round (Valorant, Windows 11, Nyxov 0.1.0)
 
-Practice Range, with some background apps open. No recorder: 463 FPS. These are our only numbers for these apps so far.
+Practice Range, with some background apps open and each app at its own settings. No recorder: 463 FPS. The [newer round](#five-recorders-windows-11-cs2) is the better comparison.
 
 | Recorder | FPS cost | 1% low cost | CPU | RAM |
 | :--- | ---: | ---: | ---: | ---: |
@@ -87,6 +128,8 @@ Nyxov and OBS Studio use the same settings:
 
 One difference: Nyxov records separate audio tracks (all apps, microphone, each app with sound), OBS records 3 audio tracks.
 
+The round with [five recorders](#five-recorders-windows-11-cs2) uses a constant 25 Mbit/s instead, because most of these apps have only a bit rate. Constant QP is also not the same in both apps: at "22", OBS gives every frame QP 22, and FFmpeg (Nyxov) gives B-frames about QP 29. In one test flight that was 46 Mbit/s for OBS and 30 for Nyxov.
+
 ### What we measure
 
 | Number | Meaning |
@@ -121,13 +164,15 @@ We throw a pass out when:
 
 To compare Nyxov settings with each other we use a faster method. It measures a fixed window of the same flight: from 15 s after the map starts, for 45 s. PresentMon records every frame time in it (average FPS, and the FPS at the 99th percentile frame time). CS2 closes after the window.
 
-The tables under [Results](#results) use the full map run.
+The round with [five recorders](#five-recorders-windows-11-cs2) measures two windows of 30 s in one flight: from 5 s with the window of the app open, then from 43 s with it closed. A pass counts only when CS2 kept the focus, the encoder ran and the app saved a clip. One pass at the start warms up the PC and does not count.
+
+The other tables under [Results](#results) use the full map run.
 
 ## Limits
 
 - One PC, one NVIDIA GPU, one resolution. AMD and Intel GPUs, 1440p and 4K are not measured.
 - One game. The older rounds used Valorant (Windows) and Deadlock (Linux).
-- OBS Studio is the main comparison. The other recorders were measured only in the Valorant round.
+- OBS Studio is the main comparison. The NVIDIA App, Medal and SteelSeries GG were measured on Windows only, where they run.
 
 Why not more games? The cost depends mostly on the capture path and the encoder, not on the game. One GPU-heavy game measured carefully on both systems says more than several games measured once. And each game adds a lot of time:
 
