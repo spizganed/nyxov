@@ -24,7 +24,7 @@ pub use audio::{
     AUDIO_CHANNELS, AUDIO_FRAME, AUDIO_RATE, AudioCodec, AudioEncoder, DEFAULT_AUDIO_BITRATE,
 };
 pub use backend::{Backend, BackendPreference, Candidate, Codec, candidates};
-pub use buffer::{ReplayBuffer, Snapshot};
+pub use buffer::{ReplayBuffer, Snapshot, StoredPacket};
 pub use edit::{
     ExportError, ExportOptions, TrackEdit, TrimSegment, VideoPlan, export, export_replace,
     video_plan,

@@ -1,19 +1,22 @@
 //! Replay buffer of encoded packets (RAM by default, optional disk spill).
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::SyncSender;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{SyncSender, sync_channel};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread::JoinHandle;
 
 use crate::frame::{EncodedPacket, TIME_BASE_DEN};
 
-/// A copy of the buffer at one moment. Packet data is shared (`Arc`).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// A copy of the buffer at one moment. Packet data is shared (`Arc`), and
+/// spilled data stays on disk until [`crate::save`] reads it.
+#[derive(Debug, Clone, Default)]
 pub struct Snapshot {
     /// Packets in decode order. The first packet is a keyframe of the
     /// reference stream.
-    pub packets: Vec<EncodedPacket>,
+    pub packets: Vec<StoredPacket>,
 }
 
 impl Snapshot {
@@ -36,6 +39,11 @@ impl Snapshot {
 /// the buffer time, but a busy scene or a high rate control value can run
 /// far above it, and the buffer lives in RAM.
 pub const DEFAULT_MAX_BYTES: usize = 2 << 30;
+
+/// Next id for `gop-<id>.bin`. One counter for the process: a kept old
+/// buffer or a running save can still read files while a new buffer writes
+/// to the same directory.
+static NEXT_GOP: AtomicU64 = AtomicU64::new(0);
 
 /// Keeps a spilled GOP file alive until the last packet or snapshot using it drops.
 #[derive(Debug)]
@@ -68,18 +76,22 @@ impl Payload {
     }
 }
 
+/// The GOP file that [`StoredPacket::load`] read last, kept open.
+pub(crate) type GopReader = Option<(PathBuf, std::fs::File)>;
+
+/// An [`EncodedPacket`] whose payload is in RAM or in a spilled GOP file.
 #[derive(Debug, Clone)]
-struct StoredPacket {
-    stream_index: usize,
+pub struct StoredPacket {
+    pub stream_index: usize,
     payload: Payload,
-    pts: i64,
-    dts: i64,
-    duration: i64,
-    keyframe: bool,
+    pub pts: i64,
+    pub dts: i64,
+    pub duration: i64,
+    pub keyframe: bool,
 }
 
-impl StoredPacket {
-    fn from_encoded(p: EncodedPacket) -> Self {
+impl From<EncodedPacket> for StoredPacket {
+    fn from(p: EncodedPacket) -> Self {
         Self {
             stream_index: p.stream_index,
             payload: Payload::Ram(p.data),
@@ -89,40 +101,33 @@ impl StoredPacket {
             keyframe: p.keyframe,
         }
     }
+}
 
-    fn into_encoded(self, cache: &mut Option<(PathBuf, std::fs::File)>) -> Option<EncodedPacket> {
-        let data = match self.payload {
-            Payload::Ram(d) => d,
+impl StoredPacket {
+    /// Payload bytes.
+    pub fn size(&self) -> usize {
+        self.payload.len()
+    }
+
+    /// The packet with its payload: shared from RAM, or read from the file.
+    pub(crate) fn load(&self, reader: &mut GopReader) -> std::io::Result<EncodedPacket> {
+        let data = match &self.payload {
+            Payload::Ram(d) => Arc::clone(d),
             Payload::Disk { file, offset, len } => {
-                let f = match cache {
+                let f = match reader {
                     Some((p, f)) if *p == file.path => f,
                     _ => {
-                        let opened = match std::fs::File::open(&file.path) {
-                            Ok(f) => f,
-                            Err(e) => {
-                                log::warn!(
-                                    "buffer: failed to open spilled GOP {}: {e}",
-                                    file.path.display()
-                                );
-                                return None;
-                            }
-                        };
-                        &mut cache.insert((file.path.clone(), opened)).1
+                        let opened = std::fs::File::open(&file.path)?;
+                        &mut reader.insert((file.path.clone(), opened)).1
                     }
                 };
-                if let Err(e) = f.seek(SeekFrom::Start(offset)) {
-                    log::warn!("buffer: seek failed in {}: {e}", file.path.display());
-                    return None;
-                }
-                let mut buf = vec![0u8; len];
-                if let Err(e) = f.read_exact(&mut buf) {
-                    log::warn!("buffer: read failed in {}: {e}", file.path.display());
-                    return None;
-                }
+                f.seek(SeekFrom::Start(*offset))?;
+                let mut buf = vec![0u8; *len];
+                f.read_exact(&mut buf)?;
                 Arc::from(buf)
             }
         };
-        Some(EncodedPacket {
+        Ok(EncodedPacket {
             stream_index: self.stream_index,
             data,
             pts: self.pts,
@@ -142,8 +147,9 @@ struct Inner {
     bytes: usize,
     /// Largest `pts + duration` in the buffer.
     newest_end: i64,
-    /// Next sequence number for spilled `gop-<seq>.bin` files.
-    next_gop: u64,
+    /// Files of packets that left the buffer. The spill thread drops them:
+    /// a delete can wait for the disk, and `push` must not.
+    retired: Vec<Arc<DiskFile>>,
     /// Gets a copy of each pushed packet (see [`ReplayBuffer::set_tap`]).
     tap: Option<SyncSender<EncodedPacket>>,
 }
@@ -157,8 +163,16 @@ pub struct ReplayBuffer {
     keep: i64,
     max_bytes: usize,
     reference_stream: usize,
-    disk_dir: Option<PathBuf>,
-    inner: Mutex<Inner>,
+    inner: Arc<Mutex<Inner>>,
+    /// Disk mode only.
+    spill: Option<Spill>,
+}
+
+/// The spill thread. It ends when `wake` drops.
+#[derive(Debug)]
+struct Spill {
+    wake: SyncSender<()>,
+    thread: JoinHandle<()>,
 }
 
 impl ReplayBuffer {
@@ -176,15 +190,16 @@ impl ReplayBuffer {
             keep: i64::from(buffer_seconds) * i64::from(TIME_BASE_DEN),
             max_bytes,
             reference_stream,
-            disk_dir: None,
-            inner: Mutex::new(Inner::default()),
+            inner: Arc::default(),
+            spill: None,
         }
     }
 
     /// Like `new`, spilling completed GOPs to temporary `gop-*.bin` files
     /// inside `dir`. Any stale `gop-*.bin` files left in `dir` are removed
     /// on startup. The newest (incomplete) GOP stays in RAM until the next
-    /// keyframe arrives.
+    /// keyframe arrives. A thread writes the files, so `push` never waits
+    /// for the disk; a GOP that cannot be written stays in RAM.
     pub fn with_disk_dir(buffer_seconds: u32, reference_stream: usize, dir: PathBuf) -> Self {
         Self::with_max_bytes_and_disk_dir(buffer_seconds, reference_stream, DEFAULT_MAX_BYTES, dir)
     }
@@ -197,18 +212,15 @@ impl ReplayBuffer {
         dir: PathBuf,
     ) -> Self {
         cleanup_stale_gops(&dir);
-        Self {
-            keep: i64::from(buffer_seconds) * i64::from(TIME_BASE_DEN),
-            max_bytes,
-            reference_stream,
-            disk_dir: Some(dir),
-            inner: Mutex::new(Inner::default()),
-        }
+        let mut buf = Self::with_max_bytes(buffer_seconds, reference_stream, max_bytes);
+        buf.spill = start_spill_thread(&buf.inner, reference_stream, dir)
+            .map_err(|e| log::warn!("buffer: no spill thread, the buffer stays in RAM: {e}"))
+            .ok();
+        buf
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
-        // A panic while the lock is held leaves a valid deque. Keep going.
-        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        lock(&self.inner)
     }
 
     fn is_ref_key(&self, p: &EncodedPacket) -> bool {
@@ -233,7 +245,7 @@ impl ReplayBuffer {
             // The reader is gone or too slow: it sees the end of the tap.
             g.tap = None;
         }
-        let is_new_gop = !g.packets.is_empty() && self.is_ref_key(&packet);
+        let gop_done = !g.packets.is_empty() && self.is_ref_key(&packet);
         if g.packets.is_empty() {
             if !self.is_ref_key(&packet) {
                 if packet.stream_index != self.reference_stream {
@@ -251,15 +263,12 @@ impl ReplayBuffer {
             }
             let start = packet.pts;
             let held: Vec<EncodedPacket> = g.pending.drain(..).collect();
-            Self::append(&mut g, StoredPacket::from_encoded(packet));
+            Self::append(&mut g, packet.into());
             for p in held.into_iter().filter(|p| p.pts >= start) {
-                Self::append(&mut g, StoredPacket::from_encoded(p));
+                Self::append(&mut g, p.into());
             }
         } else {
-            if is_new_gop && let Some(dir) = &self.disk_dir {
-                spill_previous_gop(&mut g, dir);
-            }
-            Self::append(&mut g, StoredPacket::from_encoded(packet));
+            Self::append(&mut g, packet.into());
         }
         // Drop the oldest GOP while the rest still holds `keep` of content,
         // or while the payload is above the byte cap. The newest GOP stays.
@@ -284,6 +293,7 @@ impl ReplayBuffer {
                     kept.push(p);
                 } else {
                     g.bytes -= p.payload.len();
+                    Self::retire(&mut g, p);
                 }
             }
             // The keyframe stays first. The muxer interleaves by time.
@@ -293,6 +303,33 @@ impl ReplayBuffer {
             }
             g.packets.push_front(key);
         }
+        let wake = gop_done || !g.retired.is_empty();
+        drop(g);
+        if wake {
+            self.wake_spill();
+        }
+    }
+
+    fn wake_spill(&self) {
+        if let Some(spill) = &self.spill {
+            // Full: the thread has a wake-up to come and sees this work too.
+            let _ = spill.wake.try_send(());
+        }
+    }
+
+    /// Let the spill thread finish its work, then end it.
+    fn stop_spill(&mut self) {
+        if let Some(Spill { wake, thread }) = self.spill.take() {
+            drop(wake);
+            let _ = thread.join();
+        }
+    }
+
+    /// Leave the file of a removed packet to the spill thread.
+    fn retire(g: &mut Inner, packet: StoredPacket) {
+        if let Payload::Disk { file, .. } = packet.payload {
+            g.retired.push(file);
+        }
     }
 
     fn append(g: &mut Inner, packet: StoredPacket) {
@@ -301,32 +338,12 @@ impl ReplayBuffer {
         g.packets.push_back(packet);
     }
 
-    /// Copy the packet list. In RAM mode data is shared (no payload copy).
-    /// In Disk mode payloads are read outside the lock while holding `Arc<DiskFile>`,
-    /// so concurrent evictions cannot delete files out from under a snapshot.
+    /// Copy the packet list, not the payloads. A spilled GOP file stays
+    /// until the last snapshot that uses it drops, also after an eviction.
     pub fn snapshot(&self) -> Snapshot {
-        let raw: Vec<StoredPacket> = self.lock().packets.iter().cloned().collect();
-        let mut cache: Option<(PathBuf, std::fs::File)> = None;
-        // A packet that fails to read cuts the clip: keep what follows the
-        // next reference keyframe, so the clip has no holes and starts on a keyframe.
-        let mut packets = Vec::with_capacity(raw.len());
-        let mut lost = false;
-        for p in raw {
-            if lost && !self.is_stored_ref_key(&p) {
-                continue;
-            }
-            match p.into_encoded(&mut cache) {
-                Some(e) => {
-                    lost = false;
-                    packets.push(e);
-                }
-                None => {
-                    lost = true;
-                    packets.clear();
-                }
-            }
+        Snapshot {
+            packets: self.lock().packets.iter().cloned().collect(),
         }
-        Snapshot { packets }
     }
 
     /// Payload bytes in the buffer.
@@ -352,7 +369,14 @@ impl ReplayBuffer {
     /// Remove all packets. The tap closes too: the next packets belong
     /// to a new stream (see [`ReplayBuffer::set_tap`]).
     pub fn clear(&self) {
-        *self.lock() = Inner::default();
+        let mut g = self.lock();
+        let old = std::mem::take(&mut *g);
+        g.retired = old.retired;
+        for p in old.packets {
+            Self::retire(&mut g, p);
+        }
+        drop(g);
+        self.wake_spill();
     }
 
     /// Send a copy of each packet that `push` gets from now on to `tap`
@@ -365,79 +389,147 @@ impl ReplayBuffer {
     }
 }
 
-/// Spill any RAM-resident packets at the tail of `g.packets` (the just-finished
-/// GOP) into a single `gop-<seq>.bin` file inside `dir`. On I/O failure, the
-/// packets stay in RAM and the partial file is removed.
-fn spill_previous_gop(g: &mut Inner, dir: &Path) {
-    let mut to_spill = Vec::new();
-    for (i, p) in g.packets.iter().enumerate().rev() {
-        if matches!(p.payload, Payload::Ram(_)) {
-            to_spill.push(i);
-        } else {
-            break;
-        }
-    }
-    if to_spill.is_empty() {
-        return;
-    }
-    to_spill.reverse();
-
-    if let Err(e) = std::fs::create_dir_all(dir) {
-        log::warn!("buffer: cannot create disk dir {}: {e}", dir.display());
-        return;
-    }
-    let seq = g.next_gop;
-    g.next_gop = g.next_gop.wrapping_add(1);
-    let path = dir.join(format!("gop-{seq:08}.bin"));
-    let disk = Arc::new(DiskFile { path: path.clone() });
-
-    let mut file = match std::fs::File::create(&path) {
-        Ok(f) => f,
-        Err(e) => {
-            log::warn!("buffer: cannot create {}: {e}", path.display());
-            return;
-        }
-    };
-    let mut writer = std::io::BufWriter::new(&mut file);
-    let mut spans = Vec::with_capacity(to_spill.len());
-    let mut offset = 0u64;
-    for &idx in &to_spill {
-        let Payload::Ram(data) = &g.packets[idx].payload else {
-            continue;
-        };
-        if let Err(e) = writer.write_all(data) {
-            log::warn!("buffer: write failed for {}: {e}", path.display());
-            return;
-        }
-        let len = data.len();
-        spans.push((idx, offset, len));
-        offset += len as u64;
-    }
-    if let Err(e) = writer.flush() {
-        log::warn!("buffer: flush failed for {}: {e}", path.display());
-        return;
-    }
-    drop(writer);
-    drop(file);
-
-    for (idx, offset, len) in spans {
-        g.packets[idx].payload = Payload::Disk {
-            file: Arc::clone(&disk),
-            offset,
-            len,
-        };
+/// Waits for the spill thread (at most one GOP write), so no `gop-*.bin`
+/// file stays after the buffer and its snapshots.
+impl Drop for ReplayBuffer {
+    fn drop(&mut self) {
+        self.clear();
+        self.stop_spill();
     }
 }
 
-/// Remove stale `gop-*.bin` files left behind by a previous process.
+fn lock(inner: &Mutex<Inner>) -> MutexGuard<'_, Inner> {
+    // A panic while the lock is held leaves a valid deque. Keep going.
+    inner.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Start the thread that moves completed GOPs to `dir`, one at a time and
+/// oldest first, and deletes retired files, each time it is woken.
+fn start_spill_thread(
+    inner: &Arc<Mutex<Inner>>,
+    reference_stream: usize,
+    dir: PathBuf,
+) -> std::io::Result<Spill> {
+    let inner = Arc::clone(inner);
+    let (wake, rx) = sync_channel(1);
+    let thread = std::thread::Builder::new()
+        .name("nyxov-spill".into())
+        .spawn(move || {
+            let mut failing = false;
+            while rx.recv().is_ok() {
+                loop {
+                    match spill_next_gop(&inner, reference_stream, &dir) {
+                        Ok(true) => failing = false,
+                        Ok(false) => break,
+                        Err(e) => {
+                            // Once for each run of failures: a full disk
+                            // fails at every GOP.
+                            if !failing {
+                                log::warn!(
+                                    "buffer: cannot write to {}: {e}; the buffer stays in RAM until a write works",
+                                    dir.display()
+                                );
+                            }
+                            failing = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        })?;
+    Ok(Spill { wake, thread })
+}
+
+/// Delete the retired files, then move one GOP to disk. The lock is not
+/// held for either. `Ok(false)` when there is no GOP to move. After an
+/// error the GOP stays in RAM, and the next wake-up tries it again.
+fn spill_next_gop(
+    inner: &Mutex<Inner>,
+    reference_stream: usize,
+    dir: &Path,
+) -> std::io::Result<bool> {
+    let (retired, gop) = {
+        let mut g = lock(inner);
+        let retired = std::mem::take(&mut g.retired);
+        (retired, oldest_ram_gop(&g, reference_stream))
+    };
+    drop(retired);
+    if gop.is_empty() {
+        return Ok(false);
+    }
+    let spilled = write_gop(&gop, dir)?;
+    use_spilled(&mut lock(inner), &spilled);
+    Ok(true)
+}
+
+/// The payloads of the oldest completed GOP that is in RAM.
+fn oldest_ram_gop(g: &Inner, reference_stream: usize) -> Vec<Arc<[u8]>> {
+    let mut gop = Vec::new();
+    for p in &g.packets {
+        if !gop.is_empty() && p.keyframe && p.stream_index == reference_stream {
+            return gop;
+        }
+        if let Payload::Ram(data) = &p.payload {
+            gop.push(Arc::clone(data));
+        }
+    }
+    // No keyframe after it: the GOP is not complete.
+    Vec::new()
+}
+
+/// Write `gop` to a new file. Returns the place of each payload by its RAM
+/// address, which stays unique while `gop` holds the data. On an error the
+/// partial file is removed.
+fn write_gop(gop: &[Arc<[u8]>], dir: &Path) -> std::io::Result<HashMap<*const u8, Payload>> {
+    std::fs::create_dir_all(dir)?;
+    let id = NEXT_GOP.fetch_add(1, Ordering::Relaxed);
+    let file = Arc::new(DiskFile {
+        path: dir.join(format!("gop-{id:08}.bin")),
+    });
+    let mut writer = std::io::BufWriter::new(std::fs::File::create(&file.path)?);
+    let mut spilled = HashMap::with_capacity(gop.len());
+    let mut offset = 0;
+    for data in gop {
+        writer.write_all(data)?;
+        let (file, len) = (Arc::clone(&file), data.len());
+        spilled.insert(data.as_ptr(), Payload::Disk { file, offset, len });
+        offset += len as u64;
+    }
+    writer.flush()?;
+    Ok(spilled)
+}
+
+/// Point the packets that are still in the buffer to their spilled payload.
+/// Packets evicted during the write are gone; the file goes with `spilled`
+/// when no packet uses it.
+fn use_spilled(g: &mut Inner, spilled: &HashMap<*const u8, Payload>) {
+    for p in &mut g.packets {
+        if let Payload::Ram(data) = &p.payload
+            && let Some(on_disk) = spilled.get(&data.as_ptr())
+        {
+            p.payload = on_disk.clone();
+        }
+    }
+}
+
+/// Remove `gop-*.bin` files left behind by a previous process, not those
+/// that another buffer of this process wrote.
 fn cleanup_stale_gops(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
         let name = entry.file_name();
-        let Some(s) = name.to_str() else { continue };
-        if s.starts_with("gop-") && s.ends_with(".bin") {
+        let Some(id) = name
+            .to_str()
+            .and_then(|s| s.strip_prefix("gop-")?.strip_suffix(".bin"))
+        else {
+            continue;
+        };
+        let ours = id
+            .parse::<u64>()
+            .is_ok_and(|id| id < NEXT_GOP.load(Ordering::Relaxed));
+        if !ours {
             let _ = std::fs::remove_file(entry.path());
         }
     }
@@ -466,6 +558,15 @@ mod tests {
         for i in 0..frames {
             buf.push(pkt(0, i, i % 30 == 0, 100));
         }
+    }
+
+    /// All packets of `s` with their payloads.
+    fn loaded(s: &Snapshot) -> Vec<EncodedPacket> {
+        let mut reader = None;
+        s.packets
+            .iter()
+            .map(|p| p.load(&mut reader).unwrap())
+            .collect()
     }
 
     #[test]
@@ -586,7 +687,7 @@ mod tests {
         let first_audio = s.packets.iter().find(|p| p.stream_index == 1).unwrap().pts;
         assert_eq!(first_audio, start);
         assert!(s.packets.iter().all(|p| p.pts >= start));
-        let bytes: usize = s.packets.iter().map(|p| p.data.len()).sum();
+        let bytes: usize = s.packets.iter().map(|p| p.size()).sum();
         assert_eq!(buf.bytes(), bytes);
     }
 
@@ -595,11 +696,10 @@ mod tests {
         let buf = ReplayBuffer::new(1, 0);
         fill(&buf, 45);
         let s = buf.snapshot();
-        let before = s.clone();
+        let before = loaded(&s);
         fill(&buf, 300);
         buf.clear();
-        assert_eq!(s, before);
-        assert!(Arc::strong_count(&s.packets[0].data) >= 1);
+        assert_eq!(loaded(&s), before);
         assert!(s.duration() > 0);
     }
 
@@ -647,12 +747,23 @@ mod tests {
             .unwrap_or(0)
     }
 
+    fn on_disk(p: &StoredPacket) -> bool {
+        matches!(p.payload, Payload::Disk { .. })
+    }
+
+    /// The payload of packet `i`. It starts as an Opus packet with one
+    /// frame does: the MKV demuxer drops packets that are not valid Opus.
+    fn pattern(i: i64, size: usize) -> Vec<u8> {
+        let mut data = vec![(i % 251) as u8; size];
+        data[0] = 0xfc;
+        data
+    }
+
     fn fill_patterned(buf: &ReplayBuffer, frames: i64, size: usize) {
         for i in 0..frames {
-            let byte = (i % 251) as u8;
             buf.push(EncodedPacket {
                 stream_index: 0,
-                data: Arc::from(vec![byte; size]),
+                data: Arc::from(pattern(i, size)),
                 pts: i * FRAME,
                 dts: i * FRAME,
                 duration: FRAME,
@@ -671,7 +782,7 @@ mod tests {
         std::fs::write(&stale, b"stale").unwrap();
 
         let ram = ReplayBuffer::new(2, 0);
-        let disk = ReplayBuffer::with_disk_dir(2, 0, dir.clone());
+        let mut disk = ReplayBuffer::with_disk_dir(2, 0, dir.clone());
         assert!(!stale.exists(), "stale gop file should be cleaned on start");
 
         fill_patterned(&ram, 30 * 6 + 7, 128);
@@ -680,20 +791,21 @@ mod tests {
         assert_eq!(disk.len(), ram.len());
         assert_eq!(disk.bytes(), ram.bytes());
         assert_eq!(disk.duration(), ram.duration());
-        assert_eq!(disk.snapshot(), ram.snapshot());
-
         // Completed GOPs are on disk, old GOPs were evicted (2 s keep + 1 active GOP).
-        let files = count_gop_files(&dir);
-        assert!(
-            (2..=3).contains(&files),
-            "unexpected gop file count: {files}"
-        );
+        disk.stop_spill();
+        assert_eq!(count_gop_files(&dir), 2);
+        let s = disk.snapshot();
+        assert!(s.packets[..60].iter().all(on_disk));
+        assert!(!s.packets[60..].iter().any(on_disk));
+        assert_eq!(loaded(&s), loaded(&ram.snapshot()));
+        drop(s);
 
         // Byte cap evicts old GOP files too.
         let cap_dir = tmp.path().join("cap");
-        let capped = ReplayBuffer::with_max_bytes_and_disk_dir(10, 0, 7000, cap_dir.clone());
+        let mut capped = ReplayBuffer::with_max_bytes_and_disk_dir(10, 0, 7000, cap_dir.clone());
         fill_patterned(&capped, 30 * 6 + 1, 100);
         assert!(capped.bytes() <= 7000, "{}", capped.bytes());
+        capped.stop_spill();
         assert_eq!(count_gop_files(&cap_dir), 2);
 
         // Drop cleans up all remaining GOP files.
@@ -704,36 +816,278 @@ mod tests {
     }
 
     #[test]
-    fn disk_inflight_snapshot_survives_eviction() {
+    fn disk_snapshot_survives_eviction_and_a_new_buffer() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("inflight");
-        let buf = ReplayBuffer::with_disk_dir(1, 0, dir.clone());
+        let mut buf = ReplayBuffer::with_disk_dir(1, 0, dir.clone());
         // Push 2 full GOPs so GOP 0 is spilled to disk.
         fill_patterned(&buf, 30 * 2, 256);
-        assert_eq!(count_gop_files(&dir), 1);
+        buf.stop_spill();
+        let s = buf.snapshot();
+        assert!(on_disk(&s.packets[0]));
+        buf.spill = Some(start_spill_thread(&buf.inner, 0, dir.clone()).unwrap());
 
-        // Hold cloned StoredPackets referencing the spilled DiskFile (what snapshot()
-        // holds after releasing the lock and before reading from disk).
-        let raw: Vec<StoredPacket> = buf.lock().packets.iter().cloned().collect();
-        assert!(matches!(raw[0].payload, Payload::Disk { .. }));
-
-        // Evict everything in the live buffer and clear it.
+        // Evict everything in the live buffer, clear it and fill it again,
+        // then start a second buffer in the same directory (a resume).
         fill_patterned(&buf, 30 * 5, 256);
         buf.clear();
+        fill_patterned(&buf, 30 * 2, 128);
+        drop(buf);
+        assert_eq!(count_gop_files(&dir), 1, "only the file that `s` holds");
+        let mut next = ReplayBuffer::with_disk_dir(1, 0, dir.clone());
+        fill_patterned(&next, 30 * 2, 64);
 
-        // The DiskFile held by `raw` must still be readable and intact.
-        let mut cache = None;
-        let recovered: Vec<EncodedPacket> = raw
-            .into_iter()
-            .filter_map(|p| p.into_encoded(&mut cache))
-            .collect();
+        // The files that `s` holds must still be there and intact.
+        let recovered = loaded(&s);
         assert_eq!(recovered.len(), 60);
         for (i, p) in recovered.iter().enumerate() {
-            assert_eq!(p.data.len(), 256);
-            assert!(p.data.iter().all(|&b| b == (i % 251) as u8));
+            assert_eq!(p.data[..], pattern(i as i64, 256));
         }
-        drop(cache);
-        drop(recovered);
+        drop(s);
+        next.stop_spill();
+        assert_eq!(count_gop_files(&dir), 1);
+        drop(next);
         assert_eq!(count_gop_files(&dir), 0);
+    }
+
+    /// The steps of the spill thread by hand, with the races between them.
+    #[test]
+    fn snapshot_and_eviction_during_a_spill() {
+        let tmp = tempfile::tempdir().unwrap();
+        let buf = ReplayBuffer::new(1, 0);
+        fill_patterned(&buf, 30 * 2, 64);
+        let want = loaded(&buf.snapshot());
+
+        // A snapshot between the write and the swap reads from RAM, a later
+        // one from the file. Both have the same content.
+        let gop = oldest_ram_gop(&buf.lock(), 0);
+        assert_eq!(gop.len(), 30);
+        let spilled = write_gop(&gop, tmp.path()).unwrap();
+        let during = buf.snapshot();
+        use_spilled(&mut buf.lock(), &spilled);
+        let after = buf.snapshot();
+        assert!(!during.packets.iter().any(on_disk));
+        assert_eq!(after.packets.iter().filter(|p| on_disk(p)).count(), 30);
+        assert_eq!(loaded(&during), want);
+        assert_eq!(loaded(&after), want);
+        drop((spilled, during, after));
+        assert!(oldest_ram_gop(&buf.lock(), 0).is_empty());
+
+        // A clear during the write: the swap changes nothing, the file goes.
+        buf.clear();
+        assert!(!spill_next_gop(&buf.inner, 0, tmp.path()).unwrap());
+        assert_eq!(count_gop_files(tmp.path()), 0);
+        fill_patterned(&buf, 30 * 2, 64);
+        let gop = oldest_ram_gop(&buf.lock(), 0);
+        let spilled = write_gop(&gop, tmp.path()).unwrap();
+        buf.clear();
+        fill_patterned(&buf, 10, 64);
+        use_spilled(&mut buf.lock(), &spilled);
+        assert!(!buf.snapshot().packets.iter().any(on_disk));
+        assert_eq!(count_gop_files(tmp.path()), 1);
+        drop(spilled);
+        assert_eq!(count_gop_files(tmp.path()), 0);
+    }
+
+    #[test]
+    fn a_failed_spill_stays_in_ram_and_is_tried_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        // A file in place of the directory: every write fails.
+        let dir = tmp.path().join("blocked");
+        std::fs::write(&dir, b"").unwrap();
+        let buf = ReplayBuffer::new(10, 0);
+        fill_patterned(&buf, 30 * 3, 64);
+        let want = loaded(&buf.snapshot());
+        assert!(spill_next_gop(&buf.inner, 0, &dir).is_err());
+        assert_eq!(loaded(&buf.snapshot()), want);
+
+        std::fs::remove_file(&dir).unwrap();
+        assert!(spill_next_gop(&buf.inner, 0, &dir).unwrap());
+        assert!(spill_next_gop(&buf.inner, 0, &dir).unwrap());
+        // The newest GOP stays.
+        assert!(!spill_next_gop(&buf.inner, 0, &dir).unwrap());
+        let s = buf.snapshot();
+        assert_eq!(s.packets.iter().filter(|p| on_disk(p)).count(), 60);
+        assert_eq!(loaded(&s), want);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_full_disk_keeps_the_gop_in_ram_and_leaves_no_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        // The next GOP file, whatever its id, opens /dev/full. Other tests
+        // take ids at the same time.
+        let next = NEXT_GOP.load(Ordering::Relaxed);
+        for id in next..next + 5000 {
+            let link = tmp.path().join(format!("gop-{id:08}.bin"));
+            std::os::unix::fs::symlink("/dev/full", link).unwrap();
+        }
+        let buf = ReplayBuffer::new(10, 0);
+        fill_patterned(&buf, 30 * 2, 64);
+        let want = loaded(&buf.snapshot());
+        let e = spill_next_gop(&buf.inner, 0, tmp.path()).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::StorageFull);
+        assert!(!buf.snapshot().packets.iter().any(on_disk));
+        assert_eq!(loaded(&buf.snapshot()), want);
+        assert_eq!(count_gop_files(tmp.path()), 4999);
+    }
+
+    /// `push` and `clear` run on the encode threads: they never delete.
+    #[test]
+    fn eviction_and_clear_leave_the_delete_to_the_spill_thread() {
+        let tmp = tempfile::tempdir().unwrap();
+        let buf = ReplayBuffer::new(1, 0);
+        let spill = || while spill_next_gop(&buf.inner, 0, tmp.path()).unwrap() {};
+        fill_patterned(&buf, 30 * 2, 64);
+        spill();
+        assert_eq!(count_gop_files(tmp.path()), 1);
+        buf.push(pkt(0, 60, true, 64));
+        buf.push(pkt(0, 61, false, 64));
+        assert_eq!(buf.snapshot().packets[0].pts, 30 * FRAME, "GOP 0 is out");
+        assert_eq!(count_gop_files(tmp.path()), 1);
+        spill();
+        assert_eq!(count_gop_files(tmp.path()), 1, "GOP 1 only");
+        buf.clear();
+        assert_eq!(count_gop_files(tmp.path()), 1);
+        spill();
+        assert_eq!(count_gop_files(tmp.path()), 0);
+    }
+
+    /// The disk is slower than the encoder: the ring moves on during each
+    /// write. Order and content stay those of RAM mode, within the cap.
+    #[test]
+    fn a_slow_disk_keeps_the_order_and_the_byte_cap() {
+        const CAP: usize = 30 * 100 * 4;
+        let tmp = tempfile::tempdir().unwrap();
+        let ram = ReplayBuffer::with_max_bytes(10, 0, CAP);
+        let disk = ReplayBuffer::with_max_bytes(10, 0, CAP);
+        // Silent audio shares one payload between all its packets.
+        let silence: Arc<[u8]> = Arc::from([7u8; 3]);
+        let push_gops = |gops: std::ops::Range<i64>| {
+            for i in gops.start * 30..gops.end * 30 {
+                let video = EncodedPacket {
+                    data: Arc::from(vec![(i % 251) as u8; 90]),
+                    ..pkt(0, i, i % 30 == 0, 0)
+                };
+                let audio = EncodedPacket {
+                    data: Arc::clone(&silence),
+                    ..pkt(1, i + 5, true, 0)
+                };
+                for p in [audio, video] {
+                    ram.push(p.clone());
+                    disk.push(p);
+                }
+            }
+        };
+        push_gops(0..3);
+        for step in 1..8 {
+            let gop = oldest_ram_gop(&disk.lock(), 0);
+            let spilled = write_gop(&gop, tmp.path()).unwrap();
+            push_gops(step * 3..step * 3 + 3);
+            use_spilled(&mut disk.lock(), &spilled);
+            assert!(disk.bytes() <= CAP);
+            assert_eq!(disk.bytes(), ram.bytes());
+            assert_eq!(loaded(&disk.snapshot()), loaded(&ram.snapshot()));
+        }
+        while spill_next_gop(&disk.inner, 0, tmp.path()).unwrap() {}
+        assert!(on_disk(&disk.snapshot().packets[0]));
+        assert_eq!(loaded(&disk.snapshot()), loaded(&ram.snapshot()));
+    }
+
+    /// Save `s` as an Opus track and read the pattern byte of each packet.
+    fn save_and_read(s: &Snapshot, clip: &Path) -> Result<Vec<u8>, crate::EncodeError> {
+        let stream = crate::AudioEncoder::open(128_000, 0, "t")?
+            .stream_params()
+            .clone();
+        crate::save_mkv(s, &[stream], clip)?;
+        let mut input = ffmpeg_next::format::input(clip)?;
+        let bytes = input.packets().map(|(_, p)| p.data().unwrap()[1]);
+        Ok(bytes.collect())
+    }
+
+    fn gop_path(p: &StoredPacket) -> &Path {
+        let Payload::Disk { file, .. } = &p.payload else {
+            panic!("the packet is not on disk");
+        };
+        &file.path
+    }
+
+    #[test]
+    fn an_unreadable_gop_cuts_the_saved_clip() {
+        let tmp = tempfile::tempdir().unwrap();
+        let clip = tmp.path().join("clip.mkv");
+        let mut buf = ReplayBuffer::with_disk_dir(10, 0, tmp.path().join("lost"));
+        fill_patterned(&buf, 30 * 3 + 5, 64);
+        buf.stop_spill();
+        let s = buf.snapshot();
+        // A short GOP 1: the clip starts after it.
+        let gop1 = std::fs::OpenOptions::new()
+            .write(true)
+            .open(gop_path(&s.packets[30]))
+            .unwrap();
+        gop1.set_len(64 * 10).unwrap();
+        assert_eq!(
+            save_and_read(&s, &clip).unwrap(),
+            (60..95).collect::<Vec<u8>>()
+        );
+        // No keyframe after the lost packet: the clip ends before it.
+        let mut cut = s.clone();
+        cut.packets.truncate(60);
+        assert_eq!(
+            save_and_read(&cut, &clip).unwrap(),
+            (0..40).collect::<Vec<u8>>()
+        );
+        // Nothing can be read: an error, not an empty clip.
+        std::fs::remove_file(gop_path(&s.packets[0])).unwrap();
+        cut.packets.truncate(30);
+        assert!(matches!(
+            save_and_read(&cut, &clip),
+            Err(crate::EncodeError::Empty)
+        ));
+    }
+
+    #[test]
+    fn parallel_saves_survive_a_clear_and_the_end_of_the_buffer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("buffer");
+        let mut buf = ReplayBuffer::with_disk_dir(10, 0, dir.clone());
+        fill_patterned(&buf, 30 * 6 + 5, 64);
+        buf.stop_spill();
+        let snaps = [buf.snapshot(), buf.snapshot(), buf.snapshot()];
+        std::thread::scope(|scope| {
+            for (i, s) in snaps.into_iter().enumerate() {
+                let clip = tmp.path().join(format!("{i}.mkv"));
+                scope.spawn(move || {
+                    assert_eq!(
+                        save_and_read(&s, &clip).unwrap(),
+                        (0..185).collect::<Vec<u8>>()
+                    );
+                });
+            }
+            buf.clear();
+            drop(buf);
+        });
+        assert_eq!(count_gop_files(&dir), 0);
+    }
+
+    #[test]
+    fn snapshots_stay_intact_while_gops_spill_and_evict() {
+        let tmp = tempfile::tempdir().unwrap();
+        let buf = ReplayBuffer::with_disk_dir(1, 0, tmp.path().join("race"));
+        std::thread::scope(|s| {
+            let writer = s.spawn(|| {
+                for _ in 0..20 {
+                    fill_patterned(&buf, 30 * 20, 2048);
+                    buf.clear();
+                }
+            });
+            while !writer.is_finished() {
+                let snap = buf.snapshot();
+                std::thread::yield_now();
+                for p in loaded(&snap) {
+                    assert_eq!(p.data[..], pattern(p.pts / FRAME, 2048));
+                }
+            }
+        });
     }
 }

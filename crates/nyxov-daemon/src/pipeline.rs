@@ -42,7 +42,7 @@ use nyxov_capture::{
 use nyxov_core::{BufferStorage, GpuProfile};
 use nyxov_encode::{
     AudioEncoder, BackendPreference, EncodedPacket, Encoder, GpuFrame, Importer, ReplayBuffer,
-    Snapshot, StreamParams, VideoFrame, candidates,
+    Snapshot, StoredPacket, StreamParams, VideoFrame, candidates,
 };
 
 use crate::backoff::Backoff;
@@ -1714,7 +1714,7 @@ fn synthetic_audio(tracks: &[Track], tx: &SyncSender<AudioChunk>, flags: &Flags)
 /// is dropped from the decode-order tail while its pts is at or past the cut,
 /// which never removes a reference of a kept packet. Does nothing without
 /// video, or if the cut would leave no video.
-fn trim_end(packets: &mut Vec<EncodedPacket>) {
+fn trim_end(packets: &mut Vec<StoredPacket>) {
     // Times use the fixed time base: TIME_BASE_DEN ticks per second.
     let stale = i64::from(nyxov_encode::TIME_BASE_DEN);
     let mut ends: HashMap<usize, i64> = HashMap::new();
@@ -1757,7 +1757,7 @@ fn trim_end(packets: &mut Vec<EncodedPacket>) {
 mod tests {
     use super::*;
 
-    fn pkt(stream_index: usize, pts: i64, duration: i64) -> EncodedPacket {
+    fn pkt(stream_index: usize, pts: i64, duration: i64) -> StoredPacket {
         EncodedPacket {
             stream_index,
             data: Arc::from(vec![0u8; 1]),
@@ -1766,9 +1766,10 @@ mod tests {
             duration,
             keyframe: pts == 0,
         }
+        .into()
     }
 
-    fn pts_of(packets: &[EncodedPacket], stream: usize) -> Vec<i64> {
+    fn pts_of(packets: &[StoredPacket], stream: usize) -> Vec<i64> {
         packets
             .iter()
             .filter(|p| p.stream_index == stream)
@@ -1819,7 +1820,7 @@ mod tests {
 
     #[test]
     fn trim_end_without_video_or_packets_is_a_noop() {
-        let mut v: Vec<EncodedPacket> = Vec::new();
+        let mut v: Vec<StoredPacket> = Vec::new();
         trim_end(&mut v);
         assert!(v.is_empty());
         let mut v = vec![pkt(1, 0, 10), pkt(2, 0, 5)];

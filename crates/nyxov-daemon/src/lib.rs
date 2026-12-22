@@ -483,7 +483,7 @@ fn audio_share(snap: &Snapshot, streams: &[StreamParams]) -> Vec<(String, u64)> 
         if ["All", "Mic", "Desktop"].contains(&title) {
             continue;
         }
-        let n = p.data.len() as u64;
+        let n = p.size() as u64;
         match out.iter_mut().find(|(t, _)| t == title) {
             Some((_, b)) => *b += n,
             None => out.push((title.to_string(), n)),
@@ -1184,6 +1184,10 @@ impl Daemon {
         self.reconcile();
         self.wait_jobs();
         self.record_merges.wait(JOB_WAIT);
+        // The hotkey threads hold the daemon until the process ends, so
+        // drop the kept buffer here: a disk buffer then deletes its files.
+        let retained = lock(&self.inner).retained.take();
+        drop(retained);
     }
 
     /// Apply one request.
@@ -2046,5 +2050,19 @@ mod tests {
         lock(&d.inner).retain(&h, Instant::now(), Duration::from_secs(30));
         // synthetic_daemon configures buffer_seconds = 5, so 8s is clamped to 5s.
         assert_eq!(d.status().retained_seconds, 5);
+    }
+
+    /// Hotkey threads keep the daemon alive to the end of the process, so
+    /// the files of a disk buffer go only if the shutdown drops it.
+    #[test]
+    fn shutdown_drops_the_kept_buffer() {
+        let d = synthetic_daemon(Config::default());
+        let h = handle_secs(2);
+        lock(&d.inner).retain(&h, Instant::now(), Duration::from_secs(30));
+        let buffer = Arc::downgrade(&h.buffer);
+        drop(h);
+        assert!(buffer.upgrade().is_some());
+        d.shutdown();
+        assert!(buffer.upgrade().is_none());
     }
 }

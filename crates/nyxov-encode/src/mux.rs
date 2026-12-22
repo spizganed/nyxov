@@ -5,7 +5,7 @@ use std::path::Path;
 use ff::{Dictionary, Rational, Rescale, encoder, format, media};
 use ffmpeg_next as ff;
 
-use crate::buffer::Snapshot;
+use crate::buffer::{GopReader, Snapshot, StoredPacket};
 use crate::frame::EncodedPacket;
 use crate::{EncodeError, StreamParams, init};
 
@@ -189,6 +189,10 @@ pub fn save(
 /// metadata. The `video_encoder` tag (the encoder of the first stream that
 /// names one) is added when `tags` has none. It is not `encoder`: libavformat
 /// and the Matroska demuxer use that name for the muxer itself.
+///
+/// Spilled packets are read one by one. One that fails to read cuts the
+/// clip, so it has no hole: the save starts again at the next keyframe, or
+/// ends before the packet when no keyframe follows.
 pub fn save_tagged(
     snapshot: &Snapshot,
     streams: &[StreamParams],
@@ -204,11 +208,54 @@ pub fn save_tagged(
     {
         return Err(EncodeError::UnknownStream(p.stream_index));
     }
-    let mut w = StreamWriter::create_tagged(path, streams, container, first, tags)?;
-    for p in &snapshot.packets {
-        w.write(p)?;
+    let mut packets = &snapshot.packets[..];
+    while let Some(lost) = write_clip(packets, streams, path, container, tags)? {
+        let key = packets[lost + 1..]
+            .iter()
+            .position(|p| p.keyframe && p.stream_index == first.stream_index);
+        let kept = match key {
+            Some(k) => &packets[lost + 1 + k..],
+            None => &packets[..lost],
+        };
+        log::warn!(
+            "save: {} of {} packets left out of the clip",
+            packets.len() - kept.len(),
+            packets.len()
+        );
+        packets = kept;
     }
-    w.finish()
+    Ok(())
+}
+
+/// Write `packets` to a new file. Returns the index of the first packet
+/// that cannot be read, if any; the file is then not complete.
+fn write_clip(
+    packets: &[StoredPacket],
+    streams: &[StreamParams],
+    path: &Path,
+    container: Container,
+    tags: &[(&str, &str)],
+) -> Result<Option<usize>, EncodeError> {
+    let mut reader = GopReader::None;
+    let mut writer = None;
+    for (i, p) in packets.iter().enumerate() {
+        let p = match p.load(&mut reader) {
+            Ok(p) => p,
+            Err(e) => {
+                log::warn!("save: a spilled packet cannot be read: {e}");
+                return Ok(Some(i));
+            }
+        };
+        let w = match &mut writer {
+            Some(w) => w,
+            None => writer.insert(StreamWriter::create_tagged(
+                path, streams, container, &p, tags,
+            )?),
+        };
+        w.write(&p)?;
+    }
+    writer.ok_or(EncodeError::Empty)?.finish()?;
+    Ok(None)
 }
 
 /// Writes packets to a file by stream copy as they come, for a clip save
