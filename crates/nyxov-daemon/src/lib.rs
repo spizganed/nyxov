@@ -385,6 +385,8 @@ struct Inner {
     /// The lock of the session ended the share (GNOME does it): the unlock
     /// takes the halt back.
     halted_by_lock: bool,
+    /// A pipeline was proven since the start of the daemon.
+    recorded: bool,
     /// The user was told that the config gives no pipeline.
     spec_told: bool,
 }
@@ -477,6 +479,7 @@ impl Inner {
     fn settle_live(&mut self, live_seconds: Option<u32>, proven_seconds: u32) {
         if live_seconds.is_some_and(|s| s >= proven_seconds) {
             self.backoff.reset();
+            self.recorded = true;
             self.retained = None;
         }
     }
@@ -546,6 +549,9 @@ pub struct Daemon {
     /// The warnings that [`Daemon::warn`] would show.
     #[cfg(test)]
     warned: Mutex<Vec<(&'static str, String)>>,
+    /// The warnings with the error sound.
+    #[cfg(test)]
+    chimes: std::sync::atomic::AtomicUsize,
     /// The sounds that [`Daemon::key_cue`] would play.
     #[cfg(test)]
     key_cues: Mutex<Vec<KeyCue>>,
@@ -629,6 +635,8 @@ impl Daemon {
             recent_clips: Mutex::default(),
             #[cfg(test)]
             warned: Mutex::default(),
+            #[cfg(test)]
+            chimes: Default::default(),
             #[cfg(test)]
             key_cues: Mutex::default(),
         })
@@ -865,7 +873,9 @@ impl Daemon {
         if !g.backoff.lasting() || g.paused || g.sleeping || self.stop.load(Ordering::Relaxed) {
             return;
         }
-        self.warn(false, move || {
+        // Windows can hide the popup over a full-screen game. No sound at
+        // login: nothing was recorded yet, so nothing is lost.
+        self.warn(g.recorded, move || {
             let text = t(
                 "Nothing is being recorded. Nyxov keeps trying. Run nyxov doctor to find the cause.",
             );
@@ -1540,7 +1550,7 @@ impl Daemon {
         let popup = lock(&self.live).notify_warnings;
         #[cfg(test)]
         {
-            let _ = chime;
+            self.chimes.fetch_add(chime.into(), Ordering::Relaxed);
             if popup {
                 lock(&self.warned).push(text());
             }
@@ -2214,6 +2224,12 @@ mod tests {
         d.set_paused(false);
         reconcile_due(&d, 6);
         assert_eq!(lock(&d.warned).len(), 2);
+        assert_eq!(d.chimes.load(Ordering::Relaxed), 0, "nothing ran yet");
+        // It ran and stops: now with the sound.
+        lock(&d.inner).settle_live(Some(10), 10);
+        reconcile_due(&d, 6);
+        assert_eq!(lock(&d.warned).len(), 3);
+        assert_eq!(d.chimes.load(Ordering::Relaxed), 1);
     }
 
     #[test]
