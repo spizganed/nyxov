@@ -23,7 +23,7 @@ What does not work yet in the current version, and what you can do about it. Fou
 
 ## Recording
 
-- **The replay starts again when the screen resolution changes,** for example when you alt-tab out of a game that runs in another resolution than the desktop. A clip then has only the time since the change. Save before you alt-tab, or run the game in the desktop resolution. The next release should fix it (not tested yet).
+- **The replay starts again when the screen resolution changes,** for example when you alt-tab out of a game that runs in another resolution than the desktop. A clip then has only the time since the change. Save before you alt-tab, or run the game in the desktop resolution. The next release keeps the whole replay (tested on KDE with an NVIDIA card).
 - **Long replays can be shorter than you set in 0.2.0.** The replay holds at most 2 GB. At 25 Mbit/s that is about 11 minutes. For longer, use a full recording. The next release moves what does not fit to your drive.
 - **The sound of an MP4 clip can be a few hundredths of a second early in some players, in 0.2.0.** Save as MKV, or export the clip from the editor. Fixed in the next release.
 - **165 fps costs about twice as much as 60 fps.** We measured -17 % game FPS against -8 %, 12 % of one CPU core against 5 %, and about 75 MB more memory (RTX 2060, Windows, Counter-Strike 2). Stay at 60 fps unless you need more.
