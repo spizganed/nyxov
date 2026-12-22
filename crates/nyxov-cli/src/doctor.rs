@@ -294,12 +294,15 @@ fn collect() -> DoctorReport {
 
     let (profile, mut encoder_backend) = summarize_profile(&gpu_entries, daemon_info_res.as_ref());
     // The status hint carries the daemon warning: no GPU encoder opened.
-    let cpu_encode = daemon_status_res.as_ref().is_ok_and(StatusInfo::cpu_encode);
+    let cpu_encode = match &daemon_status_res {
+        Ok(status) => status.cpu_encode(),
+        Err(_) => no_encoder_opens(&gpu_entries),
+    };
     if cpu_encode {
         encoder_backend = "software (libx264)".into();
     }
     let encoder_warning = cpu_encode.then(|| {
-        "No GPU encoder opened, so Nyxov records on the CPU (libx264). This costs game FPS. Report your GPU with this output.".to_string()
+        "No GPU encoder opened, so Nyxov records on the CPU (libx264). This costs game FPS. Install the driver of your graphics card. If it is installed, report your GPU with this output.".to_string()
     });
 
     let ffmpeg = probe_ffmpeg();
@@ -456,6 +459,28 @@ fn global_shortcuts_line(exported: bool, desktop: &str) -> String {
     } else {
         format!("available, but {}", taken.join("; "))
     }
+}
+
+/// Tries the encoders of each GPU, as the daemon does at its start. `true`
+/// when none opens, for example without the driver of the GPU. A probe that
+/// hangs or crashes says nothing.
+fn no_encoder_opens(gpus: &[GpuEntry]) -> bool {
+    let mut tried = false;
+    for gpu in gpus.iter().map(|e| e.gpu).filter(PciGpu::has_encoder) {
+        let Some(vendor) = gpu.vendor() else { continue };
+        let mut cmd = Command::new(crate::daemon_program());
+        cmd.args(["--probe-encoder", vendor_name(vendor)])
+            .args(["--probe-gpu", &gpu.pci_id()]);
+        let out = run_child(cmd, Duration::from_secs(10)).ok();
+        let Some(out) = out.filter(|o| o.status.is_some_and(|st| st.success())) else {
+            return false;
+        };
+        if !out.stdout.trim().is_empty() {
+            return false;
+        }
+        tried = true;
+    }
+    tried
 }
 
 fn summarize_profile(gpu_entries: &[GpuEntry], info: Option<&DaemonInfo>) -> (String, String) {

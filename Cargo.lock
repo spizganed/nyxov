@@ -5226,6 +5226,7 @@ dependencies = [
 name = "nyxov-encode"
 version = "0.2.0"
 dependencies = [
+ "ash",
  "color_quant",
  "ffmpeg-next",
  "gif",

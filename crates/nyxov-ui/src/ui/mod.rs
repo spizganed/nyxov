@@ -224,6 +224,9 @@ impl AppOptions {
             Err(e) => (Config::default(), Some(e.to_string())),
         };
         let prefs_path = prefs::path();
+        let install = InstallKind::detect_here();
+        // Flatpak updates the app, so it asks GitHub for nothing.
+        let update_api = (install != InstallKind::Flatpak).then(|| update::API.to_string());
         Self {
             first_launch: crate::setup::is_first_launch(&path),
             config_path: path,
@@ -244,8 +247,8 @@ impl AppOptions {
             handover: None,
             bench: None,
             bench_library: false,
-            install: InstallKind::detect_here(),
-            update_api: Some(update::API.to_string()),
+            install,
+            update_api,
             update_key: update::UPDATE_KEY.to_vec(),
         }
     }

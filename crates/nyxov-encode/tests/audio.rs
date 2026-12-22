@@ -8,8 +8,8 @@ use std::process::Command;
 
 use common::*;
 use nyxov_encode::{
-    AUDIO_CHANNELS, AUDIO_FRAME, AUDIO_RATE, AudioEncoder, DEFAULT_AUDIO_BITRATE, PixelFormat,
-    Plane, ReplayBuffer, StreamParams, VideoFrame, mute_tracks, save_mkv,
+    AUDIO_CHANNELS, AUDIO_FRAME, AUDIO_RATE, AudioEncoder, Container, DEFAULT_AUDIO_BITRATE,
+    PixelFormat, Plane, ReplayBuffer, StreamParams, VideoFrame, mute_tracks, save, save_mkv,
 };
 
 const TITLES: [&str; 4] = ["Game", "Comms", "Mic", "Background"];
@@ -171,6 +171,47 @@ fn multitrack_mkv_save_and_mute() {
         .map(|s| s.title.as_deref().unwrap_or(""))
         .collect();
     assert_eq!(titles, ["Game", "Mic", "Background"]);
+}
+
+/// The time of the first decoded frame of stream `index`.
+fn first_frame(path: &Path, index: usize) -> Option<f64> {
+    let out = Command::new("ffprobe")
+        .args(["-v", "error", "-select_streams", &index.to_string()])
+        .args(["-show_entries", "frame=pts_time", "-of", "csv=p=0"])
+        .arg(path)
+        .output()
+        .expect("ffprobe runs");
+    let text = String::from_utf8(out.stdout).unwrap();
+    let first = text.lines().next()?;
+    Some(first.trim_end_matches(',').parse().unwrap())
+}
+
+#[test]
+fn sound_starts_at_the_same_time_in_mp4_and_mkv() {
+    let dir = tempfile::tempdir().unwrap();
+    let (buf, params) = record_av(10, 5);
+    let mut snap = buf.snapshot();
+    let start = snap.packets[0].pts;
+    let second = i64::from(params[1].time_base.denominator());
+    // Track 1 starts a bit after the picture, 2 seconds later, 3 never.
+    snap.packets.retain(|p| match p.stream_index {
+        1 => p.pts >= start + second / 10,
+        2 => p.pts >= start + 3 * second,
+        3 => false,
+        _ => true,
+    });
+    let [mkv, mp4] = [("c.mkv", Container::Mkv), ("c.mp4", Container::Mp4)].map(|(name, c)| {
+        let path = dir.path().join(name);
+        save(&snap, &params, &path, c).unwrap();
+        let video = first_frame(&path, 0).unwrap();
+        [1, 2, 3, 4].map(|i| first_frame(&path, i).map(|t| t - video))
+    });
+    println!("mkv {mkv:?}, mp4 {mp4:?}");
+    assert_eq!((mkv[2], mp4[2]), (None, None));
+    for i in [0, 1, 3] {
+        let (a, b) = (mkv[i].unwrap(), mp4[i].unwrap());
+        assert!((a - b).abs() <= 0.003, "track {}: {a} and {b}", i + 1);
+    }
 }
 
 #[test]

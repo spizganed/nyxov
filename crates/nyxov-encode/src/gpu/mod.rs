@@ -1,10 +1,9 @@
 //! GPU import of DMA-BUF frames for the hardware encoders (zero-copy
 //! capture).
 //!
-//! - NVIDIA ([`cuda`]): the DMA-BUF becomes an EGLImage on the EGL device
-//!   of the GPU. A GL blit copies it into a GL texture that CUDA can map.
-//!   One `cuMemcpy2D` copies the texture into an FFmpeg CUDA frame
-//!   (`RGB0`). NVENC converts RGB to YUV itself.
+//! - NVIDIA ([`cuda`]): the copy engine copies the DMA-BUF with Vulkan into
+//!   memory that CUDA maps, and NVENC converts the RGB to YUV itself. Frames
+//!   that need scaling go through GL and a `cuMemcpy2D`.
 //! - AMD and Intel ([`vaapi`]): the DMA-BUF becomes an FFmpeg DRM PRIME
 //!   frame. A filter graph maps it to VA-API (`hwmap`) and converts it to
 //!   NV12 (`scale_vaapi`). Not tested on hardware.
@@ -28,6 +27,8 @@ mod d3d11;
 mod egl;
 #[cfg(target_os = "linux")]
 mod vaapi;
+#[cfg(target_os = "linux")]
+mod vkcopy;
 
 use std::ffi::CString;
 #[cfg(target_os = "linux")]
@@ -338,6 +339,35 @@ pub(crate) unsafe fn same_frames(
     }
 }
 
+/// An NV12 frames context next to `frames` when those are CUDA frames with RGB
+/// data. An NVENC encoder that opens with it gets the matrix of its colour
+/// tags in the VUI, and NVENC converts RGB input with the matrix of the VUI.
+/// FFmpeg would write BT.601 there for RGB frames. `None` for other frames.
+#[cfg(target_os = "linux")]
+pub(crate) fn nvenc_open_frames(frames: &BufRef) -> Option<BufRef> {
+    use ffi::AVPixelFormat as P;
+    // SAFETY: `frames` is a valid reference to an `AVHWFramesContext`, whose
+    // `device_ref` is a valid reference; `av_buffer_ref` makes a new one.
+    let (device, w, h) = unsafe {
+        let c = &*(*frames.as_ptr()).data.cast::<ffi::AVHWFramesContext>();
+        let rgb = matches!(c.sw_format, P::AV_PIX_FMT_BGR0 | P::AV_PIX_FMT_RGB0);
+        if c.format != P::AV_PIX_FMT_CUDA || !rgb {
+            return None;
+        }
+        let device = BufRef::from_raw(ffi::av_buffer_ref(c.device_ref))?;
+        (device, c.width as u32, c.height as u32)
+    };
+    // It allocates no frame.
+    hw_frames(&device, P::AV_PIX_FMT_CUDA, P::AV_PIX_FMT_NV12, w, h, 0)
+        .inspect_err(|e| log::warn!("BT.709 for RGB frames: {e}"))
+        .ok()
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn nvenc_open_frames(_frames: &BufRef) -> Option<BufRef> {
+    None
+}
+
 /// A new reference to the hardware frames context of `f`.
 pub(crate) fn frames_of(f: &frame::Video) -> Option<BufRef> {
     // SAFETY: `f` owns a valid `AVFrame`. A non-null `hw_frames_ctx` is a
@@ -590,6 +620,23 @@ enum ImporterInner {
     Vaapi(Box<vaapi::VaapiImporter>),
 }
 
+/// The GPU may still read the DMA-BUF of an import
+/// ([`Importer::import_deferred`]). The drop waits until it is done, so drop
+/// this before the DMA-BUF goes back to the producer. It can outlive the
+/// importer.
+#[cfg(target_os = "linux")]
+pub struct PendingRead(std::sync::Arc<cuda::CudaEvent>);
+
+#[cfg(target_os = "linux")]
+impl Drop for PendingRead {
+    fn drop(&mut self) {
+        // It fails only when the CUDA context is lost: no work runs then.
+        if let Err(e) = self.0.wait() {
+            log::warn!("DMA-BUF import: {e}");
+        }
+    }
+}
+
 /// Imports DMA-BUF frames into hardware frames for one encoder backend.
 #[cfg(target_os = "linux")]
 pub struct Importer {
@@ -665,6 +712,27 @@ impl Importer {
 
     /// Imports one frame. On return the GPU has read the DMA-BUF.
     pub fn import(&mut self, buf: &DmaBuf<'_>, pts_ns: i64) -> Result<GpuFrame, ImportError> {
+        Ok(self.import_with(buf, pts_ns, false)?.0)
+    }
+
+    /// Like `import`, but on NVIDIA it does not wait for the GPU. The
+    /// encoder can take the frame at once. The DMA-BUF must stay with the
+    /// caller until the [`PendingRead`] is dropped. `None`, or an error: the
+    /// GPU does not read the DMA-BUF any more.
+    pub fn import_deferred(
+        &mut self,
+        buf: &DmaBuf<'_>,
+        pts_ns: i64,
+    ) -> Result<(GpuFrame, Option<PendingRead>), ImportError> {
+        self.import_with(buf, pts_ns, true)
+    }
+
+    fn import_with(
+        &mut self,
+        buf: &DmaBuf<'_>,
+        pts_ns: i64,
+        defer: bool,
+    ) -> Result<(GpuFrame, Option<PendingRead>), ImportError> {
         if buf.planes.is_empty() || buf.planes.len() > 4 {
             return Err(ImportError::rejected(format!(
                 "{} planes",
@@ -685,15 +753,16 @@ impl Importer {
             Some((mw, mh)) => nyxov_core::cap_resolution(buf.width, buf.height, mw, mh),
             None => (buf.width, buf.height),
         });
-        let frame = match &mut self.inner {
-            ImporterInner::Cuda(i) => i.import(buf, out_w, out_h)?,
-            ImporterInner::Vaapi(i) => i.import(buf, out_w, out_h)?,
+        let (frame, event) = match &mut self.inner {
+            ImporterInner::Cuda(i) => i.import(buf, out_w, out_h, defer)?,
+            ImporterInner::Vaapi(i) => (i.import(buf, out_w, out_h)?, None),
         };
-        Ok(GpuFrame {
+        let frame = GpuFrame {
             frame,
             backend: self.backend(),
             pts_ns,
-        })
+        };
+        Ok((frame, event.map(PendingRead)))
     }
 }
 

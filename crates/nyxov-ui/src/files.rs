@@ -5,6 +5,8 @@
 #[cfg(target_os = "linux")]
 use std::ffi::CString;
 #[cfg(target_os = "linux")]
+use std::os::fd::AsFd;
+#[cfg(target_os = "linux")]
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
@@ -24,7 +26,13 @@ pub fn trash_clip(clip: &Clip, thumbs_dir: &Path) -> Result<(), String> {
                 if matches!(*code as u32, 0x8007_0020 | 0x8007_0005 | 0x8027_0027 | 0x8027_0021))
         },
     );
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
+    let r = if crate::update::in_flatpak() {
+        trash_by_portal(&clip.path)
+    } else {
+        trash::delete(&clip.path).map_err(|e| e.to_string())
+    };
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     let r = trash::delete(&clip.path);
     r.map_err(|e| crate::i18n::tf("Cannot move the clip to the Trash: {0}.", &[&e]))?;
     let strip = thumbs::strip_paths(thumbs_dir, clip, crate::tokens::size::STRIP_COUNT);
@@ -32,6 +40,52 @@ pub fn trash_clip(clip: &Clip, thumbs_dir: &Path) -> Result<(), String> {
         let _ = std::fs::remove_file(cache);
     }
     Ok(())
+}
+
+/// Call the desktop portal. One connection for the whole run: the portal
+/// drops the requests of a caller that left.
+#[cfg(target_os = "linux")]
+pub(crate) fn portal<B>(interface: &str, method: &str, body: &B) -> zbus::Result<zbus::Message>
+where
+    B: serde::Serialize + zbus::zvariant::DynamicType,
+{
+    static CONNECTION: std::sync::OnceLock<zbus::blocking::Connection> = std::sync::OnceLock::new();
+    let connection = match CONNECTION.get() {
+        Some(c) => c,
+        None => {
+            let new = zbus::blocking::Connection::session()?;
+            CONNECTION.get_or_init(|| new)
+        }
+    };
+    connection.call_method(
+        Some("org.freedesktop.portal.Desktop"),
+        "/org/freedesktop/portal/desktop",
+        Some(interface),
+        method,
+        body,
+    )
+}
+
+/// A Flatpak app cannot reach the Trash of the desktop itself. The portal
+/// takes only a file opened for writing.
+#[cfg(target_os = "linux")]
+fn trash_by_portal(path: &Path) -> Result<(), String> {
+    let file = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .open(path)
+        .map_err(|e| e.to_string())?;
+    let reply = portal(
+        "org.freedesktop.portal.Trash",
+        "TrashFile",
+        &zbus::zvariant::Fd::from(file.as_fd()),
+    )
+    .map_err(|e| e.to_string())?;
+    match reply.body().deserialize::<u32>() {
+        Ok(1) => Ok(()),
+        Ok(_) => Err("the Trash portal failed".into()),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 /// Rename `from` to `to` in one step. It fails when `to` exists, so a file
@@ -187,7 +241,13 @@ fn spawn_reaped(cmd: &mut std::process::Command) -> std::io::Result<()> {
 /// manager without the D-Bus interface opens the folder.
 #[cfg(target_os = "linux")]
 pub fn show_in_file_manager(path: &Path) -> Result<(), String> {
-    if show_items(path).is_ok() {
+    // A Flatpak may not talk to the file manager itself.
+    let shown = if crate::update::in_flatpak() {
+        show_by_portal(path)
+    } else {
+        show_items(path)
+    };
+    if shown.is_ok() {
         return Ok(());
     }
     let dir = path.parent().unwrap_or(path);
@@ -237,6 +297,19 @@ pub fn open_folder(dir: &Path) -> Result<(), String> {
         c
     };
     spawn_reaped(&mut cmd).map_err(|e| crate::i18n::tf("Cannot open the folder: {0}.", &[&e]))
+}
+
+/// The portal opens the folder of the file.
+#[cfg(target_os = "linux")]
+fn show_by_portal(path: &Path) -> zbus::Result<()> {
+    let file = std::fs::File::open(path).map_err(|e| zbus::Error::InputOutput(e.into()))?;
+    let options = std::collections::HashMap::<&str, zbus::zvariant::Value>::new();
+    portal(
+        "org.freedesktop.portal.OpenURI",
+        "OpenDirectory",
+        &("", zbus::zvariant::Fd::from(file.as_fd()), options),
+    )?;
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]

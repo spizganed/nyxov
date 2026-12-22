@@ -645,6 +645,7 @@
 "Tint app & tray icons with accent" = "用强调色为应用和托盘图标着色"
 "To" = "至"
 "To update, install the new release the same way you installed this one. On Arch, run the install command again. The AppImage updates itself." = "要更新，请用安装此版本的相同方式安装新版本。在 Arch 上，请再次运行安装命令。AppImage 会自行更新。"
+"To update, use your AUR helper." = "请使用你的 AUR 助手进行更新。"
 "Today" = "今天"
 "Toggle format" = "切换格式"
 "Total size over" = "总大小超过"

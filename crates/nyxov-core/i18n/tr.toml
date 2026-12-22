@@ -645,6 +645,7 @@
 "Tint app & tray icons with accent" = "Uygulama ve tepsi simgelerini vurgu rengiyle boya"
 "To" = "Bitiş"
 "To update, install the new release the same way you installed this one. On Arch, run the install command again. The AppImage updates itself." = "Güncellemek için yeni sürümü bunu kurduğunuz şekilde kurun. Arch'ta kurulum komutunu yeniden çalıştırın. AppImage kendini günceller."
+"To update, use your AUR helper." = "Güncellemek için AUR yardımcınızı kullanın."
 "Today" = "Bugün"
 "Toggle format" = "Biçimi değiştir"
 "Total size over" = "Toplam boyut üst sınırı"

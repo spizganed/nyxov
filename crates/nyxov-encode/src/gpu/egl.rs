@@ -183,10 +183,18 @@ fn egl_str(p: *const c_char) -> String {
 
 /// Which EGL device to open.
 pub(super) enum DeviceMatch<'a> {
-    /// The first NVIDIA device (`EGL_NV_device_cuda`).
-    Cuda,
+    /// The NVIDIA device with this CUDA ordinal, or the first one
+    /// (`EGL_NV_device_cuda`).
+    Cuda(Option<i32>),
     /// The device of this render node.
     RenderNode(&'a Path),
+}
+
+/// The CUDA ordinal of an EGL device with `EGL_NV_device_cuda`.
+fn cuda_ordinal(egl: &Egl, dev: EGLDeviceEXT) -> Option<i32> {
+    let mut v: EGLAttrib = 0;
+    // SAFETY: `dev` comes from eglQueryDevicesEXT; `v` is a valid out pointer.
+    (unsafe { (egl.query_device_attrib)(dev, EGL_CUDA_DEVICE_NV, &mut v) } != 0).then_some(v as i32)
 }
 
 /// An initialized EGL display on one GPU device.
@@ -216,7 +224,10 @@ impl Display {
             // SAFETY: `dev` comes from eglQueryDevicesEXT.
             let exts = egl_str(unsafe { (egl.query_device_string)(dev, EGL_EXTENSIONS) });
             let ok = match &which {
-                DeviceMatch::Cuda => exts.contains("EGL_NV_device_cuda"),
+                DeviceMatch::Cuda(want) => {
+                    exts.contains("EGL_NV_device_cuda")
+                        && want.is_none_or(|w| cuda_ordinal(egl, dev) == Some(w))
+                }
                 DeviceMatch::RenderNode(node) => {
                     exts.contains("EGL_EXT_device_drm_render_node")
                         && egl_str(unsafe {
@@ -232,12 +243,7 @@ impl Display {
         }
         let dev = found.ok_or_else(|| ImportError::new("no matching EGL device"))?;
         let cuda_device = match which {
-            DeviceMatch::Cuda => {
-                let mut v: EGLAttrib = 0;
-                // SAFETY: `dev` is a valid device; `v` is a valid out pointer.
-                (unsafe { (egl.query_device_attrib)(dev, EGL_CUDA_DEVICE_NV, &mut v) } != 0)
-                    .then_some(v as i32)
-            }
+            DeviceMatch::Cuda(_) => cuda_ordinal(egl, dev),
             DeviceMatch::RenderNode(_) => None,
         };
         // SAFETY: `dev` is a valid device for EGL_PLATFORM_DEVICE_EXT. The
@@ -364,6 +370,7 @@ struct GlFns {
     check_framebuffer_status: unsafe extern "C" fn(u32) -> u32,
     blit_framebuffer: unsafe extern "C" fn(i32, i32, i32, i32, i32, i32, i32, i32, u32, u32),
     get_error: unsafe extern "C" fn() -> u32,
+    finish: unsafe extern "C" fn(),
     image_target_texture: unsafe extern "C" fn(u32, *mut c_void),
 }
 
@@ -380,7 +387,7 @@ const IMAGE_MAX_IDLE: u64 = 300;
 /// of a buffer stays. An inode is not used again while a cached image
 /// keeps an fd of its buffer (`Image::_fds`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct ImageKey {
+pub(super) struct ImageKey {
     /// (device, inode, offset, pitch) of each plane.
     planes: Vec<(u64, u64, u32, u32)>,
     width: u32,
@@ -391,7 +398,7 @@ struct ImageKey {
 
 impl ImageKey {
     /// The key of `buf`, or `None` when `fstat` of a plane fd fails.
-    fn of(buf: &DmaBuf<'_>) -> Option<Self> {
+    pub(super) fn of(buf: &DmaBuf<'_>) -> Option<Self> {
         use std::os::fd::AsRawFd;
         let planes = buf
             .planes
@@ -439,6 +446,8 @@ pub(super) struct Gl {
     target: u32,
     draw_fbo: u32,
     size: (u32, u32),
+    /// The target is RGBA8, not R8 for NV12.
+    rgba: bool,
     /// Imported DMA-BUF buffers, at most `IMAGE_CACHE`.
     images: Vec<Image>,
     blits: u64,
@@ -494,6 +503,7 @@ impl Gl {
                 check_framebuffer_status: load!(proc gpa, "glCheckFramebufferStatus"),
                 blit_framebuffer: load!(proc gpa, "glBlitFramebuffer"),
                 get_error: load!(proc gpa, "glGetError"),
+                finish: load!(proc gpa, "glFinish"),
                 image_target_texture: load!(proc gpa, "glEGLImageTargetTexture2DOES"),
             })
         };
@@ -512,6 +522,7 @@ impl Gl {
             target: 0,
             draw_fbo: 0,
             size: (0, 0),
+            rgba: false,
             images: Vec::new(),
             blits: 0,
             nv12: None,
@@ -527,10 +538,6 @@ impl Gl {
         Ok(gl)
     }
 
-    pub(super) fn display(&self) -> &Display {
-        &self.display
-    }
-
     /// Binds the desktop GL API. The binding is per thread, and
     /// `eglMakeCurrent` acts on the context of the bound API.
     fn bind_api(&self) -> Result<(), ImportError> {
@@ -542,9 +549,13 @@ impl Gl {
         Ok(())
     }
 
-    /// The size of the target texture.
-    pub(super) fn size(&self) -> (u32, u32) {
-        self.size
+    pub(super) fn display(&self) -> &Display {
+        &self.display
+    }
+
+    /// Whether the target texture has this size and format.
+    pub(super) fn has_target(&self, size: (u32, u32), rgba: bool) -> bool {
+        self.size == size && self.rgba == rgba
     }
 
     /// Makes the context current on this thread until the guard drops.
@@ -616,7 +627,11 @@ impl Gl {
         let (dw, dh) = (self.size.0 as i32, self.size.1 as i32);
         self.with_image(buf, |gl, image| {
             let f = &gl.fns;
-            let (sw, sh) = (buf.width as i32, buf.height as i32);
+            let (mut sw, mut sh) = (buf.width as i32, buf.height as i32);
+            // An odd picture for an even target loses its last row or column.
+            if (sw & !1, sh & !1) == (dw, dh) {
+                (sw, sh) = (dw, dh);
+            }
             let filter = if (sw, sh) == (dw, dh) {
                 GL_NEAREST as u32
             } else {
@@ -829,19 +844,26 @@ impl Gl {
 }
 
 impl GlCurrent<'_> {
-    /// Makes the target texture `width` x `height` (R8 with the NV12 pass,
-    /// else RGBA8) if its size is different. Returns its GL name.
-    pub(super) fn target(&mut self, width: u32, height: u32) -> Result<u32, ImportError> {
+    /// Makes the target texture `width` x `height`, in RGBA8 or in R8 for the
+    /// NV12 pass, if it is different. Returns its GL name.
+    pub(super) fn target(
+        &mut self,
+        width: u32,
+        height: u32,
+        rgba: bool,
+    ) -> Result<u32, ImportError> {
         let gl = &mut *self.0;
-        if gl.size == (width, height) {
+        if gl.has_target((width, height), rgba) {
             return Ok(gl.target);
         }
         // Clear size before replacing the texture so a failed resize does not
         // leave a stale size pointing at an incomplete texture.
         gl.size = (0, 0);
-        let (internal, format) = match gl.nv12 {
-            Some(_) => (GL_R8, GL_RED),
-            None => (GL_RGBA8, GL_RGBA),
+        gl.rgba = rgba;
+        let (internal, format) = if rgba {
+            (GL_RGBA8, GL_RGBA)
+        } else {
+            (GL_R8, GL_RED)
         };
         let mut target = gl.target;
         let r = gl.attach_new_texture(&mut target, gl.draw_fbo, internal, format, width, height);
@@ -854,6 +876,12 @@ impl GlCurrent<'_> {
     /// Blits `buf` into the target texture.
     pub(super) fn blit(&mut self, buf: &DmaBuf<'_>) -> Result<(), ImportError> {
         self.0.blit_current(buf)
+    }
+
+    /// Waits until the GPU has done all GL work of the context.
+    pub(super) fn finish(&mut self) {
+        // SAFETY: the context is current; glFinish has no arguments.
+        unsafe { (self.0.fns.finish)() };
     }
 }
 
@@ -1045,10 +1073,8 @@ impl Gl {
         }
     }
 
-    /// Turns the NV12 pass off and frees it. The next `target` makes a new
-    /// RGBA8 texture.
+    /// Turns the NV12 pass off and frees it.
     pub(super) fn disable_nv12(&mut self) {
-        self.size = (0, 0);
         if let Ok(cur) = self.current()
             && let Some(n) = cur.0.nv12.take()
         {
@@ -1112,6 +1138,51 @@ impl GlCurrent<'_> {
             self.0.draw_cursor(c, w, h);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+impl Gl {
+    /// Writes `rgba` pixels into `buf`, and waits until the GPU is done.
+    pub(super) fn fill(&mut self, buf: &DmaBuf<'_>, rgba: &[u8]) -> Result<(), ImportError> {
+        let (w, h) = (buf.width as i32, buf.height as i32);
+        assert_eq!(rgba.len(), (w * h * 4) as usize);
+        let cur = self.current()?;
+        let gl = &mut *cur.0;
+        let (mut tex, mut fbo) = (0, 0);
+        // SAFETY: the context is current; `fbo` has room for one name.
+        unsafe { (gl.fns.gen_framebuffers)(1, &mut fbo) };
+        gl.attach_new_texture(&mut tex, fbo, GL_RGBA8, GL_RGBA, buf.width, buf.height)?;
+        gl.with_image(buf, |gl, image| {
+            let f = &gl.fns;
+            // SAFETY: the context is current, `rgba` has all the pixels of
+            // the texture, and both framebuffers are complete.
+            unsafe {
+                (f.bind_texture)(GL_TEXTURE_2D, tex);
+                (f.tex_image_2d)(
+                    GL_TEXTURE_2D,
+                    0,
+                    GL_RGBA8,
+                    w,
+                    h,
+                    0,
+                    GL_RGBA,
+                    GL_UNSIGNED_BYTE,
+                    rgba.as_ptr().cast(),
+                );
+                (f.bind_texture)(GL_TEXTURE_2D, 0);
+                (f.bind_framebuffer)(GL_READ_FRAMEBUFFER, fbo);
+                (f.bind_framebuffer)(GL_DRAW_FRAMEBUFFER, image.fbo);
+                let near = GL_NEAREST as u32;
+                (f.blit_framebuffer)(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, near);
+                (f.bind_framebuffer)(GL_DRAW_FRAMEBUFFER, 0);
+                (f.bind_framebuffer)(GL_READ_FRAMEBUFFER, 0);
+                (f.finish)();
+                (f.delete_framebuffers)(1, &fbo);
+                (f.delete_textures)(1, &tex);
+            }
+            gl.gl_error("fill")
+        })
     }
 }
 

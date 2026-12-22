@@ -2,7 +2,7 @@
 <component type="desktop-application">
   <id>io.github.spizganed.Nyxov</id>
   <name>Nyxov</name>
-  <summary>Instant replay clips with hardware encoding</summary>
+  <summary>Save instant replay clips</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
   <launchable type="desktop-id">io.github.spizganed.Nyxov.desktop</launchable>

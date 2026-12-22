@@ -62,16 +62,17 @@ use ffmpeg_next as ff;
 use nyxov_core::GpuProfile;
 
 use crate::audio::AudioCodec;
-use crate::backend::{Backend, BackendPreference, Candidate, Codec, EncoderOptions, candidates};
+use crate::backend::{
+    Backend, BackendPreference, Candidate, Codec, EncoderOptions, candidates, level_option,
+};
 use crate::edit::{GifSink, TrackEdit, TrimSegment};
 use crate::effects::{VideoEffects, apply_censors_rgba, crop_rgba};
-use crate::encoder::ColorTags;
+use crate::encoder::{ColorTags, export_parameters};
 use crate::frame::{EncodedPacket, TIME_BASE_DEN, colours, set_colours};
 use crate::gpu::{self, BufRef};
 use crate::mix::{ALL_TITLE, Mixer, derived_streams};
 use crate::mux::{
-    Container, Pick, Selector, add_copy_stream, copied_metadata, stream_metadata,
-    stream_parameters, to_ns,
+    Container, Pick, Selector, add_copy_stream, copied_metadata, stream_metadata, to_ns,
 };
 use crate::{EncodeError, init};
 

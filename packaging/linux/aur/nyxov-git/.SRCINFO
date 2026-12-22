@@ -6,7 +6,7 @@ pkgbase = nyxov-git
 	arch = x86_64
 	license = MIT
 	makedepends = git
-	makedepends = rust
+	makedepends = rust>=1.100
 	makedepends = clang
 	makedepends = pkgconf
 	depends = ffmpeg>=8
@@ -22,9 +22,17 @@ pkgbase = nyxov-git
 	depends = alsa-lib
 	depends = vulkan-icd-loader
 	depends = libglvnd
-	depends = gcc-libs
+	depends = libgcc
 	depends = glibc
+	depends = hicolor-icon-theme
 	depends = xdg-desktop-portal
+	optdepends = nvidia-utils: NVENC encoding
+	optdepends = libva-driver: VA-API encoding (AMD, Intel)
+	optdepends = vulkan-driver: draw the window
+	optdepends = xdg-desktop-portal-impl: screen capture on Wayland
+	optdepends = pipewire-alsa: save sound
+	optdepends = wireplumber: change the default microphone
+	optdepends = xdg-utils: open folders
 	provides = nyxov
 	conflicts = nyxov
 	options = !lto

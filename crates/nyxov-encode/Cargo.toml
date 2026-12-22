@@ -20,6 +20,8 @@ log.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 # libEGL and libcuda load at run time, so the binary runs without them.
 libloading = "0.8"
+# The Vulkan copy of the NVIDIA import. The UI has it already.
+ash = { version = "0.38", default-features = false, features = ["std"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 # D3D11 textures from the capture go to NVENC on the GPU.
