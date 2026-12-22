@@ -51,6 +51,9 @@ struct Args {
     /// Optional PCI ID (`vvvv:dddd`) for `--probe-encoder` (internal).
     #[arg(long = "probe-gpu", hide = true)]
     probe_gpu: Option<String>,
+    /// Test the GPU encoders and exit (internal; `nyxov doctor --test`).
+    #[arg(long = "self-test", hide = true)]
+    self_test: bool,
 }
 
 fn main() -> ExitCode {
@@ -66,6 +69,7 @@ fn main() -> ExitCode {
     let default_run = !args.shrink_job
         && args.play_cue.is_none()
         && !args.overlay_test
+        && !args.self_test
         && args.config.is_none()
         && args.socket.is_none();
     let legacy = if default_run {
@@ -101,6 +105,9 @@ fn main() -> ExitCode {
         let config = Config::load(&config_path).unwrap_or_default();
         nyxov_daemon::overlay::test(&config.overlay);
         return ExitCode::SUCCESS;
+    }
+    if args.self_test {
+        return run_self_test(&config_path);
     }
     nyxov_core::logger::to_file("nyxov-daemon.log");
     nyxov_core::logger::startup_mark("logger");
@@ -294,6 +301,34 @@ fn run_probe_child(vendor_name: &str, gpu: Option<&str>) -> ExitCode {
         print!("{}", nyxov_encode::probe::format_caps(&caps));
     }
     ExitCode::SUCCESS
+}
+
+/// Test the encoders with the GPU and the profile that the recorder would
+/// use, and print the result. The exit code is 1 when a check fails.
+fn run_self_test(config_path: &std::path::Path) -> ExitCode {
+    let config = Config::load(config_path).unwrap_or_else(|e| {
+        println!("The config does not load, so this uses the defaults: {e}");
+        Config::default()
+    });
+    let opts = Options {
+        config,
+        synthetic: None,
+        buffer_seconds: None,
+        desktop: false,
+        job_exe: None,
+    };
+    let info = nyxov_daemon::pipeline_spec(&opts).1;
+    // Without a vendor the profile is the one for the CPU.
+    let (Some(gpu), Some(_), Some(profile)) = (&info.gpu, info.vendor, &info.active) else {
+        let why = info.profile_error.unwrap_or_default();
+        println!("[FAILED] no GPU with a video encoder that Nyxov knows {why}");
+        return ExitCode::FAILURE;
+    };
+    println!("Encoding GPU: {gpu}");
+    match nyxov_encode::selftest::run(profile, &mut |line| println!("{line}")) {
+        true => ExitCode::SUCCESS,
+        false => ExitCode::FAILURE,
+    }
 }
 
 fn parse_pci(s: &str) -> Option<(u16, u16)> {

@@ -330,6 +330,8 @@ Open Settings > System & About, press **Copy report** and paste it into a [GitHu
 
 If the app does not open, run `nyxov doctor --report` in a terminal. It gives you the same report.
 
+If your clips are too large, look wrong or do not play, run `nyxov doctor --test` too and add its output (not tested yet on AMD and Intel). It records a short test picture with each video codec of your graphics card, checks the files and deletes them. It takes about a minute. It does not record your screen.
+
 If we ask for more detail (not tested yet on every system):
 
 1. Open Settings > Capture & Video > **Troubleshooting** and raise **Log detail**.

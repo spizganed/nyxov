@@ -15,6 +15,7 @@ pub mod hwdec;
 mod mix;
 pub mod mux;
 pub mod probe;
+pub mod selftest;
 pub mod shrink;
 
 use std::fmt;

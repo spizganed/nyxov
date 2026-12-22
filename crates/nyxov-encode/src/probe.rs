@@ -346,7 +346,7 @@ fn caps_from(vendor: Vendor, mut opens: impl FnMut(Codec, u32) -> bool) -> Optio
 
 /// `true` if the encoder opens with `b_frames` B-frames. The encoder
 /// closes when this returns.
-fn opens(vendor: Vendor, backend: Backend, codec: Codec, b_frames: u32) -> bool {
+pub(crate) fn opens(vendor: Vendor, backend: Backend, codec: Codec, b_frames: u32) -> bool {
     let Some(encoder) = encoder_name(backend, codec) else {
         return false;
     };

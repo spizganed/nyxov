@@ -60,6 +60,9 @@ enum Cmd {
         /// Add logs, config, GPU load and the newest clip for a bug report
         #[arg(long)]
         report: bool,
+        /// Test the video encoders of the GPU (about a minute)
+        #[arg(long, conflicts_with_all = ["report", "stdout"])]
+        test: bool,
         /// With --report: print to the terminal instead of writing a file
         #[arg(long, requires = "report")]
         stdout: bool,
@@ -97,8 +100,10 @@ fn run(cmd: Cmd) -> Result<(), String> {
         Cmd::Doctor {
             report: true,
             stdout,
+            ..
         } => return doctor::run_full(stdout),
-        Cmd::Doctor { report: false, .. } => return doctor::run(),
+        Cmd::Doctor { test: true, .. } => return doctor::run_test(&daemon_program()),
+        Cmd::Doctor { .. } => return doctor::run(),
         Cmd::Quit => return quit(&ipc::socket_path()),
         Cmd::Clip { last } => last.map_or(Request::Clip, Request::ClipLast),
         Cmd::Status => Request::Status,
@@ -221,20 +226,24 @@ fn quit(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Replace this process with `nyxov-daemon`: the one next to this binary,
-/// else from `PATH`. Inside an AppImage the daemon then runs from the mount
-/// of this process.
-fn exec_daemon() -> Result<(), String> {
+/// `nyxov-daemon`: the one next to this binary, else from `PATH`.
+fn daemon_program() -> PathBuf {
     #[cfg(windows)]
     const DAEMON_BIN: &str = "nyxov-daemon.exe";
     #[cfg(not(windows))]
     const DAEMON_BIN: &str = "nyxov-daemon";
 
-    let program = std::env::current_exe()
+    std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|dir| dir.join(DAEMON_BIN)))
         .filter(|path| path.exists())
-        .unwrap_or_else(|| DAEMON_BIN.into());
+        .unwrap_or_else(|| DAEMON_BIN.into())
+}
+
+/// Replace this process with [`daemon_program`]. Inside an AppImage the
+/// daemon then runs from the mount of this process.
+fn exec_daemon() -> Result<(), String> {
+    let program = daemon_program();
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -317,6 +326,7 @@ mod tests {
             doctor.command,
             Some(Cmd::Doctor {
                 report: false,
+                test: false,
                 stdout: false
             })
         );
@@ -325,6 +335,7 @@ mod tests {
             full.command,
             Some(Cmd::Doctor {
                 report: true,
+                test: false,
                 stdout: false
             })
         );
@@ -333,10 +344,23 @@ mod tests {
             out.command,
             Some(Cmd::Doctor {
                 report: true,
+                test: false,
                 stdout: true
             })
         );
         assert!(Cli::try_parse_from(["nyxov", "doctor", "--stdout"]).is_err());
+        let test = Cli::try_parse_from(["nyxov", "doctor", "--test"]).unwrap();
+        assert_eq!(
+            test.command,
+            Some(Cmd::Doctor {
+                report: false,
+                test: true,
+                stdout: false
+            })
+        );
+        for bad in ["--report", "--stdout"] {
+            assert!(Cli::try_parse_from(["nyxov", "doctor", "--test", bad]).is_err());
+        }
         let daemon = Cli::try_parse_from(["nyxov", "daemon"]).unwrap();
         assert_eq!(daemon.command, Some(Cmd::Daemon));
         let toggle = Cli::try_parse_from(["nyxov", "toggle"]).unwrap();
