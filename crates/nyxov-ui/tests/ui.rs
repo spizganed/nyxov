@@ -2187,7 +2187,7 @@ async fn custom_replay_length_saves_and_rejects_out_of_range(cx: &mut TestAppCon
     cx.run_until_parked();
     cx.update(|cx| assert_eq!(app.read(cx).config().buffer_seconds, Some(90)));
     // 2 s and 31 min are out of range: Save shows the error, writes nothing.
-    for bad in ["2", "31:00"] {
+    for bad in ["2", "61:00"] {
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
             retype(window, field, bad, cx);

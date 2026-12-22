@@ -16,8 +16,8 @@
 //!
 //! The file ends, and the next one starts (a new name, as for a clip),
 //! when the stream changes under the recording: the pipeline stops (pause,
-//! failure, allowlist app gone) or the video encoder opens again (a new
-//! size). The recording stays on through a pause and goes on in a new
+//! failure, allowlist app gone) or the video encoder opens again (the
+//! frame kind changes). The recording stays on through a pause and goes on in a new
 //! file when the buffer runs again. Bytes go to disk every few seconds, so
 //! a crash leaves a playable file without an index. A stop, and a daemon
 //! stop, write the trailer.

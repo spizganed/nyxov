@@ -6,7 +6,7 @@
 //!   drops the frame and counts it, so capture never blocks.
 //! - video encode: paces the frames to the target frame rate (see
 //!   `VideoLoop`), converts each frame, opens the encoder on the first
-//!   frame (and again when the size or the frame kind changes), pushes
+//!   frame (and again when the frame kind changes), pushes
 //!   packets to the `ReplayBuffer` (stream 0). A DMA-BUF frame goes to the
 //!   GPU importer. The encoder then takes GPU frames. With no importer,
 //!   the capture offers SHM only.
@@ -36,7 +36,7 @@ pub use synthetic::{SyntheticVideo, pattern_nv12};
 use video::*;
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -630,6 +630,8 @@ mod tests {
                 handle,
                 err_log: RateLog::new(Duration::from_secs(5)),
                 fail_run: 0,
+                source: None,
+                end: 0,
             },
             importer: None,
             #[cfg(target_os = "linux")]
@@ -690,6 +692,109 @@ mod tests {
         assert_eq!(flags.pacer_late.load(Ordering::Relaxed), 0);
         drop(tx);
         assert_eq!(vl.step(&rx), None);
+    }
+
+    /// Feeds `n` SHM frames of `w` x `h` from slot `*slot` on.
+    fn feed(vl: &mut VideoLoop, slot: &mut u64, n: u64, (w, h): (u32, u32)) {
+        for _ in 0..n {
+            let mut f = shm_frame(vl.pacer.slot_ns(*slot));
+            (f.width, f.height) = (w, h);
+            f.data = FrameData::Shm {
+                bytes: Arc::new(vec![0; (w * h * 4) as usize]),
+                stride: w * 4,
+            };
+            assert!(vl.on_frame(f));
+            *slot += 1;
+        }
+    }
+
+    /// The size of the video stream.
+    fn stream_size(h: &BufferHandle) -> (i32, i32) {
+        let streams = lock(&h.streams);
+        // SAFETY: `parameters` holds a valid `AVCodecParameters`.
+        unsafe {
+            let p = streams[0].as_ref().unwrap().parameters.as_ptr();
+            ((*p).width, (*p).height)
+        }
+    }
+
+    #[test]
+    fn a_new_picture_size_keeps_the_history() {
+        let c = nyxov_encode::Candidate {
+            encoder: "libx264",
+            backend: nyxov_encode::Backend::Software,
+            codec: nyxov_encode::Codec::H264,
+            vendor: nyxov_core::Vendor::Nvidia,
+            option_sets: vec![vec![
+                ("preset", "ultrafast".into()),
+                ("tune", "zerolatency".into()),
+                ("g", "30".into()),
+            ]],
+        };
+        let buffer = Arc::new(ReplayBuffer::new(60, 0));
+        let h = BufferHandle::new(Arc::clone(&buffer), vec![None]);
+        let flags = Flags::default();
+        let mut vl = test_loop(&h, &flags);
+        let candidates = [c];
+        vl.sink.candidates = &candidates;
+        let slot = &mut 600;
+        let (small, large) = ((64, 48), (96, 54));
+
+        // Almost no history: a larger picture opens the encoder again.
+        feed(&mut vl, slot, 30, small);
+        feed(&mut vl, slot, 30, large);
+        assert_eq!(stream_size(&h), (96, 54));
+        assert_eq!(buffer.len(), 30);
+        // A smaller one never does. Alt-tab in and out keeps the history.
+        feed(&mut vl, slot, 30, small);
+        feed(&mut vl, slot, 150, large);
+        assert_eq!(stream_size(&h), (96, 54));
+        assert_eq!(buffer.len(), 210);
+
+        // 3.5 s of history: a larger picture is scaled, too.
+        let larger = (128, 72);
+        feed(&mut vl, slot, 10, larger);
+        assert_eq!(stream_size(&h), (96, 54));
+        assert_eq!(buffer.len(), 220);
+        // A save of the whole buffer frees the encoder, but not while a
+        // recording runs.
+        h.mark_saved(vl.sink.end);
+        let (tx, _rx) = mpsc::sync_channel(100);
+        buffer.set_tap(Some(tx));
+        feed(&mut vl, slot, 10, larger);
+        assert_eq!(buffer.len(), 230);
+        buffer.set_tap(None);
+        feed(&mut vl, slot, 10, larger);
+        assert_eq!(stream_size(&h), (128, 72));
+        assert_eq!(buffer.len(), 10);
+        // A picture that turns to portrait always starts again.
+        feed(&mut vl, slot, 150, larger);
+        feed(&mut vl, slot, 10, (54, 96));
+        assert_eq!(stream_size(&h), (54, 96));
+        assert_eq!(buffer.len(), 10);
+    }
+
+    #[test]
+    fn a_larger_picture_with_the_same_capped_size_keeps_the_encoder() {
+        let c = nyxov_encode::Candidate {
+            encoder: "libx264",
+            backend: nyxov_encode::Backend::Software,
+            codec: nyxov_encode::Codec::H264,
+            vendor: nyxov_core::Vendor::Nvidia,
+            option_sets: vec![vec![("tune", "zerolatency".into())]],
+        };
+        let buffer = Arc::new(ReplayBuffer::new(60, 0));
+        let h = BufferHandle::new(Arc::clone(&buffer), vec![None]);
+        let flags = Flags::default();
+        let mut vl = test_loop(&h, &flags);
+        let candidates = [c];
+        vl.sink.candidates = &candidates;
+        vl.sink.max_resolution = Some((64, 36));
+        let slot = &mut 600;
+        feed(&mut vl, slot, 5, (64, 36));
+        feed(&mut vl, slot, 5, (128, 72));
+        assert_eq!(stream_size(&h), (64, 36));
+        assert_eq!(buffer.len(), 10);
     }
 
     #[test]

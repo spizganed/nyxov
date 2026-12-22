@@ -24,7 +24,16 @@ pub(super) struct VideoSink<'a> {
     pub(super) err_log: RateLog,
     /// Encode errors in a row since the last good frame.
     pub(super) fail_run: u32,
+    /// Size of the captured frame that set the size of the encoder. Frames
+    /// of another size are scaled to it.
+    pub(super) source: Option<(u32, u32)>,
+    /// End of the video in the buffer, in packet time.
+    pub(super) end: i64,
 }
+
+/// A larger picture opens the encoder again while less than this much video
+/// (packet time) would be lost.
+const REOPEN_LOSS_MAX: i64 = 2 * nyxov_encode::TIME_BASE_DEN as i64;
 
 /// Seconds of nothing but encode errors before the pipeline fails and the
 /// buffer starts it again with a backoff. A GPU that fell off the bus
@@ -49,8 +58,53 @@ enum Encoded {
 }
 
 impl VideoSink<'_> {
+    /// The size of the captured frame that comes next. `true` when this
+    /// frame sets the size of the encoder: no encoder is open, the picture
+    /// turned between landscape and portrait, or it grew and almost no
+    /// video would be lost (see `REOPEN_LOSS_MAX`), so the encoder closes
+    /// here. Else the frame is
+    /// scaled to the open encoder, and the buffer goes on.
+    fn take_size(&mut self, size: (u32, u32)) -> bool {
+        if self.source == Some(size) {
+            return false;
+        }
+        if self.encoder.is_some() {
+            let area = |(w, h): (u32, u32)| {
+                let (w, h) = self
+                    .max_resolution
+                    .map_or((w, h), |(mw, mh)| nyxov_core::cap_resolution(w, h, mw, mh));
+                u64::from(w) * u64::from(h)
+            };
+            let buffer = &self.handle.buffer;
+            // Video that no clip of the whole buffer holds.
+            let unsaved = buffer
+                .duration()
+                .min(self.end - self.handle.saved_to.load(Ordering::Relaxed));
+            // Landscape scaled to portrait is unusable, so that always opens
+            // the encoder again.
+            let turned = self
+                .source
+                .is_some_and(|s| (s.0 >= s.1) != (size.0 >= size.1));
+            if !turned
+                && (self.source.is_some_and(|s| area(size) <= area(s))
+                    || unsaved >= REOPEN_LOSS_MAX
+                    || buffer.has_tap())
+            {
+                return false;
+            }
+            log::info!(
+                "video: the picture grew or turned to {}x{}; encoder opens again",
+                size.0,
+                size.1
+            );
+            self.reset();
+        }
+        self.source = Some(size);
+        true
+    }
+
     /// Encodes one frame. Opens the encoder on the first frame, and again
-    /// when the size or the frame kind changes.
+    /// when the frame kind changes.
     fn encode(&mut self, input: Input<'_>) -> Encoded {
         let (width, height) = input.size();
         if self
@@ -129,10 +183,13 @@ impl VideoSink<'_> {
                 if let Some(p) = enc.take_changed_params() {
                     lock(&self.handle.streams)[0] = Some(p);
                 }
-                packets.into_iter().for_each(|p| self.handle.buffer.push(p));
+                for p in packets {
+                    self.end = self.end.max(p.pts + p.duration);
+                    self.handle.buffer.push(p);
+                }
             }
             Err(nyxov_encode::EncodeError::BadFrame(m)) => {
-                // The capture size changed.
+                // The importer has a new device or format.
                 log::info!("video: {m}; encoder opens again");
                 self.reset();
             }
@@ -260,6 +317,13 @@ impl VideoLoop<'_> {
         }
         if let Some(g) = &self.gate {
             g.commit(&self.pacer);
+        }
+        if self.sink.take_size((frame.width, frame.height)) {
+            // A repeat of the old frame would open the encoder at its size.
+            self.held = None;
+            if let Some(i) = &mut self.importer {
+                i.follow_size();
+            }
         }
         #[cfg(target_os = "linux")]
         let held = if matches!(frame.data, FrameData::DmaBuf { .. }) {
@@ -469,6 +533,8 @@ pub(super) fn video_loop(
             handle,
             err_log: RateLog::new(Duration::from_secs(5)),
             fail_run: 0,
+            source: None,
+            end: 0,
         },
         importer,
         #[cfg(target_os = "linux")]

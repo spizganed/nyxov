@@ -1283,6 +1283,7 @@ impl Daemon {
         );
         let dir = self.target_dir(game.as_deref());
         let container = lock(&self.live).container;
+        let end = snap.packets.iter().map(|p| p.pts + p.duration).max();
         let started = Instant::now();
         let worker = std::thread::Builder::new()
             .name("nyxov-save".into())
@@ -1333,6 +1334,9 @@ impl Daemon {
             std::fs::metadata(&path).map_or(0, |m| m.len()),
             started.elapsed().as_millis()
         );
+        if let (None, Some(h), Some(end)) = (last, &live, end) {
+            h.mark_saved(end);
+        }
         self.cue(&path);
         if let Some(free) = free {
             self.check_disk(free);

@@ -204,12 +204,12 @@ NVENC takes a BGRA frame as it is and converts it on the GPU, so a BGRA source h
 
 1. The EGL device of the CUDA GPU (`EGL_PLATFORM_DEVICE_EXT`) gets a surfaceless desktop GL context.
 2. The DMA-BUF becomes an `EGLImage` (`EGL_EXT_image_dma_buf_import_modifiers`). `Gl` keeps up to 8 images with their texture and framebuffer, keyed by the device and inode of each plane buffer. So a PipeWire buffer is imported once and not for each frame (the import is the main driver cost). An image that 300 blits do not use is freed.
-3. One shader pass converts it to NV12 (BT.709, limited range) in one R8 texture, the CbCr rows below the Y rows. It also downscales with `GL_LINEAR` when `Importer::set_max_resolution` caps the size.
+3. One shader pass converts it to NV12 (BT.709, limited range) in one R8 texture, the CbCr rows below the Y rows. It also scales with `GL_LINEAR` when `Importer::set_max_resolution` caps the size or the source size changed.
 4. `cuGraphicsGLRegisterImage` maps that texture, and one `cuMemcpy2DAsync` copies it into a CUDA frame (`AV_PIX_FMT_CUDA`, software format `NV12`) from the CUDA device that FFmpeg creates.
 
 If the shader pass is not available, or with `NYXOV_NV12=0`, a GL blit into an RGBA8 texture gives an `RGB0` frame, and NVENC converts it. The modifier list comes from `eglQueryDmaBufModifiersEXT`, only entries with `external_only` false (a plain 2D texture target).
 
-**AMD and Intel** (`gpu/vaapi.rs`): the DMA-BUF becomes an `AV_PIX_FMT_DRM_PRIME` frame. A filter graph `hwmap=derive_device=vaapi,scale_vaapi=format=nv12` (with `w=...:h=...` when downscaling to `max_resolution`) gives a VA-API NV12 frame. This path is built and unit-tested for its pure parts. It is not tested on hardware.
+**AMD and Intel** (`gpu/vaapi.rs`): the DMA-BUF becomes an `AV_PIX_FMT_DRM_PRIME` frame. A filter graph `hwmap,scale_vaapi=format=nv12` (with `w=...:h=...` when scaling) gives a VA-API NV12 frame. A new source size makes a new graph on the same VA-API device, so the encoder takes its frames. This path is built and unit-tested for its pure parts. It is not tested on hardware.
 
 ### Audio encoder
 
@@ -381,7 +381,16 @@ The output has the profile `fps`.
 - A DMA-BUF frame goes to the GPU `Importer` (`convert::to_dmabuf` describes it), the capture buffer goes back to the stream, and the encoder takes the `GpuFrame`.
 - The pipeline opens the importer for the profile vendor before the capture starts and gives the capture its modifiers. A rejected buffer makes the capture drop that modifier. 30 failed imports in a row or a failed GPU encoder open drop all of them.
 - The encoder opens on the first frame, from the profile candidates (hardware, or libx264 when it records on the CPU or with `--synthetic`).
-- A switch between DMA-BUF and SHM frames, or a new frame size, clears the buffer and opens the encoder again.
+- A switch between DMA-BUF and SHM frames clears the buffer and opens the encoder again.
+
+#### A new picture size
+
+A game that changes the display mode, or `capture.monitor = "active"` on a monitor of another size, gives frames of a new size.
+
+- The encoder stays open, and the frames are scaled to its size. So the buffer and a running recording go on. The picture is stretched to the full size, without bars: a 4:3 mode that fills the screen looks as the player saw it. A change between landscape and portrait always opens the encoder again and starts the buffer again.
+- Who scales: `libswscale` (CPU frames), the shader pass (NVIDIA on Linux), `scale_vaapi` (not tested yet), or the D3D11 video processor (Windows, not tested yet). Frames of the encoder size take the same path as before.
+- The encoder opens again at the new size, and the buffer starts again, only when all of this is true (`VideoSink::take_size`): the picture is larger than the encoder size (after `max_resolution`), no recording runs, and the buffer holds less than 2 s of video that is in no clip of the whole buffer. That is the case right after the start and right after a save. So a recorder that starts in a small mode does not stay small.
+- A new start of the pipeline, or a capture on another GPU, always takes the current size.
 
 #### AV1 crop
 

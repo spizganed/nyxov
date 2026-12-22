@@ -2,14 +2,29 @@
 //! copy. Each texture is copied on the GPU into a frame of an FFmpeg D3D11
 //! frames context on the device of the capture. NVENC reads those frames
 //! and converts BGRA to YUV itself.
+//!
+//! The first texture sets the size of the frames. A texture of another size
+//! (a game changes the display mode) goes through the D3D11 video processor,
+//! which scales it to that size, so the open encoder goes on. Not tested on
+//! hardware.
 
+use std::collections::HashMap;
 use std::ffi::c_void;
+use std::mem::ManuallyDrop;
 
 use ffmpeg_next::ffi;
 use nyxov_core::Vendor;
+use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_TEXTURE2D_DESC, ID3D11Device,
-    ID3D11DeviceContext, ID3D11Texture2D,
+    D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_TEXTURE2D_DESC,
+    D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE, D3D11_VIDEO_PROCESSOR_COLOR_SPACE,
+    D3D11_VIDEO_PROCESSOR_CONTENT_DESC, D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC,
+    D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_0_255, D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC,
+    D3D11_VIDEO_PROCESSOR_STREAM, D3D11_VIDEO_USAGE_PLAYBACK_NORMAL,
+    D3D11_VPIV_DIMENSION_TEXTURE2D, D3D11_VPOV_DIMENSION_TEXTURE2D, ID3D11Device,
+    ID3D11DeviceContext, ID3D11Texture2D, ID3D11VideoContext, ID3D11VideoDevice,
+    ID3D11VideoProcessor, ID3D11VideoProcessorEnumerator, ID3D11VideoProcessorInputView,
+    ID3D11VideoProcessorOutputView,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
@@ -46,6 +61,135 @@ struct Frames {
     hwctx: *mut DeviceHwctx,
     frames: BufRef,
     size: (u32, u32),
+    /// Only while the capture textures have another size.
+    scaler: Option<Scaler>,
+}
+
+/// Input views that a [`Scaler`] keeps. The capture has 6 textures.
+const MAX_INPUT_VIEWS: usize = 8;
+
+/// Scales BGRA textures of one size on the D3D11 video processor.
+struct Scaler {
+    input: (u32, u32),
+    device: ID3D11VideoDevice,
+    context: ID3D11VideoContext,
+    enumerator: ID3D11VideoProcessorEnumerator,
+    processor: ID3D11VideoProcessor,
+    /// Views by texture address. A view holds a reference to its texture,
+    /// so a new texture never has the address of a kept one.
+    in_views: HashMap<*mut c_void, ID3D11VideoProcessorInputView>,
+    out_views: HashMap<*mut c_void, ID3D11VideoProcessorOutputView>,
+}
+
+impl Scaler {
+    fn new(
+        device: &ID3D11Device,
+        context: &ID3D11DeviceContext,
+        input: (u32, u32),
+        output: (u32, u32),
+    ) -> windows::core::Result<Self> {
+        let device: ID3D11VideoDevice = device.cast()?;
+        let context: ID3D11VideoContext = context.cast()?;
+        let content = D3D11_VIDEO_PROCESSOR_CONTENT_DESC {
+            InputFrameFormat: D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
+            InputWidth: input.0,
+            InputHeight: input.1,
+            OutputWidth: output.0,
+            OutputHeight: output.1,
+            Usage: D3D11_VIDEO_USAGE_PLAYBACK_NORMAL,
+            ..Default::default()
+        };
+        let rect = |(w, h): (u32, u32)| RECT {
+            left: 0,
+            top: 0,
+            right: w as i32,
+            bottom: h as i32,
+        };
+        // Full-range RGB in and out: the pixels change only by the scaling.
+        let rgb = D3D11_VIDEO_PROCESSOR_COLOR_SPACE {
+            _bitfield: (D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_0_255.0 as u32) << 4,
+        };
+        // SAFETY: plain calls on a live device and context.
+        unsafe {
+            let enumerator = device.CreateVideoProcessorEnumerator(&content)?;
+            let processor = device.CreateVideoProcessor(&enumerator, 0)?;
+            context.VideoProcessorSetStreamSourceRect(&processor, 0, true, Some(&rect(input)));
+            context.VideoProcessorSetStreamDestRect(&processor, 0, true, Some(&rect(output)));
+            context.VideoProcessorSetOutputTargetRect(&processor, true, Some(&rect(output)));
+            context.VideoProcessorSetStreamColorSpace(&processor, 0, &rgb);
+            context.VideoProcessorSetOutputColorSpace(&processor, &rgb);
+            // No driver "enhancements" (sharpening, super resolution).
+            context.VideoProcessorSetStreamAutoProcessingMode(&processor, 0, false);
+            Ok(Self {
+                input,
+                device,
+                context,
+                enumerator,
+                processor,
+                in_views: HashMap::new(),
+                out_views: HashMap::new(),
+            })
+        }
+    }
+
+    /// Queues the scaling of `src` into `dst`, a texture that is no array.
+    fn scale(&mut self, src: &ID3D11Texture2D, dst: &ID3D11Texture2D) -> windows::core::Result<()> {
+        if !self.in_views.contains_key(&src.as_raw()) {
+            // The capture makes new textures after it lost the desktop.
+            if self.in_views.len() >= MAX_INPUT_VIEWS {
+                self.in_views.clear();
+            }
+            let desc = D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC {
+                ViewDimension: D3D11_VPIV_DIMENSION_TEXTURE2D,
+                ..Default::default()
+            };
+            let mut view = None;
+            // SAFETY: `src` is a live render target texture of the device.
+            unsafe {
+                self.device.CreateVideoProcessorInputView(
+                    src,
+                    &self.enumerator,
+                    &desc,
+                    Some(&mut view),
+                )?;
+            }
+            self.in_views.extend(view.map(|v| (src.as_raw(), v)));
+        }
+        if !self.out_views.contains_key(&dst.as_raw()) {
+            let desc = D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC {
+                ViewDimension: D3D11_VPOV_DIMENSION_TEXTURE2D,
+                ..Default::default()
+            };
+            let mut view = None;
+            // SAFETY: `dst` is a live render target texture of the device.
+            unsafe {
+                self.device.CreateVideoProcessorOutputView(
+                    dst,
+                    &self.enumerator,
+                    &desc,
+                    Some(&mut view),
+                )?;
+            }
+            self.out_views.extend(view.map(|v| (dst.as_raw(), v)));
+        }
+        let mut stream = D3D11_VIDEO_PROCESSOR_STREAM {
+            Enable: true.into(),
+            pInputSurface: ManuallyDrop::new(self.in_views.get(&src.as_raw()).cloned()),
+            ..Default::default()
+        };
+        // SAFETY: the views and the processor belong to the device. The
+        // stream holds its own reference to the input view, dropped once.
+        unsafe {
+            let r = self.context.VideoProcessorBlt(
+                &self.processor,
+                self.out_views.get(&dst.as_raw()),
+                0,
+                std::slice::from_ref(&stream),
+            );
+            ManuallyDrop::drop(&mut stream.pInputSurface);
+            r
+        }
+    }
 }
 
 impl Frames {
@@ -91,13 +235,14 @@ impl Frames {
                 hwctx,
                 frames,
                 size: (w, h),
+                scaler: None,
             })
         }
     }
 }
 
 // SAFETY: `hwctx` points into the device context that `frames` keeps
-// alive. The importer uses it from one thread at a time.
+// alive, and the texture addresses in `scaler` are only map keys. The importer uses it from one thread at a time.
 unsafe impl Send for Frames {}
 
 /// Whether the DXGI adapter `(vendor, device)` is the PCI GPU `render`.
@@ -161,9 +306,15 @@ impl Importer {
         })
     }
 
-    /// A texture above this size is rejected: only the CPU path scales.
+    /// A first texture above this size is rejected: the CPU path scales it.
     pub fn set_max_resolution(&mut self, max: Option<(u32, u32)>) {
         self.max_resolution = max;
+    }
+
+    /// The next texture sets the size of the frames again. Without this call
+    /// a texture of another size is scaled to the size of the first one.
+    pub fn follow_size(&mut self) {
+        self.frames = None;
     }
 
     pub fn backend(&self) -> Backend {
@@ -192,7 +343,11 @@ impl Importer {
             )));
         }
         let size = (desc.Width, desc.Height);
-        if let Some((mw, mh)) = self.max_resolution
+        if self.frames.as_ref().is_some_and(|f| f.device != device) {
+            self.frames = None;
+        }
+        if self.frames.is_none()
+            && let Some((mw, mh)) = self.max_resolution
             && nyxov_core::cap_resolution(size.0, size.1, mw, mh) != size
         {
             return Err(ImportError::rejected(format!(
@@ -209,19 +364,30 @@ impl Importer {
                 "capture texture is on another GPU than the encoder",
             ));
         }
-        if self
-            .frames
-            .as_ref()
-            .is_none_or(|f| f.device != device || f.size != size)
-        {
-            self.frames = None;
-            self.frames = Some(Frames::open(device, size)?);
+        let f = match &mut self.frames {
+            Some(f) => f,
+            slot => slot.insert(Frames::open(device, size)?),
+        };
+        // Without a scaler the CPU path takes over, which can scale.
+        let no_scaler = |e| ImportError::rejected(format!("D3D11 video processor: {e}"));
+        if f.size == size {
+            f.scaler = None;
+        } else if f.scaler.as_ref().is_none_or(|s| s.input != size) {
+            let s = Scaler::new(&f.device, &f.context, size, f.size).map_err(no_scaler)?;
+            log::info!(
+                "D3D11 frames: scaling {}x{} to {}x{}",
+                size.0,
+                size.1,
+                f.size.0,
+                f.size.1
+            );
+            f.scaler = Some(s);
         }
-        let f = self.frames.as_ref().expect("opened above");
         let mut frame = hw_frame(&f.frames)?;
         // SAFETY: a D3D11 frame holds its texture in `data[0]` and the
-        // array slice in `data[1]`. Both textures are BGRA8 of `size` on
-        // `f.device`. The FFmpeg lock guards the immediate context.
+        // array slice in `data[1]` (always 0 in a growing pool). Both
+        // textures are BGRA8 on `f.device`, of one size without a scaler.
+        // The FFmpeg lock guards the immediate context.
         unsafe {
             let raw = frame.as_mut_ptr();
             let dst_raw = (*raw).data[0].cast::<c_void>();
@@ -232,11 +398,18 @@ impl Importer {
             if let Some(lock) = hw.lock {
                 lock(hw.lock_ctx);
             }
-            f.context
-                .CopySubresourceRegion(dst, slice, 0, 0, 0, texture, 0, None);
+            let scaled = match &mut f.scaler {
+                Some(s) => s.scale(texture, dst),
+                None => {
+                    f.context
+                        .CopySubresourceRegion(dst, slice, 0, 0, 0, texture, 0, None);
+                    Ok(())
+                }
+            };
             if let Some(unlock) = hw.unlock {
                 unlock(hw.lock_ctx);
             }
+            scaled.map_err(no_scaler)?;
         }
         Ok(GpuFrame {
             frame,

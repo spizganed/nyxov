@@ -302,7 +302,7 @@ impl Num {
         let (lo, hi) = self.range();
         match setup::parse_length(t) {
             Some(v) if (lo..=hi).contains(&v) => Ok(Some(v)),
-            _ => Err(crate::i18n::t("Enter 5 s to 30 min as seconds (90) or minutes and seconds (1:30), or leave it empty.").into()),
+            _ => Err(crate::i18n::t("Enter 5 s to 60 min as seconds (90) or minutes and seconds (1:30), or leave it empty.").into()),
         }
     }
     fn range(self) -> (u32, u32) {
@@ -1018,8 +1018,8 @@ mod tests {
         assert_eq!(Num::Buffer.parse(" 45 "), Ok(Some(45)));
         assert_eq!(Num::Buffer.parse(""), Ok(None));
         assert!(Num::Buffer.parse("2").is_err());
-        assert!(Num::Buffer.parse("31:00").is_err());
-        assert_eq!(Num::Buffer.parse("30:00"), Ok(Some(1800)));
+        assert!(Num::Buffer.parse("61:00").is_err());
+        assert_eq!(Num::Buffer.parse("60:00"), Ok(Some(3600)));
         assert!(Num::Fps.parse("0").is_err());
         assert!(Num::Fps.parse("241").is_err());
         assert_eq!(Num::Fps.parse("144"), Ok(Some(144)));

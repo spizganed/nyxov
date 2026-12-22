@@ -48,6 +48,9 @@ const GL_TEXTURE_2D: u32 = 0x0DE1;
 const GL_TEXTURE_MIN_FILTER: u32 = 0x2801;
 const GL_TEXTURE_MAG_FILTER: u32 = 0x2800;
 const GL_NEAREST: i32 = 0x2600;
+const GL_TEXTURE_WRAP_S: u32 = 0x2802;
+const GL_TEXTURE_WRAP_T: u32 = 0x2803;
+const GL_CLAMP_TO_EDGE: i32 = 0x812F;
 const GL_LINEAR: i32 = 0x2601;
 const GL_RGBA8: i32 = 0x8058;
 const GL_RGBA: u32 = 0x1908;
@@ -699,6 +702,9 @@ impl Gl {
             (f.gen_textures)(1, &mut out.texture);
             (f.bind_texture)(GL_TEXTURE_2D, out.texture);
             (f.image_target_texture)(GL_TEXTURE_2D, image);
+            // A scaled frame must not blend its edge with the opposite one.
+            (f.tex_parameteri)(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            (f.tex_parameteri)(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
             (f.tex_parameteri)(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
             (f.tex_parameteri)(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
             (f.bind_texture)(GL_TEXTURE_2D, 0);

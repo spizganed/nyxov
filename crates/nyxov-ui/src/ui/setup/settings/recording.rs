@@ -89,7 +89,7 @@ impl Setup {
             .collect();
         buffer_segments.push(Segment::new(
             t("Custom"),
-            t("Type a length from 5 s to 30 min"),
+            t("Type a length from 5 s to 60 min"),
         ));
         let buffer_control = segmented(
             "buffer",
@@ -194,7 +194,9 @@ impl Setup {
                 "Kept in memory (RAM), above 2 GB on your drive. {0}",
                 &[&setup::buffer_ram_text(kbps, buffer)],
             ),
-            (None, None) => t("Kept in memory (RAM), above 2 GB on your drive. Longer uses more.").to_string(),
+            (None, None) => {
+                t("Kept in memory (RAM), above 2 GB on your drive. Longer uses more.").to_string()
+            }
         }
         .into();
         let quality_hint: SharedString = match (quality, self.draft.encode.quality) {

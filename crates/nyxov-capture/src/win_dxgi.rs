@@ -356,12 +356,14 @@ fn open_duplication(
     })
 }
 
-/// `reuse` when it is on `adapter`, else a new device.
+/// `reuse` when it is on `adapter` and still works, else a new device.
 pub(crate) fn device_for(adapter: &IDXGIAdapter, reuse: Option<&D3d>) -> Result<D3d, OpenError> {
     let luid = unsafe { adapter.GetDesc() }
         .map_err(|e| OpenError::win("IDXGIAdapter::GetDesc", &e))?
         .AdapterLuid;
-    match reuse.filter(|r| r.adapter == luid) {
+    // SAFETY: a plain query on a live device.
+    let works = |r: &&D3d| unsafe { r.device.GetDeviceRemovedReason() }.is_ok();
+    match reuse.filter(|r| r.adapter == luid).filter(works) {
         Some(r) => Ok(r.clone()),
         None => create_device(adapter, luid),
     }
