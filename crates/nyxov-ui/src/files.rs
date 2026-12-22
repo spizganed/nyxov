@@ -6,7 +6,7 @@
 use std::ffi::CString;
 #[cfg(target_os = "linux")]
 use std::os::unix::ffi::OsStrExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::library::Clip;
 use crate::thumbs;
@@ -256,14 +256,17 @@ pub fn file_uri(path: &Path) -> String {
     uri
 }
 
-/// Put a clip file onto the desktop clipboard as `text/uri-list` so apps
-/// like Discord accept it directly on Ctrl+V.
+/// Put clip files onto the desktop clipboard as `text/uri-list` so apps
+/// like Discord accept them directly on Ctrl+V.
 #[cfg(target_os = "linux")]
-pub fn copy_file_to_clipboard(path: &Path) -> Result<(), String> {
+pub fn copy_files_to_clipboard(paths: &[PathBuf]) -> Result<(), String> {
     use std::io::Write;
     use std::process::{Command, Stdio};
 
-    let payload = format!("{}\r\n", file_uri(path));
+    let payload: String = paths
+        .iter()
+        .map(|p| format!("{}\r\n", file_uri(p)))
+        .collect();
     let on_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
     let tools: &[(&str, &[&str])] = if on_wayland {
         &[
@@ -302,10 +305,10 @@ pub fn copy_file_to_clipboard(path: &Path) -> Result<(), String> {
     )
 }
 
-/// Put the file on the clipboard as `CF_HDROP`, so Explorer and Discord
-/// paste the file.
+/// Put the files on the clipboard as `CF_HDROP`, so Explorer and Discord
+/// paste them.
 #[cfg(target_os = "windows")]
-pub fn copy_file_to_clipboard(path: &Path) -> Result<(), String> {
+pub fn copy_files_to_clipboard(paths: &[PathBuf]) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
     use windows::Win32::Foundation::{GlobalFree, HANDLE};
     use windows::Win32::System::DataExchange::{
@@ -318,10 +321,13 @@ pub fn copy_file_to_clipboard(path: &Path) -> Result<(), String> {
     let fail = |e: &dyn std::fmt::Display| {
         crate::i18n::tf("Cannot copy the clip to the clipboard: {0}.", &[e])
     };
-    let abs = std::path::absolute(path).map_err(|e| fail(&e))?;
-    // The file list: one wide path, then an empty one.
-    let mut list: Vec<u16> = abs.as_os_str().encode_wide().collect();
-    list.extend([0, 0]);
+    // The file list: wide paths, then an empty one.
+    let mut list: Vec<u16> = Vec::new();
+    for path in paths {
+        let abs = std::path::absolute(path).map_err(|e| fail(&e))?;
+        list.extend(abs.as_os_str().encode_wide().chain([0]));
+    }
+    list.push(0);
     let header = std::mem::size_of::<DROPFILES>();
     // SAFETY: the block holds the header and the list. After a successful
     // SetClipboardData the system owns it; else it is freed here.
@@ -365,7 +371,7 @@ pub fn copy_file_to_clipboard(path: &Path) -> Result<(), String> {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-pub fn copy_file_to_clipboard(_path: &Path) -> Result<(), String> {
+pub fn copy_files_to_clipboard(_paths: &[PathBuf]) -> Result<(), String> {
     Err(crate::i18n::t("File clipboard copy is only supported on Linux.").to_string())
 }
 

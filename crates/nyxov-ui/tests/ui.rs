@@ -2208,7 +2208,21 @@ async fn keys_do_not_reach_the_library_behind_the_delete_dialog(cx: &mut TestApp
         assert!(window.find("delete-dialog").visible());
     })
     .unwrap();
-    for key in ["delete", "f2", "down", "right", "ctrl-a", "ctrl-,", "?"] {
+    for key in [
+        "delete",
+        "f2",
+        "down",
+        "right",
+        "ctrl-a",
+        "ctrl-,",
+        "?",
+        "ctrl-c",
+        "b",
+        "shift-right",
+        "shift-down",
+        "end",
+        "pagedown",
+    ] {
         cx.update_window(handle, |_, window, cx| window.press(key, cx))
             .unwrap();
         cx.run_until_parked();
@@ -2217,6 +2231,7 @@ async fn keys_do_not_reach_the_library_behind_the_delete_dialog(cx: &mut TestApp
             assert!(window.find("delete-dialog").visible(), "{key}");
             assert!(window.try_find("rename-input").is_none(), "{key}");
             assert!(window.try_find("help-dialog").is_none(), "{key}");
+            assert!(window.try_find("toast-text").is_none(), "{key}");
         })
         .unwrap();
         cx.update(|cx| {
@@ -2249,6 +2264,128 @@ async fn keys_do_not_reach_the_library_behind_the_delete_dialog(cx: &mut TestApp
     cx.run_until_parked();
     assert_eq!(picked_names(&app, cx).len(), 4);
     assert_eq!(shown_titles(&app, cx).len(), 4);
+}
+
+fn selected_name(app: &Entity<NyxovApp>, cx: &mut TestAppContext) -> String {
+    cx.update(|cx| {
+        let path = app.read(cx).selected().expect("a selected clip");
+        path.file_name().unwrap().to_string_lossy().into_owned()
+    })
+}
+
+fn press_all(handle: AnyWindowHandle, keys: &[&str], cx: &mut TestAppContext) {
+    for key in keys {
+        cx.update_window(handle, |_, window, cx| {
+            window.press(key, cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+}
+
+#[gpui_kit::test]
+async fn shift_arrows_extend_and_home_end_page_keys_move(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let (handle, app) = library_of(40, dir.path(), cache.path(), cx).await;
+    press_all(
+        handle,
+        &["right", "right", "shift-right", "shift-right"],
+        cx,
+    );
+    assert_eq!(picked_names(&app, cx), ["c01.mkv", "c02.mkv", "c03.mkv"]);
+    assert_eq!(selected_name(&app, cx), "c03.mkv");
+    // Back over the anchor.
+    press_all(handle, &["shift-left"; 3], cx);
+    assert_eq!(picked_names(&app, cx), ["c00.mkv", "c01.mkv"]);
+    // One clip left: no multi-selection.
+    press_all(handle, &["shift-right"], cx);
+    assert!(picked_names(&app, cx).is_empty());
+    // Down a row and up again.
+    press_all(handle, &["shift-down"], cx);
+    assert!(picked_names(&app, cx).len() > 2);
+    press_all(handle, &["shift-up"], cx);
+    assert!(picked_names(&app, cx).is_empty());
+
+    press_all(handle, &["end"], cx);
+    assert_eq!(selected_name(&app, cx), "c39.mkv");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find(card(dir.path(), "c39.mkv")).visible());
+        assert!(window.try_find(card(dir.path(), "c00.mkv")).is_none());
+    })
+    .unwrap();
+    press_all(handle, &["home"], cx);
+    assert_eq!(selected_name(&app, cx), "c00.mkv");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find(card(dir.path(), "c00.mkv")).visible());
+    })
+    .unwrap();
+    press_all(handle, &["pagedown"], cx);
+    let down = selected_name(&app, cx);
+    assert_ne!(down, "c00.mkv");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find(card(dir.path(), &down)).visible());
+    })
+    .unwrap();
+    press_all(handle, &["pagedown", "pageup", "pageup", "pageup"], cx);
+    assert_eq!(selected_name(&app, cx), "c00.mkv");
+}
+
+#[gpui_kit::test]
+async fn b_stars_the_selection_and_ctrl_c_copies_it(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let (handle, app) = library_of(4, dir.path(), cache.path(), cx).await;
+    let starred = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let app = app.read(cx);
+            let stars = app.clips().iter();
+            stars.filter(|c| app.prefs().is_starred(&c.path)).count()
+        })
+    };
+    // Nothing selected: nothing happens.
+    press_all(handle, &["b", "ctrl-c"], cx);
+    assert_eq!(starred(cx), 0);
+    cx.update_window(handle, |_, window, _| {
+        assert!(window.try_find("toast-text").is_none());
+    })
+    .unwrap();
+    press_all(handle, &["right", "b"], cx);
+    assert_eq!(starred(cx), 1);
+    // A mixed selection gets stars, a second press takes them all.
+    press_all(handle, &["shift-right", "shift-right", "b"], cx);
+    assert_eq!(starred(cx), 3);
+    press_all(handle, &["b"], cx);
+    assert_eq!(starred(cx), 0);
+    // The copy ran: it ends in a toast, with or without a clipboard tool.
+    press_all(handle, &["escape", "ctrl-c"], cx);
+    cx.update_window(handle, |_, window, _| {
+        assert!(window.find("toast-text").visible());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn ctrl_c_and_b_stay_in_the_search_field(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let (handle, app) = library_of(3, dir.path(), cache.path(), cx).await;
+    press_all(handle, &["right", "ctrl-f"], cx);
+    cx.update_window(handle, |_, window, cx| window.input("c0", cx))
+        .unwrap();
+    cx.run_until_parked();
+    press_all(handle, &["ctrl-a", "ctrl-c", "home", "shift-right"], cx);
+    let copied = cx.update(|cx| cx.read_from_clipboard().and_then(|c| c.text()));
+    assert_eq!(copied.as_deref(), Some("c0"));
+    assert!(picked_names(&app, cx).is_empty());
+    cx.update_window(handle, |_, window, _| {
+        assert!(window.try_find("toast-text").is_none());
+    })
+    .unwrap();
 }
 
 /// Delete in Settings must not ask about the clip that is open behind it.

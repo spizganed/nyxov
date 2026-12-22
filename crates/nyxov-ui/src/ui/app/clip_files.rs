@@ -30,6 +30,31 @@ impl NyxovApp {
         cx.notify();
     }
 
+    /// Put the clip files on the clipboard.
+    pub(super) fn copy_clips(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let count = paths.len();
+        if count == 0 {
+            return;
+        }
+        let task = cx
+            .background_executor()
+            .spawn(async move { files::copy_files_to_clipboard(&paths) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(()) if count == 1 => {
+                    this.show_toast(false, t("Copied clip to clipboard"), None, cx)
+                }
+                Ok(()) => {
+                    let text = tf("Copied {0} clips to clipboard", &[&count]);
+                    this.show_toast(false, text, None, cx)
+                }
+                Err(e) => this.show_toast(true, e, None, cx),
+            });
+        })
+        .detach();
+    }
+
     /// A clip action from the menu, the title bar or a key.
     pub(super) fn clip_action(
         &mut self,
@@ -58,19 +83,7 @@ impl NyxovApp {
                 );
                 cx.notify();
             }
-            ClipAction::CopyFile => {
-                let task = cx
-                    .background_executor()
-                    .spawn(async move { files::copy_file_to_clipboard(&path) });
-                cx.spawn(async move |this, cx| {
-                    let result = task.await;
-                    let _ = this.update(cx, |this, cx| match result {
-                        Ok(()) => this.show_toast(false, t("Copied clip to clipboard"), None, cx),
-                        Err(e) => this.show_toast(true, e, None, cx),
-                    });
-                })
-                .detach();
-            }
+            ClipAction::CopyFile => self.copy_clips(vec![path], cx),
             ClipAction::Rename => self.start_rename(path, window, cx),
             ClipAction::ShowInFileManager => {
                 let task = cx

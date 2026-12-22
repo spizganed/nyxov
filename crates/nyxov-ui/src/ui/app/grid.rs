@@ -138,24 +138,94 @@ impl NyxovApp {
         });
     }
 
-    /// An arrow key in the grid moves the selection.
-    pub(super) fn select_step(&mut self, step: Arrow, cx: &mut Context<Self>) {
-        let count = self.shown_cache.len();
-        if count == 0 {
-            return;
-        }
-        let current = self.selected.as_ref().and_then(|sel| {
-            self.shown_cache
-                .iter()
-                .position(|&ix| &self.clips[ix].path == sel)
-        });
-        let next = match (current, step) {
+    /// Where the selected clip is in the shown list.
+    fn cursor(&self) -> Option<usize> {
+        let sel = self.selected.as_ref()?;
+        self.shown_cache
+            .iter()
+            .position(|&ix| &self.clips[ix].path == sel)
+    }
+
+    /// An arrow key in the grid moves the selection, with Shift (`extend`)
+    /// it extends it.
+    pub(super) fn select_step(&mut self, step: Arrow, extend: bool, cx: &mut Context<Self>) {
+        let next = match (self.cursor(), step) {
             (None, Arrow::Right | Arrow::Down) => 0,
-            (None, _) => count - 1,
+            (None, _) => usize::MAX,
             (Some(at), step) => grid_step(&self.card_rows(), at, step),
         };
+        self.select_at(next, extend, cx);
+    }
+
+    /// Page Up and Page Down: as many rows as are in view, less one.
+    pub(super) fn select_page(&mut self, step: Arrow, cx: &mut Context<Self>) {
+        let Some(mut at) = self.cursor() else {
+            return self.select_step(step, false, cx);
+        };
+        let rows = self.card_rows();
+        let in_view = self.cards_in_view().len().div_ceil(self.columns.max(1));
+        for _ in 0..in_view.saturating_sub(1).max(1) {
+            at = grid_step(&rows, at, step);
+        }
+        self.select_at(at, false, cx);
+    }
+
+    /// Select the card at `next` of the shown list, or the last one if the
+    /// list is shorter. `extend` selects from the anchor to it.
+    pub(super) fn select_at(&mut self, next: usize, extend: bool, cx: &mut Context<Self>) {
+        let Some(last) = self.shown_cache.len().checked_sub(1) else {
+            return;
+        };
+        let next = next.min(last);
         let path = self.clips[self.shown_cache[next]].path.clone();
-        self.select_path(&path, cx);
+        if !extend {
+            return self.select_path(&path, cx);
+        }
+        let from = self
+            .anchor
+            .as_ref()
+            .and_then(|a| {
+                self.shown_cache
+                    .iter()
+                    .position(|&ix| &self.clips[ix].path == a)
+            })
+            .or_else(|| self.cursor())
+            .unwrap_or(next);
+        let set = self.shown_cache[from.min(next)..=from.max(next)]
+            .iter()
+            .map(|&ix| self.clips[ix].path.clone())
+            .collect();
+        self.anchor = Some(self.clips[self.shown_cache[from]].path.clone());
+        self.selected = Some(path);
+        self.set_picked(set);
+        self.scroll_to_selected();
+        cx.notify();
+    }
+
+    /// The clips a key acts on in the library: the picked ones in the order
+    /// of the grid, else the selected card.
+    pub(super) fn targets(&self, cx: &App) -> Vec<PathBuf> {
+        if self.picked.is_empty() {
+            return self.target_path(cx).into_iter().collect();
+        }
+        self.shown_cache
+            .iter()
+            .map(|&ix| &self.clips[ix].path)
+            .filter(|p| self.picked.contains(*p))
+            .cloned()
+            .collect()
+    }
+
+    /// The favorite key: star the selected clips, or unstar them when all
+    /// have a star.
+    pub(super) fn toggle_favorites(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let targets = self.targets(cx);
+        let star = targets.iter().any(|p| !self.prefs.is_starred(p));
+        for path in targets {
+            if self.prefs.is_starred(&path) != star {
+                self.clip_action(ClipAction::ToggleStar, path, window, cx);
+            }
+        }
     }
 
     /// Enter in the grid: open the selected clip.

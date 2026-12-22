@@ -375,7 +375,7 @@ impl Stage {
             cx.spawn(async move |this, cx| {
                 let copied = cx
                     .background_executor()
-                    .spawn(async move { crate::files::copy_file_to_clipboard(&p) })
+                    .spawn(async move { crate::files::copy_files_to_clipboard(&[p]) })
                     .await;
                 // With an upload the link message follows; only an error
                 // shows here.

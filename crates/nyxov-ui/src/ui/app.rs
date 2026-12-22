@@ -1399,11 +1399,15 @@ impl Render for NyxovApp {
                 this.on_stage(cx, |s, cx| s.toggle_volume_mute(cx));
             }))
             .on_action(cx.listener(|this, _: &SeekBack, _, cx| match this.page {
-                Page::Library if this.screen == Screen::Main => this.select_step(Arrow::Left, cx),
+                Page::Library if this.screen == Screen::Main => {
+                    this.select_step(Arrow::Left, false, cx)
+                }
                 _ => this.on_stage(cx, |s, cx| s.seek_by(true, SEEK_STEP, cx)),
             }))
             .on_action(cx.listener(|this, _: &SeekForward, _, cx| match this.page {
-                Page::Library if this.screen == Screen::Main => this.select_step(Arrow::Right, cx),
+                Page::Library if this.screen == Screen::Main => {
+                    this.select_step(Arrow::Right, false, cx)
+                }
                 _ => this.on_stage(cx, |s, cx| s.seek_by(false, SEEK_STEP, cx)),
             }))
             .on_action(cx.listener(|this, _: &SetIn, _, cx| {
@@ -1452,12 +1456,12 @@ impl Render for NyxovApp {
             .on_action(cx.listener(|this, _: &MuteTrack9, _, cx| this.mute(8, cx)))
             .on_action(cx.listener(|this, _: &SelectPrev, _, cx| {
                 if this.screen == Screen::Main && this.page == Page::Library {
-                    this.select_step(Arrow::Up, cx)
+                    this.select_step(Arrow::Up, false, cx)
                 }
             }))
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| {
                 if this.screen == Screen::Main && this.page == Page::Library {
-                    this.select_step(Arrow::Down, cx)
+                    this.select_step(Arrow::Down, false, cx)
                 }
             }))
             .on_action(|_: &ListPrev, window, cx| window.focus_prev(cx))
@@ -1493,6 +1497,56 @@ impl Render for NyxovApp {
             .on_action(cx.listener(|this, _: &SelectAll, _, cx| {
                 if this.screen == Screen::Main && this.page == Page::Library {
                     this.select_all(cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &CopyClips, _, cx| {
+                if this.screen == Screen::Main && this.page == Page::Library {
+                    this.copy_clips(this.targets(cx), cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ToggleFavorite, window, cx| {
+                if this.screen == Screen::Main && this.page == Page::Library {
+                    this.toggle_favorites(window, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ExtendLeft, _, cx| {
+                if this.screen == Screen::Main && this.page == Page::Library {
+                    this.select_step(Arrow::Left, true, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ExtendRight, _, cx| {
+                if this.screen == Screen::Main && this.page == Page::Library {
+                    this.select_step(Arrow::Right, true, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ExtendUp, _, cx| {
+                if this.screen == Screen::Main && this.page == Page::Library {
+                    this.select_step(Arrow::Up, true, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ExtendDown, _, cx| {
+                if this.screen == Screen::Main && this.page == Page::Library {
+                    this.select_step(Arrow::Down, true, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &JumpStart, _, cx| {
+                if this.screen == Screen::Main && this.page == Page::Library {
+                    this.select_at(0, false, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &JumpEnd, _, cx| {
+                if this.screen == Screen::Main && this.page == Page::Library {
+                    this.select_at(usize::MAX, false, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &PagePrev, _, cx| {
+                if this.screen == Screen::Main && this.page == Page::Library {
+                    this.select_page(Arrow::Up, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &PageNext, _, cx| {
+                if this.screen == Screen::Main && this.page == Page::Library {
+                    this.select_page(Arrow::Down, cx)
                 }
             }))
             .on_action(

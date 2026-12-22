@@ -60,6 +60,26 @@ gpui_kit::actions!(
         DeleteClip,
         /// Select every shown clip in the library.
         SelectAll,
+        /// Copy the selected clips to the clipboard.
+        CopyClips,
+        /// Star or unstar the selected clips.
+        ToggleFavorite,
+        /// Extend the selection one card to the left.
+        ExtendLeft,
+        /// Extend the selection one card to the right.
+        ExtendRight,
+        /// Extend the selection one row up.
+        ExtendUp,
+        /// Extend the selection one row down.
+        ExtendDown,
+        /// Go to the first clip.
+        JumpStart,
+        /// Go to the last clip.
+        JumpEnd,
+        /// Go a screen of cards up in the library.
+        PagePrev,
+        /// Go a screen of cards down in the library.
+        PageNext,
         ThemeOled,
         ThemeDark,
         ThemeLight,
@@ -281,6 +301,16 @@ pub fn bind_keys(shortcuts: &BTreeMap<String, String>, cx: &mut App) {
         KeyBinding::new("f2", RenameClip, plain),
         KeyBinding::new("delete", DeleteClip, plain),
         KeyBinding::new("ctrl-a", SelectAll, plain),
+        KeyBinding::new("ctrl-c", CopyClips, plain),
+        KeyBinding::new("b", ToggleFavorite, plain),
+        KeyBinding::new("shift-left", ExtendLeft, control),
+        KeyBinding::new("shift-right", ExtendRight, control),
+        KeyBinding::new("shift-up", ExtendUp, control),
+        KeyBinding::new("shift-down", ExtendDown, control),
+        KeyBinding::new("home", JumpStart, control),
+        KeyBinding::new("end", JumpEnd, control),
+        KeyBinding::new("pageup", PagePrev, control),
+        KeyBinding::new("pagedown", PageNext, control),
         KeyBinding::new("ctrl-shift-s", OpenShrink, ctx),
         KeyBinding::new("ctrl-,", OpenSettings, ctx),
         KeyBinding::new("alt-1", MuteTrack1, ctx),
