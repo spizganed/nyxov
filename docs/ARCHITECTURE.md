@@ -237,6 +237,7 @@ If the shader pass is not available, or with `NYXOV_NV12=0`, a GL blit into an R
 - Else `export` decodes the video from the keyframe before the in point, drops the frames outside the range, and encodes it again with the Shrink encoder path (`backend::candidates`, `open_single_pass`, `VideoPipe`).
 - That encode uses the codec of the source video (H.264, HEVC or AV1) and VBR at its bitrate. The candidates of that codec go first; the next candidate of the profile is the fallback when it cannot open.
 - `ExportOptions::profile` and `backend` pick the encoder. Without a profile `export` detects the GPU.
+- `export_gif` (`edit/gif_export.rs`) sends the same decoded and filtered frames to a GIF writer in place of the encoder (`Sink::Gif`): no audio, one palette for each frame, and only the pixels that changed are painted. The library does not list `.gif` files.
 
 **Audio.** The tracks do not stay separate. `mix::Mixer` makes one track titled "All":
 

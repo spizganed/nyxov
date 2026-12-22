@@ -202,7 +202,8 @@ impl Stage {
         }
     }
 
-    /// Cycle the format of Save & Share: MKV, MP4, WebM (Shift+F).
+    /// Cycle the format of Save & Share: MKV, MP4, WebM, GIF (Shift+F).
+    /// Shrink has no GIF.
     pub fn toggle_format(&mut self, cx: &mut Context<Self>) {
         if self.job.is_some() {
             return;
@@ -210,7 +211,8 @@ impl Stage {
         let next = match self.share.format {
             Format::Mkv => Format::Mp4,
             Format::Mp4 => Format::WebM,
-            Format::WebM => Format::Mkv,
+            Format::WebM if !self.share.shrink => Format::Gif,
+            Format::WebM | Format::Gif => Format::Mkv,
         };
         self.set_format(next, cx);
     }

@@ -124,7 +124,11 @@ impl Stage {
             .file_stem()
             .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
         self.show_snack(false, tf("Saved \"{0}\"", &[&stem]), cx);
-        self.snack_open = Some(path.to_path_buf());
+        // The library does not list a GIF, so the app cannot open it.
+        self.snack_open = path
+            .extension()
+            .is_none_or(|e| e != Format::Gif.ext())
+            .then(|| path.to_path_buf());
     }
 
     /// Fade the message out (Panel role), then drop it. The timer keeps a
@@ -288,6 +292,7 @@ impl Stage {
         if replace && cfg!(windows) {
             self.release_file(cx);
         }
+        let gif = (format == Format::Gif).then_some(self.share.gif);
         let cancel = Arc::new(AtomicBool::new(false));
         let progress = Arc::new(AtomicU32::new(0));
         let task = {
@@ -306,6 +311,8 @@ impl Stage {
                             |f: f64| progress.store((f as f32).to_bits(), Ordering::Relaxed);
                         let result = if replace {
                             nyxov_encode::export_replace(&input, &opts, &mut tick, &cancel)
+                        } else if let Some(gif) = gif {
+                            nyxov_encode::export_gif(&input, &out, &opts, gif, &mut tick, &cancel)
                         } else {
                             nyxov_encode::export(&input, &out, &opts, &mut tick, &cancel)
                         };

@@ -793,10 +793,26 @@ async fn no_audio_note_and_format_cycle(cx: &mut TestAppContext) {
     });
     cx.update_window(handle, |_, window, cx| {
         window.press("shift-f", cx);
-        window.press("shift-f", cx);
     })
     .unwrap();
-    cx.update(|cx| assert_eq!(stage.read(cx).share_format(), Format::Mp4));
+    cx.update(|cx| assert_eq!(stage.read(cx).share_format(), Format::Gif));
+    // The dialog shows the GIF choices; a 1 s clip may run.
+    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.update_window(handle, |_, window, cx| {
+        window.press("ctrl-u", cx);
+        window.render_frame(cx);
+        assert!(window.find("gif-options").visible());
+        assert!(window.try_find("gif-block").is_none());
+        assert_eq!(window.find("share-run").disabled(), Some(false));
+    })
+    .unwrap();
+    cx.update(|cx| {
+        stage.update(cx, |s, cx| {
+            s.toggle_format(cx);
+            s.toggle_format(cx);
+        });
+        assert_eq!(stage.read(cx).share_format(), Format::Mp4);
+    });
 }
 
 #[gpui_kit::test]
