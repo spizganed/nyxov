@@ -17,6 +17,10 @@ nyxov-core.workspace = true
 clap.workspace = true
 jiff.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true
+nyxov-kms.workspace = true
+
 [dev-dependencies]
 tempfile.workspace = true
 

@@ -5158,7 +5158,9 @@ version = "0.2.0"
 dependencies = [
  "clap",
  "jiff 1.1.1",
+ "libc",
  "nyxov-core",
+ "nyxov-kms",
  "tempfile",
 ]
 
