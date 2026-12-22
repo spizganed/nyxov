@@ -790,6 +790,7 @@
 "Marker set" = "Marcatore aggiunto"
 "On-screen note" = "Avviso sullo schermo"
 "A small note over the game when a clip is saved, a recording starts or stops, or something fails." = "Un piccolo avviso sopra il gioco quando una clip viene salvata, una registrazione inizia o finisce, o qualcosa non riesce."
+"On Linux it also shows in the clip." = "Su Linux si vede anche nella clip."
 "Corner of the note" = "Angolo dell'avviso"
 "Top left" = "In alto a sinistra"
 "Top right" = "In alto a destra"

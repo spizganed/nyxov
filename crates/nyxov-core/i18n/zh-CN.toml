@@ -790,6 +790,7 @@
 "Marker set" = "标记已设置"
 "On-screen note" = "屏幕提示"
 "A small note over the game when a clip is saved, a recording starts or stops, or something fails." = "片段已保存、录制开始或停止、或出现错误时，在游戏上方显示一个小提示。"
+"On Linux it also shows in the clip." = "在 Linux 上，它也会出现在片段中。"
 "Corner of the note" = "提示的位置"
 "Top left" = "左上"
 "Top right" = "右上"

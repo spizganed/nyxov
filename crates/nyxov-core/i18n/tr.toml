@@ -790,6 +790,7 @@
 "Marker set" = "İşaret kondu"
 "On-screen note" = "Ekran bildirimi"
 "A small note over the game when a clip is saved, a recording starts or stops, or something fails." = "Bir klip kaydedildiğinde, kayıt başladığında veya durduğunda ya da bir şey başarısız olduğunda oyunun üzerinde küçük bir bildirim."
+"On Linux it also shows in the clip." = "Linux'ta klipte de görünür."
 "Corner of the note" = "Bildirimin köşesi"
 "Top left" = "Sol üst"
 "Top right" = "Sağ üst"

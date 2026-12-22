@@ -790,6 +790,7 @@
 "Marker set" = "Značka vložena"
 "On-screen note" = "Oznámení na obrazovce"
 "A small note over the game when a clip is saved, a recording starts or stops, or something fails." = "Malé oznámení přes hru, když se uloží klip, nahrávání začne nebo skončí nebo se něco nepovede."
+"On Linux it also shows in the clip." = "Na Linuxu je vidět i v klipu."
 "Corner of the note" = "Roh oznámení"
 "Top left" = "Vlevo nahoře"
 "Top right" = "Vpravo nahoře"

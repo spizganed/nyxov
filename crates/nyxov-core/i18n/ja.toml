@@ -790,6 +790,7 @@
 "Marker set" = "マーカーを設定しました"
 "On-screen note" = "画面上の通知"
 "A small note over the game when a clip is saved, a recording starts or stops, or something fails." = "クリップの保存、録画の開始や停止、エラーのときに、ゲームの上に小さな通知を表示します。"
+"On Linux it also shows in the clip." = "Linux ではクリップにも映ります。"
 "Corner of the note" = "通知の位置"
 "Top left" = "左上"
 "Top right" = "右上"

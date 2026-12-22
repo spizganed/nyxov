@@ -17,7 +17,7 @@ impl Setup {
         &self,
         id: &'static str,
         title: &'static str,
-        desc: Option<&'static str>,
+        desc: Option<SharedString>,
         get: fn(&mut Config) -> &mut bool,
         on: bool,
         default: bool,
@@ -30,7 +30,7 @@ impl Setup {
         }));
         setting_row(
             title,
-            desc.map(Into::into),
+            desc,
             self.with_revert(
                 switch,
                 id,
@@ -52,7 +52,7 @@ impl Setup {
             rows.push(self.clip_switch(
                 "organize-by-game",
                 t("Sort clips into game folders"),
-                Some(t("Each clip goes into a subfolder named after the game.")),
+                Some(t("Each clip goes into a subfolder named after the game.").into()),
                 |c| &mut c.organize_by_game,
                 self.draft.organize_by_game,
                 d.organize_by_game,
@@ -65,6 +65,14 @@ impl Setup {
         // a Flatpak app has no way to the Trash of the desktop.
         if cfg!(target_os = "linux") && self.opts.install != InstallKind::Flatpak {
             rows.extend(self.auto_delete_rows(look, cx));
+        }
+        let mut note = t(
+            "A small note over the game when a clip is saved, a recording starts or stops, or something fails.",
+        )
+        .to_string();
+        // Windows keeps the note out of every capture.
+        if cfg!(target_os = "linux") {
+            note = format!("{note} {}", t("On Linux it also shows in the clip."));
         }
         rows.extend([
             self.clip_switch(
@@ -80,9 +88,10 @@ impl Setup {
             self.clip_switch(
                 "notify-warnings",
                 t("Desktop notification for warnings"),
-                Some(t(
-                    "When recording stops by itself, a clip fails or the disk is almost full.",
-                )),
+                Some(
+                    t("When recording stops by itself, a clip fails or the disk is almost full.")
+                        .into(),
+                ),
                 |c| &mut c.notify_warnings,
                 self.draft.notify_warnings,
                 d.notify_warnings,
@@ -92,9 +101,7 @@ impl Setup {
             self.clip_switch(
                 "overlay",
                 t("On-screen note"),
-                Some(t(
-                    "A small note over the game when a clip is saved, a recording starts or stops, or something fails.",
-                )),
+                Some(note.into()),
                 |c| &mut c.overlay.enabled,
                 self.draft.overlay.enabled,
                 d.overlay.enabled,
@@ -303,9 +310,10 @@ impl Setup {
         self.clip_switch(
             "key-cue",
             t("Pause and record key sounds"),
-            Some(t(
-                "A quiet sound when a key pauses, resumes, or starts or stops a recording.",
-            )),
+            Some(
+                t("A quiet sound when a key pauses, resumes, or starts or stops a recording.")
+                    .into(),
+            ),
             |c| &mut c.key_cue,
             self.draft.key_cue,
             Config::default().key_cue,

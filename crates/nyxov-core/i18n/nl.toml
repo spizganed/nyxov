@@ -790,6 +790,7 @@
 "Marker set" = "Markering geplaatst"
 "On-screen note" = "Melding op het scherm"
 "A small note over the game when a clip is saved, a recording starts or stops, or something fails." = "Een kleine melding over de game als een clip is opgeslagen, een opname start of stopt, of iets mislukt."
+"On Linux it also shows in the clip." = "Op Linux is hij ook in de clip te zien."
 "Corner of the note" = "Hoek van de melding"
 "Top left" = "Linksboven"
 "Top right" = "Rechtsboven"

@@ -790,6 +790,7 @@
 "Marker set" = "Метка поставлена"
 "On-screen note" = "Уведомление на экране"
 "A small note over the game when a clip is saved, a recording starts or stops, or something fails." = "Небольшое уведомление поверх игры, когда клип сохранён, запись началась или остановилась либо что-то не удалось."
+"On Linux it also shows in the clip." = "В Linux оно видно и в клипе."
 "Corner of the note" = "Угол уведомления"
 "Top left" = "Слева вверху"
 "Top right" = "Справа вверху"
