@@ -165,16 +165,14 @@ impl NyxovApp {
             .spawn(async move { files::trash_clip(&clip, &thumbs_dir) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.deleting.remove(&path);
-                match result {
-                    Ok(()) => this.collapse_then_delete(path, neighbor, cx),
-                    Err(e) => {
-                        if this.stage_shows(&path, cx) {
-                            this.stage.update(cx, |s, cx| s.reopen(cx));
-                        }
-                        this.show_toast(true, e, None, cx)
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(()) => this.collapse_then_delete(path, neighbor, cx),
+                Err(e) => {
+                    this.deleting.remove(&path);
+                    if this.stage_shows(&path, cx) {
+                        this.stage.update(cx, |s, cx| s.reopen(cx));
                     }
+                    this.show_toast(true, e, None, cx)
                 }
             });
         })
@@ -213,6 +211,7 @@ impl NyxovApp {
 
     fn finish_delete(&mut self, path: PathBuf, neighbor: Option<PathBuf>, cx: &mut Context<Self>) {
         self.leaving = None;
+        self.deleting.remove(&path);
         self.clips.retain(|c| c.path != path);
         self.meta.remove(&path);
         self.requested.remove(&path);
@@ -239,8 +238,12 @@ impl NyxovApp {
     }
 
     /// Bring the clips of the delete `id`, or of the last one, back from the
-    /// Trash. Their cards fade in.
+    /// Trash. Their cards fade in. Not while a delete runs: the last one is
+    /// not on the list yet.
     pub(super) fn undo_delete(&mut self, id: Option<u64>, cx: &mut Context<Self>) {
+        if !self.deleting.is_empty() {
+            return;
+        }
         let at = match id {
             Some(id) => self.deleted.iter().position(|d| d.0 == id),
             None => self.deleted.len().checked_sub(1),
@@ -254,20 +257,27 @@ impl NyxovApp {
             self.hide_toast(cx);
         }
         let task = cx.background_executor().spawn(async move {
-            let mut errors = Vec::new();
+            let (mut errors, mut again) = (Vec::new(), Vec::new());
             paths.retain(|path| match files::restore_clip(path) {
                 Ok(()) => true,
                 Err(e) => {
                     log::warn!("cannot restore {}: {e}", path.display());
-                    errors.push(e);
+                    errors.push(e.to_string());
+                    if matches!(e, files::RestoreError::Failed(_)) {
+                        again.push(path.clone());
+                    }
                     false
                 }
             });
-            (paths, errors)
+            (paths, errors, again)
         });
         cx.spawn(async move |this, cx| {
-            let (restored, mut errors) = task.await;
+            let (restored, mut errors, again) = task.await;
             let _ = this.update(cx, |this, cx| {
+                if !again.is_empty() {
+                    let at = this.deleted.partition_point(|d| d.0 < id);
+                    this.deleted.insert(at, (id, again));
+                }
                 if let Some(first) = restored.first() {
                     this.rescan(cx);
                     // On the Clip page the stage keeps its clip and `selected`
@@ -510,10 +520,11 @@ impl NyxovApp {
         let clips: Vec<Clip> = self
             .clips
             .iter()
-            .filter(|c| self.picked.contains(&c.path))
+            .filter(|c| self.picked.contains(&c.path) && !self.deleting.contains(&c.path))
             .cloned()
             .collect();
         self.picked.clear();
+        self.deleting.extend(clips.iter().map(|c| c.path.clone()));
         let thumbs_dir = self.opts.thumbs_dir.clone();
         let task = cx.background_executor().spawn(async move {
             clips
@@ -537,6 +548,7 @@ impl NyxovApp {
                 let mut failed = 0;
                 let mut deleted = Vec::new();
                 for (path, result) in done {
+                    this.deleting.remove(&path);
                     match result {
                         Ok(()) => {
                             this.clips.retain(|c| c.path != path);

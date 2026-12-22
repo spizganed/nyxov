@@ -2578,6 +2578,41 @@ async fn undo_steps_back_through_the_deletes(cx: &mut TestAppContext) {
     assert_eq!(left(cx), 5);
 }
 
+/// Undo waits for the delete before it, and what it could not restore stays
+/// on its list.
+#[gpui_kit::test]
+async fn undo_never_takes_an_older_delete_and_can_try_again(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (handle, app) = library_of(4, dir.path(), cache.path(), cx).await;
+    let exists = |n: &str| dir.path().join(n).exists();
+    press_all(handle, &["right"], cx);
+    let first = selected_name(&app, cx);
+    press_all(handle, &["delete"], cx);
+    let second = selected_name(&app, cx);
+    // Both keys before the Trash has the second clip.
+    cx.update_window(handle, |_, window, cx| {
+        window.press("delete", cx);
+        window.press("ctrl-z", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(!exists(&first) && !exists(&second));
+
+    // Another file has the name: the restore fails and leaves it alone.
+    let taken = dir.path().join(&second);
+    std::fs::write(&taken, "other").unwrap();
+    press_all(handle, &["ctrl-z"], cx);
+    assert_eq!(std::fs::read(&taken).unwrap(), b"other");
+    assert!(!exists(&first));
+    std::fs::remove_file(&taken).unwrap();
+    press_all(handle, &["ctrl-z"], cx);
+    assert!(exists(&second) && !exists(&first));
+    press_all(handle, &["ctrl-z"], cx);
+    assert!(exists(&first));
+}
+
 /// The hover Delete button of c01 asks about c01 while c00 is selected.
 #[gpui_kit::test]
 async fn keys_do_not_reach_the_library_behind_the_delete_dialog(cx: &mut TestAppContext) {

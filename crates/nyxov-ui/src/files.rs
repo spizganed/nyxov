@@ -132,13 +132,30 @@ pub fn rename_noreplace(from: &Path, to: &Path) -> Result<(), String> {
     std::fs::rename(from, to).map_err(|e| crate::i18n::tf("Cannot rename the file: {0}.", &[&e]))
 }
 
+/// Why a clip did not come back from the Trash.
+#[derive(Debug)]
+pub enum RestoreError {
+    /// It is not in the Trash any more: no other try can work.
+    Gone,
+    Failed(String),
+}
+
+impl std::fmt::Display for RestoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Gone => crate::i18n::t("The clip is no longer in the Trash."),
+            Self::Failed(e) => e,
+        })
+    }
+}
+
 /// Put the newest Trash entry of `original` back where it was. The Trash
 /// keeps the real folder: no symlink, no short (8.3) name, the case on disk.
-pub fn restore_clip(original: &Path) -> Result<(), String> {
+pub fn restore_clip(original: &Path) -> Result<(), RestoreError> {
     let folder = |p: &Path| p.parent().and_then(|d| d.canonicalize().ok());
     let real = folder(original);
     let mut items: Vec<_> = trash::os_limited::list()
-        .map_err(|e| crate::i18n::tf("Cannot read the Trash: {0}.", &[&e]))?
+        .map_err(|e| RestoreError::Failed(crate::i18n::tf("Cannot read the Trash: {0}.", &[&e])))?
         .into_iter()
         .filter(|item| {
             let path = item.original_path();
@@ -149,11 +166,9 @@ pub fn restore_clip(original: &Path) -> Result<(), String> {
         })
         .collect();
     items.sort_by_key(|item| item.time_deleted);
-    let newest = items
-        .pop()
-        .ok_or_else(|| crate::i18n::t("The clip is no longer in the Trash.").to_string())?;
+    let newest = items.pop().ok_or(RestoreError::Gone)?;
     trash::os_limited::restore_all([newest])
-        .map_err(|e| crate::i18n::tf("Cannot restore the clip: {0}.", &[&e]))
+        .map_err(|e| RestoreError::Failed(crate::i18n::tf("Cannot restore the clip: {0}.", &[&e])))
 }
 
 /// Spawn `cmd` and wait for it on a detached thread, so it never lingers as a
@@ -401,6 +416,6 @@ mod tests {
         assert!(!clip.exists());
         restore_clip(&clip).unwrap();
         assert_eq!(std::fs::read(&clip).unwrap(), b"clip");
-        assert!(restore_clip(&clip).is_err());
+        assert!(matches!(restore_clip(&clip), Err(RestoreError::Gone)));
     }
 }
