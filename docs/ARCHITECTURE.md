@@ -154,6 +154,21 @@ With a DMA-BUF format, the stream also asks for explicit sync when a DRM render 
 - **Cancel.** The start awaits each portal call through `Cancel::run`: a cancel closes the session (and its dialog) and `start` returns `Aborted` after it joins its thread. The new token is saved with no await after the `Start` answer, so a cancel never loses it.
 - **End of the share.** While the stream runs, a task watches the session `Closed` signal ("Stop sharing" in the compositor). That signal, or a stream that goes `Unconnected` after `Streaming`, ends the capture with `ShareEnded`. `Paused` is not an end, because a format change passes through it.
 
+### Direct capture
+
+`direct_capture` (Linux, Wayland, off by default, not tested yet) reads the scanout buffer of the monitor through KMS (`nyxov-capture/src/kms.rs`). The daemon finds the planes and polls the framebuffer id without any right. The helper `nyxov-kms` hands over the buffers.
+
+**Helper.** The daemon starts `/usr/local/libexec/nyxov-kms` with one end of a socket pair as fd 0.
+
+- It takes no arguments and reads no environment. Each request has a version, a card index and a plane id.
+- It checks each request: the version, at most 250 per second, a primary or cursor plane, and that the terminal in front is still the one of the start and belongs to the real uid.
+- It turns `cap_sys_admin` on only for `GETFB2`. After the first request a seccomp filter kills it on any other system call than the few it needs.
+- It cannot tell the daemon from another program of the same user. The group `nyxov` is the only gate.
+
+**Portal.** `PortalReason` (`ipc.rs`) lists when the portal takes over, in the same pipeline. The capture goes back after 10 s at the earliest, then 20 s, up to 10 min. The lock state (`kms/desktop.rs`) fails closed: without an answer from logind or the screen saver the portal records. A missing helper, or one of another version, means the portal until the daemon restarts, with one log line.
+
+**Setup.** `nyxov setup-direct-capture` (`nyxov-cli/src/direct.rs`) copies the helper. It refuses a folder that somebody else than root can change. Packages ship the helper without any right.
+
 ### X11
 
 Without a portal, capture uses X11 MIT-SHM. The X server writes the root window into a memfd segment, and the capture thread copies it once into a shared frame buffer.

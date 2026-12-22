@@ -1562,10 +1562,22 @@ async fn settings_change_saves_config_and_reset_category_resets(cx: &mut TestApp
         window.render_frame(cx);
         window.click("reset-category", cx);
         window.render_frame(cx);
-        // The encoder drawer opens on its toggle.
+        // The encoder drawer opens on its toggle, below the fold.
+        window.scroll(
+            "settings-content",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-2000.))),
+            cx,
+        );
+        window.render_frame(cx);
         window.click("advanced-toggle", cx);
         window.render_frame(cx);
         window.find(("num-input", 0usize));
+        window.scroll(
+            "settings-content",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(2000.))),
+            cx,
+        );
+        window.render_frame(cx);
         // Clips & Hotkeys: the Hotkeys card holds the input devices switch
         // and the in-app shortcuts.
         window.click(("settings-category", 2usize), cx);
@@ -2159,6 +2171,12 @@ async fn cpu_encoder_notice_hides_and_persists(cx: &mut TestAppContext) {
         window.click(("encoder-option", 1usize), cx);
         window.render_frame(cx);
         window.find("notice-cpu-encoder");
+        window.scroll(
+            "settings-content",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-2000.))),
+            cx,
+        );
+        window.render_frame(cx);
         window.click("notice-cpu-encoder-hide", cx);
         window.render_frame(cx);
         assert!(window.try_find("notice-cpu-encoder").is_none());

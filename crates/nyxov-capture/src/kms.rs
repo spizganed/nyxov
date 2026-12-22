@@ -942,9 +942,7 @@ fn run(
             if !back || monotonic_ns() - started < keep_ns {
                 continue;
             }
-            if desktop.lost() {
-                desktop = Desktop::watch();
-            }
+            desktop.renew();
             // SAFETY: no preconditions.
             let uid = unsafe { libc::getuid() };
             if desktop.check().is_ok()

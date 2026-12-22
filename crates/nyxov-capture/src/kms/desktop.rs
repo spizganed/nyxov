@@ -62,6 +62,15 @@ impl State {
         !self.locks.contains(&Lock::Pending) && self.warm.is_some()
     }
 
+    /// A source that this desktop had must answer again: it is not missing.
+    fn keep_lost(&mut self, old: [Lock; 2]) {
+        for (now, old) in self.locks.iter_mut().zip(old) {
+            if (*now, old) == (Lock::Missing, Lock::Lost) {
+                *now = Lock::Lost;
+            }
+        }
+    }
+
     /// The task of the lock source `i` ended.
     fn end(&mut self, i: usize) {
         self.locks[i] = match self.locks[i] {
@@ -121,9 +130,13 @@ impl Desktop {
         }
     }
 
-    /// The bus went away: only a new `watch` can help.
-    pub(super) fn lost(&self) -> bool {
-        lock(&self.state).locks.contains(&Lock::Lost)
+    /// Watches again when a bus went away.
+    pub(super) fn renew(&mut self) {
+        let old = lock(&self.state).locks;
+        if old.contains(&Lock::Lost) {
+            *self = Self::watch();
+            lock(&self.state).keep_lost(old);
+        }
     }
 }
 
@@ -274,5 +287,10 @@ mod tests {
         s.end(0);
         s.end(1);
         assert_eq!(s.locks, [Lock::Lost, Lock::Missing]);
+        // Its bus is still gone after a new start.
+        let old = s.locks;
+        s.locks = [Lock::Missing, Lock::Open];
+        s.keep_lost(old);
+        assert_eq!(s.reason(), Some(PortalReason::LockUnknown));
     }
 }

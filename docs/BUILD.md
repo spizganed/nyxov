@@ -53,11 +53,12 @@ cargo build --release
 ./target/release/nyxov ui
 ```
 
-You get three binaries in `target/release/`. Keep them in the same folder.
+You get these binaries in `target/release/`. Keep them in the same folder.
 
 - `nyxov`: the command line
 - `nyxov-daemon`: the background recorder
 - `nyxov-ui`: the desktop app
+- `nyxov-kms`: the helper of [direct capture](INSTALL.md#direct-capture) (Linux). It does nothing until you set it up
 
 This build uses the FFmpeg of your system. The Linux release packages bundle Nyxov's own FFmpeg and come from `tools/build-linux.sh`.
 

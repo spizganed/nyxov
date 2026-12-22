@@ -5,6 +5,19 @@ use std::time::Duration;
 use super::*;
 use crate::library::format_duration;
 
+/// `text` with the command that works for this install: `sudo` does not
+/// find the `nyxov` of an AppImage or a tarball.
+fn with_program(text: &str) -> String {
+    let program = std::env::var_os("APPIMAGE")
+        .map(std::path::PathBuf::from)
+        .or_else(|| Some(std::env::current_exe().ok()?.with_file_name("nyxov")))
+        .filter(|p| !p.starts_with("/usr"));
+    match program {
+        Some(p) => text.replace("sudo nyxov", &format!("sudo '{}'", p.display())),
+        None => text.into(),
+    }
+}
+
 /// The state of direct capture for its settings row.
 fn direct_text(state: DirectCapture) -> Option<&'static str> {
     use PortalReason::*;
@@ -105,7 +118,7 @@ impl Setup {
                 "Direct capture lets programs you run read your screen without asking. It also records windows that hide from screen sharing. Turn it on only if you accept that.",
             );
             let hint = match direct_text(self.direct_capture) {
-                Some(state) => format!("{warning}\n{state}"),
+                Some(state) => format!("{warning}\n{}", with_program(state)),
                 None => warning.to_string(),
             };
             rows.push(self.clip_switch(

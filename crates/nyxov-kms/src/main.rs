@@ -214,7 +214,10 @@ mod helper {
         sandbox::admin(true)?;
         // SAFETY: the struct of this ioctl, without pointers.
         let got = unsafe { drm::ioctl(card, drm::GETFB2, &mut fb) };
-        sandbox::admin(false)?;
+        // Never go on with the right turned on.
+        if sandbox::admin(false).is_err() {
+            exit(1);
+        }
         got?;
         // Handle 0: the kernel hides the buffers from a caller without the
         // right.

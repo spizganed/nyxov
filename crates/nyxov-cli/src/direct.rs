@@ -76,7 +76,10 @@ pub fn remove() -> Result<(), String> {
     if group(GROUP).is_some() {
         command("groupdel", &[GROUP])?;
     }
-    println!("Direct capture is removed: {INSTALLED} and the group {GROUP}.");
+    println!(
+        "Direct capture is removed: {INSTALLED} and the group {GROUP}.\n\
+         A recording that runs now can use it until you restart Nyxov."
+    );
     Ok(())
 }
 
