@@ -251,13 +251,27 @@ impl Palette {
         self.on_signal = on_accent(accent);
         self
     }
+
+    /// The accent fill under the pointer: a step toward the text on it, or
+    /// away from it where that step would cost the text its contrast.
+    fn accent_hover(&self) -> u32 {
+        let toward = mix_rgb(self.signal, self.on_signal, 0.12);
+        if contrast(self.on_signal, toward) >= 4.5 {
+            return toward;
+        }
+        let away = if self.on_signal == INK { WHITE } else { INK };
+        mix_rgb(self.signal, away, 0.12)
+    }
 }
 
-/// The text colour for a fill of `accent`: white, or near black when the
-/// accent is bright (Pure White, Amber, Emerald, Cyan). The cut sits above
-/// the point where both contrasts are equal, so Crimson keeps white text.
+/// The text colour for a fill of `accent`: near black or white, whichever
+/// reads better. Every accent of Settings takes near black.
 pub fn on_accent(accent: u32) -> u32 {
-    if luminance(accent) > 0.3 { INK } else { WHITE }
+    if contrast(INK, accent) >= contrast(WHITE, accent) {
+        INK
+    } else {
+        WHITE
+    }
 }
 
 /// `#RRGGBB` (or `RRGGBB`) to `0xRRGGBB`.
@@ -635,7 +649,7 @@ impl Look {
         };
         Theme::change(mode, window, cx);
         let p = self.palette;
-        let accent_hover = Look::mix(color(p.signal), color(p.on_signal), 0.12);
+        let accent_hover = color(p.accent_hover());
         Theme::update(cx, |t| {
             let c = &mut t.colors;
             c.background = color(p.canvas);
@@ -846,12 +860,17 @@ mod tests {
 
     #[test]
     fn accent_text_stays_readable() {
-        // A bright accent takes dark text; a deep one white.
-        assert_eq!(on_accent(0xFFFFFF), INK);
-        assert_eq!(on_accent(0xF59E0B), INK);
-        assert_eq!(on_accent(0x10B981), INK);
-        assert_eq!(on_accent(0xE53935), WHITE);
-        assert_eq!(on_accent(0x8B5CF6), WHITE);
+        for accent in ACCENTS {
+            let p = ThemeName::Oled
+                .palette()
+                .with_accent(parse_hex(accent).unwrap());
+            for fill in [p.signal, p.accent_hover()] {
+                let ratio = contrast(p.on_signal, fill);
+                assert!(ratio >= 4.5, "{accent}: {ratio:.2}:1 on {fill:06x}");
+            }
+        }
+        // A deep custom accent takes white.
+        assert_eq!(on_accent(0x1E3A8A), WHITE);
         // Pure White on Light falls back toward the text colour.
         for accent in [0xFFFFFF, 0xF59E0B, 0x8B5CF6, DEFAULT_ACCENT] {
             for theme in ThemeName::ALL {
