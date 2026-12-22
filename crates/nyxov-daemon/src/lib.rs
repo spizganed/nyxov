@@ -2546,19 +2546,23 @@ mod tests {
             pause_when_locked: true,
             ..Config::default()
         };
+        let off = Config {
+            pause_when_locked: false,
+            ..Config::default()
+        };
         let set = |d: &Daemon, c: &Config| d.handle_request(&Request::SetLive(c.live()));
         let (lock_it, unlock) = (
             |d: &Daemon| d.set_away(session::SESSION, true),
             |d: &Daemon| d.set_away(session::SESSION, false),
         );
-        // Off by default: a lock changes nothing.
-        let d = synthetic_daemon(Config::default());
+        // Switched off: a lock changes nothing.
+        let d = synthetic_daemon(off.clone());
         lock_it(&d);
         assert!(d.should_run() && !d.status().paused);
         // Switched on while locked, then off again.
         set(&d, &on);
         assert!(!d.should_run() && d.status().paused);
-        set(&d, &Config::default());
+        set(&d, &off);
         assert!(d.should_run() && !d.status().paused);
 
         // Lock, unlock: it resumes by itself.

@@ -83,32 +83,49 @@
  },
  "linux_cs2": {
   "section": "Linux (CachyOS, KDE Plasma 6 Wayland, CS2)",
-  "label": "Linux (KDE Plasma 6 Wayland) — CS2 (no recorder: 232.2 fps, 1% low 99.6)",
-  "baseline_fps": 232.2,
-  "baseline_p1": 99.6,
+  "label": "Linux (KDE Plasma 6 Wayland) — CS2 (no recorder: 228.3 fps, 1% low 91.0)",
+  "baseline_fps": 228.3,
+  "baseline_p1": 91.0,
   "ram_kind": "PSS",
   "rows": [
    {
-    "name": "Nyxov 0.2.0",
+    "name": "Nyxov 0.3 pre-release",
+    "short": "Nyxov",
     "note": "tray, 3 runs",
     "is_nyxov": true,
-    "fps_cost_pct": -10.0,
-    "p1_cost_pct": -9.0,
+    "fps_cost_pct": -6.9,
+    "p1_cost_pct": 2.5,
     "cpu_pct": 5,
     "cpu_label": "5%",
-    "ram_mb": 389,
-    "short": "Nyxov"
+    "ram_mb": 396,
+    "vram_mb": 120,
+    "processes": 1
+   },
+   {
+    "name": "GPU Screen Recorder 6.2.3",
+    "short": "GPU Screen Recorder",
+    "note": "tray, 3 runs",
+    "is_nyxov": false,
+    "fps_cost_pct": -4.7,
+    "p1_cost_pct": 3.1,
+    "cpu_pct": 9,
+    "cpu_label": "9%",
+    "ram_mb": 378,
+    "vram_mb": 167,
+    "processes": 2
    },
    {
     "name": "OBS Studio 33",
+    "short": "OBS",
     "note": "tray, 3 runs",
     "is_nyxov": false,
-    "fps_cost_pct": -15.0,
-    "p1_cost_pct": -13.5,
+    "fps_cost_pct": -14.8,
+    "p1_cost_pct": -4.3,
     "cpu_pct": 46,
     "cpu_label": "46%",
-    "ram_mb": 590,
-    "short": "OBS"
+    "ram_mb": 584,
+    "vram_mb": 284,
+    "processes": 1
    }
   ]
  }

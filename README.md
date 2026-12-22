@@ -110,17 +110,18 @@ Recording is never free. This is what it costs in Counter-Strike 2, with every a
 | SteelSeries GG | 8 to 14 % | 11 % | 1213 MB | 263 MB |
 | Medal | 13.6 % | 20 % | 1165 MB | 264 MB |
 
-| Linux | FPS lost | CPU, share of one core | Memory |
-| --- | ---: | ---: | ---: |
-| **Nyxov** | 10.0 % | 5 % | 389 MB |
-| OBS Studio | 15.0 % | 46 % | 590 MB |
+| Linux | FPS lost | CPU, share of one core | Memory | Video memory |
+| --- | ---: | ---: | ---: | ---: |
+| **Nyxov** | 6.9 % | 5 % | 396 MB | 120 MB |
+| GPU Screen Recorder | 4.7 % | 9 % | 378 MB | 167 MB |
+| OBS Studio | 14.8 % | 46 % | 584 MB | 284 MB |
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/charts/recorder-cpu-dark.svg">
-  <img src="docs/media/charts/recorder-cpu-light.svg" alt="CPU use of the recorder: on Linux Nyxov 5 %, OBS 46 %. On Windows 11 Nyxov 5 %, NVIDIA App 9 %, OBS 11 %, SteelSeries GG 11 %, Medal 20 %." width="720">
+  <img src="docs/media/charts/recorder-cpu-light.svg" alt="CPU use of the recorder: on Linux Nyxov 5 %, GPU Screen Recorder 9 %, OBS 46 %. On Windows 11 Nyxov 5 %, NVIDIA App 9 %, OBS 11 %, SteelSeries GG 11 %, Medal 20 %." width="720">
 </picture>
 
-One PC (Ryzen 5 5600X, RTX 2060, 1080p). Windows: a pre-release build of Nyxov 0.3, all apps at 25 Mbit/s (SteelSeries GG at 21, it has no such setting). The NVIDIA App loses about 1 % less FPS than Nyxov, OBS and Nyxov are a tie. Linux: Nyxov 0.2.0 and OBS 33 with the same settings; the other three do not run there.
+One PC (Ryzen 5 5600X, RTX 2060, 1080p). Windows: a pre-release build of Nyxov 0.3, all apps at 25 Mbit/s (SteelSeries GG at 21, it has no such setting). The NVIDIA App loses about 1 % less FPS than Nyxov, OBS and Nyxov are a tie. Linux: the same build, KDE Plasma on Wayland, the same settings. GPU Screen Recorder loses about 2 % less FPS than Nyxov, because it reads the screen from the kernel with extra rights; Nyxov asks the desktop. The Windows apps do not run there.
 
 [All numbers and how we measure](docs/BENCHMARKS.md) · [What we optimized, and what did not work](docs/OPTIMIZATIONS.md)
 

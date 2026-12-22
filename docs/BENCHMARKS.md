@@ -7,7 +7,7 @@ What we did to get here: [OPTIMIZATIONS.md](OPTIMIZATIONS.md). The scripts: [too
 **In short**, with Counter-Strike 2 on one PC with an RTX 2060:
 
 - **Windows 11:** Nyxov costs 8.7% FPS, OBS Studio 9.2%. That is a tie. Nyxov uses less than half the CPU and less memory.
-- **Linux (KDE Plasma, Wayland):** Nyxov costs 10.0% FPS, OBS Studio 15.0%. Nyxov uses 5% of one core, OBS 46%.
+- **Linux (KDE Plasma, Wayland):** GPU Screen Recorder costs 4.7% FPS, Nyxov 6.9%, OBS Studio 14.8%. Nyxov uses the least CPU and video memory: 5% of one core, GPU Screen Recorder 9%, OBS 46%.
 - **Five recorders on Windows, same bit rate:** in the tray Nyxov, OBS and the NVIDIA App cost about the same FPS (7 to 8%), Medal 13.6%. Nyxov uses the least CPU, memory and video memory of all.
 - AMD and Intel GPUs are (not measured yet).
 
@@ -70,14 +70,19 @@ What the clips were:
 
 ### Linux (CS2)
 
-CachyOS, KDE Plasma 6 on Wayland. No recorder: 232.2 FPS, 1% low 99.6.
+2026-12-22, CachyOS, KDE Plasma 6 on Wayland. No recorder: 228.3 FPS, 1% low 91.0. 3 passes each, all in the tray: 1080p60, HEVC, quality 20 to 22, preset p5, 2 B-frames, 30 s replay, 3 audio tracks. Source: `cs2-1222-1545.csv`.
 
-| Recorder | Runs | FPS cost | 1% low cost | CPU | RAM (PSS) |
-| :--- | ---: | ---: | ---: | ---: | ---: |
-| **Nyxov 0.2.0** | 3 | -10.0% | -9.0% | 5% | 389 MB |
-| OBS Studio 33 | 3 | -15.0% | -13.5% | 46% | 590 MB |
+| Recorder | FPS cost | 1% low | CPU | RAM (PSS) | Video memory | Processes | Lost frames in 3 clips |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| GPU Screen Recorder 6.2.3 | -4.7% | 93.9 | 9% | 378 MB | 167 MB | 2 | 1 |
+| **Nyxov 0.3 (pre-release)** | -6.9% | 93.3 | 5% | 396 MB | 120 MB | 1 | 0 |
+| OBS Studio 33 | -14.8% | 87.1 | 46% | 584 MB | 284 MB | 1 | 1 |
 
-Both capture through the desktop's screen-sharing portal, which accounts for most of the cost here.
+- **GPU Screen Recorder is ahead in FPS.** It reads the picture from the kernel, with a helper that has the right to read the whole screen (`cap_sys_admin`). Nyxov and OBS ask the desktop for it, through the screen-sharing portal.
+- **The same program through the portal** costs 8.7%, against 4.6% through the kernel and 6.8% for Nyxov (second round, 3 passes each, no recorder: 227.5 FPS, `cs2-1222-1647.csv`).
+- With its own default settings GPU Screen Recorder costs the same (-4.8%) and uses less video memory (133 MB).
+- The 1% low of the runs without a recorder differs by several FPS from run to run, so the 1% low differences in this table are noise.
+- With [adaptive quantization](#capture-and-encode) on, the default until 2026-12-22, Nyxov costs 8.3% in the same round. An earlier round on 2026-12-19 gave 10.0% for Nyxov and 15.0% for OBS.
 
 ### Saving and long runs (Windows)
 
