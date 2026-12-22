@@ -761,6 +761,11 @@ mod tests {
         feed(&mut vl, slot, 10, larger);
         assert_eq!(stream_size(&h), (128, 72));
         assert_eq!(buffer.len(), 10);
+        // A picture that turns to portrait always starts again.
+        feed(&mut vl, slot, 150, larger);
+        feed(&mut vl, slot, 10, (54, 96));
+        assert_eq!(stream_size(&h), (54, 96));
+        assert_eq!(buffer.len(), 10);
     }
 
     #[test]

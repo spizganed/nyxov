@@ -384,7 +384,7 @@ The output has the profile `fps`.
 
 A game that changes the display mode, or `capture.monitor = "active"` on a monitor of another size, gives frames of a new size.
 
-- The encoder stays open, and the frames are scaled to its size. So the buffer and a running recording go on. The picture is stretched to the full size, without bars: a 4:3 mode that fills the screen looks as the player saw it. A change to a portrait monitor is stretched, too.
+- The encoder stays open, and the frames are scaled to its size. So the buffer and a running recording go on. The picture is stretched to the full size, without bars: a 4:3 mode that fills the screen looks as the player saw it. A change between landscape and portrait always opens the encoder again and starts the buffer again.
 - Who scales: `libswscale` (CPU frames), the shader pass (NVIDIA on Linux), `scale_vaapi` (not tested yet), or the D3D11 video processor (Windows, not tested yet). Frames of the encoder size take the same path as before.
 - The encoder opens again at the new size, and the buffer starts again, only when all of this is true (`VideoSink::take_size`): the picture is larger than the encoder size (after `max_resolution`), no recording runs, and the buffer holds less than 2 s of video that is in no clip of the whole buffer. That is the case right after the start and right after a save. So a recorder that starts in a small mode does not stay small.
 - A new start of the pipeline, or a capture on another GPU, always takes the current size.

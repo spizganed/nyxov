@@ -59,9 +59,10 @@ enum Encoded {
 
 impl VideoSink<'_> {
     /// The size of the captured frame that comes next. `true` when this
-    /// frame sets the size of the encoder: no encoder is open, or the
-    /// picture grew and almost no video would be lost (see
-    /// `REOPEN_LOSS_MAX`), so the encoder closes here. Else the frame is
+    /// frame sets the size of the encoder: no encoder is open, the picture
+    /// turned between landscape and portrait, or it grew and almost no
+    /// video would be lost (see `REOPEN_LOSS_MAX`), so the encoder closes
+    /// here. Else the frame is
     /// scaled to the open encoder, and the buffer goes on.
     fn take_size(&mut self, size: (u32, u32)) -> bool {
         if self.source == Some(size) {
@@ -79,14 +80,20 @@ impl VideoSink<'_> {
             let unsaved = buffer
                 .duration()
                 .min(self.end - self.handle.saved_to.load(Ordering::Relaxed));
-            if self.source.is_some_and(|s| area(size) <= area(s))
-                || unsaved >= REOPEN_LOSS_MAX
-                || buffer.has_tap()
+            // Landscape scaled to portrait is unusable, so that always opens
+            // the encoder again.
+            let turned = self
+                .source
+                .is_some_and(|s| (s.0 >= s.1) != (size.0 >= size.1));
+            if !turned
+                && (self.source.is_some_and(|s| area(size) <= area(s))
+                    || unsaved >= REOPEN_LOSS_MAX
+                    || buffer.has_tap())
             {
                 return false;
             }
             log::info!(
-                "video: the picture grew to {}x{}; encoder opens again",
+                "video: the picture grew or turned to {}x{}; encoder opens again",
                 size.0,
                 size.1
             );
