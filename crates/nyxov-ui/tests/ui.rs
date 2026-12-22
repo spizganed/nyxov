@@ -2296,6 +2296,124 @@ async fn editor_and_settings_dialogs_hold_the_keyboard(cx: &mut TestAppContext) 
     assert!(dir.path().join("clip.mkv").exists());
 }
 
+/// Space and Enter press the control that Tab reached. A click gives the keys
+/// back to the page.
+#[gpui_kit::test]
+async fn space_and_enter_press_the_focused_control(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    for (game, name) in [("CS2", "ace"), ("CS2", "clutch"), ("Elden Ring", "boss")] {
+        std::fs::create_dir_all(dir.path().join(game)).unwrap();
+        clip(&dir.path().join(game), &format!("{name}.mkv"), 10);
+    }
+    let (handle, app) = open(options(dir.path(), cache.path()), cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.press("right", cx);
+        tab_to(window, "filters-toggle", cx);
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert_eq!(app.read(cx).page(), ui::Page::Library, "no clip opens");
+        assert!(window.find("filters-panel").visible());
+        window.press("space", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("filters-panel").is_none());
+        // Behind Sort: the chips All and CS2.
+        tab_to(window, "sort", cx);
+        window.press("tab", cx);
+        window.press("tab", cx);
+        window.press("space", cx);
+        assert_eq!(app.read(cx).shown().len(), 2);
+        window.press("enter", cx);
+        assert_eq!(app.read(cx).shown().len(), 3);
+        // After a click the arrows and Enter belong to the grid again.
+        let before = app.read(cx).selected().map(Path::to_path_buf);
+        window.click(("game-chip", 0usize), cx);
+        window.click("game-chip-all", cx);
+        window.press("right", cx);
+        assert_ne!(app.read(cx).selected(), before.as_deref());
+        window.press("enter", cx);
+        assert_eq!(app.read(cx).page(), ui::Page::Clip);
+        // The tabs of the top bar are the first two stops of the page.
+        window.press("escape", cx);
+        window.press("tab", cx);
+        window.press("tab", cx);
+        window.press("enter", cx);
+        assert_eq!(app.read(cx).screen(), ui::Screen::Settings);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn editor_keys_go_to_a_focused_button_or_slider(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    video_clip(&dir.path().join("clip.mkv"), 3);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
+    // Play / Pause on Enter: a focused button still wins.
+    cx.update(|cx| ui::rebind_keys(&[("play".into(), "enter".into())].into(), cx));
+    let stage = cx.update(|cx| app.read(cx).stage().clone());
+    cx.update_window(handle, |_, window, cx| {
+        window.click("loop", cx);
+        window.press("enter", cx);
+        assert!(stage.read(cx).is_playing(), "no control has the focus");
+        window.press("enter", cx);
+        assert!(!stage.read(cx).is_playing());
+        tab_to(window, "mute", cx);
+        window.press("enter", cx);
+        assert!(!stage.read(cx).is_playing());
+        assert_eq!(window.find("mute").label(), Some("Mute"));
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| assert!(app.read(cx).prefs().muted));
+    let (volume, position) = cx.update(|cx| {
+        let volume = app.read(cx).prefs().volume;
+        (volume, stage.read(cx).position())
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.press("space", cx);
+        // The slider is the next stop.
+        window.press("tab", cx);
+        window.press("left", cx);
+        window.press("left", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert!(!app.read(cx).prefs().muted);
+        assert!(app.read(cx).prefs().volume < volume);
+        assert_eq!(stage.read(cx).position(), position);
+    });
+}
+
+#[gpui_kit::test]
+async fn the_wizard_works_with_the_keyboard_only(cx: &mut TestAppContext) {
+    use nyxov_ui::ui::Mode;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let mut opts = options(dir.path(), cache.path());
+    opts.first_launch = true;
+    let config_path = opts.config_path.clone();
+    let (handle, app) = open(opts, cx).await;
+    let setup = setup_of(&app, cx);
+    for step in nyxov_ui::setup::Step::ALL {
+        cx.update(|cx| assert_eq!(setup.read(cx).mode(), Mode::Wizard(step)));
+        cx.update_window(handle, |_, window, cx| {
+            if !focused(window, "wizard-next") {
+                tab_to(window, "wizard-next", cx);
+            }
+            window.press(if step.is_last() { "space" } else { "enter" }, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+    cx.update(|cx| assert_eq!(app.read(cx).screen(), ui::Screen::Main));
+    assert!(!nyxov_ui::setup::is_first_launch(&config_path));
+}
+
 #[gpui_kit::test]
 async fn f2_renames_the_clip_on_disk(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();

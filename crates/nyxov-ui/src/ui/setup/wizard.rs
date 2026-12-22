@@ -10,7 +10,7 @@ use gpui_kit::component::{Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Animation, AnimationExt, AnyElement, App, Context, ElementId, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px,
+    IntoElement, ParentElement, Role, StatefulInteractiveElement, Styled, Window, div, px,
 };
 
 use nyxov_core::CaptureMode;
@@ -20,7 +20,7 @@ use crate::i18n::{t, tf};
 use crate::setup::{self, Step};
 use crate::tokens::{Look, Motion, ThemeName, size, space, text};
 use crate::ui::widgets::{
-    Eased, Segment, error_line, note, section_header, segmented, setting_row,
+    Eased, Segment, control, error_line, note, section_header, segmented, setting_row,
 };
 
 impl Setup {
@@ -106,8 +106,8 @@ impl Setup {
             .into_iter()
             .enumerate()
             .map(|(ix, (title, desc, on))| {
-                v_flex()
-                    .id(("capture-mode", ix))
+                let el = v_flex().id(("capture-mode", ix));
+                control(el, Role::RadioButton, title, on, look)
                     .flex_1()
                     .min_w_0()
                     .gap(space::XXS)

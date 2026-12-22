@@ -118,6 +118,18 @@ pub const CONTEXT: &str = "NyxovApp";
 const KEYS: &str = "NyxovApp && !KeyRecorder && !Modal";
 /// Keys without a modifier work only outside a text field.
 const PLAIN: &str = "NyxovApp && !KeyRecorder && !Modal && !Input";
+/// The keys that press or move a focused control. While one has the focus
+/// (`Control`), they do nothing else, whatever they are bound to.
+const CONTROL_KEYS: [&str; 6] = ["space", "enter", "left", "right", "up", "down"];
+
+/// `context` for `key`: the keys of a control leave it alone.
+fn key_context(key: &str, context: &str) -> String {
+    if CONTROL_KEYS.contains(&key) {
+        format!("{context} && !Control")
+    } else {
+        context.to_string()
+    }
+}
 
 /// Seek step of the arrow keys.
 pub const SEEK_STEP: Duration = Duration::from_secs(5);
@@ -251,14 +263,16 @@ pub static SHORTCUTS: [Shortcut; 13] = [
 pub fn bind_keys(shortcuts: &BTreeMap<String, String>, cx: &mut App) {
     let ctx = Some(KEYS);
     let plain = Some(PLAIN);
+    let control = key_context("up", PLAIN);
+    let control = Some(control.as_str());
     cx.bind_keys([
         KeyBinding::new("k", TogglePlay, plain),
         KeyBinding::new("m", ToggleMute, plain),
         KeyBinding::new("j", SeekBack, plain),
         KeyBinding::new("l", SeekForward, plain),
-        KeyBinding::new("up", SelectPrev, plain),
-        KeyBinding::new("down", SelectNext, plain),
-        KeyBinding::new("enter", OpenClip, plain),
+        KeyBinding::new("up", SelectPrev, control),
+        KeyBinding::new("down", SelectNext, control),
+        KeyBinding::new("enter", OpenClip, control),
         KeyBinding::new("f", ToggleFullscreen, plain),
         KeyBinding::new("f2", RenameClip, plain),
         KeyBinding::new("delete", DeleteClip, plain),
@@ -302,6 +316,7 @@ pub fn bind_keys(shortcuts: &BTreeMap<String, String>, cx: &mut App) {
                 "format" => context.replace("!Modal", "(!Modal || share-dialog)"),
                 _ => context.to_string(),
             };
+            let context = key_context(key, &context);
             let predicate = gpui_kit::KeyBindingContextPredicate::parse(&context)
                 .ok()
                 .map(std::rc::Rc::new);

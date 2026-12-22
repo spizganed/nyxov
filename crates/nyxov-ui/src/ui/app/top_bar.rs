@@ -22,8 +22,7 @@ impl NyxovApp {
             look.c(|p| p.text_muted)
         };
         let hover = look.c(|p| p.text);
-        h_flex()
-            .id(id)
+        control(h_flex().id(id), Role::Tab, label, active, look)
             .relative()
             .h_full()
             .px(space::SM)

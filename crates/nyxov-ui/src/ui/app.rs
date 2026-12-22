@@ -17,8 +17,8 @@ use gpui_kit::{
     Anchor, Animation, AnimationExt, AnyElement, AppContext, BoxShadow, ClipboardItem, Context,
     Div, Entity, FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement, KeyContext,
     ListAlignment, ListOffset, ListState, MouseButton, ObjectFit, ParentElement, Pixels, Render,
-    SharedString, StatefulInteractiveElement, Styled, StyledImage, Task, Window, div, img, list,
-    point, px, rems,
+    Role, SharedString, StatefulInteractiveElement, Styled, StyledImage, Task, Window, div, img,
+    list, point, px, rems,
 };
 use nyxov_core::Config;
 use nyxov_core::ipc::{DaemonInfo, RecordAction, Request, Response};
@@ -27,7 +27,7 @@ use super::setup::{Mode, Setup, SetupEvent, SetupOptions};
 use super::stage::{Stage, StageClip, StageEvent};
 use super::thumb_cache::ThumbCache;
 use super::widgets::{
-    ClipAction, Eased, Segment, Toast, clip_menu, command_box, dialog_first, dot, enter,
+    ClipAction, Eased, Segment, Toast, clip_menu, command_box, control, dialog_first, dot, enter,
     error_line, favorite_icon, key_hint, message, modal, note, segmented, sort_menu,
 };
 use super::*;
@@ -226,6 +226,11 @@ pub struct NyxovApp {
     job_dialog: bool,
     /// Show the Shortcuts & Help dialog.
     help_open: bool,
+    /// The focus of the last frame, and whether a key moved it there. Then a
+    /// focused control takes Space, Enter and the arrows (`CONTROL_KEYS`).
+    /// After a click they stay with the page.
+    focused: Option<FocusHandle>,
+    focus_by_key: bool,
     /// `top_dialog` of the last frame.
     dialog: Option<&'static str>,
     /// What had the focus before the dialog opened.
@@ -592,6 +597,8 @@ impl NyxovApp {
             close_remember: false,
             job_dialog: false,
             help_open: false,
+            focused: None,
+            focus_by_key: false,
             dialog: None,
             focus_before: None,
             force_close: false,
@@ -1339,8 +1346,18 @@ impl Render for NyxovApp {
         } else if dialog.is_none() {
             self.focus_before = None;
         }
+        let focused = window.focused(cx);
+        if focused != self.focused {
+            self.focus_by_key = window.last_input_was_keyboard();
+            self.focused = focused;
+        }
         let mut keys = KeyContext::default();
         keys.add(CONTEXT);
+        // Outside the clips these keys have no other use.
+        let on_page = self.focused.as_ref().is_none_or(|f| *f == self.focus);
+        if self.screen != Screen::Main || dialog.is_some() || (self.focus_by_key && !on_page) {
+            keys.add("Control");
+        }
         if let Some(dialog) = dialog {
             keys.add("Modal");
             keys.add(dialog);
@@ -1353,6 +1370,11 @@ impl Render for NyxovApp {
             .bg(look.c(|p| p.canvas))
             .text_color(look.c(|p| p.text))
             .font_family(crate::fonts::FAMILY)
+            .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+                if std::mem::take(&mut this.focus_by_key) {
+                    cx.notify();
+                }
+            }))
             .on_action(cx.listener(|this, _: &TogglePlay, _, cx| {
                 this.on_stage(cx, |s, cx| s.toggle_play(cx));
             }))

@@ -549,8 +549,7 @@ fn filter_chip(
     } else {
         look.c(|p| p.text)
     };
-    div()
-        .id(id)
+    control(div().id(id), Role::Button, label.clone(), active, look)
         .px(space::SM)
         .py(space::XXS)
         .rounded(size::RADIUS)

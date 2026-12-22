@@ -315,6 +315,7 @@ impl Setup {
             .content(move |_, _, _| {
                 v_flex()
                     .id("encoder-list")
+                    .on_key_down(list_keys)
                     .w(size::POPOVER_W)
                     .max_h(size::PICKER_H)
                     .overflow_y_scroll()

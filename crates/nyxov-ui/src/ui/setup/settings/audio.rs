@@ -41,8 +41,8 @@ impl Setup {
             .enumerate()
             .map(|(ix, (preset, title, desc))| {
                 let on = current == preset;
-                v_flex()
-                    .id(("audio-preset", ix))
+                let el = v_flex().id(("audio-preset", ix));
+                control(el, Role::RadioButton, title, on, look)
                     .w_full()
                     .gap(space::XXS)
                     .px(space::MD)

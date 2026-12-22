@@ -9,8 +9,8 @@ use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_fl
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Bounds, Context, FontWeight, InteractiveElement, IntoElement, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement, Pixels, Point, Size,
-    StatefulInteractiveElement, Styled, Window, canvas, div, px, relative, rems,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement, Pixels, Point, Role,
+    Size, StatefulInteractiveElement, Styled, Window, canvas, div, px, relative, rems,
 };
 use nyxov_core::effects::{CensorRegion, CensorStyle, CropRect, DEFAULT_TAPE_RGB};
 
@@ -22,6 +22,7 @@ use crate::edit::{
 use crate::i18n::{t, tf};
 use crate::library::format_timecode;
 use crate::tokens::{Look, color, on_accent, size, space, text};
+use crate::ui::widgets::control;
 
 const HANDLE_PX: Pixels = px(10.0);
 const HANDLE_HALF: Pixels = px(-5.0);
@@ -1017,8 +1018,9 @@ impl Stage {
                         .items_center()
                         .children(CENSOR_SWATCHES.into_iter().map(|sw| {
                             let is_cur = (sw & 0xFFFFFF) == (rgb & 0xFFFFFF);
-                            div()
-                                .id(("censor-swatch", sw as usize))
+                            let el = div().id(("censor-swatch", sw as usize));
+                            let name = format!("#{:06X}", sw & 0xFFFFFF);
+                            control(el, Role::RadioButton, name, is_cur, look)
                                 .size(SWATCH_PX)
                                 .rounded_full()
                                 .bg(color(sw))

@@ -11,9 +11,10 @@ use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_fl
 use gpui_kit::prelude::*;
 use gpui_kit::{Animation, AnimationExt, AnyElement};
 use gpui_kit::{
-    App, ClickEvent, ClipboardItem, Div, ElementId, FocusHandle, FontWeight, Global, Hsla,
-    InteractiveElement, IntoElement, MouseButton, ParentElement, Rems, RenderOnce, SharedString,
-    Stateful, Styled, Window, div, rems, transparent_black,
+    App, BoxShadow, ClickEvent, ClipboardItem, Div, ElementId, FocusHandle, FontWeight, Global,
+    Hsla, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, Rems,
+    RenderOnce, Role, SharedString, Stateful, Styled, Window, div, point, px, rems,
+    transparent_black,
 };
 
 use crate::assets::{PENCIL, TRASH};
@@ -156,6 +157,44 @@ pub fn choice(button: Button, selected: bool, disabled: bool, look: &Look) -> Bu
                 look.c(|p| p.text_muted)
             })
         })
+}
+
+/// Make a clickable element a control: Tab reaches it, Space and Enter
+/// press it, a screen reader gets its role, name and state (`on`), and a ring
+/// marks the keyboard focus.
+pub fn control(
+    el: Stateful<Div>,
+    role: Role,
+    name: impl Into<SharedString>,
+    on: bool,
+    look: &Look,
+) -> Stateful<Div> {
+    let ring = BoxShadow {
+        color: look.c(|p| p.focus),
+        offset: point(px(0.), px(0.)),
+        blur_radius: px(0.),
+        spread_radius: size::FOCUS,
+        // A tab fills the height of its bar, which would cut a ring outside.
+        inset: role == Role::Tab,
+    };
+    el.tab_index(0)
+        .role(role)
+        .aria_label(name)
+        .map(|el| match role {
+            Role::Tab => el.aria_selected(on),
+            _ => el.aria_toggled(on.into()),
+        })
+        .focus_visible(move |s| s.shadow(vec![ring]))
+}
+
+/// Up and Down move between the choices of an open popover list.
+pub fn list_keys(ev: &KeyDownEvent, window: &mut Window, cx: &mut App) {
+    match ev.keystroke.key.as_str() {
+        "down" => window.focus_next(cx),
+        "up" => window.focus_prev(cx),
+        _ => return,
+    }
+    cx.stop_propagation();
 }
 
 /// One choice of a segmented control.

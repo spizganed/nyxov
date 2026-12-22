@@ -19,7 +19,7 @@ use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_fl
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Context, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, div,
+    Role, SharedString, StatefulInteractiveElement, Styled, div,
 };
 use nyxov_core::profile::Vendor;
 use nyxov_core::{AudioPreset, BufferStorage, CaptureMode, Config};
@@ -32,8 +32,8 @@ use crate::setup::{self, BUFFER_CHOICES, Category, FPS_CHOICES, Quality};
 use crate::tokens::{self, Look, ThemeName, UiScale, size, space, text};
 use crate::ui::stage::reveal;
 use crate::ui::widgets::{
-    Eased, Segment, command_box, dialog_first, error_line, keycap, modal, note, segmented,
-    setting_block, setting_row,
+    Eased, Segment, command_box, control, dialog_first, error_line, keycap, list_keys, modal, note,
+    segmented, setting_block, setting_row,
 };
 use crate::ui::{FAQ, FAQ_ENCODER, SHORTCUTS, SITE};
 use crate::update::{self, UpdateMode, UpdateState};

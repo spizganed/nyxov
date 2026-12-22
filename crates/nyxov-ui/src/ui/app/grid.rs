@@ -665,6 +665,9 @@ impl NyxovApp {
                 });
                 let card = div()
                     .id(("clip", id))
+                    .role(Role::ListItem)
+                    .aria_label(clip.title.clone())
+                    .aria_selected(selected)
                     .w(px(width))
                     .flex_shrink_0()
                     .overflow_hidden()

@@ -269,8 +269,8 @@ impl Setup {
         let current = tokens::parse_hex(&self.accent).unwrap_or(tokens::DEFAULT_ACCENT);
         let dots = ACCENTS.iter().enumerate().map(|(ix, hex)| {
             let rgb = tokens::parse_hex(hex).unwrap_or(tokens::DEFAULT_ACCENT);
-            div()
-                .id(("accent", ix))
+            let el = div().id(("accent", ix));
+            control(el, Role::RadioButton, *hex, rgb == current, look)
                 .size(size::PILL_H)
                 .rounded_full()
                 .cursor_pointer()
@@ -447,6 +447,7 @@ impl Setup {
                 let selected_lang = setup.read(cx).language;
                 v_flex()
                     .id("language-list")
+                    .on_key_down(list_keys)
                     .w(size::POPOVER_W)
                     .max_h(size::PICKER_H)
                     .overflow_y_scroll()
