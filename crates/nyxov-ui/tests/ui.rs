@@ -1120,10 +1120,10 @@ async fn troubleshooting_is_closed_until_opened_and_a_switch_writes_its_key(
     })
     .unwrap();
     cx.run_until_parked();
-    cx.update(|cx| assert_eq!(app.read(cx).config().debug.nv12, Some(true)));
+    cx.update(|cx| assert_eq!(app.read(cx).config().debug.nv12, Some(false)));
     assert_eq!(
         nyxov_core::Config::load(&config_path).unwrap().debug.nv12,
-        Some(true)
+        Some(false)
     );
 }
 

@@ -203,7 +203,7 @@
 "Excluded" = "제외됨"
 "Excluded apps" = "제외한 앱"
 "Exit full screen (F)" = "전체 화면 종료 (F)"
-"Experimental colour path." = "실험적 색상 경로입니다."
+"Off uses more video memory." = "끄면 비디오 메모리를 더 많이 사용합니다."
 "Export" = "내보내기"
 "FAQ" = "자주 묻는 질문"
 "FFmpeg: {0}. The file may be cut short or still being written. Open the clip folder and check the file." = "FFmpeg: {0}. 파일이 중간에 끊겼거나 아직 쓰는 중일 수 있습니다. 클립 폴더를 열어 파일을 확인하세요."

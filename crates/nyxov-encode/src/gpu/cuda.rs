@@ -119,7 +119,8 @@ pub struct CudaImporter {
     stream: CUstream,
     /// CUDA frames context for the current software format and size.
     frames: Option<(BufRef, ffi::AVPixelFormat, u32, u32)>,
-    /// `NYXOV_NV12=1`: GL converts to NV12.
+    /// GL converts to NV12. `NYXOV_NV12=0` gives NVENC RGB frames: the
+    /// same FPS, 24 MiB more VRAM at 1080p.
     nv12: bool,
 }
 
@@ -169,10 +170,10 @@ impl CudaImporter {
         nyxov_core::debug::vram_step("cuda-ctx");
         let mut gl = Gl::new(display)?;
         nyxov_core::debug::vram_step("gl-ctx");
-        let nv12 = std::env::var("NYXOV_NV12").is_ok_and(|v| v == "1")
+        let nv12 = std::env::var_os("NYXOV_NV12").is_none_or(|v| v != "0")
             && gl
                 .enable_nv12()
-                .inspect_err(|e| log::warn!("NYXOV_NV12: {e}; using the RGB path"))
+                .inspect_err(|e| log::warn!("NV12 pass not available: {e}, using RGB"))
                 .is_ok();
         Ok(Self {
             cuda,
@@ -397,5 +398,106 @@ fn with_cuda_ctx<T>(
 impl Drop for CudaImporter {
     fn drop(&mut self) {
         let _ = self.unregister();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gpu::DmaBufPlane;
+    use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
+
+    const XRGB8888: u32 = u32::from_le_bytes(*b"XR24");
+
+    /// An empty GPU buffer from GBM: its fd, pitch and modifier.
+    fn gpu_buffer(w: u32, h: u32, modifiers: &[u64]) -> (OwnedFd, u32, u64) {
+        type Ptr = *mut c_void;
+        let node = std::fs::File::options()
+            .read(true)
+            .write(true)
+            .open("/dev/dri/renderD128")
+            .unwrap();
+        // SAFETY: the signatures are those of `gbm.h`. The device and the
+        // buffer live until the end of the block; the fd stays valid after.
+        unsafe {
+            let lib = Library::new("libgbm.so.1").unwrap();
+            let create_device: unsafe extern "C" fn(i32) -> Ptr =
+                *lib.get(b"gbm_create_device\0").unwrap();
+            let create: unsafe extern "C" fn(Ptr, u32, u32, u32, *const u64, u32) -> Ptr =
+                *lib.get(b"gbm_bo_create_with_modifiers\0").unwrap();
+            let get_fd: unsafe extern "C" fn(Ptr) -> i32 = *lib.get(b"gbm_bo_get_fd\0").unwrap();
+            let get_stride: unsafe extern "C" fn(Ptr) -> u32 =
+                *lib.get(b"gbm_bo_get_stride\0").unwrap();
+            let get_modifier: unsafe extern "C" fn(Ptr) -> u64 =
+                *lib.get(b"gbm_bo_get_modifier\0").unwrap();
+            let destroy: unsafe extern "C" fn(Ptr) = *lib.get(b"gbm_bo_destroy\0").unwrap();
+            let destroy_device: unsafe extern "C" fn(Ptr) =
+                *lib.get(b"gbm_device_destroy\0").unwrap();
+            let dev = create_device(node.as_raw_fd());
+            assert!(!dev.is_null());
+            let n = modifiers.len() as u32;
+            let bo = create(dev, w, h, XRGB8888, modifiers.as_ptr(), n);
+            assert!(!bo.is_null(), "no {w}x{h} buffer");
+            let out = (
+                OwnedFd::from_raw_fd(get_fd(bo)),
+                get_stride(bo),
+                get_modifier(bo),
+            );
+            destroy(bo);
+            destroy_device(dev);
+            out
+        }
+    }
+
+    /// A black source must give black in every pixel of both planes, for
+    /// odd and downscaled sizes too.
+    #[test]
+    #[ignore = "needs an NVIDIA GPU"]
+    fn nv12_covers_odd_and_scaled_sizes_and_rgb_still_works() {
+        let mut imp = CudaImporter::open().unwrap();
+        assert!(imp.nv12, "NV12 is the default");
+        let modifiers = imp.modifiers(XRGB8888);
+        for (src, out, want) in [
+            ((1920, 1080), (1920, 1080), (1920, 1080)),
+            ((1365, 767), (1365, 767), (1364, 766)),
+            ((1919, 1079), (1280, 720), (1280, 720)),
+            ((2560, 1440), (1706, 960), (1706, 960)),
+        ] {
+            let (fd, pitch, modifier) = gpu_buffer(src.0, src.1, &modifiers);
+            let buf = DmaBuf {
+                width: src.0,
+                height: src.1,
+                fourcc: XRGB8888,
+                modifier,
+                planes: vec![DmaBufPlane {
+                    fd: fd.as_fd(),
+                    offset: 0,
+                    pitch,
+                }],
+            };
+            imp.nv12 = true;
+            imp.gl.enable_nv12().unwrap();
+            let gpu = imp.import(&buf, out.0, out.1).unwrap();
+            assert_eq!((gpu.width(), gpu.height()), want, "{src:?} -> {out:?}");
+            let mut cpu = frame::Video::empty();
+            // SAFETY: both are valid frames; FFmpeg allocates `cpu`.
+            let r = unsafe { ffi::av_hwframe_transfer_data(cpu.as_mut_ptr(), gpu.as_ptr(), 0) };
+            assert_eq!(r, 0);
+            assert_eq!(cpu.format(), ffmpeg_next::format::Pixel::NV12);
+            for (plane, rows, value) in [(0, want.1, 16u8), (1, want.1 / 2, 128)] {
+                for y in 0..rows as usize {
+                    let row = &cpu.data(plane)[y * cpu.stride(plane)..][..want.0 as usize];
+                    let bad = row.iter().position(|&b| b != value);
+                    assert_eq!(bad, None, "{src:?} -> {out:?} plane {plane} row {y}");
+                }
+            }
+
+            // The same steps as the fallback in `import`.
+            imp.nv12 = false;
+            imp.unregister().unwrap();
+            imp.gl.disable_nv12();
+            let rgb = imp.import(&buf, out.0, out.1).unwrap();
+            assert_eq!((rgb.width(), rgb.height()), out);
+        }
     }
 }

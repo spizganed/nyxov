@@ -203,7 +203,7 @@
 "Excluded" = "Poissuljettu"
 "Excluded apps" = "Ohitetut sovellukset"
 "Exit full screen (F)" = "Poistu koko näytön tilasta (F)"
-"Experimental colour path." = "Kokeellinen värireitti."
+"Off uses more video memory." = "Pois päältä käyttää enemmän näyttömuistia."
 "Export" = "Vie"
 "FAQ" = "UKK"
 "FFmpeg: {0}. The file may be cut short or still being written. Open the clip folder and check the file." = "FFmpeg: {0}. Tiedosto voi olla katkennut tai kirjoitus on vielä kesken. Avaa leikekansio ja tarkista tiedosto."

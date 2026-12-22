@@ -203,7 +203,7 @@
 "Excluded" = "Undantagen"
 "Excluded apps" = "Exkluderade appar"
 "Exit full screen (F)" = "Avsluta helskärm (F)"
-"Experimental colour path." = "Experimentell färgväg."
+"Off uses more video memory." = "Av använder mer grafikminne."
 "Export" = "Exportera"
 "FAQ" = "Vanliga frågor"
 "FFmpeg: {0}. The file may be cut short or still being written. Open the clip folder and check the file." = "FFmpeg: {0}. Filen kan vara avklippt eller fortfarande skrivas. Öppna klippmappen och kontrollera filen."

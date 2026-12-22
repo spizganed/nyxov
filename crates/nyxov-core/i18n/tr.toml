@@ -203,7 +203,7 @@
 "Excluded" = "Hariç tutuldu"
 "Excluded apps" = "Hariç tutulan uygulamalar"
 "Exit full screen (F)" = "Tam ekrandan çık (F)"
-"Experimental colour path." = "Deneysel renk yolu."
+"Off uses more video memory." = "Kapalıyken daha fazla ekran kartı belleği kullanır."
 "Export" = "Dışa aktar"
 "FAQ" = "SSS"
 "FFmpeg: {0}. The file may be cut short or still being written. Open the clip folder and check the file." = "FFmpeg: {0}. Dosya yarım kalmış veya hâlâ yazılıyor olabilir. Klip klasörünü açıp dosyayı kontrol edin."

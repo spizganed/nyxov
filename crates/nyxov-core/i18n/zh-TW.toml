@@ -203,7 +203,7 @@
 "Excluded" = "已排除"
 "Excluded apps" = "已排除的應用程式"
 "Exit full screen (F)" = "結束全螢幕 (F)"
-"Experimental colour path." = "實驗性的色彩路徑。"
+"Off uses more video memory." = "關閉後會佔用更多顯示記憶體。"
 "Export" = "匯出"
 "FAQ" = "常見問題"
 "FFmpeg: {0}. The file may be cut short or still being written. Open the clip folder and check the file." = "FFmpeg：{0}。檔案可能被截斷，或仍在寫入。請開啟片段資料夾檢查該檔案。"

@@ -16,7 +16,7 @@ const VARS: [&str; 8] = [
 
 /// The `NYXOV_*` variables that the `[debug]` config table sets. Env wins:
 /// the caller skips a name that is already set. `gpu_frames = true` and
-/// `nv12 = false` are the defaults and give nothing.
+/// `nv12 = true` are the defaults and give nothing.
 pub fn env_from_config(d: &crate::config::DebugConfig) -> Vec<(&'static str, String)> {
     let mut out = Vec::new();
     let mut put = |k, v: Option<String>| out.extend(v.map(|v| (k, v)));
@@ -25,7 +25,7 @@ pub fn env_from_config(d: &crate::config::DebugConfig) -> Vec<(&'static str, Str
         "NYXOV_GPU_FRAMES",
         (d.gpu_frames == Some(false)).then(|| "0".into()),
     );
-    put("NYXOV_NV12", (d.nv12 == Some(true)).then(|| "1".into()));
+    put("NYXOV_NV12", (d.nv12 == Some(false)).then(|| "0".into()));
     put("NYXOV_NVENC", d.nvenc.clone());
     put("NYXOV_OPUS", d.opus.clone());
     put("NYXOV_PRIO", d.prio.clone());
@@ -204,7 +204,7 @@ mod tests {
         let d = DebugConfig {
             capture: Some("dxgi".into()),
             gpu_frames: Some(false),
-            nv12: Some(true),
+            nv12: Some(false),
             nvenc: Some("preset=p4".into()),
             opus: Some("application=audio".into()),
             prio: Some("capture=-5".into()),
@@ -214,7 +214,7 @@ mod tests {
         let get = |k| m.iter().find(|(n, _)| *n == k).map(|(_, v)| v.as_str());
         assert_eq!(get("NYXOV_CAPTURE"), Some("dxgi"));
         assert_eq!(get("NYXOV_GPU_FRAMES"), Some("0"));
-        assert_eq!(get("NYXOV_NV12"), Some("1"));
+        assert_eq!(get("NYXOV_NV12"), Some("0"));
         assert_eq!(get("NYXOV_NVENC"), Some("preset=p4"));
         assert_eq!(get("NYXOV_OPUS"), Some("application=audio"));
         assert_eq!(get("NYXOV_PRIO"), Some("capture=-5"));
@@ -222,7 +222,7 @@ mod tests {
         // The defaults set nothing.
         let d = DebugConfig {
             gpu_frames: Some(true),
-            nv12: Some(false),
+            nv12: Some(true),
             ..Default::default()
         };
         assert!(env_from_config(&d).is_empty());

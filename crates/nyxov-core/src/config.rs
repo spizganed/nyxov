@@ -346,7 +346,7 @@ pub struct DebugConfig {
     pub capture: Option<String>,
     /// `false` copies frames through the CPU (`NYXOV_GPU_FRAMES=0`).
     pub gpu_frames: Option<bool>,
-    /// `true` converts to NV12 on the GPU path (`NYXOV_NV12=1`).
+    /// `false` gives NVENC RGB frames on Linux (`NYXOV_NV12=0`).
     pub nv12: Option<bool>,
     /// `key=value,...` encoder options (`NYXOV_NVENC`).
     pub nvenc: Option<String>,

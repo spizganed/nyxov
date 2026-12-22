@@ -203,7 +203,7 @@
 "Excluded" = "Виключено"
 "Excluded apps" = "Виключені програми"
 "Exit full screen (F)" = "Вийти з повноекранного режиму (F)"
-"Experimental colour path." = "Експериментальний шлях кольору."
+"Off uses more video memory." = "Якщо вимкнено, використовується більше відеопам’яті."
 "Export" = "Експорт"
 "FAQ" = "Часті запитання"
 "FFmpeg: {0}. The file may be cut short or still being written. Open the clip folder and check the file." = "FFmpeg: {0}. Файл може бути обрізаний або ще записується. Відкрийте теку кліпів і перевірте файл."

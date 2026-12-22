@@ -137,6 +137,7 @@ Numbers quoted in the FAQ, KNOWN_ISSUES and OPTIMIZATIONS, with their source. Al
 | Encoder probe cache (Windows) | about 450 ms of an 870 ms daemon start | commit 3ae62cb |
 | Opus compression level 5 | 31 % less audio CPU on the CS2 bench | commit f9de0d9 |
 | Fat LTO (Linux, 3 passes each, mirrored) | 205.8 against 205.2 fps, CPU 5.1 against 5.3 % (a tie); UI 79.6 to 54.6 MB, daemon 19.7 to 12.0 MB | commit 56c8b67 |
+| NV12 frames against RGB frames for NVENC (Linux, CS2, 130 s full run, 3 passes each, one order for all) | VRAM of the recorder 124 against 148 MiB. FPS 214.6 against 213.7, 1% low 91.3 against 88.7: a tie. CPU 5.1 against 5.2 % of a core | 2026-12-22, `cs2-1222-0028` |
 | CPU encoder (`libx264`) against NVENC (Linux, CS2, 2 passes each, mirrored) | FPS cost -5.6 % against -9.1 % (221.7 / 213.5 against 234.8 without a recorder); 1% low 94.7 / 88.9 / 96.6; CPU 93 % against 5 % of one core. The GPU runs at 96 to 97 % in every pass, so NVENC competes with the game for it | 2026-12-21, `cs2-1221-1832.csv` |
 | Windows FFmpeg bundle size | 24 MB | commit 035f034 |
 | GPU scaling in the player: colours against swscale | PSNR 50 dB (the later CUDA to Vulkan path: 69.5 dB) | commits a3cc0cf, bfaff68 |

@@ -203,7 +203,7 @@
 "Excluded" = "除外済み"
 "Excluded apps" = "除外するアプリ"
 "Exit full screen (F)" = "全画面を終了 (F)"
-"Experimental colour path." = "試験的な色処理経路です。"
+"Off uses more video memory." = "オフにするとビデオメモリの使用量が増えます。"
 "Export" = "書き出し"
 "FAQ" = "よくある質問"
 "FFmpeg: {0}. The file may be cut short or still being written. Open the clip folder and check the file." = "FFmpeg: {0}。ファイルが途中で切れているか、書き込み中の可能性があります。クリップのフォルダを開いて確認してください。"
