@@ -197,17 +197,33 @@ NVENC takes a BGRA frame as it is and converts it on the GPU, so a BGRA source h
 `nyxov-encode::gpu` imports DMA-BUF frames with no CPU copy.
 
 - `Importer::open(vendor)` loads its libraries with `dlopen` (`libloading`), so the binary also runs without them.
-- `Importer::modifiers(fourcc)` lists the modifiers that it can import.
+- `Importer::modifiers(fourcc)` lists the modifiers that it imports.
 - `Importer::import` returns a `GpuFrame`, and only after the GPU has read the DMA-BUF.
+- `Importer::import_deferred` can return earlier, with a `PendingRead`. Its drop waits for the GPU. The pipeline gives the frame to the encoder, then drops the `PendingRead`, then the captured buffer.
 
-**NVIDIA** (`gpu/cuda.rs`, `gpu/egl.rs`):
+**NVIDIA, the copy engine** (`gpu/vkcopy.rs`, the default):
+
+1. A Vulkan device on the CUDA GPU gets one queue of a family that can only transfer. That is the copy engine of the card, so the game keeps the graphics engine. The Vulkan functions come straight from the NVIDIA driver (`libEGL_nvidia.so.0`), not from the Vulkan loader: no other driver loads, and no implicit layer (Steam, MangoHud) can hook the instance.
+2. The DMA-BUF becomes a `VkImage` with its modifier, once per buffer. The cache has the same rules as `Gl` below.
+3. The queue copies the image into a linear buffer in video memory, and the CPU waits for the fence. The capture buffer can then go back.
+4. CUDA maps the memory of that buffer (an opaque fd), and the frame for NVENC (`BGR0` or `RGB0`) points to it. The buffers belong to the frames context, which lives as long as the encoder.
+5. NVENC converts the RGB itself, with the matrix of the VUI. FFmpeg writes BT.601 there for RGB frames, so the encoder opens with an NV12 frames context and BT.709 tags (`gpu::nvenc_open_frames`). The clips are BT.709 limited, as on the GL path.
+
+The copy cannot scale. While the encoder is open for such frames, a frame of another size goes through a GL blit into a frame of the same context, so the encoder and the replay go on. The next frame that fits takes the copy engine again. A Vulkan error turns the copy engine off, and GL makes the RGB frames from then on. EGL and GL load for the first frame that needs them, so Mesa's EGL (glvnd loads it next to NVIDIA's) stays out of the process until then.
+
+The capture offers the modifiers that Vulkan can copy from. These are the uncompressed block-linear ones; GL reads them too. A compositor without them gives shared memory.
+
+GL makes all frames, as NV12, when the first frame of the encoder needs scaling (a resolution cap), without the Vulkan driver, and with `NYXOV_VK_COPY=0`.
+
+**NVIDIA, GL** (`gpu/cuda.rs`, `gpu/egl.rs`):
 
 1. The EGL device of the CUDA GPU (`EGL_PLATFORM_DEVICE_EXT`) gets a surfaceless desktop GL context.
 2. The DMA-BUF becomes an `EGLImage` (`EGL_EXT_image_dma_buf_import_modifiers`). `Gl` keeps up to 8 images with their texture and framebuffer, keyed by the device and inode of each plane buffer. So a PipeWire buffer is imported once and not for each frame (the import is the main driver cost). An image that 300 blits do not use is freed.
 3. One shader pass converts it to NV12 (BT.709, limited range) in one R8 texture, the CbCr rows below the Y rows. It also scales with `GL_LINEAR` when `Importer::set_max_resolution` caps the size or the source size changed.
 4. `cuGraphicsGLRegisterImage` maps that texture, and one `cuMemcpy2DAsync` copies it into a CUDA frame (`AV_PIX_FMT_CUDA`, software format `NV12`) from the CUDA device that FFmpeg creates.
+5. NVENC gets the frame before the CPU waits for the GPU (`import_deferred`), but not when the encoder must open or repeats are due.
 
-If the shader pass is not available, or with `NYXOV_NV12=0`, a GL blit into an RGBA8 texture gives an `RGB0` frame, and NVENC converts it. The modifier list comes from `eglQueryDmaBufModifiersEXT`, only entries with `external_only` false (a plain 2D texture target).
+If the shader pass is not available, or with `NYXOV_NV12=0`, a GL blit into an RGBA8 texture gives an `RGB0` frame, and NVENC converts it. Without the copy engine, the modifier list comes from `eglQueryDmaBufModifiersEXT`, only entries with `external_only` false (a plain 2D texture target).
 
 **AMD and Intel** (`gpu/vaapi.rs`): the DMA-BUF becomes an `AV_PIX_FMT_DRM_PRIME` frame. A filter graph `hwmap,scale_vaapi=format=nv12` (with `w=...:h=...` when scaling) gives a VA-API NV12 frame. A new source size makes a new graph on the same VA-API device, so the encoder takes its frames. This path is built and unit-tested for its pure parts. It is not tested on hardware.
 
@@ -394,7 +410,7 @@ A game that changes the display mode, or `capture.monitor = "active"` on a monit
 
 #### AV1 crop
 
-An AV1 encoder can code a larger picture than requested (`av1_vaapi` codes 1080 rows as 1088). `Encoder` reads the coded size from the AV1 sequence header (extradata, or the first packet) and calls `StreamParams::set_crop(right, bottom)` with the difference. That adds frame-cropping side data and sets the sample aspect ratio to 1:1. The muxer writes the crop as the MKV `PixelCrop*` or the MP4 crop, so players show the requested size.
+An AV1 encoder can code a larger picture than requested (`av1_vaapi` codes 1080 rows as 1088). `Encoder` reads the coded size from the AV1 sequence header (extradata, or the first packet) and calls `StreamParams::set_crop(right, bottom)` with the difference. That adds frame-cropping side data and sets the sample aspect ratio to 1:1. The muxer writes the crop as the MKV `PixelCrop*` or the MP4 crop, so players show the requested size. An export writes its header before the first packet, so `export_parameters` codes one frame with a second encoder when the extradata does not tell the size (`av1_vaapi`; not tested yet on a GPU that pads).
 
 ### Profiles at start
 
@@ -512,7 +528,7 @@ On an error, the daemon also removes the output file that `reserve_shrunk_path` 
 
 `nyxov doctor --test` starts `nyxov-daemon --self-test` (hidden) with a limit of 120 s and prints its lines. A driver crash ends only the child, and the CLI says so. The child reads the config, picks the GPU and the profile like the recorder (`pipeline_spec`) and runs `nyxov_encode::selftest::run`. It opens no socket and no capture.
 
-For H.264, HEVC and AV1 it encodes 3 s of a generated 1080p60 picture on the GPU, saves it as MKV and MP4 in a temporary folder and decodes both files on the CPU. It checks the codec, size, frame count, first keyframe, colours, PSNR and MP4 tag. It warns when HEVC or AV1 has more than 1.5 times the bit rate of H.264, or a PSNR more than 4 dB away. The capture and its import into the encoder are not part of the test.
+For H.264, HEVC and AV1 it encodes 3 s of a generated 1080p60 picture on the GPU, saves it as MKV and MP4 in a temporary folder and decodes both files on the CPU. It checks the codec, size, frame count, first keyframe, colours, PSNR and MP4 tag. It also reads back what the options asked for: colour tags, profile, level, keyframe distance, B-frames in a row (not for AV1), the bit rate of VBR and CBR, and the QP of the H.264 P-frames. It warns when HEVC or AV1 has more than 1.5 times the bit rate of H.264, or a PSNR more than 4 dB away. The capture and its import into the encoder are not part of the test.
 
 ### Hotkeys
 

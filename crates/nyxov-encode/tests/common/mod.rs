@@ -252,3 +252,31 @@ pub fn probe_video_size(path: &Path) -> (u32, u32, u32) {
         crop as u32,
     )
 }
+
+/// The fields in the headers of the video in `path` as `(name, value)`, in
+/// stream order. `None` when this `ffmpeg` has no `trace_headers` (the
+/// Nyxov bundle).
+pub fn trace_headers(path: &Path) -> Option<Vec<(String, i64)>> {
+    let out = Command::new("ffmpeg")
+        .args(["-hide_banner", "-nostats", "-i"])
+        .arg(path)
+        .args(["-map", "0:v:0", "-c", "copy", "-bsf:v", "trace_headers"])
+        .args(["-f", "null", "-"])
+        .output()
+        .expect("ffmpeg runs");
+    let text = String::from_utf8_lossy(&out.stderr);
+    if !out.status.success() {
+        assert!(
+            text.contains("trace_headers") && text.contains("not found"),
+            "{text}"
+        );
+        return None;
+    }
+    // [trace_headers @ 0x1] 42   slice_type   1 = 0
+    let field = |l: &str| {
+        let (left, value) = l.strip_prefix("[trace_headers")?.rsplit_once(" = ")?;
+        let name = left.split_whitespace().nth(3)?;
+        Some((name.to_string(), value.trim().parse().ok()?))
+    };
+    Some(text.lines().filter_map(field).collect())
+}

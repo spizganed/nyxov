@@ -3,13 +3,14 @@
 
 mod common;
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Instant;
 
-use common::{decoded_frames, nv12_frame, probe};
+use common::{decoded_frames, nv12_frame, probe, trace_headers};
 use nyxov_core::{GpuProfile, ProfileSet, Vendor};
 use nyxov_encode::{
     BackendPreference, Container, Encoder, PixelFormat, Plane, ReplayBuffer, ShrinkError,
@@ -74,8 +75,15 @@ fn noise() -> Vec<u8> {
 /// Encode `SECONDS` of frames. Returns the buffer, stream params, encoder
 /// name and encode fps.
 fn record(format: PixelFormat, noisy: bool) -> (ReplayBuffer, StreamParams, &'static str, f64) {
-    let p = turing();
-    let mut enc = open(&p);
+    record_with(&turing(), format, noisy)
+}
+
+fn record_with(
+    p: &GpuProfile,
+    format: PixelFormat,
+    noisy: bool,
+) -> (ReplayBuffer, StreamParams, &'static str, f64) {
+    let mut enc = open(p);
     let buf = ReplayBuffer::new(SECONDS * 2, 0);
     let frame_ns = 1_000_000_000 / i64::from(FPS);
     let nz = noise();
@@ -347,4 +355,108 @@ fn self_test_passes_on_nvenc() {
     });
     assert!(ok);
     assert!(!lines.iter().any(|l| l.starts_with("[warning]")));
+}
+
+/// The bit rate modes go through the self test too: it reads the rate, the
+/// B-frames and the keyframes back from the files.
+#[test]
+#[ignore = "needs an NVIDIA GPU"]
+fn self_test_passes_with_a_bit_rate() {
+    let _gpu = gpu();
+    for (rc, kbps) in [("vbr", 20_000), ("cbr", 60_000)] {
+        let mut p = turing();
+        p.recommended.rate_control = rc.into();
+        p.recommended.average_bitrate = Some(kbps);
+        assert!(
+            nyxov_encode::selftest::run(&p, &mut |l| println!("{l}")),
+            "{rc} {kbps}"
+        );
+    }
+}
+
+/// The headers that NVENC writes, against the options: the QP of each frame
+/// type and adaptive quantization.
+#[test]
+#[ignore = "needs an NVIDIA GPU"]
+fn the_headers_have_the_options() {
+    let _gpu = gpu();
+    let dir = tempfile::tempdir().unwrap();
+    for codec in ["h264", "hevc"] {
+        for aq in [false, true] {
+            let mut p = turing();
+            let r = &mut p.recommended;
+            r.codec = codec.into();
+            (r.rate_control, r.cqp_value, r.b_frames) = ("cqp".into(), Some(20), 2);
+            (r.spatial_aq, r.temporal_aq) = (Some(aq), Some(aq));
+            let (buf, params, name, _) = record_with(&p, PixelFormat::Bgra, true);
+            assert_eq!(name, format!("{codec}_nvenc"));
+            let path = dir.path().join(format!("{codec}-{aq}.mkv"));
+            save(&buf.snapshot(), &[params], &path, Container::Mkv).unwrap();
+            let Some(fields) = trace_headers(&path) else {
+                println!("skipped: this ffmpeg has no trace_headers");
+                return;
+            };
+            let all = |key: &str| -> Vec<i64> {
+                let of_key = fields.iter().filter(|(k, _)| k == key);
+                of_key.map(|(_, v)| *v).collect()
+            };
+            let one = |key: &str| {
+                let v = all(key);
+                assert!(
+                    !v.is_empty() && v.iter().all(|x| *x == v[0]),
+                    "{key}: {v:?}"
+                );
+                v[0]
+            };
+            let hevc = codec == "hevc";
+            let (init_qp, profile, level, types) = if hevc {
+                let types = ["B", "P", "I"];
+                (
+                    one("init_qp_minus26"),
+                    one("general_profile_idc"),
+                    one("general_level_idc"),
+                    types,
+                )
+            } else {
+                (
+                    one("pic_init_qp_minus26"),
+                    one("profile_idc"),
+                    one("level_idc"),
+                    ["P", "B", "I"],
+                )
+            };
+            assert_eq!((profile, level), if hevc { (1, 123) } else { (100, 42) });
+            assert_eq!(one("bit_depth_luma_minus8"), 0);
+            // BT.709, limited range.
+            for (key, value) in [
+                ("video_full_range_flag", 0),
+                ("colour_primaries", 1),
+                ("transfer_characteristics", 1),
+                ("matrix_coefficients", 1),
+            ] {
+                assert_eq!(one(key), value, "{codec}: {key}");
+            }
+            // The QPs of all slices of each type. H.264 adds 5 to the type
+            // when all slices of the picture have it.
+            let mut qps = BTreeMap::<_, BTreeSet<_>>::new();
+            let (slices, deltas) = (all("slice_type"), all("slice_qp_delta"));
+            assert_eq!(slices.len(), deltas.len());
+            for (t, delta) in slices.iter().zip(deltas) {
+                let qp = 26 + init_qp + delta;
+                qps.entry(types[*t as usize % 5]).or_default().insert(qp);
+            }
+            println!("{codec}, AQ {aq}: {qps:?}");
+            // `cu_qp_delta_enabled_flag` of HEVC tells nothing: NVENC sets it
+            // to 1 with and without AQ. But AQ moves the QP of the slices.
+            if aq {
+                assert!(qps["P"].len() > 1, "AQ has no effect");
+            } else {
+                // FFmpeg: I = 0.8 x, B = 1.25 x + 1.25. NVENC gives a B-frame
+                // that others refer to a QP between P and B.
+                assert!(qps["I"].iter().eq(&[16]) && qps["P"].iter().eq(&[20]));
+                assert_eq!(qps["B"].last(), Some(&26));
+                assert!(qps["B"].first() > Some(&20));
+            }
+        }
+    }
 }

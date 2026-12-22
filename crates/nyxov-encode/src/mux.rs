@@ -42,20 +42,12 @@ impl Container {
         }
     }
 
+    /// A crash leaves an MP4 that plays up to the last fragment. `delay_moov`
+    /// writes the index after the first fragment, so it can hold edit lists.
+    /// Without them the muxer moves the first audio packet to 0, and audio
+    /// plays too early or too late.
     pub(crate) fn header_options(self) -> Dictionary<'static> {
         let mut d = Dictionary::new();
-        if self == Self::Mp4 {
-            d.set("movflags", "frag_keyframe+empty_moov+default_base_moof");
-        }
-        d
-    }
-
-    /// `header_options` for a file that nobody reads before it is done.
-    /// `delay_moov` writes the MP4 index after the first packets, so it can
-    /// hold edit lists. Without them the muxer moves the first audio packet
-    /// to 0, and audio plays too early or too late.
-    pub(crate) fn export_options(self) -> Dictionary<'static> {
-        let mut d = self.header_options();
         if self == Self::Mp4 {
             d.set("movflags", "frag_keyframe+delay_moov+default_base_moof");
         }
@@ -377,7 +369,7 @@ impl StreamWriter {
             // MP4 drops tag names it has no atom for, unless asked.
             opts.set(
                 "movflags",
-                "frag_keyframe+empty_moov+default_base_moof+use_metadata_tags",
+                "frag_keyframe+delay_moov+default_base_moof+use_metadata_tags",
             );
         }
         octx.set_metadata(meta);
@@ -834,7 +826,7 @@ fn remux_inner(
         .ok_or(EncodeError::Empty)?;
 
     mark_default_streams(&mut octx);
-    octx.write_header_with(container.export_options())?;
+    octx.write_header_with(container.header_options())?;
     let out_tb: Vec<Rational> = octx.streams().map(|s| s.time_base()).collect();
 
     if let Some((a, _)) = opts.range_ns {

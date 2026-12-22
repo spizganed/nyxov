@@ -187,3 +187,129 @@ fn tone_stays_on_the_flash() {
     }
     assert!(bad.is_empty(), "out of sync: {bad:?}");
 }
+
+/// Copy the packets of `src` to `path` with muxer options that Nyxov does
+/// not use yet. Returns the bytes on the disk before the trailer: what a
+/// crash leaves.
+fn remux_with(src: &Path, path: &Path, muxer: &str, options: &[(&str, &str)]) -> Vec<u8> {
+    let mut ictx = ff::format::input(src).unwrap();
+    let mut octx = ff::format::output_as(path, muxer).unwrap();
+    for ist in ictx.streams() {
+        let mut ost = octx
+            .add_stream(ff::encoder::find(ff::codec::Id::None))
+            .unwrap();
+        ost.set_parameters(ist.parameters());
+        // SAFETY: the parameters live as long as the stream.
+        unsafe { (*ost.parameters().as_mut_ptr()).codec_tag = 0 };
+    }
+    let mut dict = ff::Dictionary::new();
+    for (k, v) in options {
+        dict.set(k, v);
+    }
+    let unused = octx.write_header_with(dict).unwrap().iter().count();
+    assert_eq!(unused, 0, "the muxer has all options");
+    let mut last = [i64::MIN; 2];
+    for (ist, mut pkt) in ictx.packets() {
+        let i = ist.index();
+        // Matroska has no dts for the first packets.
+        let dts = pkt
+            .dts()
+            .or(pkt.pts())
+            .unwrap()
+            .max(last[i].saturating_add(1));
+        last[i] = dts;
+        pkt.set_dts(Some(dts));
+        pkt.set_pts(pkt.pts().map(|p| p.max(dts)));
+        pkt.rescale_ts(ist.time_base(), octx.stream(i).unwrap().time_base());
+        pkt.write_interleaved(&mut octx).unwrap();
+    }
+    // SAFETY: `pb` is the open file of this context.
+    unsafe { ff::ffi::avio_flush((*octx.as_mut_ptr()).pb) };
+    let cut = std::fs::read(path).unwrap();
+    octx.write_trailer().unwrap();
+    cut
+}
+
+/// The names of the top-level boxes of an MP4.
+fn boxes(path: &Path) -> Vec<String> {
+    let data = std::fs::read(path).unwrap();
+    let (mut at, mut names) = (0, Vec::new());
+    while at + 8 <= data.len() {
+        names.push(String::from_utf8_lossy(&data[at + 4..at + 8]).into_owned());
+        let size = u32::from_be_bytes(data[at..at + 4].try_into().unwrap());
+        at += match size {
+            0 => break,
+            1 => u64::from_be_bytes(data[at + 8..at + 16].try_into().unwrap()) as usize,
+            n => n as usize,
+        };
+    }
+    names
+}
+
+/// `movflags=hybrid_fragmented+delay_moov`: a file that a crash cuts off still plays,
+/// and a finished file is a normal MP4 with the sound in sync.
+#[test]
+fn hybrid_mp4_ends_as_a_normal_file_and_survives_a_crash() {
+    ff::init().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src.mkv");
+    make_source(&src);
+    let path = dir.path().join("hybrid.mp4");
+    // Without `delay_moov` there is no edit list, and the sound is 13 ms early.
+    let flags = "hybrid_fragmented+delay_moov";
+    let cut = remux_with(&src, &path, "mp4", &[("movflags", flags)]);
+    let names = boxes(&path);
+    println!("{names:?}");
+    assert!(names.contains(&"moov".into()) && !names.contains(&"moof".into()));
+    assert_eq!(decoded_frames(&path), SECONDS * FPS);
+    let (first, flash, tone) = measure(&path);
+    println!(
+        "first frame {first:.4}, flash {flash:.4}, tone {:+.4} s",
+        tone - flash
+    );
+    assert!((tone - flash).abs() <= TOLERANCE_S);
+    assert!((flash - first - EVENT_S).abs() <= 0.002);
+
+    let crashed = dir.path().join("crashed.mp4");
+    std::fs::write(&crashed, cut).unwrap();
+    assert!(boxes(&crashed).contains(&"moof".into()));
+    // At most the last GOP (1 s) is lost.
+    let frames = decoded_frames(&crashed);
+    assert!(frames >= (SECONDS - 1) * FPS, "{frames} frames");
+}
+
+/// `cues_to_front=1`: the index of a WebM comes before the first cluster,
+/// so a browser can seek while the file loads.
+#[test]
+fn webm_cues_go_to_the_front() {
+    ff::init().unwrap();
+    if ff::encoder::find_by_name("libsvtav1").is_none() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (src, webm) = (dir.path().join("src.mkv"), dir.path().join("a.webm"));
+    make_source(&src);
+    let opts = ExportOptions {
+        profile: Some(dev_profile(10)),
+        backend: BackendPreference::Software,
+        ..Default::default()
+    };
+    export(&src, &webm, &opts, &mut |_| {}, &AtomicBool::new(false)).unwrap();
+    let front = dir.path().join("front.webm");
+    remux_with(&webm, &front, "webm", &[("cues_to_front", "1")]);
+    let cues_first = |path: &Path| {
+        let data = std::fs::read(path).unwrap();
+        // The seek head names the ID of the cues too, so skip its entry:
+        // `SeekID` (53 AB), length 4.
+        let find = |id: [u8; 4]| {
+            (3..data.len() - 4)
+                .find(|&i| data[i..i + 4] == id && data[i - 3..i] != [0x53, 0xab, 0x84])
+        };
+        find([0x1c, 0x53, 0xbb, 0x6b]).unwrap() < find([0x1f, 0x43, 0xb6, 0x75]).unwrap()
+    };
+    assert!(!cues_first(&webm), "the default is the end");
+    assert!(cues_first(&front));
+    assert_eq!(decoded_frames(&front), decoded_frames(&webm));
+    let (_, flash, tone) = measure(&front);
+    assert!((tone - flash).abs() <= TOLERANCE_S, "{flash} {tone}");
+}

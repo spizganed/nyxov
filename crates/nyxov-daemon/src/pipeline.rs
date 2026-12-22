@@ -54,6 +54,8 @@ use nyxov_capture::{
     CaptureConfig, CaptureError, CaptureSource, CapturedFrame, FrameData, FramePacer, PaceGate,
 };
 use nyxov_core::{BufferStorage, GpuProfile};
+#[cfg(target_os = "linux")]
+use nyxov_encode::gpu::PendingRead;
 use nyxov_encode::{
     AudioEncoder, BackendPreference, EncodedPacket, Encoder, GpuFrame, Importer, ReplayBuffer,
     Snapshot, StoredPacket, StreamParams, VideoFrame, candidates,
