@@ -23,5 +23,5 @@ Problems we know about in the current version, and what to do about them. Found 
 
 ## Windows
 
-- **Notifications are new and not tested yet.** Windows can also hide them while a game runs in full screen (Do not disturb). The save sound does not depend on them.
+- **No notification?** Nyxov hands them to Windows, which hides them when notifications are off in Settings > System > Notifications, and can hide them while a game runs in full screen (Do not disturb). The save sound does not depend on them. How they look is not tested yet.
 - **The microphone timestamps drifted by about 3.6 s on one test run.** We could not repeat it yet and are investigating. If your mic track goes out of sync, send a report.
