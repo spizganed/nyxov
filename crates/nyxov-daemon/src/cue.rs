@@ -2,7 +2,8 @@
 //! Key cues: a quiet sound for the pause key and the record key.
 //! Warnings: a desktop notification when something needs the user.
 //!
-//! Both fail soft: no audio device or no D-Bus session gives one log line.
+//! All fail soft: no audio device, no D-Bus session or no tray icon (Windows
+//! shows the notifications through it) gives one log line.
 
 use std::num::{NonZeroU16, NonZeroU32};
 use std::path::Path;
@@ -167,7 +168,7 @@ pub fn play_error_chime() {
 
 /// Show a desktop notification for a saved clip. Errors are logged.
 pub fn notify_saved(path: &Path) {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     nyxov_core::i18n::set_language(nyxov_core::i18n::ui_language());
     #[cfg(target_os = "linux")]
     {
@@ -182,14 +183,20 @@ pub fn notify_saved(path: &Path) {
             log::warn!("save notification: {e}");
         }
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    crate::tray::balloon(
+        nyxov_core::i18n::t("Clip saved"),
+        &path.display().to_string(),
+        false,
+    );
+    #[cfg(not(any(target_os = "linux", windows)))]
     {
         log::info!("clip saved: {}", path.display());
     }
 }
 
 /// Show a desktop notification for something that went wrong. Errors are
-/// logged. Not Linux: only a log line.
+/// logged.
 pub fn notify_warning(summary: &str, body: &str) {
     #[cfg(target_os = "linux")]
     {
@@ -206,7 +213,9 @@ pub fn notify_warning(summary: &str, body: &str) {
             log::warn!("warning notification: {e}");
         }
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    crate::tray::balloon(summary, body, true);
+    #[cfg(not(any(target_os = "linux", windows)))]
     {
         log::warn!("{summary}: {body}");
     }

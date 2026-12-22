@@ -55,16 +55,30 @@ impl Setup {
                 cx,
             ));
         }
-        rows.extend([self.clip_switch(
-            "notify",
-            t("Desktop notification on save"),
-            None,
-            |c| &mut c.notify,
-            self.draft.notify,
-            d.notify,
-            look,
-            cx,
-        )]);
+        rows.extend([
+            self.clip_switch(
+                "notify",
+                t("Desktop notification on save"),
+                None,
+                |c| &mut c.notify,
+                self.draft.notify,
+                d.notify,
+                look,
+                cx,
+            ),
+            self.clip_switch(
+                "notify-warnings",
+                t("Desktop notification for warnings"),
+                Some(t(
+                    "When recording stops by itself, a clip fails or the disk is almost full.",
+                )),
+                |c| &mut c.notify_warnings,
+                self.draft.notify_warnings,
+                d.notify_warnings,
+                look,
+                cx,
+            ),
+        ]);
         rows
     }
 

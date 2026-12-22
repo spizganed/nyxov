@@ -278,6 +278,8 @@ fn run(daemon: &Arc<Daemon>) {
             return;
         }
     };
+    #[cfg(windows)]
+    TRAY_WINDOW.store(tray.window_handle() as isize, Ordering::Relaxed);
     log::info!("tray: ready");
     std::thread::spawn(|| prefetch(&ui_program()));
     let mut last: Option<StatusInfo> = None;
@@ -357,6 +359,62 @@ fn run(daemon: &Arc<Daemon>) {
                 last = Some(s);
             }
         }
+    }
+    #[cfg(windows)]
+    TRAY_WINDOW.store(0, Ordering::Relaxed);
+}
+
+/// The handle of the window behind the tray icon, 0 without an icon.
+#[cfg(windows)]
+static TRAY_WINDOW: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+/// Show a notification on the tray icon. Windows 10 and 11 show it as a
+/// toast. Silent: the cues have their own sounds. Callable from any thread;
+/// without a tray icon it gives a log line.
+#[cfg(windows)]
+pub(crate) fn balloon(title: &str, body: &str, warning: bool) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::Shell::{
+        NIF_INFO, NIIF_INFO, NIIF_NOSOUND, NIIF_WARNING, NIM_MODIFY, NOTIFYICONDATAW,
+        Shell_NotifyIconW,
+    };
+
+    let window = TRAY_WINDOW.load(Ordering::Relaxed);
+    let icon = if warning { NIIF_WARNING } else { NIIF_INFO };
+    let mut data = NOTIFYICONDATAW {
+        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: HWND(window as *mut _),
+        uFlags: NIF_INFO,
+        dwInfoFlags: icon | NIIF_NOSOUND,
+        ..Default::default()
+    };
+    put_wide(&mut data.szInfoTitle, title);
+    put_wide(&mut data.szInfo, body);
+    // `tray-icon` counts its icon ids up from 1 and does not tell them. The
+    // window has one icon, and the shell refuses each other id.
+    let shown = window != 0
+        && (1..=4).any(|id| {
+            data.uID = id;
+            // SAFETY: `data` is a filled struct with its size that outlives
+            // the call, and the shell copies it. The window handle only names
+            // the icon: after the tray thread destroyed it the call fails.
+            unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) }.as_bool()
+        });
+    if !shown {
+        log::warn!("notification not shown: {title}: {body}");
+    }
+}
+
+/// Write `text` to the zeroed `dst` as UTF-16, cut at a whole character so
+/// that the last unit stays 0.
+#[cfg(any(windows, test))]
+fn put_wide(dst: &mut [u16], text: &str) {
+    let mut n = 0;
+    for c in text.chars() {
+        if n + c.len_utf16() >= dst.len() {
+            break;
+        }
+        n += c.encode_utf16(&mut dst[n..]).len();
     }
 }
 
@@ -615,6 +673,20 @@ mod tests {
         assert_eq!(all, vec![101, 102]);
 
         assert!(find_ui_pids(tmp.path(), uid.wrapping_add(1), 999).is_empty());
+    }
+
+    #[test]
+    fn put_wide_cuts_long_text_and_keeps_the_end_mark() {
+        let put = |text: &str| {
+            let mut dst = [0u16; 4];
+            put_wide(&mut dst, text);
+            dst
+        };
+        let (a, b, c) = (b'a'.into(), b'b'.into(), b'c'.into());
+        assert_eq!(put("ab"), [a, b, 0, 0]);
+        assert_eq!(put("abcd"), [a, b, c, 0]);
+        // No half of a surrogate pair.
+        assert_eq!(put("ab\u{1F3AE}"), [a, b, 0, 0]);
     }
 
     #[test]

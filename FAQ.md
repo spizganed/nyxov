@@ -166,7 +166,7 @@ Wayland desktops give out the screen through the ScreenCast portal (the desktop'
 
 **TL;DR:** Overlays can get you flagged by anti-cheat, so Nyxov uses a sound and a notification instead.
 
-Overlays can trigger anti-cheat systems. Wayland, X11 and each desktop handle overlays in different ways. Nyxov plays a short low-latency audio chime and on Linux can show a desktop notification (KDE hides it while the screen is shared, see [KNOWN_ISSUES.md](KNOWN_ISSUES.md#linux)). The pause and record keys have their own quiet sounds. You can turn each off (`save_cue`, `key_cue`, `notify`). `notify` covers saved clips only, not warnings.
+Overlays can trigger anti-cheat systems. Wayland, X11 and each desktop handle overlays in different ways. Nyxov plays a short low-latency audio chime and can show a desktop notification (KDE hides it while the screen is shared, see [KNOWN_ISSUES.md](KNOWN_ISSUES.md#linux); on Windows not tested yet). The pause and record keys have their own quiet sounds. You can turn each off (`save_cue`, `key_cue`, `notify`). Warnings have their own switch, `notify_warnings`.
 
 ### Can Nyxov save clips on kills, or name clips after the game event?
 

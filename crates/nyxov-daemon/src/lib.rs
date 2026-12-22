@@ -1309,13 +1309,16 @@ impl Daemon {
 
     /// Show a warning in the background: a desktop notification with the
     /// title and the body that `text` gives, in the language of the UI, and
-    /// with `chime` the error sound (if the save sound is on). The `notify`
-    /// setting does not turn it off: that one is for saved clips only.
+    /// with `chime` the error sound (if the save sound is on). With
+    /// `notify_warnings` off it is only a log line, and the sound stays.
     fn warn(&self, chime: bool, text: impl FnOnce() -> (&'static str, String) + Send + 'static) {
+        let popup = lock(&self.live).notify_warnings;
         #[cfg(test)]
         {
             let _ = chime;
-            lock(&self.warned).push(text());
+            if popup {
+                lock(&self.warned).push(text());
+            }
         }
         #[cfg(not(test))]
         {
@@ -1329,7 +1332,11 @@ impl Daemon {
                 .spawn(move || {
                     nyxov_core::i18n::set_language(nyxov_core::i18n::ui_language());
                     let (summary, body) = text();
-                    cue::notify_warning(summary, &body);
+                    if popup {
+                        cue::notify_warning(summary, &body);
+                    } else {
+                        log::warn!("{summary}: {body}");
+                    }
                     if chime {
                         cue::play_error_chime();
                     }
@@ -2160,6 +2167,30 @@ mod tests {
         assert_eq!(heard(), []);
         assert_eq!(lock(&d.warned)[0].0, "Recording did not start");
         d.shutdown();
+    }
+
+    #[test]
+    fn the_warnings_switch_mutes_each_warning_and_the_clip_switch_does_not() {
+        let d = synthetic_daemon(Config::default());
+        let set = |notify, notify_warnings| {
+            let c = Config {
+                notify,
+                notify_warnings,
+                ..Config::default()
+            };
+            d.handle_request(&Request::SetLive(c.live()));
+        };
+        let warn_all = || {
+            d.cue_error("disk full");
+            d.warn_not_recording("no screen".into());
+            d.low_disk.store(false, Ordering::Relaxed);
+            d.check_disk(0);
+            std::mem::take(&mut *lock(&d.warned)).len()
+        };
+        set(false, true);
+        assert_eq!(warn_all(), 3);
+        set(true, false);
+        assert_eq!(warn_all(), 0);
     }
 
     #[test]

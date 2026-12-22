@@ -308,6 +308,9 @@ pub struct Config {
     pub key_cue: bool,
     /// Show a desktop notification when a clip is saved.
     pub notify: bool,
+    /// Show a desktop notification when something goes wrong: the capture or
+    /// a recording stopped, a clip failed, the disk is almost full.
+    pub notify_warnings: bool,
     /// Profile generation to use (for example `turing`). Empty: probe.
     pub profile: Option<String>,
     /// The GPU that encodes: `auto` (the default), `igpu`, or a PCI ID
@@ -340,6 +343,7 @@ pub struct LiveSettings {
     pub cue_volume: u8,
     pub key_cue: bool,
     pub notify: bool,
+    pub notify_warnings: bool,
 }
 
 /// The `[debug]` table. A key that is not set changes nothing.
@@ -387,6 +391,7 @@ impl Default for Config {
             cue_volume: 100,
             key_cue: true,
             notify: false,
+            notify_warnings: true,
             profile: None,
             gpu: None,
             buffer_seconds: None,
@@ -430,7 +435,7 @@ impl std::error::Error for ConfigError {}
 impl Config {
     /// True when `new` changes a setting that only a restart of the daemon
     /// applies. The save folder, `organize_by_game`, the container and the
-    /// sounds and the notification apply live (`Request::SetLive`).
+    /// sounds and the notifications apply live (`Request::SetLive`).
     pub fn restart_needed(&self, new: &Config) -> bool {
         let live = Config {
             save_dir: self.save_dir.clone(),
@@ -441,6 +446,7 @@ impl Config {
             cue_volume: self.cue_volume,
             key_cue: self.key_cue,
             notify: self.notify,
+            notify_warnings: self.notify_warnings,
             ..new.clone()
         };
         live != *self
@@ -457,6 +463,7 @@ impl Config {
             cue_volume: self.cue_volume,
             key_cue: self.key_cue,
             notify: self.notify,
+            notify_warnings: self.notify_warnings,
         }
     }
 
@@ -612,6 +619,7 @@ fn known_keys(table: &str) -> &'static [&'static str] {
             "cue_volume",
             "key_cue",
             "notify",
+            "notify_warnings",
             "profile",
             "gpu",
             "buffer_seconds",
@@ -957,6 +965,7 @@ mod tests {
             cue_volume: 5,
             key_cue: !old.key_cue,
             notify: !old.notify,
+            notify_warnings: !old.notify_warnings,
             ..old.clone()
         };
         assert!(!old.restart_needed(&live));
@@ -1099,6 +1108,19 @@ mod tests {
     }
 
     #[test]
+    fn warnings_are_on_until_turned_off() {
+        assert!(Config::from_toml("").unwrap().notify_warnings);
+        // The switch for saved clips does not touch them.
+        assert!(
+            Config::from_toml("notify = false\n")
+                .unwrap()
+                .notify_warnings
+        );
+        let c = Config::from_toml("notify_warnings = false\n").unwrap();
+        assert!(!c.notify_warnings && !c.live().notify_warnings);
+    }
+
+    #[test]
     fn parses_each_cue_sound() {
         for sound in CueSound::ALL {
             let c = Config::from_toml(&format!("cue_sound = \"{}\"\n", sound.name())).unwrap();
@@ -1192,6 +1214,7 @@ mod tests {
             cue_volume: 40,
             key_cue: false,
             notify: true,
+            notify_warnings: false,
             profile: Some("turing".into()),
             gpu: Some("igpu".into()),
             buffer_seconds: Some(45),
