@@ -204,12 +204,17 @@ impl NyxovApp {
         h_flex()
             .id("library-header")
             .flex_shrink_0()
-            .h(size::BAR)
+            // A narrow window or a large interface size takes a second line.
+            .flex_wrap()
+            .min_h(size::BAR)
+            .py(space::XS)
             .px(space::XL)
             .gap(space::MD)
             .child(
                 div()
-                    .w(size::SEARCH_W)
+                    .flex_1()
+                    .min_w(size::SEARCH_MIN_W)
+                    .max_w(size::SEARCH_W)
                     .on_action(
                         cx.listener(|this, _: &Escape, window, cx| this.clear_search(window, cx)),
                     )
@@ -223,36 +228,41 @@ impl NyxovApp {
                 look,
                 move |ix, _, cx| entity.update(cx, |this, cx| this.set_filter(filters[ix], cx)),
             ))
-            .child(div().flex_1())
-            .when(has_any_filter, |el| {
-                el.child(
-                    Button::new("filters-clear-bar")
-                        .ghost()
-                        .label(t("Clear"))
-                        .text_color(look.c(|p| p.text_muted))
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.clear_all_filters(window, cx)),
-                        ),
-                )
-            })
-            .child(filters_btn)
-            .child(sort)
             .child(
-                div()
-                    .id("clip-count")
-                    .font_features(crate::fonts::tnum())
-                    .text_size(text::DETAIL)
-                    .text_color(look.c(|p| p.text_muted))
-                    .child({
-                        let args: [&dyn std::fmt::Display; 2] =
-                            [&self.shown_cache.len(), &library::format_size(total)];
-                        if self.shown_cache.len() == 1 {
-                            tf("{0} clip \u{b7} {1}", &args)
-                        } else {
-                            tf("{0} clips \u{b7} {1}", &args)
-                        }
+                h_flex()
+                    .flex_shrink_0()
+                    .ml_auto()
+                    .gap(space::MD)
+                    .when(has_any_filter, |el| {
+                        el.child(
+                            Button::new("filters-clear-bar")
+                                .ghost()
+                                .label(t("Clear"))
+                                .text_color(look.c(|p| p.text_muted))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.clear_all_filters(window, cx)
+                                })),
+                        )
                     })
-                    .test_support(),
+                    .child(filters_btn)
+                    .child(sort)
+                    .child(
+                        div()
+                            .id("clip-count")
+                            .font_features(crate::fonts::tnum())
+                            .text_size(text::DETAIL)
+                            .text_color(look.c(|p| p.text_muted))
+                            .child({
+                                let args: [&dyn std::fmt::Display; 2] =
+                                    [&self.shown_cache.len(), &library::format_size(total)];
+                                if self.shown_cache.len() == 1 {
+                                    tf("{0} clip \u{b7} {1}", &args)
+                                } else {
+                                    tf("{0} clips \u{b7} {1}", &args)
+                                }
+                            })
+                            .test_support(),
+                    ),
             )
             .test_support()
     }

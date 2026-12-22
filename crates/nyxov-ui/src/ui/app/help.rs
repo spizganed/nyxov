@@ -122,6 +122,7 @@ impl NyxovApp {
                 ("Home / End", t("First / last clip")),
                 ("PgUp / PgDn", t("Page up / down")),
                 ("Ctrl + ,", t("Settings")),
+                ("Ctrl + = / - / 0", t("Interface size")),
                 ("Esc", t("Cancel or close")),
             ],
         )

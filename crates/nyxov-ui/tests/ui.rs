@@ -3869,7 +3869,7 @@ async fn wizard_keeps_back_and_next_in_view_in_the_smallest_window(cx: &mut Test
     cx.update(|cx| cx.set_reduce_motion(true));
     let mut opts = options(dir.path(), cache.path());
     opts.first_launch = true;
-    opts.prefs.ui_scale = UiScale::Larger;
+    opts.prefs.ui_scale = UiScale::Largest;
     // The smallest window at the largest size.
     let min = size(
         nyxov_ui::tokens::size::WINDOW_MIN_W,
@@ -3878,7 +3878,7 @@ async fn wizard_keeps_back_and_next_in_view_in_the_smallest_window(cx: &mut Test
     let (handle, _app) = open_at(opts, min, cx).await;
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.rem_size(), UiScale::Larger.rem());
+        assert_eq!(window.rem_size(), UiScale::Largest.rem());
         assert!(window.find("wizard-skip").visible());
         assert!(window.find(("wizard-theme", 0usize)).visible());
         assert!(window.find("wizard-next").visible());
@@ -3920,4 +3920,142 @@ async fn wizard_rerun_cancels_without_saving(cx: &mut TestAppContext) {
         assert!(app.read(cx).setup().is_none());
     });
     assert_eq!(std::fs::read(&config_path).unwrap(), before);
+}
+
+#[gpui_kit::test]
+async fn zoom_keys_step_the_interface_size_and_save_it(cx: &mut TestAppContext) {
+    use nyxov_ui::tokens::UiScale;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let mut opts = options(dir.path(), cache.path());
+    let prefs = cache.path().join("ui.toml");
+    opts.prefs_path = Some(prefs.clone());
+    let (handle, _app) = open(opts, cx).await;
+    for (key, want) in [
+        ("ctrl-=", UiScale::Large),
+        ("ctrl-+", UiScale::Larger),
+        ("ctrl-=", UiScale::Largest),
+        // The largest size stays.
+        ("ctrl-=", UiScale::Largest),
+        ("ctrl--", UiScale::Larger),
+        ("ctrl-0", UiScale::Default),
+        ("ctrl--", UiScale::Small),
+        ("ctrl--", UiScale::Small),
+        // It works behind a dialog too.
+        ("?", UiScale::Small),
+        ("ctrl-0", UiScale::Default),
+    ] {
+        cx.update_window(handle, |_, window, cx| {
+            window.press(key, cx);
+            window.render_frame(cx);
+            assert_eq!(window.rem_size(), want.rem(), "{key}");
+        })
+        .unwrap();
+        cx.run_until_parked();
+        if key != "?" {
+            assert_eq!(Prefs::load(&prefs).ui_scale, want, "{key}");
+        }
+    }
+}
+
+/// The smallest window at the default and at the largest size: no control
+/// leaves the window or hides under the inspector.
+#[gpui_kit::test]
+async fn the_smallest_window_keeps_every_control_in_reach(cx: &mut TestAppContext) {
+    use nyxov_ui::tokens::{UiScale, size::WINDOW_MIN_H, size::WINDOW_MIN_W};
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    video_clip(&dir.path().join("Nyxov_2026-12-09_14-03-22.mkv"), 3);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let min = size(WINDOW_MIN_W, WINDOW_MIN_H);
+    for scale in [UiScale::Default, UiScale::Largest] {
+        let mut opts = options(dir.path(), cache.path());
+        opts.prefs.ui_scale = scale;
+        let (handle, app) = open_at(opts, min, cx).await;
+        let inside = |window: &gpui_kit::Window, ids: &[&'static str], right: gpui_kit::Pixels| {
+            for id in ids {
+                let b = window.find(*id).bounds();
+                assert!(
+                    b.left() >= px(0.)
+                        && b.top() >= px(0.)
+                        && b.right() <= right
+                        && b.bottom() <= WINDOW_MIN_H,
+                    "{id} at {scale:?}: {b:?}"
+                );
+            }
+        };
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            inside(
+                window,
+                &["nav-clips", "nav-settings", "daemon-start", "help"],
+                WINDOW_MIN_W,
+            );
+            inside(
+                window,
+                &["search-input", "filters-toggle", "sort", "clip-count"],
+                WINDOW_MIN_W,
+            );
+            window.press("right", cx);
+            window.press("enter", cx);
+        })
+        .unwrap();
+        wait_for(cx, handle, &app, "the first frame", |app, cx| {
+            let stage = app.stage().read(cx);
+            stage.is_ready() && stage.trim().is_some()
+        });
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let inspector = window.find("inspector-scroll").bounds().left();
+            inside(
+                window,
+                &[
+                    "play",
+                    "split-trim",
+                    "undo",
+                    "redo",
+                    "mark-in",
+                    "mark-out",
+                    "reset-trim",
+                    "loop",
+                    "censor-add-btn",
+                    "crop-toggle-btn",
+                    "speed-toggle",
+                    "mute",
+                    "fullscreen",
+                    "strip",
+                ],
+                inspector,
+            );
+            // The inspector scrolls down to its last button.
+            window.scroll(
+                "inspector-scroll",
+                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-2000.))),
+                cx,
+            );
+            window.render_frame(cx);
+            inside(window, &["save", "save-menu", "share"], WINDOW_MIN_W);
+            window.press("ctrl-u", cx);
+            window.render_frame(cx);
+            inside(
+                window,
+                &["share-dialog", "share-dialog-close", "share-run"],
+                WINDOW_MIN_W,
+            );
+            window.press("escape", cx);
+            window.press("?", cx);
+            window.render_frame(cx);
+            inside(
+                window,
+                &[
+                    "help-dialog",
+                    "help-dialog-close",
+                    "help-rebind",
+                    "help-done",
+                ],
+                WINDOW_MIN_W,
+            );
+        })
+        .unwrap();
+    }
 }

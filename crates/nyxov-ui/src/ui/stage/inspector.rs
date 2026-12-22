@@ -28,17 +28,23 @@ use crate::ui::widgets::{ClipAction, error_line, favorite_icon, note, star_pop};
 const MUTE_KEYS: usize = 9;
 /// Height of an action tile.
 const TILE_H: gpui_kit::Rems = rems(3.5);
+/// Least height of the audio tracks: the title and one track. In a lower
+/// window the inspector scrolls.
+const TRACKS_MIN_H: gpui_kit::Rems = rems(8.);
 /// Width of the percent readout of a track.
 const PERCENT_W: gpui_kit::Rems = rems(2.75);
 
 impl Stage {
     pub(super) fn render_inspector(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
+            .id("inspector-scroll")
             .size_full()
+            .overflow_y_scroll()
             .child(self.render_header(look, cx))
             .child(self.render_tiles(look, cx))
             .child(
                 div()
+                    .flex_shrink_0()
                     .mx(space::LG)
                     .h(size::HAIRLINE)
                     .bg(look.c(|p| p.border)),
@@ -46,6 +52,7 @@ impl Stage {
             .children(self.render_censor_card(look, cx))
             .child(self.render_tracks(look, cx))
             .child(self.render_export_box(look, cx))
+            .test_support()
     }
 
     /// `<` title and pencil (rename) `>`, and `duration · size · date`.
@@ -273,7 +280,7 @@ impl Stage {
         let section = v_flex()
             .id("audio-tracks")
             .flex_1()
-            .min_h_0()
+            .min_h(TRACKS_MIN_H)
             .px(space::LG)
             .pt(space::MD)
             .gap(space::SM)

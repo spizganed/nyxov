@@ -218,7 +218,10 @@ impl Stage {
         h_flex()
             .id("transport")
             .flex_shrink_0()
-            .h(size::BAR)
+            // A narrow window or a large interface size takes a second line.
+            .flex_wrap()
+            .min_h(size::BAR)
+            .py(space::XS)
             .px(space::MD)
             .gap(space::XS)
             .child(
@@ -345,9 +348,14 @@ impl Stage {
                     )
                     .child(self.render_speed_control(look, cx))
             })
-            .child(div().flex_1())
-            .child(self.render_volume(look, cx))
-            .child(self.render_fullscreen_button(cx))
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .ml_auto()
+                    .gap(space::XS)
+                    .child(self.render_volume(look, cx))
+                    .child(self.render_fullscreen_button(cx)),
+            )
     }
 
     fn render_fullscreen_button(&self, cx: &mut Context<Self>) -> impl IntoElement {

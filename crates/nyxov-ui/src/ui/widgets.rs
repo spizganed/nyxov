@@ -660,6 +660,7 @@ pub fn modal(
         .id(id)
         .w(width)
         .max_w_full()
+        .max_h_full()
         .bg(look.c(|p| p.panel))
         .border_1()
         .border_color(look.c(|p| p.border))
@@ -667,6 +668,7 @@ pub fn modal(
         .overflow_hidden()
         .child(
             h_flex()
+                .flex_shrink_0()
                 .gap(space::SM)
                 .pl(space::LG)
                 .pr(space::SM)
@@ -690,10 +692,22 @@ pub fn modal(
                         .on_click(on_close),
                 ),
         )
-        .child(div().px(space::LG).pb(space::LG).child(body))
+        // A body taller than the window scrolls; the title and the buttons
+        // stay.
+        .child(
+            div()
+                .id("modal-body")
+                .min_h_0()
+                .overflow_y_scroll()
+                .px(space::LG)
+                .pb(space::LG)
+                .child(body),
+        )
         .when_some(footer, |el, footer| {
             el.child(
                 footer
+                    .flex_shrink_0()
+                    .flex_wrap()
                     .px(space::LG)
                     .py(space::MD)
                     .gap(space::SM)

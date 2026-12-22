@@ -89,6 +89,12 @@ gpui_kit::actions!(
         ThemeOled,
         ThemeDark,
         ThemeLight,
+        /// The next larger interface size.
+        ZoomIn,
+        /// The next smaller interface size.
+        ZoomOut,
+        /// The default interface size.
+        ZoomReset,
         /// Open the Shortcuts & Help dialog.
         ShowHelp,
         /// Start `nyxov-daemon`.
@@ -293,6 +299,8 @@ pub static SHORTCUTS: [Shortcut; 13] = [
 pub fn bind_keys(shortcuts: &BTreeMap<String, String>, cx: &mut App) {
     let ctx = Some(KEYS);
     let plain = Some(PLAIN);
+    // The interface size also changes behind a dialog.
+    let zoom = Some("NyxovApp && !KeyRecorder");
     let control = key_context("up", PLAIN);
     let control = Some(control.as_str());
     cx.bind_keys([
@@ -337,6 +345,10 @@ pub fn bind_keys(shortcuts: &BTreeMap<String, String>, cx: &mut App) {
         KeyBinding::new("alt-left", PrevClip, ctx),
         KeyBinding::new("alt-right", NextClip, ctx),
         KeyBinding::new("ctrl-/", ShowHelp, ctx),
+        KeyBinding::new("ctrl-=", ZoomIn, zoom),
+        KeyBinding::new("ctrl-+", ZoomIn, zoom),
+        KeyBinding::new("ctrl--", ZoomOut, zoom),
+        KeyBinding::new("ctrl-0", ZoomReset, zoom),
         KeyBinding::new("ctrl-q", Quit, None),
         KeyBinding::new("up", ListPrev, Some("PopoverContent && !Input")),
         KeyBinding::new("down", ListNext, Some("PopoverContent && !Input")),

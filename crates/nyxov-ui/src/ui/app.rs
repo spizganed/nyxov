@@ -45,8 +45,8 @@ use crate::prefs::{CloseAction, Prefs};
 use crate::setup::{Category, Step};
 use crate::thumbs::{self, ClipMeta};
 use crate::tokens::{
-    DAEMON_START_TIMEOUT, Look, Motion, SNACK_HIDE, STATUS_POLL, ThemeName, UNDO_HIDE, size, space,
-    text,
+    DAEMON_START_TIMEOUT, Look, Motion, SNACK_HIDE, STATUS_POLL, ThemeName, UNDO_HIDE, UiScale,
+    size, space, text,
 };
 use crate::update::{self, Release, UpdateMode, UpdateState};
 use gpui_kit::component::collapsible::Collapsible;
@@ -1568,6 +1568,15 @@ impl Render for NyxovApp {
             )
             .on_action(
                 cx.listener(|this, _: &ThemeLight, w, cx| this.set_look(ThemeName::Light, w, cx)),
+            )
+            .on_action(cx.listener(|this, _: &ZoomIn, w, cx| {
+                this.set_scale(this.prefs.ui_scale.step(true), w, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ZoomOut, w, cx| {
+                this.set_scale(this.prefs.ui_scale.step(false), w, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &ZoomReset, w, cx| this.set_scale(UiScale::Default, w, cx)),
             )
             .on_action(cx.listener(|this, _: &ShowHelp, _, cx| {
                 // Not over the wizard, which has no help button.

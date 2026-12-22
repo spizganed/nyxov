@@ -106,10 +106,7 @@ impl NyxovApp {
                 self.close_setup(window, cx)
             }
             SetupEvent::Look(theme) => self.set_look(theme, window, cx),
-            SetupEvent::Scale(scale) => {
-                self.prefs.ui_scale = scale;
-                self.apply_look(window, cx);
-            }
+            SetupEvent::Scale(scale) => self.set_scale(scale, window, cx),
             SetupEvent::Language(lang) => self.set_language(lang, window, cx),
             SetupEvent::RunWizard => self.open_wizard(window, cx),
             SetupEvent::Updates(mode) => {
@@ -254,6 +251,16 @@ impl NyxovApp {
         cx: &mut Context<Self>,
     ) {
         self.prefs.theme = theme;
+        self.apply_look(window, cx);
+    }
+
+    pub(super) fn set_scale(
+        &mut self,
+        scale: UiScale,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.prefs.ui_scale = scale;
         self.apply_look(window, cx);
     }
 

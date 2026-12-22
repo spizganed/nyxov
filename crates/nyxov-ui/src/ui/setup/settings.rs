@@ -421,6 +421,8 @@ impl Setup {
             .child(
                 div()
                     .flex_1()
+                    .min_w_0()
+                    .truncate()
                     .text_size(text::READOUT)
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(look.c(|p| p.text))

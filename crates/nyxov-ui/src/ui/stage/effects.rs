@@ -434,7 +434,7 @@ impl Stage {
         let speed = self.speed();
         let active = (speed - 1.0).abs() > 1e-3;
         let ready = self.phase == super::Phase::Ready;
-        let open = self.speed_menu_open;
+        let open = self.speed_menu_open && self.modal.is_none();
         div()
             .relative()
             .flex_shrink_0()
@@ -450,7 +450,8 @@ impl Stage {
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_speed_menu(cx))),
             )
             .when(open, |el| {
-                el.child(
+                // Over the inspector: the button can sit at its edge.
+                el.child(gpui_kit::deferred(
                     h_flex()
                         .id("speed-pills")
                         .absolute()
@@ -475,7 +476,7 @@ impl Stage {
                                     this.set_speed(preset, cx);
                                 }))
                         })),
-                )
+                ))
             })
             .into_any_element()
     }

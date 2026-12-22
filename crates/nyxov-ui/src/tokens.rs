@@ -61,10 +61,24 @@ pub enum UiScale {
     Default,
     Large,
     Larger,
+    Largest,
 }
 
 impl UiScale {
-    pub const ALL: [Self; 4] = [Self::Small, Self::Default, Self::Large, Self::Larger];
+    pub const ALL: [Self; 5] = [
+        Self::Small,
+        Self::Default,
+        Self::Large,
+        Self::Larger,
+        Self::Largest,
+    ];
+
+    /// The next size up or down. The smallest and the largest stay.
+    pub fn step(self, up: bool) -> Self {
+        let ix = self as usize;
+        let ix = if up { ix + 1 } else { ix.saturating_sub(1) };
+        Self::ALL[ix.min(Self::ALL.len() - 1)]
+    }
 
     /// Percent of the default size.
     pub fn percent(self) -> u16 {
@@ -73,6 +87,7 @@ impl UiScale {
             Self::Default => 100,
             Self::Large => 115,
             Self::Larger => 130,
+            Self::Largest => 150,
         }
     }
 
@@ -349,6 +364,8 @@ pub mod size {
     pub const CARD_MIN_W: Rems = rems(16.);
     /// Width of the search field in the library header.
     pub const SEARCH_W: Rems = rems(18.);
+    /// The search field shrinks to this before the header wraps.
+    pub const SEARCH_MIN_W: Rems = rems(9.);
     /// A page, toast or new card rises from this far below its place.
     pub const ENTER_SHIFT: Pixels = px(8.);
     /// How far a wizard step slides in from the side.
