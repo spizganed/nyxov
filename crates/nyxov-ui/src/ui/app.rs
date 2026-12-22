@@ -1506,7 +1506,7 @@ impl Render for NyxovApp {
                 },
             ))
             .on_action(cx.listener(|this, _: &SaveFrame, _, cx| {
-                this.on_stage(cx, |s, cx| s.save_frame(cx));
+                this.press_once(|this, cx| this.on_stage(cx, |s, cx| s.save_frame(cx)), cx);
             }))
             .on_action(cx.listener(|this, _: &OpenShrink, _, cx| {
                 this.on_stage(cx, |s, cx| s.open_shrink(cx));

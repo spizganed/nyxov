@@ -4590,13 +4590,18 @@ async fn p_saves_the_frame_on_screen_next_to_the_clip(cx: &mut TestAppContext) {
     video_clip(&dir.path().join("clip.mkv"), 1);
     let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
     let stage = cx.update(|cx| app.read(cx).stage().clone());
-    cx.update_window(handle, |_, window, cx| window.press("p", cx))
-        .unwrap();
+    // Two presses at once save one picture.
+    cx.update_window(handle, |_, window, cx| {
+        window.press("p", cx);
+        window.press("p", cx);
+    })
+    .unwrap();
     wait_for(cx, handle, &app, "the message", |_, cx| {
         stage.read(cx).snack_error() == Some(false)
     });
     let png = image::open(dir.path().join("clip.png")).unwrap();
     assert_eq!((png.width(), png.height()), (320, 180));
+    assert!(!dir.path().join("clip_2.png").exists());
     // The button does the same, with a free name.
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);

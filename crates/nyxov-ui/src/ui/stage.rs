@@ -297,6 +297,8 @@ pub struct Stage {
     /// A track slider let go near 100 %: the next render snaps it there.
     snap: Option<usize>,
     job: Option<Job>,
+    /// A frame is being saved as a PNG: one at a time.
+    saving_frame: bool,
     daemon_running: bool,
     shrink_input: Option<Entity<InputState>>,
     shrink_error: Option<String>,
@@ -394,6 +396,7 @@ impl Stage {
             scrubbing: false,
             snap: None,
             job: None,
+            saving_frame: false,
             daemon_running: false,
             shrink_input: None,
             shrink_error: None,
