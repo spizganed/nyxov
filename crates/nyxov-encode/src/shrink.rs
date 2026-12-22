@@ -62,7 +62,9 @@ use ffmpeg_next as ff;
 use nyxov_core::GpuProfile;
 
 use crate::audio::AudioCodec;
-use crate::backend::{Backend, BackendPreference, Candidate, Codec, EncoderOptions, candidates};
+use crate::backend::{
+    Backend, BackendPreference, Candidate, Codec, EncoderOptions, candidates, level_option,
+};
 use crate::edit::{GifSink, TrackEdit, TrimSegment};
 use crate::effects::{VideoEffects, apply_censors_rgba, crop_rgba};
 use crate::encoder::ColorTags;

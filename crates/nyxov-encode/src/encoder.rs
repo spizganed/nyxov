@@ -8,7 +8,7 @@ use ff::util::color;
 use ff::{Dictionary, Rational, codec, encoder, frame};
 use ffmpeg_next as ff;
 
-use crate::backend::{Backend, Candidate, Codec, EncoderOptions};
+use crate::backend::{Backend, Candidate, Codec, EncoderOptions, level_option};
 use crate::frame::{EncodedPacket, PixelFormat, TIME_BASE_DEN, VideoFrame};
 use crate::gpu::{self, BufRef, GpuFrame};
 use crate::mux::stream_parameters;
@@ -221,7 +221,8 @@ fn open_one(
     // starts at any keyframe decodes from its first frame.
     enc.set_flags(codec::Flags::GLOBAL_HEADER | codec::Flags::CLOSED_GOP);
     let mut dict = Dictionary::new();
-    for (k, v) in &open_options(c.encoder, options) {
+    let level = level_option(c.encoder, options, width, height, f64::from(fps));
+    for (k, v) in open_options(c.encoder, options).iter().chain(&level) {
         dict.set(k, v);
     }
     enc.open_with(dict)

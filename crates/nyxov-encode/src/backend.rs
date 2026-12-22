@@ -323,6 +323,62 @@ pub fn vaapi_option_sets(
     Ok(sets)
 }
 
+/// HEVC levels, Main tier: `general_level_idc`, luma samples per picture,
+/// luma samples per second and kbit/s (H.265 tables A.8 and A.9).
+const HEVC_LEVELS: [(u32, u64, f64, u32); 13] = [
+    (30, 36_864, 552_960.0, 128),
+    (60, 122_880, 3_686_400.0, 1_500),
+    (63, 245_760, 7_372_800.0, 3_000),
+    (90, 552_960, 16_588_800.0, 6_000),
+    (93, 983_040, 33_177_600.0, 10_000),
+    (120, 2_228_224, 66_846_720.0, 12_000),
+    (123, 2_228_224, 133_693_440.0, 20_000),
+    (150, 8_912_896, 267_386_880.0, 25_000),
+    (153, 8_912_896, 534_773_760.0, 40_000),
+    (156, 8_912_896, 1_069_547_520.0, 60_000),
+    (180, 35_651_584, 1_069_547_520.0, 60_000),
+    (183, 35_651_584, 2_139_095_040.0, 120_000),
+    (186, 35_651_584, 4_278_190_080.0, 240_000),
+];
+
+/// The lowest HEVC level that allows the size, the frame rate and the bit
+/// rate (0: not known). `None`: no level does.
+pub(crate) fn hevc_level(width: u32, height: u32, fps: f64, kbps: u32) -> Option<u32> {
+    // The encoder codes whole blocks.
+    let [w, h] = [width, height].map(|v| u64::from(v).next_multiple_of(16));
+    let size = w * h;
+    HEVC_LEVELS
+        .iter()
+        .find(|&&(_, picture, rate, max_kbps)| {
+            size <= picture
+                && w.max(h).pow(2) <= 8 * picture
+                && size as f64 * fps <= rate
+                && kbps <= max_kbps
+        })
+        .map(|l| l.0)
+}
+
+/// The `level` option of `hevc_vaapi`. FFmpeg picks the level without the
+/// frame rate: level 4 for 1080p60, which needs 4.1. The other encoders
+/// know the frame rate.
+pub(crate) fn level_option(
+    encoder: &str,
+    options: &EncoderOptions,
+    width: u32,
+    height: u32,
+    fps: f64,
+) -> Option<(&'static str, String)> {
+    if encoder != "hevc_vaapi" {
+        return None;
+    }
+    let kbps = options
+        .iter()
+        .find(|(k, _)| *k == "b")
+        .and_then(|(_, v)| v.strip_suffix('k')?.parse().ok())
+        .unwrap_or(0);
+    hevc_level(width, height, fps, kbps).map(|l| ("level", l.to_string()))
+}
+
 /// AMD AMF rate control and quality options. Every set includes these.
 fn amf_core(rec: &Recommended, codec: Codec) -> Result<EncoderOptions, EncodeError> {
     let rc = rate_control(rec)?;
@@ -661,6 +717,23 @@ mod tests {
         let sets = vaapi_option_sets(&p.recommended, Codec::Hevc, 0).unwrap();
         assert_eq!(get(&sets[0], "rc_mode"), Some("CBR"));
         assert_eq!(get(&sets[0], "b"), Some("12000k"));
+    }
+
+    #[test]
+    fn hevc_vaapi_gets_the_level_of_the_frame_rate() {
+        let level = |w, h, fps| hevc_level(w, h, fps, 0);
+        assert_eq!(level(1920, 1080, 30.0), Some(120));
+        assert_eq!(level(1920, 1080, 60.0), Some(123));
+        assert_eq!(level(1920, 1080, 120.0), Some(150));
+        assert_eq!(level(1920, 1080, 240.0), Some(153));
+        assert_eq!(level(2560, 1440, 60.0), Some(150));
+        assert_eq!(level(3840, 2160, 60.0), Some(153));
+        assert_eq!(level(16_384, 16_384, 60.0), None);
+        // FFmpeg counts the bit rate too, so our level must not be lower.
+        let o = vec![("b", "50000k".to_string())];
+        let option = |encoder| level_option(encoder, &o, 1920, 1080, 60.0);
+        assert_eq!(option("hevc_vaapi"), Some(("level", "156".into())));
+        assert_eq!(option("hevc_nvenc"), None);
     }
 
     #[test]
