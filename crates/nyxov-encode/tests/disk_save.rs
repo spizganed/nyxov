@@ -63,7 +63,8 @@ fn disk_save_keeps_the_payloads_out_of_ram() {
     println!("payload {payload} MiB, RSS before {before} MiB, peak during save {peak} MiB");
     assert!(std::fs::metadata(&clip).unwrap().len() >= buf.bytes() as u64);
     assert!(
-        peak - before < payload / 2,
+        // The kernel counts in batches: without growth the peak may read lower.
+        peak.saturating_sub(before) < payload / 2,
         "peak {peak} MiB, before {before} MiB"
     );
 }
