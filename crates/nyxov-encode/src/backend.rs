@@ -232,7 +232,13 @@ pub fn nvenc_options(
             // set bit rate wins.
             let b = bitrate(rec);
             if let Some(q) = rec.target_quality.filter(|_| b.is_none()) {
-                o.push(("cq", q.to_string()));
+                // The scale of AV1 is 0 to 63 (0: automatic). We take it as
+                // even steps over the quantizer index, as OBS does.
+                let cq = match codec {
+                    Codec::Av1 => u32::from(AV1_QINDEX[q.min(51) as usize] / 4).max(1),
+                    Codec::H264 | Codec::Hevc => q,
+                };
+                o.push(("cq", cq.to_string()));
             }
             o.push(("b", b.clone().unwrap_or_else(|| "0".into())));
             if rc == RateControl::Vbr && b.is_none() {
@@ -591,6 +597,11 @@ mod tests {
         assert_eq!(get(&o, "bufsize"), Some("200M"));
         assert_eq!(get(&o, "multipass"), Some("qres"));
         assert_eq!(get(&o, "qp"), None);
+        for (q, cq) in [(20, "11"), (0, "1"), (51, "63")] {
+            p.recommended.target_quality = Some(q);
+            let o = nvenc_options(&p.recommended, Codec::Av1, 2).unwrap();
+            assert_eq!(get(&o, "cq"), Some(cq));
+        }
     }
 
     #[test]
