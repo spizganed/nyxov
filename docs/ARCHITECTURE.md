@@ -625,7 +625,8 @@ Delete moves the clip and selects the next one, or the one before it. The Clip p
 - It owns the decoder, the play clock, the transport, the editor (trim, audio mix, format), the running Save or Shrink job and the message.
 - It sends `StageEvent::Created` when a job made a clip and `StageEvent::Clip(ClipAction)` for the clip buttons of the inspector (star, copy, rename, show, delete).
 - It lists only the separate tracks of a clip: it drops a track titled "All" when separate app tracks exist (`playback::derived_all_tracks`).
-- The Audio Tracks list is a mixer: one card per track (name, mute, Always mute, 0 to 200 % slider), scrolling down.
+- The Audio Tracks list is a mixer: one line per track (name, mute, Always mute, 0 to 200 % slider). Censor, Crop and Playback speed follow below it. The panel scrolls in a low window; Save & Share stays in view.
+- The timeline is the seek bar: a click or a drag seeks, its ruler shows the time at the pointer, and it is a slider for the keyboard and screen readers. Only full screen has a thin seek bar.
 - Shift+F switches the output format.
 
 **Full screen** is a flag of `Stage`. F, the button at the right end of the transport or a double click on the picture turn it on. Escape leaves it before any other role, except an open dialog.
@@ -665,7 +666,7 @@ Enter or a click on a card shows the Clip page and opens a `Decoder` (one thread
 ### Edit a clip
 
 - A marker is a Matroska chapter. `Recording::mark` keeps the press time, and `StreamWriter::add_chapters` adds the chapters before the trailer of the file. The editor reads them in `clip_facts` and shows a tick for each. Save and Shrink write no chapters.
-- Opening a clip also starts a loader task (audio tracks, strip frames).
+- Opening a clip also starts a loader task: audio tracks, strip frames, then the waveform (`timeline::waveform`). The waveform is the loudness of the "All" track, or of all tracks when there is none, in 1200 bytes. The cache keeps it next to the strip frames.
 - I, O and the handles set the range at any frame time (no keyframe snap). A press on a handle keeps the grab offset, so the handle does not jump. The drag follows the pointer by its delta, also outside the strip (the strip canvas registers window mouse events while a handle is held).
 - Save runs `nyxov_encode::export` on the background executor and writes a new file next to the clip. Replace Original runs `export_replace` over the clip. Shrink sends `Request::Shrink` to the daemon.
 - A new file makes the app scan the folder and open it on the Clip page.

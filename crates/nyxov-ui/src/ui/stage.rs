@@ -708,7 +708,7 @@ impl Stage {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(Spinner::new().large().color(look.c(|p| p.focus))),
+                        .child(Spinner::new().large().color(look.c(|p| p.on_stage))),
                     "stage-loading-fade",
                     cx,
                 ))

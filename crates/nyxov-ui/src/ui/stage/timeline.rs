@@ -443,6 +443,8 @@ impl Stage {
             .left_0()
             .right_0()
             .h(size::WAVE)
+            // The edge of a kept part covers the last pixels.
+            .pb(size::RANGE_EDGE)
             .bg(look.c(|p| p.panel))
             .when(!wave.is_empty(), |el| {
                 let bars = canvas(
@@ -682,8 +684,8 @@ fn loudness(path: &Path, cancel: &AtomicBool) -> Result<Vec<u8>, ff::Error> {
     }
     let rms = |sum: &f64| (sum * per_sec).sqrt();
     let loudest = energy.iter().map(rms).fold(WAVE_FLOOR, f64::max);
-    // The square root lifts the quiet parts, closer to how loud they sound.
-    let value = |sum: &f64| ((rms(sum) / loudest).sqrt() * 255.0).round() as u8;
+    // The power lifts the quiet parts a little, or only the peaks would show.
+    let value = |sum: &f64| ((rms(sum) / loudest).powf(0.7) * 255.0).round() as u8;
     Ok(energy.iter().map(value).collect())
 }
 

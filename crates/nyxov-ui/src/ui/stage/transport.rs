@@ -394,19 +394,21 @@ impl Stage {
                         .when(self.looping, |b| b.text_color(look.accent()))
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_loop(cx))),
                 )
-                .child(
-                    tool("save-frame")
-                        .icon(Icon::new(Lucide::Camera))
-                        .tooltip(t("Save this frame as a PNG, without edits (P)"))
-                        .disabled(!ready)
-                        .on_click(cx.listener(|this, _, _, cx| this.save_frame(cx))),
-                )
             })
             .child(
                 h_flex()
                     .flex_shrink_0()
                     .ml_auto()
                     .gap(space::XS)
+                    .when(!self.fullscreen, |el| {
+                        el.child(
+                            tool("save-frame")
+                                .icon(Icon::new(Lucide::Camera))
+                                .tooltip(t("Save this frame as a PNG, without edits (P)"))
+                                .disabled(!ready)
+                                .on_click(cx.listener(|this, _, _, cx| this.save_frame(cx))),
+                        )
+                    })
                     .child(self.render_volume(look, cx))
                     .child(self.render_fullscreen_button(cx)),
             )

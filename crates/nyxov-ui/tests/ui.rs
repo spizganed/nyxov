@@ -1062,7 +1062,7 @@ async fn the_timeline_shows_a_waveform_only_with_sound(cx: &mut TestAppContext) 
                 let wave = app.read(cx).stage().read(cx).waveform();
                 let (quiet, loud) = wave.split_at(wave.len() / 2);
                 assert!(quiet[..quiet.len() - 50].iter().all(|v| *v < 40));
-                assert!(loud[50..loud.len() - 50].iter().all(|v| *v > 150));
+                assert!(loud[50..loud.len() - 50].iter().all(|v| *v > 130));
             });
             // The next open reads it from the cache.
             let files = std::fs::read_dir(cache.path().join("strip")).unwrap();
