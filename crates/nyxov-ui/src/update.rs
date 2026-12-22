@@ -73,7 +73,9 @@ impl UpdateMode {
 }
 
 /// The AUR `PKGBUILD` sets `NYXOV_PACKAGE=aur` in `build()`.
-const AUR: bool = matches!(option_env!("NYXOV_PACKAGE"), Some("aur"));
+fn from_aur() -> bool {
+    option_env!("NYXOV_PACKAGE") == Some("aur")
+}
 
 /// How this copy of Nyxov was installed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -177,7 +179,7 @@ impl InstallKind {
         match self {
             Self::AppImage(_) | Self::Tarball(_) | Self::WindowsInstaller(_) => None,
             Self::Flatpak => Some(t("Update with Flathub or your software center.")),
-            Self::Package if AUR => Some(t("To update, use your AUR helper.")),
+            Self::Package if from_aur() => Some(t("To update, use your AUR helper.")),
             // Our deb, rpm and PKGBUILD are not in a distro repository, so
             // the system updater never sees them.
             Self::Package | Self::Other => Some(t(
@@ -189,7 +191,7 @@ impl InstallKind {
     /// The terminal command that installs `release` over a system package
     /// (deb, rpm or PKGBUILD), which the app cannot replace itself.
     pub fn update_command(&self, release: &Release) -> Option<String> {
-        if *self != Self::Package || AUR {
+        if *self != Self::Package || from_aur() {
             return None;
         }
         // Read once: the update dialog and About call this on every render.
