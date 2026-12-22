@@ -114,6 +114,13 @@ fn run(cmd: Cmd) -> Result<(), String> {
             RecordArg::Stop => RecordAction::Stop,
             RecordArg::Toggle => RecordAction::Toggle,
         }),
+        Cmd::Shrink { file, target } if fits(&file, target) => {
+            // As in the app. A second encode would only cost quality and
+            // can make the file bigger.
+            eprintln!("nyxov: the clip is already under {target} MB, nothing to do");
+            println!("{}", file.display());
+            return Ok(());
+        }
         Cmd::Shrink { file, target } => Request::Shrink {
             // The daemon has its own working directory.
             input: std::path::absolute(&file).map_err(|e| format!("{}: {e}", file.display()))?,
@@ -148,6 +155,13 @@ fn run(cmd: Cmd) -> Result<(), String> {
             Err("unexpected answer from the daemon".into())
         }
     }
+}
+
+/// True for a file of at most `target` MB (10^6 bytes). A missing file is
+/// the daemon's error.
+fn fits(file: &Path, target: u32) -> bool {
+    file.metadata()
+        .is_ok_and(|m| m.is_file() && m.len() <= u64::from(target) * 1_000_000)
 }
 
 fn send(req: &Request) -> Result<Response, String> {
@@ -277,6 +291,16 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(2));
         server.join().unwrap();
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_clip_under_the_target_is_left_alone() {
+        let path = std::env::temp_dir().join(format!("nyxov-cli-fits-{}", std::process::id()));
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_len(5_000_000).unwrap();
+        assert!(fits(&path, 5) && !fits(&path, 4));
+        std::fs::remove_file(&path).unwrap();
+        assert!(!fits(&path, 5), "no file");
     }
 
     #[test]

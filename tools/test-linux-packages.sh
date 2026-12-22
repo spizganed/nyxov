@@ -6,7 +6,7 @@
 #   The bundle gives ffprobe (tools/ffprobe) for the clip checks.
 # Per image and artifact: install it with its runtime libraries only, check
 # that ldd -r finds every library and symbol, start `nyxov-daemon --synthetic --headless`,
-# save a clip (h264 + opus tracks, > 5 s), shrink it to <= 5 MB and run
+# save a clip (h264 + opus tracks, > 5 s), shrink it to <= 3 MB and run
 # `nyxov doctor`. Prints one RESULT line per run and a table at the end.
 set -uo pipefail
 
@@ -74,10 +74,10 @@ if [ "${1:-}" = --inside ]; then
   # One video track, one or two audio tracks (desktop, microphone).
   [[ $codecs =~ ^h264\+(opus\+)+$ ]] || fail "codecs $codecs"
   awk "BEGIN { exit !($dur > 5) }" || fail "duration $dur"
-  small=$(timeout 300 "${CLI[@]}" shrink "$clip" --target 5 2>&1 | tail -1)
+  small=$(timeout 300 "${CLI[@]}" shrink "$clip" --target 3 2>&1 | tail -1)
   [ -f "$small" ] || { tail /tmp/daemon.log; fail "shrink: $small"; }
   size=$(stat -c %s "$small")
-  [ "$size" -le 5000000 ] || fail "shrink size $size"
+  [ "$size" -le 3000000 ] || fail "shrink size $size"
   timeout 60 "${CLI[@]}" doctor > /tmp/doctor.txt 2>&1
   drc=$?
   if [ $drc -ge 124 ] || grep -q 'error while loading shared libraries' /tmp/doctor.txt; then
