@@ -135,7 +135,7 @@ In a terminal: `nyxov clip --last 30`.
 
 ### Can I mark a moment in a long recording?
 
-Yes (from the next release on, not tested yet). Set a **Marker key** in Settings > Clips & Hotkeys and press it during a full recording, or run `nyxov marker`. The editor shows a tick for each marker, and `N` and `Shift+N` jump to the next and the previous one. A saved edit has no markers.
+Yes, from the next release on. Set a **Marker key** in Settings > Clips & Hotkeys and press it during a full recording, or run `nyxov marker`. The editor shows a tick for each marker, and `N` and `Shift+N` jump to the next and the previous one. A saved edit has no markers. On Windows the NVIDIA App already uses `Alt+F9`, so pick another key.
 
 ### Why are clips MP4 and recordings MKV?
 
@@ -163,7 +163,7 @@ There is also a notification for each saved clip, off by default: **Desktop noti
 
 ### Can I go through my new clips quickly?
 
-Yes (from the next release on, not tested yet). Turn on **Review new clips** in Settings > Clips & Hotkeys. The library then shows **Review** when there are new clips. It plays them one by one: Enter keeps a clip, B stars it, Del moves it to the Trash (Ctrl+Z brings it back).
+Yes, from the next release on. Turn on **Review new clips** in Settings > Clips & Hotkeys. The library then shows **Review** when there are new clips. It plays them one by one: Enter keeps a clip, B stars it, Del moves it to the Trash (Ctrl+Z brings it back).
 
 ### Can Nyxov save clips on kills, or name clips after the game event?
 
@@ -214,7 +214,7 @@ From a terminal: `nyxov shrink clip.mkv --target 25`.
 
 ### Can I export a GIF?
 
-Yes (from the next release on, not tested yet). Trim the clip to 15 seconds or less, open **Save & Share** and pick **GIF** as the format. A GIF has no sound and is often bigger than an MP4 of the same part.
+Yes, from the next release on. Trim the clip to 15 seconds or less, open **Save & Share** and pick **GIF** as the format. A GIF has no sound and is often bigger than an MP4 of the same part.
 
 ## 5. Performance and your games
 
@@ -240,15 +240,18 @@ This is one PC and one game at 1080p. AMD, Intel, 1440p and 4K are not measured 
 
 Against OBS, Nyxov costs the same FPS on Windows and less on Linux, with less CPU and memory on both. The numbers are in [the table above](#does-it-slow-my-game).
 
-We measured the others only in an older round, in Valorant on Windows:
+All five on Windows, in Counter-Strike 2, in the tray, at about the same bit rate:
 
-| Recorder | FPS cost | CPU (of one core) | Memory |
-| --- | ---: | ---: | ---: |
-| Medal.tv | -5.9 % | 27 % | 1525 MB |
-| NVIDIA App | -6.7 % | 6 % | 892 MB |
-| SteelSeries GG Moments | -18.2 % | 12 % | 1897 MB |
+| Recorder | FPS cost | CPU (of one core) | Memory | Video memory |
+| --- | ---: | ---: | ---: | ---: |
+| **Nyxov** (0.3 pre-release) | -8.0 % | 5 % | 364 MB | 144 MB |
+| OBS Studio | -8.3 % | 11 % | 488 MB | 217 MB |
+| NVIDIA App | -7.1 % | 9 % | 679 MB | 602 MB |
+| SteelSeries GG Moments | -8 to -14 % | 11 % | 1213 MB | 263 MB |
+| Medal.tv | -13.6 % | 20 % | 1165 MB | 264 MB |
 
-Another game, other settings: do not compare these directly with the table above.
+- The NVIDIA App costs about 1 % less FPS than Nyxov. It records H.264 on our card, the others except GG record HEVC.
+- Settings, open windows and clips: [benchmarks](docs/BENCHMARKS.md#five-recorders-windows-11-cs2).
 
 ### What is the NVIDIA profile file Nyxov writes on Linux?
 

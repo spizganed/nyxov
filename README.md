@@ -100,21 +100,27 @@ New on `main`, in the next release:
 
 ## Benchmarks
 
-Recording is never free. This is what it costs in Counter-Strike 2, next to OBS with the same settings:
+Recording is never free. This is what it costs in Counter-Strike 2, with every app in the tray:
 
-| | FPS lost | CPU, share of one core | Memory |
+| Windows 11 | FPS lost | CPU, share of one core | Memory | Video memory |
+| --- | ---: | ---: | ---: | ---: |
+| **Nyxov** | 8.0 % | 5 % | 364 MB | 144 MB |
+| NVIDIA App | 7.1 % | 9 % | 679 MB | 602 MB |
+| OBS Studio | 8.3 % | 11 % | 488 MB | 217 MB |
+| SteelSeries GG | 8 to 14 % | 11 % | 1213 MB | 263 MB |
+| Medal | 13.6 % | 20 % | 1165 MB | 264 MB |
+
+| Linux | FPS lost | CPU, share of one core | Memory |
 | --- | ---: | ---: | ---: |
-| **Nyxov on Linux** | 10.0 % | 5 % | 389 MB |
-| OBS on Linux | 15.0 % | 46 % | 590 MB |
-| **Nyxov on Windows 11** | 8.7 % | 4-5 % | 472 MB |
-| OBS on Windows 11 | 9.2 % | 12 % | 544 MB |
+| **Nyxov** | 10.0 % | 5 % | 389 MB |
+| OBS Studio | 15.0 % | 46 % | 590 MB |
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/charts/recorder-cpu-dark.svg">
-  <img src="docs/media/charts/recorder-cpu-light.svg" alt="CPU use of the recorder: on Linux Nyxov 5 %, OBS 46 %. On Windows 11 Nyxov 4 to 5 %, OBS 12 %." width="720">
+  <img src="docs/media/charts/recorder-cpu-light.svg" alt="CPU use of the recorder: on Linux Nyxov 5 %, OBS 46 %. On Windows 11 Nyxov 5 %, NVIDIA App 9 %, OBS 11 %, SteelSeries GG 11 %, Medal 20 %." width="720">
 </picture>
 
-One PC (Ryzen 5 5600X, RTX 2060, 1080p), Nyxov 0.2.0 and OBS 33, both in the tray. The FPS difference on Windows is a tie. The open Nyxov window adds about 120 MB on Windows and is gone when you close it.
+One PC (Ryzen 5 5600X, RTX 2060, 1080p). Windows: a pre-release build of Nyxov 0.3, all apps at 25 Mbit/s (SteelSeries GG at 21, it has no such setting). The NVIDIA App loses about 1 % less FPS than Nyxov, OBS and Nyxov are a tie. Linux: Nyxov 0.2.0 and OBS 33 with the same settings; the other three do not run there.
 
 [All numbers and how we measure](docs/BENCHMARKS.md) · [What we optimized, and what did not work](docs/OPTIMIZATIONS.md)
 

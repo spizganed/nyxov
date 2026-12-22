@@ -178,24 +178,26 @@ def render_grouped_bars(
 
 
 def site_block(data: dict) -> str:
-    """The bars of the site: Nyxov against OBS, one panel per system."""
+    """The bars of the site: every recorder we measured, one panel per system."""
     metrics = [
-        ("FPS lost", lambda r: abs(r["fps_cost_pct"]), lambda r: f'{abs(r["fps_cost_pct"]):.1f} %'),
+        ("FPS lost", lambda r: abs(r["fps_cost_pct"]), lambda r: r.get("fps_label") or f'{abs(r["fps_cost_pct"]):.1f} %'),
         ("CPU, share of one core", lambda r: r["cpu_pct"], lambda r: r["cpu_label"].replace("%", " %")),
         ("Memory", lambda r: r["ram_mb"], lambda r: f'{r["ram_mb"]} MB'),
+        ("Video memory", lambda r: r["vram_mb"], lambda r: f'{r["vram_mb"]} MB'),
     ]
     out = ['<div class="panels">']
     for group, name in (("linux_cs2", "Linux"), ("windows_cs2", "Windows 11")):
         g = data[group]
         out.append(f'<div class="panel"><h3>{name}</h3>')
         for title, value, label in metrics:
+            if title == "Video memory" and "vram_mb" not in g["rows"][0]:
+                continue
             top = max(value(r) for r in g["rows"])
             out.append(f'<p class="metric">{title}</p><dl class="bars">')
             for r in g["rows"]:
                 me = ' class="me"' if r["is_nyxov"] else ""
-                who = "Nyxov" if r["is_nyxov"] else "OBS"
                 out.append(
-                    f'<div{me}><dt>{who}</dt><dd><i style="width:{100 * value(r) / top:.0f}%"></i></dd>'
+                    f'<div{me}><dt>{r["short"]}</dt><dd><i style="width:{100 * value(r) / top:.0f}%"></i></dd>'
                     f"<dd>{label(r)}</dd></div>"
                 )
             out.append("</dl>")
@@ -225,7 +227,7 @@ def main() -> None:
             max_val=50.0,
             ticks=[0, 10, 20, 30, 40, 50],
             tick_fmt=lambda v: f"{v:.0f}%",
-            footnote="Same settings for both, both in the tray.",
+            footnote="All in the tray. Linux: same settings for both. Windows: 25 Mbit/s for all, GG 21.",
         )
         (OUT_DOCS / f"recorder-cpu-{theme}.svg").write_text(svg, encoding="utf-8")
 
