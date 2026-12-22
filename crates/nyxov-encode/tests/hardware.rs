@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Instant;
 
-use common::{nv12_frame, probe};
+use common::{decoded_frames, nv12_frame, probe};
 use nyxov_core::{GpuProfile, ProfileSet, Vendor};
 use nyxov_encode::{
     BackendPreference, Container, Encoder, PixelFormat, Plane, ReplayBuffer, ShrinkError,
@@ -171,24 +171,6 @@ fn probe_video(path: &Path) -> (String, u64, u64, bool) {
     )
 }
 
-/// Decode the video stream without errors. Returns the number of frames.
-/// A shrunk MP4 with B-frames gives one less than it holds: its edit list
-/// hides the last frame.
-fn decoded_frames(path: &Path) -> u32 {
-    let out = Command::new("ffprobe")
-        .args(["-v", "error", "-select_streams", "v:0", "-count_frames"])
-        .args(["-show_entries", "stream=nb_read_frames", "-of", "csv=p=0"])
-        .arg(path)
-        .output()
-        .expect("ffprobe runs");
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(out.status.success() && err.is_empty(), "{err}");
-    String::from_utf8_lossy(&out.stdout)
-        .trim()
-        .parse()
-        .expect("frame count")
-}
-
 fn encode_and_save(format: PixelFormat) {
     let expect = match turing().recommended.codec.as_str() {
         "hevc" => ("hevc_nvenc", "hevc"),
@@ -261,7 +243,7 @@ fn turing_shrinks_to_targets() {
             "{w}x{h}"
         );
         println!("  output codec {codec} {w}x{h}");
-        assert_eq!(decoded_frames(&out), SECONDS * FPS - 1);
+        assert_eq!(decoded_frames(&out), SECONDS * FPS);
         let (dur, _) = probe(&out);
         assert!((dur - f64::from(SECONDS)).abs() <= 0.1, "duration {dur}");
     }
@@ -275,7 +257,7 @@ fn turing_shrinks_to_targets() {
     ];
     let r = shrink(&src, &out, &opts, &mut |_| {}, &AtomicBool::new(false)).expect("shrink");
     assert!(r.encoder.contains("nvenc"), "encoder {}", r.encoder);
-    assert_eq!(decoded_frames(&out), 3 * FPS - 1);
+    assert_eq!(decoded_frames(&out), 3 * FPS);
     let (dur, _) = probe(&out);
     assert!((dur - 3.0).abs() <= 0.1, "duration {dur}");
 
@@ -285,7 +267,7 @@ fn turing_shrinks_to_targets() {
     let r = shrink(&src, &out, &opts, &mut stop, &cancel);
     assert!(matches!(r, Err(ShrinkError::Cancelled)), "{r:?}");
     shrink(&src, &out, &opts, &mut |_| {}, &AtomicBool::new(false)).expect("shrink again");
-    assert_eq!(decoded_frames(&out), 3 * FPS - 1);
+    assert_eq!(decoded_frames(&out), 3 * FPS);
 }
 
 #[test]

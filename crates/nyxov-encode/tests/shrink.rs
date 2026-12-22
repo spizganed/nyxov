@@ -126,6 +126,7 @@ fn shrink_to_one_mb() {
     let (dur, codecs) = probe(&out);
     assert!((dur - f64::from(SECONDS)).abs() <= 0.2, "duration {dur}");
     assert_eq!(codecs, ["h264", "aac"]);
+    assert_eq!(decoded_frames(&out), SECONDS * FPS);
     assert_eq!(audio_titles(&out), [Some("All".into())]);
 
     assert!(seen.windows(2).all(|w| w[0] <= w[1]), "not monotonic");

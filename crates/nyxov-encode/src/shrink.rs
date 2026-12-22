@@ -1203,12 +1203,18 @@ impl<'a> VideoPipe<'a> {
 
     fn drain_enc(&mut self, out: &mut Option<Out>) -> Result<(), EncodeError> {
         let mut pkt = ff::Packet::empty();
+        // SAFETY: `enc` owns a valid, open codec context.
+        let frame_time = unsafe { Rational::from((*self.enc.as_ptr()).framerate) }.invert();
         loop {
             match self.enc.receive_packet(&mut pkt) {
                 Ok(()) => {
                     if let Some(o) = out {
                         pkt.set_stream(self.out_index);
                         pkt.rescale_ts(ENC_TB, o.tb[self.out_index]);
+                        // The frames have no duration in `ENC_TB`. Without
+                        // one, the MP4 edit list ends at the start of the
+                        // last frame and players skip it.
+                        pkt.set_duration(1.rescale(frame_time, o.tb[self.out_index]));
                         let mut dts = pkt.dts().unwrap_or(0).max(0);
                         if let Some(prev) = self.last_dts
                             && dts <= prev

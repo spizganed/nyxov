@@ -125,6 +125,23 @@ pub fn probe(path: &Path) -> (f64, Vec<String>) {
     (dur, codecs)
 }
 
+/// Decode the video stream without errors. Returns the number of frames that
+/// a player shows (the MP4 edit list can hide some).
+pub fn decoded_frames(path: &Path) -> u32 {
+    let out = std::process::Command::new("ffprobe")
+        .args(["-v", "error", "-select_streams", "v:0", "-count_frames"])
+        .args(["-show_entries", "stream=nb_read_frames", "-of", "csv=p=0"])
+        .arg(path)
+        .output()
+        .expect("ffprobe runs");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success() && err.is_empty(), "{err}");
+    String::from_utf8_lossy(&out.stdout)
+        .trim()
+        .parse()
+        .expect("frame count")
+}
+
 /// A short software AV1 clip of coded size `w` x `h` whose last `pad` rows
 /// are padding. The stream parameters carry the crop, as `av1_vaapi` does.
 pub fn av1_padded_clip(w: u32, h: u32, pad: u32) -> (ReplayBuffer, StreamParams) {
