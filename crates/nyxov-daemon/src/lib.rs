@@ -1431,27 +1431,6 @@ fn run_start<T: Send + 'static>(
     result
 }
 
-/// Lock `<socket>.lock` next to the socket so only one daemon runs on
-/// it. Take it before [`bind`]: its stale check, remove and bind are not
-/// atomic. Keep the file open while the daemon runs; the lock ends when
-/// it closes. `AddrInUse` when another daemon holds it.
-pub fn lock_instance(socket: &Path) -> io::Result<std::fs::File> {
-    ipc::prepare_socket_dir(socket)?;
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(socket.with_extension("lock"))?;
-    match file.try_lock() {
-        Ok(()) => Ok(file),
-        Err(std::fs::TryLockError::WouldBlock) => Err(io::Error::new(
-            io::ErrorKind::AddrInUse,
-            format!("a daemon already runs on {}", socket.display()),
-        )),
-        Err(std::fs::TryLockError::Error(e)) => Err(e),
-    }
-}
-
 /// Bind the socket at `path`. Remove a stale socket file first.
 /// Fail if a daemon answers on the path.
 pub fn bind(path: &Path) -> io::Result<IpcListener> {
@@ -1933,11 +1912,11 @@ mod tests {
     fn a_second_instance_lock_fails_until_the_first_ends() {
         let tmp = tempfile::tempdir().unwrap();
         let sock = tmp.path().join("run").join("daemon.sock");
-        let first = lock_instance(&sock).unwrap();
-        let err = lock_instance(&sock).unwrap_err();
+        let first = ipc::lock_instance(&sock).unwrap();
+        let err = ipc::lock_instance(&sock).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::AddrInUse);
         drop(first);
-        lock_instance(&sock).unwrap();
+        ipc::lock_instance(&sock).unwrap();
     }
 
     #[test]

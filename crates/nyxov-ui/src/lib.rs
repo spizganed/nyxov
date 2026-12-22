@@ -11,6 +11,8 @@ pub mod daemon;
 pub mod edit;
 pub mod files;
 pub mod fonts;
+#[cfg(target_os = "linux")]
+pub mod handover;
 pub mod i18n;
 pub mod library;
 pub mod media;

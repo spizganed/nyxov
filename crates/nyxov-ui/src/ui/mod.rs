@@ -147,6 +147,9 @@ pub struct AppOptions {
     /// Poll the daemon and the clip folder. Off in tests.
     pub background: bool,
     pub open: Option<PathBuf>,
+    /// Calls of later starts of the app (`handover`).
+    #[cfg(target_os = "linux")]
+    pub handover: Option<async_channel::Receiver<crate::handover::Call>>,
     pub bench: Option<Duration>,
     /// `--bench-library`: measure the clip library and quit.
     pub bench_library: bool,
@@ -182,6 +185,8 @@ impl AppOptions {
             prefs_path: Some(prefs_path),
             background: true,
             open: None,
+            #[cfg(target_os = "linux")]
+            handover: None,
             bench: None,
             bench_library: false,
             install: InstallKind::detect_here(),

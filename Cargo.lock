@@ -5196,6 +5196,7 @@ dependencies = [
  "clap",
  "crossbeam-channel",
  "futures-util",
+ "ksni",
  "libc",
  "log",
  "notify-rust",
@@ -5250,6 +5251,7 @@ dependencies = [
  "nyxov-core",
  "nyxov-encode",
  "pipewire",
+ "raw-window-handle",
  "ring",
  "rodio",
  "rustls",
@@ -5259,8 +5261,11 @@ dependencies = [
  "toml 0.8.23",
  "trash",
  "ureq",
+ "wayland-client",
+ "wayland-protocols",
  "windows 0.62.2",
  "winresource",
+ "x11rb",
  "zbus 5.19.0",
 ]
 

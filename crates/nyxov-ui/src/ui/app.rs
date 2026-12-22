@@ -493,6 +493,26 @@ impl NyxovApp {
                 }
             }));
         }
+        #[cfg(target_os = "linux")]
+        if let Some(calls) = opts.handover.clone() {
+            tasks.push(cx.spawn_in(window, async move |this, cx| {
+                while let Ok(call) = calls.recv().await {
+                    let shown = this.update_in(cx, |this, window, cx| {
+                        if let Some(path) = &call.message.open {
+                            if this.screen == Screen::Settings {
+                                this.close_setup(window, cx);
+                            }
+                            this.open_path(path, cx);
+                        }
+                        crate::handover::activate(window, call.message.token.as_deref());
+                    });
+                    if shown.is_err() {
+                        return;
+                    }
+                    call.done();
+                }
+            }));
+        }
         let mut app = Self {
             prefs: opts.prefs.clone(),
             focus,

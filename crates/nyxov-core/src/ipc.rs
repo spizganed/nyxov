@@ -604,6 +604,27 @@ pub fn prepare_socket_dir(socket: &Path) -> io::Result<()> {
     }
 }
 
+/// Lock `<socket>.lock` next to the socket so only one process serves it.
+/// Take it before the bind: a stale check, remove and bind are not atomic.
+/// Keep the file open while the process serves; the lock ends when it
+/// closes. `AddrInUse` when another process holds it.
+pub fn lock_instance(socket: &Path) -> io::Result<std::fs::File> {
+    prepare_socket_dir(socket)?;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(socket.with_extension("lock"))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => Err(io::Error::new(
+            io::ErrorKind::AddrInUse,
+            format!("another instance already runs on {}", socket.display()),
+        )),
+        Err(std::fs::TryLockError::Error(e)) => Err(e),
+    }
+}
+
 #[cfg(unix)]
 fn check_dir_owner(owner_uid: u32, expected_uid: u32, dir: &Path) -> io::Result<()> {
     if owner_uid != expected_uid {

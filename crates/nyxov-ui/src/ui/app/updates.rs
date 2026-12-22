@@ -103,6 +103,11 @@ impl NyxovApp {
         let Some(program) = self.opts.install.restart_program() else {
             return;
         };
+        // The new app must open its own window, not call this one.
+        #[cfg(target_os = "linux")]
+        if let Some(calls) = &self.opts.handover {
+            calls.close();
+        }
         let socket = self.opts.socket.clone();
         let daemon_up = matches!(self.daemon, DaemonState::Running(_));
         let appimage = matches!(self.opts.install, update::InstallKind::AppImage(_));

@@ -76,6 +76,15 @@ fn main() -> ExitCode {
     if opts.bench.is_none() && !opts.bench_library && focus_running_instance() {
         return ExitCode::SUCCESS;
     }
+    #[cfg(target_os = "linux")]
+    if opts.bench.is_none() && !opts.bench_library {
+        use nyxov_ui::handover::{self, Start};
+        match handover::start(&handover::socket_path(), &handover::Message::new(&opts)) {
+            Start::First(calls) => opts.handover = Some(calls),
+            Start::HandedOver => return ExitCode::SUCCESS,
+            Start::Alone => {}
+        }
+    }
     let _crash_marker = nyxov_core::crash::begin("nyxov-ui");
     nyxov_core::logger::allow_rotation();
     nyxov_ui::run(opts);

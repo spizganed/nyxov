@@ -96,6 +96,15 @@ pub fn spawn(daemon: &Arc<Daemon>) {
     }
 }
 
+/// The Wayland activation token of the tray event that runs now, so the UI
+/// may take the focus. Only valid inside a tray or menu event handler.
+fn activation_token() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    return ksni::current_xdg_activation_token();
+    #[cfg(not(target_os = "linux"))]
+    None
+}
+
 /// The UI binary next to this one, else the name for a `PATH` lookup.
 fn ui_program() -> std::path::PathBuf {
     #[cfg(windows)]
@@ -110,14 +119,23 @@ fn ui_program() -> std::path::PathBuf {
     sibling.unwrap_or_else(|| UI_BIN.into())
 }
 
-fn spawn_ui() {
+fn spawn_ui(token: Option<String>) {
     let program = ui_program();
     let unix_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
-    log::info!("startup: tray spawns nyxov-ui at unix {unix_ms} ms");
+    log::info!(
+        "startup: tray spawns nyxov-ui at unix {unix_ms} ms (activation token: {})",
+        token.is_some()
+    );
     let what = program.display().to_string();
-    match Command::new(&program).spawn() {
+    let mut cmd = Command::new(&program);
+    // Never the used token of the app that started this daemon.
+    cmd.env_remove("XDG_ACTIVATION_TOKEN");
+    if let Some(token) = token {
+        cmd.env("XDG_ACTIVATION_TOKEN", token);
+    }
+    match cmd.spawn() {
         Ok(mut child) => {
             let r = std::thread::Builder::new()
                 .name("nyxov-reap".into())
@@ -245,9 +263,14 @@ fn run(daemon: &Arc<Daemon>) {
             ..
         } = ev
         {
-            spawn_ui();
+            spawn_ui(activation_token());
         }
     }));
+    // The token exists only inside the handler, so it travels with the event.
+    let (menu_tx, events) = crossbeam_channel::unbounded();
+    MenuEvent::set_event_handler(Some(Arc::new(move |ev| {
+        let _ = menu_tx.send((ev, activation_token()));
+    })));
     let tray = match builder.build() {
         Ok(t) => t,
         Err(e) => {
@@ -257,13 +280,12 @@ fn run(daemon: &Arc<Daemon>) {
     };
     log::info!("tray: ready");
     std::thread::spawn(|| prefetch(&ui_program()));
-    let events = MenuEvent::receiver();
     let mut last: Option<StatusInfo> = None;
     let mut next_update = Instant::now();
     while !daemon.stop_flag().load(Ordering::Relaxed) {
         #[cfg(target_os = "windows")]
         pump_win32_messages();
-        if let Ok(ev) = events.recv_timeout(POLL) {
+        if let Ok((ev, token)) = events.recv_timeout(POLL) {
             let id = ev.id();
             if id == save.id() {
                 let d = Arc::clone(daemon);
@@ -286,7 +308,7 @@ fn run(daemon: &Arc<Daemon>) {
                 });
                 next_update = Instant::now();
             } else if id == ui.id() {
-                spawn_ui();
+                spawn_ui(token);
             } else if id == folder.id() {
                 open_folder(&daemon.save_dir());
             } else if id == quit.id() {

@@ -6,9 +6,9 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use clap::Parser;
-use nyxov_core::Config;
+use nyxov_core::{Config, ipc};
 use nyxov_daemon::pipeline::SyntheticVideo;
-use nyxov_daemon::{Daemon, Options, bind, lock_instance, run};
+use nyxov_daemon::{Daemon, Options, bind, run};
 
 #[derive(Parser)]
 #[command(name = "nyxov-daemon", version, about = "Nyxov replay buffer daemon")]
@@ -111,7 +111,7 @@ fn main() -> ExitCode {
     log::info!("config: {config:?}");
     let path = args.socket.unwrap_or_else(nyxov_core::ipc::socket_path);
     // The lock lives until exit (or the restart below).
-    let mut bound = lock_instance(&path).and_then(|lock| bind(&path).map(|l| (lock, l)));
+    let mut bound = ipc::lock_instance(&path).and_then(|lock| bind(&path).map(|l| (lock, l)));
     // An older daemon (another protocol version) is stopped; the same
     // version is a second starter and stays alone.
     if bound
@@ -121,7 +121,7 @@ fn main() -> ExitCode {
     {
         log::info!("stopped an outdated daemon");
         for _ in 0..20 {
-            bound = lock_instance(&path).and_then(|lock| bind(&path).map(|l| (lock, l)));
+            bound = ipc::lock_instance(&path).and_then(|lock| bind(&path).map(|l| (lock, l)));
             if bound.is_ok() {
                 break;
             }

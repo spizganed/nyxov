@@ -37,6 +37,8 @@ fn options(save_dir: &Path, cache: &Path) -> AppOptions {
         prefs: Prefs::default(),
         background: false,
         open: None,
+        #[cfg(target_os = "linux")]
+        handover: None,
         bench: None,
         bench_library: false,
         install: InstallKind::Other,
