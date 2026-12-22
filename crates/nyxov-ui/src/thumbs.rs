@@ -110,6 +110,12 @@ pub fn strip_paths(dir: &Path, clip: &Clip, count: usize) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Cache file of the waveform of a clip, next to its strip.
+pub fn wave_path(dir: &Path, clip: &Clip) -> PathBuf {
+    let name = cache_path(dir, clip).with_extension("wave");
+    dir.join("strip").join(name.file_name().unwrap_or_default())
+}
+
 /// Delete cache files of clips that are not in `clips` (deleted or changed
 /// files). It blocks and only touches names that start with a 16-digit hex key.
 pub fn prune(dir: &Path, clips: &[Clip]) {

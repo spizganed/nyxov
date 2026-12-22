@@ -1,6 +1,6 @@
 //! The timeline under the transport: the time ruler and the filmstrip
 //! with the kept parts, the accent In and Out handles, the playhead and
-//! the audio waveform along the bottom.
+//! the audio waveform under the pictures.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,12 +12,13 @@ use gpui_kit::component::button::Button;
 use gpui_kit::component::{IconName, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, CursorStyle, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement, Pixels, StatefulInteractiveElement,
-    Styled, StyledImage, canvas, div, img, relative,
+    AnyElement, App, Bounds, Context, CursorStyle, InteractiveElement, IntoElement, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement, Pixels,
+    StatefulInteractiveElement, Styled, StyledImage, canvas, div, fill, img, point, px, relative,
+    rems,
 };
 
-use super::{LivePart, Stage, reveal, tick_steps};
+use super::{LivePart, Load, Stage, reveal, tick_steps};
 use crate::edit::{self, DragMode, Handle};
 use crate::i18n::t;
 use crate::library::format_duration;
@@ -26,10 +27,16 @@ use crate::ui::widgets::Eased;
 
 /// Pointer travel in pixels before a press on a kept part slides it.
 const MOVE_SLOP: f32 = 3.0;
-/// Bars of the waveform.
-pub(super) const WAVE_BARS: usize = 200;
-/// Share of the filmstrip height the loudest bar takes.
-const WAVE_HEIGHT: f32 = 0.35;
+/// Loudness values of a clip: enough for a bar every `WAVE_STEP` on a 4K
+/// screen.
+pub(super) const WAVE_VALUES: usize = 1200;
+/// Width of a waveform bar with its gap.
+const WAVE_STEP: Pixels = px(3.);
+/// Sample frames that are measured together (0.7 ms at 48 kHz).
+const WAVE_CHUNK: usize = 32;
+/// The bars are relative to the loudest part, but near silence (-50 dB) is
+/// not blown up.
+const WAVE_FLOOR: f64 = 0.003;
 
 impl Stage {
     /// The fraction of the strip under `x`, not clamped.
@@ -197,23 +204,11 @@ impl Stage {
                 None => cell.bg(look.c(|p| p.hover)),
             }
         });
-        // The waveform: one bar per slice, from the bottom up.
-        let wave = (!ed.wave.is_empty()).then(|| {
-            let bar = look.c(|p| p.on_stage).opacity(0.45);
-            h_flex()
-                .id("waveform")
-                .absolute()
-                .left_0()
-                .right_0()
-                .bottom_0()
-                .h(relative(WAVE_HEIGHT))
-                .items_end()
-                .children(
-                    ed.wave
-                        .iter()
-                        .map(move |&v| div().flex_1().h(relative(v.clamp(0.02, 1.0))).bg(bar)),
-                )
-        });
+        let sound = match &ed.facts {
+            Load::Loading => true,
+            Load::Ready(facts) => !facts.audio.is_empty(),
+            Load::Failed(_) => false,
+        };
         let handle = |id: &'static str, left: bool| {
             let grip = div().w(size::HAIRLINE).h(size::GRIP_H).bg(look.on_accent());
             let hovered = self.handle_hover == Some(left);
@@ -354,14 +349,20 @@ impl Stage {
                 .size_full(),
             )
             .child(reveal(
-                h_flex().size_full().children(frames),
+                h_flex()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .bottom(if sound { size::WAVE } else { rems(0.) })
+                    .children(frames),
                 (
                     "strip-frames",
                     (self.editor_seq * 2 + u64::from(loaded)) as usize,
                 ),
                 cx,
             ))
-            .children(wave)
+            .children(sound.then(|| self.render_wave(look, cx)))
             .when(ready, |el| {
                 el.children(gaps.into_iter().map(|(ga, gb)| {
                     div()
@@ -428,6 +429,47 @@ impl Stage {
             .child(self.render_ruler(ready, look, cx))
             .child(strip)
             .into_any_element()
+    }
+
+    /// The loudness of the clip under the pictures, so shots and shouts show.
+    fn render_wave(&self, look: &Look, cx: &App) -> impl IntoElement {
+        let wave = self.editor.as_ref().map(|ed| ed.wave.clone());
+        let wave = wave.unwrap_or_default();
+        let bar = look.c(|p| p.text_muted);
+        div()
+            .id("waveform")
+            .absolute()
+            .bottom_0()
+            .left_0()
+            .right_0()
+            .h(size::WAVE)
+            .bg(look.c(|p| p.panel))
+            .when(!wave.is_empty(), |el| {
+                let bars = canvas(
+                    |_, _, _| (),
+                    move |b, (), window, _| {
+                        let count = (b.size.width / WAVE_STEP) as usize;
+                        for n in 0..count {
+                            // The loudest value under the bar.
+                            let from = n * wave.len() / count;
+                            let to = ((n + 1) * wave.len() / count).max(from + 1);
+                            let level = wave[from..to].iter().max().copied().unwrap_or(0);
+                            let height =
+                                (b.size.height * (f32::from(level) / 255.0)).max(size::HAIRLINE);
+                            let at = point(b.left() + WAVE_STEP * n as f32, b.bottom() - height);
+                            let size = gpui_kit::size(WAVE_STEP - size::HAIRLINE, height);
+                            window.paint_quad(fill(Bounds::new(at, size), bar));
+                        }
+                    },
+                )
+                .size_full();
+                el.child(reveal(
+                    div().size_full().child(bars),
+                    ("waveform-bars", self.editor_seq as usize),
+                    cx,
+                ))
+            })
+            .test_support()
     }
 
     /// Time labels and ticks over the strip. The ruler is a scrub bar too:
@@ -506,13 +548,11 @@ impl Stage {
                             .child(label)
                     }))
             }))
-            // Subtle timeline markers: the markers of the clip, or derived
-            // audio spikes from the waveform.
-            .children(self.timeline_markers().into_iter().map(|at| {
+            .children(self.markers().iter().map(|m| {
                 div()
                     .absolute()
                     .bottom_0()
-                    .left(relative(at))
+                    .left(relative(edit::fraction(*m, duration)))
                     .w(gpui_kit::gpui::px(2.0))
                     .h(size::TICK_MINOR)
                     .rounded_full()
@@ -531,121 +571,133 @@ impl Stage {
             _ => &[],
         }
     }
-
-    /// Normalized `0.0..=1.0` marker positions for the timeline ruler: the
-    /// markers of the clip, otherwise clear audio spikes from `ed.wave`.
-    fn timeline_markers(&self) -> Vec<f32> {
-        if !self.markers().is_empty() {
-            let duration = self.duration();
-            return (self.markers().iter())
-                .map(|m| edit::fraction(*m, duration))
-                .collect();
-        }
-        self.editor
-            .as_ref()
-            .map_or_else(Vec::new, |ed| audio_spikes(&ed.wave))
-    }
 }
 
-/// Find up to 6 clear audio spikes (normalized `0.0..1.0` positions) from a
-/// clip's waveform peaks. Ignores flat or quiet audio so the ruler stays clean.
-fn audio_spikes(wave: &[f32]) -> Vec<f32> {
-    if wave.len() < 10 {
-        return Vec::new();
+/// The loudness of a clip over its length: `WAVE_VALUES` values, 255 for the
+/// loudest. Empty without audio, on an error or on `cancel`. The first time
+/// it decodes the whole audio, so it runs off the UI thread; then it comes
+/// from the file `cache`.
+pub(super) fn waveform(path: &Path, cache: &Path, cancel: &AtomicBool) -> Vec<u8> {
+    if let Ok(wave) = std::fs::read(cache)
+        && wave.len() == WAVE_VALUES
+    {
+        return wave;
     }
-    let mut sorted: Vec<f32> = wave.iter().copied().filter(|v| v.is_finite()).collect();
-    if sorted.is_empty() {
-        return Vec::new();
+    let wave = loudness(path, cancel).unwrap_or_else(|e| {
+        log::debug!("no waveform: {e}");
+        Vec::new()
+    });
+    if !wave.is_empty() {
+        if let Some(dir) = cache.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(cache, &wave);
     }
-    sorted.sort_by(f32::total_cmp);
-    let median = sorted[sorted.len() / 2];
-    let threshold = (median * 2.0).max(0.72);
-    let mut peaks: Vec<(usize, f32)> = wave
-        .iter()
-        .enumerate()
-        .filter(|&(i, &v)| {
-            v >= threshold
-                && (i == 0 || v >= wave[i - 1])
-                && (i + 1 == wave.len() || v >= wave[i + 1])
+    wave
+}
+
+fn loudness(path: &Path, cancel: &AtomicBool) -> Result<Vec<u8>, ff::Error> {
+    crate::media::init();
+    let mut ictx = nyxov_encode::open_local(path)?;
+    // The container duration is in microseconds.
+    let secs = ictx.duration().max(0) as f64 / 1e6;
+    // The mix of the tracks when there is one, else all tracks.
+    let (streams, titles): (Vec<usize>, Vec<String>) = ictx
+        .streams()
+        .filter(|s| s.parameters().medium() == ff::media::Type::Audio)
+        .map(|s| {
+            let title = nyxov_encode::stream_title(&s.metadata());
+            (s.index(), title.unwrap_or_default())
         })
-        .map(|(i, &v)| (i, v))
-        .collect();
-    peaks.sort_by(|a, b| b.1.total_cmp(&a.1));
-    let min_gap = (wave.len() / 20).max(1);
-    let mut chosen: Vec<usize> = Vec::new();
-    for (idx, _) in peaks {
-        if chosen.iter().all(|&c| c.abs_diff(idx) >= min_gap) {
-            chosen.push(idx);
-            if chosen.len() == 6 {
-                break;
+        .unzip();
+    let mixed = crate::playback::derived_all_tracks(&titles);
+    let any_mix = mixed.contains(&true);
+    let wanted = |index: usize| {
+        let track = streams.iter().position(|s| *s == index);
+        track.is_some_and(|n| mixed[n] == any_mix)
+    };
+    if secs <= 0.0 || streams.is_empty() {
+        return Ok(Vec::new());
+    }
+    // Media time 0 is the start of the video stream, as in the player.
+    let origin = (ictx.streams().best(ff::media::Type::Video)).map_or(0.0, |s| {
+        s.start_time().max(0) as f64 * f64::from(s.time_base())
+    });
+    let mut decoders = Vec::new();
+    for mut s in ictx.streams_mut() {
+        if !wanted(s.index()) {
+            // SAFETY: the stream belongs to the open input; `discard` is a
+            // plain field. The demuxer can then skip its packets.
+            unsafe { (*s.as_mut_ptr()).discard = ff::ffi::AVDiscard::AVDISCARD_ALL };
+            continue;
+        }
+        let dec = ff::codec::context::Context::from_parameters(s.parameters())?
+            .decoder()
+            .audio()?;
+        decoders.push((s.index(), f64::from(s.time_base()), dec));
+    }
+    let per_sec = WAVE_VALUES as f64 / secs;
+    let mut energy = vec![0.0_f64; WAVE_VALUES];
+    let mut frame = ff::frame::Audio::empty();
+    let mut drain = |tb: f64, dec: &mut ff::decoder::Audio| {
+        while dec.receive_frame(&mut frame).is_ok() {
+            let Some(ts) = frame.timestamp().or(frame.pts()) else {
+                continue;
+            };
+            let (format, rate) = (frame.format(), f64::from(frame.rate().max(1)));
+            let at = ts as f64 * tb - origin;
+            let packed = if frame.is_packed() {
+                frame.channels()
+            } else {
+                1
+            };
+            let bytes = format.bytes() * usize::from(packed);
+            for plane in 0..frame.planes() {
+                let data = &frame.data(plane)[..frame.samples() * bytes];
+                for (n, chunk) in data.chunks(WAVE_CHUNK * bytes).enumerate() {
+                    let slot = (at + (n * WAVE_CHUNK) as f64 / rate) * per_sec;
+                    if slot >= 0.0
+                        && let Some(sum) = energy.get_mut(slot as usize)
+                    {
+                        *sum += squares(format, chunk) / rate;
+                    }
+                }
             }
         }
-    }
-    chosen.sort_unstable();
-    let denom = (wave.len() - 1) as f32;
-    chosen.into_iter().map(|i| i as f32 / denom).collect()
-}
-
-/// Peak level (0 to 1) of the main audio stream in `buckets` equal slices
-/// of the clip, for the waveform. Empty without audio, on an error or on
-/// `cancel`. It decodes the whole stream, so it runs off the UI thread.
-pub(super) fn peaks(path: &Path, buckets: usize, cancel: &AtomicBool) -> Vec<f32> {
-    let read = || -> Result<Vec<f32>, ff::Error> {
-        crate::media::init();
-        let mut ictx = nyxov_encode::open_local(path)?;
-        // The container duration is in microseconds.
-        let secs = ictx.duration().max(0) as f64 / 1e6;
-        let (index, tb, start, mut dec) = {
-            let s = ictx
-                .streams()
-                .best(ff::media::Type::Audio)
-                .ok_or(ff::Error::StreamNotFound)?;
-            let dec = ff::codec::context::Context::from_parameters(s.parameters())?
-                .decoder()
-                .audio()?;
-            (
-                s.index(),
-                f64::from(s.time_base()),
-                s.start_time().max(0),
-                dec,
-            )
-        };
-        if secs <= 0.0 || buckets == 0 {
+    };
+    for (s, packet) in ictx.packets() {
+        if cancel.load(Ordering::Relaxed) {
             return Ok(Vec::new());
         }
-        let mut out = vec![0.0_f32; buckets];
-        let mut frame = ff::frame::Audio::empty();
-        let mut drain = |dec: &mut ff::decoder::Audio, out: &mut [f32]| {
-            while dec.receive_frame(&mut frame).is_ok() {
-                // Planar audio has one plane per channel (Opus decodes to FLTP).
-                let planes = 0..frame.planes();
-                let peak = match frame.format() {
-                    ff::format::Sample::F32(_) => planes
-                        .flat_map(|p| frame.plane::<f32>(p).iter())
-                        .fold(0.0_f32, |m, v| m.max(v.abs())),
-                    ff::format::Sample::I16(_) => planes
-                        .flat_map(|p| frame.plane::<i16>(p).iter())
-                        .fold(0.0_f32, |m, v| m.max(f32::from(*v).abs() / 32768.0)),
-                    _ => continue,
-                };
-                let ts = frame.timestamp().or(frame.pts()).unwrap_or(start);
-                let at = ts.saturating_sub(start).max(0) as f64 * tb / secs;
-                let slot = ((at * buckets as f64) as usize).min(buckets - 1);
-                out[slot] = out[slot].max(peak.min(1.0));
-            }
-        };
-        for (s, packet) in ictx.packets() {
-            if cancel.load(Ordering::Relaxed) {
-                return Ok(Vec::new());
-            }
-            if s.index() == index && dec.send_packet(&packet).is_ok() {
-                drain(&mut dec, &mut out);
-            }
+        if let Some((_, tb, dec)) = decoders.iter_mut().find(|d| d.0 == s.index())
+            && dec.send_packet(&packet).is_ok()
+        {
+            drain(*tb, dec);
         }
+    }
+    for (_, tb, dec) in &mut decoders {
         if dec.send_eof().is_ok() {
-            drain(&mut dec, &mut out);
+            drain(*tb, dec);
         }
-        Ok(out)
-    };
-    read().unwrap_or_default()
+    }
+    let rms = |sum: &f64| (sum * per_sec).sqrt();
+    let loudest = energy.iter().map(rms).fold(WAVE_FLOOR, f64::max);
+    // The square root lifts the quiet parts, closer to how loud they sound.
+    let value = |sum: &f64| ((rms(sum) / loudest).sqrt() * 255.0).round() as u8;
+    Ok(energy.iter().map(value).collect())
+}
+
+/// Sum of the squared samples (-1 to 1) in the raw bytes of one plane.
+fn squares(format: ff::format::Sample, data: &[u8]) -> f64 {
+    use ff::format::Sample;
+    fn sum<const N: usize>(data: &[u8], read: impl Fn([u8; N]) -> f32) -> f64 {
+        let (samples, _) = data.as_chunks::<N>();
+        f64::from(samples.iter().map(|b| read(*b)).map(|v| v * v).sum::<f32>())
+    }
+    match format {
+        Sample::F32(_) => sum(data, f32::from_ne_bytes),
+        Sample::I16(_) => sum(data, |b| f32::from(i16::from_ne_bytes(b)) / 32768.0),
+        Sample::I32(_) => sum(data, |b| i32::from_ne_bytes(b) as f32 / 2_147_483_648.0),
+        _ => 0.0,
+    }
 }

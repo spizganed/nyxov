@@ -154,7 +154,7 @@ enum Load<T> {
 enum Loaded {
     Facts(Result<ClipFacts, String>),
     Strip(usize, Result<PathBuf, String>),
-    Wave(Vec<f32>),
+    Wave(Vec<u8>),
 }
 
 /// The edit of the open clip. A new clip gets a new editor, so a clip
@@ -164,8 +164,8 @@ struct Editor {
     bytes: u64,
     facts: Load<ClipFacts>,
     strip: Vec<Option<Result<PathBuf, String>>>,
-    /// Peak levels for the waveform under the filmstrip; empty until read.
-    wave: Vec<f32>,
+    /// Loudness for the waveform under the pictures; empty until read.
+    wave: Rc<[u8]>,
     /// Set when the decoder reports the duration.
     trim: Option<Trim>,
     /// The edit before each change (Undo) and after each undo (Redo).
@@ -591,6 +591,11 @@ impl Stage {
     /// The video effects of the edit.
     pub fn effects(&self) -> Option<&nyxov_core::effects::VideoEffects> {
         self.editor.as_ref().map(|e| &e.effects)
+    }
+
+    /// The loudness of the clip over its length, once it is known.
+    pub fn waveform(&self) -> &[u8] {
+        self.editor.as_ref().map_or(&[], |e| &e.wave)
     }
 
     /// Mute and level of each audio track.

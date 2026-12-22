@@ -479,11 +479,12 @@ async fn theme_action_changes_the_look(cx: &mut TestAppContext) {
 /// A real clip: `secs` of 320x180 H.264 (libx264, no B-frames) at 30 fps
 /// with a keyframe each 0.5 s, in MKV. No audio.
 fn video_clip(path: &Path, secs: u32) {
-    test_clip(path, secs, false);
+    test_clip(path, secs, None);
 }
 
 /// `video_clip`, with a silent AAC track if `sound`.
-fn test_clip(path: &Path, secs: u32, sound: bool) {
+/// With `sound`, the second half has a noise of that level. No test plays one.
+fn test_clip(path: &Path, secs: u32, sound: Option<f32>) {
     use ff::format::Pixel;
     use ffmpeg_next as ff;
     const FPS: i32 = 30;
@@ -519,7 +520,7 @@ fn test_clip(path: &Path, secs: u32, sound: bool) {
         ost.set_time_base(ff::Rational(1, FPS));
         ost.index()
     };
-    let mut audio = sound.then(|| {
+    let mut audio = sound.map(|_| {
         let codec = ff::encoder::find_by_name("aac").expect("AAC encoder");
         let mut enc = ff::codec::context::Context::new_with_codec(codec)
             .encoder()
@@ -575,6 +576,13 @@ fn test_clip(path: &Path, secs: u32, sound: bool) {
         let blocks = i64::from(secs) * 48_000 / 1024;
         for n in 0..=blocks {
             if n < blocks {
+                if n == blocks / 2 {
+                    for ch in 0..2 {
+                        for (i, v) in frame.plane_mut::<f32>(ch).iter_mut().enumerate() {
+                            *v = sound.unwrap_or(0.0) * if i % 100 < 50 { 1.0 } else { -1.0 };
+                        }
+                    }
+                }
                 frame.set_pts(Some(n * 1024));
                 enc.send_frame(&frame).unwrap();
             } else {
@@ -1035,6 +1043,60 @@ async fn split_key_slide_delete_and_undo_parts(cx: &mut TestAppContext) {
     cx.update(|cx| assert_eq!(stage.read(cx).trim().unwrap().segments().len(), 1));
 }
 
+/// The waveform shows where the sound is; a clip without sound has none and
+/// no gap for it.
+#[gpui_kit::test]
+async fn the_timeline_shows_a_waveform_only_with_sound(cx: &mut TestAppContext) {
+    let cache = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let mut heights = Vec::new();
+    for sound in [Some(0.1), None] {
+        let dir = tempfile::tempdir().unwrap();
+        test_clip(&dir.path().join("clip.mkv"), 3, sound);
+        let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
+        if sound.is_some() {
+            wait_for(cx, handle, &app, "the waveform", |app, cx| {
+                !app.stage().read(cx).waveform().is_empty()
+            });
+            cx.update(|cx| {
+                let wave = app.read(cx).stage().read(cx).waveform();
+                let (quiet, loud) = wave.split_at(wave.len() / 2);
+                assert!(quiet[..quiet.len() - 50].iter().all(|v| *v < 40));
+                assert!(loud[50..loud.len() - 50].iter().all(|v| *v > 150));
+            });
+            // The next open reads it from the cache.
+            let files = std::fs::read_dir(cache.path().join("strip")).unwrap();
+            let waves = files.flatten().map(|f| f.path());
+            assert_eq!(
+                waves
+                    .filter(|p| p.extension().is_some_and(|e| e == "wave"))
+                    .count(),
+                1
+            );
+        }
+        // The lane is there until the clip turns out to have no sound.
+        for _ in 0..500 {
+            cx.run_until_parked();
+            let gone = cx
+                .update_window(handle, |_, window, cx| {
+                    window.render_frame(cx);
+                    window.try_find("waveform").is_none()
+                })
+                .unwrap();
+            if gone || sound.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        cx.update_window(handle, |_, window, _| {
+            assert_eq!(window.try_find("waveform").is_some(), sound.is_some());
+            heights.push(window.find("strip").bounds().size.height);
+        })
+        .unwrap();
+    }
+    assert_eq!(heights[0], heights[1]);
+}
+
 /// The timeline is the seek bar of the editor: press, drag, keys and the
 /// time under the pointer. Full screen has a bar of its own.
 #[gpui_kit::test]
@@ -1269,7 +1331,7 @@ async fn ctrl_z_takes_back_speed_censor_and_crop_edits(cx: &mut TestAppContext) 
 async fn ctrl_z_takes_back_mute_and_a_volume_drag(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
-    test_clip(&dir.path().join("clip.mkv"), 3, true);
+    test_clip(&dir.path().join("clip.mkv"), 3, Some(0.0));
     cx.update(|cx| cx.set_reduce_motion(true));
     let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
     wait_for(cx, handle, &app, "the audio track", |app, cx| {
@@ -3715,7 +3777,7 @@ async fn f2_renames_the_clip_on_disk(cx: &mut TestAppContext) {
 async fn the_edits_are_locked_while_replace_original_runs(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
-    test_clip(&dir.path().join("clip.mkv"), 3, true);
+    test_clip(&dir.path().join("clip.mkv"), 3, Some(0.0));
     let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
     wait_for(cx, handle, &app, "the audio track", |app, cx| {
         !app.stage().read(cx).mix().is_empty()

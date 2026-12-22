@@ -413,8 +413,9 @@ pub mod size {
     pub const DECK_BODY: Rems = rems(10.5);
     /// Time ruler above the timeline strip.
     pub const RULER: Rems = rems(1.5);
-    /// Timeline thumbnail strip.
-    pub const STRIP: Rems = rems(4.5);
+    /// Timeline: the small pictures and the waveform under them.
+    pub const STRIP: Rems = rems(4.75);
+    pub const WAVE: Rems = rems(1.25);
     /// Width of a trim handle.
     pub const HANDLE_W: Rems = rems(1.);
     /// Grip line inside a trim handle.

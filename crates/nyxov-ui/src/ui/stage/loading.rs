@@ -178,6 +178,7 @@ impl Stage {
                 .unwrap_or(SystemTime::UNIX_EPOCH),
         };
         let outs = crate::thumbs::strip_paths(&self.cache_dir, &clip, size::STRIP_COUNT);
+        let wave = crate::thumbs::wave_path(&self.cache_dir, &clip);
         let cancel = Arc::new(AtomicBool::new(false));
         // FFmpeg runs on the background executor: audio facts, the strip
         // frames, then the waveform. A new clip drops this task with the
@@ -219,7 +220,7 @@ impl Stage {
                     return;
                 }
                 let wave = bg
-                    .spawn(async move { timeline::peaks(&path, timeline::WAVE_BARS, &cancel) })
+                    .spawn(async move { timeline::waveform(&path, &wave, &cancel) })
                     .await;
                 let _ = this.update(cx, |this, cx| this.on_loaded(Loaded::Wave(wave), cx));
             })
@@ -233,7 +234,7 @@ impl Stage {
             bytes: std::fs::metadata(path).map_or(0, |m| m.len()),
             facts: Load::Loading,
             strip: vec![None; size::STRIP_COUNT],
-            wave: Vec::new(),
+            wave: Rc::default(),
             trim: None,
             undo: Vec::new(),
             redo: Vec::new(),
@@ -327,7 +328,7 @@ impl Stage {
                 }
             }
             Loaded::Wave(wave) => {
-                ed.wave = wave;
+                ed.wave = wave.into();
                 ed.loaded = true;
             }
         }

@@ -36,7 +36,11 @@ pub fn trash_clip(clip: &Clip, thumbs_dir: &Path) -> Result<(), String> {
     let r = trash::delete(&clip.path);
     r.map_err(|e| crate::i18n::tf("Cannot move the clip to the Trash: {0}.", &[&e]))?;
     let strip = thumbs::strip_paths(thumbs_dir, clip, crate::tokens::size::STRIP_COUNT);
-    for cache in std::iter::once(thumbs::cache_path(thumbs_dir, clip)).chain(strip) {
+    let one = [
+        thumbs::cache_path(thumbs_dir, clip),
+        thumbs::wave_path(thumbs_dir, clip),
+    ];
+    for cache in one.into_iter().chain(strip) {
         let _ = std::fs::remove_file(cache);
     }
     Ok(())
