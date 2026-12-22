@@ -18,6 +18,21 @@ fn report(daemon: &Weak<Daemon>, source: u8, away: bool) -> bool {
     daemon.upgrade().map(|d| d.set_away(source, away)).is_some()
 }
 
+/// [`report`] only when `away` differs from `last`. The signals also come
+/// for other changes, and a repeated "away" would undo a resume by hand.
+#[cfg(target_os = "linux")]
+pub(crate) fn report_change(
+    daemon: &Weak<Daemon>,
+    source: u8,
+    last: &mut Option<bool>,
+    away: bool,
+) -> bool {
+    if last.replace(away) == Some(away) {
+        return daemon.strong_count() > 0;
+    }
+    report(daemon, source, away)
+}
+
 /// Start the watchers. They run until the process ends.
 #[cfg(target_os = "linux")]
 pub(crate) fn spawn(daemon: Weak<Daemon>) {
@@ -76,10 +91,11 @@ fn watch_logind(daemon: &Weak<Daemon>) -> zbus::Result<()> {
         .build()?;
     let mut changes = Proxy::new(&conn, LOGIND, path, "org.freedesktop.DBus.Properties")?
         .receive_signal("PropertiesChanged")?;
+    let mut last = None;
     loop {
         let away = session.get_property::<bool>("LockedHint")?
             || session.get_property::<bool>("IdleHint")?;
-        if !report(daemon, SESSION, away) || changes.next().is_none() {
+        if !report_change(daemon, SESSION, &mut last, away) || changes.next().is_none() {
             return Ok(());
         }
     }
@@ -96,6 +112,7 @@ fn watch_screen_saver(daemon: &Weak<Daemon>) -> zbus::Result<()> {
         &conn,
         None,
     )?;
+    let mut last = None;
     for msg in signals {
         let msg = msg?;
         let header = msg.header();
@@ -106,7 +123,7 @@ fn watch_screen_saver(daemon: &Weak<Daemon>) -> zbus::Result<()> {
             continue;
         }
         if let Ok(active) = msg.body().deserialize::<bool>()
-            && !report(daemon, SCREEN_SAVER, active)
+            && !report_change(daemon, SCREEN_SAVER, &mut last, active)
         {
             break;
         }

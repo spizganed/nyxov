@@ -2448,6 +2448,30 @@ mod tests {
         assert!(d.should_run());
     }
 
+    /// logind also signals other changes of a session that stays locked.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_resume_by_hand_wins_until_the_source_reports_a_new_lock() {
+        let d = synthetic_daemon(Config {
+            pause_when_locked: true,
+            ..Config::default()
+        });
+        for source in [session::SESSION, session::SCREEN_SAVER] {
+            let mut last = None;
+            let mut report = |away| assert!(session::report_change(&d.me, source, &mut last, away));
+            report(true);
+            assert!(!d.should_run());
+            d.set_paused(false);
+            report(true);
+            assert!(d.should_run());
+            report(false);
+            report(true);
+            assert!(!d.should_run());
+            report(false);
+            assert!(d.should_run());
+        }
+    }
+
     #[test]
     fn a_lock_pauses_only_after_the_recording() {
         let tmp = tempfile::tempdir().unwrap();
