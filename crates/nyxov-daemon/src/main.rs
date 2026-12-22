@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 
 use clap::Parser;
 use nyxov_core::i18n::{t, tf};
@@ -106,15 +107,23 @@ fn main() -> ExitCode {
             log::error!("{e}");
             if !args.headless {
                 let body = tf("Nothing is being recorded until this is fixed: {0}", &[&e]);
-                // A hung notification server must not keep the process.
-                let (done, wait) = std::sync::mpsc::channel::<()>();
+                // At login the notification server can start after Nyxov:
+                // about 20 s of tries. One that hangs must not keep the
+                // process, so the wait for each try has an end.
+                let (tried, wait) = std::sync::mpsc::channel();
                 let _ = std::thread::Builder::new()
                     .name("nyxov-warn".into())
                     .spawn(move || {
-                        nyxov_daemon::cue::notify_warning(t("Capture stopped"), &body);
-                        drop(done);
+                        for _ in 0..10 {
+                            let shown =
+                                nyxov_daemon::cue::notify_warning(t("Capture stopped"), &body);
+                            if tried.send(shown).is_err() || shown {
+                                return;
+                            }
+                            std::thread::sleep(Duration::from_secs(2));
+                        }
                     });
-                let _ = wait.recv_timeout(std::time::Duration::from_secs(3));
+                while let Ok(false) = wait.recv_timeout(Duration::from_secs(5)) {}
             }
             // A restart cannot fix the config, and `Restart=on-failure` would
             // show the popup every 3 s. A unit file that the user copied can

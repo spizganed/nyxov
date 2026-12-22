@@ -227,12 +227,13 @@ impl Gate {
 }
 
 /// Send `n`, or skip it while an older one is stuck. Errors are logged.
+/// True when the server took it.
 #[cfg(target_os = "linux")]
-fn show(n: &notify_rust::Notification) {
-    let sent = NOTIFY.run(STUCK, || {
-        if let Err(e) = n.show() {
-            log::warn!("notification: {e}");
-        }
+fn show(n: &notify_rust::Notification) -> bool {
+    let mut taken = false;
+    let sent = NOTIFY.run(STUCK, || match n.show() {
+        Ok(_) => taken = true,
+        Err(e) => log::warn!("notification: {e}"),
     });
     if !sent {
         log::warn!(
@@ -241,6 +242,7 @@ fn show(n: &notify_rust::Notification) {
             n.body
         );
     }
+    taken
 }
 
 /// Show a desktop notification for a saved clip. Errors are logged.
@@ -269,10 +271,11 @@ pub fn notify_saved(path: &Path) {
 }
 
 /// Show a desktop notification for something that went wrong. Errors are
-/// logged.
-pub fn notify_warning(summary: &str, body: &str) {
+/// logged. False when no server took it: at login it can start later than
+/// Nyxov.
+pub fn notify_warning(summary: &str, body: &str) -> bool {
     #[cfg(target_os = "linux")]
-    show(
+    let taken = show(
         notify_rust::Notification::new()
             .appname("Nyxov")
             .summary(summary)
@@ -288,6 +291,9 @@ pub fn notify_warning(summary: &str, body: &str) {
     {
         log::warn!("{summary}: {body}");
     }
+    #[cfg(not(target_os = "linux"))]
+    let taken = true;
+    taken
 }
 
 #[cfg(test)]
