@@ -354,7 +354,7 @@ pub mod size {
     /// The accent edge of a modal (top) and of a toast (left).
     pub const ACCENT_EDGE: Pixels = px(2.);
     /// Width of the Shortcuts & Help modal.
-    pub const HELP_W: Rems = rems(40.);
+    pub const HELP_W: Rems = rems(60.);
     /// Key column of the help dialog: three keycaps wide.
     pub const HELP_KEYS_W: Rems = rems(7.75);
     /// Width of a toast.

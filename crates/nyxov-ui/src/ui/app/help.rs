@@ -117,14 +117,19 @@ impl NyxovApp {
                 ("F2", t("Rename")),
                 ("Del", t("Delete")),
                 ("Ctrl + F", t("Search clips")),
+                ("Ctrl + ,", t("Settings")),
+                ("Ctrl + = / - / 0", t("Interface size")),
+                ("Esc", t("Cancel or close")),
+            ],
+        );
+        let library = column(
+            t("Library"),
+            &[
                 ("Ctrl + C", t("Copy clip")),
                 ("B", t("Favorite")),
                 ("Shift + Arrows", t("Extend selection")),
                 ("Home / End", t("First / last clip")),
                 ("PgUp / PgDn", t("Page up / down")),
-                ("Ctrl + ,", t("Settings")),
-                ("Ctrl + = / - / 0", t("Interface size")),
-                ("Esc", t("Cancel or close")),
             ],
         )
         .when(!global.is_empty(), |el| {
@@ -135,7 +140,8 @@ impl NyxovApp {
             .items_start()
             .gap(space::XL)
             .child(playback)
-            .child(clips);
+            .child(clips)
+            .child(library);
         let footer = h_flex()
             .justify_between()
             .child(

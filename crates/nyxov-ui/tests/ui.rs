@@ -4115,3 +4115,20 @@ async fn p_saves_the_frame_on_screen_next_to_the_clip(cx: &mut TestAppContext) {
         dir.path().join("clip_2.png").exists()
     });
 }
+
+#[gpui_kit::test]
+async fn the_shortcuts_help_fits_the_smallest_window(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let smallest = size(px(1040.), px(680.));
+    let (handle, _app) = open_at(options(dir.path(), cache.path()), smallest, cx).await;
+    press_all(handle, &["?"], cx);
+    cx.update_window(handle, |_, window, _| {
+        let close = window.find("help-done").bounds();
+        assert!(close.bottom() <= smallest.height, "{close:?}");
+        let card = window.find("help-dialog").bounds();
+        assert!(card.top() >= px(0.), "{card:?}");
+    })
+    .unwrap();
+}
