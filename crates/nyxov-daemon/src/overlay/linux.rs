@@ -1,4 +1,5 @@
-//! The note on Linux: layer-shell on Wayland.
+//! The note on Linux: layer-shell on Wayland, an override-redirect window on
+//! X11.
 
 use std::any::Any;
 use std::error::Error;
@@ -11,6 +12,7 @@ use super::{Note, SLOT};
 use crate::lock;
 
 mod wayland;
+mod x11;
 
 static WAKE: Condvar = Condvar::new();
 
@@ -49,7 +51,7 @@ impl Window {
         let conn: Box<dyn Any> = if wayland {
             Box::new(wayland::open(corner, note)?)
         } else {
-            return Err("not on X11 yet".into());
+            Box::new(x11::open(corner, note)?)
         };
         Ok(Self { _conn: conn })
     }
