@@ -758,6 +758,8 @@ impl NyxovApp {
                     .role(Role::ListItem)
                     .aria_label(card_name(&clip, duration))
                     .aria_selected(selected)
+                    // The arrows move this card, the focus stays on the page.
+                    .when(keyed, |el| el.aria_active_descendant())
                     .w(px(width))
                     .flex_shrink_0()
                     .overflow_hidden()

@@ -1442,6 +1442,9 @@ impl Render for NyxovApp {
         }
         div()
             .id("nyxov-app")
+            // It has the focus in the library: without a role a screen reader
+            // does not see it, nor the card that the arrows reach.
+            .role(Role::Group)
             .key_context(keys)
             .track_focus(&self.focus)
             .size_full()

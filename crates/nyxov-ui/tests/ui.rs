@@ -3243,6 +3243,16 @@ async fn a_screen_reader_gets_names_and_toasts(cx: &mut TestAppContext) {
         window.press("right", cx);
         window.render_frame(cx);
         assert_eq!(window.find(id).selected(), Some(true));
+        // The page keeps the focus and names the card that the arrows reach.
+        let tree = window
+            .debug_a11y_tree_json()
+            .expect("an accessibility tree")
+            .replace([' ', '\n'], "");
+        assert!(
+            tree.contains("\"active_descendant_focus\":")
+                && !tree.contains("\"active_descendant_focus\":null"),
+            "{tree}"
+        );
         // Starring two clips shows a toast.
         window.press("shift-right", cx);
         window.press("b", cx);
