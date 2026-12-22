@@ -48,7 +48,7 @@ impl NyxovApp {
                 )
             })
             // A press on a tab must not move the window.
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .occlude()
             .on_click(
                 cx.listener(move |this, _: &gpui_kit::ClickEvent, window, cx| {
                     on_click(this, window, cx)
@@ -57,9 +57,10 @@ impl NyxovApp {
             .test_support()
     }
 
-    /// The single-row top bar. On Linux with client-side decorations it
-    /// moves the window and holds the window buttons; the close button
-    /// follows `close_action`. Elsewhere it sits under the system title bar.
+    /// The single-row top bar. On Windows, and on Linux with client-side
+    /// decorations, it moves the window and holds the window buttons; the
+    /// close button follows `close_action`. Elsewhere it sits under the
+    /// system title bar.
     pub(super) fn render_top_bar(
         &self,
         bar: TopBar,
@@ -70,8 +71,8 @@ impl NyxovApp {
         let full = bar == TopBar::Full;
         let main = self.screen == Screen::Main;
         let in_clip = main && self.page == Page::Clip;
-        let csd = cfg!(target_os = "linux")
-            && matches!(
+        let csd = cfg!(windows)
+            || matches!(
                 window.window_decorations(),
                 gpui_kit::Decorations::Client { .. }
             );
@@ -123,6 +124,8 @@ impl NyxovApp {
             .when(full, |el| {
                 el.child(
                     Button::new("help")
+                        // A press must not move the window (Windows).
+                        .occlude()
                         .small()
                         .map(|b| {
                             if self.help_open {
@@ -155,8 +158,6 @@ impl NyxovApp {
             .bg(look.c(|p| p.panel))
             .border_color(look.c(|p| p.border))
             .text_color(look.c(|p| p.text))
-            // Windows keeps the system title bar and its buttons.
-            .window_controls(cfg!(target_os = "linux"))
             .on_close_window(cx.listener(|this, _: &gpui_kit::ClickEvent, window, cx| {
                 if this.on_close_requested(cx) {
                     window.remove_window();

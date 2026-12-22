@@ -216,7 +216,7 @@ impl NyxovApp {
                 .bg(look.c(|p| p.canvas))
                 .text_size(text::DETAIL)
                 // A press on a pill must not move the window.
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .occlude()
         };
         let status_text = |mark: AnyElement, label: SharedString, color: gpui_kit::Hsla| {
             let full = full.clone();

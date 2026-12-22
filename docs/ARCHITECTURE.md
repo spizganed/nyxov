@@ -568,7 +568,7 @@ When a warning shows:
 `NyxovApp` owns the clip list, the selection, the daemon state and the page.
 
 - **Screens.** `Screen::Main` has two pages (`Page`): the Library grid and the Clip page (the stage). Settings and the first-launch wizard are other screens; the wizard shows the minimal top bar (`TopBar::Minimal`).
-- **Top bar** (`render_top_bar`, 38 px): the owl mark, Clips and Settings, the capture pills (replay buffer with pause, full recording; `Daemon stopped · Start` when the daemon is down), `?` (Shortcuts & Help) and, on Linux with client-side decorations (`ui.toml` `custom_titlebar`), the window buttons. The close button follows `close_action`. Below it are the page and the update note.
+- **Top bar** (`render_top_bar`, 38 px): the owl mark, Clips and Settings, the capture pills (replay buffer with pause, full recording; `Daemon stopped · Start` when the daemon is down), `?` (Shortcuts & Help) and, on Windows and on Linux with client-side decorations (`ui.toml` `custom_titlebar`), the window buttons. The close button follows `close_action`. Below it are the page and the update note.
 - **Dialogs** use `widgets::modal`, messages use `widgets::Toast`.
 - **Actions** (`ui/mod.rs`) carry every command, so each one has a key.
 - **Page change:** it builds the final layout and runs one `Enter` animation (key `("page", n)`).
