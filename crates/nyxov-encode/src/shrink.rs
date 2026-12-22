@@ -69,7 +69,8 @@ use crate::frame::{EncodedPacket, TIME_BASE_DEN, colours, set_colours};
 use crate::gpu::{self, BufRef};
 use crate::mix::{ALL_TITLE, Mixer, derived_streams};
 use crate::mux::{
-    Container, Pick, Selector, add_copy_stream, copied_metadata, stream_metadata, to_ns,
+    Container, Pick, Selector, add_copy_stream, copied_metadata, stream_metadata,
+    stream_parameters, to_ns,
 };
 use crate::{EncodeError, init};
 

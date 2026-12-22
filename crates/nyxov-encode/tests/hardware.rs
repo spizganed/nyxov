@@ -193,6 +193,16 @@ fn encode_and_save(format: PixelFormat) {
         assert_eq!((w, h), (u64::from(W), u64::from(H)));
         assert!((dur - f64::from(SECONDS)).abs() <= 0.2, "duration {dur}");
         assert!(key, "first packet is not a keyframe");
+        if codec == "hevc" && container == Container::Mp4 {
+            let ictx = nyxov_encode::open_local(&path).unwrap();
+            let video = ictx
+                .streams()
+                .best(ffmpeg_next::media::Type::Video)
+                .unwrap();
+            // SAFETY: the parameters live as long as `ictx`.
+            let tag = unsafe { (*video.parameters().as_ptr()).codec_tag };
+            assert_eq!(tag.to_le_bytes(), *b"hvc1", "Apple players want it");
+        }
     }
 }
 

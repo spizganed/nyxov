@@ -33,7 +33,7 @@ use crate::encoder::ColorTags;
 use crate::mix::{ALL_TITLE, Mixer, derived_streams};
 use crate::mux::{
     Container, DtsFill, Pick, Selector, add_copy_stream, copied_metadata, mark_default_streams,
-    open_output, stream_metadata, to_ns, write_remuxed,
+    open_output, stream_metadata, stream_parameters, to_ns, write_remuxed,
 };
 use crate::shrink::{
     Crop, MIN_VIDEO_KBPS, OpenedVideo, Out, Rate, Sink, VideoPipe, open_single_pass, stream_fps,
@@ -743,7 +743,7 @@ fn run(
                 };
                 let crop = Crop::from_parameters(&ist.parameters());
                 let index = octx.nb_streams() as usize;
-                let params = codec::Parameters::from(&e);
+                let params = stream_parameters(&e);
                 let pipe = VideoPipe::open(
                     &ist,
                     Sink::Encoder(e),
@@ -974,7 +974,7 @@ fn run_multi(
                 };
                 let crop = Crop::from_parameters(&ist.parameters());
                 let index = octx.nb_streams() as usize;
-                let params = codec::Parameters::from(&e);
+                let params = stream_parameters(&e);
                 let mut pipe = VideoPipe::open(
                     &ist,
                     Sink::Encoder(e),

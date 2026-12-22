@@ -70,23 +70,44 @@ pub(crate) fn open_output(
     Ok(format::output_as(path, container.muxer())?)
 }
 
+/// The MP4 name of HEVC that Apple players want. FFmpeg writes `hev1`.
+const HVC1: u32 = u32::from_le_bytes(*b"hvc1");
+
+/// The parameters of the stream that `enc` makes, with the MP4 name `hvc1`
+/// for HEVC. With that name the muxer keeps only the parameter sets of the
+/// file header. For VA-API these can differ from the ones that the driver
+/// writes into the stream, so VA-API stays at `hev1`.
+pub(crate) fn stream_parameters(enc: &encoder::video::Encoder) -> ff::codec::Parameters {
+    let mut par = ff::codec::Parameters::from(enc);
+    let vaapi = enc.codec().is_some_and(|c| c.name().ends_with("_vaapi"));
+    if par.id() == ff::codec::Id::HEVC && !vaapi {
+        // SAFETY: `par` owns valid `AVCodecParameters`.
+        unsafe { (*par.as_mut_ptr()).codec_tag = HVC1 };
+    }
+    par
+}
+
 /// Add a stream that copies `parameters` and `metadata` (title, language).
 pub(crate) fn add_copy_stream(
     octx: &mut format::context::Output,
     parameters: ff::codec::Parameters,
     metadata: Dictionary<'_>,
 ) -> Result<(), EncodeError> {
+    let mp4 = octx.format().name() == Container::Mp4.muxer();
     let mut ost = octx.add_stream(encoder::find(ff::codec::Id::None))?;
     ost.set_parameters(parameters);
     ost.set_metadata(metadata);
-    // The source tag can be wrong for the output container. Let the muxer pick.
+    // The source tag can be wrong for the output container. Let the muxer
+    // pick, but keep `hvc1` in an MP4.
     // A constant frame rate of the encoder goes to the stream, so the muxer
     // writes it (Matroska `DefaultDuration`). Without it the muxer guesses
     // the rate from packet durations that its time base rounds.
     // SAFETY: `codecpar` and the stream are valid while the stream exists.
     unsafe {
         let par = ost.parameters().as_mut_ptr();
-        (*par).codec_tag = 0;
+        if !(mp4 && (*par).codec_tag == HVC1) {
+            (*par).codec_tag = 0;
+        }
         let rate = (*par).framerate;
         if rate.num > 0 && rate.den > 0 {
             (*ost.as_mut_ptr()).avg_frame_rate = rate;

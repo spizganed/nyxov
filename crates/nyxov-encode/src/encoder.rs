@@ -11,6 +11,7 @@ use ffmpeg_next as ff;
 use crate::backend::{Backend, Candidate, Codec, EncoderOptions};
 use crate::frame::{EncodedPacket, PixelFormat, TIME_BASE_DEN, VideoFrame};
 use crate::gpu::{self, BufRef, GpuFrame};
+use crate::mux::stream_parameters;
 use crate::{EncodeError, StreamParams, init};
 
 /// The swscale context holds a raw pointer, so FFmpeg-next does not mark it `Send`.
@@ -376,7 +377,7 @@ impl Encoder {
                 match open_one(c, options, width, height, fps, input, hw, tags) {
                     Ok(enc) => {
                         let mut params = StreamParams {
-                            parameters: codec::Parameters::from(&enc),
+                            parameters: stream_parameters(&enc),
                             time_base: Rational(1, TIME_BASE_DEN),
                             title: None,
                             encoder: Some(c.encoder.to_string()),

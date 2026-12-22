@@ -103,9 +103,13 @@ const AV1_QINDEX: [u8; 52] = [
 fn constant_qp(rec: &Recommended, codec: Codec) -> String {
     let qp = rec.cqp_value.unwrap_or(DEFAULT_QP);
     match codec {
-        Codec::Av1 => AV1_QINDEX[qp.min(51) as usize].to_string(),
+        Codec::Av1 => av1_qindex(qp as f32),
         Codec::H264 | Codec::Hevc => qp.to_string(),
     }
+}
+
+fn av1_qindex(qp: f32) -> String {
+    AV1_QINDEX[(qp.round() as usize).min(51)].to_string()
 }
 
 /// FFmpeg encoder name for a backend and codec.
@@ -206,20 +210,30 @@ pub fn nvenc_options(
     match rc {
         RateControl::Cqp => {
             o.push(("rc", "constqp".into()));
-            o.push(("qp", constant_qp(rec, codec)));
+            if codec == Codec::Av1 {
+                // FFmpeg makes the QP of I- and B-frames from `qp` with
+                // factors for the scale of H.264. So convert each one.
+                let qp = rec.cqp_value.unwrap_or(DEFAULT_QP) as f32;
+                o.push(("init_qpI", av1_qindex(qp * 0.8)));
+                o.push(("init_qpP", av1_qindex(qp)));
+                o.push(("init_qpB", av1_qindex(qp * 1.25 + 1.25)));
+            } else {
+                o.push(("qp", constant_qp(rec, codec)));
+            }
         }
         RateControl::Vbr | RateControl::Cbr => {
             o.push((
                 "rc",
                 if rc == RateControl::Vbr { "vbr" } else { "cbr" }.into(),
             ));
-            if let Some(q) = rec.target_quality {
-                o.push(("cq", q.to_string()));
-            }
             // `b = 0` with VBR lets `cq` drive quality. Without maxrate,
             // NVENC caps at ~16 Mbit/s and starves hard scenes; 200M leaves
-            // `cq` in charge.
+            // `cq` in charge. With `cq` FFmpeg ignores the bit rate, so a
+            // set bit rate wins.
             let b = bitrate(rec);
+            if let Some(q) = rec.target_quality.filter(|_| b.is_none()) {
+                o.push(("cq", q.to_string()));
+            }
             o.push(("b", b.clone().unwrap_or_else(|| "0".into())));
             if rc == RateControl::Vbr && b.is_none() {
                 o.push(("maxrate", "200M".into()));
@@ -583,9 +597,11 @@ mod tests {
     fn nvenc_vbr_with_bitrate_skips_uncapped_maxrate() {
         let mut p = turing();
         p.recommended.rate_control = "vbr".into();
+        p.recommended.target_quality = Some(22);
         p.recommended.average_bitrate = Some(15000);
         let o = nvenc_options(&p.recommended, Codec::Hevc, 2).unwrap();
         assert_eq!(get(&o, "b"), Some("15000k"));
+        assert_eq!(get(&o, "cq"), None, "it would turn the bit rate off");
         assert_eq!(get(&o, "maxrate"), None);
         assert_eq!(get(&o, "bufsize"), None);
     }
@@ -636,7 +652,11 @@ mod tests {
     #[test]
     fn av1_gets_the_quality_on_its_own_scale() {
         let o = nvenc_options(&turing().recommended, Codec::Av1, 2).unwrap();
-        assert_eq!(get(&o, "qp"), Some("57"), "HEVC QP 22");
+        // HEVC QP 22: I 18, P 22, B 29.
+        assert_eq!(get(&o, "init_qpI"), Some("33"));
+        assert_eq!(get(&o, "init_qpP"), Some("57"));
+        assert_eq!(get(&o, "init_qpB"), Some("116"));
+        assert_eq!(get(&o, "qp"), None);
         assert!(AV1_QINDEX.is_sorted() && AV1_QINDEX[0] > 0);
         let mut p = turing();
         p.recommended.cqp_value = Some(99);

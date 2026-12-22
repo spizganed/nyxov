@@ -123,13 +123,16 @@ pub fn video_options(
 /// Keys that set rate control or quality, and the live capture thread cap.
 /// `with_rate` removes them from a candidate option set, so the set cannot
 /// fight the job rate control and Shrink uses every core.
-const RATE_KEYS: [&str; 17] = [
+const RATE_KEYS: [&str; 20] = [
     "rc",
     "rc_mode",
     "qp",
     "qp_i",
     "qp_p",
     "qp_b",
+    "init_qpI",
+    "init_qpP",
+    "init_qpB",
     "cq",
     "crf",
     "b",
