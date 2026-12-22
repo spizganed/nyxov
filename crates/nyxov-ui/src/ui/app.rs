@@ -15,7 +15,7 @@ use gpui_kit::component::{Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, Animation, AnimationExt, AnyElement, AppContext, BoxShadow, ClipboardItem, Context,
-    Div, Entity, FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement,
+    Div, Entity, FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement, KeyContext,
     ListAlignment, ListOffset, ListState, MouseButton, ObjectFit, ParentElement, Pixels, Render,
     SharedString, StatefulInteractiveElement, Styled, StyledImage, Task, Window, div, img, list,
     point, px, rems,
@@ -1106,7 +1106,27 @@ impl NyxovApp {
         }
     }
 
-    /// Escape: close the close or help dialog, leave full screen, else close the rename field, else the popover or message of the
+    /// The dialog on top, by its element id. While one is open, the keys of
+    /// the page do nothing (`KEYS`).
+    fn top_dialog(&self, cx: &App) -> Option<&'static str> {
+        if self.job_dialog {
+            Some("job-close-dialog")
+        } else if self.close_dialog {
+            Some("close-dialog")
+        } else if self.help_open {
+            Some("help-dialog")
+        } else if self.confirm_delete || self.delete_ask.is_some() {
+            Some("delete-dialog")
+        } else if self.screen != Screen::Main {
+            self.setup.as_ref()?.read(cx).dialog()
+        } else if self.page == Page::Clip {
+            self.stage.read(cx).dialog()
+        } else {
+            None
+        }
+    }
+
+    /// Escape: close the top dialog, leave full screen, else close the rename field, else the popover or message of the
     /// stage, else leave the clip. On the Library page it does nothing.
     fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.job_dialog {
@@ -1132,6 +1152,9 @@ impl NyxovApp {
             return;
         }
         match (self.screen, self.page) {
+            (Screen::Main, Page::Clip) if self.stage.read(cx).dialog().is_some() => {
+                self.stage.update(cx, |s, cx| s.dismiss(cx));
+            }
             (Screen::Main, Page::Clip) if self.stage.read(cx).is_fullscreen() => self
                 .stage
                 .update(cx, |s, cx| s.set_fullscreen(false, window, cx)),
@@ -1293,9 +1316,15 @@ impl Render for NyxovApp {
                 self.render_shell(&look, page, window, cx)
             }
         };
+        let mut keys = KeyContext::default();
+        keys.add(CONTEXT);
+        if let Some(dialog) = self.top_dialog(cx) {
+            keys.add("Modal");
+            keys.add(dialog);
+        }
         div()
             .id("nyxov-app")
-            .key_context(CONTEXT)
+            .key_context(keys)
             .track_focus(&self.focus)
             .size_full()
             .bg(look.c(|p| p.canvas))
@@ -1385,10 +1414,12 @@ impl Render for NyxovApp {
                 }
             }))
             .on_action(cx.listener(|this, _: &DeleteClip, _, cx| {
-                if this.confirm_delete {
+                // Never a clip behind Settings or behind a dialog that names
+                // another one.
+                if this.screen != Screen::Main || this.top_dialog(cx).is_some() {
                     return;
                 }
-                if this.picked.len() >= 2 && this.screen == Screen::Main {
+                if this.picked.len() >= 2 {
                     this.confirm_delete = true;
                     cx.notify();
                 } else if this.page == Page::Clip {
@@ -1439,10 +1470,11 @@ impl Render for NyxovApp {
             .on_action(cx.listener(|this, _: &PrevClip, _, cx| this.step_clip(false, cx)))
             .on_action(cx.listener(|this, _: &NextClip, _, cx| this.step_clip(true, cx)))
             .child(body)
+            // The last one is on top, in the order of `top_dialog`.
+            .children(self.render_delete_dialog(&look, cx))
             .children(self.render_help(&look, cx))
             .children(self.render_close_dialog(&look, cx))
             .children(self.render_job_dialog(&look, cx))
-            .children(self.render_delete_dialog(&look, cx))
     }
 }
 

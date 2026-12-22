@@ -113,10 +113,11 @@ gpui_kit::actions!(
 /// Key context of the main view.
 pub const CONTEXT: &str = "NyxovApp";
 /// Keys with a modifier work outside the hotkey recorder, which takes
-/// every key itself (Esc cancels it).
-const KEYS: &str = "NyxovApp && !KeyRecorder";
+/// every key itself (Esc cancels it). An open dialog (`Modal`) stops the
+/// keys of the page behind it.
+const KEYS: &str = "NyxovApp && !KeyRecorder && !Modal";
 /// Keys without a modifier work only outside a text field.
-const PLAIN: &str = "NyxovApp && !KeyRecorder && !Input";
+const PLAIN: &str = "NyxovApp && !KeyRecorder && !Modal && !Input";
 
 /// Seek step of the arrow keys.
 pub const SEEK_STEP: Duration = Duration::from_secs(5);
@@ -280,6 +281,9 @@ pub fn bind_keys(shortcuts: &BTreeMap<String, String>, cx: &mut App) {
         KeyBinding::new("alt-right", NextClip, ctx),
         KeyBinding::new("ctrl-/", ShowHelp, ctx),
         KeyBinding::new("ctrl-q", Quit, None),
+        // Esc closes a dialog from its text fields too, and also when the
+        // user moved "Cancel job" to another key.
+        KeyBinding::new("escape", Dismiss, Some("NyxovApp && Modal && !KeyRecorder")),
     ]);
     let bindings: Vec<KeyBinding> = SHORTCUTS
         .iter()
@@ -291,7 +295,14 @@ pub fn bind_keys(shortcuts: &BTreeMap<String, String>, cx: &mut App) {
             } else {
                 PLAIN
             };
-            let predicate = gpui_kit::KeyBindingContextPredicate::parse(context)
+            // Two shortcuts work in a dialog: "Cancel job" closes it, and
+            // "Toggle format" changes the format of Save & Share.
+            let context = match s.id {
+                "cancel" => context.replace(" && !Modal", ""),
+                "format" => context.replace("!Modal", "(!Modal || share-dialog)"),
+                _ => context.to_string(),
+            };
+            let predicate = gpui_kit::KeyBindingContextPredicate::parse(&context)
                 .ok()
                 .map(std::rc::Rc::new);
             KeyBinding::load(key, (s.action)(), predicate, false, None, cx)

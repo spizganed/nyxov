@@ -65,7 +65,10 @@ async fn open_at(
         std::env::set_var(
             "NYXOV_STATE_DIR",
             Path::new(env!("CARGO_TARGET_TMPDIR")).join("ui-state"),
-        )
+        );
+        // The Trash of the tests, not the real one. The clips are on the
+        // same file system.
+        std::env::set_var("XDG_DATA_HOME", std::env::temp_dir().join("nyxov-ui-test"));
     });
     cx.update(|cx| ui::init(&opts, cx));
     let out = cx
@@ -2030,11 +2033,6 @@ async fn ctrl_and_shift_click_pick_clips_ctrl_a_picks_all_escape_clears(cx: &mut
 async fn batch_delete_asks_once_then_trashes_the_picked_clips(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
-    // The Trash goes to a temp dir, not the real one.
-    let trash = tempfile::tempdir().unwrap();
-    // SAFETY: only this test moves clips to the Trash, and it sets the
-    // variable before it does.
-    unsafe { std::env::set_var("XDG_DATA_HOME", trash.path()) };
     cx.update(|cx| cx.set_reduce_motion(true));
     let (handle, app) = library_of(5, dir.path(), cache.path(), cx).await;
     let ctrl = gpui_kit::Modifiers::control();
@@ -2076,6 +2074,96 @@ async fn batch_delete_asks_once_then_trashes_the_picked_clips(cx: &mut TestAppCo
     assert!(exists("c01.mkv") && exists("c04.mkv"));
     assert!(picked_names(&app, cx).is_empty());
     assert_eq!(shown_titles(&app, cx).len(), 2);
+}
+
+/// The hover Delete button of c01 asks about c01 while c00 is selected.
+#[gpui_kit::test]
+async fn keys_do_not_reach_the_library_behind_the_delete_dialog(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (handle, app) = library_of(4, dir.path(), cache.path(), cx).await;
+    let c01 = card(dir.path(), "c01.mkv");
+    cx.update_window(handle, |_, window, cx| {
+        window.press("right", cx);
+        window.hover(c01, cx);
+        window.render_frame(cx);
+        window.click(("card-delete", c01.1), cx);
+        window.render_frame(cx);
+        assert!(window.find("delete-dialog").visible());
+    })
+    .unwrap();
+    for key in ["delete", "f2", "down", "right", "ctrl-a", "ctrl-,", "?"] {
+        cx.update_window(handle, |_, window, cx| window.press(key, cx))
+            .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("delete-dialog").visible(), "{key}");
+            assert!(window.try_find("rename-input").is_none(), "{key}");
+            assert!(window.try_find("help-dialog").is_none(), "{key}");
+        })
+        .unwrap();
+        cx.update(|cx| {
+            let app = app.read(cx);
+            assert_eq!(app.selected(), Some(dir.path().join("c00.mkv").as_path()));
+            assert!(app.picked().is_empty(), "{key}");
+            assert_eq!(app.page(), ui::Page::Library, "{key}");
+            assert_eq!(app.screen(), ui::Screen::Main, "{key}");
+        });
+        assert_eq!(shown_titles(&app, cx).len(), 4, "{key}");
+    }
+    assert!(dir.path().join("c00.mkv").exists());
+    // Escape closes the question. The selection and all files stay.
+    cx.update_window(handle, |_, window, cx| {
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("delete-dialog").is_none());
+    })
+    .unwrap();
+    // With several clips picked, an arrow key keeps the pick.
+    cx.update_window(handle, |_, window, cx| {
+        window.press("ctrl-a", cx);
+        window.press("delete", cx);
+        window.render_frame(cx);
+        assert!(window.find("delete-dialog").visible());
+        window.press("right", cx);
+        window.press("delete", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(picked_names(&app, cx).len(), 4);
+    assert_eq!(shown_titles(&app, cx).len(), 4);
+}
+
+/// Delete in Settings must not ask about the clip that is open behind it.
+#[gpui_kit::test]
+async fn delete_in_settings_does_not_touch_the_clip_behind_it(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (handle, _app) = library_of(1, dir.path(), cache.path(), cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.press("right", cx);
+        window.press("enter", cx);
+        window.press("ctrl-,", cx);
+        window.press("delete", cx);
+        window.press("f2", cx);
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.find("star-clip").visible());
+        assert!(window.try_find("delete-clip-dialog").is_none());
+        // On the page itself Delete asks, and then the page keys rest.
+        window.press("delete", cx);
+        window.render_frame(cx);
+        assert!(window.find("delete-clip-dialog").visible());
+        window.press("ctrl-,", cx);
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.find("star-clip").visible());
+        assert!(window.try_find("delete-clip-dialog").is_none());
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]

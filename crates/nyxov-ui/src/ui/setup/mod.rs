@@ -611,6 +611,15 @@ impl Setup {
         open
     }
 
+    /// The open dialog, by its element id.
+    pub fn dialog(&self) -> Option<&'static str> {
+        if self.picker.is_some() {
+            Some("pick-app-dialog")
+        } else {
+            self.confirm.as_ref().map(|_| "confirm-dialog")
+        }
+    }
+
     /// The app changed `ui.toml` (a reset): show its values.
     pub fn set_prefs(&mut self, prefs: &crate::prefs::Prefs, cx: &mut Context<Self>) {
         self.look = prefs.theme;

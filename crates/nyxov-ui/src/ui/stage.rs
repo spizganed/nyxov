@@ -1187,7 +1187,8 @@ impl Render for Stage {
                         .relative()
                         .child(self.render_picture(None, &look, cx))
                         .child(self.render_overlay(&look, cx)),
-                );
+                )
+                .children(self.render_modal(&look, cx));
         }
         let max_16_9 = Self::picture_max_16_9(window);
         let main = match failed {

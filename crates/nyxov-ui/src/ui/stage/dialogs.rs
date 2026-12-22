@@ -99,6 +99,15 @@ impl Stage {
         self.share.expiry
     }
 
+    /// The open dialog, by its element id.
+    pub fn dialog(&self) -> Option<&'static str> {
+        self.modal.map(|m| match m {
+            Modal::Share => "share-dialog",
+            Modal::Replace => "replace-dialog",
+            Modal::Delete => "delete-clip-dialog",
+        })
+    }
+
     /// The format of Save & Share (Shift+F cycles it).
     pub fn share_format(&self) -> Format {
         self.share.format
