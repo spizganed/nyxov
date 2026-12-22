@@ -790,7 +790,7 @@ fn run(
         .ok_or(EncodeError::Empty)?;
 
     mark_default_streams(&mut octx);
-    octx.write_header_with(container.export_options())?;
+    octx.write_header_with(container.header_options())?;
     let out_tb: Vec<Rational> = octx.streams().map(|s| s.time_base()).collect();
 
     // End of the output on the input clock, for the progress.
@@ -1022,7 +1022,7 @@ fn run_multi(
         .ok_or(EncodeError::Empty)?;
 
     mark_default_streams(&mut octx);
-    octx.write_header_with(container.export_options())?;
+    octx.write_header_with(container.header_options())?;
     let out_tb: Vec<Rational> = octx.streams().map(|s| s.time_base()).collect();
 
     let total_ns: i64 = segments.iter().map(TrimSegment::duration_ns).sum();
