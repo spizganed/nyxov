@@ -1489,6 +1489,12 @@ impl Render for NyxovApp {
             .on_action(cx.listener(|this, _: &FrameForward, _, cx| {
                 this.on_stage(cx, |s, cx| s.step_frame(false, cx));
             }))
+            .on_action(cx.listener(|this, _: &PrevMarker, _, cx| {
+                this.on_stage(cx, |s, cx| s.jump_marker(true, cx));
+            }))
+            .on_action(cx.listener(|this, _: &NextMarker, _, cx| {
+                this.on_stage(cx, |s, cx| s.jump_marker(false, cx));
+            }))
             .on_action(cx.listener(|this, _: &RemovePart, _, cx| {
                 this.on_stage(cx, |s, cx| s.remove_active_part(cx));
             }))

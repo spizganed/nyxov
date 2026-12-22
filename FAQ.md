@@ -7,7 +7,7 @@ Something broken? Look in [known issues](KNOWN_ISSUES.md) first.
 ## Contents
 
 - **[Getting started](#1-getting-started):** [Windows](#windows-quick-start) · [Linux](#linux-quick-start) · [where clips go](#where-are-my-clips) · [delete old clips](#can-nyxov-delete-old-clips-for-me) · [replay length](#how-long-is-the-replay) · [change the keys](#how-do-i-change-the-keys) · [save key per desktop](#how-do-i-set-the-save-key-on-my-desktop) · [turn off or uninstall](#how-do-i-turn-it-off-or-uninstall-it)
-- **[Recording and clips](#2-recording-and-clips):** [clip or full recording](#what-is-the-difference-between-saving-a-clip-and-a-full-recording) · [MP4 and MKV](#why-are-clips-mp4-and-recordings-mkv) · [only one game](#can-i-record-only-one-game) · [screen-share dialog](#why-does-it-ask-to-share-my-screen-on-linux) · [no overlays](#why-are-there-no-in-game-overlays) · [clips on kills](#can-nyxov-save-clips-on-kills-or-name-clips-after-the-game-event)
+- **[Recording and clips](#2-recording-and-clips):** [clip or full recording](#what-is-the-difference-between-saving-a-clip-and-a-full-recording) · [mark a moment](#can-i-mark-a-moment-in-a-long-recording) · [MP4 and MKV](#why-are-clips-mp4-and-recordings-mkv) · [only one game](#can-i-record-only-one-game) · [screen-share dialog](#why-does-it-ask-to-share-my-screen-on-linux) · [no overlays](#why-are-there-no-in-game-overlays) · [clips on kills](#can-nyxov-save-clips-on-kills-or-name-clips-after-the-game-event)
 - **[Sound](#3-sound):** [microphone](#does-it-record-my-microphone) · [only one app](#can-i-record-only-one-apps-sound) · [silent clip](#why-is-my-clip-silent-or-missing-an-apps-sound)
 - **[Sharing and file size](#4-sharing-and-file-size):** [clip size](#how-big-is-a-clip) · [Discord](#how-do-i-share-a-clip-on-discord)
 - **[Performance](#5-performance-and-your-games):** [FPS cost](#does-it-slow-my-game) · [other recorders](#how-does-nyxov-compare-to-medal-the-nvidia-app-steelseries-gg-and-obs) · [NVIDIA profile file](#what-is-the-nvidia-profile-file-nyxov-writes-on-linux)
@@ -132,6 +132,10 @@ A clip is what just happened. A full recording is what happens from now on, unti
 - **Short clip** (from the next release on): set a **Short save key** and **Short clip length** in Settings > Clips & Hotkeys to save only the last seconds. The clip can come out a little longer. Tested on KDE, Windows and X11. KDE asks before it gives Nyxov a new key, and no Nyxov key works until you answer.
 
 In a terminal: `nyxov clip --last 30`.
+
+### Can I mark a moment in a long recording?
+
+Yes (from the next release on, not tested yet). Set a **Marker key** in Settings > Clips & Hotkeys and press it during a full recording, or run `nyxov marker`. The editor shows a tick for each marker, and `N` and `Shift+N` jump to the next and the previous one. A saved edit has no markers.
 
 ### Why are clips MP4 and recordings MKV?
 

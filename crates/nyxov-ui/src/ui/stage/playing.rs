@@ -165,6 +165,20 @@ impl Stage {
         self.seek(edit::step(from, back, frame, last), cx);
     }
 
+    /// The marker keys: the marker before or after the playhead, if any.
+    pub fn jump_marker(&mut self, back: bool, cx: &mut Context<Self>) {
+        let near = self.info.map_or(Duration::ZERO, |i| i.frame);
+        // A playing clip runs on: a second press must still go back.
+        let near = if back && self.playing {
+            Duration::from_secs(1)
+        } else {
+            near
+        };
+        if let Some(to) = edit::marker_step(self.markers(), self.media_now(), back, near) {
+            self.seek(to, cx);
+        }
+    }
+
     /// The Home and End keys: the first or the last frame.
     pub fn jump(&mut self, end: bool, cx: &mut Context<Self>) {
         let half = self.info.map_or(Duration::ZERO, |i| i.frame / 2);

@@ -468,6 +468,21 @@ pub fn step(now: Duration, back: bool, by: Duration, duration: Duration) -> Dura
     }
 }
 
+/// The marker before or after `now`. One within `near` counts as the
+/// marker at `now`, so the next press goes on from it.
+pub fn marker_step(
+    markers: &[Duration],
+    now: Duration,
+    back: bool,
+    near: Duration,
+) -> Option<Duration> {
+    if back {
+        markers.iter().rev().find(|m| **m + near < now).copied()
+    } else {
+        markers.iter().find(|m| **m > now + near).copied()
+    }
+}
+
 /// What Save does with one audio track.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TrackMix {
@@ -872,6 +887,19 @@ mod tests {
         t.set_end(s(20.0));
         assert_eq!(pick_handle(&t, 0.205, 0.02), Some(Handle::Out));
         assert_eq!(pick_handle(&t, 0.195, 0.02), Some(Handle::In));
+    }
+
+    #[test]
+    fn marker_steps_go_on_from_the_marker_on_screen() {
+        let (m, near) = ([s(2.0), s(5.0), s(9.0)], s(0.04));
+        let step = |now, back| marker_step(&m, s(now), back, near);
+        assert_eq!(step(0.0, false), Some(m[0]));
+        // The frame on screen can be a little before or after its marker.
+        assert_eq!(step(4.98, false), Some(m[2]));
+        assert_eq!(step(5.02, true), Some(m[0]));
+        assert_eq!(step(6.0, true), Some(m[1]));
+        assert_eq!((step(9.0, false), step(2.0, true)), (None, None));
+        assert_eq!(marker_step(&[], s(1.0), false, near), None);
     }
 
     #[test]

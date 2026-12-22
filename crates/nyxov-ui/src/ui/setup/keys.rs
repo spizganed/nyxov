@@ -189,6 +189,7 @@ impl Setup {
             HotkeyField::ToggleBuffer => b.buffer_trigger.as_ref(),
             HotkeyField::ToggleRecording => b.recording_trigger.as_ref(),
             HotkeyField::SaveLast => b.save_last_trigger.as_ref(),
+            HotkeyField::Marker => b.marker_trigger.as_ref(),
         });
         let shown = trigger.filter(|_| wayland).unwrap_or(key);
         let caps = h_flex().gap(space::XS).children(
@@ -368,6 +369,10 @@ impl Setup {
             HotkeyField::SaveLast => (
                 t("Short save key"),
                 t("Saves only the last seconds of the replay. Empty: no key."),
+            ),
+            HotkeyField::Marker => (
+                t("Marker key"),
+                t("Marks a moment in a full recording, to find it in the editor. Empty: no key."),
             ),
         };
         let warnings = self.key_warnings(field);

@@ -245,6 +245,7 @@ impl Setup {
             self.key_row(HotkeyField::ToggleRecording, look, cx),
             self.key_row(HotkeyField::SaveLast, look, cx),
             self.save_last_row(look, cx),
+            self.key_row(HotkeyField::Marker, look, cx),
         ];
         if !cfg!(windows) {
             global.push(self.evdev_row(look, cx));

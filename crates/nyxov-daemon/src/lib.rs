@@ -1107,6 +1107,24 @@ impl Daemon {
         }
     }
 
+    /// Mark this moment in the running full recording: a chapter of its
+    /// file.
+    pub fn mark(&self) -> Result<(), String> {
+        lock(&self.recording)
+            .as_ref()
+            .filter(|r| !r.ended())
+            .ok_or("no full recording is running")?
+            .mark()
+    }
+
+    /// The marker key: mark this moment, with a sound.
+    fn marker_key(&self) {
+        match self.mark() {
+            Ok(()) => self.key_cue(KeyCue::Marker),
+            Err(e) => log::warn!("hotkey marker: {e}"),
+        }
+    }
+
     /// Play the sound of a key and block until it ends (`key_cue` setting).
     fn key_cue(&self, cue: KeyCue) {
         let (on, volume) = {
@@ -1572,6 +1590,10 @@ impl Daemon {
                 Ok(p) => Response::Clip(p),
                 Err(e) => Response::Error(e),
             },
+            Request::Marker => match self.mark() {
+                Ok(()) => Response::Ok,
+                Err(e) => Response::Error(e),
+            },
             Request::Status => Response::Status(self.status()),
             Request::Pause => {
                 self.set_paused(true);
@@ -1970,6 +1992,7 @@ pub fn run(listener: &IpcListener, daemon: &Arc<Daemon>, desktop: bool) {
         });
         let toggle_buffer = action("nyxov-hotkey-buffer", Daemon::pause_key);
         let toggle_recording = action("nyxov-hotkey-record", Daemon::record_key);
+        let marker = action("nyxov-hotkey-marker", Daemon::marker_key);
         let keys = &daemon.config.hotkey;
         hotkey::start(
             vec![
@@ -1985,6 +2008,7 @@ pub fn run(listener: &IpcListener, daemon: &Arc<Daemon>, desktop: bool) {
                     toggle_recording,
                 ),
                 (hotkey::SAVE_LAST, keys.save_last.clone(), save_last),
+                (hotkey::MARKER, keys.marker.clone(), marker),
             ],
             keys.evdev,
             Arc::clone(&daemon.hotkey),
@@ -2364,6 +2388,9 @@ mod tests {
         };
         let d = synthetic_daemon(config.clone());
         let heard = || std::mem::take(&mut *lock(&d.key_cues));
+        // No recording runs: no sound.
+        d.marker_key();
+        assert_eq!(heard(), []);
         d.pause_key();
         d.pause_key();
         assert_eq!(heard(), [KeyCue::Pause, KeyCue::Resume]);

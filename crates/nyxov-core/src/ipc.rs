@@ -64,6 +64,9 @@ pub enum Request {
     /// clip starts at a keyframe, so it can be a little longer. More than
     /// the buffer holds saves all of it.
     ClipLast(u32),
+    /// Mark this moment in the running full recording. The daemon answers
+    /// `Ok`, or `Error` when no recording writes a file.
+    Marker,
 }
 
 /// The editor state that a Shrink job applies before the size target.
@@ -193,6 +196,8 @@ pub struct HotkeyInfo {
     pub recording_trigger: Option<String>,
     /// The same for `save-last`.
     pub save_last_trigger: Option<String>,
+    /// The same for `marker`.
+    pub marker_trigger: Option<String>,
 }
 
 /// What `Request::Info` reports.
@@ -674,6 +679,7 @@ mod tests {
         for req in [
             Request::Clip,
             Request::ClipLast(30),
+            Request::Marker,
             Request::Status,
             Request::Pause,
             Request::Resume,
@@ -760,6 +766,7 @@ mod tests {
                 buffer_trigger: Some("Alt+F8".into()),
                 recording_trigger: None,
                 save_last_trigger: Some("Alt+F6".into()),
+                marker_trigger: Some("Alt+F5".into()),
             },
         });
         buf.clear();

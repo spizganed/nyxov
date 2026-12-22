@@ -1139,19 +1139,12 @@ pub struct AudioTrack {
 }
 
 /// Facts about a clip for the editor.
-/// A timeline event marker stored in a clip's `nyxov_markers` container tag.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
-pub struct ClipMarker {
-    pub ms: u64,
-    #[serde(default)]
-    pub kind: String,
-}
-
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ClipFacts {
     pub duration: Duration,
     pub audio: Vec<AudioTrack>,
-    pub markers: Vec<ClipMarker>,
+    /// The chapter starts, in order: the marker key of a full recording.
+    pub markers: Vec<Duration>,
 }
 
 /// Read the audio tracks, markers and duration of a clip.
@@ -1159,11 +1152,11 @@ pub fn clip_facts(path: &Path) -> Result<ClipFacts, MediaError> {
     init();
     let ictx = nyxov_encode::open_local(path)?;
     let duration = Duration::from_micros(ictx.duration().max(0) as u64);
-    let markers: Vec<ClipMarker> = ictx
-        .metadata()
-        .get("nyxov_markers")
-        .and_then(|raw| serde_json::from_str(raw).ok())
-        .unwrap_or_default();
+    let mut markers: Vec<Duration> = ictx
+        .chapters()
+        .map(|c| ts_to_duration(c.start(), 0, c.time_base()))
+        .collect();
+    markers.sort_unstable();
     let audio = ictx
         .streams()
         .filter(|s| s.parameters().medium() == media::Type::Audio)

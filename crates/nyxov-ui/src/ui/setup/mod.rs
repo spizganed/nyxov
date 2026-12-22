@@ -149,6 +149,7 @@ pub(super) enum HotkeyField {
     ToggleBuffer,
     ToggleRecording,
     SaveLast,
+    Marker,
 }
 
 impl HotkeyField {
@@ -158,6 +159,7 @@ impl HotkeyField {
             Self::ToggleBuffer => &mut h.toggle_buffer,
             Self::ToggleRecording => &mut h.toggle_recording,
             Self::SaveLast => &mut h.save_last,
+            Self::Marker => &mut h.marker,
         }
     }
 
@@ -167,6 +169,7 @@ impl HotkeyField {
             Self::ToggleBuffer => &h.toggle_buffer,
             Self::ToggleRecording => &h.toggle_recording,
             Self::SaveLast => &h.save_last,
+            Self::Marker => &h.marker,
         }
     }
 
@@ -176,6 +179,7 @@ impl HotkeyField {
             Self::ToggleBuffer => "change-key-buffer",
             Self::ToggleRecording => "change-key-record",
             Self::SaveLast => "change-key-last",
+            Self::Marker => "change-key-marker",
         }
     }
 }

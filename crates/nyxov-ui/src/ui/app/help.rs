@@ -75,6 +75,7 @@ impl NyxovApp {
             pair("set-in", "set-out"),
             key("split"),
         );
+        let marker = pair("prev-marker", "next-marker");
         let (save, share, format) = (key("save"), key("share"), key("format"));
         let playback = column(
             t("Playback & Trim"),
@@ -85,6 +86,7 @@ impl NyxovApp {
                 (&split, t("Split")),
                 ("X", t("Remove part")),
                 (", / .", t("Previous / next frame")),
+                (&marker, t("Previous / next marker")),
                 ("Home / End", t("Jump to start / end")),
                 (&undo, t("Undo")),
                 (&redo, t("Redo")),
@@ -101,6 +103,7 @@ impl NyxovApp {
             (&hk.save_last, t("Save short clip")),
             (&hk.toggle_buffer, t("Pause buffer")),
             (&hk.toggle_recording, t("Full recording")),
+            (&hk.marker, t("Set a marker")),
         ]
         .into_iter()
         .filter(|(key, _)| !key.trim().is_empty())

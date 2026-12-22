@@ -107,6 +107,10 @@ gpui_kit::actions!(
         PrevClip,
         /// Open the next clip while in the clip editor/preview.
         NextClip,
+        /// Go to the marker before the playhead.
+        PrevMarker,
+        /// Go to the marker after the playhead.
+        NextMarker,
         /// Set the In point at the playhead.
         SetIn,
         /// Set the Out point at the playhead.
@@ -280,13 +284,15 @@ const fn sc(
 }
 
 #[rustfmt::skip]
-pub static SHORTCUTS: [Shortcut; 13] = [
+pub static SHORTCUTS: [Shortcut; 15] = [
     sc("play", || t("Play / Pause"), "space", || Box::new(TogglePlay)),
     sc("seek-back", || t("Seek back"), "left", || Box::new(SeekBack)),
     sc("seek-forward", || t("Seek forward"), "right", || Box::new(SeekForward)),
     sc("set-in", || t("Set In"), "i", || Box::new(SetIn)),
     sc("set-out", || t("Set Out"), "o", || Box::new(SetOut)),
     sc("split", || t("Split clip"), "s", || Box::new(SplitAtPlayhead)),
+    sc("prev-marker", || t("Previous marker"), "shift-n", || Box::new(PrevMarker)),
+    sc("next-marker", || t("Next marker"), "n", || Box::new(NextMarker)),
     sc("undo", || t("Undo"), "ctrl-z", || Box::new(UndoTrim)),
     sc("redo", || t("Redo"), "ctrl-shift-z", || Box::new(RedoTrim)),
     sc("save", || t("Save clip"), "ctrl-s", || Box::new(SaveClip)),

@@ -1,5 +1,5 @@
 //! Save cue: a short chime (rodio) and an optional desktop notification.
-//! Key cues: a quiet sound for the pause key and the record key.
+//! Key cues: a quiet sound for the pause, record and marker keys.
 //! Warnings: a desktop notification when something needs the user.
 //!
 //! All fail soft: no audio device, no D-Bus session or no tray icon (Windows
@@ -94,17 +94,18 @@ pub fn error_chime_samples() -> Vec<f32> {
         .collect()
 }
 
-/// What a press of the pause key or the record key did.
+/// What a press of the pause, record or marker key did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyCue {
     Pause,
     Resume,
     RecordStart,
     RecordStop,
+    Marker,
 }
 
 /// Synthesize the sound of a key: quieter than the save sounds. Up means on,
-/// down means off; two steps for the buffer, one glide for a recording.
+/// down means off; two steps for the buffer, one glide for a recording, one tone for a marker.
 pub fn key_samples(cue: KeyCue) -> Vec<f32> {
     let steps = |a, b| {
         tone(a, a, 60, 0.004, 30.0, 0.2, sine)
@@ -117,6 +118,7 @@ pub fn key_samples(cue: KeyCue) -> Vec<f32> {
         KeyCue::Resume => steps(587.3, 880.0),
         KeyCue::RecordStart => glide(500.0, 1000.0),
         KeyCue::RecordStop => glide(1000.0, 500.0),
+        KeyCue::Marker => tone(880.0, 880.0, 120, 0.004, 30.0, 0.2, sine).collect(),
     }
 }
 
@@ -347,7 +349,7 @@ mod tests {
     #[test]
     fn key_sounds_are_short_quiet_and_differ() {
         use KeyCue::*;
-        let all = [Pause, Resume, RecordStart, RecordStop].map(key_samples);
+        let all = [Pause, Resume, RecordStart, RecordStop, Marker].map(key_samples);
         for (i, s) in all.iter().enumerate() {
             let secs = s.len() as f32 / CHIME_RATE as f32;
             assert!((0.1..0.2).contains(&secs), "{secs}");

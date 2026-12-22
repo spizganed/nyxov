@@ -321,7 +321,7 @@ The daemon listens on a Unix domain socket. Clients are `nyxov` and `nyxov-ui`. 
 
 ### Requests and responses
 
-Requests: `Clip`, `ClipLast(seconds)` (0 is an error), `Status`, `Pause`, `Resume`, `Toggle`, `Record`, `Shutdown`, `Shrink`, `Info`, `Restart`, `SetLive`, `ConfigureShortcuts`, `PreviewCue`, `PreviewCueAt`.
+Requests: `Clip`, `ClipLast(seconds)` (0 is an error), `Marker`, `Status`, `Pause`, `Resume`, `Toggle`, `Record`, `Shutdown`, `Shrink`, `Info`, `Restart`, `SetLive`, `ConfigureShortcuts`, `PreviewCue`, `PreviewCueAt`.
 
 Responses: `Ok`, `Status(StatusInfo)`, `Info(DaemonInfo)`, `Clip(path)`, `Shrunk(path)`, `Progress(permille)`, `Error(String)`.
 
@@ -499,7 +499,7 @@ On an error, the daemon also removes the output file that `reserve_shrunk_path` 
 
 The hotkeys, the tray, the sounds and the notifications are the desktop parts. They do not run with `--headless`, and each one fails soft with one log line.
 
-`hotkey.rs` has these actions: `save-clip`, `toggle-buffer`, `toggle-recording` and `save-last` (no default key). They share one backend.
+`hotkey.rs` has these actions: `save-clip`, `toggle-buffer`, `toggle-recording`, `save-last` and `marker` (the last two have no default key). They share one backend.
 
 - **Wayland:** the `GlobalShortcuts` portal binds each action with the config key as the preferred trigger.
 - **X11:** `XGrabKey` grabs the key on the root window. XKB detectable auto-repeat is on, and `PressFilter` triggers once for each physical press.
@@ -523,7 +523,7 @@ The default save key is `Alt+F10`, and `Alt+F9` on GNOME, where `Alt+F10` is "To
 
 - **Save cue** (`cue.rs`): a chime that the code synthesizes (two sine tones, 0.2 s), played with `rodio`. `nyxov-daemon --play-cue` (hidden) plays it once and exits.
 - **Clip notification** (`notify = true`): `notify-rust` on Linux, a balloon of the tray icon on Windows (`tray::balloon`, not tested yet).
-- **Key cues** (`Daemon::pause_key`, `Daemon::record_key`): a quiet synthesized sound on pause, resume, recording start and recording stop, after the action, at `cue_volume`. Only the global keys give it, not the tray, the UI or the CLI. `key_cue = false` turns it off.
+- **Key cues** (`Daemon::pause_key`, `Daemon::record_key`, `Daemon::marker_key`): a quiet synthesized sound on pause, resume, recording start, recording stop and a marker, after the action, at `cue_volume`. Only the global keys give it, not the tray, the UI or the CLI. `key_cue = false` turns it off.
 - **Warnings** (`Daemon::warn`): a desktop notification (on Windows not tested yet). A sound plays before its notification. While the notification server hangs (5 s), further ones are only log lines. `notify_warnings = false` leaves only the log line; `notify` is for saved clips only.
 
 When a warning shows:
@@ -638,6 +638,7 @@ Enter or a click on a card shows the Clip page and opens a `Decoder` (one thread
 
 ### Edit a clip
 
+- A marker is a Matroska chapter. `Recording::mark` keeps the press time, and `StreamWriter::add_chapters` adds the chapters before the trailer of the file. The editor reads them in `clip_facts` and shows a tick for each. Save and Shrink write no chapters.
 - Opening a clip also starts a loader task (audio tracks, strip frames).
 - I, O and the handles set the range at any frame time (no keyframe snap). A press on a handle keeps the grab offset, so the handle does not jump. The drag follows the pointer by its delta, also outside the strip (the strip canvas registers window mouse events while a handle is held).
 - Save runs `nyxov_encode::export` on the background executor and writes a new file next to the clip. Shrink sends `Request::Shrink` to the daemon.

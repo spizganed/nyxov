@@ -589,6 +589,49 @@ fn test_clip(path: &Path, secs: u32, sound: bool) {
     octx.write_trailer().unwrap();
 }
 
+/// The marker keys jump between the chapters of a clip.
+#[gpui_kit::test]
+async fn marker_keys_jump_between_the_chapters(cx: &mut TestAppContext) {
+    use ffmpeg_next as ff;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let (plain, clip) = (cache.path().join("plain.mkv"), dir.path().join("clip.mkv"));
+    video_clip(&plain, 3);
+    // The same clip with two chapters.
+    let mut ictx = ff::format::input(&plain).unwrap();
+    let mut octx = ff::format::output(&clip).unwrap();
+    let ist = ictx.stream(0).unwrap();
+    let mut ost = octx
+        .add_stream(ff::encoder::find(ff::codec::Id::None))
+        .unwrap();
+    ost.set_parameters(ist.parameters());
+    for (i, ms) in [(1, 1000), (2, 2000)] {
+        octx.add_chapter(i, ff::Rational(1, 1000), ms, ms, "Marker")
+            .unwrap();
+    }
+    octx.write_header().unwrap();
+    for (_, pkt) in ictx.packets() {
+        pkt.write_interleaved(&mut octx).unwrap();
+    }
+    octx.write_trailer().unwrap();
+    drop(octx);
+
+    let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
+    wait_for(cx, handle, &app, "the markers", |app, cx| {
+        app.stage().read(cx).markers().len() == 2
+    });
+    let stage = cx.update(|cx| app.read(cx).stage().clone());
+    let near = |cx: &mut TestAppContext, to: f64| {
+        let at = cx.update(|cx| stage.read(cx).position());
+        assert!(at.abs_diff(secs(to)) < secs(0.04), "{at:?} != {to}");
+    };
+    cx.update(|cx| stage.update(cx, |s, cx| s.seek(Duration::ZERO, cx)));
+    for (key, to) in [("n", 1.0), ("n", 2.0), ("n", 2.0), ("shift-n", 1.0)] {
+        press_all(handle, &[key], cx);
+        near(cx, to);
+    }
+}
+
 /// Render until `done` is true. The decoder, the loader and Save run on
 /// real threads, so this waits in real time (at most 10 s).
 fn wait_for(
@@ -1588,6 +1631,7 @@ async fn wayland_portal_owns_the_keys_it_bound(cx: &mut TestAppContext) {
             buffer_trigger: Some("Ctrl+F8".into()),
             recording_trigger: None,
             save_last_trigger: None,
+            marker_trigger: None,
         },
     };
     cx.update(|cx| app.update(cx, |app, cx| app.set_info(Some(info), cx)));
@@ -1678,6 +1722,7 @@ async fn saving_card_phase_3_3_keys_round_trip(cx: &mut TestAppContext) {
         window.find("change-key-buffer");
         window.find("change-key-record");
         window.find("change-key-last");
+        window.find("change-key-marker");
         // No daemon behind the socket: Preview is off.
         assert_eq!(window.find("play-cue").disabled(), Some(true));
         assert!(window.try_find("settings-footer").is_none());
