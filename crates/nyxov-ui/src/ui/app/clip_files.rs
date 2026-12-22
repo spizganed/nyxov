@@ -578,7 +578,7 @@ impl NyxovApp {
                     _ => tf("{0} clips could not be deleted", &[&failed]),
                 };
                 let any = !deleted.is_empty();
-                let undo = Some(deleted).filter(|_| any && !crate::update::in_flatpak());
+                let undo = (any && !crate::update::in_flatpak()).then_some(deleted);
                 if failed > 0 || any {
                     this.show_toast(failed > 0, text, undo, cx);
                 }
