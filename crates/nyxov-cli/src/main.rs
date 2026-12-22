@@ -39,7 +39,7 @@ enum Cmd {
         /// The clip to shrink
         file: PathBuf,
         /// Largest output size in MB
-        #[arg(long, default_value_t = 10, value_parser = clap::value_parser!(u32).range(1..))]
+        #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..))]
         target: u32,
     },
     /// Play a save sound preset once: chime, soft_pop, click, broadcast, retro
