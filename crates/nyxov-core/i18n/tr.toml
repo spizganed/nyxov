@@ -334,7 +334,6 @@
 "No overlay in games: the sound tells you the clip is saved." = "Oyunlarda ekran katmanı yok: klibin kaydedildiğini ses söyler."
 "No permission to write in {0}. Check the folder permissions, then save again." = "{0} içine yazma izni yok. Klasör izinlerini kontrol edip tekrar kaydedin."
 "No replay buffer. Start it to record." = "Yeniden oynatma arabelleği yok. Kaydetmek için başlatın."
-"No supported GPU found. Nyxov needs an NVIDIA (GTX 16 or newer), AMD (RX 5000 or newer) or Intel GPU with a hardware encoder." = "Desteklenen GPU bulunamadı. Nyxov için donanım kodlayıcılı bir NVIDIA (GTX 16 veya yeni), AMD (RX 5000 veya yeni) ya da Intel GPU gerekir."
 "Not checked yet." = "Henüz denetlenmedi."
 "Nothing fits the search or the filter." = "Arama veya filtreyle eşleşen bir şey yok."
 "Nothing records until you resume from the tray, the status bar or `nyxov resume`." = "Tepsiden, durum çubuğundan veya `nyxov resume` ile devam edene kadar hiçbir şey kaydedilmez."

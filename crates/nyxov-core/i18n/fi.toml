@@ -334,7 +334,6 @@
 "No overlay in games: the sound tells you the clip is saved." = "Ei peittokuvaa peleissä: ääni kertoo, että leike on tallennettu."
 "No permission to write in {0}. Check the folder permissions, then save again." = "Ei kirjoitusoikeutta kohteeseen {0}. Tarkista kansion oikeudet ja tallenna uudelleen."
 "No replay buffer. Start it to record." = "Ei replay-puskuria. Käynnistä se tallentaaksesi."
-"No supported GPU found. Nyxov needs an NVIDIA (GTX 16 or newer), AMD (RX 5000 or newer) or Intel GPU with a hardware encoder." = "Tuettua GPU:ta ei löytynyt. Nyxov tarvitsee NVIDIA (GTX 16 tai uudempi), AMD (RX 5000 tai uudempi) tai Intel GPU:n, jossa on laitteistoenkooderi."
 "Not checked yet." = "Ei vielä tarkistettu."
 "Nothing fits the search or the filter." = "Mikään ei vastaa hakua tai suodatinta."
 "Nothing records until you resume from the tray, the status bar or `nyxov resume`." = "Mitään ei tallenneta, ennen kuin jatkat ilmoitusalueelta, tilapalkista tai komennolla `nyxov resume`."

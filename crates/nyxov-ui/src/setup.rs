@@ -359,7 +359,7 @@ pub fn probe_gpu() -> GpuReport {
             p
         });
     let error = recommended.is_none().then(|| {
-        crate::i18n::t("No supported GPU found. Nyxov needs an NVIDIA (GTX 16 or newer), AMD (RX 5000 or newer) or Intel GPU with a hardware encoder.").to_string()
+        crate::i18n::t("No GPU encoder found. Recording on the CPU (libx264), which can lower game FPS. Run nyxov doctor.").to_string()
     });
     GpuReport {
         gpu: picked.map(|g| g.pci_id()),

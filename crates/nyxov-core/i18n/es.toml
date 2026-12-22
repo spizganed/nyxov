@@ -334,7 +334,6 @@
 "No overlay in games: the sound tells you the clip is saved." = "Sin overlay en los juegos: el sonido te avisa de que el clip se guardó."
 "No permission to write in {0}. Check the folder permissions, then save again." = "Sin permiso para escribir en {0}. Revisa los permisos de la carpeta y guarda de nuevo."
 "No replay buffer. Start it to record." = "No hay búfer de replay. Inícialo para grabar."
-"No supported GPU found. Nyxov needs an NVIDIA (GTX 16 or newer), AMD (RX 5000 or newer) or Intel GPU with a hardware encoder." = "No se encontró ninguna GPU compatible. Nyxov necesita una GPU NVIDIA (GTX 16 o posterior), AMD (RX 5000 o posterior) o Intel con codificador por hardware."
 "Not checked yet." = "Aún no comprobado."
 "Nothing fits the search or the filter." = "Nada coincide con la búsqueda o el filtro."
 "Nothing records until you resume from the tray, the status bar or `nyxov resume`." = "No se graba nada hasta que reanudes desde la bandeja, la barra de estado o `nyxov resume`."

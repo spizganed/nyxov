@@ -334,7 +334,6 @@
 "No overlay in games: the sound tells you the clip is saved." = "游戏中没有悬浮提示：提示音会告诉你片段已保存。"
 "No permission to write in {0}. Check the folder permissions, then save again." = "没有在 {0} 中写入的权限。请检查文件夹权限后重新保存。"
 "No replay buffer. Start it to record." = "没有回放缓冲区。启动后才会录制。"
-"No supported GPU found. Nyxov needs an NVIDIA (GTX 16 or newer), AMD (RX 5000 or newer) or Intel GPU with a hardware encoder." = "未找到受支持的 GPU。Nyxov 需要带硬件编码器的 NVIDIA (GTX 16 或更新)、AMD (RX 5000 或更新) 或 Intel GPU。"
 "Not checked yet." = "尚未检查。"
 "Nothing fits the search or the filter." = "没有内容符合搜索或筛选条件。"
 "Nothing records until you resume from the tray, the status bar or `nyxov resume`." = "在你通过托盘、状态栏或 `nyxov resume` 继续之前，不会录制任何内容。"
