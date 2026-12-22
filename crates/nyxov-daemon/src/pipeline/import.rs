@@ -151,8 +151,10 @@ pub(super) fn import_action(rejected: bool, streak: u32) -> ImportAction {
 /// Imports a DMA-BUF frame with the time `pts_ns`. On a failure it counts the drop and, when
 /// `import_action` says so, tells the capture to stop offering the
 /// modifier (or all modifiers), so the stream settles on a format that
-/// works.
+/// works. With `defer` the GPU may still read the buffer until the
+/// `PendingRead` is dropped.
 #[cfg(target_os = "linux")]
+#[allow(clippy::too_many_arguments)]
 pub(super) fn import_dmabuf(
     frame: &CapturedFrame,
     pts_ns: i64,
@@ -161,13 +163,19 @@ pub(super) fn import_dmabuf(
     capture: Option<&Mutex<CaptureSource>>,
     err_log: &mut RateLog,
     streak: &mut u32,
-) -> Option<GpuFrame> {
+    defer: bool,
+) -> Option<(GpuFrame, Option<PendingRead>)> {
     let modifier = match &frame.data {
         FrameData::DmaBuf { modifier, .. } => Some(*modifier),
         FrameData::Shm { .. } => None,
     };
     let result = match (importer, to_dmabuf(frame)) {
-        (Some(i), Some(d)) => i.import(&d, pts_ns).map_err(|e| (e.msg, Some(e.rejected))),
+        (Some(i), Some(d)) => if defer {
+            i.import_deferred(&d, pts_ns)
+        } else {
+            i.import(&d, pts_ns).map(|g| (g, None))
+        }
+        .map_err(|e| (e.msg, Some(e.rejected))),
         (None, _) => Err(("no importer".to_string(), None)),
         (_, None) => Err(("bad DMA-BUF plane list".to_string(), Some(true))),
     };

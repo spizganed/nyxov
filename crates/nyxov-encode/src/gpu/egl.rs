@@ -361,6 +361,7 @@ struct GlFns {
     check_framebuffer_status: unsafe extern "C" fn(u32) -> u32,
     blit_framebuffer: unsafe extern "C" fn(i32, i32, i32, i32, i32, i32, i32, i32, u32, u32),
     get_error: unsafe extern "C" fn() -> u32,
+    finish: unsafe extern "C" fn(),
     image_target_texture: unsafe extern "C" fn(u32, *mut c_void),
 }
 
@@ -488,6 +489,7 @@ impl Gl {
                 check_framebuffer_status: load!(proc gpa, "glCheckFramebufferStatus"),
                 blit_framebuffer: load!(proc gpa, "glBlitFramebuffer"),
                 get_error: load!(proc gpa, "glGetError"),
+                finish: load!(proc gpa, "glFinish"),
                 image_target_texture: load!(proc gpa, "glEGLImageTargetTexture2DOES"),
             })
         };
@@ -840,6 +842,12 @@ impl GlCurrent<'_> {
     pub(super) fn blit(&mut self, buf: &DmaBuf<'_>) -> Result<(), ImportError> {
         self.0.blit_current(buf)
     }
+
+    /// Waits until the GPU has done all GL work of the context.
+    pub(super) fn finish(&mut self) {
+        // SAFETY: the context is current; glFinish has no arguments.
+        unsafe { (self.0.fns.finish)() };
+    }
 }
 
 /// Shader GL functions. Only the NV12 pass loads them, so a driver
@@ -1080,6 +1088,51 @@ impl GlCurrent<'_> {
                 (f.use_program)(0);
             }
             gl.gl_error("NV12 pass")
+        })
+    }
+}
+
+#[cfg(test)]
+impl Gl {
+    /// Writes `rgba` pixels into `buf`, and waits until the GPU is done.
+    pub(super) fn fill(&mut self, buf: &DmaBuf<'_>, rgba: &[u8]) -> Result<(), ImportError> {
+        let (w, h) = (buf.width as i32, buf.height as i32);
+        assert_eq!(rgba.len(), (w * h * 4) as usize);
+        let cur = self.current()?;
+        let gl = &mut *cur.0;
+        let (mut tex, mut fbo) = (0, 0);
+        // SAFETY: the context is current; `fbo` has room for one name.
+        unsafe { (gl.fns.gen_framebuffers)(1, &mut fbo) };
+        gl.attach_new_texture(&mut tex, fbo, GL_RGBA8, GL_RGBA, buf.width, buf.height)?;
+        gl.with_image(buf, |gl, image| {
+            let f = &gl.fns;
+            // SAFETY: the context is current, `rgba` has all the pixels of
+            // the texture, and both framebuffers are complete.
+            unsafe {
+                (f.bind_texture)(GL_TEXTURE_2D, tex);
+                (f.tex_image_2d)(
+                    GL_TEXTURE_2D,
+                    0,
+                    GL_RGBA8,
+                    w,
+                    h,
+                    0,
+                    GL_RGBA,
+                    GL_UNSIGNED_BYTE,
+                    rgba.as_ptr().cast(),
+                );
+                (f.bind_texture)(GL_TEXTURE_2D, 0);
+                (f.bind_framebuffer)(GL_READ_FRAMEBUFFER, fbo);
+                (f.bind_framebuffer)(GL_DRAW_FRAMEBUFFER, image.fbo);
+                let near = GL_NEAREST as u32;
+                (f.blit_framebuffer)(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, near);
+                (f.bind_framebuffer)(GL_DRAW_FRAMEBUFFER, 0);
+                (f.bind_framebuffer)(GL_READ_FRAMEBUFFER, 0);
+                (f.finish)();
+                (f.delete_framebuffers)(1, &fbo);
+                (f.delete_textures)(1, &tex);
+            }
+            gl.gl_error("fill")
         })
     }
 }

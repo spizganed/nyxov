@@ -570,6 +570,23 @@ enum ImporterInner {
     Vaapi(Box<vaapi::VaapiImporter>),
 }
 
+/// The GPU may still read the DMA-BUF of an import
+/// ([`Importer::import_deferred`]). The drop waits until it is done, so drop
+/// this before the DMA-BUF goes back to the producer. It can outlive the
+/// importer.
+#[cfg(target_os = "linux")]
+pub struct PendingRead(std::sync::Arc<cuda::CudaEvent>);
+
+#[cfg(target_os = "linux")]
+impl Drop for PendingRead {
+    fn drop(&mut self) {
+        // It fails only when the CUDA context is lost: no work runs then.
+        if let Err(e) = self.0.wait() {
+            log::warn!("DMA-BUF import: {e}");
+        }
+    }
+}
+
 /// Imports DMA-BUF frames into hardware frames for one encoder backend.
 #[cfg(target_os = "linux")]
 pub struct Importer {
@@ -645,6 +662,27 @@ impl Importer {
 
     /// Imports one frame. On return the GPU has read the DMA-BUF.
     pub fn import(&mut self, buf: &DmaBuf<'_>, pts_ns: i64) -> Result<GpuFrame, ImportError> {
+        Ok(self.import_with(buf, pts_ns, false)?.0)
+    }
+
+    /// Like `import`, but on NVIDIA it does not wait for the GPU. The
+    /// encoder can take the frame at once. The DMA-BUF must stay with the
+    /// caller until the [`PendingRead`] is dropped. `None`, or an error: the
+    /// GPU does not read the DMA-BUF any more.
+    pub fn import_deferred(
+        &mut self,
+        buf: &DmaBuf<'_>,
+        pts_ns: i64,
+    ) -> Result<(GpuFrame, Option<PendingRead>), ImportError> {
+        self.import_with(buf, pts_ns, true)
+    }
+
+    fn import_with(
+        &mut self,
+        buf: &DmaBuf<'_>,
+        pts_ns: i64,
+        defer: bool,
+    ) -> Result<(GpuFrame, Option<PendingRead>), ImportError> {
         if buf.planes.is_empty() || buf.planes.len() > 4 {
             return Err(ImportError::rejected(format!(
                 "{} planes",
@@ -665,15 +703,16 @@ impl Importer {
             Some((mw, mh)) => nyxov_core::cap_resolution(buf.width, buf.height, mw, mh),
             None => (buf.width, buf.height),
         });
-        let frame = match &mut self.inner {
-            ImporterInner::Cuda(i) => i.import(buf, out_w, out_h)?,
-            ImporterInner::Vaapi(i) => i.import(buf, out_w, out_h)?,
+        let (frame, event) = match &mut self.inner {
+            ImporterInner::Cuda(i) => i.import(buf, out_w, out_h, defer)?,
+            ImporterInner::Vaapi(i) => (i.import(buf, out_w, out_h)?, None),
         };
-        Ok(GpuFrame {
+        let frame = GpuFrame {
             frame,
             backend: self.backend(),
             pts_ns,
-        })
+        };
+        Ok((frame, event.map(PendingRead)))
     }
 }
 

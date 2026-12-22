@@ -54,6 +54,8 @@ use nyxov_capture::{
     CaptureConfig, CaptureError, CaptureSource, CapturedFrame, FrameData, FramePacer, PaceGate,
 };
 use nyxov_core::{BufferStorage, GpuProfile};
+#[cfg(target_os = "linux")]
+use nyxov_encode::gpu::PendingRead;
 use nyxov_encode::{
     AudioEncoder, BackendPreference, EncodedPacket, Encoder, GpuFrame, Importer, ReplayBuffer,
     Snapshot, StoredPacket, StreamParams, VideoFrame, candidates,
@@ -638,6 +640,8 @@ mod tests {
             vendor: nyxov_core::profile::Vendor::Nvidia,
             #[cfg(target_os = "linux")]
             importer_device: None,
+            #[cfg(target_os = "linux")]
+            late_wait: false,
             flags,
             capture: None,
             pacer: FramePacer::new(60),

@@ -227,6 +227,14 @@ pub(super) enum Held {
     Cpu(CapturedFrame),
 }
 
+/// A captured buffer that the GPU may still read. The fields drop in this
+/// order: the read ends, then the buffer goes back to the producer.
+#[cfg(target_os = "linux")]
+struct InFlight {
+    _read: PendingRead,
+    _frame: CapturedFrame,
+}
+
 /// The video encode thread state.
 ///
 /// The output has a constant frame rate: one frame in each slot of
@@ -243,6 +251,10 @@ pub(super) struct VideoLoop<'a> {
     pub(super) vendor: nyxov_core::profile::Vendor,
     #[cfg(target_os = "linux")]
     pub(super) importer_device: Option<u64>,
+    /// `NYXOV_LATE_WAIT=1`: give the frame to the encoder first, then wait
+    /// until the GPU has read the captured buffer.
+    #[cfg(target_os = "linux")]
+    pub(super) late_wait: bool,
     pub(super) flags: &'a Flags,
     pub(super) capture: Option<&'a Mutex<CaptureSource>>,
     pub(super) pacer: FramePacer,
@@ -326,6 +338,8 @@ impl VideoLoop<'_> {
             }
         }
         #[cfg(target_os = "linux")]
+        let mut in_flight = None;
+        #[cfg(target_os = "linux")]
         let held = if matches!(frame.data, FrameData::DmaBuf { .. }) {
             // Re-open the VA-API importer on the capture GPU's DRM render node
             // if PipeWire reported one during stream negotiation.
@@ -354,6 +368,11 @@ impl VideoLoop<'_> {
                 }
             }
             let slot_pts = i64::try_from(self.pacer.slot_ns(slot)).unwrap_or(i64::MAX);
+            // The producer has few buffers (KWin: 3). An encoder open or a
+            // row of repeats takes long, so the buffer goes back before it.
+            let defer = self.late_wait
+                && self.sink.encoder.is_some()
+                && self.out_slot.is_some_and(|o| o + 1 == slot);
             let gpu = import_dmabuf(
                 &frame,
                 slot_pts,
@@ -362,11 +381,17 @@ impl VideoLoop<'_> {
                 self.capture,
                 &mut self.err_log,
                 &mut self.import_streak,
+                defer,
             );
-            // The import is complete: the buffer goes back to the producer.
-            drop(frame);
             match gpu {
-                Some(g) => Held::Gpu(g),
+                Some((g, read)) => {
+                    // No pending read: the buffer goes back at once.
+                    in_flight = read.map(|r| InFlight {
+                        _read: r,
+                        _frame: frame,
+                    });
+                    Held::Gpu(g)
+                }
                 None => return true,
             }
         } else {
@@ -406,7 +431,10 @@ impl VideoLoop<'_> {
         }
         self.clock = Some((pts, arrived));
         self.held = Some(held);
-        self.emit(slot)
+        let go_on = self.emit(slot);
+        #[cfg(target_os = "linux")]
+        drop(in_flight);
+        go_on
     }
 
     /// Takes the next frame, or encodes the repeats that are due. Returns
@@ -541,6 +569,8 @@ pub(super) fn video_loop(
         vendor,
         #[cfg(target_os = "linux")]
         importer_device: capture.and_then(|c| lock(c).drm_device()),
+        #[cfg(target_os = "linux")]
+        late_wait: std::env::var("NYXOV_LATE_WAIT").is_ok_and(|v| v == "1"),
         flags,
         capture,
         pacer: FramePacer::new(fps),

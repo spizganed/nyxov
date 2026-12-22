@@ -8,6 +8,7 @@
 //! All unsafe CUDA calls of the importer are in this module.
 
 use std::ffi::c_void;
+use std::sync::Arc;
 
 use ffmpeg_next::ffi;
 use ffmpeg_next::frame;
@@ -21,6 +22,7 @@ type CUcontext = *mut c_void;
 type CUgraphicsResource = *mut c_void;
 type CUarray = *mut c_void;
 type CUstream = *mut c_void;
+type CUevent = *mut c_void;
 
 const GL_TEXTURE_2D: u32 = 0x0DE1;
 const CU_GRAPHICS_REGISTER_FLAGS_READ_ONLY: u32 = 1;
@@ -28,6 +30,8 @@ const CU_MEMORYTYPE_DEVICE: u32 = 2;
 const CU_MEMORYTYPE_ARRAY: u32 = 3;
 const CU_STREAM_NON_BLOCKING: u32 = 1;
 const CU_LIMIT_STACK_SIZE: u32 = 0;
+const CU_EVENT_BLOCKING_SYNC: u32 = 1;
+const CU_EVENT_DISABLE_TIMING: u32 = 2;
 
 /// `CUDA_MEMCPY2D` (v2) from `cuda.h`.
 #[repr(C)]
@@ -58,6 +62,10 @@ struct Cuda {
     ctx_set_limit: unsafe extern "C" fn(u32, usize) -> CUresult,
     stream_create: unsafe extern "C" fn(*mut CUstream, u32) -> CUresult,
     stream_synchronize: unsafe extern "C" fn(CUstream) -> CUresult,
+    event_create: unsafe extern "C" fn(*mut CUevent, u32) -> CUresult,
+    event_record: unsafe extern "C" fn(CUevent, CUstream) -> CUresult,
+    event_synchronize: unsafe extern "C" fn(CUevent) -> CUresult,
+    event_destroy: unsafe extern "C" fn(CUevent) -> CUresult,
     gl_register_image: unsafe extern "C" fn(*mut CUgraphicsResource, u32, u32, u32) -> CUresult,
     unregister: unsafe extern "C" fn(CUgraphicsResource) -> CUresult,
     map: unsafe extern "C" fn(u32, *mut CUgraphicsResource, CUstream) -> CUresult,
@@ -87,6 +95,10 @@ impl Cuda {
             ctx_set_limit: sym!(lib, "cuCtxSetLimit"),
             stream_create: sym!(lib, "cuStreamCreate"),
             stream_synchronize: sym!(lib, "cuStreamSynchronize"),
+            event_create: sym!(lib, "cuEventCreate"),
+            event_record: sym!(lib, "cuEventRecord"),
+            event_synchronize: sym!(lib, "cuEventSynchronize"),
+            event_destroy: sym!(lib, "cuEventDestroy_v2"),
             gl_register_image: sym!(lib, "cuGraphicsGLRegisterImage"),
             unregister: sym!(lib, "cuGraphicsUnregisterResource"),
             map: sym!(lib, "cuGraphicsMapResources"),
@@ -106,9 +118,85 @@ fn check(r: CUresult, what: &str) -> Result<(), ImportError> {
     }
 }
 
+/// Marks the end of an import on the CUDA stream. It owns a reference to
+/// the CUDA device, so it can outlive the importer.
+pub(super) struct CudaEvent {
+    cuda: Arc<Cuda>,
+    device: BufRef,
+    event: CUevent,
+}
+
+// SAFETY: a CUDA event has no thread affinity, and each call pushes the
+// context on the calling thread. Its functions are thread-safe.
+unsafe impl Send for CudaEvent {}
+// SAFETY: as above.
+unsafe impl Sync for CudaEvent {}
+
+impl CudaEvent {
+    fn new(cuda: &Arc<Cuda>, device: &BufRef) -> Result<Self, ImportError> {
+        let device = device.new_ref()?;
+        let mut event = std::ptr::null_mut();
+        with_cuda_ctx(cuda, ctx_of(&device), || {
+            // SAFETY: the context is current; `event` is a valid out pointer.
+            check(
+                unsafe {
+                    (cuda.event_create)(
+                        &mut event,
+                        CU_EVENT_BLOCKING_SYNC | CU_EVENT_DISABLE_TIMING,
+                    )
+                },
+                "cuEventCreate",
+            )
+        })?;
+        Ok(Self {
+            cuda: Arc::clone(cuda),
+            device,
+            event,
+        })
+    }
+
+    /// Waits until the GPU has done the work before the last record.
+    pub(super) fn wait(&self) -> Result<(), ImportError> {
+        with_cuda_ctx(&self.cuda, ctx_of(&self.device), || {
+            // SAFETY: the context of the event is current and the event lives.
+            check(
+                unsafe { (self.cuda.event_synchronize)(self.event) },
+                "cuEventSynchronize",
+            )
+        })
+    }
+}
+
+impl Drop for CudaEvent {
+    fn drop(&mut self) {
+        let _ = with_cuda_ctx(&self.cuda, ctx_of(&self.device), || {
+            // SAFETY: nothing uses the event after this. `device` still holds
+            // its context.
+            check(
+                unsafe { (self.cuda.event_destroy)(self.event) },
+                "cuEventDestroy",
+            )
+        });
+    }
+}
+
+/// The CUDA context of an FFmpeg CUDA device.
+fn ctx_of(device: &BufRef) -> CUcontext {
+    // SAFETY: every `BufRef` in this module that comes here is a CUDA device
+    // context, whose `hwctx` is an `AVCUDADeviceContext`.
+    unsafe {
+        let dev = (*device.as_ptr()).data.cast::<ffi::AVHWDeviceContext>();
+        (*(*dev).hwctx.cast::<ffi::AVCUDADeviceContext>())
+            .cuda_ctx
+            .cast()
+    }
+}
+
 /// The NVIDIA importer.
 pub struct CudaImporter {
-    cuda: Cuda,
+    cuda: Arc<Cuda>,
+    /// The end of the last import that did not wait.
+    event: Option<Arc<CudaEvent>>,
     /// The target texture registered with CUDA. Null before the first
     /// frame.
     resource: CUgraphicsResource,
@@ -131,7 +219,7 @@ unsafe impl Send for CudaImporter {}
 
 impl CudaImporter {
     pub(super) fn open() -> Result<Self, ImportError> {
-        let cuda = Cuda::load()?;
+        let cuda = Arc::new(Cuda::load()?);
         let display = Display::open(DeviceMatch::Cuda)?;
         let ordinal = display
             .cuda_device
@@ -177,6 +265,7 @@ impl CudaImporter {
                 .is_ok();
         Ok(Self {
             cuda,
+            event: None,
             resource: std::ptr::null_mut(),
             gl,
             device,
@@ -259,12 +348,25 @@ impl CudaImporter {
         })
     }
 
+    /// Imports one frame. Without `defer` the GPU has read `buf` on return.
+    /// With it, the GPU may still read `buf` until the returned event is
+    /// done; NVENC orders after the copy by itself. No event: the read is
+    /// done. After an error the GPU does not read `buf`.
     pub(super) fn import(
         &mut self,
         buf: &DmaBuf<'_>,
         out_w: u32,
         out_h: u32,
-    ) -> Result<frame::Video, ImportError> {
+        defer: bool,
+    ) -> Result<(frame::Video, Option<Arc<CudaEvent>>), ImportError> {
+        if defer && self.event.is_none() {
+            // Without an event the import waits.
+            self.event = CudaEvent::new(&self.cuda, &self.device)
+                .inspect_err(|e| log::warn!("{e}"))
+                .ok()
+                .map(Arc::new);
+        }
+        let event = self.event.clone().filter(|_| defer);
         let (ew, eh) = nv12_size(out_w, out_h);
         if self.nv12
             && let Err(e) = self.prepare(ew, eh * 3 / 2)
@@ -291,48 +393,59 @@ impl CudaImporter {
         // CUDA maps a GL resource only while its GL context is current, so
         // the guard lives until the unmap.
         let mut gl = self.gl.current()?;
-        if self.nv12 {
-            gl.convert_nv12(buf, out_w, out_h)?;
+        let drawn = if self.nv12 {
+            gl.convert_nv12(buf, out_w, out_h)
         } else {
-            gl.blit(buf)?;
+            gl.blit(buf)
+        };
+        let done = drawn.and_then(|()| {
+            with_cuda_ctx(&self.cuda, self.cuda_ctx, || {
+                // SAFETY: the resource is registered with the current context.
+                // Work on `stream` after the map waits for the GL work. The
+                // array is valid until unmap. `out` is a CUDA frame with
+                // `rows` rows of `row_bytes` from `data[0]`, at pitch
+                // `linesize[0]`.
+                unsafe {
+                    check(
+                        (self.cuda.map)(1, &mut self.resource, self.stream),
+                        "cuGraphicsMapResources",
+                    )?;
+                    let mut array = std::ptr::null_mut();
+                    let mut r = (self.cuda.mapped_array)(&mut array, self.resource, 0, 0);
+                    if r == 0 {
+                        r = copy_to_frame(
+                            &self.cuda,
+                            self.stream,
+                            array,
+                            out.as_mut_ptr(),
+                            row_bytes as usize,
+                            rows as usize,
+                        );
+                    }
+                    let rc = (self.cuda.unmap)(1, &mut self.resource, self.stream);
+                    if rc != 0 {
+                        log::warn!("cuGraphicsUnmapResources failed: {rc}");
+                    }
+                    // The DMA-BUF must not be in use when the caller gives it
+                    // back to the producer. The copy reads the target, which
+                    // the GL work wrote, so its end means both are done.
+                    if r == 0 {
+                        r = match &event {
+                            Some(e) => (self.cuda.event_record)(e.event, self.stream),
+                            None => (self.cuda.stream_synchronize)(self.stream),
+                        };
+                    }
+                    check(r, "CUDA copy")
+                }
+            })
+        });
+        if let Err(e) = done {
+            // The draw may be queued, and it reads the DMA-BUF.
+            gl.finish();
+            return Err(e);
         }
-        with_cuda_ctx(&self.cuda, self.cuda_ctx, || {
-            // SAFETY: the resource is registered with the current context.
-            // Work on `stream` after the map waits for the GL work. The array
-            // is valid until unmap. `out` is a CUDA frame with `rows` rows of
-            // `row_bytes` from `data[0]`, at pitch `linesize[0]`.
-            unsafe {
-                check(
-                    (self.cuda.map)(1, &mut self.resource, self.stream),
-                    "cuGraphicsMapResources",
-                )?;
-                let mut array = std::ptr::null_mut();
-                let mut r = (self.cuda.mapped_array)(&mut array, self.resource, 0, 0);
-                if r == 0 {
-                    r = copy_to_frame(
-                        &self.cuda,
-                        self.stream,
-                        array,
-                        out.as_mut_ptr(),
-                        row_bytes as usize,
-                        rows as usize,
-                    );
-                }
-                let rc = (self.cuda.unmap)(1, &mut self.resource, self.stream);
-                if rc != 0 {
-                    log::warn!("cuGraphicsUnmapResources failed: {rc}");
-                }
-                // The DMA-BUF must not be in use when the caller gives it
-                // back to the producer. The copy reads the target, which
-                // the GL work wrote, so its end means both are done.
-                if r == 0 {
-                    r = (self.cuda.stream_synchronize)(self.stream);
-                }
-                check(r, "CUDA copy")
-            }
-        })?;
         drop(gl);
-        Ok(out)
+        Ok((out, event))
     }
 }
 
@@ -449,6 +562,118 @@ mod tests {
         }
     }
 
+    /// The import buffer of `gpu_buffer`.
+    fn dmabuf(b: &(OwnedFd, u32, u64), width: u32, height: u32) -> DmaBuf<'_> {
+        DmaBuf {
+            width,
+            height,
+            fourcc: XRGB8888,
+            modifier: b.2,
+            planes: vec![DmaBufPlane {
+                fd: b.0.as_fd(),
+                offset: 0,
+                pitch: b.1,
+            }],
+        }
+    }
+
+    /// The pixels of a GPU frame in CPU memory.
+    fn download(gpu: &frame::Video) -> frame::Video {
+        let mut cpu = frame::Video::empty();
+        // SAFETY: both are valid frames; FFmpeg allocates `cpu`.
+        let r = unsafe { ffi::av_hwframe_transfer_data(cpu.as_mut_ptr(), gpu.as_ptr(), 0) };
+        assert_eq!(r, 0);
+        cpu
+    }
+
+    /// RGBA pixels without a pattern that a wrong tiling could hide.
+    fn noise(w: u32, h: u32, seed: u32) -> Vec<u8> {
+        let mut x = seed.wrapping_mul(0x9E37_79B9) | 1;
+        (0..w * h)
+            .flat_map(|_| {
+                x ^= x << 13;
+                x ^= x >> 17;
+                x ^= x << 5;
+                x.to_le_bytes()
+            })
+            .collect()
+    }
+
+    fn nvenc_candidates() -> Vec<crate::Candidate> {
+        use nyxov_core::{ProfileSet, Vendor};
+        let profile = ProfileSet::builtin()
+            .resolve(Vendor::Nvidia, "turing", None)
+            .unwrap()
+            .clone();
+        crate::candidates(&profile, u32::MAX, crate::BackendPreference::Auto).unwrap()
+    }
+
+    /// The deferred import gives the same pixels as the import that waits,
+    /// and its `PendingRead` can outlive the importer. Prints where the time
+    /// goes.
+    #[test]
+    #[ignore = "needs an NVIDIA GPU"]
+    fn deferred_import_gives_the_same_pixels() {
+        use crate::gpu::Importer;
+        use std::time::{Duration, Instant};
+        let (w, h) = (1920, 1080);
+        let mut raw = CudaImporter::open().unwrap();
+        let b = gpu_buffer(w, h, &raw.modifiers(XRGB8888));
+        let buf = dmabuf(&b, w, h);
+        for seed in 1..20 {
+            raw.gl.fill(&buf, &noise(w, h, seed)).unwrap();
+            let (now, none) = raw.import(&buf, w, h, false).unwrap();
+            assert!(none.is_none());
+            let (later, event) = raw.import(&buf, w, h, true).unwrap();
+            event
+                .expect("a deferred import has an event")
+                .wait()
+                .unwrap();
+            let (now, later) = (download(&now), download(&later));
+            assert!(now.data(0) == later.data(0) && now.data(1) == later.data(1));
+        }
+
+        let c = nvenc_candidates();
+        for defer in [false, true] {
+            let mut imp = Importer::open(nyxov_core::Vendor::Nvidia).unwrap();
+            let mut enc: Option<crate::Encoder> = None;
+            let mut last = None;
+            // Import, encode, wait: sum and maximum.
+            let mut t = [(Duration::ZERO, Duration::ZERO); 3];
+            let mut add = |i: usize, d: Duration| t[i] = (t[i].0 + d, t[i].1.max(d));
+            for i in 0..180i64 {
+                let start = Instant::now();
+                let (f, read) = if defer {
+                    imp.import_deferred(&buf, i * 16_666_667).unwrap()
+                } else {
+                    (imp.import(&buf, i * 16_666_667).unwrap(), None)
+                };
+                let imported = Instant::now();
+                assert_eq!(read.is_some(), defer);
+                let first = enc.is_none();
+                let enc = enc.get_or_insert_with(|| crate::Encoder::open_gpu(&c, &f, 60).unwrap());
+                let opened = Instant::now();
+                enc.encode_gpu(f).unwrap();
+                let encoded = Instant::now();
+                last = read;
+                if i < 179 {
+                    drop(last.take());
+                }
+                if !first {
+                    add(0, imported - start);
+                    add(1, encoded - opened);
+                    add(2, encoded.elapsed());
+                }
+                std::thread::sleep(Duration::from_millis(4));
+            }
+            drop(imp);
+            drop(last);
+            for (name, (sum, max)) in ["import", "encode", "wait"].iter().zip(t) {
+                println!("defer={defer} {name}: mean {:?}, max {max:?}", sum / 179);
+            }
+        }
+    }
+
     /// A new source size goes on in the open NVENC encoder.
     #[test]
     #[ignore = "needs an NVIDIA GPU"]
@@ -532,7 +757,7 @@ mod tests {
             };
             imp.nv12 = true;
             imp.gl.enable_nv12().unwrap();
-            let gpu = imp.import(&buf, out.0, out.1).unwrap();
+            let (gpu, _) = imp.import(&buf, out.0, out.1, false).unwrap();
             assert_eq!((gpu.width(), gpu.height()), want, "{src:?} -> {out:?}");
             let mut cpu = frame::Video::empty();
             // SAFETY: both are valid frames; FFmpeg allocates `cpu`.
@@ -551,7 +776,7 @@ mod tests {
             imp.nv12 = false;
             imp.unregister().unwrap();
             imp.gl.disable_nv12();
-            let rgb = imp.import(&buf, out.0, out.1).unwrap();
+            let (rgb, _) = imp.import(&buf, out.0, out.1, false).unwrap();
             assert_eq!((rgb.width(), rgb.height()), out);
         }
     }
