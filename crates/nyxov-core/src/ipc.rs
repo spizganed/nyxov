@@ -58,7 +58,7 @@ pub enum Request {
     PreviewCueAt(crate::config::CueSound, u8),
     /// Apply the settings that need no restart (see
     /// `Config::restart_needed`): save folder, container, save sound,
-    /// volume and notification. The daemon answers `Ok`.
+    /// volume and notification, pause when locked. The daemon answers `Ok`.
     SetLive(crate::config::LiveSettings),
     /// `Clip` with only the last seconds of the buffer, at least 1. The
     /// clip starts at a keyframe, so it can be a little longer. More than
@@ -122,7 +122,7 @@ pub enum RecordAction {
 pub struct StatusInfo {
     /// Capture and encode run and fill the buffer.
     pub buffering: bool,
-    /// The user paused the buffer.
+    /// The user paused the buffer, or `pause_when_locked` did.
     pub paused: bool,
     /// The user cancelled the portal dialog or stopped the screen share.
     /// No capture runs until the user resumes.

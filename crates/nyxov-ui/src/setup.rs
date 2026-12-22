@@ -144,6 +144,7 @@ pub fn reset_recommended(category: Category, config: &mut Config) {
             config.gpu = None;
             config.buffer_seconds = None;
             config.buffer_storage = None;
+            config.pause_when_locked = d.pause_when_locked;
             config.encode = Default::default();
             config.debug = Default::default();
         }

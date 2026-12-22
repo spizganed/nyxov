@@ -1161,6 +1161,13 @@ async fn troubleshooting_is_closed_until_opened_and_a_switch_writes_its_key(
         window.render_frame(cx);
         window.press("ctrl-,", cx);
         window.render_frame(cx);
+        // The card sits below the fold.
+        window.scroll(
+            "settings-content",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-4000.))),
+            cx,
+        );
+        window.render_frame(cx);
         // Closed by default: the toggle shows, the options do not.
         assert!(window.find("troubleshooting-toggle").visible());
         assert!(!window.find("debug-nv12").visible());
@@ -1390,10 +1397,20 @@ async fn only_pipeline_settings_restart_the_daemon(cx: &mut TestAppContext) {
         assert!(setup.read(cx).is_dirty());
         assert!(!setup.read(cx).restarts_daemon());
     });
-    // The replay length needs a restart.
+    // So does the pause while locked.
     cx.update_window(handle, |_, window, cx| {
         window.click(("settings-category", 0usize), cx);
         window.render_frame(cx);
+        window.click("pause-when-locked", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.update(|cx| {
+        assert!(setup.read(cx).draft().pause_when_locked);
+        assert!(!setup.read(cx).restarts_daemon());
+    });
+    // The replay length needs a restart.
+    cx.update_window(handle, |_, window, cx| {
         window.click(("buffer", 1usize), cx);
         window.render_frame(cx);
     })

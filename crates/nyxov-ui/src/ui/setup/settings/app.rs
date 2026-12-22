@@ -3,9 +3,9 @@
 use super::*;
 
 impl Setup {
-    /// A daemon switch of Clips & Storage with its ↺.
+    /// A daemon switch with its ↺.
     #[allow(clippy::too_many_arguments)]
-    fn clip_switch(
+    pub(super) fn clip_switch(
         &self,
         id: &'static str,
         title: &'static str,

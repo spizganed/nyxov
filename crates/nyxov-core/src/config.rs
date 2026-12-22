@@ -318,6 +318,9 @@ pub struct Config {
     /// Show a desktop notification when something goes wrong: the capture or
     /// a recording stopped, a clip failed, the disk is almost full.
     pub notify_warnings: bool,
+    /// Pause the replay buffer while the session is locked or (Linux) the
+    /// desktop reports idle. A full recording keeps it running.
+    pub pause_when_locked: bool,
     /// Profile generation to use (for example `turing`). Empty: probe.
     pub profile: Option<String>,
     /// The GPU that encodes: `auto` (the default), `igpu`, or a PCI ID
@@ -351,6 +354,7 @@ pub struct LiveSettings {
     pub key_cue: bool,
     pub notify: bool,
     pub notify_warnings: bool,
+    pub pause_when_locked: bool,
 }
 
 /// The `[debug]` table. A key that is not set changes nothing.
@@ -399,6 +403,7 @@ impl Default for Config {
             key_cue: true,
             notify: false,
             notify_warnings: true,
+            pause_when_locked: false,
             profile: None,
             gpu: None,
             buffer_seconds: None,
@@ -441,8 +446,9 @@ impl std::error::Error for ConfigError {}
 
 impl Config {
     /// True when `new` changes a setting that only a restart of the daemon
-    /// applies. The save folder, `organize_by_game`, the container and the
-    /// sounds and the notifications apply live (`Request::SetLive`).
+    /// applies. The save folder, `organize_by_game`, the container, the
+    /// sounds, the notifications and `pause_when_locked` apply live
+    /// (`Request::SetLive`).
     pub fn restart_needed(&self, new: &Config) -> bool {
         let live = Config {
             save_dir: self.save_dir.clone(),
@@ -454,6 +460,7 @@ impl Config {
             key_cue: self.key_cue,
             notify: self.notify,
             notify_warnings: self.notify_warnings,
+            pause_when_locked: self.pause_when_locked,
             ..new.clone()
         };
         live != *self
@@ -471,6 +478,7 @@ impl Config {
             key_cue: self.key_cue,
             notify: self.notify,
             notify_warnings: self.notify_warnings,
+            pause_when_locked: self.pause_when_locked,
         }
     }
 
@@ -632,6 +640,7 @@ fn known_keys(table: &str) -> &'static [&'static str] {
             "key_cue",
             "notify",
             "notify_warnings",
+            "pause_when_locked",
             "profile",
             "gpu",
             "buffer_seconds",
@@ -985,6 +994,7 @@ mod tests {
             key_cue: !old.key_cue,
             notify: !old.notify,
             notify_warnings: !old.notify_warnings,
+            pause_when_locked: !old.pause_when_locked,
             ..old.clone()
         };
         assert!(!old.restart_needed(&live));
@@ -1024,7 +1034,7 @@ mod tests {
             ("", 30)
         );
         assert!(c.save_cue && c.audio_split && !c.notify && !c.hotkey.evdev);
-        assert!(!c.mic_noise_suppression);
+        assert!(!c.mic_noise_suppression && !c.pause_when_locked);
         // An old config with only `save_cue` keeps the old sound.
         assert_eq!(c.cue_sound, CueSound::Chime);
         assert_eq!(c.container, ContainerKind::Mp4);
@@ -1073,6 +1083,7 @@ mod tests {
             save_cue = false
             cue_sound = "soft_pop"
             notify = true
+            pause_when_locked = true
             profile = "turing"
             gpu = "1002:743F"
             buffer_seconds = 30
@@ -1096,6 +1107,7 @@ mod tests {
         assert!(!c.audio_split && !c.record_mic && !c.save_cue && c.notify && c.hotkey.evdev);
         assert!(Config::default().record_mic);
         assert!(c.mic_noise_suppression && !Config::default().mic_noise_suppression);
+        assert!(c.pause_when_locked && c.live().pause_when_locked);
         assert_eq!(c.profile.as_deref(), Some("turing"));
         assert_eq!(c.buffer_seconds, Some(30));
         assert_eq!(c.buffer_storage, Some(BufferStorage::Disk));
@@ -1246,6 +1258,7 @@ mod tests {
             key_cue: false,
             notify: true,
             notify_warnings: false,
+            pause_when_locked: true,
             profile: Some("turing".into()),
             gpu: Some("igpu".into()),
             buffer_seconds: Some(45),

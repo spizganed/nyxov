@@ -125,6 +125,7 @@ When no key is bound, `nyxov-ui` shows "Save key not bound" and the bind line fo
 **TL;DR:** Pause it with `Alt+F8` or the tray icon. To remove it, uninstall like any app. Your clips and settings stay.
 
 - Pause: `Alt+F8` (`Alt+F11` on GNOME), the tray icon, or `nyxov pause` (`nyxov resume` starts it again). The buffer stops recording while paused.
+- Pause by itself: turn on **Pause when locked** in Settings > Capture & Video (off by default). The buffer pauses while the PC is locked, on Linux also while the desktop reports idle, and resumes after. A full recording keeps running, and a buffer you paused yourself stays paused (not tested yet).
 - Do not start with the PC: change **Start with system** in Settings > App & Appearance > Startup & Window.
 - **Windows:** Settings, Apps, Nyxov, Uninstall. Settings stay in `%APPDATA%\nyxov`.
 - **Linux:**

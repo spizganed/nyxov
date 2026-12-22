@@ -10,6 +10,7 @@ pub mod hotkey;
 pub mod monitor;
 pub mod pipeline;
 pub mod record;
+mod session;
 pub mod shrink_job;
 pub mod tray;
 
@@ -21,7 +22,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, Once, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 use nyxov_audio::{AudioScope, RoutingRules};
@@ -345,6 +346,9 @@ struct Inner {
     /// The host is suspending (`PrepareForSleep(true)`). Separate from
     /// `paused` so waking up never unpauses a user-paused or halted buffer.
     sleeping: bool,
+    /// The sources that report the session locked or idle (bits, see
+    /// [`session`]). Separate from `paused` for the same reason.
+    away: u8,
     /// The capture mode wants the pipeline (allowlist: an app runs).
     wanted: bool,
     pipeline: Option<Pipeline>,
@@ -374,6 +378,16 @@ struct Retained {
 }
 
 impl Inner {
+    /// True when the state wants a running pipeline. `pause_away`: a locked
+    /// or idle session pauses (see [`Daemon::pause_away`]).
+    fn wants_pipeline(&self, pause_away: bool) -> bool {
+        !self.paused
+            && !self.sleeping
+            && self.wanted
+            && !self.halted
+            && !(pause_away && self.away != 0)
+    }
+
     /// No start until the user resumes. The user hears of it after
     /// [`HALT_GRACE`].
     fn halt(&mut self, now: Instant) {
@@ -484,6 +498,8 @@ pub struct Daemon {
     record_merges: Arc<record::Merges>,
     /// The focused app once per second, for the game of a clip.
     focus: Mutex<focus::FocusRing>,
+    /// Starts the [`session`] watchers when `pause_when_locked` is first on.
+    session_watch: Once,
     /// The free space was under [`LOW_DISK`] after the last save.
     low_disk: AtomicBool,
     /// The warnings that [`Daemon::warn`] would show.
@@ -564,6 +580,7 @@ impl Daemon {
             focus: Mutex::new(focus::FocusRing::new(Duration::from_secs(u64::from(
                 *nyxov_core::config::BUFFER_SECONDS.end(),
             )))),
+            session_watch: Once::new(),
             low_disk: AtomicBool::new(false),
             #[cfg(test)]
             warned: Mutex::default(),
@@ -663,8 +680,14 @@ impl Daemon {
 
     /// True when the state wants a running pipeline.
     fn should_run(&self) -> bool {
-        let g = lock(&self.inner);
-        !g.paused && !g.sleeping && g.wanted && !g.halted && !self.stop.load(Ordering::Relaxed)
+        let pause_away = self.pause_away();
+        lock(&self.inner).wants_pipeline(pause_away) && !self.stop.load(Ordering::Relaxed)
+    }
+
+    /// True when a locked or idle session pauses the buffer: the setting is
+    /// on, and no recording needs the capture.
+    fn pause_away(&self) -> bool {
+        lock(&self.live).pause_when_locked && !self.recording()
     }
 
     /// The age limit of a kept buffer: the buffer length.
@@ -687,6 +710,7 @@ impl Daemon {
     /// Start or stop the pipeline to match the state.
     pub fn reconcile(&self) {
         let _control = lock(&self.control);
+        let pause_away = self.pause_away();
         let mut g = lock(&self.inner);
         // The start counts as good only after some seconds of content.
         let proven = self.spec.as_ref().map_or(PROVEN_MAX_SECONDS, |s| {
@@ -721,8 +745,7 @@ impl Daemon {
             g = lock(&self.inner);
             g.refresh_retained(&stopped, Instant::now());
         }
-        let should_run =
-            !g.paused && !g.sleeping && g.wanted && !g.halted && !self.stop.load(Ordering::Relaxed);
+        let should_run = g.wants_pipeline(pause_away) && !self.stop.load(Ordering::Relaxed);
         match (&g.pipeline, should_run) {
             (None, true) => {
                 let spec = match &self.spec {
@@ -823,7 +846,8 @@ impl Daemon {
     /// The flip happens under one lock, so two quick presses cannot both
     /// read the same state.
     pub fn toggle_paused(&self) -> bool {
-        self.apply_paused(|g| !(g.paused || g.halted))
+        let pause_away = self.pause_away();
+        self.apply_paused(|g| !(g.paused || g.halted || pause_away && g.away != 0))
     }
 
     fn apply_paused(&self, decide: impl FnOnce(&Inner) -> bool) -> bool {
@@ -837,6 +861,8 @@ impl Daemon {
                 // A user resume tries at once, also after a cancelled dialog.
                 g.backoff.reset();
                 g.halted = false;
+                // It also wins over a lock, until the next one.
+                g.away = 0;
             }
             paused
         };
@@ -870,6 +896,49 @@ impl Daemon {
         } else {
             log::info!("power: resumed; waking buffer");
             self.wake_controller();
+        }
+    }
+
+    /// `source` (see [`session`]) reports the session locked or idle, or the
+    /// user back. With `pause_when_locked` the buffer pauses meanwhile; a
+    /// user pause, a halt and a recording stay as they are.
+    #[cfg(any(target_os = "linux", target_os = "windows", test))]
+    pub(crate) fn set_away(&self, source: u8, away: bool) {
+        let pause_away = self.pause_away();
+        let is_away = {
+            let mut g = lock(&self.inner);
+            let before = g.away;
+            if away {
+                g.away |= source;
+            } else {
+                g.away &= !source;
+            }
+            if (before != 0) == (g.away != 0) {
+                return;
+            }
+            if before != 0 {
+                g.backoff.reset();
+            }
+            g.away != 0
+        };
+        if !pause_away {
+            return;
+        }
+        if is_away {
+            log::info!("session: locked or idle; pausing the buffer");
+            self.reconcile();
+        } else {
+            log::info!("session: the user is back");
+            self.wake_controller();
+        }
+    }
+
+    /// Start the lock watchers once `pause_when_locked` is on. Unit tests
+    /// call `set_away` themselves.
+    fn watch_session(&self) {
+        if lock(&self.live).pause_when_locked && !cfg!(test) {
+            self.session_watch
+                .call_once(|| session::spawn(self.me.clone()));
         }
     }
 
@@ -1010,11 +1079,12 @@ impl Daemon {
             Some(r) => (false, 0, r.path()),
             None => (false, 0, None),
         };
+        let pause_away = lock(&self.live).pause_when_locked && !recording;
         let g = lock(&self.inner);
         let cap = self.spec.as_ref().map_or(u32::MAX, |s| s.buffer_seconds);
         StatusInfo {
             buffering: g.pipeline.is_some(),
-            paused: g.paused,
+            paused: g.paused || pause_away && g.away != 0,
             halted: g.halted,
             buffer_seconds: g
                 .pipeline
@@ -1390,6 +1460,9 @@ impl Daemon {
             Request::PreviewCueAt(sound, volume) => self.preview_cue(*sound, *volume),
             Request::SetLive(config) => {
                 *lock(&self.live) = config.clone();
+                self.watch_session();
+                // `pause_when_locked` can start or stop the buffer.
+                self.wake_controller();
                 Response::Ok
             }
             Request::Toggle => {
@@ -1748,6 +1821,7 @@ pub fn run(listener: &IpcListener, daemon: &Arc<Daemon>, desktop: bool) {
     };
     #[cfg(target_os = "linux")]
     spawn_sleep_watcher(daemon);
+    daemon.watch_session();
     if desktop {
         // Each action runs off the hotkey thread so the next press is not lost.
         let action = |name: &'static str, f: fn(&Daemon)| -> hotkey::Trigger {
@@ -2218,6 +2292,110 @@ mod tests {
         assert_eq!(d.cue_sound(), CueSound::Off);
         assert_eq!(d.save_dir(), PathBuf::from("/live/clips"));
         assert!(!d.restart_requested());
+    }
+
+    #[test]
+    fn a_locked_session_pauses_only_what_it_may() {
+        let inner = || Inner {
+            wanted: true,
+            ..Inner::default()
+        };
+        let locked = Inner {
+            away: session::SESSION,
+            ..inner()
+        };
+        assert!(inner().wants_pipeline(true));
+        assert!(!locked.wants_pipeline(true));
+        // The switch is off, or a recording runs.
+        assert!(locked.wants_pipeline(false));
+        // Every other reason to stop stays one after the unlock.
+        for g in [
+            Inner {
+                paused: true,
+                ..inner()
+            },
+            Inner {
+                halted: true,
+                ..inner()
+            },
+            Inner {
+                sleeping: true,
+                ..inner()
+            },
+            Inner::default(),
+        ] {
+            assert!(!g.wants_pipeline(true) && !g.wants_pipeline(false));
+        }
+    }
+
+    #[test]
+    fn lock_and_unlock_follow_the_setting_the_user_and_the_recording() {
+        let on = Config {
+            pause_when_locked: true,
+            ..Config::default()
+        };
+        let set = |d: &Daemon, c: &Config| d.handle_request(&Request::SetLive(c.live()));
+        let (lock_it, unlock) = (
+            |d: &Daemon| d.set_away(session::SESSION, true),
+            |d: &Daemon| d.set_away(session::SESSION, false),
+        );
+        // Off by default: a lock changes nothing.
+        let d = synthetic_daemon(Config::default());
+        lock_it(&d);
+        assert!(d.should_run() && !d.status().paused);
+        // Switched on while locked, then off again.
+        set(&d, &on);
+        assert!(!d.should_run() && d.status().paused);
+        set(&d, &Config::default());
+        assert!(d.should_run() && !d.status().paused);
+
+        // Lock, unlock: it resumes by itself.
+        let d = synthetic_daemon(on.clone());
+        lock_it(&d);
+        assert!(!d.should_run() && d.status().paused);
+        // Both sources must report the user back.
+        d.set_away(session::SCREEN_SAVER, true);
+        unlock(&d);
+        assert!(!d.should_run());
+        d.set_away(session::SCREEN_SAVER, false);
+        assert!(d.should_run() && !d.status().paused);
+
+        // Paused by hand, before or during the lock: it stays paused.
+        d.set_paused(true);
+        lock_it(&d);
+        unlock(&d);
+        assert!(!d.should_run() && d.status().paused);
+        d.set_paused(false);
+        lock_it(&d);
+        d.set_paused(true);
+        unlock(&d);
+        assert!(!d.should_run());
+        // Resumed by hand during the lock: it runs, also after the unlock.
+        d.set_paused(false);
+        lock_it(&d);
+        d.toggle_paused();
+        assert!(d.should_run());
+        unlock(&d);
+        assert!(d.should_run());
+    }
+
+    #[test]
+    fn a_lock_pauses_only_after_the_recording() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = synthetic_daemon(Config {
+            save_dir: tmp.path().to_path_buf(),
+            pause_when_locked: true,
+            ..Config::default()
+        });
+        d.start_recording().unwrap();
+        d.set_away(session::SESSION, true);
+        assert!(d.should_run() && !d.status().paused);
+        d.stop_recording();
+        assert!(!d.should_run() && d.status().paused);
+        // One that starts while locked gets its capture.
+        d.start_recording().unwrap();
+        assert!(d.should_run());
+        d.shutdown();
     }
 
     #[test]

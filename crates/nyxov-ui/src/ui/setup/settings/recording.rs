@@ -249,6 +249,16 @@ impl Setup {
                 look,
             )
             .into_any_element(),
+            self.clip_switch(
+                "pause-when-locked",
+                t("Pause when locked"),
+                Some(t("Pauses the replay buffer while the PC is locked (on Linux also while it is idle). A full recording keeps running.")),
+                |c| &mut c.pause_when_locked,
+                self.draft.pause_when_locked,
+                Config::default().pause_when_locked,
+                look,
+                cx,
+            ),
             setting_row(
                 t("Frame rate (FPS)"),
                 Some(t("Match your game or monitor.").into()),
