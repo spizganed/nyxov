@@ -135,7 +135,7 @@ In a terminal: `nyxov clip --last 30`.
 
 ### Can I mark a moment in a long recording?
 
-Yes, from the next release on. Set a **Marker key** in Settings > Clips & Hotkeys and press it during a full recording, or run `nyxov marker`. The editor shows a tick for each marker, and `N` and `Shift+N` jump to the next and the previous one. A saved edit has no markers. The key is tested on KDE Plasma, on Windows not tested yet.
+Yes, from the next release on. Set a **Marker key** in Settings > Clips & Hotkeys and press it during a full recording, or run `nyxov marker`. The editor shows a tick for each marker, and `N` and `Shift+N` jump to the next and the previous one. A saved edit has no markers. On Windows the NVIDIA App already uses `Alt+F9`, so pick another key.
 
 ### Why are clips MP4 and recordings MKV?
 

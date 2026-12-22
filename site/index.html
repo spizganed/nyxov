@@ -149,7 +149,7 @@
 
 <section id="benchmarks"><div class="wrap">
 <h2>What it costs your game</h2>
-<p class="sub">Recording is never free, so we measured it: same PC, same game, same settings as OBS. Where it is a tie, we say so. Shorter is better.</p>
+<p class="sub">Recording is never free, so we measured it: same PC, same game, the same video settings where the app lets us. Where another app is better, we say so. Shorter is better.</p>
 <!-- BENCH:START -->
 <div class="panels">
 <div class="panel"><h3>Linux</h3>
@@ -168,21 +168,37 @@
 <p class="fine">Without a recorder: 232.2 FPS.</p></div>
 <div class="panel"><h3>Windows 11</h3>
 <p class="metric">FPS lost</p><dl class="bars">
-<div class="me"><dt>Nyxov</dt><dd><i style="width:95%"></i></dd><dd>8.7 %</dd></div>
-<div><dt>OBS</dt><dd><i style="width:100%"></i></dd><dd>9.2 %</dd></div>
+<div class="me"><dt>Nyxov</dt><dd><i style="width:59%"></i></dd><dd>8.0 %</dd></div>
+<div><dt>NVIDIA App</dt><dd><i style="width:52%"></i></dd><dd>7.1 %</dd></div>
+<div><dt>OBS</dt><dd><i style="width:61%"></i></dd><dd>8.3 %</dd></div>
+<div><dt>SteelSeries GG</dt><dd><i style="width:73%"></i></dd><dd>8 to 14 %</dd></div>
+<div><dt>Medal</dt><dd><i style="width:100%"></i></dd><dd>13.6 %</dd></div>
 </dl>
 <p class="metric">CPU, share of one core</p><dl class="bars">
-<div class="me"><dt>Nyxov</dt><dd><i style="width:38%"></i></dd><dd>4-5 %</dd></div>
-<div><dt>OBS</dt><dd><i style="width:100%"></i></dd><dd>12 %</dd></div>
+<div class="me"><dt>Nyxov</dt><dd><i style="width:25%"></i></dd><dd>5 %</dd></div>
+<div><dt>NVIDIA App</dt><dd><i style="width:45%"></i></dd><dd>9 %</dd></div>
+<div><dt>OBS</dt><dd><i style="width:55%"></i></dd><dd>11 %</dd></div>
+<div><dt>SteelSeries GG</dt><dd><i style="width:55%"></i></dd><dd>11 %</dd></div>
+<div><dt>Medal</dt><dd><i style="width:100%"></i></dd><dd>20 %</dd></div>
 </dl>
 <p class="metric">Memory</p><dl class="bars">
-<div class="me"><dt>Nyxov</dt><dd><i style="width:87%"></i></dd><dd>472 MB</dd></div>
-<div><dt>OBS</dt><dd><i style="width:100%"></i></dd><dd>544 MB</dd></div>
+<div class="me"><dt>Nyxov</dt><dd><i style="width:30%"></i></dd><dd>364 MB</dd></div>
+<div><dt>NVIDIA App</dt><dd><i style="width:56%"></i></dd><dd>679 MB</dd></div>
+<div><dt>OBS</dt><dd><i style="width:40%"></i></dd><dd>488 MB</dd></div>
+<div><dt>SteelSeries GG</dt><dd><i style="width:100%"></i></dd><dd>1213 MB</dd></div>
+<div><dt>Medal</dt><dd><i style="width:96%"></i></dd><dd>1165 MB</dd></div>
 </dl>
-<p class="fine">Without a recorder: 360.5 FPS.</p></div>
+<p class="metric">Video memory</p><dl class="bars">
+<div class="me"><dt>Nyxov</dt><dd><i style="width:24%"></i></dd><dd>144 MB</dd></div>
+<div><dt>NVIDIA App</dt><dd><i style="width:100%"></i></dd><dd>602 MB</dd></div>
+<div><dt>OBS</dt><dd><i style="width:36%"></i></dd><dd>217 MB</dd></div>
+<div><dt>SteelSeries GG</dt><dd><i style="width:44%"></i></dd><dd>263 MB</dd></div>
+<div><dt>Medal</dt><dd><i style="width:44%"></i></dd><dd>264 MB</dd></div>
+</dl>
+<p class="fine">Without a recorder: 278.8 FPS.</p></div>
 </div>
 <!-- BENCH:END -->
-<p class="fine">Counter-Strike 2, Ryzen 5 5600X, RTX 2060, 1080p, medium settings. Both record HEVC on the graphics card with a 30 second replay and sit in the tray. The open Nyxov window adds about 120 MB on Windows. On Windows the FPS difference is a tie. <a href="https://github.com/spizganed/nyxov/blob/main/docs/BENCHMARKS.md">All numbers and how we measure</a>.</p>
+<p class="fine">Counter-Strike 2, Ryzen 5 5600X, RTX 2060, 1080p, medium settings. All apps record 1080p at 60 FPS on the graphics card with a 30 second replay and sit in the tray. On Windows all are set to 25 Mbit/s (SteelSeries GG has no such setting and records 21), and the NVIDIA App loses about 1 % less FPS than Nyxov. The FPS difference between Nyxov and OBS there is a tie. Medal, SteelSeries GG and the NVIDIA App do not run on Linux. <a href="https://github.com/spizganed/nyxov/blob/main/docs/BENCHMARKS.md">All numbers and how we measure</a>.</p>
 </div></section>
 
 <section id="compare"><div class="wrap">
