@@ -620,6 +620,7 @@ mod tests {
             recording: false,
             recording_seconds: 0,
             recording_path: None,
+            direct_capture: Default::default(),
         };
         assert_eq!(status_line(&s), "Recording: last 42 s kept");
         assert_eq!(record_line(&s), "◉  Start full recording");

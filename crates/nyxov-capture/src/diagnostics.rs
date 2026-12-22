@@ -180,7 +180,7 @@ pub enum BackendKind {
     Wayland,
     /// X11 MIT-SHM.
     X11,
-    /// KMS scanout buffers (prototype).
+    /// Direct capture: scanout buffers.
     Kms,
     /// Windows DXGI Desktop Duplication.
     Dxgi,

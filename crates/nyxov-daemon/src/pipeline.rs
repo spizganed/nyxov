@@ -96,6 +96,8 @@ pub struct PipelineSpec {
     pub source: Source,
     /// X11 monitor selection from `capture.monitor`. Ignored on Wayland.
     pub monitor: MonitorSelect,
+    /// `direct_capture` is on: `capture.monitor` as text (Linux).
+    pub direct: Option<String>,
 }
 
 /// Why a pipeline did not start.
@@ -264,20 +266,19 @@ impl Pipeline {
         let fps = match spec.source {
             Source::Capture => {
                 let fps = spec.profile.recommended.fps;
-                let mut cap = CaptureSource::detect(CaptureConfig { fps })?;
-                // KMS capture has no CPU frames to fall back to.
-                #[cfg(target_os = "linux")]
-                if matches!(cap, CaptureSource::Kms(_)) {
-                    importer = open_importer(spec, &mut cap);
-                    if importer.is_none() {
-                        KmsCapture::give_up("the GPU cannot import the scanout buffer");
-                        cap = CaptureSource::detect(CaptureConfig { fps })?;
+                let mut cap = match open_direct(spec, fps) {
+                    Some((cap, i)) => {
+                        importer = Some(i);
+                        cap
                     }
-                }
+                    None => CaptureSource::detect(CaptureConfig { fps })?,
+                };
                 #[cfg(target_os = "linux")]
                 if matches!(cap, CaptureSource::X11(_)) {
                     cap = CaptureSource::X11(X11Capture::with_monitor(fps, spec.monitor));
-                } else if matches!(spec.monitor, MonitorSelect::Index(_)) {
+                } else if matches!(cap, CaptureSource::Wayland(_))
+                    && matches!(spec.monitor, MonitorSelect::Index(_))
+                {
                     log::warn!("capture.monitor: the portal dialog picks the monitor on Wayland");
                 }
                 #[cfg(target_os = "windows")]

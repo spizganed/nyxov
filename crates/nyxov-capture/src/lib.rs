@@ -223,11 +223,8 @@ pub enum CaptureSource {
 impl CaptureSource {
     /// Picks the backend: Wayland if `WAYLAND_DISPLAY` is set and the
     /// portal answers, else X11 if `DISPLAY` is set, else an error.
-    /// `NYXOV_KMS` comes first while it works (see [`kms`]).
+    /// Never [`Self::Kms`]: only the user picks that.
     pub fn detect(config: CaptureConfig) -> Result<Self, CaptureError> {
-        if let Some(c) = kms::KmsCapture::from_env(config.fps) {
-            return Ok(Self::Kms(c));
-        }
         let wayland = backend::env_set("WAYLAND_DISPLAY");
         let portal = wayland && wayland::portal_available();
         let x11 = backend::env_set("DISPLAY");
@@ -333,7 +330,7 @@ impl CaptureSource {
     /// The consumer calls this when it cannot import a DMA-BUF frame with
     /// `modifier` (`None`: with any modifier). The Wayland stream removes
     /// the modifier and negotiates again; with no modifier left it is SHM
-    /// only. X11 ignores it. KMS capture goes to the portal.
+    /// only. X11 ignores it. Direct capture goes to the portal.
     pub fn report_dmabuf_failure(&self, modifier: Option<u64>) {
         match self {
             Self::Wayland(c) => c.report_dmabuf_failure(modifier),

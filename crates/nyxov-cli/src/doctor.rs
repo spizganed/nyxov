@@ -12,10 +12,14 @@ use nyxov_core::config::{self, Config};
 #[cfg(any(not(target_os = "windows"), test))]
 use nyxov_core::gnome;
 use nyxov_core::gpu::{self, PciGpu};
+#[cfg(target_os = "linux")]
+use nyxov_core::ipc::DirectCapture;
 use nyxov_core::ipc::{self, DaemonInfo, Request, Response, StatusInfo};
 use nyxov_core::profile::{GpuProfile, ProfileSet, Vendor};
 use nyxov_core::redact::{Identity, redact};
 use nyxov_core::report::newest_clip;
+#[cfg(target_os = "linux")]
+use nyxov_kms::client::Failure;
 
 const IPC_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -74,6 +78,8 @@ pub struct DoctorReport {
     pub vaapi_driver: Option<String>,
     /// Linux only: NVIDIA driver lines (report and warnings). Empty when the module is absent.
     pub nvidia: Vec<String>,
+    /// Linux only: the check tag and the state of `direct_capture`.
+    pub direct_capture: Option<(&'static str, String)>,
 }
 
 impl DoctorReport {
@@ -145,6 +151,11 @@ impl DoctorReport {
                     ),
                 ));
             }
+        }
+        if let Some((tag, state)) = &self.direct_capture
+            && state != "off"
+        {
+            items.push((*tag, format!("Direct capture: {state}.")));
         }
         items
     }
@@ -226,6 +237,9 @@ impl DoctorReport {
         }
         if let (Some(sc), Some(gs)) = (&self.portal_screencast, &self.portal_global_shortcuts) {
             let _ = writeln!(out, "Portals: ScreenCast={sc}, GlobalShortcuts={gs}");
+        }
+        if let Some((_, state)) = &self.direct_capture {
+            let _ = writeln!(out, "Direct capture: {state}");
         }
         let _ = writeln!(out, "Daemon: {}", self.daemon_status);
         let _ = writeln!(out, "```");
@@ -357,6 +371,15 @@ fn collect() -> DoctorReport {
         )
     };
 
+    #[cfg(not(target_os = "linux"))]
+    let direct_capture = None;
+    #[cfg(target_os = "linux")]
+    let direct_capture = Some(direct_line(
+        Config::load(&config::config_path()).is_ok_and(|c| c.direct_capture),
+        daemon_status_res.as_ref().ok().map(|s| s.direct_capture),
+        nyxov_kms::client::check(),
+    ));
+
     let daemon_status = match daemon_status_res {
         Ok(s) => format!(
             "running (buffering={}, paused={}, halted={}, buffer={}s, retained={}s, drops={})",
@@ -383,6 +406,30 @@ fn collect() -> DoctorReport {
         daemon_status,
         vaapi_driver,
         nvidia,
+        direct_capture,
+    }
+}
+
+/// The state of `direct_capture`: the setting, what the daemon says and if
+/// the helper works.
+#[cfg(target_os = "linux")]
+fn direct_line(
+    on: bool,
+    daemon: Option<DirectCapture>,
+    helper: Result<(), Failure>,
+) -> (&'static str, String) {
+    match (on, daemon, helper) {
+        (false, _, Err(Failure::NotSetUp)) => ("OK", "off".into()),
+        (false, ..) => (
+            "WARN",
+            "off, but the helper is still set up, so programs you run can read your screen (undo: sudo nyxov remove-direct-capture)".into(),
+        ),
+        (true, Some(DirectCapture::Active), _) => ("OK", "on, records directly".into()),
+        (true, Some(DirectCapture::Portal(why)), _) => {
+            ("WARN", format!("on, but the portal records: {}", why.text()))
+        }
+        (true, _, Ok(())) => ("OK", "on, starts with the next recording".into()),
+        (true, _, Err(e)) => ("WARN", format!("on, but the portal will record: {e}")),
     }
 }
 
@@ -2173,6 +2220,7 @@ mod tests {
             daemon_status: "not running".into(),
             vaapi_driver: None,
             nvidia: Vec::new(),
+            direct_capture: None,
         };
         let text = report.format_paste_ready();
         assert!(text.contains("Nyxov: 0.1.0"));
@@ -2193,6 +2241,31 @@ mod tests {
         };
         let text = cpu.format_paste_ready();
         assert!(text.contains("Encoder backend: software (libx264)\nWarning: costs game FPS\n"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn direct_capture_line_says_direct_or_why_not() {
+        use nyxov_core::ipc::PortalReason;
+        let missing = || Err(Failure::NotSetUp);
+        assert_eq!(direct_line(false, None, missing()).1, "off");
+        // Off in Nyxov, but any program can still start the helper.
+        assert_eq!(direct_line(false, None, Ok(())).0, "WARN");
+        let off = Some(DirectCapture::Off);
+        assert_eq!(
+            direct_line(false, off, Err(Failure::OtherTerminal)).0,
+            "WARN"
+        );
+        assert_eq!(
+            direct_line(true, Some(DirectCapture::Active), Ok(())).0,
+            "OK"
+        );
+        assert_eq!(direct_line(true, None, Ok(())).0, "OK");
+        let (tag, text) = direct_line(true, None, missing());
+        assert!(tag == "WARN" && text.contains("not set up"), "{text}");
+        let hdr = DirectCapture::Portal(PortalReason::Hdr);
+        let (tag, text) = direct_line(true, Some(hdr), Ok(()));
+        assert!(tag == "WARN" && text.contains("HDR"), "{text}");
     }
 
     #[test]
@@ -2237,6 +2310,7 @@ mod tests {
             daemon_status: "not running".into(),
             vaapi_driver: None,
             nvidia: Vec::new(),
+            direct_capture: None,
         };
         let text = report.format_paste_ready();
         assert!(text.contains("Kernel: Microsoft Windows [Version 10.0.22631.4460]\n"));

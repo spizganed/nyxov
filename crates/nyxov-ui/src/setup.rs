@@ -145,6 +145,7 @@ pub fn reset_recommended(category: Category, config: &mut Config) {
             config.buffer_seconds = None;
             config.buffer_storage = None;
             config.pause_when_locked = d.pause_when_locked;
+            config.direct_capture = d.direct_capture;
             config.encode = Default::default();
             config.debug = Default::default();
         }

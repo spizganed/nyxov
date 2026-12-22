@@ -166,6 +166,13 @@ fn run(cmd: Cmd) -> Result<(), String> {
             if let Some(p) = &s.recording_path {
                 println!("recording_path: {}", p.display());
             }
+            match s.direct_capture {
+                ipc::DirectCapture::Off => {}
+                ipc::DirectCapture::Portal(why) => {
+                    println!("direct_capture: portal, {}", why.text());
+                }
+                state => println!("direct_capture: {}", format!("{state:?}").to_lowercase()),
+            }
             Ok(())
         }
         Response::Clip(path) | Response::Shrunk(path) => {

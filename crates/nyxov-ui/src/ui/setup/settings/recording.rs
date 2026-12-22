@@ -5,6 +5,40 @@ use std::time::Duration;
 use super::*;
 use crate::library::format_duration;
 
+/// The state of direct capture for its settings row.
+fn direct_text(state: DirectCapture) -> Option<&'static str> {
+    use PortalReason::*;
+    Some(match state {
+        DirectCapture::Off => return None,
+        DirectCapture::Waiting => t("Starts with the next recording."),
+        DirectCapture::Active => t("Now: direct capture."),
+        DirectCapture::Portal(reason) => match reason {
+            NotSetUp => {
+                t("Now: portal. Run this once in a terminal: sudo nyxov setup-direct-capture")
+            }
+            NotInGroup => t("Now: portal. Log out and in again to finish the setup."),
+            OtherVersion => t(
+                "Now: portal. Nyxov was updated. Run this again in a terminal: sudo nyxov setup-direct-capture",
+            ),
+            Locked => t("Now: portal, because the screen is locked."),
+            LockUnknown => {
+                t("Now: portal, because the desktop does not say if the screen is locked.")
+            }
+            OtherSession => t("Now: portal, because another session is on the screen."),
+            Hdr => t("Now: portal, because the monitor is in HDR mode."),
+            Rotated => t("Now: portal, because the monitor is rotated."),
+            NightLight => t("Now: portal, because Night Light is on."),
+            Overlay => t("Now: portal, because the desktop draws in several layers."),
+            SeveralMonitors => t(
+                "Now: portal, because several monitors are on. Set capture.monitor in config.toml to a name such as DP-1.",
+            ),
+            Unsupported => t(
+                "Now: portal, because this picture, GPU or desktop does not fit. The log says why.",
+            ),
+        },
+    })
+}
+
 impl Setup {
     pub(super) fn capture_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mode_ix = match &self.draft.capture {
@@ -64,6 +98,26 @@ impl Setup {
                 rows.push(self.allowlist_row(apps, look, cx).into_any_element())
             }
             CaptureMode::Manual => {}
+        }
+        // The helper cannot run inside a Flatpak.
+        if cfg!(target_os = "linux") && std::env::var_os("FLATPAK_ID").is_none() {
+            let warning = t(
+                "Direct capture lets programs you run read your screen without asking. It also records windows that hide from screen sharing. Turn it on only if you accept that.",
+            );
+            let hint = match direct_text(self.direct_capture) {
+                Some(state) => format!("{warning}\n{state}"),
+                None => warning.to_string(),
+            };
+            rows.push(self.clip_switch(
+                "direct-capture",
+                t("Direct capture"),
+                Some(hint.into()),
+                |c| &mut c.direct_capture,
+                self.draft.direct_capture,
+                Config::default().direct_capture,
+                look,
+                cx,
+            ));
         }
         rows
     }

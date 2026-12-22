@@ -34,8 +34,8 @@ use std::time::{Duration, Instant};
 use nyxov_audio::{AudioScope, RoutingRules};
 use nyxov_core::i18n::{t, tf};
 use nyxov_core::ipc::{
-    self, DaemonInfo, HotkeyInfo, IpcListener, IpcStream, RecordAction, Request, Response,
-    ShrinkEdit, StatusInfo,
+    self, DaemonInfo, DirectCapture, HotkeyInfo, IpcListener, IpcStream, RecordAction, Request,
+    Response, ShrinkEdit, StatusInfo,
 };
 use nyxov_core::{
     AudioPreset, BufferStorage, CaptureMode, Config, ContainerKind, CueSound, EncodeOverrides,
@@ -348,6 +348,13 @@ pub fn pipeline_spec(opts: &Options) -> (Result<PipelineSpec, String>, DaemonInf
                 CaptureMode::Desktop { monitor } => monitor::parse_select(monitor),
                 _ => monitor::MonitorSelect::Active,
             },
+            direct: opts
+                .config
+                .direct_capture
+                .then(|| match &opts.config.capture {
+                    CaptureMode::Desktop { monitor } => monitor.clone(),
+                    _ => String::new(),
+                }),
         }
     });
     (spec, info)
@@ -1192,6 +1199,14 @@ impl Daemon {
         })
     }
 
+    fn direct_capture(&self) -> DirectCapture {
+        #[cfg(target_os = "linux")]
+        if self.config.direct_capture {
+            return nyxov_capture::kms::state();
+        }
+        DirectCapture::Off
+    }
+
     pub fn status(&self) -> StatusInfo {
         let (recording, recording_seconds, recording_path) = match &*lock(&self.recording) {
             Some(r) if !r.ended() => (true, r.seconds(), r.path()),
@@ -1221,6 +1236,7 @@ impl Daemon {
             recording,
             recording_seconds,
             recording_path,
+            direct_capture: self.direct_capture(),
         }
     }
 

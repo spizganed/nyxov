@@ -1,10 +1,10 @@
-//! Prototype: capture of the scanout buffer through KMS, without the
-//! compositor. `NYXOV_KMS=<path of nyxov-kms-probe>` turns it on, on Wayland.
-//! `NYXOV_KMS_MONITOR=<connector>` (`DP-2`) picks one of several monitors.
+//! Direct capture (`direct_capture`): takes the scanout buffer of the monitor
+//! through KMS, without the compositor. On Wayland, and only when the user
+//! turned it on.
 //!
 //! The daemon finds the monitor's planes and watches the framebuffer id of
 //! the primary plane; that needs no privilege. Only the buffers come from
-//! the probe, which runs as root (`sudo -n`).
+//! the helper `nyxov-kms`, which has the right to read them.
 //!
 //! NVIDIA sends no vblank events by default, so the id is polled, and only
 //! near each output slot ([`SlotClock`]). Nothing keeps the compositor out of
@@ -12,29 +12,30 @@
 //! the consumer has done the last one ([`Reading`]): a buffer that waits in
 //! the channel would be drawn into again.
 //!
-//! What KMS cannot record goes through the portal, in the same pipeline, so
-//! the replay goes on: HDR, a rotated or letterboxed picture, an overlay
-//! plane, several monitors without a choice, and Night Light on KDE. KWin
-//! draws Night Light into the buffer: as a tint, or dimmed for the warm white
-//! while the CRTC adds the tint. Both cut saturated colors off, so it cannot
-//! be undone. Night light of GNOME and of the wlroots tools is a gamma ramp
-//! of the CRTC, after the buffer.
+//! What direct capture cannot or must not record goes through the portal, in
+//! the same pipeline, so the replay goes on. [`PortalReason`] lists the
+//! cases: a locked screen, another session, HDR, a rotated or letterboxed
+//! picture, an overlay plane, several monitors without a choice, and Night
+//! Light on KDE. KWin draws Night Light into the buffer: as a tint, or dimmed
+//! for the warm white while the CRTC adds the tint. Both cut saturated colors
+//! off, so it cannot be undone. Night light of GNOME and of the wlroots tools
+//! is a gamma ramp of the CRTC, after the buffer.
+
+mod desktop;
 
 use std::collections::HashMap;
-use std::ffi::OsStr;
 use std::fs::File;
-use std::os::fd::{AsFd, AsRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::fs::MetadataExt;
-use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use ashpd::zbus;
 use crossbeam_channel::{Sender, TrySendError};
-use futures_util::StreamExt;
-use nyxov_kms::{drm as ioc, wire};
+use nyxov_core::ipc::{DirectCapture, PortalReason};
+use nyxov_kms::client::{Failure, Helper, Picture};
+use nyxov_kms::{drm as ioc, terminal, wire};
 
 use crate::diagnostics::{BackendKind, BufferDataType, CapturePath, Diagnostics, PathDecision};
 use crate::formats::{DmaBufFormats, SCANOUT_FOURCCS};
@@ -42,8 +43,9 @@ use crate::frame::{
     BufferHold, CapturedFrame, Cursor, CursorImage, FrameData, drm, fourcc_name, monotonic_ns,
 };
 use crate::pacer::FramePacer;
-use crate::wayland::{WaylandCapture, portal_runtime};
+use crate::wayland::WaylandCapture;
 use crate::{Cancel, CaptureError, ErrorSlot, report_error};
+use desktop::Desktop;
 
 /// Time between two looks at the framebuffer id inside a slot window.
 const POLL_NS: u64 = 500_000;
@@ -61,44 +63,73 @@ const PORTAL_MAX_NS: u64 = 600_000_000_000;
 /// A buffer that was not on screen for this long is let go.
 const HANDLE_IDLE_NS: u64 = 5_000_000_000;
 const PCI_NVIDIA: &str = "0x10de";
-/// The color temperature of KWin without Night Light.
-const NEUTRAL_K: u32 = 6500;
 
 const OBJECT_CONNECTOR: u32 = 0xc0c0_c0c0;
-const OBJECT_PLANE: u32 = 0xeeee_eeee;
-const CLIENT_CAP_ATOMIC: u64 = 3;
-const PLANE_OVERLAY: u64 = 0;
-const PLANE_PRIMARY: u64 = 1;
-const PLANE_CURSOR: u64 = 2;
 const ROTATE_0: u64 = 1;
 
-/// KMS capture broke once: this process uses the portal from now on.
+/// Direct capture broke once: this process uses the portal from now on.
 static GAVE_UP: AtomicBool = AtomicBool::new(false);
+static STATE: Mutex<DirectCapture> = Mutex::new(DirectCapture::Waiting);
+
+/// What direct capture does now. Only of use while the setting is on.
+pub fn state() -> DirectCapture {
+    *lock(&STATE)
+}
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Why KMS cannot capture.
+/// Why direct capture stops, with details for the log.
 #[derive(Debug, PartialEq, Eq)]
 enum Off {
     /// The picture does not fit now. It can fit again later.
-    ForNow(String),
+    ForNow(PortalReason, String),
     /// Something is missing or broken.
-    ForGood(String),
+    ForGood(PortalReason, String),
 }
 
-/// An error of an ioctl or of the probe.
+impl Off {
+    fn unsupported(why: impl Into<String>) -> Self {
+        Self::ForNow(PortalReason::Unsupported, why.into())
+    }
+
+    fn reason(&self) -> PortalReason {
+        let (Self::ForNow(reason, _) | Self::ForGood(reason, _)) = self;
+        *reason
+    }
+}
+
+/// An error of an ioctl.
 impl From<String> for Off {
     fn from(e: String) -> Self {
-        Self::ForGood(e)
+        Self::ForGood(PortalReason::Unsupported, e)
+    }
+}
+
+impl From<Failure> for Off {
+    fn from(f: Failure) -> Self {
+        let reason = match f {
+            Failure::OtherTerminal => {
+                return Self::ForNow(PortalReason::OtherSession, String::new());
+            }
+            Failure::NotSetUp => PortalReason::NotSetUp,
+            Failure::NotInGroup => PortalReason::NotInGroup,
+            Failure::WrongVersion => PortalReason::OtherVersion,
+            Failure::Other(_) => PortalReason::Unsupported,
+        };
+        Self::ForGood(reason, f.to_string())
     }
 }
 
 impl std::fmt::Display for Off {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let (Self::ForNow(why) | Self::ForGood(why)) = self;
-        f.write_str(why)
+        let (Self::ForNow(reason, more) | Self::ForGood(reason, more)) = self;
+        f.write_str(reason.text())?;
+        if !more.is_empty() {
+            write!(f, ": {more}")?;
+        }
+        Ok(())
     }
 }
 
@@ -231,16 +262,16 @@ struct Primary {
 
 /// The size of the picture in the buffer of `p` on a monitor of size `mode`,
 /// or why it cannot be captured.
-fn check_primary(p: &Primary, mode: (u32, u32)) -> Result<(u32, u32), String> {
+fn check_primary(p: &Primary, mode: (u32, u32)) -> Result<(u32, u32), Off> {
     if let Some(r) = p.rotation.filter(|&r| r != ROTATE_0) {
-        return Err(format!("the monitor is rotated ({r:#x})"));
+        return Err(Off::ForNow(PortalReason::Rotated, format!("{r:#x}")));
     }
     let [x, y, w, h] = p.source;
     if x != 0 || y != 0 || (w | h) & 0xffff != 0 {
-        return Err("the monitor shows a part of the buffer".into());
+        return Err(Off::unsupported("the monitor shows a part of the buffer"));
     }
     if p.target != [0, 0, mode.0 as i32, mode.1 as i32] {
-        return Err("the picture does not fill the monitor".into());
+        return Err(Off::unsupported("the picture does not fill the monitor"));
     }
     Ok(((w >> 16) as u32, (h >> 16) as u32))
 }
@@ -248,10 +279,10 @@ fn check_primary(p: &Primary, mode: (u32, u32)) -> Result<(u32, u32), String> {
 /// A connector: id, name and `true` with a monitor connected.
 type Connector = (u32, String, bool);
 
-/// The connectors of card `index` in `sys` (`/sys/class/drm`).
+/// The connectors of card `index` in `sys` (`/sys/class/drm`), by id.
 fn connectors(sys: &std::path::Path, index: u32) -> Vec<Connector> {
     let prefix = format!("card{index}-");
-    std::fs::read_dir(sys)
+    let mut all: Vec<Connector> = std::fs::read_dir(sys)
         .into_iter()
         .flatten()
         .flatten()
@@ -262,28 +293,30 @@ fn connectors(sys: &std::path::Path, index: u32) -> Vec<Connector> {
             let id = read("connector_id")?.trim().parse().ok()?;
             Some((id, name, read("status")?.trim() == "connected"))
         })
-        .collect()
+        .collect();
+    all.sort_unstable();
+    all
 }
 
 /// A monitor that is on: connector name, CRTC and `true` in HDR mode.
 type Lit = (String, u32, bool);
 
-/// The CRTC of the monitor to capture. `None`: it is off.
-fn pick_monitor(lit: &[Lit], wanted: Option<&str>) -> Result<Option<u32>, String> {
-    let monitor = match (wanted, lit) {
-        (Some(name), _) => lit.iter().find(|(n, ..)| n == name),
-        (None, []) => None,
-        (None, [one]) => Some(one),
-        (None, many) => {
+/// The CRTC of the monitor to capture. `None`: it is off. `wanted` is
+/// `capture.monitor`: a connector name, or the number of a monitor from 1.
+/// Any other text means the only monitor that is on.
+fn pick_monitor(lit: &[Lit], wanted: &str) -> Result<Option<u32>, Off> {
+    let monitor = match (wanted.trim().parse::<usize>(), lit) {
+        (Ok(n), _) if n > 0 => lit.get(n - 1),
+        _ if wanted.contains('-') => lit.iter().find(|(n, ..)| n == wanted.trim()),
+        (_, []) => None,
+        (_, [one]) => Some(one),
+        (_, many) => {
             let names: Vec<_> = many.iter().map(|(n, ..)| n.as_str()).collect();
-            return Err(format!(
-                "several monitors are on ({}), NYXOV_KMS_MONITOR picks one",
-                names.join(", ")
-            ));
+            return Err(Off::ForNow(PortalReason::SeveralMonitors, names.join(", ")));
         }
     };
     match monitor {
-        Some((name, _, true)) => Err(format!("{name} is in HDR mode")),
+        Some((name, _, true)) => Err(Off::ForNow(PortalReason::Hdr, name.clone())),
         Some(&(_, crtc, _)) => Ok(Some(crtc)),
         None => Ok(None),
     }
@@ -305,15 +338,15 @@ struct Card {
     nvidia: bool,
     /// Id and type of each plane.
     planes: Vec<(u32, u64)>,
-    /// The connector that the user picked.
-    monitor: Option<String>,
+    /// `capture.monitor`, see [`pick_monitor`].
+    monitor: String,
     /// Property names by id. Both never change.
     names: Mutex<HashMap<u32, [u8; 32]>>,
 }
 
 impl Card {
     /// The card with the monitor: one that is on, else a connected one.
-    fn find(monitor: Option<String>) -> Result<Self, String> {
+    fn find(monitor: &str) -> Result<Self, String> {
         let mut dark = None;
         for index in 0..16 {
             let Ok(file) = ioc::open_card(index) else {
@@ -325,18 +358,13 @@ impl Card {
                 index,
                 nvidia: std::fs::read_to_string(vendor).is_ok_and(|v| v.trim() == PCI_NVIDIA),
                 planes: Vec::new(),
-                monitor: monitor.clone(),
+                monitor: monitor.to_string(),
                 names: Mutex::default(),
             };
-            // Shows all planes, and the atomic properties (CRTC_ID).
-            let mut cap = ioc::SetClientCap {
-                capability: CLIENT_CAP_ATOMIC,
-                value: 1,
-            };
-            if card.ioctl(ioc::SET_CLIENT_CAP, &mut cap, "ATOMIC").is_err() {
+            let Ok(planes) = ioc::planes(&card.file) else {
                 continue;
-            }
-            card.planes = card.read_planes()?;
+            };
+            card.planes = planes;
             if !card.lit()?.is_empty() {
                 return Ok(card);
             }
@@ -355,24 +383,6 @@ impl Card {
 
     fn connectors(&self) -> Vec<Connector> {
         connectors(std::path::Path::new("/sys/class/drm"), self.index)
-    }
-
-    fn read_planes(&self) -> Result<Vec<(u32, u64)>, String> {
-        let mut r = ioc::PlaneRes::default();
-        self.ioctl(ioc::GETPLANERESOURCES, &mut r, "GETPLANERESOURCES")?;
-        let mut ids = vec![0; r.count_planes as usize];
-        let mut r = ioc::PlaneRes {
-            plane_id_ptr: ids.as_mut_ptr() as u64,
-            count_planes: ids.len() as u32,
-        };
-        self.ioctl(ioc::GETPLANERESOURCES, &mut r, "GETPLANERESOURCES")?;
-        ids.truncate(r.count_planes as usize);
-        ids.into_iter()
-            .map(|id| {
-                let [kind] = self.props(id, OBJECT_PLANE, ["type"])?;
-                Ok((id, kind.ok_or("a plane has no type")?))
-            })
-            .collect()
     }
 
     /// The values of the properties `names` of an object.
@@ -457,11 +467,11 @@ impl Card {
 
     /// The visible pointer. A hidden one costs one short ioctl per plane.
     fn pointer(&self, crtc: u32) -> Result<Option<Pointer>, String> {
-        let Some(p) = self.active(PLANE_CURSOR, crtc)? else {
+        let Some(p) = self.active(ioc::PLANE_CURSOR, crtc)? else {
             return Ok(None);
         };
         let names = ["CRTC_X", "CRTC_Y", "CRTC_W", "CRTC_H"];
-        let rect = self.props(p.plane_id, OBJECT_PLANE, names)?;
+        let rect = self.props(p.plane_id, ioc::OBJECT_PLANE, names)?;
         Ok(Some(Pointer {
             plane: p.plane_id,
             fb: p.fb_id,
@@ -485,19 +495,18 @@ impl Card {
 
     /// Finds the picture of the monitor. `None`: the monitor is off.
     fn layout(&self) -> Result<Option<Layout>, Off> {
-        let picked = pick_monitor(&self.lit()?, self.monitor.as_deref());
-        let Some(crtc_id) = picked.map_err(Off::ForNow)? else {
+        let Some(crtc_id) = pick_monitor(&self.lit()?, &self.monitor)? else {
             return Ok(None);
         };
-        if self.active(PLANE_OVERLAY, crtc_id)?.is_some() {
-            return Err(Off::ForNow("an overlay plane is active".into()));
+        if self.active(ioc::PLANE_OVERLAY, crtc_id)?.is_some() {
+            return Err(Off::ForNow(PortalReason::Overlay, String::new()));
         }
         let mut crtc = ioc::Crtc {
             crtc_id,
             ..Default::default()
         };
         self.ioctl(ioc::GETCRTC, &mut crtc, "GETCRTC")?;
-        let Some(plane) = self.active(PLANE_PRIMARY, crtc_id)? else {
+        let Some(plane) = self.active(ioc::PLANE_PRIMARY, crtc_id)? else {
             return Ok(None);
         };
         if crtc.mode_valid == 0 {
@@ -505,7 +514,7 @@ impl Card {
         }
         let [rotation, x, y, w, h, left, top, width, height] = self.props(
             plane.plane_id,
-            OBJECT_PLANE,
+            ioc::OBJECT_PLANE,
             [
                 "rotation", "SRC_X", "SRC_Y", "SRC_W", "SRC_H", "CRTC_X", "CRTC_Y", "CRTC_W",
                 "CRTC_H",
@@ -520,137 +529,10 @@ impl Card {
         Ok(Some(Layout {
             crtc: crtc_id,
             plane: plane.plane_id,
-            source: check_primary(&primary, mode).map_err(Off::ForNow)?,
+            source: check_primary(&primary, mode)?,
             mode,
             refresh_ns: refresh_ns(&crtc.mode),
         }))
-    }
-}
-
-/// `true` when KWin changes the colors for this temperature. `None`: no
-/// Night Light service, as on other desktops.
-fn is_warm(temperature: Option<u32>) -> bool {
-    temperature.is_some_and(|k| k < NEUTRAL_K)
-}
-
-/// Follows KDE's Night Light.
-struct NightLight {
-    warm: Arc<AtomicBool>,
-    task: Option<tokio::task::JoinHandle<()>>,
-}
-
-impl NightLight {
-    fn watch() -> Self {
-        const NAME: &str = "org.kde.KWin.NightLight";
-        const PROPERTY: &str = "currentTemperature";
-        let warm = Arc::new(AtomicBool::new(false));
-        let connect = async {
-            let bus = zbus::Connection::session().await?;
-            let p = zbus::Proxy::new(&bus, NAME, "/org/kde/KWin/NightLight", NAME).await?;
-            let now = p.get_property::<u32>(PROPERTY).await?;
-            zbus::Result::Ok((p, now))
-        };
-        let task = portal_runtime().ok().and_then(|rt| {
-            let (proxy, now) = rt
-                .block_on(connect)
-                .inspect_err(|e| log::debug!("KMS capture: no KDE Night Light: {e}"))
-                .ok()?;
-            warm.store(is_warm(Some(now)), Ordering::Relaxed);
-            let warm = Arc::clone(&warm);
-            Some(rt.spawn(async move {
-                let mut changes = proxy.receive_property_changed::<u32>(PROPERTY).await;
-                while let Some(c) = changes.next().await {
-                    warm.store(is_warm(c.get().await.ok()), Ordering::Relaxed);
-                }
-            }))
-        });
-        Self { warm, task }
-    }
-
-    fn check(&self) -> Result<(), Off> {
-        if self.warm.load(Ordering::Relaxed) {
-            return Err(Off::ForNow("KDE Night Light colors the picture".into()));
-        }
-        Ok(())
-    }
-}
-
-impl Drop for NightLight {
-    fn drop(&mut self) {
-        if let Some(t) = &self.task {
-            t.abort();
-        }
-    }
-}
-
-/// The probe process. It ends when its socket closes.
-struct Probe {
-    socket: Option<OwnedFd>,
-    child: Child,
-}
-
-impl Probe {
-    fn spawn(path: &OsStr) -> std::io::Result<Self> {
-        let (ours, theirs) = wire::pair()?;
-        // `-n`: fail instead of asking for a password.
-        let child = Command::new("sudo")
-            .args(["-n", "--"])
-            .arg(path)
-            .stdin(Stdio::from(theirs))
-            .stdout(Stdio::null())
-            .spawn()?;
-        let probe = Self {
-            socket: Some(ours),
-            child,
-        };
-        let limit = libc::timeval {
-            tv_sec: 2,
-            tv_usec: 0,
-        };
-        // SAFETY: a socket option with its struct and size.
-        let r = unsafe {
-            libc::setsockopt(
-                probe.socket.as_ref().expect("just set").as_raw_fd(),
-                libc::SOL_SOCKET,
-                libc::SO_RCVTIMEO,
-                std::ptr::from_ref(&limit).cast(),
-                size_of_val(&limit) as u32,
-            )
-        };
-        if r != 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        Ok(probe)
-    }
-
-    /// The buffer now on `plane`. `None`: there is none, or it went away.
-    fn picture(&self, card: u32, plane: u32) -> Result<Option<Picture>, String> {
-        let socket = self.socket.as_ref().expect("open until the drop").as_fd();
-        let request = wire::Request {
-            version: wire::VERSION,
-            card,
-            plane,
-        };
-        let failed = |e| format!("KMS probe: {e}");
-        wire::send(socket, &request, &[]).map_err(failed)?;
-        let (a, fds) = wire::recv::<wire::Answer>(socket)
-            .map_err(failed)?
-            .ok_or("the KMS probe ended (does `sudo -n` work for it?)")?;
-        match a.status {
-            _ if a.version != wire::VERSION => Err("KMS probe of another version".into()),
-            0 if !fds.is_empty() => Ok(Some((a, fds))),
-            libc::ENOENT => Ok(None),
-            e => Err(failed(std::io::Error::from_raw_os_error(e))),
-        }
-    }
-}
-
-type Picture = (wire::Answer, Vec<OwnedFd>);
-
-impl Drop for Probe {
-    fn drop(&mut self) {
-        self.socket = None;
-        let _ = self.child.wait();
     }
 }
 
@@ -658,13 +540,12 @@ impl Drop for Probe {
 fn check_picture(a: &wire::Answer, nvidia: bool) -> Result<(), Off> {
     if !SCANOUT_FOURCCS.contains(&a.fourcc) {
         let name = fourcc_name(a.fourcc);
-        return Err(Off::ForNow(format!("scanout format {name}")));
+        return Err(Off::unsupported(format!("scanout format {name}")));
     }
     // A buffer that was registered without its modifier reads back as
     // linear. NVIDIA scans out tiled buffers: the picture would be garbage.
     if nvidia && a.modifier == drm::MOD_LINEAR {
-        let why = "the NVIDIA scanout buffer has no modifier";
-        return Err(Off::ForGood(why.into()));
+        return Err(String::from("the NVIDIA scanout buffer has no modifier").into());
     }
     Ok(())
 }
@@ -675,7 +556,7 @@ fn check_picture(a: &wire::Answer, nvidia: bool) -> Result<(), Off> {
 /// forgets the DMA-BUF of a buffer when its last GEM handle closes
 /// (`drm_gem_object_handle_put_unlocked`), and the next export is a new
 /// DMA-BUF with a new inode, even while the old fd is open. KWin closes its
-/// handles after `ADDFB2` and the probe after each request, so we hold one.
+/// handles after `ADDFB2` and the helper after each request, so we hold one.
 #[derive(Default)]
 struct Handles(Vec<(u32, u64)>);
 
@@ -762,8 +643,8 @@ impl PointerImage {
         &mut self,
         p: Pointer,
         mode: (u32, u32),
-        fetch: impl FnOnce() -> Result<Option<Picture>, String>,
-    ) -> Result<Option<Cursor>, String> {
+        fetch: impl FnOnce() -> Result<Option<Picture>, Failure>,
+    ) -> Result<Option<Cursor>, Failure> {
         if self.off {
             return Ok(None);
         }
@@ -776,7 +657,7 @@ impl PointerImage {
             match read_pointer(&a, &fds[0], self.serial) {
                 Ok(i) => (self.fb, self.image) = (a.fb, Some(Arc::new(i))),
                 Err(e) => {
-                    log::warn!("KMS capture: clips have no mouse pointer: {e}");
+                    log::warn!("direct capture: clips have no mouse pointer: {e}");
                     self.off = true;
                 }
             }
@@ -810,7 +691,7 @@ struct Shared {
     diagnostics: Mutex<Diagnostics>,
     /// What the consumer imports, for the portal.
     formats: Mutex<DmaBufFormats>,
-    /// Captures while KMS cannot.
+    /// Captures while direct capture cannot.
     portal: Mutex<Option<WaylandCapture>>,
 }
 
@@ -836,52 +717,52 @@ impl Drop for Reading {
     }
 }
 
-/// KMS capture backend.
+/// The backend of direct capture.
 pub struct KmsCapture {
     fps: u32,
     shared: Arc<Shared>,
-    /// Go to the capture thread.
-    parts: Option<(Probe, NightLight)>,
+    /// Goes to the capture thread.
+    desktop: Option<Desktop>,
     format: Option<(u32, u64)>,
     error: ErrorSlot,
     thread: Option<JoinHandle<()>>,
 }
 
 impl KmsCapture {
-    /// The capture that `NYXOV_KMS` asks for, or `None`: not asked for, or
-    /// it does not work here (one log line, and no other try).
-    pub(crate) fn from_env(fps: u32) -> Option<Self> {
-        let path = std::env::var_os("NYXOV_KMS").filter(|p| !p.is_empty())?;
-        // The portal takes over while KMS cannot capture.
-        if GAVE_UP.load(Ordering::Relaxed) || !crate::backend::env_set("WAYLAND_DISPLAY") {
+    /// Direct capture of `monitor` (see [`pick_monitor`]), or `None` when it
+    /// does not work here (one log line, and no other try).
+    pub fn new(fps: u32, monitor: &str) -> Option<Self> {
+        if GAVE_UP.load(Ordering::Relaxed) {
             return None;
         }
-        Self::open(fps, &path)
-            .inspect_err(|e| Self::give_up(&e.to_string()))
-            .ok()
+        // The portal takes over while direct capture cannot.
+        if !crate::backend::env_set("WAYLAND_DISPLAY") {
+            Self::give_up("it needs a Wayland session");
+            return None;
+        }
+        Self::open(fps, monitor).inspect_err(give_up).ok()
     }
 
     /// Capture starts use the portal from now on, because of `why`.
     pub fn give_up(why: &str) {
-        if !GAVE_UP.swap(true, Ordering::Relaxed) {
-            log::warn!("KMS capture is off: {why}; using the portal");
-        }
+        give_up(&Off::from(why.to_string()));
     }
 
     /// Fails only for good: what cannot be captured now, the capture thread
     /// gives to the portal.
-    fn open(fps: u32, path: &OsStr) -> Result<Self, Off> {
-        let monitor = std::env::var("NYXOV_KMS_MONITOR").ok();
-        let card = Card::find(monitor.filter(|m| !m.is_empty()))?;
-        let probe = Probe::spawn(path).map_err(|e| format!("KMS probe: {e}"))?;
+    fn open(fps: u32, monitor: &str) -> Result<Self, Off> {
+        // Only for a moment: the helper dies with the thread that starts it.
+        let helper = Helper::start()?;
+        let card = Card::find(monitor)?;
+        let desktop = Desktop::watch();
         let picture = |l: Option<Layout>| {
             let Some(l) = l else { return Ok(None) };
-            let Some((a, _)) = probe.picture(card.index, l.plane)? else {
+            let Some((a, _)) = helper.picture(card.index, l.plane)? else {
                 return Ok(None);
             };
             check_picture(&a, card.nvidia)?;
             log::info!(
-                "KMS capture: card{} {l:?} {}x{} {} modifier {:#x}",
+                "direct capture: card{} {l:?} {}x{} {} modifier {:#x}",
                 card.index,
                 a.width,
                 a.height,
@@ -890,9 +771,13 @@ impl KmsCapture {
             );
             Ok(Some((a.fourcc, a.modifier)))
         };
-        let format = match card.layout().and_then(picture) {
+        let format = match desktop
+            .check()
+            .and_then(|()| card.layout())
+            .and_then(picture)
+        {
             Ok(f) => f,
-            Err(Off::ForNow(_)) => None,
+            Err(Off::ForNow(..)) => None,
             Err(e) => return Err(e),
         };
         Ok(Self {
@@ -914,7 +799,7 @@ impl KmsCapture {
                 formats: Mutex::default(),
                 portal: Mutex::new(None),
             }),
-            parts: Some((probe, NightLight::watch())),
+            desktop: Some(desktop),
             format,
             error: ErrorSlot::default(),
             thread: None,
@@ -956,13 +841,13 @@ impl KmsCapture {
 
     /// Starts the capture thread. Works once per value.
     pub(crate) fn start(&mut self, frames: Sender<CapturedFrame>) -> Result<(), CaptureError> {
-        let (probe, night) = self.parts.take().ok_or(CaptureError::AlreadyRunning)?;
+        let desktop = self.desktop.take().ok_or(CaptureError::AlreadyRunning)?;
         let (shared, error, fps) = (Arc::clone(&self.shared), self.error.clone(), self.fps);
         let thread = std::thread::Builder::new()
             .name("nyxov-capture-kms".into())
             .spawn(move || {
                 nyxov_core::debug::set_thread_priority("capture");
-                if let Err(e) = run(&shared, &probe, &night, fps, &frames) {
+                if let Err(e) = run(&shared, desktop, fps, &frames) {
                     report_error(&error, e);
                 }
             })
@@ -974,14 +859,17 @@ impl KmsCapture {
     pub(crate) fn stop(&mut self) {
         self.shared.stop.store(true, Ordering::Relaxed);
         self.shared.cancel.cancel();
-        self.parts = None;
+        self.desktop = None;
         let Some(t) = self.thread.take() else {
             return;
         };
         let _ = t.join();
+        if !GAVE_UP.load(Ordering::Relaxed) {
+            *lock(&STATE) = DirectCapture::Waiting;
+        }
         let n = |a: &AtomicU64| a.load(Ordering::Relaxed);
         log::info!(
-            "KMS capture: {} frames, {} copied, {} of them after the next flip, {} at risk, \
+            "direct capture: {} frames, {} copied, {} of them after the next flip, {} at risk, \
              {} waited for the encoder",
             lock(&self.shared.diagnostics).frames,
             n(&self.shared.copies),
@@ -1000,25 +888,38 @@ impl KmsCapture {
     }
 }
 
-/// Captures through KMS, and through the portal while KMS cannot, until
+/// Uses the portal from now on. One log line.
+fn give_up(off: &Off) {
+    if !GAVE_UP.swap(true, Ordering::Relaxed) {
+        log::warn!("direct capture is off: {off}; using the portal");
+    }
+    *lock(&STATE) = DirectCapture::Portal(off.reason());
+}
+
+/// Captures directly, and through the portal while that cannot be, until
 /// `stop`, until the consumer drops the channel, or until the portal fails.
 fn run(
     s: &Arc<Shared>,
-    probe: &Probe,
-    night: &NightLight,
+    mut desktop: Desktop,
     fps: u32,
     frames: &Sender<CapturedFrame>,
 ) -> Result<(), CaptureError> {
     let mut keep_ns = PORTAL_NS;
     loop {
-        let Err(off) = capture_loop(s, probe, night, fps, frames) else {
+        // A new helper each time: none waits with its right while the portal
+        // captures.
+        let result = Helper::start()
+            .map_err(Off::from)
+            .and_then(|helper| capture_loop(s, &helper, &desktop, fps, frames));
+        let Err(off) = result else {
             return Ok(());
         };
-        let back = matches!(off, Off::ForNow(_));
+        let back = matches!(off, Off::ForNow(..));
         if back {
-            log::warn!("KMS capture pauses: {off}; using the portal");
+            log::warn!("direct capture pauses: {off}; using the portal");
+            *lock(&STATE) = DirectCapture::Portal(off.reason());
         } else {
-            KmsCapture::give_up(&off.to_string());
+            give_up(&off);
         }
         let mut portal = WaylandCapture::new(fps);
         portal.set_dmabuf_formats(lock(&s.formats).clone());
@@ -1038,9 +939,16 @@ fn run(
             {
                 break p.take_error().map_or(Ok(false), Err);
             }
-            if back
-                && monotonic_ns() - started >= keep_ns
-                && night.check().is_ok()
+            if !back || monotonic_ns() - started < keep_ns {
+                continue;
+            }
+            if desktop.lost() {
+                desktop = Desktop::watch();
+            }
+            // SAFETY: no preconditions.
+            let uid = unsafe { libc::getuid() };
+            if desktop.check().is_ok()
+                && terminal::in_front(uid)
                 && matches!(s.card.layout(), Ok(Some(_)))
             {
                 break Ok(true);
@@ -1055,16 +963,16 @@ fn run(
             return Ok(());
         }
         keep_ns = (keep_ns * 2).min(PORTAL_MAX_NS);
-        log::info!("KMS capture goes on");
+        log::info!("direct capture goes on");
     }
 }
 
 /// Runs until `stop` or until the consumer drops the channel (both `Ok`), or
-/// until something that KMS capture cannot record.
+/// until something that direct capture cannot record.
 fn capture_loop(
     s: &Arc<Shared>,
-    probe: &Probe,
-    night: &NightLight,
+    helper: &Helper,
+    desktop: &Desktop,
     fps: u32,
     frames: &Sender<CapturedFrame>,
 ) -> Result<(), Off> {
@@ -1073,14 +981,14 @@ fn capture_loop(
     let mut image = PointerImage::default();
     let mut pointer = None;
     let mut waits = false;
+    let mut active = false;
     let mut layout = None;
     let mut checked = 0;
     while !s.stop.load(Ordering::Relaxed) {
         if s.rejected.load(Ordering::Relaxed) {
-            let why = "the GPU cannot import the scanout buffer";
-            return Err(Off::ForGood(why.into()));
+            return Err(String::from("the GPU cannot import the scanout buffer").into());
         }
-        night.check()?;
+        desktop.check()?;
         let now = monotonic_ns();
         if layout.is_none() || now - checked >= LAYOUT_NS {
             layout = s.card.layout()?;
@@ -1116,7 +1024,7 @@ fn capture_loop(
             continue;
         }
         waits = false;
-        let Some((a, fds)) = probe.picture(s.card.index, l.plane)? else {
+        let Some((a, fds)) = helper.picture(s.card.index, l.plane)? else {
             // The buffer went away between the look and the request.
             pause(POLL_NS);
             continue;
@@ -1137,7 +1045,7 @@ fn capture_loop(
         }
         pointer = s.card.pointer(l.crtc)?;
         let cursor = match pointer {
-            Some(p) => image.cursor(p, l.mode, || probe.picture(s.card.index, p.plane))?,
+            Some(p) => image.cursor(p, l.mode, || helper.picture(s.card.index, p.plane))?,
             None => None,
         };
         s.reading.store(true, Ordering::Release);
@@ -1175,7 +1083,13 @@ fn capture_loop(
         };
         d.record_buffer(BufferDataType::DmaBuf, decision, 0);
         match sent {
-            Ok(()) => d.frames += 1,
+            Ok(()) => {
+                d.frames += 1;
+                if !active {
+                    active = true;
+                    *lock(&STATE) = DirectCapture::Active;
+                }
+            }
             // Only after a switch: frames of the portal still wait.
             Err(TrySendError::Full(_)) => {
                 d.dropped += 1;
@@ -1329,16 +1243,12 @@ mod tests {
             ..full
         };
         assert!(check_primary(&cropped, mode).is_err());
-        assert!(
-            check_primary(
-                &Primary {
-                    rotation: Some(2),
-                    ..full
-                },
-                mode
-            )
-            .is_err()
-        );
+        let rotated = Primary {
+            rotation: Some(2),
+            ..full
+        };
+        let e = check_primary(&rotated, mode).unwrap_err();
+        assert_eq!(e.reason(), PortalReason::Rotated);
     }
 
     #[test]
@@ -1346,18 +1256,34 @@ mod tests {
         let dp = ("DP-2".to_string(), 201, false);
         let hdmi = ("HDMI-A-1".to_string(), 301, false);
         let hdr = ("DP-1".to_string(), 401, true);
-        assert_eq!(pick_monitor(&[], None), Ok(None));
-        assert_eq!(pick_monitor(std::slice::from_ref(&dp), None), Ok(Some(201)));
+        assert_eq!(pick_monitor(&[], "active"), Ok(None));
+        let one = std::slice::from_ref(&dp);
+        assert_eq!(pick_monitor(one, "active"), Ok(Some(201)));
+        assert_eq!(pick_monitor(one, ""), Ok(Some(201)));
         let two = [dp, hdmi];
-        assert!(
-            pick_monitor(&two, None)
-                .unwrap_err()
-                .contains("DP-2, HDMI-A-1")
-        );
-        assert_eq!(pick_monitor(&two, Some("HDMI-A-1")), Ok(Some(301)));
+        let several = Off::ForNow(PortalReason::SeveralMonitors, "DP-2, HDMI-A-1".into());
+        assert_eq!(pick_monitor(&two, "active"), Err(several));
+        assert_eq!(pick_monitor(&two, "HDMI-A-1"), Ok(Some(301)));
+        assert_eq!(pick_monitor(&two, "2"), Ok(Some(301)));
         // The picked monitor is off.
-        assert_eq!(pick_monitor(&two, Some("DP-3")), Ok(None));
-        assert!(pick_monitor(&[hdr], None).is_err());
+        assert_eq!(pick_monitor(&two, "DP-3"), Ok(None));
+        assert_eq!(pick_monitor(&two, "3"), Ok(None));
+        let e = pick_monitor(&[hdr], "active").unwrap_err();
+        assert_eq!(e.reason(), PortalReason::Hdr);
+    }
+
+    #[test]
+    fn a_missing_helper_is_for_good_and_another_session_is_not() {
+        for (failure, reason) in [
+            (Failure::NotSetUp, PortalReason::NotSetUp),
+            (Failure::NotInGroup, PortalReason::NotInGroup),
+            (Failure::WrongVersion, PortalReason::OtherVersion),
+            (Failure::Other("x".into()), PortalReason::Unsupported),
+        ] {
+            assert!(matches!(Off::from(failure), Off::ForGood(r, _) if r == reason));
+        }
+        let vt = Off::from(Failure::OtherTerminal);
+        assert!(matches!(vt, Off::ForNow(PortalReason::OtherSession, _)));
     }
 
     #[test]
@@ -1374,21 +1300,12 @@ mod tests {
             std::fs::write(d.join("status"), status).unwrap();
         }
         std::fs::create_dir(dir.path().join("card1")).unwrap();
-        let mut got = connectors(dir.path(), 1);
-        got.sort();
+        let got = connectors(dir.path(), 1);
         let want = [
             (783, "DP-2".to_string(), true),
             (790, "HDMI-A-1".to_string(), false),
         ];
         assert_eq!(got, want);
-    }
-
-    #[test]
-    fn night_light_is_every_temperature_below_neutral() {
-        assert!(!is_warm(None));
-        assert!(!is_warm(Some(6500)));
-        assert!(is_warm(Some(6499)));
-        assert!(is_warm(Some(4500)));
     }
 
     #[test]

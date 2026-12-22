@@ -88,9 +88,11 @@ impl NyxovApp {
                 .update(cx, |stage, cx| stage.set_daemon_running(running, cx));
             if let Some(setup) = &self.setup {
                 let capped = state.capped_seconds();
+                let direct = state.direct_capture();
                 setup.update(cx, |s, cx| {
                     s.set_daemon_running(running, cx);
                     s.set_capped_seconds(capped, cx);
+                    s.set_direct_capture(direct, cx);
                 });
             }
             if running && !was_running && self.opts.background {

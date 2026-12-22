@@ -66,6 +66,23 @@ pub(super) fn open_importer(spec: &PipelineSpec, cap: &mut CaptureSource) -> Opt
     }
 }
 
+/// Direct capture with its importer, when the user wants it and it works
+/// here. It has no CPU frames, so without an importer there is none.
+#[cfg(target_os = "linux")]
+pub(super) fn open_direct(spec: &PipelineSpec, fps: u32) -> Option<(CaptureSource, Importer)> {
+    let mut cap = CaptureSource::Kms(KmsCapture::new(fps, spec.direct.as_deref()?)?);
+    let importer = open_importer(spec, &mut cap);
+    if importer.is_none() {
+        KmsCapture::give_up("the GPU cannot import the scanout buffer");
+    }
+    Some((cap, importer?))
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(super) fn open_direct(_: &PipelineSpec, _: u32) -> Option<(CaptureSource, Importer)> {
+    None
+}
+
 /// Copies a D3D11 frame into an encoder frame with the time `pts_ns`. On a
 /// rejected texture, or after `TRANSIENT_FAILURES` failures in a row, the
 /// capture goes back to CPU frames.
