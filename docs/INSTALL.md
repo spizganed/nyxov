@@ -36,6 +36,7 @@ Download [`nyxov-windows-x64-setup.exe`](https://github.com/spizganed/nyxov/rele
 
 - It installs for your user only and needs no admin rights.
 - Everything is inside, FFmpeg included. Nothing else to install.
+- The installer is not signed, so Windows can say "Windows protected your PC". Click **More info**, then **Run anyway**. To check the file first, compare its checksum (`Get-FileHash` in PowerShell) with [`SHA256SUMS`](https://github.com/spizganed/nyxov/releases/latest/download/SHA256SUMS).
 
 ## Debian, Ubuntu, Mint
 
