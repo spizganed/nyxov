@@ -310,7 +310,8 @@ impl GpuScale {
             let (w, h) = fit((key.0, key.1), max);
             let chain = match self.api {
                 HwDecode::Cuda => format!("scale_cuda=w={w}:h={h}:format=bgra"),
-                _ => format!("scale_vaapi=w={w}:h={h}:format=bgra"),
+                // Without the range the driver keeps limited-range RGB.
+                _ => format!("scale_vaapi=w={w}:h={h}:format=bgra:out_range=full"),
             };
             self.graph = None;
             self.graph = Some(HwGraph::new(f, &chain)?);

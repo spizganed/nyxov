@@ -8,7 +8,8 @@ pkgdesc='Instant replay clips with hardware encoding'
 arch=('x86_64')
 url='https://github.com/spizganed/nyxov'
 license=('MIT')
-depends=('ffmpeg>=8' 'pipewire' 'libva' 'libxkbcommon' 'libxkbcommon-x11' 'xdg-desktop-portal')
+depends=('ffmpeg>=8' 'pipewire' 'libva' 'libdrm' 'libxkbcommon' 'libxkbcommon-x11' 'libxcb' 'wayland' 'fontconfig'
+         'freetype2' 'alsa-lib' 'vulkan-icd-loader' 'libglvnd' 'gcc-libs' 'glibc' 'xdg-desktop-portal')
 makedepends=('rust' 'clang' 'pkgconf')
 # makepkg's LTO flags turn the C shim of the libspa crate into GCC bitcode,
 # which rust-lld cannot link.

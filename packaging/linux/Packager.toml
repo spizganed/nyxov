@@ -38,6 +38,9 @@ depends = [
   "libfontconfig1",
   "libfreetype6",
   "libwayland-client0",
+  # The window loads these two at run time (Vulkan, else OpenGL).
+  "libvulkan1",
+  "libegl1",
   "xdg-desktop-portal",
 ]
 section = "video"

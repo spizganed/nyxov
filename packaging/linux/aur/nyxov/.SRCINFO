@@ -5,14 +5,24 @@ pkgbase = nyxov
 	url = https://github.com/spizganed/nyxov
 	arch = x86_64
 	license = MIT
-	makedepends = rust>=1.100
+	makedepends = rust
 	makedepends = clang
 	makedepends = pkgconf
 	depends = ffmpeg>=8
 	depends = pipewire
 	depends = libva
+	depends = libdrm
 	depends = libxkbcommon
 	depends = libxkbcommon-x11
+	depends = libxcb
+	depends = wayland
+	depends = fontconfig
+	depends = freetype2
+	depends = alsa-lib
+	depends = vulkan-icd-loader
+	depends = libglvnd
+	depends = gcc-libs
+	depends = glibc
 	depends = xdg-desktop-portal
 	conflicts = nyxov-git
 	options = !lto

@@ -47,4 +47,7 @@ libxcb = "*"
 libwayland-client = "*"
 fontconfig = "*"
 freetype = "*"
+# The window loads these two at run time (Vulkan, else OpenGL).
+vulkan-loader = "*"
+libglvnd-egl = "*"
 xdg-desktop-portal = "*"

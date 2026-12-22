@@ -55,6 +55,10 @@ if [ "${1:-}" = --inside ]; then
   # -r also resolves every symbol, so a too old system library fails here.
   missing=$(ldd -r "$B/nyxov" "$B/nyxov-daemon" "$B/nyxov-ui" 2>&1 | grep -E 'not found|undefined symbol' | sort -u | tr -d '\t' | tr '\n' ' ')
   [ -z "$missing" ] || fail "ldd: $missing"
+  # The window loads these at run time, so ldd does not see them.
+  case $art in deb | rpm)
+    for l in libvulkan.so.1 libEGL.so.1; do ldconfig -p | grep "$l" > /dev/null || fail "package does not pull in $l"; done ;;
+  esac
   echo "libavcodec: $(ldd "$B/nyxov-daemon" | grep libavcodec | tr -d '\t')"
 
   export HOME=/tmp/home XDG_RUNTIME_DIR=/tmp/xdg
