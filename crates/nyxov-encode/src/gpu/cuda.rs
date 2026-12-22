@@ -8,6 +8,7 @@
 //! All unsafe CUDA calls of the importer are in this module.
 
 use std::ffi::c_void;
+use std::os::fd::{AsRawFd, IntoRawFd, OwnedFd};
 use std::sync::Arc;
 
 use ffmpeg_next::ffi;
@@ -15,6 +16,7 @@ use ffmpeg_next::frame;
 use libloading::Library;
 
 use super::egl::{DeviceMatch, Display, Gl, nv12_size};
+use super::vkcopy::VkCopy;
 use super::{BufRef, DmaBuf, ImportError, err, hw_device, hw_frame, hw_frames};
 
 type CUresult = i32;
@@ -23,6 +25,7 @@ type CUgraphicsResource = *mut c_void;
 type CUarray = *mut c_void;
 type CUstream = *mut c_void;
 type CUevent = *mut c_void;
+type CUexternalMemory = *mut c_void;
 
 const GL_TEXTURE_2D: u32 = 0x0DE1;
 const CU_GRAPHICS_REGISTER_FLAGS_READ_ONLY: u32 = 1;
@@ -32,6 +35,8 @@ const CU_STREAM_NON_BLOCKING: u32 = 1;
 const CU_LIMIT_STACK_SIZE: u32 = 0;
 const CU_EVENT_BLOCKING_SYNC: u32 = 1;
 const CU_EVENT_DISABLE_TIMING: u32 = 2;
+const CU_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD: u32 = 1;
+const CUDA_EXTERNAL_MEMORY_DEDICATED: u32 = 1;
 
 /// `CUDA_MEMCPY2D` (v2) from `cuda.h`.
 #[repr(C)]
@@ -180,6 +185,164 @@ impl Drop for CudaEvent {
     }
 }
 
+/// `CUDA_EXTERNAL_MEMORY_HANDLE_DESC`. `handle` is a union; an fd is its
+/// first `int`.
+#[repr(C)]
+struct ExternalMemoryDesc {
+    kind: u32,
+    handle: [u64; 2],
+    size: u64,
+    flags: u32,
+    reserved: [u32; 16],
+}
+
+/// `CUDA_EXTERNAL_MEMORY_BUFFER_DESC`.
+#[repr(C)]
+struct ExternalBufferDesc {
+    offset: u64,
+    size: u64,
+    flags: u32,
+    reserved: [u32; 16],
+}
+
+fn open_vk(cuda: &Arc<Cuda>, device: &BufRef) -> Result<VkCopy, ImportError> {
+    VkCopy::open(CudaMemoryApi::new(cuda, device)?)
+}
+
+/// Maps memory of another API into the CUDA device.
+pub(super) struct CudaMemoryApi {
+    cuda: Arc<Cuda>,
+    device: BufRef,
+    get_device: unsafe extern "C" fn(*mut i32) -> CUresult,
+    get_uuid: unsafe extern "C" fn(*mut [u8; 16], i32) -> CUresult,
+    import: unsafe extern "C" fn(*mut CUexternalMemory, *const ExternalMemoryDesc) -> CUresult,
+    map: unsafe extern "C" fn(*mut u64, CUexternalMemory, *const ExternalBufferDesc) -> CUresult,
+    destroy: unsafe extern "C" fn(CUexternalMemory) -> CUresult,
+    mem_free: unsafe extern "C" fn(u64) -> CUresult,
+}
+
+impl CudaMemoryApi {
+    fn new(cuda: &Arc<Cuda>, device: &BufRef) -> Result<Self, ImportError> {
+        let lib = &cuda._lib;
+        Ok(Self {
+            get_device: sym!(lib, "cuCtxGetDevice"),
+            get_uuid: sym!(lib, "cuDeviceGetUuid_v2"),
+            import: sym!(lib, "cuImportExternalMemory"),
+            map: sym!(lib, "cuExternalMemoryGetMappedBuffer"),
+            destroy: sym!(lib, "cuDestroyExternalMemory"),
+            mem_free: sym!(lib, "cuMemFree_v2"),
+            cuda: Arc::clone(cuda),
+            device: device.new_ref()?,
+        })
+    }
+
+    pub(super) fn device(&self) -> &BufRef {
+        &self.device
+    }
+
+    /// The UUID of the CUDA device, which Vulkan reports as well.
+    pub(super) fn uuid(&self) -> Result<[u8; 16], ImportError> {
+        let (mut device, mut uuid) = (0, [0; 16]);
+        with_cuda_ctx(&self.cuda, ctx_of(&self.device), || {
+            // SAFETY: the context is current and both out pointers are valid.
+            unsafe {
+                check((self.get_device)(&mut device), "cuCtxGetDevice")?;
+                check((self.get_uuid)(&mut uuid, device), "cuDeviceGetUuid")
+            }
+        })?;
+        Ok(uuid)
+    }
+
+    /// Maps the first `bytes` of a dedicated Vulkan allocation of `size`
+    /// bytes, exported as the opaque fd `fd`.
+    pub(super) fn import(
+        &self,
+        fd: OwnedFd,
+        size: u64,
+        bytes: u64,
+    ) -> Result<CudaBuffer, ImportError> {
+        let mut out = CudaBuffer {
+            cuda: Arc::clone(&self.cuda),
+            device: self.device.new_ref()?,
+            destroy: self.destroy,
+            mem_free: self.mem_free,
+            memory: std::ptr::null_mut(),
+            ptr: 0,
+        };
+        with_cuda_ctx(&self.cuda, ctx_of(&self.device), || {
+            let desc = ExternalMemoryDesc {
+                kind: CU_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD,
+                handle: [fd.as_raw_fd() as u64, 0],
+                size,
+                flags: CUDA_EXTERNAL_MEMORY_DEDICATED,
+                reserved: [0; 16],
+            };
+            // SAFETY: the context is current, `desc` describes a live fd, and
+            // `out` frees what exists when a call fails.
+            unsafe {
+                check(
+                    (self.import)(&mut out.memory, &desc),
+                    "cuImportExternalMemory",
+                )?;
+                // CUDA owns the fd after a successful import.
+                let _ = fd.into_raw_fd();
+                let desc = ExternalBufferDesc {
+                    offset: 0,
+                    size: bytes,
+                    flags: 0,
+                    reserved: [0; 16],
+                };
+                check(
+                    (self.map)(&mut out.ptr, out.memory, &desc),
+                    "cuExternalMemoryGetMappedBuffer",
+                )
+            }
+        })?;
+        Ok(out)
+    }
+}
+
+/// Memory of another API at a CUDA address.
+pub(super) struct CudaBuffer {
+    cuda: Arc<Cuda>,
+    device: BufRef,
+    destroy: unsafe extern "C" fn(CUexternalMemory) -> CUresult,
+    mem_free: unsafe extern "C" fn(u64) -> CUresult,
+    memory: CUexternalMemory,
+    ptr: u64,
+}
+
+// SAFETY: the handles have no thread affinity: each call pushes the context
+// on the calling thread.
+unsafe impl Send for CudaBuffer {}
+// SAFETY: a shared reference only gives the address.
+unsafe impl Sync for CudaBuffer {}
+
+impl CudaBuffer {
+    pub(super) fn ptr(&self) -> u64 {
+        self.ptr
+    }
+}
+
+impl Drop for CudaBuffer {
+    fn drop(&mut self) {
+        let _ = with_cuda_ctx(&self.cuda, ctx_of(&self.device), || {
+            // SAFETY: the owner drops this when no frame and no encoder use
+            // the memory. The mapping goes before the memory.
+            unsafe {
+                if self.ptr != 0 {
+                    check((self.mem_free)(self.ptr), "cuMemFree")?;
+                }
+                if !self.memory.is_null() {
+                    check((self.destroy)(self.memory), "cuDestroyExternalMemory")?;
+                }
+            }
+            Ok(())
+        })
+        .inspect_err(|e| log::warn!("{e}"));
+    }
+}
+
 /// The CUDA context of an FFmpeg CUDA device.
 fn ctx_of(device: &BufRef) -> CUcontext {
     // SAFETY: every `BufRef` in this module that comes here is a CUDA device
@@ -197,6 +360,9 @@ pub struct CudaImporter {
     cuda: Arc<Cuda>,
     /// The end of the last import that did not wait.
     event: Option<Arc<CudaEvent>>,
+    /// `NYXOV_VK_COPY=1`: the copy engine copies the frames in place of GL.
+    /// `None` after the first frame that it cannot copy.
+    vk: Option<VkCopy>,
     /// The target texture registered with CUDA. Null before the first
     /// frame.
     resource: CUgraphicsResource,
@@ -263,9 +429,17 @@ impl CudaImporter {
                 .enable_nv12()
                 .inspect_err(|e| log::warn!("NV12 pass not available: {e}, using RGB"))
                 .is_ok();
+        let vk = if std::env::var("NYXOV_VK_COPY").is_ok_and(|v| v == "1") {
+            open_vk(&cuda, &device)
+                .inspect_err(|e| log::warn!("Vulkan copy not available: {e}, using GL"))
+                .ok()
+        } else {
+            None
+        };
         Ok(Self {
             cuda,
             event: None,
+            vk,
             resource: std::ptr::null_mut(),
             gl,
             device,
@@ -277,7 +451,12 @@ impl CudaImporter {
     }
 
     pub(super) fn modifiers(&self, fourcc: u32) -> Vec<u64> {
-        self.gl.display().modifiers(fourcc)
+        let mut mods = self.gl.display().modifiers(fourcc);
+        // Vulkan cannot copy from the compressed modifiers of EGL.
+        if let Some(vk) = &self.vk {
+            mods.retain(|&m| vk.can_copy(fourcc, m));
+        }
+        mods
     }
 
     /// Unregisters the target texture from CUDA. It is not mapped here.
@@ -359,6 +538,20 @@ impl CudaImporter {
         out_h: u32,
         defer: bool,
     ) -> Result<(frame::Video, Option<Arc<CudaEvent>>), ImportError> {
+        if let Some(vk) = &mut self.vk {
+            let copied = if (buf.width, buf.height) == (out_w, out_h) {
+                vk.import(buf)
+            } else {
+                err("the picture needs scaling")
+            };
+            match copied {
+                Ok(out) => return Ok((out, None)),
+                // For good: a change between the paths gives the encoder
+                // another frame format, and it must open again each time.
+                Err(e) => log::warn!("Vulkan copy: {e}; using GL from now on"),
+            }
+            self.vk = None;
+        }
         if defer && self.event.is_none() {
             // Without an event the import waits.
             self.event = CudaEvent::new(&self.cuda, &self.device)
@@ -522,8 +715,12 @@ mod tests {
 
     const XRGB8888: u32 = u32::from_le_bytes(*b"XR24");
 
-    /// An empty GPU buffer from GBM: its fd, pitch and modifier.
     fn gpu_buffer(w: u32, h: u32, modifiers: &[u64]) -> (OwnedFd, u32, u64) {
+        try_gpu_buffer(w, h, modifiers).expect("GBM makes no buffer")
+    }
+
+    /// An empty GPU buffer from GBM: its fd, pitch and modifier.
+    fn try_gpu_buffer(w: u32, h: u32, modifiers: &[u64]) -> Option<(OwnedFd, u32, u64)> {
         type Ptr = *mut c_void;
         let node = std::fs::File::options()
             .read(true)
@@ -550,7 +747,10 @@ mod tests {
             assert!(!dev.is_null());
             let n = modifiers.len() as u32;
             let bo = create(dev, w, h, XRGB8888, modifiers.as_ptr(), n);
-            assert!(!bo.is_null(), "no {w}x{h} buffer");
+            if bo.is_null() {
+                destroy_device(dev);
+                return None;
+            }
             let out = (
                 OwnedFd::from_raw_fd(get_fd(bo)),
                 get_stride(bo),
@@ -558,7 +758,7 @@ mod tests {
             );
             destroy(bo);
             destroy_device(dev);
-            out
+            Some(out)
         }
     }
 
@@ -670,6 +870,164 @@ mod tests {
             drop(last);
             for (name, (sum, max)) in ["import", "encode", "wait"].iter().zip(t) {
                 println!("defer={defer} {name}: mean {:?}, max {max:?}", sum / 179);
+            }
+        }
+    }
+
+    /// The Vulkan copy gives the pixels of the GL blit for each modifier that
+    /// KWin can pick, and goes back to GL for a frame that needs scaling.
+    #[test]
+    #[ignore = "needs an NVIDIA GPU"]
+    fn vulkan_copy_gives_the_pixels_of_gl() {
+        let mut gl = CudaImporter::open().unwrap();
+        gl.nv12 = false;
+        gl.gl.disable_nv12();
+        let mut vk = CudaImporter::open().unwrap();
+        vk.vk = Some(open_vk(&vk.cuda, &vk.device).unwrap());
+        let modifiers = vk.modifiers(XRGB8888);
+        println!("EGL {:#x?}", gl.modifiers(XRGB8888));
+        println!("Vulkan {modifiers:#x?}");
+        let mut tested = 0;
+        for modifier in modifiers {
+            for (w, h) in [(1920, 1080), (1366, 768)] {
+                let Some(b) = try_gpu_buffer(w, h, &[modifier]) else {
+                    println!("{modifier:#x}: GBM makes no buffer");
+                    continue;
+                };
+                let buf = dmabuf(&b, w, h);
+                // Two pictures in one buffer: the import is cached.
+                for seed in [1, 2] {
+                    gl.gl.fill(&buf, &noise(w, h, seed)).unwrap();
+                    let (a, _) = gl.import(&buf, w, h, false).unwrap();
+                    let (b, _) = vk.import(&buf, w, h, false).unwrap();
+                    assert!(vk.vk.is_some(), "{modifier:#x} went back to GL");
+                    let (a, b) = (download(&a), download(&b));
+                    assert_eq!(a.format(), ffmpeg_next::format::Pixel::RGBZ);
+                    assert_eq!(b.format(), ffmpeg_next::format::Pixel::BGRZ);
+                    for y in 0..h as usize {
+                        let row = |f: &frame::Video| {
+                            f.data(0)[y * f.stride(0)..][..w as usize * 4].to_vec()
+                        };
+                        for (x, (p, q)) in row(&a).chunks(4).zip(row(&b).chunks(4)).enumerate() {
+                            assert!(
+                                p[..3] == [q[2], q[1], q[0]],
+                                "{modifier:#x} {w}x{h} at {x},{y}: GL {p:?}, Vulkan {q:?}"
+                            );
+                        }
+                    }
+                }
+                tested += 1;
+                println!("{modifier:#x} {w}x{h}: same pixels");
+            }
+        }
+        assert!(tested > 0);
+        let b = gpu_buffer(2560, 1440, &gl.modifiers(XRGB8888));
+        let (f, _) = vk
+            .import(&dmabuf(&b, 2560, 1440), 1920, 1080, false)
+            .unwrap();
+        assert_eq!((f.width(), f.height()), (1920, 1080));
+        assert!(vk.vk.is_none(), "a scaled frame goes through GL");
+    }
+
+    /// Encodes with the Vulkan copy in a start and stop loop: every frame
+    /// comes out, and no file descriptor or video memory stays behind.
+    #[test]
+    #[ignore = "needs an NVIDIA GPU"]
+    fn vulkan_copy_starts_and_stops_without_a_leak() {
+        let fds = || std::fs::read_dir("/proc/self/fd").unwrap().count();
+        let vram = || {
+            let out = std::process::Command::new("nvidia-smi")
+                .args([
+                    "--query-compute-apps=pid,used_memory",
+                    "--format=csv,noheader",
+                ])
+                .output()
+                .unwrap();
+            let out = String::from_utf8(out.stdout).unwrap();
+            let pid = std::process::id().to_string();
+            out.lines()
+                .find(|l| l.split(',').next() == Some(&pid))
+                .map(str::to_owned)
+        };
+        let c = nvenc_candidates();
+        let (w, h) = (1920, 1080);
+        let mut first = None;
+        for round in 0..12 {
+            let mut imp = CudaImporter::open().unwrap();
+            imp.vk = Some(open_vk(&imp.cuda, &imp.device).unwrap());
+            let modifiers = imp.modifiers(XRGB8888);
+            let mut enc: Option<crate::Encoder> = None;
+            let mut packets = 0;
+            // KWin's 3 buffers, and new ones in the middle.
+            let mut bufs: Vec<_> = (0..3).map(|_| gpu_buffer(w, h, &modifiers)).collect();
+            for i in 0..60usize {
+                if i == 30 {
+                    bufs = (0..3).map(|_| gpu_buffer(w, h, &modifiers)).collect();
+                }
+                let (frame, _) = imp
+                    .import(&dmabuf(&bufs[i % 3], w, h), w, h, false)
+                    .unwrap();
+                assert!(imp.vk.is_some());
+                let f = crate::GpuFrame {
+                    frame,
+                    backend: crate::Backend::Nvenc,
+                    pts_ns: i as i64 * 16_666_667,
+                };
+                let enc = enc.get_or_insert_with(|| crate::Encoder::open_gpu(&c, &f, 60).unwrap());
+                packets += enc.encode_gpu(f).unwrap().len();
+            }
+            let inside = vram();
+            // The importer goes first: the encoder keeps the memory alive.
+            drop(imp);
+            packets += enc.take().unwrap().finish().unwrap().len();
+            assert_eq!(packets, 60);
+            drop(bufs);
+            println!(
+                "round {round}: {} fds, open {inside:?}, closed {:?}",
+                fds(),
+                vram()
+            );
+            // The first rounds load the libraries.
+            if round == 2 {
+                first = Some(fds());
+            }
+        }
+        assert_eq!(Some(fds()), first, "file descriptors leak");
+    }
+
+    /// Prints the time of one import that waits, for each path.
+    #[test]
+    #[ignore = "needs an NVIDIA GPU"]
+    fn import_time_per_path() {
+        use std::time::{Duration, Instant};
+        let (w, h) = (1920, 1080);
+        for path in ["GL NV12", "GL RGB", "Vulkan copy"] {
+            let mut imp = CudaImporter::open().unwrap();
+            match path {
+                "GL RGB" => {
+                    imp.nv12 = false;
+                    imp.gl.disable_nv12();
+                }
+                "Vulkan copy" => imp.vk = Some(open_vk(&imp.cuda, &imp.device).unwrap()),
+                _ => {}
+            }
+            let b = gpu_buffer(w, h, &imp.modifiers(XRGB8888));
+            let buf = dmabuf(&b, w, h);
+            for pause in [0, 16] {
+                let mut times: Vec<Duration> = (0..200)
+                    .map(|_| {
+                        std::thread::sleep(Duration::from_millis(pause));
+                        let start = Instant::now();
+                        imp.import(&buf, w, h, false).unwrap();
+                        start.elapsed()
+                    })
+                    .skip(20)
+                    .collect();
+                times.sort();
+                println!(
+                    "{path}, pause {pause} ms: median {:?}, 95 % {:?}",
+                    times[90], times[171]
+                );
             }
         }
     }

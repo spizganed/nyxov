@@ -386,7 +386,7 @@ const IMAGE_MAX_IDLE: u64 = 300;
 /// of a buffer stays. An inode is not used again while a cached image
 /// holds its buffer.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct ImageKey {
+pub(super) struct ImageKey {
     /// (device, inode, offset, pitch) of each plane.
     planes: Vec<(u64, u64, u32, u32)>,
     width: u32,
@@ -397,7 +397,7 @@ struct ImageKey {
 
 impl ImageKey {
     /// The key of `buf`, or `None` when `fstat` of a plane fd fails.
-    fn of(buf: &DmaBuf<'_>) -> Option<Self> {
+    pub(super) fn of(buf: &DmaBuf<'_>) -> Option<Self> {
         use std::os::fd::AsRawFd;
         let planes = buf
             .planes

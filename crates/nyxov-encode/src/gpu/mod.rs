@@ -28,6 +28,8 @@ mod d3d11;
 mod egl;
 #[cfg(target_os = "linux")]
 mod vaapi;
+#[cfg(target_os = "linux")]
+mod vkcopy;
 
 use std::ffi::CString;
 #[cfg(target_os = "linux")]
