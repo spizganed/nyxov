@@ -510,3 +510,19 @@ fn synthetic_full_recording() {
         ["h264", "opus", "opus"]
     );
 }
+
+/// The systemd unit does not restart the daemon on this exit code.
+#[test]
+fn a_config_that_does_not_load_has_its_own_exit_code() {
+    let tmp = tempfile::tempdir().unwrap();
+    let config = tmp.path().join("config.toml");
+    std::fs::write(&config, "[encode]\ncodec = \"vp9\"\n").unwrap();
+    let status = std::process::Command::new(env!("CARGO_BIN_EXE_nyxov-daemon"))
+        .args(["--headless", "--config"])
+        .arg(&config)
+        .env("XDG_STATE_HOME", tmp.path())
+        .env("NYXOV_STATE_DIR", tmp.path())
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(78));
+}

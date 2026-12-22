@@ -9,6 +9,8 @@ Type=simple
 ExecStart=/usr/bin/nyxov-daemon
 Restart=on-failure
 RestartSec=3
+# A config.toml that does not load: a restart cannot fix it.
+RestartPreventExitStatus=78
 
 [Install]
 WantedBy=graphical-session.target

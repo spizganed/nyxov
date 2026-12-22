@@ -6,9 +6,14 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use clap::Parser;
+use nyxov_core::i18n::{t, tf};
 use nyxov_core::{Config, ipc};
 use nyxov_daemon::pipeline::SyntheticVideo;
 use nyxov_daemon::{Daemon, Options, bind, run};
+
+/// The exit code for a config that does not load (`EX_CONFIG` of
+/// sysexits.h). The systemd unit does not restart the daemon on it.
+const EX_CONFIG: u8 = 78;
 
 #[derive(Parser)]
 #[command(name = "nyxov-daemon", version, about = "Nyxov replay buffer daemon")]
@@ -99,7 +104,11 @@ fn main() -> ExitCode {
         Ok(c) => c,
         Err(e) => {
             log::error!("{e}");
-            return ExitCode::FAILURE;
+            if !args.headless {
+                let body = tf("Nothing is being recorded until this is fixed: {0}", &[&e]);
+                nyxov_daemon::cue::notify_warning(t("Capture stopped"), &body);
+            }
+            return ExitCode::from(EX_CONFIG);
         }
     };
     // Before any encoder probe or CUDA init in this process: the driver
