@@ -394,7 +394,7 @@ A game that changes the display mode, or `capture.monitor = "active"` on a monit
 
 #### AV1 crop
 
-An AV1 encoder can code a larger picture than requested (`av1_vaapi` codes 1080 rows as 1088). `Encoder` reads the coded size from the AV1 sequence header (extradata, or the first packet) and calls `StreamParams::set_crop(right, bottom)` with the difference. That adds frame-cropping side data and sets the sample aspect ratio to 1:1. The muxer writes the crop as the MKV `PixelCrop*` or the MP4 crop, so players show the requested size.
+An AV1 encoder can code a larger picture than requested (`av1_vaapi` codes 1080 rows as 1088). `Encoder` reads the coded size from the AV1 sequence header (extradata, or the first packet) and calls `StreamParams::set_crop(right, bottom)` with the difference. That adds frame-cropping side data and sets the sample aspect ratio to 1:1. The muxer writes the crop as the MKV `PixelCrop*` or the MP4 crop, so players show the requested size. An export writes its header before the first packet, so `export_parameters` codes one frame with a second encoder when the extradata does not tell the size (`av1_vaapi`; not tested yet on a GPU that pads).
 
 ### Profiles at start
 
@@ -512,7 +512,7 @@ On an error, the daemon also removes the output file that `reserve_shrunk_path` 
 
 `nyxov doctor --test` starts `nyxov-daemon --self-test` (hidden) with a limit of 120 s and prints its lines. A driver crash ends only the child, and the CLI says so. The child reads the config, picks the GPU and the profile like the recorder (`pipeline_spec`) and runs `nyxov_encode::selftest::run`. It opens no socket and no capture.
 
-For H.264, HEVC and AV1 it encodes 3 s of a generated 1080p60 picture on the GPU, saves it as MKV and MP4 in a temporary folder and decodes both files on the CPU. It checks the codec, size, frame count, first keyframe, colours, PSNR and MP4 tag. It warns when HEVC or AV1 has more than 1.5 times the bit rate of H.264, or a PSNR more than 4 dB away. The capture and its import into the encoder are not part of the test.
+For H.264, HEVC and AV1 it encodes 3 s of a generated 1080p60 picture on the GPU, saves it as MKV and MP4 in a temporary folder and decodes both files on the CPU. It checks the codec, size, frame count, first keyframe, colours, PSNR and MP4 tag. It also reads back what the options asked for: colour tags, profile, level, keyframe distance, B-frames in a row (not for AV1), the bit rate of VBR and CBR, and the QP of the H.264 P-frames. It warns when HEVC or AV1 has more than 1.5 times the bit rate of H.264, or a PSNR more than 4 dB away. The capture and its import into the encoder are not part of the test.
 
 ### Hotkeys
 

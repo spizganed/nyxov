@@ -202,7 +202,8 @@ pub(crate) fn open_video(
         enc.set_frame_rate(Some(fps));
         enc.set_flags(codec::Flags::GLOBAL_HEADER);
         let mut dict = Dictionary::new();
-        for (k, v) in options {
+        let level = level_option(c.encoder, options, width, height, f64::from(fps));
+        for (k, v) in options.iter().chain(&level) {
             dict.set(k, v);
         }
         enc.open_with(dict)

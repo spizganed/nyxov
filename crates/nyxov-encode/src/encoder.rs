@@ -8,7 +8,7 @@ use ff::util::color;
 use ff::{Dictionary, Rational, codec, encoder, frame};
 use ffmpeg_next as ff;
 
-use crate::backend::{Backend, Candidate, Codec, EncoderOptions};
+use crate::backend::{Backend, Candidate, Codec, EncoderOptions, level_option};
 use crate::frame::{EncodedPacket, PixelFormat, TIME_BASE_DEN, VideoFrame};
 use crate::gpu::{self, BufRef, GpuFrame};
 use crate::mux::stream_parameters;
@@ -221,7 +221,8 @@ fn open_one(
     // starts at any keyframe decodes from its first frame.
     enc.set_flags(codec::Flags::GLOBAL_HEADER | codec::Flags::CLOSED_GOP);
     let mut dict = Dictionary::new();
-    for (k, v) in &open_options(c.encoder, options) {
+    let level = level_option(c.encoder, options, width, height, f64::from(fps));
+    for (k, v) in open_options(c.encoder, options).iter().chain(&level) {
         dict.set(k, v);
     }
     enc.open_with(dict)
@@ -265,6 +266,82 @@ fn extradata(par: &codec::Parameters) -> &[u8] {
 fn av1_padding(data: &[u8], width: u32, height: u32) -> Option<(u32, u32)> {
     let (cw, ch) = crate::av1::coded_size(data)?;
     Some((cw.saturating_sub(width), ch.saturating_sub(height)))
+}
+
+/// Stream parameters of `enc` for a file whose header is written before the
+/// first packet. The live [`Encoder`] can wait for the padding of AV1; here
+/// a second encoder codes one frame when the extradata does not tell it.
+pub(crate) fn export_parameters(
+    enc: &encoder::video::Encoder,
+) -> Result<codec::Parameters, EncodeError> {
+    let mut params = StreamParams {
+        parameters: stream_parameters(enc),
+        time_base: Rational(1, TIME_BASE_DEN),
+        title: None,
+        encoder: None,
+    };
+    if params.parameters.id() == codec::Id::AV1 {
+        // For VA-API FFmpeg writes the extradata, but the driver codes the
+        // size.
+        let known = (enc.format() != Pixel::VAAPI)
+            .then(|| av1_padding(extradata(&params.parameters), enc.width(), enc.height()))
+            .flatten();
+        let padding = known.or_else(|| {
+            first_packet_padding(enc).unwrap_or_else(|e| {
+                log::warn!("the coded size of the AV1 encoder is not known: {e}");
+                None
+            })
+        });
+        if let Some((right, bottom)) = padding {
+            params.set_crop(right, bottom)?;
+        }
+    }
+    Ok(params.parameters)
+}
+
+/// The padding in the first packet of a new encoder like `enc`, from one
+/// black frame.
+fn first_packet_padding(enc: &encoder::video::Encoder) -> Result<Option<(u32, u32)>, EncodeError> {
+    let (w, h) = (enc.width(), enc.height());
+    let codec = enc.codec().ok_or(ff::Error::EncoderNotFound)?;
+    let mut probe = codec::context::Context::new_with_codec(codec)
+        .encoder()
+        .video()?;
+    probe.set_width(w);
+    probe.set_height(h);
+    probe.set_format(enc.format());
+    probe.set_time_base(enc.time_base());
+    probe.set_frame_rate(Some(enc.frame_rate()));
+    // SAFETY: `enc` is a valid context; `av_buffer_ref` takes null and
+    // gives a new reference or null.
+    let frames = unsafe {
+        let frames = (*enc.as_ptr()).hw_frames_ctx;
+        (!frames.is_null())
+            .then(|| BufRef::from_raw(ff::ffi::av_buffer_ref(frames)))
+            .flatten()
+    };
+    let mut f = frame::Video::new(
+        frames.as_ref().map_or(enc.format(), gpu::sw_format_of),
+        w,
+        h,
+    );
+    for i in 0..f.planes() {
+        f.data_mut(i).fill(0);
+    }
+    if let Some(frames) = frames {
+        let hw = |e: gpu::ImportError| EncodeError::Hw(e.msg);
+        f = gpu::upload(&frames, &f).map_err(hw)?;
+        // SAFETY: `probe` is valid and not open. It takes ownership of the
+        // new reference and frees it on close.
+        unsafe { (*probe.as_mut_ptr()).hw_frames_ctx = frames.new_ref().map_err(hw)?.into_raw() };
+    }
+    f.set_pts(Some(0));
+    let mut probe = probe.open()?;
+    probe.send_frame(&f)?;
+    probe.send_eof()?;
+    let mut pkt = ff::Packet::empty();
+    probe.receive_packet(&mut pkt)?;
+    Ok(av1_padding(pkt.data().unwrap_or_default(), w, h))
 }
 
 impl Encoder {
@@ -830,6 +907,34 @@ mod tests {
         assert_eq!(av1_padding(&data, 1920, 1080), Some((0, 8)));
         assert_eq!(av1_padding(&data, 1900, 1080), Some((20, 8)));
         assert_eq!(av1_padding(&[], 1920, 1080), None);
+    }
+
+    #[test]
+    fn an_export_learns_the_av1_crop_before_the_header() {
+        init().unwrap();
+        let Some(codec) = encoder::find_by_name("libsvtav1") else {
+            return;
+        };
+        let mut enc = codec::context::Context::new_with_codec(codec)
+            .encoder()
+            .video()
+            .unwrap();
+        enc.set_width(640);
+        enc.set_height(368);
+        enc.set_format(Pixel::YUV420P);
+        enc.set_time_base(Rational(1, 30));
+        enc.set_frame_rate(Some(Rational(30, 1)));
+        enc.set_flags(codec::Flags::GLOBAL_HEADER);
+        let mut enc = enc.open().unwrap();
+        assert_eq!(first_packet_padding(&enc).unwrap(), Some((0, 0)));
+        // Stands in for an encoder that codes 368 rows for 360.
+        // SAFETY: a valid context; nothing encodes with it after this.
+        unsafe { (*enc.as_mut_ptr()).height = 360 };
+        let par = export_parameters(&enc).unwrap();
+        // SAFETY: `par` holds valid `AVCodecParameters`.
+        assert_eq!(unsafe { (*par.as_ptr()).height }, 368);
+        let crop = crate::shrink::Crop::from_parameters(&par);
+        assert_eq!(crop.apply_to(640, 368), Some((640, 360)));
     }
 
     #[test]

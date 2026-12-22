@@ -2,8 +2,9 @@
 //!
 //! For each codec it encodes a generated picture with the settings of the
 //! profile, saves it like a clip, decodes the file on the CPU and compares
-//! the result with the source. It finds mistakes on GPUs that we do not
-//! own, such as a quality value on the wrong scale. It does not test the
+//! the result with the source and with the options of the encoder. It finds
+//! mistakes on GPUs that we do not own, such as a quality value on the wrong
+//! scale or an option without an effect. It does not test the
 //! capture and its import into the encoder.
 
 use std::path::Path;
@@ -18,7 +19,7 @@ use nyxov_core::GpuProfile;
 
 use crate::backend::{Backend, BackendPreference, Candidate, Codec, candidates, hw_backend};
 use crate::buffer::ReplayBuffer;
-use crate::encoder::Encoder;
+use crate::encoder::{ColorTags, Encoder};
 use crate::frame::{Colours, PixelFormat, Plane, VideoFrame, colours, set_colours};
 use crate::hwdec::open_video_decoder;
 use crate::mux::{Container, save};
@@ -37,6 +38,13 @@ const MAX_RATE_RATIO: f64 = 1.5;
 /// So does a PSNR this far (dB) from the one of H.264.
 const MAX_PSNR_GAP: f64 = 4.0;
 
+/// The mean QP of the P-frames may differ this much from the option. With
+/// adaptive quantization the encoder moves the QP of each block.
+const QP_TOLERANCE: f64 = 0.5;
+const QP_TOLERANCE_AQ: f64 = 4.0;
+/// The bit rate may differ this much from the option (VBR and CBR).
+const RATE_TOLERANCE: f64 = 0.3;
+
 /// The flat patches: name and RGB. Not fully saturated, because clipping
 /// would hide a colour error.
 const PATCHES: [(&str, [u8; 3]); 4] = [
@@ -53,14 +61,17 @@ struct Shape {
     height: u32,
     fps: u32,
     frames: u32,
+    /// The lowest level of H.264, HEVC and AV1 for this size and rate.
+    levels: [i32; 3],
 }
 
-/// 3 s of 1080p60.
+/// 3 s of 1080p60: levels 4.2, 4.1 and 4.1.
 const SHAPE: Shape = Shape {
     width: 1920,
     height: 1080,
     fps: 60,
     frames: 180,
+    levels: [42, 123, 9],
 };
 
 impl Shape {
@@ -158,6 +169,156 @@ fn psnr(mse: f64) -> f64 {
     (10.0 * (255.0 * 255.0 / mse.max(1e-6)).log10()).min(99.0)
 }
 
+/// What a file must show: the picture, and what the options asked for.
+#[derive(Debug, Clone)]
+struct Want {
+    shape: Shape,
+    codec: Codec,
+    /// The name of the video track (MP4 only).
+    tag: Option<&'static str>,
+    colours: ColorTags,
+    gop: Option<u32>,
+    /// The B-frames in a row. `None` for AV1, which hides them.
+    b_frames: Option<u32>,
+    /// The VA-API, AMF and QSV drivers may have fewer than the option.
+    fewer_b_frames: bool,
+    /// The QP of the P-frames and its tolerance. H.264 only: FFmpeg has no
+    /// decoder that tells it for the others.
+    qp: Option<(f64, f64)>,
+    /// All blocks of a P-frame have one QP: constant QP on an encoder that
+    /// has adaptive quantization only as an option, and it is off.
+    flat: bool,
+    mbps: Option<f64>,
+}
+
+impl Want {
+    fn new(enc: &Encoder, shape: Shape) -> Self {
+        let Candidate { codec, backend, .. } = *enc.candidate();
+        let text = |key: &str| {
+            let mut all = enc.options().iter();
+            all.find(|(k, _)| *k == key).map(|(_, v)| v.as_str())
+        };
+        let number = |key: &str| text(key).and_then(|v| v.parse::<u32>().ok());
+        let aq = ["spatial-aq", "temporal-aq"].map(number).contains(&Some(1));
+        let tolerance = if aq { QP_TOLERANCE_AQ } else { QP_TOLERANCE };
+        Self {
+            shape,
+            codec,
+            tag: None,
+            colours: ColorTags::of(&enc.stream_params().parameters),
+            gop: number("g"),
+            b_frames: number("bf").filter(|_| codec != Codec::Av1),
+            fewer_b_frames: !matches!(backend, Backend::Nvenc | Backend::Software),
+            qp: (number("qp").or(number("qp_p")))
+                .filter(|_| codec == Codec::H264)
+                .map(|q| (f64::from(q), tolerance)),
+            flat: !aq && matches!(backend, Backend::Nvenc | Backend::Software),
+            mbps: (text("b").and_then(|b| b.strip_suffix('k')?.parse::<f64>().ok()))
+                .map(|kbps| kbps / 1e3),
+        }
+    }
+
+    /// The options that the file does not show.
+    fn check(&self, s: &Stats) -> Vec<String> {
+        let mut failed = Vec::new();
+        let level = self.shape.levels[match self.codec {
+            Codec::H264 => 0,
+            Codec::Hevc => 1,
+            Codec::Av1 => 2,
+        }];
+        if s.level < level {
+            failed.push(format!(
+                "level {} is too low, the size and rate need {}",
+                level_name(self.codec, s.level),
+                level_name(self.codec, level)
+            ));
+        }
+        // 8 bits, 4:2:0: Baseline (also constrained), Main or High; Main.
+        let profiles: &[i32] = match self.codec {
+            Codec::H264 => &[66, 66 | 1 << 9, 77, 100],
+            Codec::Hevc => &[1],
+            Codec::Av1 => &[0],
+        };
+        if !profiles.contains(&s.profile) {
+            failed.push(format!("the profile is {}", s.profile));
+        }
+        // The last group is not complete, so the clip must be longer.
+        if let Some(gop) = self.gop.filter(|g| *g < self.shape.frames)
+            && s.gop != gop
+        {
+            failed.push(format!("a keyframe every {} frames, not {gop}", s.gop));
+        }
+        if let Some(b) = self.b_frames
+            && (s.b_frames > b || s.b_frames < b && !self.fewer_b_frames)
+        {
+            failed.push(format!("{} B-frames in a row, not {b}", s.b_frames));
+        }
+        if let (Some((want, tolerance)), Some(qp)) = (self.qp, s.qp)
+            && (qp - want).abs() > tolerance
+        {
+            failed.push(format!(
+                "the QP of the P-frames is {qp:.1}, not {want} (limit {tolerance})"
+            ));
+        }
+        if self.qp.is_some() && self.flat && s.mixed_qp {
+            failed.push("the QP differs between blocks with adaptive quantization off".into());
+        }
+        if let Some(want) = self.mbps
+            && (s.mbps / want - 1.0).abs() > RATE_TOLERANCE
+        {
+            failed.push(format!("{:.1} Mbit/s, not {want}", s.mbps));
+        }
+        failed
+    }
+}
+
+/// `AVVideoEncParams` up to the fields that we read. `ffmpeg-sys-next` does
+/// not have it. New fields come only at the end.
+#[repr(C)]
+struct EncParams {
+    nb_blocks: std::ffi::c_uint,
+    blocks_offset: usize,
+    block_size: usize,
+    kind: std::ffi::c_int,
+    qp: i32,
+}
+
+/// `AVVideoBlockParams`.
+#[repr(C)]
+struct BlockParams {
+    rect: [std::ffi::c_int; 4],
+    delta_qp: i32,
+}
+
+/// The mean QP of the blocks of a decoded frame, and whether they differ.
+/// `None` when the decoder does not export it.
+fn block_qp(f: &frame::Video) -> Option<(f64, bool)> {
+    // SAFETY: `f` is a valid frame. The side data of this type starts with
+    // an `AVVideoEncParams`, and `nb_blocks` blocks of `block_size` bytes
+    // follow at `blocks_offset`, aligned by FFmpeg.
+    unsafe {
+        let sd = ff::ffi::av_frame_get_side_data(
+            f.as_ptr(),
+            ff::ffi::AVFrameSideDataType::AV_FRAME_DATA_VIDEO_ENC_PARAMS,
+        );
+        if sd.is_null() {
+            return None;
+        }
+        let p = (*sd).data.cast::<EncParams>();
+        let blocks = (*sd).data.add((*p).blocks_offset);
+        let n = (*p).nb_blocks as usize;
+        let delta = |i: usize| {
+            let block = blocks.add(i * (*p).block_size).cast::<BlockParams>();
+            (*block).delta_qp
+        };
+        let sum: i64 = (0..n).map(|i| i64::from(delta(i))).sum();
+        (n > 0).then(|| {
+            let mean = f64::from((*p).qp) + sum as f64 / n as f64;
+            (mean, (1..n).any(|i| delta(i) != delta(0)))
+        })
+    }
+}
+
 /// What one file shows.
 #[derive(Debug, Clone, Default)]
 struct Stats {
@@ -165,8 +326,15 @@ struct Stats {
     psnr: f64,
     /// The largest colour error of a patch.
     colour_error: u8,
-    /// Frames that come after a later frame in the file.
+    /// The most frames in a row that come after a later frame in the file.
     b_frames: u32,
+    /// The most frames from one keyframe to the next.
+    gop: u32,
+    /// The mean QP of the P-frames, when the decoder tells it.
+    qp: Option<f64>,
+    /// The blocks of a P-frame have different QPs.
+    mixed_qp: bool,
+    profile: i32,
     level: i32,
     tag: String,
 }
@@ -224,8 +392,9 @@ impl Measure {
             Codec::Av1 => "not visible".into(),
             _ => s.b_frames.to_string(),
         };
+        let qp = s.qp.map_or(String::new(), |q| format!("QP {q:.1}, "));
         let mut line = format!(
-            "[{mark}] {} ({}): {:.1} Mbit/s, PSNR {:.1} dB, colour error {}, B-frames {b_frames}, \
+            "[{mark}] {} ({}): {:.1} Mbit/s, PSNR {:.1} dB, colour error {}, {qp}B-frames {b_frames}, \
              level {}, tag {}, {:.1} ms per frame [{}]",
             codec_name(self.codec),
             self.encoder,
@@ -328,13 +497,8 @@ fn compare_frame(
 
 /// Decode `path` on the CPU and check it against `want`. Returns the
 /// failed checks with the numbers. `Err`: the file cannot be read further.
-fn inspect(
-    path: &Path,
-    codec: Codec,
-    want: Shape,
-    tag: Option<&str>,
-    pattern: &Pattern,
-) -> Result<(Stats, Vec<String>), String> {
+fn inspect(path: &Path, want: &Want, pattern: &Pattern) -> Result<(Stats, Vec<String>), String> {
+    let shape = want.shape;
     let mut failed = Vec::new();
     let mut stats = Stats::default();
     let mut ictx = open_local(path).map_err(|e| format!("the file does not open: {e}"))?;
@@ -343,7 +507,7 @@ fn inspect(
         .best(media::Type::Video)
         .ok_or("the file has no video")?;
     let (index, par) = (video.index(), video.parameters());
-    let want_id = match codec {
+    let want_id = match want.codec {
         Codec::H264 => ff::codec::Id::H264,
         Codec::Hevc => ff::codec::Id::HEVC,
         Codec::Av1 => ff::codec::Id::AV1,
@@ -351,24 +515,34 @@ fn inspect(
     if par.id() != want_id {
         failed.push(format!("the codec is {:?}", par.id()));
     }
+    let tags = ColorTags::of(&par);
+    if tags != want.colours {
+        failed.push(format!("the colours are {tags:?}, not {:?}", want.colours));
+    }
     let crop = Crop::from_parameters(&par);
     // SAFETY: `par` holds valid `AVCodecParameters`.
     let (coded, file_tag) = unsafe {
         let p = par.as_ptr();
-        stats.level = (*p).level;
+        (stats.profile, stats.level) = ((*p).profile, (*p).level);
         (((*p).width as u32, (*p).height as u32), (*p).codec_tag)
     };
     stats.tag = String::from_utf8_lossy(&file_tag.to_le_bytes()).into_owned();
-    if let Some(tag) = tag.filter(|t| *t != stats.tag) {
+    if let Some(tag) = want.tag.filter(|t| *t != stats.tag) {
         failed.push(format!("the tag is {:?}, not {tag}", stats.tag));
     }
     let (mut dec, _) =
         open_video_decoder(&video, &[], None).map_err(|e| format!("no decoder: {e}"))?;
+    // SAFETY: an open context of ours; the decoder reads the flag for each
+    // frame.
+    unsafe {
+        (*dec.as_mut_ptr()).export_side_data |= ff::ffi::AV_CODEC_EXPORT_DATA_VIDEO_ENC_PARAMS;
+    }
 
     let (mut frames, mut bytes, mut packets) = (0u32, 0usize, 0u32);
     let mut newest_pts = i64::MIN;
     let mut size = None;
     let mut mse = Vec::new();
+    let mut qps = Vec::new();
     let mut source = Vec::new();
     let mut picture = frame::Video::empty();
     let mut drain = |dec: &mut ff::decoder::Video| -> Result<(), String> {
@@ -392,11 +566,17 @@ fn inspect(
             } else {
                 (w, h)
             };
-            if shown != (want.width, want.height) {
+            if picture.kind() == ff::picture::Type::P
+                && let Some((qp, mixed)) = block_qp(&picture)
+            {
+                qps.push(qp);
+                stats.mixed_qp |= mixed;
+            }
+            if shown != (shape.width, shape.height) {
                 size = Some(shown);
-            } else if want.samples().contains(&frames) {
+            } else if shape.samples().contains(&frames) {
                 pattern.frame(frames, &mut source);
-                let (e, patches) = compare_frame(&picture, want, &source)?;
+                let (e, patches) = compare_frame(&picture, shape, &source)?;
                 mse.push(e);
                 for ((name, rgb), got) in PATCHES.iter().zip(patches) {
                     let error = (0..3).map(|c| rgb[c].abs_diff(got[c])).max().unwrap_or(0);
@@ -412,6 +592,7 @@ fn inspect(
         }
     };
     let mut first_is_key = None;
+    let (mut b_run, mut last_key) = (0, 0);
     for (stream, packet) in ictx.packets() {
         if stream.index() != index {
             continue;
@@ -419,7 +600,12 @@ fn inspect(
         first_is_key.get_or_insert(packet.is_key());
         bytes += packet.size();
         let pts = packet.pts().unwrap_or(newest_pts);
-        stats.b_frames += u32::from(pts < newest_pts);
+        b_run = if pts < newest_pts { b_run + 1 } else { 0 };
+        stats.b_frames = stats.b_frames.max(b_run);
+        if packet.is_key() {
+            stats.gop = stats.gop.max(packets - last_key);
+            last_key = packets;
+        }
         newest_pts = newest_pts.max(pts);
         dec.send_packet(&packet)
             .map_err(|e| format!("decode error at packet {packets}: {e}"))?;
@@ -435,13 +621,13 @@ fn inspect(
     if let Some((w, h)) = size {
         failed.push(format!(
             "the picture is {w}x{h}, not {}x{}",
-            want.width, want.height
+            shape.width, shape.height
         ));
     }
-    if frames != want.frames {
-        failed.push(format!("{frames} frames, not {}", want.frames));
+    if frames != shape.frames {
+        failed.push(format!("{frames} frames, not {}", shape.frames));
     }
-    let seconds = f64::from(want.frames) / f64::from(want.fps);
+    let seconds = f64::from(shape.frames) / f64::from(shape.fps);
     stats.mbps = bytes as f64 * 8.0 / seconds / 1e6;
     if !mse.is_empty() {
         stats.psnr = psnr(mse.iter().sum::<f64>() / mse.len() as f64);
@@ -452,6 +638,10 @@ fn inspect(
             ));
         }
     }
+    if !qps.is_empty() {
+        stats.qp = Some(qps.iter().sum::<f64>() / qps.len() as f64);
+    }
+    failed.extend(want.check(&stats));
     Ok((stats, failed))
 }
 
@@ -488,6 +678,7 @@ fn measure(mut enc: Encoder, pattern: &Pattern, want: Shape) -> Measure {
         }
     }
     let streams = [enc.stream_params().clone()];
+    let mut want = Want::new(&enc, want);
     drop(enc);
     let dir = match TempDir::new() {
         Ok(d) => d,
@@ -501,9 +692,10 @@ fn measure(mut enc: Encoder, pattern: &Pattern, want: Shape) -> Measure {
         ("MP4", Container::Mp4, Some(expected_tag(backend, codec))),
     ] {
         let path = dir.0.join(name);
+        want.tag = tag;
         let result = save(&buffer.snapshot(), &streams, &path, container)
             .map_err(|e| format!("save: {e}"))
-            .and_then(|()| inspect(&path, codec, want, tag, pattern));
+            .and_then(|()| inspect(&path, &want, pattern));
         let failed = match result {
             Ok((stats, failed)) => {
                 m.stats = stats;
@@ -577,6 +769,21 @@ fn short_reason(e: &EncodeError) -> String {
     text.rsplit(": ").next().unwrap_or_default().to_string()
 }
 
+/// The line for a codec that does not open. `others`: another codec opened,
+/// so the driver works.
+fn unavailable(name: &str, reason: &str, others: bool) -> String {
+    // What NVENC and the other drivers give for a codec that they lack.
+    let lacks = [
+        ff::Error::External,
+        ff::Error::from(ff::ffi::AVERROR(ff::ffi::ENOSYS)),
+    ];
+    if others && lacks.iter().any(|e| e.to_string() == reason) {
+        format!("[--] {name}: this GPU or its driver cannot encode {name}. This is not an error.")
+    } else {
+        format!("[--] {name}: not available ({reason})")
+    }
+}
+
 /// Test H.264, HEVC and AV1 on the GPU of `profile` (see
 /// [`crate::gpu::set_render_gpu`]) and give each line of the result to
 /// `out` as soon as it is known: a driver that crashes then loses only the
@@ -607,10 +814,7 @@ pub fn run(profile: &GpuProfile, out: &mut dyn FnMut(&str)) -> bool {
                 ));
                 ok = false;
             }
-            Err(e) => out(&format!(
-                "[--] {name}: not available ({})",
-                short_reason(&e)
-            )),
+            Err(e) => out(&unavailable(name, &short_reason(&e), !all.is_empty())),
         }
     }
     // A failed codec has no numbers to compare.
@@ -632,26 +836,31 @@ mod tests {
         height: 360,
         fps: 60,
         frames: 30,
+        levels: [31, 90, 4],
     };
 
+    /// libx264 with a keyframe every 10 frames.
     fn software() -> Encoder {
-        let profile = GpuProfile::from_toml(
+        software_with("rate_control = \"cqp\"\ncqp_value = 20")
+    }
+
+    fn software_with(rate: &str) -> Encoder {
+        let profile = GpuProfile::from_toml(&format!(
             r#"
             [architecture]
             vendor = "nvidia"
             generation = "dev"
             [recommended]
             codec = "h264"
-            rate_control = "cqp"
-            cqp_value = 20
+            {rate}
             b_frames = 2
             keyframe_interval_sec = 1
             max_resolution = "1080p"
-            fps = 60
+            fps = 10
             buffer_seconds = 30
             buffer_storage = "ram"
-            "#,
-        )
+            "#
+        ))
         .unwrap();
         let mut list = candidates(&profile, u32::MAX, BackendPreference::Software).unwrap();
         list.retain(|c| c.codec == Codec::H264);
@@ -668,7 +877,11 @@ mod tests {
                 mbps,
                 psnr,
                 colour_error: 3,
-                b_frames: 118,
+                b_frames: 2,
+                gop: 120,
+                qp: None,
+                mixed_qp: false,
+                profile: 1,
                 level: 123,
                 tag: "hvc1".into(),
             },
@@ -682,9 +895,70 @@ mod tests {
         println!("{}", m.line());
         assert_eq!(m.failed, Vec::<String>::new());
         assert!(m.stats.psnr > 30.0 && m.stats.mbps > 0.5, "{}", m.line());
-        assert!(m.stats.b_frames > 0);
+        assert_eq!((m.stats.b_frames, m.stats.gop), (2, 10));
+        assert!(m.stats.qp.is_some_and(|q| (q - 20.0).abs() < 0.1));
         assert_eq!(m.stats.tag, "avc1");
         assert!(m.line().starts_with("[ok] H.264 (libx264): "));
+    }
+
+    #[test]
+    fn a_software_clip_has_the_bit_rate() {
+        let enc = software_with("rate_control = \"vbr\"\naverage_bitrate = 8000");
+        let m = measure(enc, &Pattern::new(SMALL), SMALL);
+        println!("{}", m.line());
+        assert_eq!(m.failed, Vec::<String>::new());
+    }
+
+    #[test]
+    fn options_without_an_effect_fail() {
+        let enc = software();
+        let want = Want {
+            mbps: Some(10.0),
+            ..Want::new(&enc, SMALL)
+        };
+        let good = Stats {
+            mbps: 11.0,
+            b_frames: 2,
+            gop: 10,
+            qp: Some(20.2),
+            profile: 100,
+            level: 31,
+            ..Stats::default()
+        };
+        assert_eq!(want.check(&good), Vec::<String>::new());
+        let bad = Stats {
+            mbps: 20.0,
+            b_frames: 0,
+            gop: 30,
+            qp: Some(26.0),
+            mixed_qp: true,
+            profile: 110,
+            level: 30,
+            ..Stats::default()
+        };
+        assert_eq!(
+            want.check(&bad),
+            [
+                "level 3.0 is too low, the size and rate need 3.1",
+                "the profile is 110",
+                "a keyframe every 30 frames, not 10",
+                "0 B-frames in a row, not 2",
+                "the QP of the P-frames is 26.0, not 20 (limit 0.5)",
+                "the QP differs between blocks with adaptive quantization off",
+                "20.0 Mbit/s, not 10",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_codec_that_the_gpu_lacks_gets_a_plain_text() {
+        let external = ff::Error::External.to_string();
+        let plain = "[--] AV1: this GPU or its driver cannot encode AV1. This is not an error.";
+        assert_eq!(unavailable("AV1", &external, true), plain);
+        // Nothing opened before: the driver can be the problem.
+        let text = unavailable("H.264", &external, false);
+        assert_eq!(text, format!("[--] H.264: not available ({external})"));
+        assert!(unavailable("AV1", "Encoder not found", true).contains("not found"));
     }
 
     #[test]
@@ -720,10 +994,21 @@ mod tests {
         // the patches.
         let mut other = Pattern::new(SMALL);
         other.noise.fill(255);
-        let (stats, failed) = inspect(&path, Codec::Hevc, SMALL, Some("hvc1"), &other).unwrap();
+        let want = Want {
+            codec: Codec::Hevc,
+            tag: Some("hvc1"),
+            colours: ColorTags::screen(Backend::Nvenc, Pixel::BGRA),
+            ..Want::new(&enc, SMALL)
+        };
+        let (stats, failed) = inspect(&path, &want, &other).unwrap();
         assert!(stats.colour_error <= COLOUR_TOLERANCE);
         let text = failed.join("\n");
-        for part in ["the codec is H264", "not hvc1", "the picture is broken"] {
+        for part in [
+            "the codec is H264",
+            "not hvc1",
+            "the picture is broken",
+            "the colours are",
+        ] {
             assert!(text.contains(part), "{part}: {text}");
         }
     }
@@ -781,7 +1066,7 @@ mod tests {
     #[test]
     fn the_line_has_all_numbers_and_the_failed_checks() {
         let mut m = made_up(Codec::Hevc, 38.04, 41.0);
-        let numbers = "HEVC (test): 38.0 Mbit/s, PSNR 41.0 dB, colour error 3, B-frames 118, \
+        let numbers = "HEVC (test): 38.0 Mbit/s, PSNR 41.0 dB, colour error 3, B-frames 2, \
                        level 4.1, tag hvc1, 2.0 ms per frame [qp=20 bf=2]";
         assert_eq!(m.line(), format!("[ok] {numbers}"));
         m.failed.push("MP4: 179 frames, not 180".into());
