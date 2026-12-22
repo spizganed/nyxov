@@ -52,6 +52,7 @@ modules:
       - install -Dm644 assets/icons/hicolor/128x128.png /app/share/icons/hicolor/128x128/apps/io.github.spizganed.Nyxov.png
       - install -Dm644 assets/icons/hicolor/256x256.png /app/share/icons/hicolor/256x256/apps/io.github.spizganed.Nyxov.png
       - install -Dm644 assets/icons/hicolor/512x512.png /app/share/icons/hicolor/512x512/apps/io.github.spizganed.Nyxov.png
+      - install -Dm644 -t /app/share/licenses/io.github.spizganed.Nyxov LICENSE THIRD-PARTY-LICENSES.txt crates/nyxov-ui/assets/fonts/*.txt crates/nyxov-ui/assets/icons/*.txt
       - desktop-file-edit --set-icon=io.github.spizganed.Nyxov /app/share/applications/io.github.spizganed.Nyxov.desktop
     sources:
       - type: git
