@@ -396,7 +396,16 @@ pub(crate) fn socket_path_named(name: &str) -> PathBuf {
     #[cfg(not(windows))]
     {
         match std::env::var_os("XDG_RUNTIME_DIR").filter(|dir| !dir.is_empty()) {
-            Some(dir) => PathBuf::from(dir).join(name).join("daemon.sock"),
+            Some(dir) => {
+                let mut dir = PathBuf::from(dir);
+                // Each Flatpak instance has its own runtime folder. Only
+                // `app/<id>` is shared between them.
+                if let Some(id) = std::env::var_os("FLATPAK_ID") {
+                    dir.push("app");
+                    dir.push(id);
+                }
+                dir.join(name).join("daemon.sock")
+            }
             None => {
                 // SAFETY: `getuid` has no preconditions and cannot fail.
                 let uid = unsafe { libc::getuid() };
