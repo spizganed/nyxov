@@ -60,6 +60,10 @@ pub enum Request {
     /// `Config::restart_needed`): save folder, container, save sound,
     /// volume and notification. The daemon answers `Ok`.
     SetLive(crate::config::LiveSettings),
+    /// `Clip` with only the last seconds of the buffer, at least 1. The
+    /// clip starts at a keyframe, so it can be a little longer. More than
+    /// the buffer holds saves all of it.
+    ClipLast(u32),
 }
 
 /// The editor state that a Shrink job applies before the size target.
@@ -187,6 +191,8 @@ pub struct HotkeyInfo {
     /// another backend runs; the config key then applies.
     pub buffer_trigger: Option<String>,
     pub recording_trigger: Option<String>,
+    /// The same for `save-last`.
+    pub save_last_trigger: Option<String>,
 }
 
 /// What `Request::Info` reports.
@@ -233,7 +239,7 @@ pub enum Response {
 pub fn reply_timeout(req: &Request) -> Option<Duration> {
     match req {
         Request::Shrink { .. } => None,
-        Request::Clip => Some(Duration::from_secs(120)),
+        Request::Clip | Request::ClipLast(_) => Some(Duration::from_secs(120)),
         _ => Some(Duration::from_secs(10)),
     }
 }
@@ -646,6 +652,7 @@ mod tests {
         let mut buf = Vec::new();
         for req in [
             Request::Clip,
+            Request::ClipLast(30),
             Request::Status,
             Request::Pause,
             Request::Resume,
@@ -731,6 +738,7 @@ mod tests {
                 busy: false,
                 buffer_trigger: Some("Alt+F8".into()),
                 recording_trigger: None,
+                save_last_trigger: Some("Alt+F6".into()),
             },
         });
         buf.clear();
@@ -777,6 +785,26 @@ mod tests {
         buf[3] = 0;
         let err = read_frame::<_, Request>(&mut Cursor::new(&buf)).unwrap_err();
         assert!(err.to_string().contains("different versions"), "{err}");
+    }
+
+    /// A daemon or client from before `ClipLast` (protocol 5) and this one
+    /// refuse each other by the version, never by a garbled payload.
+    #[test]
+    fn clip_last_and_a_protocol_5_peer_refuse_each_other() {
+        let mut buf = Vec::new();
+        write_frame(&mut buf, &Request::ClipLast(30)).unwrap();
+        assert!(buf[3] > 5);
+        buf.clear();
+        write_frame_as(&mut buf, &Request::Clip, 5).unwrap();
+        let err = read_frame::<_, Request>(&mut Cursor::new(&buf)).unwrap_err();
+        assert_eq!(peer_version(&err), Some(5));
+        // `ClipLast` without its length is an error, not a full clip.
+        buf.clear();
+        write_frame(&mut buf, &Request::ClipLast(30)).unwrap();
+        buf.pop();
+        buf[0] -= 1;
+        let err = read_frame::<_, Request>(&mut Cursor::new(&buf)).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
     }
 
     #[test]

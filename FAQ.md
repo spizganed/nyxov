@@ -141,6 +141,7 @@ When no key is bound, `nyxov-ui` shows "Save key not bound" and the bind line fo
 
 - Clip (`Alt+F10`): Nyxov copies the replay buffer to a file. The moment already happened. Default container MP4.
 - Full recording (`Alt+F7` to start and stop): records from now on until you stop it. Recordings are always MKV.
+- Short clip: `nyxov clip --last 30` saves only the last 30 seconds. For a key, set **Short save key** and **Short clip length** in Settings > Clips & Hotkeys (no key by default). The clip starts at a keyframe, so it can be a little longer. If the buffer holds less, you get all of it (not tested yet on a real desktop).
 - `Alt+F8` only pauses and resumes the replay buffer.
 - Both hold the same separate audio tracks.
 

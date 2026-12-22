@@ -94,6 +94,7 @@ impl NyxovApp {
         let hk = &self.opts.config.hotkey;
         let global: Vec<(String, &str)> = [
             (&hk.save_clip, t("Save replay")),
+            (&hk.save_last, t("Save short clip")),
             (&hk.toggle_buffer, t("Pause buffer")),
             (&hk.toggle_recording, t("Full recording")),
         ]

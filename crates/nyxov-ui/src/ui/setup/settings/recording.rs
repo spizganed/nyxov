@@ -473,7 +473,7 @@ impl Setup {
     }
 
     /// A number field with its unit and, after the user left it, its error.
-    fn num_input(
+    pub(super) fn num_input(
         &self,
         num: Num,
         unit: &'static str,

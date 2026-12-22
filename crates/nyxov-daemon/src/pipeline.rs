@@ -499,11 +499,46 @@ mod tests {
                 keyframe: true,
             });
         }
-        let (snap, streams) = h.snapshot().unwrap();
+        let (snap, streams) = h.snapshot(None).unwrap();
         assert_eq!(streams.len(), 3);
         let mut idx: Vec<_> = snap.packets.iter().map(|p| p.stream_index).collect();
         idx.sort();
         assert_eq!(idx, vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn snapshot_of_the_last_seconds_is_never_shorter() {
+        let sec = i64::from(nyxov_encode::TIME_BASE_DEN);
+        let buffer = Arc::new(ReplayBuffer::new(60, 0));
+        let h = BufferHandle::new(Arc::clone(&buffer), Vec::new());
+        // 20 s at 10 fps with a keyframe every 2 s; the audio ends 0.5 s
+        // before the video, so the clip end is at 19.5 s.
+        let step = sec / 10;
+        for i in 0..200 {
+            for stream_index in 0..2 {
+                if stream_index == 1 && i >= 195 {
+                    continue;
+                }
+                buffer.push(EncodedPacket {
+                    stream_index,
+                    data: Arc::from(vec![0u8; 4]),
+                    pts: i * step,
+                    dts: i * step,
+                    duration: step,
+                    keyframe: stream_index == 1 || i % 20 == 0,
+                });
+            }
+        }
+        let start = |last| h.snapshot(last).unwrap().0.packets[0].pts;
+        // 5 s back from 19.5 s is 14.5 s: the keyframe at 14 s.
+        assert_eq!(start(Some(5)), 14 * sec);
+        // 4 s back is 15.5 s: 16 s would be too short.
+        assert_eq!(start(Some(4)), 14 * sec);
+        assert_eq!(start(Some(3)), 16 * sec);
+        // More than the buffer holds: all of it.
+        for all in [Some(20), Some(u32::MAX), None] {
+            assert_eq!(start(all), 0, "{all:?}");
+        }
     }
 
     #[test]

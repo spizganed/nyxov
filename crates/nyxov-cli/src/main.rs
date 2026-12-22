@@ -20,7 +20,11 @@ struct Cli {
 #[derive(Debug, PartialEq, Eq, Subcommand)]
 enum Cmd {
     /// Save the replay buffer to a clip
-    Clip,
+    Clip {
+        /// Save only the last seconds (all of the buffer if it holds less)
+        #[arg(long, value_name = "SECONDS", value_parser = clap::value_parser!(u32).range(1..))]
+        last: Option<u32>,
+    },
     /// Show the daemon status
     Status,
     /// Pause the replay buffer
@@ -94,7 +98,7 @@ fn run(cmd: Cmd) -> Result<(), String> {
         } => return doctor::run_full(stdout),
         Cmd::Doctor { report: false, .. } => return doctor::run(),
         Cmd::Quit => return quit(&ipc::socket_path()),
-        Cmd::Clip => Request::Clip,
+        Cmd::Clip { last } => last.map_or(Request::Clip, Request::ClipLast),
         Cmd::Status => Request::Status,
         Cmd::Pause => Request::Pause,
         Cmd::Resume => Request::Resume,
@@ -319,6 +323,18 @@ mod tests {
             assert_eq!(cli.command, Some(Cmd::Record { action }));
         }
         assert!(Cli::try_parse_from(["nyxov", "record"]).is_err());
+        let clip = Cli::try_parse_from(["nyxov", "clip"]).unwrap();
+        assert_eq!(clip.command, Some(Cmd::Clip { last: None }));
+        let last = Cli::try_parse_from(["nyxov", "clip", "--last", "30"]).unwrap();
+        assert_eq!(last.command, Some(Cmd::Clip { last: Some(30) }));
+        for bad in ["0", "-5", "1.5", "abc", "", "4294967296"] {
+            let arg = format!("--last={bad}");
+            assert!(
+                Cli::try_parse_from(["nyxov", "clip", &arg]).is_err(),
+                "{bad:?}"
+            );
+        }
+        assert!(Cli::try_parse_from(["nyxov", "clip", "--last"]).is_err());
         let chime = Cli::try_parse_from(["nyxov", "chime", "retro"]).unwrap();
         assert_eq!(
             chime.command,

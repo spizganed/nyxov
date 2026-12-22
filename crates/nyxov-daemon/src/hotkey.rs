@@ -1,10 +1,10 @@
-//! Global hotkeys: save a clip, pause or resume the buffer, start or stop
-//! a full recording.
+//! Global hotkeys: save a clip or only its last seconds, pause or resume the
+//! buffer, start or stop a full recording.
 //!
 //! One backend runs for a session and binds all keys:
 //! - Wayland: the `GlobalShortcuts` portal binds `save-clip`,
-//!   `toggle-buffer` and `toggle-recording` with the configured keys as
-//!   the preferred triggers.
+//!   `toggle-buffer`, `toggle-recording` and `save-last` with the configured
+//!   keys as the preferred triggers.
 //! - X11: `XGrabKey` on the root window.
 //! - evdev (opt-in, `hotkey.evdev = true`): reads `/dev/input/event*`.
 //!   The user must be in the `input` group. It starts only when the
@@ -173,10 +173,11 @@ pub fn bind_hint(desktop: &str, hotkey: &Hotkey, app_id: &str, lua: bool) -> Str
 pub type Trigger = Arc<dyn Fn() + Send + Sync>;
 
 /// The portal id of the save key. The hotkey state ([`HotkeyInfo`])
-/// describes this key; of the other two it has the portal triggers only.
+/// describes this key; of the others it has the portal triggers only.
 pub const SAVE_CLIP: &str = "save-clip";
 pub const TOGGLE_BUFFER: &str = "toggle-buffer";
 pub const TOGGLE_RECORDING: &str = "toggle-recording";
+pub const SAVE_LAST: &str = "save-last";
 
 /// One bound key: its portal id, the key, and what it does.
 #[derive(Clone)]
@@ -192,6 +193,7 @@ fn description(id: &str) -> &'static str {
     match id {
         TOGGLE_BUFFER => t("Pause or resume the Nyxov replay buffer"),
         TOGGLE_RECORDING => t("Start or stop a Nyxov full recording"),
+        SAVE_LAST => t("Save the last seconds as a Nyxov clip"),
         _ => t("Save a Nyxov clip"),
     }
 }
@@ -649,7 +651,7 @@ mod portal {
     use futures_util::future::{Either, select};
 
     use super::{
-        Binding, FALLBACK_HINT, Fallback, Hotkey, SAVE_CLIP, SharedInfo, TOGGLE_BUFFER,
+        Binding, FALLBACK_HINT, Fallback, Hotkey, SAVE_CLIP, SAVE_LAST, SharedInfo, TOGGLE_BUFFER,
         TOGGLE_RECORDING, description, set_info, set_unbound,
     };
     use nyxov_core::ipc::HotkeyBackend;
@@ -802,6 +804,7 @@ mod portal {
                 match s.id() {
                     TOGGLE_BUFFER => info.buffer_trigger = trigger,
                     TOGGLE_RECORDING => info.recording_trigger = trigger,
+                    SAVE_LAST => info.save_last_trigger = trigger,
                     _ => {}
                 }
             }

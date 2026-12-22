@@ -437,7 +437,12 @@ fn global_shortcuts_line(exported: bool, desktop: &str) -> String {
     let keys = Config::load(&config::config_path())
         .unwrap_or_default()
         .hotkey;
-    let keys = [keys.save_clip, keys.toggle_buffer, keys.toggle_recording];
+    let keys = [
+        keys.save_clip,
+        keys.toggle_buffer,
+        keys.toggle_recording,
+        keys.save_last,
+    ];
     let taken: Vec<String> = gnome::installed_conflicts(&keys.each_ref().map(String::as_str))
         .into_iter()
         .zip(&keys)

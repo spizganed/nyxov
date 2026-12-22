@@ -199,6 +199,7 @@ You can drive Nyxov from a terminal or PowerShell:
 
 ```sh
 nyxov clip                          # save the buffer as a clip
+nyxov clip --last 30                # save only the last 30 seconds (not tested yet on a real desktop)
 nyxov status                        # show daemon status
 nyxov pause                         # stop buffering
 nyxov resume                        # start buffering again

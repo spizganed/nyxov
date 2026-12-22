@@ -105,6 +105,8 @@ impl Setup {
             self.key_row(HotkeyField::Save, look, cx),
             self.key_row(HotkeyField::ToggleBuffer, look, cx),
             self.key_row(HotkeyField::ToggleRecording, look, cx),
+            self.key_row(HotkeyField::SaveLast, look, cx),
+            self.save_last_row(look, cx),
         ];
         if !cfg!(windows) {
             global.push(self.evdev_row(look, cx));
@@ -138,6 +140,27 @@ impl Setup {
                     .test_support(),
             )
             .into_any_element()
+    }
+
+    /// The clip length of the short save key.
+    fn save_last_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+        let default = Config::default().hotkey.save_last_seconds;
+        setting_row(
+            t("Short clip length"),
+            Some(t("For the short save key. A clip can be a little longer.").into()),
+            self.with_revert(
+                self.num_input(Num::SaveLast, "s", None, look),
+                "num-save-last",
+                self.draft.hotkey.save_last_seconds != default,
+                |this, cx| {
+                    this.edit(cx, |c| Num::SaveLast.set(c, None));
+                    this.sync_inputs = true;
+                },
+                cx,
+            ),
+            look,
+        )
+        .into_any_element()
     }
 
     /// One in-app shortcut: its key cap records a new key on click.

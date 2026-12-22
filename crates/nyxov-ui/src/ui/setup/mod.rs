@@ -145,6 +145,7 @@ pub(super) enum HotkeyField {
     Save,
     ToggleBuffer,
     ToggleRecording,
+    SaveLast,
 }
 
 impl HotkeyField {
@@ -153,6 +154,7 @@ impl HotkeyField {
             Self::Save => &mut h.save_clip,
             Self::ToggleBuffer => &mut h.toggle_buffer,
             Self::ToggleRecording => &mut h.toggle_recording,
+            Self::SaveLast => &mut h.save_last,
         }
     }
 
@@ -161,6 +163,7 @@ impl HotkeyField {
             Self::Save => &h.save_clip,
             Self::ToggleBuffer => &h.toggle_buffer,
             Self::ToggleRecording => &h.toggle_recording,
+            Self::SaveLast => &h.save_last,
         }
     }
 
@@ -169,6 +172,7 @@ impl HotkeyField {
             Self::Save => "change-key",
             Self::ToggleBuffer => "change-key-buffer",
             Self::ToggleRecording => "change-key-record",
+            Self::SaveLast => "change-key-last",
         }
     }
 }
@@ -246,21 +250,24 @@ enum Num {
     Buffer,
     /// Custom frame rate, shown under Frame rate.
     Fps,
+    /// The clip length of the short save key.
+    SaveLast,
 }
 
 impl Num {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::Quality,
         Self::Bitrate,
         Self::BFrames,
         Self::Gop,
         Self::Buffer,
         Self::Fps,
+        Self::SaveLast,
     ];
 
     /// True for the fields in the Advanced drawer.
     fn advanced(self) -> bool {
-        !matches!(self, Self::Buffer | Self::Fps)
+        !matches!(self, Self::Buffer | Self::Fps | Self::SaveLast)
     }
 
     /// Read the field text. Empty means "use the profile value".
@@ -286,6 +293,10 @@ impl Num {
             Self::Gop => setup::GOP_RANGE,
             Self::Buffer => setup::BUFFER_RANGE,
             Self::Fps => setup::FPS_RANGE,
+            Self::SaveLast => {
+                let r = nyxov_core::config::BUFFER_SECONDS;
+                (*r.start(), *r.end())
+            }
         }
     }
 
@@ -297,6 +308,7 @@ impl Num {
             Self::Gop => c.encode.keyframe_interval_sec,
             Self::Buffer => c.buffer_seconds,
             Self::Fps => c.encode.fps,
+            Self::SaveLast => Some(c.hotkey.save_last_seconds),
         }
     }
 
@@ -308,6 +320,10 @@ impl Num {
             Self::Gop => c.encode.keyframe_interval_sec = v,
             Self::Buffer => c.buffer_seconds = v,
             Self::Fps => c.encode.fps = v,
+            Self::SaveLast => {
+                c.hotkey.save_last_seconds =
+                    v.unwrap_or(nyxov_core::HotkeyConfig::default().save_last_seconds);
+            }
         }
     }
 }
@@ -940,5 +956,15 @@ mod tests {
         assert!(Num::Fps.parse("0").is_err());
         assert!(Num::Fps.parse("241").is_err());
         assert_eq!(Num::Fps.parse("144"), Ok(Some(144)));
+    }
+
+    #[test]
+    fn an_empty_short_clip_length_is_the_default() {
+        let mut c = Config::default();
+        assert!(Num::SaveLast.parse("0").is_err());
+        Num::SaveLast.set(&mut c, Num::SaveLast.parse("12").unwrap());
+        assert_eq!(c.hotkey.save_last_seconds, 12);
+        Num::SaveLast.set(&mut c, Num::SaveLast.parse("").unwrap());
+        assert_eq!(c.hotkey.save_last_seconds, 30);
     }
 }

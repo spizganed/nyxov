@@ -234,6 +234,43 @@ fn concurrent_clips_share_one_file() {
     daemon.shutdown();
 }
 
+/// Saves of different lengths at the same time: each caller gets a clip of
+/// its own length, and equal lengths still share one file.
+#[test]
+fn concurrent_clips_of_different_lengths_stay_apart() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut opts = options(tmp.path(), CaptureMode::default());
+    opts.buffer_seconds = Some(10);
+    let daemon = Daemon::new(&opts, Arc::new(AtomicBool::new(false)));
+    daemon.reconcile();
+    std::thread::sleep(Duration::from_secs(8));
+    assert!(matches!(
+        daemon.handle_request(&Request::ClipLast(0)),
+        Response::Error(e) if e.contains("at least 1")
+    ));
+    let barrier = Arc::new(std::sync::Barrier::new(6));
+    let jobs: Vec<_> = [None, Some(2), Some(100), None, Some(2), Some(100)]
+        .into_iter()
+        .map(|last| {
+            let (d, b) = (Arc::clone(&daemon), Arc::clone(&barrier));
+            std::thread::spawn(move || {
+                b.wait();
+                (last, d.clip_last(last).expect("clip saved"))
+            })
+        })
+        .collect();
+    for (last, path) in jobs.into_iter().map(|j| j.join().unwrap()) {
+        let dur: f64 = ffprobe(&path, "format=duration")[0].parse().unwrap();
+        match last {
+            // At most one GOP (1 s) longer, and never shorter.
+            Some(2) => assert!((2.0..3.5).contains(&dur), "{last:?}: {dur}"),
+            // Longer than the buffer: all of it.
+            _ => assert!(dur > 5.0, "{last:?}: {dur}"),
+        }
+    }
+    daemon.shutdown();
+}
+
 #[test]
 fn shrink_rejects_bad_requests() {
     let tmp = tempfile::tempdir().unwrap();

@@ -33,6 +33,31 @@ impl Snapshot {
             .unwrap_or(first.pts);
         end - first.pts
     }
+
+    /// Drop what is older than the newest keyframe of the reference stream
+    /// at or before `from`. Other streams keep their packets from that
+    /// keyframe on, as in an eviction. Nothing changes when the first
+    /// keyframe is newer than `from`.
+    pub fn keep_from(&mut self, from: i64) {
+        let Some(reference) = self.packets.first().map(|p| p.stream_index) else {
+            return;
+        };
+        let Some(key) = self
+            .packets
+            .iter()
+            .rposition(|p| p.keyframe && p.stream_index == reference && p.pts <= from)
+        else {
+            return;
+        };
+        let start = self.packets[key].pts;
+        // The keyframe comes first. The muxer interleaves by time.
+        self.packets[..=key].rotate_right(1);
+        let mut i = 0;
+        self.packets.retain(|p| {
+            i += 1;
+            i == 1 || i > key + 1 || (p.stream_index != reference && p.pts >= start)
+        });
+    }
 }
 
 /// Default byte cap of the buffer (2 GiB). A profile sizes the bitrate for
@@ -689,6 +714,42 @@ mod tests {
         assert!(s.packets.iter().all(|p| p.pts >= start));
         let bytes: usize = s.packets.iter().map(|p| p.size()).sum();
         assert_eq!(buf.bytes(), bytes);
+    }
+
+    #[test]
+    fn keep_from_starts_at_the_keyframe_before() {
+        let buf = ReplayBuffer::new(20, 0);
+        // Video packets come out 5 frames after the audio of the same time.
+        for i in 0..300 {
+            buf.push(pkt(1, i + 5, true, 10));
+            buf.push(pkt(0, i, i % 30 == 0, 100));
+        }
+        let full = buf.snapshot();
+        for (from, start) in [(150, 150), (151, 150), (179, 150), (180, 180), (299, 270)] {
+            let mut s = full.clone();
+            s.keep_from(from * FRAME);
+            assert!(s.packets[0].keyframe && s.packets[0].stream_index == 0);
+            assert_eq!(s.packets[0].pts, start * FRAME, "from {from}");
+            let of = |stream| {
+                let mut pts: Vec<i64> = s
+                    .packets
+                    .iter()
+                    .filter(|p| p.stream_index == stream)
+                    .map(|p| p.pts / FRAME)
+                    .collect();
+                pts.sort_unstable();
+                pts
+            };
+            assert_eq!(of(0), (start..300).collect::<Vec<_>>());
+            assert_eq!(of(1), (start..305).collect::<Vec<_>>());
+        }
+        // Older than the buffer: all of it stays.
+        let mut s = full.clone();
+        s.keep_from(-FRAME);
+        assert_eq!(loaded(&s), loaded(&full));
+        let mut none = Snapshot::default();
+        none.keep_from(0);
+        assert!(none.packets.is_empty());
     }
 
     #[test]

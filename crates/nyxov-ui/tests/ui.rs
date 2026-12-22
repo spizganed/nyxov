@@ -1332,6 +1332,7 @@ async fn wayland_portal_owns_the_keys_it_bound(cx: &mut TestAppContext) {
             busy: false,
             buffer_trigger: Some("Ctrl+F8".into()),
             recording_trigger: None,
+            save_last_trigger: None,
         },
     };
     cx.update(|cx| app.update(cx, |app, cx| app.set_info(Some(info), cx)));
@@ -1411,6 +1412,7 @@ async fn saving_card_phase_3_3_keys_round_trip(cx: &mut TestAppContext) {
         window.render_frame(cx);
         window.find("change-key-buffer");
         window.find("change-key-record");
+        window.find("change-key-last");
         // No daemon behind the socket: Preview is off.
         assert_eq!(window.find("play-cue").disabled(), Some(true));
         assert!(window.try_find("settings-footer").is_none());
@@ -1436,6 +1438,10 @@ async fn saving_card_phase_3_3_keys_round_trip(cx: &mut TestAppContext) {
         window.render_frame(cx);
         window.press("home", cx);
         window.render_frame(cx);
+        window.click("change-key-last", cx);
+        window.render_frame(cx);
+        window.press("end", cx);
+        window.render_frame(cx);
         assert!(window.find("settings-footer").visible());
         window.click("settings-save", cx);
         window.render_frame(cx);
@@ -1443,6 +1449,8 @@ async fn saving_card_phase_3_3_keys_round_trip(cx: &mut TestAppContext) {
     .unwrap();
     cx.run_until_parked();
     let saved = nyxov_core::Config::load(&config_path).unwrap();
+    assert_eq!(saved.hotkey.save_last, "End");
+    assert_eq!(saved.hotkey.save_last_seconds, 30);
     assert!(!saved.organize_by_game && saved.save_cue);
     assert_eq!(saved.cue_sound, nyxov_core::CueSound::SoftPop);
     assert_eq!(saved.hotkey.toggle_buffer, "Home");

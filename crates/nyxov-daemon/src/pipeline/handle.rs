@@ -100,7 +100,9 @@ impl BufferHandle {
     /// A copy of the buffer and its stream list, or `None` before the
     /// video encoder opened. Dynamic audio tracks with no audible packet in
     /// the clip window are pruned and stream indices remapped cleanly.
-    pub fn snapshot(&self) -> Option<(Snapshot, Vec<StreamParams>)> {
+    /// `last` keeps that many seconds, back to the keyframe before them;
+    /// all of the buffer if it holds less.
+    pub fn snapshot(&self, last: Option<u32>) -> Option<(Snapshot, Vec<StreamParams>)> {
         // Snapshot packets FIRST, then lock `streams`: `audio_loop` always
         // pushes a new dynamic `StreamParams` before pushing packets with
         // that `stream_index`, so every packet in `snap` is guaranteed to
@@ -108,6 +110,19 @@ impl BufferHandle {
         let mut snap = self.buffer.snapshot();
         if snap.packets.is_empty() {
             return None;
+        }
+        if let Some(seconds) = last {
+            // Count back from the end that `trim_end` leaves, or the clip
+            // would be too short.
+            let mut trimmed = snap.packets.clone();
+            trim_end(&mut trimmed);
+            let end = trimmed
+                .iter()
+                .filter(|p| p.stream_index == 0)
+                .map(|p| p.pts + p.duration)
+                .max()
+                .unwrap_or(0);
+            snap.keep_from(end - i64::from(seconds) * i64::from(nyxov_encode::TIME_BASE_DEN));
         }
         let streams: Vec<StreamParams> =
             lock(&self.streams).iter().cloned().collect::<Option<_>>()?;

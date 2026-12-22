@@ -175,6 +175,8 @@ monitor = "active"
 
 [hotkey]
 save_clip = "Alt+F10"
+# save_last = "Alt+F6"     # optional: a second key that saves only the last seconds
+# save_last_seconds = 30
 # evdev = false            # optional: opt-in /dev/input/event* fallback
 
 [encode]

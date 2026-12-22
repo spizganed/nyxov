@@ -21,7 +21,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 use nyxov_audio::{AudioScope, RoutingRules};
@@ -438,17 +438,15 @@ impl Inner {
 fn first_snapshot(
     live: Option<&BufferHandle>,
     retained: Option<&BufferHandle>,
+    last: Option<u32>,
 ) -> Option<(Snapshot, Vec<StreamParams>)> {
-    live.and_then(BufferHandle::snapshot)
-        .or_else(|| retained.and_then(BufferHandle::snapshot))
+    live.and_then(|h| h.snapshot(last))
+        .or_else(|| retained.and_then(|h| h.snapshot(last)))
 }
 
-/// The clip save in flight. `seq` counts finished saves.
-struct SaveState {
-    running: bool,
-    seq: u64,
-    last: Result<PathBuf, String>,
-}
+/// A clip save in flight: its length (see [`Daemon::clip_last`]) and its
+/// result once it is done.
+type Save = (Option<u32>, Arc<OnceLock<Result<PathBuf, String>>>);
 
 /// The daemon. Share it as `Arc<Daemon>`.
 pub struct Daemon {
@@ -478,9 +476,8 @@ pub struct Daemon {
     /// Number of running Shrink jobs and clip saves. Shutdown waits for 0.
     jobs: Mutex<usize>,
     jobs_done: Condvar,
-    /// The clip save in flight and the result of the last one.
-    saving: Mutex<SaveState>,
-    saved: Condvar,
+    /// The clip saves in flight, one for each length.
+    saving: Mutex<Vec<Save>>,
     /// The full recording, if one runs.
     recording: Mutex<Option<record::Recording>>,
     /// Tracks background late-track merges so shutdown can wait for them.
@@ -560,12 +557,7 @@ impl Daemon {
             job_exe: opts.job_exe.clone(),
             jobs: Mutex::new(0),
             jobs_done: Condvar::new(),
-            saving: Mutex::new(SaveState {
-                running: false,
-                seq: 0,
-                last: Err(String::new()),
-            }),
-            saved: Condvar::new(),
+            saving: Mutex::default(),
             recording: Mutex::new(None),
             record_merges: Arc::new(record::Merges::default()),
             // The longest buffer there is: about 3.6k samples, under 100 kB.
@@ -1046,27 +1038,33 @@ impl Daemon {
     /// Mashed presses share one save: while a save runs, a further call
     /// waits for it and returns its result.
     pub fn clip(&self) -> Result<PathBuf, String> {
-        let mut st = lock(&self.saving);
-        if st.running {
-            let seq = st.seq;
-            let st = self
-                .saved
-                .wait_while(st, |s| s.seq == seq)
-                .unwrap_or_else(PoisonError::into_inner);
-            return st.last.clone();
-        }
-        st.running = true;
-        drop(st);
-        let r = self.save_clip();
-        let mut st = lock(&self.saving);
-        st.running = false;
-        st.seq += 1;
-        st.last = r.clone();
-        self.saved.notify_all();
-        r
+        self.clip_last(None)
     }
 
-    fn save_clip(&self) -> Result<PathBuf, String> {
+    /// Like [`Self::clip`] with only the last seconds (`None`: the whole
+    /// buffer). Only saves of the same length share a file; another length
+    /// saves beside them, so it does not wait and miss its moment.
+    pub fn clip_last(&self, last: Option<u32>) -> Result<PathBuf, String> {
+        let save = {
+            let mut saving = lock(&self.saving);
+            match saving.iter().find(|(l, _)| *l == last) {
+                Some((_, save)) => Arc::clone(save),
+                None => {
+                    let save = Arc::default();
+                    saving.push((last, Arc::clone(&save)));
+                    save
+                }
+            }
+        };
+        save.get_or_init(|| {
+            let r = self.save_clip(last);
+            lock(&self.saving).retain(|(l, _)| *l != last);
+            r
+        })
+        .clone()
+    }
+
+    fn save_clip(&self, last: Option<u32>) -> Result<PathBuf, String> {
         let _job = self.begin_job().ok_or("the daemon is stopping")?;
         let (live, retained) = {
             let g = lock(&self.inner);
@@ -1075,8 +1073,8 @@ impl Daemon {
                 g.fresh_retained(Instant::now(), self.max_age()).cloned(),
             )
         };
-        let (snap, streams) =
-            first_snapshot(live.as_ref(), retained.as_ref()).ok_or("the replay buffer is empty")?;
+        let (snap, streams) = first_snapshot(live.as_ref(), retained.as_ref(), last)
+            .ok_or("the replay buffer is empty")?;
         let game = self.game(
             live.as_ref().or(retained.as_ref()),
             Duration::from_micros(u64::try_from(snap.duration()).unwrap_or(0)),
@@ -1369,6 +1367,13 @@ impl Daemon {
     pub fn handle_request_from(&self, req: &Request, gone: &dyn Fn() -> bool) -> Response {
         match req {
             Request::Clip => match self.clip() {
+                Ok(p) => Response::Clip(p),
+                Err(e) => Response::Error(e),
+            },
+            Request::ClipLast(0) => {
+                Response::Error("the clip length must be at least 1 second".into())
+            }
+            Request::ClipLast(seconds) => match self.clip_last(Some(*seconds)) {
                 Ok(p) => Response::Clip(p),
                 Err(e) => Response::Error(e),
             },
@@ -1754,11 +1759,15 @@ pub fn run(listener: &IpcListener, daemon: &Arc<Daemon>, desktop: bool) {
                     .spawn(move || f(&d));
             })
         };
-        let save = action("nyxov-hotkey-clip", |d| {
-            if let Err(e) = d.clip() {
+        fn clip(d: &Daemon, last: Option<u32>) {
+            if let Err(e) = d.clip_last(last) {
                 log::warn!("hotkey clip: {e}");
                 d.cue_error(&e);
             }
+        }
+        let save = action("nyxov-hotkey-clip", |d| clip(d, None));
+        let save_last = action("nyxov-hotkey-last", |d| {
+            clip(d, Some(d.config.hotkey.save_last_seconds));
         });
         let toggle_buffer = action("nyxov-hotkey-buffer", Daemon::pause_key);
         let toggle_recording = action("nyxov-hotkey-record", Daemon::record_key);
@@ -1776,6 +1785,7 @@ pub fn run(listener: &IpcListener, daemon: &Arc<Daemon>, desktop: bool) {
                     keys.toggle_recording.clone(),
                     toggle_recording,
                 ),
+                (hotkey::SAVE_LAST, keys.save_last.clone(), save_last),
             ],
             keys.evdev,
             Arc::clone(&daemon.hotkey),
@@ -1813,16 +1823,16 @@ mod tests {
     #[test]
     fn empty_live_buffer_falls_back_to_retained() {
         let (live, old) = (handle(0), handle(3));
-        let (snap, _) = first_snapshot(Some(&live), Some(&old)).expect("retained is used");
+        let (snap, _) = first_snapshot(Some(&live), Some(&old), None).expect("retained is used");
         assert_eq!(snap.packets.len(), 3);
-        assert!(first_snapshot(Some(&live), None).is_none());
-        assert!(first_snapshot(None, None).is_none());
+        assert!(first_snapshot(Some(&live), None, None).is_none());
+        assert!(first_snapshot(None, None, None).is_none());
     }
 
     #[test]
     fn live_buffer_wins_over_retained() {
         let (live, old) = (handle(2), handle(3));
-        let (snap, _) = first_snapshot(Some(&live), Some(&old)).unwrap();
+        let (snap, _) = first_snapshot(Some(&live), Some(&old), None).unwrap();
         assert_eq!(snap.packets.len(), 2);
     }
 

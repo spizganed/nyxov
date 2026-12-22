@@ -159,6 +159,10 @@ pub struct HotkeyConfig {
     /// Start or stop a full recording. Empty: no key. The default is
     /// Alt+F12 on GNOME (it uses Alt+F7 to move), else Alt+F7.
     pub toggle_recording: String,
+    /// Save only the last `save_last_seconds`. Empty (the default): no key.
+    pub save_last: String,
+    /// The clip length of `save_last`.
+    pub save_last_seconds: u32,
     /// Read keys from `/dev/input/event*`. The user must be in the
     /// `input` group. Off by default.
     pub evdev: bool,
@@ -171,6 +175,8 @@ impl Default for HotkeyConfig {
             save_clip: crate::gnome::default_save_key(&desktop).into(),
             toggle_buffer: crate::gnome::default_toggle_buffer_key(&desktop).into(),
             toggle_recording: crate::gnome::default_toggle_recording_key(&desktop).into(),
+            save_last: String::new(),
+            save_last_seconds: 30,
             evdev: false,
         }
     }
@@ -265,7 +271,8 @@ impl EncodeOverrides {
     }
 }
 
-/// The valid range of `buffer_seconds` (1 s to 1 h).
+/// The valid range of `buffer_seconds` and `hotkey.save_last_seconds`
+/// (1 s to 1 h).
 pub const BUFFER_SECONDS: std::ops::RangeInclusive<u32> = 1..=3600;
 /// The valid range of `encode.fps`.
 pub const FPS: std::ops::RangeInclusive<u32> = 1..=240;
@@ -506,6 +513,11 @@ impl Config {
         };
         let e = &self.encode;
         range("buffer_seconds", self.buffer_seconds, BUFFER_SECONDS)?;
+        range(
+            "hotkey.save_last_seconds",
+            Some(self.hotkey.save_last_seconds),
+            BUFFER_SECONDS,
+        )?;
         range("encode.fps", e.fps, FPS)?;
         range(
             "encode.keyframe_interval_sec",
@@ -628,7 +640,14 @@ fn known_keys(table: &str) -> &'static [&'static str] {
             "debug",
         ],
         "capture" => &["mode", "monitor", "apps"],
-        "hotkey" => &["save_clip", "toggle_buffer", "toggle_recording", "evdev"],
+        "hotkey" => &[
+            "save_clip",
+            "toggle_buffer",
+            "toggle_recording",
+            "save_last",
+            "save_last_seconds",
+            "evdev",
+        ],
         "encode" => &[
             "codec",
             "rate_control",
@@ -1000,6 +1019,10 @@ mod tests {
         assert_eq!(c.hotkey.toggle_recording, want);
         let parsed = crate::hotkey::Hotkey::parse(&c.hotkey.toggle_recording).unwrap();
         assert!(parsed.mods.alt && parsed.key == want.strip_prefix("Alt+").unwrap());
+        assert_eq!(
+            (c.hotkey.save_last.as_str(), c.hotkey.save_last_seconds),
+            ("", 30)
+        );
         assert!(c.save_cue && c.audio_split && !c.notify && !c.hotkey.evdev);
         assert!(!c.mic_noise_suppression);
         // An old config with only `save_cue` keeps the old sound.
@@ -1058,6 +1081,8 @@ mod tests {
             save_clip = "Ctrl+Shift+S"
             toggle_buffer = "Ctrl+F8"
             toggle_recording = ""
+            save_last = "Alt+F6"
+            save_last_seconds = 15
             evdev = true
             [encode]
             software = true
@@ -1078,6 +1103,8 @@ mod tests {
         assert_eq!(c.hotkey.toggle_buffer, "Ctrl+F8");
         assert_eq!(c.cue_sound, CueSound::SoftPop);
         assert_eq!(c.hotkey.toggle_recording, "");
+        assert_eq!(c.hotkey.save_last, "Alt+F6");
+        assert_eq!(c.hotkey.save_last_seconds, 15);
         assert_eq!(c.gpu.as_deref(), Some("1002:743F"));
         assert!(c.encode.software);
         // Defaults: auto GPU, hardware encoder.
@@ -1152,6 +1179,8 @@ mod tests {
                 "keyframe_interval_sec",
             ),
             ("buffer_seconds = 0\n", "buffer_seconds"),
+            ("[hotkey]\nsave_last_seconds = 0\n", "save_last_seconds"),
+            ("[hotkey]\nsave_last_seconds = 3601\n", "save_last_seconds"),
             ("[encode]\ncodec = \"vp9\"\n", "encode.codec"),
             ("[encode]\nrate_control = \"abr\"\n", "encode.rate_control"),
         ] {
@@ -1207,6 +1236,8 @@ mod tests {
                 save_clip: "Ctrl+Shift+S".into(),
                 toggle_buffer: String::new(),
                 toggle_recording: "Ctrl+F7".into(),
+                save_last: "Ctrl+F6".into(),
+                save_last_seconds: 12,
                 evdev: true,
             },
             save_cue: false,
