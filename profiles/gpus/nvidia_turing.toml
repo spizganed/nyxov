@@ -17,8 +17,10 @@ rate_control = "cqp"
 cqp_value = 20
 nvenc_preset = "p5"
 two_pass = "disabled"
-spatial_aq = true
-temporal_aq = true
+# Off: +1.6 % FPS in CS2, and 4 to 34 % less bit rate for the same VMAF
+# (docs/BENCHMARKS.md, "Capture and encode").
+spatial_aq = false
+temporal_aq = false
 # The runtime clamps this to NV_ENC_CAPS_NUM_MAX_BFRAMES.
 b_frames = 2
 keyframe_interval_sec = 2

@@ -227,6 +227,8 @@ Source: 2026-12-21, `cs2-1221-1341.csv`, `cs2-1221-1357.csv`.
 | NV12 against RGB frames for NVENC (Linux, CS2, 130 s full run, 3 passes each) | recorder VRAM 124 against 148 MiB. FPS 214.6 against 213.7, 1% low 91.3 against 88.7: a tie. CPU 5.1 against 5.2 % of a core | 2026-12-22, `cs2-1222-0028` |
 | HEVC without B-frames against 2 B-frames (Windows, CS2, 25 Mbit/s CBR, 3 passes each) | FPS +1.0 % (259.1 against 256.6), VRAM 135 against 144 MiB, private memory 304 against 363 MB. H.264 +0.6 %, H.264 without B-frames +0.5 %, preset p3 -0.3 % (all within about 1 FPS of noise). Picture quality without B-frames not compared yet | 2026-12-22, `comp-1222/notes` |
 | On-screen notes shown one after the other for 30 s (Windows, CS2, 3 passes each) | FPS 255.8 against 256.6 without notes, 1% low 138.6 against 145.6 (the other builds of the round without notes: 137.3 to 142.2). The game stays in independent flip for every frame | 2026-12-22, `comp-1222/notes` |
+| NVENC adaptive quantization (spatial and temporal) off against on (Linux, CS2, 130 s full run, 3 passes each) | FPS 212.6 against 209.3 (-6.9 against -8.3 % of 228.3 without a recorder), recorder VRAM 120 against 124 MiB. Off is the default for RTX 20 and 30 | 2026-12-22, `cs2-1222-1545` |
+| The same, picture (HEVC p5, 6 clips of 20 s, bit rate for the same VMAF) | off needs less in all: CS2 -9 %, foliage -5 %, confetti -4 %, dark scene -34 %, skiing -13 %, fireworks -6 %. The darkest areas look slightly smoother, without blocks | 2026-12-22, `results-noaq.csv` |
 | Encoder probe cache (Windows) | saves about 450 ms of an 870 ms daemon start | commit 3ae62cb |
 | Opus compression level 5 | 31 % less audio CPU on the CS2 bench | commit f9de0d9 |
 
@@ -398,5 +400,7 @@ The NVIDIA profiles default to QP 20. It passes on all six clips, at 20-30 % mor
 - **Preset p7** is within 0.2 VMAF and 1-3 % size of p5. Not worth it.
 - **H.264** at equal quality is about the same size as HEVC on this encoder.
 - **Opus** stays at 128 kbit/s per track. Music and game audio need 96-128, speech is fine at 96. This is from sizes only, with no listening test.
+
+These numbers are with adaptive quantization on, the default until 2026-12-22. Now it is off for RTX 20 and 30 ([why](#capture-and-encode)).
 
 How we measured: 2026-12-20, RTX 2060 (Turing NVENC, driver 620.85.02), ffmpeg 9.1 with the daemon's NVENC options (p5, constant QP, spatial and temporal AQ, 2 B-frames, 2 s keyframes). 20 s of 1080p60 per clip from decoded YouTube sources, so absolute sizes run high. VMAF 3.2.0, default model. "Worst 1 %" is the mean VMAF of the worst 1 % of frames.
