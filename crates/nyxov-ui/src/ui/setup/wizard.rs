@@ -410,7 +410,9 @@ impl Setup {
                     self.start_with_system_row(t("Start with system"), look, cx),
                     self.close_action_row(look, cx),
                 ];
-                rows.push(self.update_mode_row(look, cx));
+                if self.opts.install != InstallKind::Flatpak {
+                    rows.push(self.update_mode_row(look, cx));
+                }
                 rows.push(self.ready_banner(look));
                 rows
             }
