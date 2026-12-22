@@ -21,7 +21,6 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -37,7 +36,7 @@ use nyxov_core::{CaptureMode, Config, ContainerKind, CueSound};
 
 use super::widgets::{
     Notices, Segment, dialog_first, error_line, keycap, modal, note, notice, segmented,
-    setting_block, setting_row,
+    setting_block, setting_row, switch,
 };
 use crate::assets::Lucide;
 use crate::i18n::{Language, t, tf};

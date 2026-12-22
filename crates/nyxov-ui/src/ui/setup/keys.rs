@@ -406,9 +406,7 @@ impl Setup {
             t("Input devices"),
             Some(t("For desktops without shortcut support. Not for anti-cheat games.").into()),
             self.with_revert(
-                Switch::new("evdev")
-                    .checked(evdev)
-                    .label(if evdev { t("On") } else { t("Off") })
+                switch("evdev", t("Input devices"), evdev)
                     .tooltip(t("Read the save key from the input devices"))
                     .on_click(cx.listener(|this, on: &bool, _, cx| {
                         let on = *on;

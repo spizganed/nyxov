@@ -16,13 +16,10 @@ impl Setup {
         look: &Look,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let switch = Switch::new(id)
-            .checked(on)
-            .label(on_off(on))
-            .on_click(cx.listener(move |this, on: &bool, _, cx| {
-                let on = *on;
-                this.edit(cx, |c| *get(c) = on);
-            }));
+        let switch = switch(id, title, on).on_click(cx.listener(move |this, on: &bool, _, cx| {
+            let on = *on;
+            this.edit(cx, |c| *get(c) = on);
+        }));
         setting_row(
             title,
             desc.map(Into::into),
@@ -284,9 +281,7 @@ impl Setup {
             title,
             Some(t("Record from login, with no window open.").into()),
             self.with_revert(
-                Switch::new("start-with-system")
-                    .checked(on)
-                    .label(on_off(on))
+                switch("start-with-system", title, on)
                     .tooltip(t("Start the replay buffer when you log in"))
                     .on_click(
                         cx.listener(|this, on: &bool, _, cx| this.set_start_with_system(*on, cx)),
@@ -428,14 +423,13 @@ impl Setup {
                 t("Tint app & tray icons with accent"),
                 None,
                 self.with_revert(
-                    Switch::new("tint-icons")
-                        .checked(tint)
-                        .label(on_off(tint))
-                        .on_click(cx.listener(|this, on: &bool, _, cx| {
+                    switch("tint-icons", t("Tint app & tray icons with accent"), tint).on_click(
+                        cx.listener(|this, on: &bool, _, cx| {
                             this.tint_icons = *on;
                             cx.emit(SetupEvent::TintIcons(*on));
                             cx.notify();
-                        })),
+                        }),
+                    ),
                     "tint-icons",
                     !tint,
                     |this, cx| {
@@ -584,12 +578,9 @@ impl Setup {
                             .into(),
                     ),
                     self.with_revert(
-                        Switch::new("custom-titlebar")
-                            .checked(on)
-                            .label(on_off(on))
-                            .on_click(
-                                cx.listener(move |this, on: &bool, _, cx| set(this, *on, cx)),
-                            ),
+                        switch("custom-titlebar", t("Custom title bar (Linux)"), on).on_click(
+                            cx.listener(move |this, on: &bool, _, cx| set(this, *on, cx)),
+                        ),
                         "custom-titlebar",
                         !on,
                         move |this, cx| set(this, true, cx),

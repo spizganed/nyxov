@@ -117,9 +117,7 @@ impl Setup {
             t("Record microphone"),
             Some(t("Off: no Mic track and the microphone is not opened.").into()),
             self.with_revert(
-                Switch::new("record-mic")
-                    .checked(on)
-                    .label(on_off(on))
+                switch("record-mic", t("Record microphone"), on)
                     .tooltip(t("Record the microphone as its own track"))
                     .on_click(cx.listener(|this, on: &bool, _, cx| {
                         let on = *on;
@@ -146,9 +144,7 @@ impl Setup {
             t("Mic noise suppression"),
             Some(t("Reduce background noise on the microphone (RNNoise).").into()),
             self.with_revert(
-                Switch::new("mic-noise-suppression")
-                    .checked(on)
-                    .label(on_off(on))
+                switch("mic-noise-suppression", t("Mic noise suppression"), on)
                     .tooltip(t("Reduce background noise on the microphone (RNNoise)."))
                     .on_click(cx.listener(|this, on: &bool, _, cx| {
                         let on = *on;

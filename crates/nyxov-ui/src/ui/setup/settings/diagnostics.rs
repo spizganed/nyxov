@@ -17,13 +17,10 @@ impl Setup {
         look: &Look,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let switch = Switch::new(id)
-            .checked(on)
-            .label(on_off(on))
-            .on_click(cx.listener(move |this, on: &bool, _, cx| {
-                let on = *on;
-                this.edit(cx, |c| set(&mut c.debug, on));
-            }));
+        let switch = switch(id, title, on).on_click(cx.listener(move |this, on: &bool, _, cx| {
+            let on = *on;
+            this.edit(cx, |c| set(&mut c.debug, on));
+        }));
         setting_row(
             title,
             Some(desc.into()),

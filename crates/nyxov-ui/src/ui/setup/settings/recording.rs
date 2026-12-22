@@ -465,9 +465,7 @@ impl Setup {
                     .into(),
             ),
             self.with_revert(
-                Switch::new("nvidia-keep-p0")
-                    .checked(on)
-                    .label(on_off(on))
+                switch("nvidia-keep-p0", t("Full GPU speed (NVIDIA)"), on)
                     .on_click(cx.listener(|this, on: &bool, _, cx| {
                         let on = *on;
                         this.edit(cx, |c| c.encode.nvidia_keep_p0 = on);

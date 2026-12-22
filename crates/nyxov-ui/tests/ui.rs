@@ -2988,6 +2988,65 @@ async fn censor_swatches_and_share_modes_are_named_controls(cx: &mut TestAppCont
     .unwrap();
 }
 
+/// A switch takes the title of its row as name, a card says title, length and
+/// date, and a toast is read out.
+#[gpui_kit::test]
+async fn a_screen_reader_gets_names_and_toasts(cx: &mut TestAppContext) {
+    use nyxov_ui::setup::Category;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    video_clip(&dir.path().join("ace.mkv"), 3);
+    clip(dir.path(), "old.mkv", 100);
+    let (handle, app) = open(options(dir.path(), cache.path()), cx).await;
+    let id = card(dir.path(), "ace.mkv");
+    let date = nyxov_ui::library::format_date(cx.update(|cx| app.read(cx).clips()[0].modified));
+    // The last frame starts before 0:03.
+    let name = format!("ace, 0:02, {date}");
+    // The length comes with the thumbnail.
+    let named = (0..1000).any(|_| {
+        cx.run_until_parked();
+        let found = cx
+            .update_window(handle, |_, window, cx| {
+                window.render_frame(cx);
+                window
+                    .try_find(id)
+                    .is_some_and(|c| c.label() == Some(name.as_str()))
+            })
+            .unwrap();
+        if !found {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        found
+    });
+    assert!(named, "{name}");
+    let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+    visual.simulate_accessibility_activation();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("right", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find(id).selected(), Some(true));
+        // Starring two clips shows a toast.
+        window.press("shift-right", cx);
+        window.press("b", cx);
+        window.render_frame(cx);
+        assert!(window.find("toast-text").visible());
+        let tree = window
+            .debug_a11y_tree_json()
+            .expect("an accessibility tree");
+        assert!(tree.contains("\"Status\""), "no live region: {tree}");
+
+        window.press("ctrl-,", cx);
+        click_category(window, Category::Audio, cx);
+        window.render_frame(cx);
+        let mic = window.find("record-mic");
+        assert_eq!(mic.label(), Some("Record microphone"));
+        assert_eq!(mic.checked(), Some(true));
+    })
+    .unwrap();
+}
+
 #[gpui_kit::test]
 async fn editor_keys_go_to_a_focused_button_or_slider(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();

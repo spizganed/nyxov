@@ -6,7 +6,9 @@ use std::rc::Rc;
 use gpui_kit::TestSupportExt;
 use gpui_kit::base::{FocusTrapElement, Spring, spring};
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::live_region::LiveRegion;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{Animation, AnimationExt, AnyElement};
@@ -210,6 +212,15 @@ impl Segment {
         self.disabled = reason.map(Into::into);
         self
     }
+}
+
+/// The switch of a settings row. It shows On or Off; a screen reader takes
+/// the title of the row as its name, and gets the state from the switch.
+pub fn switch(id: &'static str, title: impl Into<SharedString>, on: bool) -> Switch {
+    Switch::new(id)
+        .checked(on)
+        .label(if on { t("On") } else { t("Off") })
+        .accessibility_label(title)
 }
 
 /// A segmented control like the format switch of the deck: a hairline
@@ -856,12 +867,23 @@ impl Toast {
                 reduce,
             )
         };
+        // Outside the card: its fade wrappers would give the region a new
+        // id when the toast leaves, and it would be read again.
+        let said = LiveRegion::new(
+            SharedString::from(format!("{name}-live-{}", self.id)),
+            self.text.clone(),
+        )
+        .absolute()
+        .size_0()
+        .overflow_hidden();
+        let said = if self.error { said.assertive() } else { said };
         div()
             .absolute()
             .bottom_0()
             .right_0()
             .p(space::LG)
             .child(card)
+            .child(said)
             .into_any_element()
     }
 }

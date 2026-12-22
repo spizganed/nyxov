@@ -5,7 +5,6 @@
 use gpui_kit::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -20,7 +19,7 @@ use crate::i18n::{t, tf};
 use crate::setup::{self, Step};
 use crate::tokens::{Look, Motion, ThemeName, size, space, text};
 use crate::ui::widgets::{
-    Eased, Segment, control, error_line, note, section_header, segmented, setting_row,
+    Eased, Segment, control, error_line, note, section_header, segmented, setting_row, switch,
 };
 
 impl Setup {
@@ -237,9 +236,7 @@ impl Setup {
                     .into(),
             ),
             self.with_revert(
-                Switch::new("audio-split")
-                    .checked(on)
-                    .label(if on { t("On") } else { t("Off") })
+                switch("audio-split", t("Split tracks"), on)
                     .tooltip(t("Split app audio into separate tracks"))
                     .on_click(cx.listener(|this, on: &bool, _, cx| {
                         let on = *on;

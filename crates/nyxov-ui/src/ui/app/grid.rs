@@ -756,7 +756,7 @@ impl NyxovApp {
                 let card = div()
                     .id(("clip", id))
                     .role(Role::ListItem)
-                    .aria_label(clip.title.clone())
+                    .aria_label(card_name(&clip, duration))
                     .aria_selected(selected)
                     .w(px(width))
                     .flex_shrink_0()
@@ -873,6 +873,16 @@ fn card_thumb(
             .text_color(look.c(|p| p.on_stage))
             .child(format_duration(d))
     }))
+}
+
+/// What a screen reader reads for a card: the title, the length (once it is
+/// known) and the date.
+fn card_name(clip: &Clip, duration: Option<std::time::Duration>) -> String {
+    let date = crate::library::format_date(clip.modified);
+    match duration.map(crate::library::format_duration) {
+        Some(length) => format!("{}, {length}, {date}", clip.title),
+        None => format!("{}, {date}", clip.title),
+    }
 }
 
 fn card_detail_line(clip: &Clip, game: Option<&str>, look: &Look) -> impl IntoElement {

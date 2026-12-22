@@ -14,7 +14,6 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::collapsible::Collapsible;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -33,7 +32,7 @@ use crate::tokens::{self, ACCENTS, Look, ThemeName, UiScale, size, space, text};
 use crate::ui::stage::reveal;
 use crate::ui::widgets::{
     Eased, Segment, command_box, control, dialog_first, error_line, keycap, modal, note, segmented,
-    setting_block, setting_row,
+    setting_block, setting_row, switch,
 };
 use crate::ui::{FAQ, FAQ_ENCODER, SHORTCUTS, SITE};
 use crate::update::{self, UpdateMode, UpdateState};
@@ -93,10 +92,6 @@ fn card(id: &'static str, title: &'static str, rows: Vec<AnyElement>, look: &Loo
         .children(rows)
         .test_support()
         .into_any_element()
-}
-
-fn on_off(on: bool) -> &'static str {
-    if on { t("On") } else { t("Off") }
 }
 
 impl Setup {
