@@ -413,7 +413,11 @@ impl Drop for Player {
     fn drop(&mut self) {
         // Silence at once: the stream may outlive the drop by a few cycles.
         self.shared.playing.store(false, Ordering::Relaxed);
-        self.shared.stop.store(true, Ordering::Relaxed);
+        {
+            // Under the lock, so the mixer cannot miss it before it waits.
+            let _ring = self.shared.ring.lock();
+            self.shared.stop.store(true, Ordering::Relaxed);
+        }
         self.shared.room.notify_all();
         #[cfg(target_os = "linux")]
         if let Some(quit) = &self.quit {
@@ -667,11 +671,7 @@ fn mix_loop(path: &Path, streams: &[usize], sh: &Shared) {
                 if ring.epoch != epoch || ring.buf.len() < TARGET * CHANNELS {
                     break;
                 }
-                ring = sh
-                    .room
-                    .wait_timeout(ring, Duration::from_millis(20))
-                    .expect("ring lock")
-                    .0;
+                ring = sh.room.wait(ring).expect("ring lock");
             }
             if ring.epoch != epoch {
                 epoch = ring.epoch;
