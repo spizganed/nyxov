@@ -4,6 +4,7 @@
 #![cfg(target_os = "linux")]
 
 use std::process::Command;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use nyxov_core::{ProfileSet, Vendor};
 use nyxov_encode::gpu::{DmaBuf, DmaBufPlane, Importer};
@@ -12,6 +13,13 @@ use nyxov_encode::{BackendPreference, Encoder};
 #[path = "common/gbm.rs"]
 mod gbm;
 use gbm::{XRGB8888, dmabuf, gpu_buffer};
+
+/// Each test counts what the whole process holds, so they run one by one.
+static ALONE: Mutex<()> = Mutex::new(());
+
+fn alone() -> MutexGuard<'static, ()> {
+    ALONE.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 fn fds() -> usize {
     std::fs::read_dir("/proc/self/fd").unwrap().count()
@@ -85,6 +93,7 @@ fn record() -> ((u64, u64), Option<String>) {
 #[test]
 #[ignore = "needs an NVIDIA GPU"]
 fn starts_and_stops_without_a_leak() {
+    let _alone = alone();
     // The first rounds load the libraries.
     let mut after = None;
     for round in 0..12 {
@@ -110,6 +119,7 @@ fn starts_and_stops_without_a_leak() {
 #[test]
 #[ignore = "needs an NVIDIA GPU"]
 fn open_importer() {
+    let _alone = alone();
     std::thread::spawn(|| {
         let before = memory();
         let imp = Importer::open(Vendor::Nvidia).unwrap();
@@ -136,6 +146,7 @@ fn open_importer() {
 #[test]
 #[ignore = "needs an NVIDIA GPU"]
 fn memory_per_path() {
+    let _alone = alone();
     for _ in 0..6 {
         for (name, copy) in [("GL", "0"), ("Vulkan copy", "1")] {
             let out = Command::new(std::env::current_exe().unwrap())
