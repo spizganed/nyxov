@@ -645,6 +645,7 @@
 "Tint app & tray icons with accent" = "Фарбувати значки застосунку й трея акцентним кольором"
 "To" = "До"
 "To update, install the new release the same way you installed this one. On Arch, run the install command again. The AppImage updates itself." = "Щоб оновити, встановіть новий випуск так само, як цей. В Arch знову виконайте команду встановлення. AppImage оновлюється сам."
+"To update, use your AUR helper." = "Щоб оновити, скористайтеся своїм AUR-помічником."
 "Today" = "Сьогодні"
 "Toggle format" = "Перемкнути формат"
 "Total size over" = "Загальний розмір понад"
