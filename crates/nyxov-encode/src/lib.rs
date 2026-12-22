@@ -26,15 +26,17 @@ pub use audio::{
 pub use backend::{Backend, BackendPreference, Candidate, Codec, candidates};
 pub use buffer::{ReplayBuffer, Snapshot, StoredPacket};
 pub use edit::{
-    ExportError, ExportOptions, TrackEdit, TrimSegment, VideoPlan, export, export_replace,
-    video_plan,
+    ExportError, ExportOptions, GifOptions, TrackEdit, TrimSegment, VideoPlan, export, export_gif,
+    export_replace, video_plan,
 };
 pub use effects::{
     CensorRegion, CensorStyle, CropRect, DEFAULT_TAPE_RGB, MAX_SPEED, MIN_SPEED, VideoEffects,
     apply_censors_rgba, crop_rgba,
 };
 pub use encoder::{Encoder, apply_nvenc_overrides};
-pub use frame::{EncodedPacket, PixelFormat, Plane, TIME_BASE_DEN, VideoFrame};
+pub use frame::{
+    Colours, EncodedPacket, PixelFormat, Plane, TIME_BASE_DEN, VideoFrame, colours, set_colours,
+};
 pub use gpu::{GpuFrame, ImportError, Importer};
 pub use mix::{ALL_TITLE, derived_all};
 pub use mux::{
@@ -147,6 +149,8 @@ impl fmt::Debug for StreamParams {
 #[derive(Debug)]
 pub enum EncodeError {
     Ffmpeg(ffmpeg_next::Error),
+    /// Writing the output failed (GIF export).
+    Io(std::io::Error),
     /// No candidate opened. One line for each attempt.
     NoEncoder(Vec<String>),
     /// Every candidate failed with a permanent missing/unsupported error.
@@ -165,6 +169,7 @@ impl fmt::Display for EncodeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Ffmpeg(e) => write!(f, "ffmpeg: {e}"),
+            Self::Io(e) => e.fmt(f),
             Self::NoEncoder(a) | Self::EncoderUnsupported(a) => {
                 write!(f, "no encoder opened: {}", a.join("; "))
             }
