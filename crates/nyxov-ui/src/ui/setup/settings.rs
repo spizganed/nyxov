@@ -267,7 +267,7 @@ impl Setup {
                 card(
                     "sounds-card",
                     t("Sound Cues"),
-                    vec![self.sound_row(look, cx)],
+                    vec![self.sound_row(look, cx), self.key_cue_row(look, cx)],
                     look,
                 ),
             ],

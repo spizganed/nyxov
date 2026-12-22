@@ -163,6 +163,7 @@ container = "mp4"          # or "mkv"; recordings are always MKV
 audio_split = true
 # audio_exclude = ["spotify"]  # optional: apps never captured into clips
 save_cue = true
+key_cue = true             # sounds of the pause and record keys
 notify = false
 # profile = "turing"       # optional: override auto-detected GPU profile generation
 # buffer_seconds = 120     # optional: defaults to the GPU profile's recommended length

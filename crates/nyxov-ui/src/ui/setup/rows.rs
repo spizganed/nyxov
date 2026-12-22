@@ -393,7 +393,7 @@ impl Setup {
                             div().w(crate::tokens::player::VOLUME_W).child(
                                 Slider::new(slider)
                                     .horizontal()
-                                    .disabled(sound == CueSound::Off)
+                                    .disabled(sound == CueSound::Off && !self.draft.key_cue)
                                     .accessibility_label(t("Volume")),
                             ),
                         )

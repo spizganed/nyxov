@@ -1,4 +1,5 @@
 //! Save cue: a short chime (rodio) and an optional desktop notification.
+//! Key cues: a quiet sound for the pause key and the record key.
 //! Warnings: a desktop notification when something needs the user.
 //!
 //! Both fail soft: no audio device or no D-Bus session gives one log line.
@@ -88,6 +89,32 @@ pub fn error_chime_samples() -> Vec<f32> {
         .collect()
 }
 
+/// What a press of the pause key or the record key did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyCue {
+    Pause,
+    Resume,
+    RecordStart,
+    RecordStop,
+}
+
+/// Synthesize the sound of a key: quieter than the save sounds. Up means on,
+/// down means off; two steps for the buffer, one glide for a recording.
+pub fn key_samples(cue: KeyCue) -> Vec<f32> {
+    let steps = |a, b| {
+        tone(a, a, 60, 0.004, 30.0, 0.2, sine)
+            .chain(tone(b, b, 90, 0.004, 30.0, 0.2, sine))
+            .collect()
+    };
+    let glide = |a, b| tone(a, b, 160, 0.004, 14.0, 0.2, sine).collect();
+    match cue {
+        KeyCue::Pause => steps(880.0, 587.3),
+        KeyCue::Resume => steps(587.3, 880.0),
+        KeyCue::RecordStart => glide(500.0, 1000.0),
+        KeyCue::RecordStop => glide(1000.0, 500.0),
+    }
+}
+
 fn play_samples(samples: Vec<f32>) {
     if samples.is_empty() {
         return;
@@ -111,11 +138,21 @@ fn play_samples(samples: Vec<f32>) {
     std::thread::sleep(len.min(Duration::from_millis(50)));
 }
 
+fn play_at(samples: Vec<f32>, volume: u8) {
+    let gain = f32::from(volume.min(100)) / 100.0;
+    play_samples(samples.into_iter().map(|s| s * gain).collect());
+}
+
 /// Play the save sound `sound` at `volume` percent (0-100) and block until it
 /// ends. Errors are logged.
 pub fn play(sound: CueSound, volume: u8) {
-    let gain = f32::from(volume.min(100)) / 100.0;
-    play_samples(samples(sound).into_iter().map(|s| s * gain).collect());
+    play_at(samples(sound), volume);
+}
+
+/// Play the sound of a key at `volume` percent (0-100) and block until it
+/// ends. Errors are logged.
+pub fn play_key(cue: KeyCue, volume: u8) {
+    play_at(key_samples(cue), volume);
 }
 
 /// Play the save chime and block until it ends. Errors are logged.
@@ -220,6 +257,20 @@ mod tests {
         let all: Vec<_> = CueSound::ALL.iter().map(|s| samples(*s)).collect();
         for (i, a) in all.iter().enumerate() {
             assert!(all[i + 1..].iter().all(|b| a != b));
+        }
+    }
+
+    #[test]
+    fn key_sounds_are_short_quiet_and_differ() {
+        use KeyCue::*;
+        let all = [Pause, Resume, RecordStart, RecordStop].map(key_samples);
+        for (i, s) in all.iter().enumerate() {
+            let secs = s.len() as f32 / CHIME_RATE as f32;
+            assert!((0.1..0.2).contains(&secs), "{secs}");
+            let peak = s.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+            assert!((0.1..=0.2).contains(&peak), "{peak}");
+            assert!(s[0].abs() < 1e-3);
+            assert!(all[i + 1..].iter().all(|b| s != b));
         }
     }
 

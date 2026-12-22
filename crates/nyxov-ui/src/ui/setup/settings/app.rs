@@ -68,6 +68,22 @@ impl Setup {
         rows
     }
 
+    /// The switch for the sounds of the pause key and the record key.
+    pub(super) fn key_cue_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+        self.clip_switch(
+            "key-cue",
+            t("Pause and record key sounds"),
+            Some(t(
+                "A quiet sound when a key pauses, resumes, or starts or stops a recording.",
+            )),
+            |c| &mut c.key_cue,
+            self.draft.key_cue,
+            Config::default().key_cue,
+            look,
+            cx,
+        )
+    }
+
     /// The two columns: global daemon keys and the in-app shortcuts.
     pub(super) fn hotkey_columns(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let heading = |label: &'static str| note(label, look).pb(space::XS);

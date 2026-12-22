@@ -303,6 +303,9 @@ pub struct Config {
     /// out of 0-100 is clamped.
     #[serde(deserialize_with = "clamp_percent")]
     pub cue_volume: u8,
+    /// Play a short sound when a key pauses or resumes the buffer, or starts
+    /// or stops a recording. `cue_volume` sets its loudness too.
+    pub key_cue: bool,
     /// Show a desktop notification when a clip is saved.
     pub notify: bool,
     /// Profile generation to use (for example `turing`). Empty: probe.
@@ -335,6 +338,7 @@ pub struct LiveSettings {
     pub save_cue: bool,
     pub cue_sound: CueSound,
     pub cue_volume: u8,
+    pub key_cue: bool,
     pub notify: bool,
 }
 
@@ -381,6 +385,7 @@ impl Default for Config {
             save_cue: true,
             cue_sound: CueSound::Chime,
             cue_volume: 100,
+            key_cue: true,
             notify: false,
             profile: None,
             gpu: None,
@@ -425,7 +430,7 @@ impl std::error::Error for ConfigError {}
 impl Config {
     /// True when `new` changes a setting that only a restart of the daemon
     /// applies. The save folder, `organize_by_game`, the container and the
-    /// save sound and notification apply live (`Request::SetLive`).
+    /// sounds and the notification apply live (`Request::SetLive`).
     pub fn restart_needed(&self, new: &Config) -> bool {
         let live = Config {
             save_dir: self.save_dir.clone(),
@@ -434,6 +439,7 @@ impl Config {
             save_cue: self.save_cue,
             cue_sound: self.cue_sound,
             cue_volume: self.cue_volume,
+            key_cue: self.key_cue,
             notify: self.notify,
             ..new.clone()
         };
@@ -449,6 +455,7 @@ impl Config {
             save_cue: self.save_cue,
             cue_sound: self.cue_sound,
             cue_volume: self.cue_volume,
+            key_cue: self.key_cue,
             notify: self.notify,
         }
     }
@@ -603,6 +610,7 @@ fn known_keys(table: &str) -> &'static [&'static str] {
             "save_cue",
             "cue_sound",
             "cue_volume",
+            "key_cue",
             "notify",
             "profile",
             "gpu",
@@ -947,6 +955,7 @@ mod tests {
             save_cue: !old.save_cue,
             cue_sound: CueSound::Click,
             cue_volume: 5,
+            key_cue: !old.key_cue,
             notify: !old.notify,
             ..old.clone()
         };
@@ -1083,6 +1092,13 @@ mod tests {
     }
 
     #[test]
+    fn key_cue_is_on_until_turned_off() {
+        assert!(Config::from_toml("").unwrap().key_cue);
+        let c = Config::from_toml("key_cue = false\n").unwrap();
+        assert!(!c.key_cue && !c.live().key_cue);
+    }
+
+    #[test]
     fn parses_each_cue_sound() {
         for sound in CueSound::ALL {
             let c = Config::from_toml(&format!("cue_sound = \"{}\"\n", sound.name())).unwrap();
@@ -1174,6 +1190,7 @@ mod tests {
             save_cue: false,
             cue_sound: CueSound::Retro,
             cue_volume: 40,
+            key_cue: false,
             notify: true,
             profile: Some("turing".into()),
             gpu: Some("igpu".into()),

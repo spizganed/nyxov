@@ -37,6 +37,7 @@ use nyxov_core::{
 use nyxov_encode::{BackendPreference, Container, DEFAULT_AUDIO_BITRATE, Snapshot, StreamParams};
 
 use backoff::Backoff;
+use cue::KeyCue;
 use pipeline::{BufferHandle, Cancel, Pipeline, PipelineSpec, Source, StartError, SyntheticVideo};
 
 /// How often the allowlist watcher reads `/proc`.
@@ -491,6 +492,9 @@ pub struct Daemon {
     /// The warnings that [`Daemon::warn`] would show.
     #[cfg(test)]
     warned: Mutex<Vec<(&'static str, String)>>,
+    /// The sounds that [`Daemon::key_cue`] would play.
+    #[cfg(test)]
+    key_cues: Mutex<Vec<KeyCue>>,
 }
 
 /// Encoded bytes per app audio track in `snap`: the cheapest measure of
@@ -571,6 +575,8 @@ impl Daemon {
             low_disk: AtomicBool::new(false),
             #[cfg(test)]
             warned: Mutex::default(),
+            #[cfg(test)]
+            key_cues: Mutex::default(),
         })
     }
 
@@ -821,13 +827,14 @@ impl Daemon {
     }
 
     /// Pause a running (or waiting) buffer; resume a paused or halted one.
+    /// True when it is paused now.
     /// The flip happens under one lock, so two quick presses cannot both
     /// read the same state.
-    pub fn toggle_paused(&self) {
-        self.apply_paused(|g| !(g.paused || g.halted));
+    pub fn toggle_paused(&self) -> bool {
+        self.apply_paused(|g| !(g.paused || g.halted))
     }
 
-    fn apply_paused(&self, decide: impl FnOnce(&Inner) -> bool) {
+    fn apply_paused(&self, decide: impl FnOnce(&Inner) -> bool) -> bool {
         let paused = {
             let mut g = lock(&self.inner);
             let paused = decide(&g);
@@ -846,6 +853,7 @@ impl Daemon {
         } else {
             self.wake_controller();
         }
+        paused
     }
 
     /// Suspend/resume hook (Linux `PrepareForSleep`). Stops the pipeline
@@ -933,14 +941,53 @@ impl Daemon {
         lock(&self.recording).as_ref().is_some_and(|r| !r.ended())
     }
 
-    /// Stop a running recording, else start one.
-    pub fn toggle_recording(&self) -> Result<(), String> {
+    /// Stop a running recording, else start one. True when it started one.
+    pub fn toggle_recording(&self) -> Result<bool, String> {
         if self.recording() {
             self.stop_recording();
-            Ok(())
+            Ok(false)
         } else {
-            self.start_recording()
+            self.start_recording().map(|()| true)
         }
+    }
+
+    /// The pause key: toggle the buffer, with a sound.
+    fn pause_key(&self) {
+        self.key_cue(if self.toggle_paused() {
+            KeyCue::Pause
+        } else {
+            KeyCue::Resume
+        });
+    }
+
+    /// The record key: toggle the recording, with a sound.
+    fn record_key(&self) {
+        match self.toggle_recording() {
+            Ok(true) => self.key_cue(KeyCue::RecordStart),
+            Ok(false) => self.key_cue(KeyCue::RecordStop),
+            Err(e) => {
+                log::warn!("hotkey record: {e}");
+                self.warn_not_recording(e);
+            }
+        }
+    }
+
+    /// Play the sound of a key and block until it ends (`key_cue` setting).
+    fn key_cue(&self, cue: KeyCue) {
+        let (on, volume) = {
+            let live = lock(&self.live);
+            (live.key_cue, live.cue_volume)
+        };
+        if !on {
+            return;
+        }
+        #[cfg(test)]
+        {
+            let _ = volume;
+            lock(&self.key_cues).push(cue);
+        }
+        #[cfg(not(test))]
+        cue::play_key(cue, volume);
     }
 
     /// `StatusInfo::hotkey_hint`: the hotkey hint, after a warning when
@@ -1254,8 +1301,8 @@ impl Daemon {
         self.warn(true, move || (t("Clip failed"), reason));
     }
 
-    /// A key or the tray could not start a recording. No sound: these have
-    /// none. An IPC client shows the error itself.
+    /// A key or the tray could not start a recording. No sound: the start
+    /// sound of the key is missing. An IPC client shows the error itself.
     pub(crate) fn warn_not_recording(&self, reason: String) {
         self.warn(false, move || (t("Recording did not start"), reason));
     }
@@ -1344,7 +1391,7 @@ impl Daemon {
                         self.stop_recording();
                         Ok(())
                     }
-                    RecordAction::Toggle => self.toggle_recording(),
+                    RecordAction::Toggle => self.toggle_recording().map(|_| ()),
                 };
                 match r {
                     Ok(()) => Response::Status(self.status()),
@@ -1706,13 +1753,8 @@ pub fn run(listener: &IpcListener, daemon: &Arc<Daemon>, desktop: bool) {
                 d.cue_error(&e);
             }
         });
-        let toggle_buffer = action("nyxov-hotkey-buffer", Daemon::toggle_paused);
-        let toggle_recording = action("nyxov-hotkey-record", |d| {
-            if let Err(e) = d.toggle_recording() {
-                log::warn!("hotkey record: {e}");
-                d.warn_not_recording(e);
-            }
-        });
+        let toggle_buffer = action("nyxov-hotkey-buffer", Daemon::pause_key);
+        let toggle_recording = action("nyxov-hotkey-record", Daemon::record_key);
         let keys = &daemon.config.hotkey;
         hotkey::start(
             vec![
@@ -2079,6 +2121,45 @@ mod tests {
             ..Config::default()
         });
         assert_eq!(d.cue_sound(), CueSound::Off);
+    }
+
+    #[test]
+    fn only_the_keys_give_a_key_sound_and_the_switch_mutes_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = Config {
+            save_dir: tmp.path().to_path_buf(),
+            ..Config::default()
+        };
+        let d = synthetic_daemon(config.clone());
+        let heard = || std::mem::take(&mut *lock(&d.key_cues));
+        d.pause_key();
+        d.pause_key();
+        assert_eq!(heard(), [KeyCue::Pause, KeyCue::Resume]);
+        d.record_key();
+        d.record_key();
+        assert_eq!(heard(), [KeyCue::RecordStart, KeyCue::RecordStop]);
+        // The tray, the UI and the CLI.
+        d.toggle_paused();
+        d.handle_request(&Request::Toggle);
+        d.handle_request(&Request::Record(RecordAction::Toggle));
+        d.handle_request(&Request::Record(RecordAction::Stop));
+        assert_eq!(heard(), []);
+        let off = Config {
+            key_cue: false,
+            ..config
+        };
+        d.handle_request(&Request::SetLive(off.live()));
+        d.pause_key();
+        d.record_key();
+        d.record_key();
+        assert_eq!(heard(), []);
+        // A start that fails warns and gives no start sound.
+        d.handle_request(&Request::SetLive(Config::default().live()));
+        d.request_stop();
+        d.record_key();
+        assert_eq!(heard(), []);
+        assert_eq!(lock(&d.warned)[0].0, "Recording did not start");
+        d.shutdown();
     }
 
     #[test]

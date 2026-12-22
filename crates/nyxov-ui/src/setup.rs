@@ -159,6 +159,7 @@ pub fn reset_recommended(category: Category, config: &mut Config) {
             config.save_cue = d.save_cue;
             config.cue_sound = d.cue_sound;
             config.cue_volume = d.cue_volume;
+            config.key_cue = d.key_cue;
             config.notify = d.notify;
             config.organize_by_game = d.organize_by_game;
             config.hotkey = HotkeyConfig::default();
@@ -743,6 +744,7 @@ mod tests {
         c.organize_by_game = true;
         c.cue_sound = nyxov_core::config::CueSound::Retro;
         c.cue_volume = 20;
+        c.key_cue = false;
         assert!(!is_recommended(Category::Clips, &c));
         reset_recommended(Category::Clips, &mut c);
         assert!(is_recommended(Category::Clips, &c));
