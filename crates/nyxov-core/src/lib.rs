@@ -2,6 +2,7 @@
 //! profile resolver, the IPC protocol, and translations.
 
 pub mod appimage;
+pub mod cleanup;
 pub mod config;
 pub mod crash;
 pub mod debug;

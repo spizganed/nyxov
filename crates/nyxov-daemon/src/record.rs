@@ -559,6 +559,8 @@ fn open_file(
     std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     let file = nyxov_core::config::reserve_clip_path(dir, ContainerKind::Mkv)
         .map_err(|e| format!("cannot create a file in {}: {e}", dir.display()))?;
+    // No `nyxov_version` tag: it marks a saved clip, and "Delete old clips"
+    // takes files that have it.
     let tags: Vec<(&str, &str)> = game.map(|g| ("game", g)).into_iter().collect();
     match StreamWriter::create_tagged(&file, streams, Container::Mkv, first, &tags) {
         Ok(w) => Ok((w, file)),

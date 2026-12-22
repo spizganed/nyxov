@@ -15,9 +15,8 @@ impl Setup {
                 && let Some(dir) = paths.into_iter().next()
             {
                 let _ = this.update(cx, |this, cx| {
-                    this.draft.save_dir = dir;
+                    this.edit(cx, |c| c.save_dir = dir);
                     this.sync_inputs = true;
-                    cx.notify();
                 });
             }
         })
@@ -313,7 +312,7 @@ impl Setup {
             "folder",
             self.draft.save_dir != Config::default().save_dir,
             |this, cx| {
-                this.draft.save_dir = Config::default().save_dir;
+                this.edit(cx, |c| c.save_dir = Config::default().save_dir);
                 this.reset_fields(cx);
             },
             cx,

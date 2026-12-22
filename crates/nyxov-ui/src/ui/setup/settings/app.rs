@@ -1,6 +1,13 @@
 //! Settings rows for clips, shortcuts, look, language and startup.
 
+use std::path::PathBuf;
+use std::time::SystemTime;
+
+use nyxov_core::cleanup::{self, Clip};
+
 use super::*;
+use crate::library::format_size;
+use crate::update::InstallKind;
 
 impl Setup {
     /// A daemon switch with its ↺.
@@ -52,6 +59,11 @@ impl Setup {
                 cx,
             ));
         }
+        // Windows can delete for good on a drive without a Recycle Bin, and
+        // a Flatpak app has no way to the Trash of the desktop.
+        if cfg!(target_os = "linux") && self.opts.install != InstallKind::Flatpak {
+            rows.extend(self.auto_delete_rows(look, cx));
+        }
         rows.extend([
             self.clip_switch(
                 "notify",
@@ -77,6 +89,135 @@ impl Setup {
             ),
         ]);
         rows
+    }
+
+    fn auto_delete_rows(&self, look: &Look, cx: &mut Context<Self>) -> [AnyElement; 3] {
+        let title = t("Delete old clips");
+        let on = self.draft.auto_delete;
+        let no_limit = self.draft.cleanup_limits() == Default::default();
+        let toggle = switch("auto-delete", title, on)
+            .disabled(!on && no_limit)
+            .on_click(cx.listener(|this, on: &bool, _, cx| {
+                if *on {
+                    this.ask_auto_delete(cx);
+                } else {
+                    this.edit(cx, |c| c.auto_delete = false);
+                }
+            }));
+        let off =
+            |this: &mut Self, cx: &mut Context<Self>| this.edit(cx, |c| c.auto_delete = false);
+        let limit = |num: Num, id, title, desc, unit, cx: &mut Context<Self>| {
+            let clear = move |this: &mut Self, cx: &mut Context<Self>| {
+                this.edit(cx, |c| num.set(c, None));
+                this.reset_fields(cx);
+            };
+            let input = self.num_input(num, unit, None, look);
+            let changed = num.get(&self.draft).is_some();
+            let control = self.with_revert(input, id, changed, clear, cx);
+            setting_row(title, Some(SharedString::from(desc)), control, look).into_any_element()
+        };
+        [
+            setting_row(
+                title,
+                Some(t("After each saved clip, old ones move to the Trash. The Trash still uses disk space until you empty it. Clips with a star, edited or renamed clips, full recordings and clips of the last 24 hours always stay.").into()),
+                self.with_revert(toggle, "auto-delete", on, off, cx),
+                look,
+            )
+            .into_any_element(),
+            limit(
+                Num::DeleteDays,
+                "delete-days",
+                t("Older than"),
+                t("Set an age, a total size or both, then turn it on. A change of the limits or the clip folder turns it off."),
+                t("days"),
+                cx,
+            ),
+            limit(
+                Num::DeleteGb,
+                "delete-gb",
+                t("Total size over"),
+                t("The oldest clips go first. Clips with a star and full recordings do not count."),
+                "GB",
+                cx,
+            ),
+        ]
+    }
+
+    fn ask_auto_delete(&mut self, cx: &mut Context<Self>) {
+        self.confirm = Some(Confirm::AutoDelete);
+        self.cleanup = None;
+        self.cleanup_task = None;
+        cx.emit(SetupEvent::AutoDeleteAsked);
+        cx.notify();
+    }
+
+    /// Look up what the cleanup would delete now, for the confirm. `ui_toml`
+    /// holds the stars.
+    pub fn look_for_old_clips(&mut self, ui_toml: Result<PathBuf, String>, cx: &mut Context<Self>) {
+        let dir = self.draft.resolved_save_dir();
+        let (by_game, limits) = (self.draft.organize_by_game, self.draft.cleanup_limits());
+        let look = cx.background_executor().spawn(async move {
+            let stars = cleanup::read_stars(&ui_toml?)?;
+            let mut saved_game = |c: &Clip| nyxov_encode::saved_clip_game(&c.path);
+            let now = SystemTime::now();
+            let clips = cleanup::plan(
+                &dir,
+                by_game,
+                limits,
+                &stars,
+                now,
+                usize::MAX,
+                &mut saved_game,
+            )?;
+            // A file system that cannot tell about open files never deletes.
+            if let Some(c) = clips.first() {
+                cleanup::in_use(&c.path).map_err(|e| format!("{}: {e}", c.path.display()))?;
+            }
+            Ok(clips)
+        });
+        self.cleanup_task = Some(cx.spawn(async move |this, cx| {
+            let found = look.await;
+            let _ = this.update(cx, |this, cx| {
+                this.cleanup = Some(found);
+                cx.notify();
+            });
+        }));
+    }
+
+    /// The body of the confirm: the number, the size and the oldest clips.
+    pub(super) fn auto_delete_preview(&self, look: &Look) -> AnyElement {
+        const SHOWN: usize = 8;
+        let clips = match &self.cleanup {
+            None => return note(t("Checking your clips…"), look).into_any_element(),
+            Some(Err(e)) => {
+                let text = tf("Cannot check the clips: {0}", &[e]);
+                return error_line("auto-delete-error", text, look).into_any_element();
+            }
+            Some(Ok(clips)) if clips.is_empty() => {
+                return note(t("No clip is over these limits now."), look).into_any_element();
+            }
+            Some(Ok(clips)) => clips,
+        };
+        let size = format_size(clips.iter().map(|c| c.bytes).sum());
+        let lines = clips.iter().take(SHOWN).map(|c| {
+            let name = c.path.file_name().unwrap_or_default().to_string_lossy();
+            note(format!("{name} \u{b7} {}", format_size(c.bytes)), look)
+        });
+        v_flex()
+            .id("auto-delete-list")
+            .gap(space::XS)
+            .child(tf(
+                "Clips that go to the Trash: {0} ({1})",
+                &[&clips.len(), &size],
+            ))
+            .children(lines)
+            .when(clips.len() > SHOWN, |el| el.child(note("…", look)))
+            .child(tf(
+                "The oldest go first, at most {0} after each saved clip.",
+                &[&cleanup::MAX_PER_RUN],
+            ))
+            .test_support()
+            .into_any_element()
     }
 
     /// The switch for the sounds of the pause key and the record key.

@@ -328,6 +328,10 @@ pub struct Stage {
     tick_queued: bool,
     /// Runs while the clip is paused (see `rest`).
     rest: Option<Task<()>>,
+    /// Keeps the file of the clip open, also while the decoder rests: the
+    /// daemon does not auto-delete an open file (`cleanup::in_use`).
+    #[cfg(target_os = "linux")]
+    _held: Option<std::fs::File>,
     /// Whether the transport speed preset pill strip is open.
     speed_menu_open: bool,
     /// Sync the censor hex text input value on the next render.
@@ -410,6 +414,8 @@ impl Stage {
             wake: None,
             tick_queued: false,
             rest: None,
+            #[cfg(target_os = "linux")]
+            _held: None,
             speed_menu_open: false,
             sync_censor_hex_value: false,
             sync_sliders: false,

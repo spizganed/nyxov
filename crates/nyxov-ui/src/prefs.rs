@@ -1,9 +1,10 @@
 //! UI preferences: `$XDG_CONFIG_HOME/nyxov/ui.toml`, next to `config.toml`.
 //!
-//! The daemon reads only `language` (`nyxov_core::i18n::ui_language`). A
-//! missing file or key gives the default. A bad file gives the defaults, one
-//! log line and a `ui.toml.bak` copy. Without that copy the file is never
-//! written, so its stars are not lost.
+//! The daemon reads only `language`, the icon tint (`nyxov_core::i18n`) and
+//! `starred` (`nyxov_core::cleanup::read_stars`). A missing file or key
+//! gives the default. A bad file gives the defaults, one log line and a
+//! `ui.toml.bak` copy. Without that copy the file is never written, so its
+//! stars are not lost.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

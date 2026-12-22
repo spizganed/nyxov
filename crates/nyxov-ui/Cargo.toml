@@ -36,7 +36,7 @@ ureq = { version = "3", default-features = false, features = ["rustls-no-provide
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 ring = "0.17"
 # Move a clip to the Trash and bring it back (freedesktop Trash spec).
-trash = "5"
+trash.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui-kit = { version = "=1.0.0", default-features = false, features = ["x11"] }

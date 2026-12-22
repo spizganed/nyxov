@@ -135,6 +135,19 @@ fn saved_clip_has_fingerprint_tags() {
             &tags,
         )
         .unwrap();
+        // "Delete old clips" goes by this: a clip has the tag, an edit lost it.
+        let game = nyxov_encode::saved_clip_game(&path);
+        assert_eq!(game.as_deref(), Some("Elden Ring"), "{name}");
+        let edited = dir.path().join(format!("edit-{name}"));
+        std::fs::copy(&path, &edited).unwrap();
+        nyxov_encode::export_replace(
+            &edited,
+            &nyxov_encode::ExportOptions::default(),
+            &mut |_| {},
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .unwrap();
+        assert_eq!(nyxov_encode::saved_clip_game(&edited), None, "{name}");
         let out = std::process::Command::new("ffprobe")
             .args(["-v", "quiet", "-print_format", "json", "-show_format"])
             .arg(&path)

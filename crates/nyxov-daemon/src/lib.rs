@@ -3,6 +3,8 @@
 
 pub mod allowlist;
 pub mod backoff;
+#[cfg(target_os = "linux")]
+pub mod cleanup;
 pub mod convert;
 pub mod cue;
 pub mod focus;
@@ -23,6 +25,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Once, OnceLock, Weak};
+#[cfg(target_os = "linux")]
+use std::time::SystemTime;
 use std::time::{Duration, Instant};
 
 use nyxov_audio::{AudioScope, RoutingRules};
@@ -41,6 +45,9 @@ use backoff::Backoff;
 use cue::KeyCue;
 use pipeline::{BufferHandle, Cancel, Pipeline, PipelineSpec, Source, StartError, SyntheticVideo};
 
+/// "Delete old clips" keeps a clip this long after its save.
+#[cfg(target_os = "linux")]
+const RECENT: Duration = Duration::from_secs(24 * 3600);
 /// How often the allowlist watcher reads `/proc`.
 pub const ALLOWLIST_POLL: Duration = Duration::from_secs(2);
 /// How often a blocked pipeline start looks at the stop flag and the state.
@@ -502,6 +509,12 @@ pub struct Daemon {
     session_watch: Once,
     /// The free space was under [`LOW_DISK`] after the last save.
     low_disk: AtomicBool,
+    /// Held by the run of [`Self::clean_up`], one at a time.
+    #[cfg(target_os = "linux")]
+    cleanup_seen: Mutex<cleanup::Seen>,
+    /// The clips of the last [`RECENT`] that this process saved.
+    #[cfg(target_os = "linux")]
+    recent_clips: Mutex<Vec<(PathBuf, Instant)>>,
     /// The warnings that [`Daemon::warn`] would show.
     #[cfg(test)]
     warned: Mutex<Vec<(&'static str, String)>>,
@@ -582,6 +595,10 @@ impl Daemon {
             )))),
             session_watch: Once::new(),
             low_disk: AtomicBool::new(false),
+            #[cfg(target_os = "linux")]
+            cleanup_seen: Mutex::default(),
+            #[cfg(target_os = "linux")]
+            recent_clips: Mutex::default(),
             #[cfg(test)]
             warned: Mutex::default(),
             #[cfg(test)]
@@ -1129,6 +1146,14 @@ impl Daemon {
         save.get_or_init(|| {
             let r = self.save_clip(last);
             lock(&self.saving).retain(|(l, _)| *l != last);
+            #[cfg(target_os = "linux")]
+            if let Ok(path) = &r {
+                let mut recent = lock(&self.recent_clips);
+                recent.retain(|(_, saved)| saved.elapsed() < RECENT);
+                recent.push((path.clone(), Instant::now()));
+                drop(recent);
+                self.clean_up(SystemTime::now());
+            }
             r
         })
         .clone()
@@ -1207,6 +1232,48 @@ impl Daemon {
             self.check_disk(free);
         }
         Ok(path)
+    }
+
+    /// "Delete old clips": one run in the background after a save. Nothing
+    /// when it is off or a run is on its way. `now` is for the tests: no
+    /// file there is a day old.
+    #[cfg(target_os = "linux")]
+    pub fn clean_up(&self, now: SystemTime) {
+        let live = lock(&self.live).clone();
+        if live.cleanup.is_none() {
+            return;
+        }
+        let me = self.me.clone();
+        let thread = std::thread::Builder::new()
+            .name("nyxov-cleanup".into())
+            .spawn(move || {
+                let Some(d) = me.upgrade() else { return };
+                let (Ok(mut seen), Some(_job)) = (d.cleanup_seen.try_lock(), d.begin_job()) else {
+                    return;
+                };
+                nyxov_core::debug::background_thread();
+                // Give way to a save or a Shrink job, the exit and a change of
+                // the settings. The next save starts a new run.
+                let go_on = || {
+                    *lock(&d.jobs) == 1 && !d.stop.load(Ordering::Relaxed) && *lock(&d.live) == live
+                };
+                // By the monotonic clock: a jump of the system time does not
+                // make a new clip old.
+                let recent: Vec<PathBuf> = lock(&d.recent_clips)
+                    .iter()
+                    .filter(|(_, saved)| saved.elapsed() < RECENT)
+                    .map(|(path, _)| path.clone())
+                    .collect();
+                let delete = |p: &Path| trash::delete(p).map_err(|e| e.to_string());
+                let own = nyxov_core::config::ui_path();
+                if let Err(e) = cleanup::run(&live, &own, &mut seen, &recent, now, &go_on, &delete)
+                {
+                    log::warn!("cleanup: {e}; the rest stays");
+                }
+            });
+        if let Err(e) = thread {
+            log::warn!("cleanup thread: {e}");
+        }
     }
 
     /// Warn when `free`, the free bytes of the clip folder after a save, went

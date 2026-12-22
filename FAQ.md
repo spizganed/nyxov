@@ -15,6 +15,7 @@
    - [Windows quick start](#windows-quick-start) (Windows)
    - [Linux quick start](#linux-quick-start) (Linux)
    - [Where are my clips?](#where-are-my-clips)
+   - [Can Nyxov delete old clips for me?](#can-nyxov-delete-old-clips-for-me)
    - [How long is the replay?](#how-long-is-the-replay)
    - [How do I change the keys?](#how-do-i-change-the-keys)
    - [How do I set the save key on my desktop?](#how-do-i-set-the-save-key-on-my-desktop) (Linux; Windows needs nothing)
@@ -86,6 +87,18 @@ Open the Nyxov window to browse, trim, shrink and share them. Change the folder 
 - **Linux:** always `~/Videos/Nyxov` by default.
 
 Every clip carries a `game` tag: the app that had the focus for most of the clip's time (Nyxov checks once per second; if two apps tie, the one with more audio wins). The clip card shows it, and the search box finds clips by it. With `organize_by_game` (Settings), each game gets its own subfolder. Nyxov reads only the focused window's name and process id, never opens the game's process. It sees the focus on Windows, X11 and XWayland (Wine and Proton games). Hyprland and sway are read through their own socket. KWin Wayland and GNOME give no focus for native Wayland windows: the audio decides, else the clip has no game. A full recording is tagged from the time before it started.
+
+### Can Nyxov delete old clips for me?
+
+**TL;DR:** Yes on Linux, when you turn it on: Settings › Clips & Hotkeys › **Delete old clips** (not tested yet on a real desktop).
+
+It is off by default. Set an age in days, a total size in GB, or both. Before it turns on, Nyxov shows the number, the size and the oldest of the clips that would go. After each saved clip it then moves old ones to the Trash, the oldest first, at most 50 at a time.
+
+- **What stays:** clips with a star, clips you edited or renamed, shrunk files, full recordings, clips of the last 24 hours, a clip that is open, and every file that Nyxov did not save as a clip. They do not count toward the size either, except clips of the last 24 hours and an open one.
+- **Copied, restored and backed-up clips** stay for 24 hours, also when their date is old. After that the limits count again, so give a clip a star if you take it back from the Trash and want to keep it.
+- **The Trash still uses disk space** until you empty it.
+- Nyxov deletes nothing when it cannot read your stars or the clip folder, or when the drive has no Trash that you can write to.
+- Not in the Flatpak and not on Windows.
 
 ### How long is the replay?
 

@@ -31,6 +31,10 @@ impl Stage {
         };
         self.decoder = Some(Decoder::open(clip.path.clone(), max, self.generation));
         self.picture_px = max;
+        #[cfg(target_os = "linux")]
+        {
+            self._held = std::fs::File::open(&clip.path).ok();
+        }
         self.editor = Some(self.new_editor(&clip.path, cx));
         self.editor_seq += 1;
         self.clip = Some(clip);
@@ -334,6 +338,10 @@ impl Stage {
         // the CUDA context, and with it 80 MiB and the higher GPU clocks.
         self.screen = Rc::default();
         self.clip = None;
+        #[cfg(target_os = "linux")]
+        {
+            self._held = None;
+        }
         self.editor = None;
         // The strip leaves without a hover-out event.
         self.handle_hover = None;

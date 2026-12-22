@@ -124,10 +124,16 @@ impl Setup {
     /// Remove Nyxov from this PC.
     fn confirm_dialog(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
         let confirm = self.confirm.clone()?;
-        let (title, body, yes): (_, SharedString, _) = match &confirm {
+        let ready = confirm != Confirm::AutoDelete || matches!(self.cleanup, Some(Ok(_)));
+        let (title, body, yes) = match &confirm {
+            Confirm::AutoDelete => (
+                t("Delete old clips"),
+                self.auto_delete_preview(look),
+                t("Turn on"),
+            ),
             Confirm::ResetAll => (
                 t("Reset all settings?"),
-                t("Every setting goes back to its default and the daemon restarts. Your clips and the clip folder stay.").into(),
+                t("Every setting goes back to its default and the daemon restarts. Your clips and the clip folder stay.").into_any_element(),
                 t("Reset all"),
             ),
             Confirm::Uninstall(image) => {
@@ -144,7 +150,7 @@ impl Setup {
                             &config_dir,
                         ],
                     )
-                    .into(),
+                    .into_any_element(),
                     t("Remove Nyxov"),
                 )
             }
@@ -165,8 +171,13 @@ impl Setup {
                 Button::new("confirm-yes")
                     .danger()
                     .label(yes)
+                    .disabled(!ready)
                     .on_click(cx.listener(move |this, _, _, cx| match confirm.clone() {
                         Confirm::ResetAll => this.reset_all(cx),
+                        Confirm::AutoDelete => {
+                            this.confirm = None;
+                            this.edit(cx, |c| c.auto_delete = true);
+                        }
                         #[cfg(not(target_os = "windows"))]
                         Confirm::Uninstall(image) => this.uninstall(image, cx),
                         #[cfg(target_os = "windows")]

@@ -164,6 +164,9 @@ pub fn reset_recommended(category: Category, config: &mut Config) {
             config.notify = d.notify;
             config.notify_warnings = d.notify_warnings;
             config.organize_by_game = d.organize_by_game;
+            config.auto_delete = d.auto_delete;
+            config.auto_delete_days = d.auto_delete_days;
+            config.auto_delete_gb = d.auto_delete_gb;
             config.hotkey = HotkeyConfig::default();
         }
         Category::App | Category::System => {}

@@ -29,6 +29,7 @@ use gpui_kit::{
     NavigationDirection, ParentElement, PathPromptOptions, Render, SharedString, Stateful,
     StatefulInteractiveElement, Styled, Subscription, Task, Window, WindowAppearance, div,
 };
+use nyxov_core::cleanup::Clip;
 use nyxov_core::gpu::PciGpu;
 use nyxov_core::hotkey::Hotkey;
 use nyxov_core::ipc::{self, DaemonInfo, HotkeyBackend};
@@ -98,6 +99,9 @@ pub enum SetupEvent {
     CloseAction(Option<CloseAction>),
     /// The user selected a microphone device. `ui.toml` keeps it.
     MicDevice(Option<String>),
+    /// The confirm of "Delete old clips" opened: write `ui.toml`, then call
+    /// `look_for_old_clips`.
+    AutoDeleteAsked,
     /// Ask the daemon to open the Wayland GlobalShortcuts picker.
     ConfigureShortcuts,
     /// Check for a new release now.
@@ -217,6 +221,8 @@ pub(super) enum KeyTarget {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Confirm {
     ResetAll,
+    /// Turn on "Delete old clips", after a look at what it deletes.
+    AutoDelete,
     /// Remove the AppImage at this path (Linux).
     #[cfg_attr(windows, allow(dead_code))]
     Uninstall(PathBuf),
@@ -251,10 +257,13 @@ enum Num {
     Fps,
     /// The clip length of the short save key.
     SaveLast,
+    /// The limits of "Delete old clips".
+    DeleteDays,
+    DeleteGb,
 }
 
 impl Num {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 9] = [
         Self::Quality,
         Self::Bitrate,
         Self::BFrames,
@@ -262,11 +271,16 @@ impl Num {
         Self::Buffer,
         Self::Fps,
         Self::SaveLast,
+        Self::DeleteDays,
+        Self::DeleteGb,
     ];
 
     /// True for the fields in the Advanced drawer.
     fn advanced(self) -> bool {
-        !matches!(self, Self::Buffer | Self::Fps | Self::SaveLast)
+        !matches!(
+            self,
+            Self::Buffer | Self::Fps | Self::SaveLast | Self::DeleteDays | Self::DeleteGb
+        )
     }
 
     /// Read the field text. Empty means "use the profile value".
@@ -296,6 +310,8 @@ impl Num {
                 let r = nyxov_core::config::BUFFER_SECONDS;
                 (*r.start(), *r.end())
             }
+            Self::DeleteDays => (1, 3650),
+            Self::DeleteGb => (1, 100_000),
         }
     }
 
@@ -308,6 +324,8 @@ impl Num {
             Self::Buffer => c.buffer_seconds,
             Self::Fps => c.encode.fps,
             Self::SaveLast => Some(c.hotkey.save_last_seconds),
+            Self::DeleteDays => c.auto_delete_days,
+            Self::DeleteGb => c.auto_delete_gb,
         }
     }
 
@@ -323,6 +341,8 @@ impl Num {
                 c.hotkey.save_last_seconds =
                     v.unwrap_or(nyxov_core::HotkeyConfig::default().save_last_seconds);
             }
+            Self::DeleteDays => c.auto_delete_days = v,
+            Self::DeleteGb => c.auto_delete_gb = v,
         }
     }
 }
@@ -431,6 +451,10 @@ pub struct Setup {
     diagnostics_error: Option<String>,
     diagnostics_task: Option<Task<()>>,
     confirm: Option<Confirm>,
+    /// What "Delete old clips" would delete now, for its confirm. `None`
+    /// while the task looks.
+    cleanup: Option<Result<Vec<Clip>, String>>,
+    cleanup_task: Option<Task<()>>,
     #[cfg_attr(windows, allow(dead_code))]
     uninstall_error: Option<String>,
     save_error: Option<String>,
@@ -586,6 +610,8 @@ impl Setup {
             diagnostics_error: None,
             diagnostics_task: None,
             confirm: None,
+            cleanup: None,
+            cleanup_task: None,
             uninstall_error: None,
             save_error: None,
             advanced: false,
@@ -606,6 +632,17 @@ impl Setup {
 
     pub fn draft(&self) -> &Config {
         &self.draft
+    }
+
+    /// Set the answer of the confirm of "Delete old clips" (tests).
+    pub fn set_cleanup_preview(&mut self, clips: Vec<Clip>, cx: &mut Context<Self>) {
+        self.cleanup = Some(Ok(clips));
+        cx.notify();
+    }
+
+    /// What "Delete old clips" found for its confirm.
+    pub fn cleanup_preview(&self) -> Option<&Result<Vec<Clip>, String>> {
+        self.cleanup.as_ref()
     }
 
     /// True when the draft differs from the file, or a field holds text
@@ -788,7 +825,13 @@ impl Setup {
     }
 
     fn edit(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Config)) {
+        let scope = |c: &Config| (c.save_dir.clone(), c.organize_by_game, c.cleanup_limits());
+        let before = scope(&self.draft);
         f(&mut self.draft);
+        // The user saw the list of other clips: ask again.
+        if scope(&self.draft) != before {
+            self.draft.auto_delete = false;
+        }
         self.save_error = None;
         cx.notify();
     }

@@ -22,6 +22,7 @@ tempfile = "3"
 jiff = "1"
 crossbeam-channel = "0.5"
 log = "0.4"
+trash = "5"
 nyxov-core = { path = "crates/nyxov-core" }
 nyxov-capture = { path = "crates/nyxov-capture" }
 nyxov-audio = { path = "crates/nyxov-audio" }

@@ -33,6 +33,7 @@ png = "0.18"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 signal-hook.workspace = true
+trash.workspace = true
 # The activation token of a tray click. The copy and features `tray-icon` uses.
 ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
 notify-rust = { version = "4.19", default-features = false, features = ["z"] }

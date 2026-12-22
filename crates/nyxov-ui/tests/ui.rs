@@ -533,6 +533,10 @@ fn test_clip(path: &Path, secs: u32, sound: bool) {
         ost.set_parameters(&enc);
         (enc, ost.index())
     });
+    // The mark of a saved clip (an MKV keeps it).
+    let mut meta = ff::Dictionary::new();
+    meta.set("nyxov_version", "test");
+    octx.set_metadata(meta);
     octx.write_header().unwrap();
     let ost_tb = octx.stream(index).unwrap().time_base();
     let drain = |enc: &mut ff::encoder::Video, octx: &mut ff::format::context::Output| {
@@ -1720,6 +1724,90 @@ async fn saving_card_phase_3_3_keys_round_trip(cx: &mut TestAppContext) {
         nyxov_core::HotkeyConfig::default().toggle_recording
     );
     cx.update(|cx| assert!(app.read(cx).config().save_cue));
+}
+
+/// "Delete old clips" turns on only from the list of what goes, and a new
+/// limit turns it off again.
+#[cfg(target_os = "linux")]
+#[gpui_kit::test]
+async fn delete_old_clips_shows_the_list_before_it_turns_on(cx: &mut TestAppContext) {
+    // Num::DeleteDays is the field with index 7.
+    let field = ("num-input", 7usize);
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(90 * 24 * 3600);
+    for name in [
+        "Nyxov_2026-03-07_09-05-01.mkv",
+        "Nyxov_2026-03-07_09-05-02.mkv",
+    ] {
+        let path = dir.path().join(name);
+        video_clip(&path, 1);
+        let file = std::fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(old).unwrap();
+    }
+    let ui_toml = cache.path().join("ui.toml");
+    let mut opts = options(dir.path(), cache.path());
+    opts.prefs_path = Some(ui_toml.clone());
+    opts.prefs.starred = ["Nyxov_2026-03-07_09-05-02.mkv".to_string()].into();
+    opts.config.save_dir = dir.path().to_path_buf();
+    let (handle, app) = open(opts, cx).await;
+    let draft = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let setup = app.read(cx).setup().expect("Settings").read(cx);
+            (setup.draft().auto_delete, setup.draft().auto_delete_days)
+        })
+    };
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-,", cx);
+        window.render_frame(cx);
+        window.click(("settings-category", 2usize), cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("auto-delete").disabled(), Some(true));
+        retype(window, field, "30", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("auto-delete", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("confirm-yes").disabled(), Some(true));
+    })
+    .unwrap();
+    assert_eq!(draft(cx), (false, Some(30)));
+    cx.run_until_parked();
+    // The stars are in the file before the switch turns on.
+    assert_eq!(Prefs::load(&ui_toml).starred.len(), 1);
+    // The files are new on this disk, so nothing goes yet: their ctime
+    // cannot be set. The list comes from the test.
+    cx.update(|cx| {
+        let setup = app.read(cx).setup().cloned().expect("Settings");
+        assert_eq!(setup.read(cx).cleanup_preview(), Some(&Ok(Vec::new())));
+        let clip = nyxov_core::cleanup::Clip {
+            path: dir.path().join("Nyxov_2026-03-07_09-05-01.mkv"),
+            bytes: 1_000_000,
+            modified: old,
+            changed: old,
+            starred: false,
+        };
+        setup.update(cx, |s, cx| s.set_cleanup_preview(vec![clip], cx));
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("auto-delete-list").visible());
+        window.click("confirm-yes", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    assert_eq!(draft(cx), (true, Some(30)));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        retype(window, field, "3", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(draft(cx), (false, Some(3)));
 }
 
 #[gpui_kit::test]
@@ -3802,6 +3890,13 @@ async fn in_app_shortcuts_rebind_and_revert(cx: &mut TestAppContext) {
     let (handle, app) = recording_settings(dir.path(), cache.path(), cx).await;
     cx.update_window(handle, |_, window, cx| {
         click_category(window, Category::Clips, cx);
+        // The shortcuts start below the fold.
+        window.scroll(
+            "settings-content",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-300.))),
+            cx,
+        );
+        window.render_frame(cx);
         // Play / Pause is the first shortcut.
         window.click(("shortcut", 0usize), cx);
         window.render_frame(cx);

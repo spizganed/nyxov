@@ -54,6 +54,17 @@ pub fn open_local<P: AsRef<std::path::Path> + ?Sized>(
     ffmpeg_next::format::input_with_dictionary(path, options)
 }
 
+/// The `game` tag ("" without one) of a clip that the daemon saved from the
+/// replay buffer. `None` for every other file: only a saved clip has the
+/// `nyxov_version` tag, a full recording and an edited or shrunk file do not.
+pub fn saved_clip_game(path: &std::path::Path) -> Option<String> {
+    init().ok()?;
+    let ictx = open_local(path).ok()?;
+    let tags = ictx.metadata();
+    tags.get("nyxov_version")?;
+    Some(tags.get("game").unwrap_or_default().trim().to_string())
+}
+
 /// The libavcodec version Nyxov runs with: `major.minor.micro`.
 pub fn avcodec_version() -> String {
     let v = ffmpeg_next::codec::version();

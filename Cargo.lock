@@ -5210,6 +5210,7 @@ dependencies = [
  "serde_json",
  "signal-hook",
  "tempfile",
+ "trash",
  "tray-icon",
  "windows 0.62.2",
  "x11rb",

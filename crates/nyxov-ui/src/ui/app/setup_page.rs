@@ -1,5 +1,7 @@
 //! The wizard and the settings page, and what a changed setting applies.
 
+use nyxov_core::cleanup::Cleanup;
+
 use super::*;
 
 impl NyxovApp {
@@ -130,6 +132,17 @@ impl NyxovApp {
                 self.prefs.mic_device = device;
                 self.save_prefs();
             }
+            SetupEvent::AutoDeleteAsked => {
+                // The daemon reads the stars from this file.
+                let ui_toml = match (self.try_save_prefs(), &self.opts.prefs_path) {
+                    (Ok(()), Some(path)) => Ok(path.clone()),
+                    (Ok(()), None) => Err("no star list".to_string()),
+                    (Err(e), _) => Err(e.to_string()),
+                };
+                if let Some(setup) = &self.setup {
+                    setup.update(cx, |s, cx| s.look_for_old_clips(ui_toml, cx));
+                }
+            }
             SetupEvent::ConfigureShortcuts => {
                 let socket = self.opts.socket.clone();
                 cx.spawn(async move |this, cx| {
@@ -217,7 +230,12 @@ impl NyxovApp {
         self.opts.hotkey = config.hotkey.save_clip.clone();
         // A config that failed to load says nothing about what the daemon runs.
         let restart = self.opts.config_error.is_some() || self.opts.config.restart_needed(&config);
-        let live = Request::SetLive(config.live());
+        let mut live = config.live();
+        live.cleanup = live.cleanup.and_then(|c| {
+            let ui_toml = self.opts.prefs_path.clone()?;
+            Some(Cleanup { ui_toml, ..c })
+        });
+        let live = Request::SetLive(live);
         self.opts.config = config;
         self.opts.config_error = None;
         self.rescan(cx);

@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use toml_edit::{DocumentMut, Item, Table};
 
+use crate::cleanup::{Cleanup, Limits};
 use crate::profile::Recommended;
 
 /// What the daemon captures, and when.
@@ -321,6 +322,14 @@ pub struct Config {
     /// Pause the replay buffer while the session is locked or (Linux) the
     /// desktop reports idle. A full recording keeps it running.
     pub pause_when_locked: bool,
+    /// Move old clips to the Trash after a save, by the limits below. Linux
+    /// only. See [`crate::cleanup`].
+    pub auto_delete: bool,
+    /// Clips older than this many days go. Empty or 0: no age limit.
+    pub auto_delete_days: Option<u32>,
+    /// The oldest clips go while all clips are over this many GB. Empty or
+    /// 0: no size limit.
+    pub auto_delete_gb: Option<u32>,
     /// Profile generation to use (for example `turing`). Empty: probe.
     pub profile: Option<String>,
     /// The GPU that encodes: `auto` (the default), `igpu`, or a PCI ID
@@ -355,6 +364,8 @@ pub struct LiveSettings {
     pub notify: bool,
     pub notify_warnings: bool,
     pub pause_when_locked: bool,
+    /// `auto_delete`, `None` while it is off.
+    pub cleanup: Option<Cleanup>,
 }
 
 /// The `[debug]` table. A key that is not set changes nothing.
@@ -404,6 +415,9 @@ impl Default for Config {
             notify: false,
             notify_warnings: true,
             pause_when_locked: false,
+            auto_delete: false,
+            auto_delete_days: None,
+            auto_delete_gb: None,
             profile: None,
             gpu: None,
             buffer_seconds: None,
@@ -447,7 +461,7 @@ impl std::error::Error for ConfigError {}
 impl Config {
     /// True when `new` changes a setting that only a restart of the daemon
     /// applies. The save folder, `organize_by_game`, the container, the
-    /// sounds, the notifications and `pause_when_locked` apply live
+    /// sounds, the notifications, `pause_when_locked` and `auto_delete` apply live
     /// (`Request::SetLive`).
     pub fn restart_needed(&self, new: &Config) -> bool {
         let live = Config {
@@ -461,6 +475,9 @@ impl Config {
             notify: self.notify,
             notify_warnings: self.notify_warnings,
             pause_when_locked: self.pause_when_locked,
+            auto_delete: self.auto_delete,
+            auto_delete_days: self.auto_delete_days,
+            auto_delete_gb: self.auto_delete_gb,
             ..new.clone()
         };
         live != *self
@@ -479,6 +496,19 @@ impl Config {
             notify: self.notify,
             notify_warnings: self.notify_warnings,
             pause_when_locked: self.pause_when_locked,
+            // The UI puts its own `ui.toml` in.
+            cleanup: self.auto_delete.then(|| Cleanup {
+                limits: self.cleanup_limits(),
+                ui_toml: ui_path(),
+            }),
+        }
+    }
+
+    /// The limits of `auto_delete`, also while it is off.
+    pub fn cleanup_limits(&self) -> Limits {
+        Limits {
+            days: self.auto_delete_days,
+            gb: self.auto_delete_gb,
         }
     }
 
@@ -641,6 +671,9 @@ fn known_keys(table: &str) -> &'static [&'static str] {
             "notify",
             "notify_warnings",
             "pause_when_locked",
+            "auto_delete",
+            "auto_delete_days",
+            "auto_delete_gb",
             "profile",
             "gpu",
             "buffer_seconds",
@@ -877,6 +910,71 @@ pub fn clip_file_name(time: &jiff::civil::DateTime, container: ContainerKind) ->
     )
 }
 
+/// True for a name that [`reserve_clip_path`] gives. A renamed, shrunk or
+/// exported clip has another name.
+pub fn is_clip_name(name: &str) -> bool {
+    [ContainerKind::Mkv, ContainerKind::Mp4].iter().any(|c| {
+        let ext = format!(".{}", c.extension());
+        let Some(stem) = name.strip_suffix(&ext) else {
+            return false;
+        };
+        // `Nyxov_YYYY-MM-DD_HH-MM-SS`, then `_2`, `_3`, ... or nothing.
+        let Some((base, n)) = stem.split_at_checked(25) else {
+            return false;
+        };
+        let numbered = n
+            .strip_prefix('_')
+            .and_then(|n| n.parse::<u32>().ok())
+            .is_some_and(|v| v >= 2 && n == format!("_{v}"));
+        (n.is_empty() || numbered)
+            && jiff::civil::DateTime::strptime("Nyxov_%Y-%m-%d_%H-%M-%S", base)
+                .is_ok_and(|t| clip_file_name(&t, *c) == format!("{base}{ext}"))
+    })
+}
+
+/// `name` as a folder name that is valid on Windows and Linux: characters
+/// that Windows forbids become spaces, leading dots and trailing dots and
+/// spaces go, a reserved device name (`CON`, `COM1`, ...) gets a `_`, and
+/// the length is capped. An empty result is `Desktop`.
+pub fn folder_name(name: &str) -> String {
+    const RESERVED: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
+    let cleaned: String = name
+        .chars()
+        .map(|c| {
+            if c.is_control() || "<>:\"/\\|?*".contains(c) {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    let joined: String = cleaned
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(64)
+        .collect();
+    let mut out = joined
+        .trim_start_matches('.')
+        .trim_end_matches(['.', ' '])
+        .trim()
+        .to_string();
+    let stem = out.split('.').next().unwrap_or("").to_ascii_uppercase();
+    let device = |p: &str| {
+        stem.strip_prefix(p)
+            .is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit())
+    };
+    if RESERVED.contains(&stem.as_str()) || device("COM") || device("LPT") {
+        out.insert(stem.len(), '_');
+    }
+    if out.is_empty() {
+        "Desktop".into()
+    } else {
+        out
+    }
+}
+
 /// The bytes that this user can still write in the folder `dir`. `None` when
 /// the system does not tell. Can be slow on a network drive.
 pub fn free_space(dir: &Path) -> Option<u64> {
@@ -995,6 +1093,9 @@ mod tests {
             notify: !old.notify,
             notify_warnings: !old.notify_warnings,
             pause_when_locked: !old.pause_when_locked,
+            auto_delete: !old.auto_delete,
+            auto_delete_days: Some(30),
+            auto_delete_gb: Some(100),
             ..old.clone()
         };
         assert!(!old.restart_needed(&live));
@@ -1259,6 +1360,9 @@ mod tests {
             notify: true,
             notify_warnings: false,
             pause_when_locked: true,
+            auto_delete: true,
+            auto_delete_days: Some(30),
+            auto_delete_gb: Some(100),
             profile: Some("turing".into()),
             gpu: Some("igpu".into()),
             buffer_seconds: Some(45),
@@ -1487,6 +1591,54 @@ mod tests {
         assert_eq!(
             clip_file_name(&t, ContainerKind::Mp4),
             "Nyxov_2026-03-07_09-05-02.mp4"
+        );
+    }
+
+    #[test]
+    fn only_names_of_saved_clips_match() {
+        let t = jiff::civil::date(2026, 3, 7).at(9, 5, 2, 0);
+        for c in [ContainerKind::Mkv, ContainerKind::Mp4] {
+            assert!(is_clip_name(&clip_file_name(&t, c)));
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        for _ in 0..3 {
+            let path = reserve_clip_path(tmp.path(), ContainerKind::Mp4).unwrap();
+            assert!(is_clip_name(path.file_name().unwrap().to_str().unwrap()));
+        }
+        assert!(is_clip_name("Nyxov_2026-03-07_09-05-02_12.mkv"));
+        for other in [
+            "Edit of Nyxov_2026-03-07_09-05-02.mp4",
+            "Nyxov_2026-03-07_09-05-02_20mb.mp4",
+            "Nyxov_2026-03-07_09-05-02_edit.mp4",
+            "Nyxov_2026-03-07_09-05-02_1.mp4",
+            "Nyxov_2026-03-07_09-05-02_02.mp4",
+            "Nyxov_2026-03-07_09-05-02_.mp4",
+            "Nyxov_2026-03-07_09-05-02 ace.mp4",
+            "Nyxov_2026-13-07_09-05-02.mp4",
+            "Nyxov_2026-03-07.mp4",
+            "Nyxov_2026-03-07_09-05-02.webm",
+            "Nyxov_2026-03-07_09-05-02.MP4",
+            "Nyxov_2026-03-07_09-05-02.track3.mka",
+            ".part-Nyxov_2026-03-07_09-05-02.mp4",
+            "Nyxov_2026-03-07_09-05-0é.mp4",
+            "Nyxov_.mp4",
+            ".mp4",
+        ] {
+            assert!(!is_clip_name(other), "{other}");
+        }
+    }
+
+    #[test]
+    fn auto_delete_is_off_and_sends_no_limits_while_off() {
+        let mut c = Config::from_toml("auto_delete_days = 30\nauto_delete_gb = 100").unwrap();
+        assert!(!c.auto_delete && !Config::default().auto_delete);
+        assert_eq!(c.live().cleanup, None);
+        c.auto_delete = true;
+        let live = c.live().cleanup.unwrap();
+        assert_eq!((live.limits, live.ui_toml), (c.cleanup_limits(), ui_path()));
+        assert_eq!(
+            (c.cleanup_limits().days, c.cleanup_limits().gb),
+            (Some(30), Some(100))
         );
     }
 

@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::allowlist;
+pub use nyxov_core::config::folder_name;
 
 /// Normalize an app or binary name for audio routing rules.
 pub fn normalize_app_name(name: &str) -> String {
@@ -215,49 +216,6 @@ pub fn game_name(exe: &str) -> Option<String> {
         .unwrap_or_else(|| nyxov_audio::rules::clean_label(exe));
     let nyxov = name.to_ascii_lowercase().starts_with("nyxov");
     (!name.is_empty() && !nyxov).then_some(name)
-}
-
-/// `name` as a folder name that is valid on Windows and Linux: characters
-/// that Windows forbids become spaces, leading dots and trailing dots and
-/// spaces go, a reserved device name (`CON`, `COM1`, ...) gets a `_`, and
-/// the length is capped. An empty result is `Desktop`.
-pub fn folder_name(name: &str) -> String {
-    const RESERVED: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
-    let cleaned: String = name
-        .chars()
-        .map(|c| {
-            if c.is_control() || "<>:\"/\\|?*".contains(c) {
-                ' '
-            } else {
-                c
-            }
-        })
-        .collect();
-    let joined: String = cleaned
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(64)
-        .collect();
-    let mut out = joined
-        .trim_start_matches('.')
-        .trim_end_matches(['.', ' '])
-        .trim()
-        .to_string();
-    let stem = out.split('.').next().unwrap_or("").to_ascii_uppercase();
-    let device = |p: &str| {
-        stem.strip_prefix(p)
-            .is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit())
-    };
-    if RESERVED.contains(&stem.as_str()) || device("COM") || device("LPT") {
-        out.insert(stem.len(), '_');
-    }
-    if out.is_empty() {
-        "Desktop".into()
-    } else {
-        out
-    }
 }
 
 /// The exe file name of the foreground window's process.

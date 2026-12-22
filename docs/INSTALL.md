@@ -167,6 +167,9 @@ key_cue = true             # sounds of the pause and record keys
 notify = false             # notification for each saved clip
 notify_warnings = true     # notification when recording stops, a clip fails or the disk is almost full
 # pause_when_locked = true # optional: pause the buffer while the session is locked or (Linux) idle
+# auto_delete = true       # optional, Linux: move old saved clips to the Trash after a save (default false, not tested yet on a real desktop)
+# auto_delete_days = 30    # clips older than this many days
+# auto_delete_gb = 100     # the oldest clips while all saved clips are over this size
 # profile = "turing"       # optional: override auto-detected GPU profile generation
 # buffer_seconds = 120     # optional: defaults to the GPU profile's recommended length
 
