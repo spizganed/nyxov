@@ -62,7 +62,7 @@ impl Setup {
         }
         rows.push(self.review_row(look, cx));
         // Windows can delete for good on a drive without a Recycle Bin, and
-        // a Flatpak app has no way to the Trash of the desktop.
+        // the daemon cannot use the Trash from a Flatpak.
         if cfg!(target_os = "linux") && self.opts.install != InstallKind::Flatpak {
             rows.extend(self.auto_delete_rows(look, cx));
         }

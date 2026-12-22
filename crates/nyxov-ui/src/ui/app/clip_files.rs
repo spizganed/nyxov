@@ -232,7 +232,9 @@ impl NyxovApp {
                 None => self.leave_clip(cx),
             }
         }
-        self.show_toast(false, t("Clip moved to Trash"), Some(vec![path]), cx);
+        // The Trash portal cannot restore, so a Flatpak offers no Undo.
+        let undo = (!crate::update::in_flatpak()).then(|| vec![path]);
+        self.show_toast(false, t("Clip moved to Trash"), undo, cx);
         self.rescan(cx);
     }
 
@@ -575,8 +577,9 @@ impl NyxovApp {
                     (1, _) => tf("{0} clip could not be deleted", &[&failed]),
                     _ => tf("{0} clips could not be deleted", &[&failed]),
                 };
-                let undo = Some(deleted).filter(|d| !d.is_empty());
-                if failed > 0 || undo.is_some() {
+                let any = !deleted.is_empty();
+                let undo = Some(deleted).filter(|_| any && !crate::update::in_flatpak());
+                if failed > 0 || any {
                     this.show_toast(failed > 0, text, undo, cx);
                 }
                 this.rescan(cx);

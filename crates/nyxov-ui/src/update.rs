@@ -104,6 +104,11 @@ pub struct Probe {
     pub windows_uninstaller: bool,
 }
 
+/// True inside a Flatpak sandbox.
+pub fn in_flatpak() -> bool {
+    std::env::var_os("FLATPAK_ID").is_some() || Path::new("/.flatpak-info").exists()
+}
+
 impl Probe {
     pub fn here() -> Self {
         let exe_dir = std::env::current_exe()
@@ -125,8 +130,7 @@ impl Probe {
             appimage: std::env::var_os("APPIMAGE")
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from),
-            flatpak: std::env::var_os("FLATPAK_ID").is_some()
-                || Path::new("/.flatpak-info").exists(),
+            flatpak: in_flatpak(),
             tarball_mark: exe_dir.join(TARBALL_MARK).is_file(),
             windows_uninstaller,
             exe_dir,
