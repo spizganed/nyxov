@@ -97,9 +97,19 @@ impl NyxovApp {
         }));
     }
 
+    /// The Restart button: it asks first while a job runs.
+    pub(super) fn restart(&mut self, cx: &mut Context<Self>) {
+        if self.stage.read(cx).job_source().is_some() {
+            self.job_dialog = Some(JobStop::Restart);
+            cx.notify();
+        } else {
+            self.restart_now(cx);
+        }
+    }
+
     /// Start the new UI, ask a running daemon to restart (it then runs the
     /// new binary) and close this window.
-    pub(super) fn restart(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn restart_now(&mut self, cx: &mut Context<Self>) {
         let Some(program) = self.opts.install.restart_program() else {
             return;
         };

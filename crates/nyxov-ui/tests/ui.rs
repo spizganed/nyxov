@@ -4092,6 +4092,43 @@ async fn an_appimage_installs_the_release_and_offers_a_restart(cx: &mut TestAppC
     assert_eq!(std::fs::read(&target).unwrap(), b"new image");
 }
 
+/// Restart stops the job too: it asks like the close of the window.
+#[gpui_kit::test]
+async fn a_restart_asks_while_a_job_runs(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    video_clip(&dir.path().join("clip.mkv"), 1);
+    let target = cache.path().join("Nyxov.AppImage");
+    std::fs::write(&target, "old image").unwrap();
+    let mut opts = options(dir.path(), cache.path());
+    opts.install = InstallKind::AppImage(target);
+    opts.prefs.updates = UpdateMode::Auto;
+    opts.update_api = Some(fake_github(b"new image"));
+    let (handle, app) = open_clip_with(opts, cx).await;
+    wait_for(cx, handle, &app, "the install", |app, _| {
+        matches!(app.update_state(), UpdateState::Ready(_))
+    });
+    let stage = cx.update(|cx| app.read(cx).stage().clone());
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.on_daemon(DaemonState::Running(running()), cx)
+        });
+        stage.update(cx, |s, cx| s.start_shrink(20, cx));
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("update-restart", cx);
+        window.render_frame(cx);
+        assert!(window.find("job-close-dialog").visible());
+        window.click("job-close-cancel", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("job-close-dialog").is_none());
+        assert!(stage.read(cx).job_source().is_some());
+    })
+    .unwrap();
+}
+
 #[gpui_kit::test]
 async fn auto_mode_installs_without_a_click(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();

@@ -101,6 +101,14 @@ pub enum TopBar {
     Minimal,
 }
 
+/// What the user asked for while a job runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum JobStop {
+    Close,
+    /// Restart into the installed update.
+    Restart,
+}
+
 /// Library load state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Library {
@@ -226,8 +234,8 @@ pub struct NyxovApp {
     close_dialog: bool,
     /// "Remember my choice" in the close dialog.
     close_remember: bool,
-    /// Ask before a close that stops the running job.
-    job_dialog: bool,
+    /// Ask before a close or a restart that stops the running job.
+    job_dialog: Option<JobStop>,
     /// Show the Shortcuts & Help dialog.
     help_open: bool,
     /// The focus of the last frame, and whether a key moved it there. Then a
@@ -600,7 +608,7 @@ impl NyxovApp {
             toast_when_up: false,
             close_dialog: false,
             close_remember: false,
-            job_dialog: false,
+            job_dialog: None,
             help_open: false,
             focused: None,
             focus_by_key: false,
@@ -1147,7 +1155,7 @@ impl NyxovApp {
     /// The dialog on top, by its element id. While one is open, the keys of
     /// the page do nothing (`KEYS`).
     fn top_dialog(&self, cx: &App) -> Option<&'static str> {
-        if self.job_dialog {
+        if self.job_dialog.is_some() {
             Some("job-close-dialog")
         } else if self.close_dialog {
             Some("close-dialog")
@@ -1167,7 +1175,7 @@ impl NyxovApp {
     /// Escape: close the top dialog, leave full screen, else close the rename field, else the popover or message of the
     /// stage, else leave the clip. On the Library page it does nothing.
     fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.job_dialog {
+        if self.job_dialog.is_some() {
             self.hide_job_dialog(cx);
             return;
         }
@@ -1606,7 +1614,7 @@ impl Render for NyxovApp {
             .on_action(cx.listener(|this, _: &Quit, _, cx| {
                 // Without a job the app-wide handler quits.
                 if this.stage.read(cx).job_source().is_some() {
-                    this.job_dialog = true;
+                    this.job_dialog = Some(JobStop::Close);
                     cx.notify();
                 } else {
                     cx.propagate();

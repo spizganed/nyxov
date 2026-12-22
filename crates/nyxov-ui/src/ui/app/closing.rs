@@ -11,7 +11,7 @@ impl NyxovApp {
             return true;
         }
         if self.stage.read(cx).job_source().is_some() {
-            self.job_dialog = true;
+            self.job_dialog = Some(JobStop::Close);
             cx.notify();
             return false;
         }
@@ -41,19 +41,17 @@ impl NyxovApp {
     }
 
     pub(super) fn hide_job_dialog(&mut self, cx: &mut Context<Self>) {
-        self.job_dialog = false;
+        self.job_dialog = None;
         cx.notify();
     }
 
-    /// The dialog before a close that stops a running save, shrink or upload.
+    /// The dialog before a close or a restart that stops a running save, shrink or upload.
     pub(super) fn render_job_dialog(
         &self,
         look: &Look,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !self.job_dialog {
-            return None;
-        }
+        let stop = self.job_dialog?;
         let footer = h_flex()
             .child(
                 Button::new("job-close-cancel")
@@ -67,9 +65,11 @@ impl NyxovApp {
                 Button::new("job-close-confirm")
                     .danger()
                     .label(t("Close"))
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, _, cx| {
                         this.hide_job_dialog(cx);
-                        if this.apply_close_action(cx) {
+                        if stop == JobStop::Restart {
+                            this.restart_now(cx);
+                        } else if this.apply_close_action(cx) {
                             this.force_close = true;
                             cx.quit();
                         }
