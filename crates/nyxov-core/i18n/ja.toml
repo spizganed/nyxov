@@ -726,3 +726,5 @@
 "Full GPU speed (NVIDIA)" = "GPU フルスピード (NVIDIA)"
 "Keeps your NVIDIA card at full memory speed while recording, for a few more FPS in games." = "録画中も NVIDIA カードのメモリ速度を最大に保ち、ゲームの FPS を少し上げます。"
 "A save, shrink or upload is still running. Closing stops it, and its result is lost." = "保存、圧縮、アップロードのいずれかがまだ実行中です。閉じると中止され、結果は失われます。"
+"Nothing is being recorded. Nyxov keeps trying. Run nyxov doctor to find the cause." = "現在、何も録画されていません。Nyxov は再試行を続けます。原因を調べるには nyxov doctor を実行してください。"
+"Nothing is being recorded until this is fixed: {0}" = "この問題が解決するまで何も録画されません: {0}"

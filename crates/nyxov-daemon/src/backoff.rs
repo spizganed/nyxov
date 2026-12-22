@@ -6,6 +6,10 @@ use std::time::{Duration, Instant};
 const FIRST: Duration = Duration::from_secs(2);
 /// The delay never grows past this.
 const MAX: Duration = Duration::from_secs(300);
+/// The failure in a row that [`Backoff::lasting`] reports: about 30 s after
+/// the first one (2 + 4 + 8 + 16 s). A monitor change, a PipeWire restart
+/// and a wake from sleep are over by then.
+const LASTING: u32 = 5;
 
 /// Exponential backoff. Each failure doubles the delay. Only
 /// [`Backoff::reset`] (the pipeline made output, or the user resumed)
@@ -30,6 +34,19 @@ impl Backoff {
     /// True when a new try may start at `now`.
     pub fn ready(&self, now: Instant) -> bool {
         self.retry_at.is_none_or(|t| now >= t)
+    }
+
+    /// True after exactly [`LASTING`] failures in a row: the trouble does not
+    /// end by itself. Ask after each [`Backoff::fail`]: it is true once until
+    /// the next [`Backoff::reset`].
+    pub fn lasting(&self) -> bool {
+        self.failures == LASTING
+    }
+
+    /// Make the next try due now.
+    #[cfg(test)]
+    pub fn skip_wait(&mut self) {
+        self.retry_at = None;
     }
 
     pub fn reset(&mut self) {
@@ -59,6 +76,29 @@ mod tests {
         b.fail(t);
         assert!(!b.ready(t + Duration::from_secs(1)));
         assert!(b.ready(t + Duration::from_secs(2)));
+    }
+
+    #[test]
+    fn lasting_once_after_30_s_of_failures() {
+        let mut b = Backoff::default();
+        let t = Instant::now();
+        let mut after = Duration::ZERO;
+        let mut told = Vec::new();
+        for _ in 0..12 {
+            let delay = b.fail(t);
+            if b.lasting() {
+                told.push(after.as_secs());
+            }
+            after += delay;
+        }
+        assert_eq!(told, [30]);
+        b.reset();
+        assert!(!b.lasting());
+        let again = (0..12).filter(|_| {
+            b.fail(t);
+            b.lasting()
+        });
+        assert_eq!(again.count(), 1);
     }
 
     #[test]

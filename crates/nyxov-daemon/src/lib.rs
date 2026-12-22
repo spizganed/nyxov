@@ -25,6 +25,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use nyxov_audio::{AudioScope, RoutingRules};
+use nyxov_core::i18n::{t, tf};
 use nyxov_core::ipc::{
     self, DaemonInfo, HotkeyInfo, IpcListener, IpcStream, RecordAction, Request, Response,
     ShrinkEdit, StatusInfo,
@@ -91,6 +92,9 @@ const JOB_WAIT: Duration = Duration::from_secs(30);
 /// A new pipeline must hold this many seconds (at most) before the start
 /// counts as good. A shorter run that fails keeps the backoff growing.
 const PROVEN_MAX_SECONDS: u32 = 10;
+/// A halt is told to the user after this time. At logout the screen share
+/// can end before the daemon gets its SIGTERM; that stays silent.
+const HALT_GRACE: Duration = Duration::from_secs(5);
 
 /// Daemon start options.
 #[derive(Debug, Clone)]
@@ -354,6 +358,10 @@ struct Inner {
     /// No start until the user resumes, so the dialog does not come back
     /// by itself.
     halted: bool,
+    /// When to tell the user about the halt. `None`: told, or not halted.
+    halt_notice: Option<Instant>,
+    /// The user was told that the config gives no pipeline.
+    spec_told: bool,
 }
 
 /// A kept buffer and the time it was kept.
@@ -363,6 +371,13 @@ struct Retained {
 }
 
 impl Inner {
+    /// No start until the user resumes. The user hears of it after
+    /// [`HALT_GRACE`].
+    fn halt(&mut self, now: Instant) {
+        self.halted = true;
+        self.halt_notice = Some(now + HALT_GRACE);
+    }
+
     /// Keep `h` for clips if it has content. A fresh kept buffer that is
     /// longer than `h` stays: a short failed run must not replace it.
     fn retain(&mut self, h: &BufferHandle, now: Instant, max_age: Duration) {
@@ -469,6 +484,9 @@ pub struct Daemon {
     record_merges: Arc<record::Merges>,
     /// The focused app once per second, for the game of a clip.
     focus: Mutex<focus::FocusRing>,
+    /// The warnings that [`Daemon::warn`] would show.
+    #[cfg(test)]
+    warned: Mutex<Vec<(&'static str, String)>>,
 }
 
 /// Encoded bytes per app audio track in `snap`: the cheapest measure of
@@ -546,6 +564,8 @@ impl Daemon {
             focus: Mutex::new(focus::FocusRing::new(Duration::from_secs(u64::from(
                 *nyxov_core::config::BUFFER_SECONDS.end(),
             )))),
+            #[cfg(test)]
+            warned: Mutex::default(),
         })
     }
 
@@ -670,6 +690,14 @@ impl Daemon {
             s.buffer_seconds.min(PROVEN_MAX_SECONDS)
         });
         g.settle(proven);
+        let quiet = g.paused || g.sleeping || self.stop.load(Ordering::Relaxed);
+        if !quiet && g.halt_notice.is_some_and(|at| Instant::now() >= at) {
+            g.halt_notice = None;
+            self.warn(false, || {
+                let body = t("The screen share was cancelled. Start recording to pick a screen.");
+                (t("Capture stopped"), body.into())
+            });
+        }
         if g.pipeline.as_ref().is_some_and(Pipeline::failed) {
             let p = g.pipeline.take().expect("pipeline");
             g.old_drops += p.drops();
@@ -679,10 +707,11 @@ impl Daemon {
                 log::warn!(
                     "buffer: the screen share was stopped; resume the buffer to share again"
                 );
-                g.halted = true;
+                g.halt(Instant::now());
             } else {
                 let delay = g.backoff.fail(Instant::now());
                 log::warn!("buffer: pipeline failed; next try in {} s", delay.as_secs());
+                self.warn_failing(&g, None);
             }
             drop(g);
             let stopped = p.stop();
@@ -693,8 +722,19 @@ impl Daemon {
             !g.paused && !g.sleeping && g.wanted && !g.halted && !self.stop.load(Ordering::Relaxed);
         match (&g.pipeline, should_run) {
             (None, true) => {
-                let Ok(spec) = &self.spec else {
-                    return;
+                let spec = match &self.spec {
+                    Ok(s) => s,
+                    Err(e) => {
+                        if !std::mem::replace(&mut g.spec_told, true) {
+                            let e = e.clone();
+                            self.warn(false, move || {
+                                let body =
+                                    tf("Nothing is being recorded until this is fixed: {0}", &[&e]);
+                                (t("Capture stopped"), body)
+                            });
+                        }
+                        return;
+                    }
                 };
                 if !g.backoff.ready(Instant::now()) {
                     return;
@@ -712,7 +752,7 @@ impl Daemon {
                     }
                     Err(StartError::Cancelled(e)) => {
                         log::warn!("buffer: {e}; resume the buffer to ask again");
-                        g.halted = true;
+                        g.halt(Instant::now());
                     }
                     Err(StartError::Failed(e)) => {
                         let delay = g.backoff.fail(Instant::now());
@@ -720,6 +760,7 @@ impl Daemon {
                             "buffer: cannot start: {e}; next try in {} s",
                             delay.as_secs()
                         );
+                        self.warn_failing(&g, Some(e));
                     }
                 }
             }
@@ -734,6 +775,22 @@ impl Daemon {
             }
             _ => {}
         }
+    }
+
+    /// Call after a counted failure. Tells the user once when the buffer
+    /// does not come back by itself (see [`Backoff::lasting`]). `reason` is
+    /// the start error.
+    fn warn_failing(&self, g: &Inner, reason: Option<String>) {
+        if !g.backoff.lasting() || g.paused || g.sleeping || self.stop.load(Ordering::Relaxed) {
+            return;
+        }
+        self.warn(false, move || {
+            let text = t(
+                "Nothing is being recorded. Nyxov keeps trying. Run nyxov doctor to find the cause.",
+            );
+            let body = reason.map_or_else(|| text.into(), |e| format!("{text}\n{e}"));
+            (t("Capture stopped"), body)
+        });
     }
 
     /// Set the allowlist state.
@@ -770,6 +827,8 @@ impl Daemon {
             let mut g = lock(&self.inner);
             let paused = decide(&g);
             g.paused = paused;
+            // The user acted: no news about an older halt.
+            g.halt_notice = None;
             if !paused {
                 // A user resume tries at once, also after a cancelled dialog.
                 g.backoff.reset();
@@ -1160,19 +1219,38 @@ impl Daemon {
     }
 
     pub(crate) fn cue_error(&self, reason: &str) {
-        if cfg!(test) {
-            return;
-        }
-        let chime = self.cue_sound() != CueSound::Off;
         let reason = reason.to_string();
-        let _ = std::thread::Builder::new()
-            .name("nyxov-cue-err".into())
-            .spawn(move || {
-                cue::notify_failed(&reason);
-                if chime {
-                    cue::play_error_chime();
-                }
-            });
+        self.warn(true, move || (t("Clip failed"), reason));
+    }
+
+    /// Show a warning in the background: a desktop notification with the
+    /// title and the body that `text` gives, in the language of the UI, and
+    /// with `chime` the error sound (if the save sound is on). The `notify`
+    /// setting does not turn it off: that one is for saved clips only.
+    fn warn(&self, chime: bool, text: impl FnOnce() -> (&'static str, String) + Send + 'static) {
+        #[cfg(test)]
+        {
+            let _ = chime;
+            lock(&self.warned).push(text());
+        }
+        #[cfg(not(test))]
+        {
+            // The integration tests run the synthetic source.
+            if matches!(&self.spec, Ok(s) if matches!(s.source, Source::Synthetic(_))) {
+                return;
+            }
+            let chime = chime && self.cue_sound() != CueSound::Off;
+            let _ = std::thread::Builder::new()
+                .name("nyxov-warn".into())
+                .spawn(move || {
+                    nyxov_core::i18n::set_language(nyxov_core::i18n::ui_language());
+                    let (summary, body) = text();
+                    cue::notify_warning(summary, &body);
+                    if chime {
+                        cue::play_error_chime();
+                    }
+                });
+        }
     }
 
     /// Stop the pipeline for exit. Wait for the clip saves to finish,
@@ -1746,6 +1824,104 @@ mod tests {
             job_exe: None,
         };
         Daemon::new(&opts, Arc::new(AtomicBool::new(false)))
+    }
+
+    /// A daemon whose every start fails: no encoder has this codec.
+    fn failing_daemon() -> Arc<Daemon> {
+        synthetic_daemon(Config {
+            encode: EncodeOverrides {
+                codec: Some("none".into()),
+                ..EncodeOverrides::default()
+            },
+            ..Config::default()
+        })
+    }
+
+    /// `n` reconciles, each with its retry due.
+    fn reconcile_due(d: &Daemon, n: usize) {
+        for _ in 0..n {
+            d.reconcile();
+            lock(&d.inner).backoff.skip_wait();
+        }
+    }
+
+    #[test]
+    fn a_lasting_failure_warns_once_per_incident() {
+        let d = failing_daemon();
+        reconcile_due(&d, 4);
+        assert!(lock(&d.warned).is_empty(), "a short failure is silent");
+        reconcile_due(&d, 6);
+        {
+            let w = lock(&d.warned);
+            assert_eq!(w.len(), 1, "{w:?}");
+            assert_eq!(w[0].0, "Capture stopped");
+            assert!(w[0].1.starts_with("Nothing is being recorded. "), "{w:?}");
+            assert!(w[0].1.contains('\n'), "no reason: {w:?}");
+        }
+        // The user resumes and it still fails: a new incident.
+        d.set_paused(false);
+        reconcile_due(&d, 6);
+        assert_eq!(lock(&d.warned).len(), 2);
+    }
+
+    #[test]
+    fn a_recovery_or_a_stop_keeps_failures_silent() {
+        let d = failing_daemon();
+        reconcile_due(&d, 4);
+        // The buffer came back for the proven seconds.
+        lock(&d.inner).settle_live(Some(10), 10);
+        reconcile_due(&d, 4);
+        d.request_stop();
+        lock(&d.inner).backoff.fail(Instant::now());
+        d.warn_failing(&lock(&d.inner), None);
+        assert!(lock(&d.warned).is_empty());
+    }
+
+    #[test]
+    fn a_halt_warns_once_after_the_grace() {
+        let d = synthetic_daemon(Config::default());
+        let past = Instant::now().checked_sub(HALT_GRACE).unwrap();
+        lock(&d.inner).halt(Instant::now());
+        d.reconcile();
+        assert!(lock(&d.warned).is_empty(), "inside the grace");
+        lock(&d.inner).halt(past);
+        d.reconcile();
+        d.reconcile();
+        let w = std::mem::take(&mut *lock(&d.warned));
+        let body = "The screen share was cancelled. Start recording to pick a screen.";
+        assert_eq!(w, [("Capture stopped", body.to_string())]);
+        // Suspended: it waits for the wake.
+        lock(&d.inner).halt(past);
+        d.set_sleeping(true);
+        d.reconcile();
+        assert!(lock(&d.warned).is_empty());
+        d.set_sleeping(false);
+        d.reconcile();
+        assert_eq!(lock(&d.warned).len(), 1);
+    }
+
+    #[test]
+    fn a_halt_stays_silent_after_a_pause_or_at_the_exit() {
+        let past = Instant::now().checked_sub(HALT_GRACE).unwrap();
+        let d = synthetic_daemon(Config::default());
+        lock(&d.inner).halt(past);
+        d.set_paused(true);
+        d.reconcile();
+        assert!(lock(&d.warned).is_empty());
+        let d = synthetic_daemon(Config::default());
+        lock(&d.inner).halt(past);
+        d.shutdown();
+        assert!(lock(&d.warned).is_empty());
+    }
+
+    #[test]
+    fn a_config_without_a_pipeline_warns_once() {
+        let mut d = Arc::into_inner(synthetic_daemon(Config::default())).unwrap();
+        d.spec = Err("no profile \"x\"".into());
+        d.reconcile();
+        d.reconcile();
+        let body = "Nothing is being recorded until this is fixed: no profile \"x\"";
+        assert_eq!(*lock(&d.warned), [("Capture stopped", body.to_string())]);
     }
 
     #[test]

@@ -726,3 +726,5 @@
 "Full GPU speed (NVIDIA)" = "Full GPU-hastighet (NVIDIA)"
 "Keeps your NVIDIA card at full memory speed while recording, for a few more FPS in games." = "Håller ditt NVIDIA-kort på full minneshastighet medan du spelar in, för några fler FPS i spel."
 "A save, shrink or upload is still running. Closing stops it, and its result is lost." = "Ett sparande, en komprimering eller en uppladdning pågår fortfarande. Om du stänger avbryts det och resultatet går förlorat."
+"Nothing is being recorded. Nyxov keeps trying. Run nyxov doctor to find the cause." = "Inget spelas in. Nyxov fortsätter att försöka. Kör nyxov doctor för att hitta orsaken."
+"Nothing is being recorded until this is fixed: {0}" = "Inget spelas in förrän detta är åtgärdat: {0}"

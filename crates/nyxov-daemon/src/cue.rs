@@ -1,4 +1,5 @@
 //! Save cue: a short chime (rodio) and an optional desktop notification.
+//! Warnings: a desktop notification when something needs the user.
 //!
 //! Both fail soft: no audio device or no D-Bus session gives one log line.
 
@@ -150,26 +151,25 @@ pub fn notify_saved(path: &Path) {
     }
 }
 
-/// Show a desktop notification when a clip save fails. Errors are logged.
-pub fn notify_failed(reason: &str) {
-    #[cfg(target_os = "linux")]
-    nyxov_core::i18n::set_language(nyxov_core::i18n::ui_language());
+/// Show a desktop notification for something that went wrong. Errors are
+/// logged. Not Linux: only a log line.
+pub fn notify_warning(summary: &str, body: &str) {
     #[cfg(target_os = "linux")]
     {
         let r = notify_rust::Notification::new()
             .appname("Nyxov")
-            .summary(nyxov_core::i18n::t("Clip failed"))
-            .body(reason)
+            .summary(summary)
+            .body(body)
             .icon("dialog-error")
-            .timeout(notify_rust::Timeout::Milliseconds(5000))
+            .timeout(notify_rust::Timeout::Milliseconds(10_000))
             .show();
         if let Err(e) = r {
-            log::warn!("error notification: {e}");
+            log::warn!("warning notification: {e}");
         }
     }
     #[cfg(not(target_os = "linux"))]
     {
-        log::warn!("clip failed: {reason}");
+        log::warn!("{summary}: {body}");
     }
 }
 
