@@ -237,7 +237,7 @@ impl Stage {
                         self.position = frame.pts;
                         self.show(frame);
                     } else if self.playing
-                        && frame.pts <= self.media_now().saturating_add(EARLY_WAKE)
+                        && frame.pts <= self.media_now().saturating_add(EARLY_SHOW)
                     {
                         self.show(frame);
                     } else {
@@ -370,19 +370,26 @@ impl Stage {
     /// the whole stage only when the step changed what it shows.
     pub(super) fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.tick_queued = false;
-        let (coarse, position, censor_sig) =
-            (self.coarse(), self.position, self.active_censor_signature());
+        let (coarse, censor_sig) = (self.coarse(), self.active_censor_signature());
         self.pump(window, cx);
         if self.coarse() != coarse || self.active_censor_signature() != censor_sig {
             cx.notify();
-        } else {
-            let moved = self.position != position;
-            let shown = self.current.is_some() && !self.current_drawn.get();
+        } else if self.current.is_some() && !self.current_drawn.get() {
+            // Only a new picture draws, and a bar only when it moved a pixel
+            // since the last one.
+            let scale = window.scale_factor();
+            let moved = |bar: &Cell<Bounds<Pixels>>| {
+                let width = bar.get().size.width.as_f32() * scale;
+                let px = |at| (edit::fraction(at, self.duration()) * width).round();
+                px(self.position) != px(self.drawn_position)
+            };
+            let bars = (moved(&self.scrub_bounds), moved(&self.strip_bounds));
+            self.drawn_position = self.position;
             for (view, part) in self.live.iter().zip(LivePart::ALL) {
-                let changed = if part == LivePart::Picture {
-                    shown
-                } else {
-                    moved
+                let changed = match part {
+                    LivePart::Picture | LivePart::Time => true,
+                    LivePart::Scrubber => bars.0,
+                    LivePart::StripPlayhead | LivePart::RulerPlayhead => bars.1,
                 };
                 if changed {
                     view.update(cx, |_, cx| cx.notify());

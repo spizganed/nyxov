@@ -62,6 +62,10 @@ const RESIZE_SLACK: u32 = 16;
 /// Lead time before a frame's PTS to wake and present for the next VSync,
 /// absorbing main-thread wake jitter without redrawing at display refresh.
 const EARLY_WAKE: Duration = Duration::from_millis(2);
+/// A frame this close to its PTS shows now. More than `EARLY_WAKE`: the clock
+/// follows the sound, so at the wake it can be a little behind the plan. With
+/// the same value the wake came again and again, about 10 times per frame.
+const EARLY_SHOW: Duration = Duration::from_millis(3);
 /// Width of the right inspector (about 315 px).
 const INSPECTOR_W: Rems = rems(22.);
 /// Height of the scrubber hit area under the picture.
@@ -256,6 +260,8 @@ pub struct Stage {
     /// Wall time and media time at the last play or resync.
     clock: Option<(Instant, Duration)>,
     position: Duration,
+    /// The position that the live bars show.
+    drawn_position: Duration,
     ended: bool,
     current: Option<VideoFrame>,
     /// Set when the picture view drew `current` (it only reads the stage).
@@ -351,6 +357,7 @@ impl Stage {
             looping: false,
             clock: None,
             position: Duration::ZERO,
+            drawn_position: Duration::ZERO,
             ended: false,
             current: None,
             current_drawn: Cell::new(false),
