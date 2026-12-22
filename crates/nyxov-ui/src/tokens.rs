@@ -416,6 +416,8 @@ pub mod size {
     /// Timeline: the small pictures and the waveform under them.
     pub const STRIP: Rems = rems(5.25);
     pub const WAVE: Rems = rems(1.75);
+    /// The most that the waveform takes of spare height.
+    pub const WAVE_MAX: Rems = rems(4.);
     /// Width of a trim handle.
     pub const HANDLE_W: Rems = rems(1.);
     /// Grip line inside a trim handle.

@@ -2,6 +2,19 @@
 
 use super::*;
 
+/// The clip at `path` as the thumbnail cache names it.
+fn cache_key(path: &std::path::Path) -> Clip {
+    let meta = std::fs::metadata(path).ok();
+    Clip {
+        path: path.to_path_buf(),
+        title: String::new(),
+        bytes: meta.as_ref().map_or(0, |m| m.len()),
+        modified: meta
+            .and_then(|m| m.modified().ok())
+            .unwrap_or(SystemTime::UNIX_EPOCH),
+    }
+}
+
 impl Stage {
     /// Open a clip, paused at its first frame. The same clip keeps its
     /// state; another clip drops the edits of this one.
@@ -30,6 +43,12 @@ impl Stage {
         } else {
             size::PICTURE_MAX_PX
         };
+        // The thumbnail of the library has the shape of the clip: the layout
+        // is right before the decoder answers.
+        let thumb = crate::thumbs::cache_path(&self.cache_dir, &cache_key(&clip.path));
+        if let Ok((w, h)) = image::image_dimensions(thumb) {
+            self.aspect = w.max(1) as f32 / h.max(1) as f32;
+        }
         self.decoder = Some(Decoder::open(clip.path.clone(), max, self.generation));
         self.picture_px = max;
         #[cfg(target_os = "linux")]
@@ -169,15 +188,7 @@ impl Stage {
         with_facts: bool,
         cx: &mut Context<Self>,
     ) -> (Arc<AtomicBool>, Task<()>) {
-        let meta = std::fs::metadata(path).ok();
-        let clip = Clip {
-            path: path.to_path_buf(),
-            title: String::new(),
-            bytes: meta.as_ref().map_or(0, |m| m.len()),
-            modified: meta
-                .and_then(|m| m.modified().ok())
-                .unwrap_or(SystemTime::UNIX_EPOCH),
-        };
+        let clip = cache_key(path);
         let outs = crate::thumbs::strip_paths(&self.cache_dir, &clip, size::STRIP_COUNT);
         let wave = crate::thumbs::wave_path(&self.cache_dir, &clip);
         let cancel = Arc::new(AtomicBool::new(false));
@@ -320,9 +331,13 @@ impl Stage {
                 ed.sliders = sliders;
                 ed._subs = subs;
                 ed.facts = Load::Ready(facts);
+                self.settle();
                 self.start_audio();
             }
-            Loaded::Facts(Err(e)) => ed.facts = Load::Failed(e),
+            Loaded::Facts(Err(e)) => {
+                ed.facts = Load::Failed(e);
+                self.settle();
+            }
             Loaded::Strip(n, result) => {
                 if let Some(slot) = ed.strip.get_mut(n) {
                     *slot = Some(result);

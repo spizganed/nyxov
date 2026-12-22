@@ -30,8 +30,8 @@ use crate::ui::widgets::{ClipAction, error_line, favorite_icon, star_pop};
 const MUTE_KEYS: usize = 9;
 /// Side of an action button in the header.
 const ACTION: gpui_kit::Rems = rems(1.75);
-/// Width of the name and of the percent readout of a track. A longer name is
-/// cut; its tooltip shows all of it.
+/// Least width of the name of a track, and the width of its percent readout.
+/// A longer name is cut; its tooltip shows all of it.
 const NAME_W: gpui_kit::Rems = rems(5.);
 const PERCENT_W: gpui_kit::Rems = rems(2.5);
 
@@ -449,7 +449,7 @@ impl Stage {
                         if single {
                             el.max_w(NAME_W * 1.5)
                         } else {
-                            el.w(NAME_W)
+                            el.w(relative(0.27)).min_w(NAME_W)
                         }
                     })
                     .truncate()

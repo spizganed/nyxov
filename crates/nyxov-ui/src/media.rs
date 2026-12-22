@@ -169,6 +169,29 @@ impl VideoInput {
         })
     }
 
+    /// The width of the picture in square pixels.
+    fn shown_width(&self) -> u32 {
+        let width = self.decoder.width();
+        let sar = self.ictx.stream(self.index).map(|s| {
+            // SAFETY: the stream belongs to the open input, and the call only
+            // reads its fields; without a frame it takes a null pointer.
+            unsafe {
+                ffi::av_guess_sample_aspect_ratio(
+                    self.ictx.as_ptr().cast_mut(),
+                    s.as_ptr().cast_mut(),
+                    std::ptr::null_mut(),
+                )
+            }
+        });
+        match sar {
+            Some(sar) if sar.num > 0 && sar.den > 0 => {
+                let shown = f64::from(width) * f64::from(sar.num) / f64::from(sar.den);
+                (shown.round() as u32).max(1)
+            }
+            _ => width,
+        }
+    }
+
     /// Decode only keyframes (the timeline strip needs nothing else).
     fn keyframes_only(&mut self) {
         self.set_keyframes_only(true);
@@ -704,6 +727,8 @@ pub struct Thumbnail {
 /// Facts about an opened video.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VideoInfo {
+    /// The size it shows at: the width counts pixels that are not square. No
+    /// rotation: the player does not turn a picture.
     pub width: u32,
     pub height: u32,
     pub duration: Duration,
@@ -960,7 +985,7 @@ fn decode_loop(
     let hw_order = HwDecode::order();
     let mut input = VideoInput::open(path, 0, &hw_order)?;
     let mut info = VideoInfo {
-        width: input.decoder.width(),
+        width: input.shown_width(),
         height: input.decoder.height(),
         duration: input.duration(),
         frame: input.frame,

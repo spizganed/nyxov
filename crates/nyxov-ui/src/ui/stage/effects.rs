@@ -74,7 +74,39 @@ pub(super) fn fitted_video_bounds(
             height: gpui_kit::DevicePixels(video_h as i32),
         },
     };
-    ObjectFit::Contain.get_bounds(container, size)
+    let fit = ObjectFit::Contain.get_bounds(container, size);
+    // The layout made the room for this shape: no bar from rounding.
+    let spare = container.size - fit.size;
+    if spare.width.max(spare.height) < px(1.5) {
+        container
+    } else {
+        fit
+    }
+}
+
+/// Where the shown part of a picture goes, and where the whole picture then
+/// lies (the same without a crop).
+pub(super) fn placed(
+    container: Bounds<Pixels>,
+    (video_w, video_h): (u32, u32),
+    crop: Option<CropRect>,
+) -> (Bounds<Pixels>, Bounds<Pixels>) {
+    let fit = fitted_video_bounds(container, video_w, video_h, crop);
+    let Some(c) = crop.filter(|c| !c.is_full_frame()) else {
+        return (fit, fit);
+    };
+    let (cw, ch) = (c.w.clamp(0.05, 1.0), c.h.clamp(0.05, 1.0));
+    let whole = Bounds {
+        origin: Point {
+            x: fit.origin.x - fit.size.width * (c.x / cw),
+            y: fit.origin.y - fit.size.height * (c.y / ch),
+        },
+        size: Size {
+            width: fit.size.width / cw,
+            height: fit.size.height / ch,
+        },
+    };
+    (fit, whole)
 }
 
 fn ns_to_duration(ns: i64) -> Duration {

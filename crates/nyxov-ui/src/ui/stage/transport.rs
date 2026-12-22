@@ -297,6 +297,10 @@ impl Stage {
         h_flex()
             .id("transport")
             .flex_shrink_0()
+            .relative()
+            .children(
+                (!self.fullscreen).then(|| self.measure(&self.transport_h, |s, _| s.height, cx)),
+            )
             // A narrow window or a large interface size takes a second line.
             .flex_wrap()
             .min_h(size::BAR)

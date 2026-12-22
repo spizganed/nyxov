@@ -1094,7 +1094,41 @@ async fn the_timeline_shows_a_waveform_only_with_sound(cx: &mut TestAppContext) 
         })
         .unwrap();
     }
-    assert_eq!(heights[0], heights[1]);
+    // This window has height to spare: it goes to the waveform, if any.
+    let base = f32::from(nyxov_ui::tokens::size::STRIP.to_pixels(px(14.4)));
+    assert!((f32::from(heights[1]) - base).abs() < 1.0, "{heights:?}");
+    assert!(heights[0] > heights[1], "{heights:?}");
+}
+
+/// A 16:9 clip fills the room beside the panel in a normal window: no bars.
+#[gpui_kit::test]
+async fn the_picture_room_has_the_shape_of_the_clip(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    test_clip(&dir.path().join("clip.mkv"), 1, Some(0.1));
+    for (w, h) in [(1920., 1040.), (1600., 900.), (1366., 768.)] {
+        let (handle, app) =
+            open_at(options(dir.path(), cache.path()), size(px(w), px(h)), cx).await;
+        press_all(handle, &["right", "enter"], cx);
+        let mut shapes = Vec::new();
+        wait_for(cx, handle, &app, "the first frame", |app, cx| {
+            app.stage().read(cx).is_ready()
+        });
+        for _ in 0..3 {
+            cx.run_until_parked();
+            cx.update_window(handle, |_, window, cx| {
+                window.render_frame(cx);
+                shapes.push(window.find("stage-picture").bounds().size);
+            })
+            .unwrap();
+        }
+        // The layout rests.
+        assert!(shapes.windows(2).all(|s| s[0] == s[1]), "{shapes:?}");
+        let free = shapes[0].width - shapes[0].height * (16. / 9.);
+        assert!(free < px(2.5), "{w}x{h}: {free:?} free at the sides");
+        assert!(free > px(-60.), "{w}x{h}: {free:?} free above and below");
+    }
 }
 
 /// A clip with `count` audio tracks.

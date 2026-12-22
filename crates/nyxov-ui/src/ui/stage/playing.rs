@@ -259,6 +259,7 @@ impl Stage {
                     if let Some(ed) = self.editor.as_mut() {
                         ed.trim.get_or_insert(Trim::new(info.duration));
                     }
+                    self.settle();
                 }
                 DecoderEvent::Failed(msg) => {
                     self.phase = Phase::Failed(msg);

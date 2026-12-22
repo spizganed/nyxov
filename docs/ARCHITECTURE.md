@@ -642,6 +642,7 @@ Delete moves the clip and selects the next one, or the one before it. The Clip p
 - It sends `StageEvent::Created` when a job made a clip and `StageEvent::Clip(ClipAction)` for the clip buttons of the inspector (star, copy, rename, show, delete).
 - It lists only the separate tracks of a clip: it drops a track titled "All" when separate app tracks exist (`playback::derived_all_tracks`).
 - The Audio Tracks list is a mixer: one line per track (name, mute, Always mute, 0 to 200 % slider). Censor, Crop and Playback speed follow below it. The panel scrolls in a low window; Save & Share stays in view.
+- The layout follows the shape of the clip (`share_room` in `stage.rs`). A window that is too wide for it widens the right panel (22 to 34 rem), one that is too high gives the waveform more height (up to 4 rem). What still stays free has the page colour. The shape comes from the library thumbnail first, then from the decoder.
 - The timeline is the seek bar: a click or a drag seeks, its ruler shows the time at the pointer, and it is a slider for the keyboard and screen readers. Only full screen has a thin seek bar.
 - Shift+F switches the output format.
 

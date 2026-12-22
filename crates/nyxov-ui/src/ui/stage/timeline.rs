@@ -15,10 +15,9 @@ use gpui_kit::{
     AnyElement, App, Bounds, Context, CursorStyle, InteractiveElement, IntoElement, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement, Pixels,
     StatefulInteractiveElement, Styled, StyledImage, canvas, div, fill, img, point, px, relative,
-    rems,
 };
 
-use super::{LivePart, Load, Stage, reveal, tick_steps};
+use super::{LivePart, Stage, reveal, tick_steps};
 use crate::edit::{self, DragMode, Handle};
 use crate::i18n::t;
 use crate::library::format_duration;
@@ -151,7 +150,13 @@ impl Stage {
         self.seek(self.position, cx);
     }
 
-    pub(super) fn render_timeline(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_timeline(
+        &self,
+        wave_h: Pixels,
+        rem: Pixels,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Some(ed) = &self.editor else {
             return div().into_any_element();
         };
@@ -204,11 +209,15 @@ impl Stage {
                 None => cell.bg(look.c(|p| p.hover)),
             }
         });
-        let sound = match &ed.facts {
-            Load::Loading => true,
-            Load::Ready(facts) => !facts.audio.is_empty(),
-            Load::Failed(_) => false,
+        // Without sound the pictures take the place of the waveform.
+        let sound = self.sound;
+        // Spare height of the window goes to the waveform.
+        let extra = if sound {
+            wave_h - size::WAVE.to_pixels(rem)
+        } else {
+            Pixels::ZERO
         };
+        let strip_h = size::STRIP.to_pixels(rem) + extra;
         let handle = |id: &'static str, left: bool| {
             let grip = div().w(size::HAIRLINE).h(size::GRIP_H).bg(look.on_accent());
             let hovered = self.handle_hover == Some(left);
@@ -354,7 +363,7 @@ impl Stage {
                     .top_0()
                     .left_0()
                     .right_0()
-                    .bottom(if sound { size::WAVE } else { rems(0.) })
+                    .bottom(if sound { wave_h } else { Pixels::ZERO })
                     .children(frames),
                 (
                     "strip-frames",
@@ -362,7 +371,7 @@ impl Stage {
                 ),
                 cx,
             ))
-            .children(sound.then(|| self.render_wave(look, cx)))
+            .children(sound.then(|| self.render_wave(wave_h, look, cx)))
             .when(ready, |el| {
                 el.children(gaps.into_iter().map(|(ga, gb)| {
                     div()
@@ -381,7 +390,7 @@ impl Stage {
         let strip = self
             .seek_control(div().id("strip"), look, cx)
             .rounded(size::RADIUS)
-            .h(size::STRIP)
+            .h(strip_h)
             .px(size::HANDLE_W)
             .when(ready, |el| {
                 el.cursor_pointer()
@@ -432,7 +441,7 @@ impl Stage {
     }
 
     /// The loudness of the clip under the pictures, so shots and shouts show.
-    fn render_wave(&self, look: &Look, cx: &App) -> impl IntoElement {
+    fn render_wave(&self, height: Pixels, look: &Look, cx: &App) -> impl IntoElement {
         let wave = self.editor.as_ref().map(|ed| ed.wave.clone());
         let wave = wave.unwrap_or_default();
         let bar = look.c(|p| p.text).opacity(0.85);
@@ -442,7 +451,7 @@ impl Stage {
             .bottom_0()
             .left_0()
             .right_0()
-            .h(size::WAVE)
+            .h(height)
             // The edge of a kept part covers the last pixels.
             .pb(size::RANGE_EDGE)
             .bg(look.c(|p| p.panel))

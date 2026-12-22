@@ -38,9 +38,9 @@ use gpui_kit::{
     AccessibleAction, Animation, AnimationExt, AnyElement, App, AppContext, Bounds, ClickEvent,
     Context, DevicePixels, Div, DynamicTexture, ElementId, Entity, EventEmitter,
     InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ObjectFit, Orientation, ParentElement, Pixels, Point, Rems, Render, Role,
-    ScrollHandle, SharedString, Size, Stateful, StatefulInteractiveElement, Styled, Subscription,
-    Task, WeakEntity, Window, accesskit::ActionData, canvas, div, relative, rems,
+    MouseUpEvent, Orientation, ParentElement, Pixels, Point, Rems, Render, Role, ScrollHandle,
+    SharedString, Size, Stateful, StatefulInteractiveElement, Styled, Subscription, Task,
+    WeakEntity, Window, accesskit::ActionData, canvas, div, relative, rems,
 };
 
 use dialogs::{Modal, ShareOpts};
@@ -72,8 +72,13 @@ const EARLY_WAKE: Duration = Duration::from_millis(2);
 const EARLY_SHOW: Duration = Duration::from_millis(3);
 /// Pause this long and the decoder, its GPU memory and the audio stream go.
 const REST_AFTER: Duration = Duration::from_secs(30);
-/// Width of the right inspector (about 315 px).
+/// Width of the right inspector. In a window that is wide for the clip it
+/// grows to the most.
 const INSPECTOR_W: Rems = rems(22.);
+const INSPECTOR_MAX_W: Rems = rems(34.);
+/// The inspector does not grow into this width of the left column: the
+/// transport buttons keep their one line.
+const COLUMN_MIN_W: Rems = rems(56.);
 /// Height of the scrubber hit area (full screen).
 const SCRUB_HIT: Rems = rems(1.);
 /// Height of the scrubber bar.
@@ -282,6 +287,14 @@ pub struct Stage {
     /// The picture area on screen, and the size last sent to the decoder.
     picture_bounds: Rc<Cell<Bounds<Pixels>>>,
     picture_px: (u32, u32),
+    /// Width / height of the clip and whether it has sound, for the layout.
+    /// A new clip keeps the old ones until its own are known (`settle`).
+    aspect: f32,
+    sound: bool,
+    /// What the window has around the stage, and the height of the button
+    /// row, as last drawn. Neither depends on the shape of the clip.
+    chrome: Rc<Cell<Option<Size<Pixels>>>>,
+    transport_h: Rc<Cell<Option<Pixels>>>,
     bench: Option<Bench>,
     cache_dir: PathBuf,
     socket: PathBuf,
@@ -386,6 +399,10 @@ impl Stage {
             stats: Cell::default(),
             picture_bounds: Rc::default(),
             picture_px: (0, 0),
+            aspect: 16.0 / 9.0,
+            sound: true,
+            chrome: Rc::default(),
+            transport_h: Rc::default(),
             bench: None,
             cache_dir,
             socket,
@@ -679,16 +696,76 @@ impl Stage {
         matches!(self.phase, Phase::Opening { since } if since.elapsed() >= PROGRESS_DELAY)
     }
 
+    /// Fix the shape of the layout for the open clip once the decoder and the
+    /// audio facts are known: both at once, so it moves once at most.
+    fn settle(&mut self) {
+        let sound = match self.editor.as_ref().map(|e| &e.facts) {
+            Some(Load::Ready(facts)) => !facts.audio.is_empty(),
+            Some(Load::Failed(_)) => false,
+            _ => return,
+        };
+        if let Some(info) = self.info.filter(|i| i.width > 0 && i.height > 0) {
+            self.aspect = info.width as f32 / info.height as f32;
+            self.sound = sound;
+        }
+    }
+
+    /// The width of the inspector and the height of the waveform now.
+    fn shares(&self, window: &Window) -> (Pixels, Pixels) {
+        let rem = window.rem_size();
+        let chrome = self.chrome.get().unwrap_or(Size {
+            width: Pixels::ZERO,
+            height: size::TOP_BAR.to_pixels(rem) + size::HAIRLINE,
+        });
+        let transport = (self.transport_h.get()).unwrap_or(size::BAR.to_pixels(rem));
+        share_room(window.viewport_size() - chrome, transport, self.aspect, rem)
+    }
+
+    /// Keep what `read` measures in `cell`, and draw again when it changed.
+    fn measure<T: Copy + PartialEq + 'static>(
+        &self,
+        cell: &Rc<Cell<Option<T>>>,
+        read: impl Fn(Size<Pixels>, &Window) -> T + 'static,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let (cell, this) = (cell.clone(), cx.entity().downgrade());
+        let canvas = canvas(
+            move |b, window, cx| {
+                let now = Some(read(b.size, window));
+                if cell.replace(now) != now {
+                    let this = this.clone();
+                    cx.defer(move |cx| {
+                        let _ = this.update(cx, |_, cx| cx.notify());
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        );
+        canvas
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .into_any_element()
+    }
+
     /// The picture sits in the middle of all the room above the controls.
     fn render_picture(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
         let opening_long = self.opening_long();
         let bounds = self.picture_bounds.clone();
+        // What the clip leaves free looks like the page, not like a bar. Only
+        // full screen is black.
+        let (free, mark) = if self.fullscreen {
+            (look.c(|p| p.stage), look.c(|p| p.on_stage))
+        } else {
+            (look.c(|p| p.canvas), look.c(|p| p.text))
+        };
         div()
             .id("stage-picture")
             .flex_1()
             .min_h_0()
             .relative()
-            .bg(look.c(|p| p.stage))
+            .bg(free)
             .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
                 if ev.click_count() == 2 {
                     this.toggle_fullscreen(window, cx);
@@ -712,7 +789,7 @@ impl Stage {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(Spinner::new().large().color(look.c(|p| p.on_stage))),
+                        .child(Spinner::new().large().color(mark)),
                     "stage-loading-fade",
                     cx,
                 ))
@@ -720,6 +797,7 @@ impl Stage {
             // The message sits over the picture, so it never covers the
             // inspector.
             .children(self.render_snack(look, cx))
+            .test_support()
     }
 
     /// The clip cannot play: say why.
@@ -749,6 +827,26 @@ impl Stage {
             )
             .children(self.render_snack(look, cx))
     }
+}
+
+/// The width of the inspector and the height of the waveform, so that a clip
+/// of `aspect` (width / height) fills the room above the controls in a stage
+/// of the size `stage`. `transport` is the height of the button row.
+fn share_room(
+    stage: Size<Pixels>,
+    transport: Pixels,
+    aspect: f32,
+    rem: Pixels,
+) -> (Pixels, Pixels) {
+    let px = |r: Rems| r.to_pixels(rem);
+    let timeline = size::HAIRLINE + px(size::RULER + space::XXS + size::STRIP + space::MD);
+    let room = (stage.height - transport - timeline).max(Pixels::ZERO);
+    let least = px(INSPECTOR_W);
+    let most = (stage.width - px(COLUMN_MIN_W)).clamp(least, px(INSPECTOR_MAX_W));
+    let panel = (stage.width - room * aspect).clamp(least, most);
+    let picture = (stage.width - panel) / aspect;
+    let wave = px(size::WAVE) + (room - picture).max(Pixels::ZERO);
+    (panel, wave.min(px(size::WAVE_MAX)))
 }
 
 /// A track level (percent) near the 100 % tick snaps to it.
@@ -922,11 +1020,11 @@ impl Screen {
             .retain(|(t, _)| !matches!(t, Retired::Gpu(t) if t.lost()));
     }
 
+    /// Paint `picture`; `at` is from `effects::placed`.
     fn paint(
         &mut self,
         picture: &Arc<Picture>,
-        bounds: Bounds<Pixels>,
-        crop: Option<nyxov_core::effects::CropRect>,
+        at: (Bounds<Pixels>, Bounds<Pixels>),
         window: &mut Window,
     ) {
         #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -937,12 +1035,12 @@ impl Screen {
                 if self.gpu.is_some() {
                     self.retire();
                 }
-                self.paint_bgra(picture, bgra, bounds, crop, window);
+                self.paint_bgra(picture, bgra, at, window);
             }
             #[cfg(any(target_os = "linux", target_os = "windows"))]
             PictureData::Gpu(frame) => {
                 if crate::video_gpu::enabled() {
-                    match self.paint_gpu(picture, frame, bounds, crop, window) {
+                    match self.paint_gpu(picture, frame, at, window) {
                         Ok(()) => return,
                         Err(e) => {
                             crate::video_gpu::disable(&e);
@@ -951,7 +1049,7 @@ impl Screen {
                     }
                 }
                 match frame.download() {
-                    Ok(bgra) => self.paint_bgra(picture, &bgra, bounds, crop, window),
+                    Ok(bgra) => self.paint_bgra(picture, &bgra, at, window),
                     Err(e) => log::warn!("video frame download failed: {}", e.0),
                 }
             }
@@ -964,63 +1062,36 @@ impl Screen {
         &mut self,
         picture: &Arc<Picture>,
         frame: &crate::video_gpu::GpuFrame,
-        bounds: Bounds<Pixels>,
-        crop: Option<nyxov_core::effects::CropRect>,
+        at: (Bounds<Pixels>, Bounds<Pixels>),
         window: &mut Window,
     ) -> Result<(), String> {
         if !self.gpu.as_ref().is_some_and(|t| t.fits(frame)) {
             self.retire();
             self.gpu = Some(crate::video_gpu::Target::new(frame)?);
         }
+        let (shown, whole) = at;
         let target = self.gpu.as_mut().expect("target set above");
         if !self.shown.as_ref().is_some_and(|p| Arc::ptr_eq(p, picture)) {
             target.show(frame, window)?;
             self.shown = Some(picture.clone());
         }
-        match crop.filter(|c| !c.is_full_frame()) {
-            Some(c) => {
-                let sz = target.size();
-                let fit = effects::fitted_video_bounds(
-                    bounds,
-                    sz.width.0.max(1) as u32,
-                    sz.height.0.max(1) as u32,
-                    Some(c),
-                );
-                let cw = c.w.clamp(0.05, 1.0);
-                let ch = c.h.clamp(0.05, 1.0);
-                let expanded = Bounds {
-                    origin: Point {
-                        x: fit.origin.x - fit.size.width * (c.x / cw),
-                        y: fit.origin.y - fit.size.height * (c.y / ch),
-                    },
-                    size: Size {
-                        width: fit.size.width / cw,
-                        height: fit.size.height / ch,
-                    },
-                };
-                window.with_content_mask(Some(gpui_kit::ContentMask { bounds: fit }), |window| {
-                    target.paint(window, expanded)
-                })
-            }
-            None => {
-                let fit = ObjectFit::Contain.get_bounds(bounds, target.size());
-                target.paint(window, fit)
-            }
-        }
+        window.with_content_mask(Some(gpui_kit::ContentMask { bounds: shown }), |window| {
+            target.paint(window, whole)
+        })
     }
 
     fn paint_bgra(
         &mut self,
         picture: &Arc<Picture>,
         bgra: &[u8],
-        bounds: Bounds<Pixels>,
-        crop: Option<nyxov_core::effects::CropRect>,
+        at: (Bounds<Pixels>, Bounds<Pixels>),
         window: &mut Window,
     ) {
         let size = Size {
             width: DevicePixels(picture.width as i32),
             height: DevicePixels(picture.height as i32),
         };
+        let (shown, whole) = at;
         let row = picture.width * 4;
         if self.texture.is_some_and(|(_, s)| s != size) {
             self.retire();
@@ -1051,35 +1122,11 @@ impl Screen {
                 }
             },
         };
-        match crop.filter(|c| !c.is_full_frame()) {
-            Some(c) => {
-                let fit =
-                    effects::fitted_video_bounds(bounds, picture.width, picture.height, Some(c));
-                let cw = c.w.clamp(0.05, 1.0);
-                let ch = c.h.clamp(0.05, 1.0);
-                let expanded = Bounds {
-                    origin: Point {
-                        x: fit.origin.x - fit.size.width * (c.x / cw),
-                        y: fit.origin.y - fit.size.height * (c.y / ch),
-                    },
-                    size: Size {
-                        width: fit.size.width / cw,
-                        height: fit.size.height / ch,
-                    },
-                };
-                window.with_content_mask(Some(gpui_kit::ContentMask { bounds: fit }), |window| {
-                    if let Err(e) = window.paint_dynamic_texture(expanded, texture) {
-                        log::warn!("video texture paint failed: {e:#}");
-                    }
-                });
+        window.with_content_mask(Some(gpui_kit::ContentMask { bounds: shown }), |window| {
+            if let Err(e) = window.paint_dynamic_texture(whole, texture) {
+                log::warn!("video texture paint failed: {e:#}");
             }
-            None => {
-                let fit = ObjectFit::Contain.get_bounds(bounds, size);
-                if let Err(e) = window.paint_dynamic_texture(fit, texture) {
-                    log::warn!("video texture paint failed: {e:#}");
-                }
-            }
-        }
+        });
     }
 }
 
@@ -1140,10 +1187,13 @@ impl Stage {
                     let picture = frame.picture.clone();
                     let screen = self.screen.clone();
                     let crop = self.preview_crop();
+                    let shape = (self.info)
+                        .map_or((picture.width, picture.height), |i| (i.width, i.height));
                     canvas(
                         |_, _, _| (),
                         move |bounds, (), window, _| {
-                            screen.borrow_mut().paint(&picture, bounds, crop, window);
+                            let at = effects::placed(bounds, shape, crop);
+                            screen.borrow_mut().paint(&picture, at, window);
                         },
                     )
                     .absolute()
@@ -1216,6 +1266,7 @@ impl Render for Stage {
                 )
                 .children(self.render_modal(&look, cx));
         }
+        let (panel_w, wave_h) = self.shares(window);
         let main = match failed {
             Some(msg) => v_flex()
                 .flex_1()
@@ -1228,14 +1279,16 @@ impl Render for Stage {
                 .h_full()
                 .child(self.render_picture(&look, cx))
                 .child(self.render_transport(&look, cx))
-                .child(self.render_timeline(&look, cx)),
+                .child(self.render_timeline(wave_h, window.rem_size(), &look, cx)),
         };
-        root.child(main)
+        let chrome = self.measure(&self.chrome, |s, w| w.viewport_size() - s, cx);
+        root.child(chrome)
+            .child(main)
             .child(
                 v_flex()
                     .id("inspector")
                     .flex_shrink_0()
-                    .w(INSPECTOR_W)
+                    .w(panel_w)
                     .h_full()
                     .bg(look.c(|p| p.panel))
                     .border_l_1()
@@ -1328,6 +1381,54 @@ mod tests {
         assert_eq!(tick_steps(Duration::from_secs(60)), (10.0, 2.0));
         assert_eq!(tick_steps(Duration::from_secs(120)), (30.0, 5.0));
         assert_eq!(tick_steps(Duration::from_secs(3600)), (600.0, 120.0));
+    }
+
+    /// Every clip shape and window: the panel and the waveform stay in their
+    /// limits, and take what the clip leaves free.
+    #[test]
+    fn the_room_a_clip_leaves_goes_to_the_panel_or_the_waveform() {
+        let rem = gpui_kit::px(18.);
+        let r = |v: f32| rem * v;
+        let share = |w: f32, h: f32, aspect: f32| {
+            let stage = gpui_kit::size(gpui_kit::px(w), gpui_kit::px(h));
+            let (panel, wave) = share_room(stage, r(3.5), aspect, rem);
+            assert!(panel >= r(22.) && panel <= r(34.), "{panel:?}");
+            assert!(
+                wave >= size::WAVE.to_pixels(rem) && wave <= r(4.),
+                "{wave:?}"
+            );
+            // What stays free: at the sides (> 0) or above and below (< 0).
+            let timeline = r(1.5 + 0.1875 + 5.25 + 0.9375 - 1.75) + size::HAIRLINE + wave;
+            let room = stage.height - r(3.5) - timeline;
+            let free = f32::from(stage.width - panel) - f32::from(room) * aspect;
+            (panel, wave, free)
+        };
+        let base = size::WAVE.to_pixels(rem);
+        // 16:9, too wide: the panel grows and nothing stays free.
+        let (panel, wave, free) = share(1920., 992., 16. / 9.);
+        assert!(panel > r(28.) && wave == base && free.abs() < 0.1, "{free}");
+        // 16:9, too high: the waveform grows, the panel does not.
+        let (panel, wave, free) = share(1920., 1152., 16. / 9.);
+        assert!(panel == r(22.) && wave == r(4.) && free < 0.0, "{free}");
+        // 4:3 and 9:16: the panel is at its most, the sides stay free.
+        for aspect in [4. / 3., 9. / 16.] {
+            let (panel, wave, free) = share(1920., 992., aspect);
+            assert!(panel == r(34.) && wave == base && free > 0.0, "{free}");
+        }
+        // 21:9: the width counts, the waveform takes the height.
+        let (panel, wave, free) = share(1920., 992., 21. / 9.);
+        assert!(panel == r(22.) && wave == r(4.) && free < 0.0, "{free}");
+        // The smallest window: the panel never grows into the button row.
+        for aspect in [9. / 16., 4. / 3., 16. / 9., 21. / 9.] {
+            assert_eq!(share(1040., 632., aspect).0, r(22.));
+        }
+        // A window step gives one step of the panel, never a jump.
+        let mut last = share(1600., 992., 16. / 9.).0;
+        for w in 1601..2400 {
+            let next = share(w as f32, 992., 16. / 9.).0;
+            assert!(next >= last && next - last <= gpui_kit::px(1.01), "{w}");
+            last = next;
+        }
     }
 
     #[test]
