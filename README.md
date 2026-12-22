@@ -30,7 +30,7 @@
 
 Nyxov sits in the tray and keeps the last minute of your screen and sound in memory. Something great happens, you press `Alt+F10`, and that minute is a clip. Then trim it, turn the game down and your friends up, shrink it for Discord and send it.
 
-It stays out of your game: no overlay, no injection, no hooks.
+It stays out of your game: no injection, no hooks.
 
 ## Why it exists
 

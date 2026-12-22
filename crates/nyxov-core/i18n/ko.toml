@@ -331,7 +331,6 @@
 "No input microphones found. Nyxov records your system default microphone." = "입력 마이크를 찾을 수 없습니다. Nyxov는 시스템 기본 마이크를 녹음합니다."
 "No key is set." = "설정된 키가 없습니다."
 "No link" = "링크 없음"
-"No overlay in games: the sound tells you the clip is saved." = "게임 안에 오버레이는 표시되지 않습니다. 클립이 저장되면 소리로 알려 줍니다."
 "No permission to write in {0}. Check the folder permissions, then save again." = "{0}에 쓸 권한이 없습니다. 폴더 권한을 확인한 뒤 다시 저장하세요."
 "No replay buffer. Start it to record." = "리플레이 버퍼가 없습니다. 시작하면 녹화됩니다."
 "Not checked yet." = "아직 확인하지 않았습니다."

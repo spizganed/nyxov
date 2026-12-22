@@ -427,10 +427,7 @@ impl Setup {
         );
         setting_row(
             t("Save sound"),
-            Some(
-                crate::i18n::t("No overlay in games: the sound tells you the clip is saved.")
-                    .into(),
-            ),
+            None,
             control,
             look,
         )

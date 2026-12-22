@@ -225,6 +225,8 @@ Source: 2026-12-21, `cs2-1221-1341.csv`, `cs2-1221-1357.csv`.
 | NVENC `delay=0`, Linux | same FPS and CPU, video tail lag 50 to 17 ms | commit 187e55e |
 | Zero-copy D3D11 frames to NVENC (Windows) | all earlier drops were `channel_full`; no drop count after the change | commit 9b503a6 |
 | NV12 against RGB frames for NVENC (Linux, CS2, 130 s full run, 3 passes each) | recorder VRAM 124 against 148 MiB. FPS 214.6 against 213.7, 1% low 91.3 against 88.7: a tie. CPU 5.1 against 5.2 % of a core | 2026-12-22, `cs2-1222-0028` |
+| HEVC without B-frames against 2 B-frames (Windows, CS2, 25 Mbit/s CBR, 3 passes each) | FPS +1.0 % (259.1 against 256.6), VRAM 135 against 144 MiB, private memory 304 against 363 MB. H.264 +0.6 %, H.264 without B-frames +0.5 %, preset p3 -0.3 % (all within about 1 FPS of noise). Picture quality without B-frames not compared yet | 2026-12-22, `comp-1222/notes` |
+| On-screen notes shown one after the other for 30 s (Windows, CS2, 3 passes each) | FPS 255.8 against 256.6 without notes, 1% low 138.6 against 145.6 (the other builds of the round without notes: 137.3 to 142.2). The game stays in independent flip for every frame | 2026-12-22, `comp-1222/notes` |
 | Encoder probe cache (Windows) | saves about 450 ms of an 870 ms daemon start | commit 3ae62cb |
 | Opus compression level 5 | 31 % less audio CPU on the CS2 bench | commit f9de0d9 |
 

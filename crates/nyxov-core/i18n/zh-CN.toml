@@ -331,7 +331,6 @@
 "No input microphones found. Nyxov records your system default microphone." = "未找到输入麦克风。Nyxov 录制系统默认麦克风。"
 "No key is set." = "未设置按键。"
 "No link" = "不生成链接"
-"No overlay in games: the sound tells you the clip is saved." = "游戏中没有悬浮提示：提示音会告诉你片段已保存。"
 "No permission to write in {0}. Check the folder permissions, then save again." = "没有在 {0} 中写入的权限。请检查文件夹权限后重新保存。"
 "No replay buffer. Start it to record." = "没有回放缓冲区。启动后才会录制。"
 "Not checked yet." = "尚未检查。"

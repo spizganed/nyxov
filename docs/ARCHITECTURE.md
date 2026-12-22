@@ -526,6 +526,9 @@ The default save key is `Alt+F10`, and `Alt+F9` on GNOME, where `Alt+F10` is "To
 - **Clip notification** (`notify = true`): `notify-rust` on Linux, a balloon of the tray icon on Windows (`tray::balloon`, not tested yet).
 - **Key cues** (`Daemon::pause_key`, `Daemon::record_key`, `Daemon::marker_key`): a quiet synthesized sound on pause, resume, recording start, recording stop and a marker, after the action, at `cue_volume`. Only the global keys give it, not the tray, the UI or the CLI. `key_cue = false` turns it off.
 - **Warnings** (`Daemon::warn`): a desktop notification (on Windows not tested yet). A sound plays before its notification. While the notification server hangs (5 s), further ones are only log lines. `notify_warnings = false` leaves the log line and the sound; `notify` is for saved clips only.
+- **On-screen note** (`overlay.rs`, `[overlay]`, off by default): a small text in a screen corner, drawn once on the CPU into a window of the daemon. No focus, no mouse input. The window and its thread exist only while a note shows; a new note replaces the text. A failure is one log line.
+  - Windows: a topmost layered window with `WDA_EXCLUDEFROMCAPTURE`, so no capture has it. CS2 keeps independent flip while a note shows.
+  - Wayland: a layer-shell surface on the overlay layer, in the clip too. A compositor without layer-shell (GNOME) shows nothing. X11: an override-redirect window with an empty input shape (not tested yet).
 
 When a warning shows:
 

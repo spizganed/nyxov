@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Nyxov — Open-Source Instant Replay Clip Recorder for Linux &amp; Windows</title>
-<meta name="description" content="Nyxov is a free, open-source instant replay recorder for Linux (Wayland, PipeWire) and Windows 11 (WASAPI). Per-app audio tracks, no overlay, no account. A ShadowPlay, Medal.tv and SteelSeries Moments alternative written in Rust.">
+<meta name="description" content="Nyxov is a free, open-source instant replay recorder for Linux (Wayland, PipeWire) and Windows 11 (WASAPI). Per-app audio tracks, nothing injected, no account. A ShadowPlay, Medal.tv and SteelSeries Moments alternative written in Rust.">
 <meta name="theme-color" content="#000000">
 <meta name="color-scheme" content="dark">
 <link rel="canonical" href="https://spizganed.github.io/nyxov/">
@@ -13,18 +13,18 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Nyxov">
 <meta property="og:title" content="Nyxov — Open-Source Instant Replay Clip Recorder for Linux &amp; Windows">
-<meta property="og:description" content="Press one key to save the last minute of your screen and sound. Per-app audio tracks, no overlay, no account. Linux and Windows 11.">
+<meta property="og:description" content="Press one key to save the last minute of your screen and sound. Per-app audio tracks, nothing injected, no account. Linux and Windows 11.">
 <meta property="og:url" content="https://spizganed.github.io/nyxov/">
 <meta property="og:image" content="https://spizganed.github.io/nyxov/og.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Nyxov — Open-Source Instant Replay Clip Recorder">
-<meta name="twitter:description" content="Free instant replay for Linux and Windows 11. Per-app audio tracks, no overlay, no account.">
+<meta name="twitter:description" content="Free instant replay for Linux and Windows 11. Per-app audio tracks, nothing injected, no account.">
 <meta name="twitter:image" content="https://spizganed.github.io/nyxov/og.jpg">
 <link rel="stylesheet" href="style.css">
 <script type="application/ld+json">
-{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Nyxov","description":"Open-source instant replay clip recorder for Linux and Windows with per-app audio tracks, hardware encoding and no in-game overlay.","url":"https://spizganed.github.io/nyxov/","downloadUrl":"https://github.com/spizganed/nyxov/releases/latest","image":"https://spizganed.github.io/nyxov/og.jpg","operatingSystem":"Linux, Windows","applicationCategory":"MultimediaApplication","license":"https://opensource.org/licenses/MIT","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@type":"Person","name":"spizganed","url":"https://github.com/spizganed"},"codeRepository":"https://github.com/spizganed/nyxov"}
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Nyxov","description":"Open-source instant replay clip recorder for Linux and Windows with per-app audio tracks, hardware encoding and nothing injected into games.","url":"https://spizganed.github.io/nyxov/","downloadUrl":"https://github.com/spizganed/nyxov/releases/latest","image":"https://spizganed.github.io/nyxov/og.jpg","operatingSystem":"Linux, Windows","applicationCategory":"MultimediaApplication","license":"https://opensource.org/licenses/MIT","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@type":"Person","name":"spizganed","url":"https://github.com/spizganed"},"codeRepository":"https://github.com/spizganed/nyxov"}
 </script>
 </head>
 <body>
@@ -71,7 +71,7 @@
 <p class="note"><a href="https://github.com/spizganed/nyxov/releases/latest" id="rel">Latest release</a> · <a href="#install">deb, rpm, Arch and more</a> · <a href="https://ko-fi.com/spizganed">Support on Ko-fi</a></p>
 <div class="shot"><img src="library-oled.webp" width="1600" height="1000" fetchpriority="high" alt="The Nyxov library: a grid of game clips with search, filters and stars"></div>
 <ul class="facts">
-<li><strong>Nothing in your game</strong>No overlay, no injection, no hooks. A short sound tells you the clip is saved.</li>
+<li><strong>Nothing in your game</strong>No injection, no hooks. A short sound tells you the clip is saved.</li>
 <li><strong>5 % of one CPU core</strong>The graphics card does the video work. <a href="#benchmarks">See the numbers</a>.</li>
 <li><strong>No account</strong>No telemetry and no ads. Your clips stay on your PC until you share one.</li>
 </ul>
@@ -213,7 +213,7 @@
 <tr><td>Works on any GPU</td><td class="me">Yes (NVIDIA; AMD and Intel not tested yet)</td><td>Yes</td><td>Yes</td><td>NVIDIA only</td><td>Yes</td></tr>
 <tr><td>Account required</td><td class="me">No</td><td>Yes, for clips</td><td>Yes</td><td>No (optional login)</td><td>No</td></tr>
 <tr><td>Behind a paywall</td><td class="me">Nothing</td><td>–</td><td>Ad-free app, no watermark (or watch an ad), uploading desktop clips, cloud</td><td>–</td><td>Nothing</td></tr>
-<tr><td>In-game overlay or injection</td><td class="me">None</td><td>Game capture hook</td><td>Overlay</td><td>Overlay</td><td>Game capture hook (optional)</td></tr>
+<tr><td>In-game overlay or injection</td><td class="me">No injection; small note, off by default</td><td>Game capture hook</td><td>Overlay</td><td>Overlay</td><td>Game capture hook (optional)</td></tr>
 <tr><td>Per-app audio tracks</td><td class="me">Built in</td><td>Game, chat and mic only</td><td>Game, mic and Discord only</td><td>Game and mic only</td><td>Manual source setup</td></tr>
 <tr><td>Instant replay out of the box</td><td class="me">Yes</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Replay buffer, manual setup</td></tr>
 </tbody></table></div>
