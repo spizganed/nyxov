@@ -4,7 +4,7 @@ Problems we know about in the current version, and what to do about them. Found 
 
 ## Hardware and systems
 
-- **AMD and Intel GPUs are not tested yet.** All testing so far ran on an NVIDIA RTX 2060. On Linux, the VA-API encoder does not yet use the GPU that captures the screen, so a PC with two GPUs (for example a laptop with integrated and dedicated graphics) may encode on the wrong one.
+- **AMD and Intel GPUs are not tested yet.** All testing so far ran on an NVIDIA RTX 2060. A PC with two GPUs (for example a laptop with integrated and dedicated graphics) is not tested yet either; if Nyxov records on the wrong one, pick the GPU in the settings under "Encoder".
 - **AV1 hardware encoding is not tested yet.** It needs an RTX 40, RX 7000 or Intel Arc GPU.
 - **Only some desktops are tested:** KDE Plasma, GNOME, Hyprland, sway and Cinnamon (X11), all on CachyOS with NVIDIA.
 - **Windows 10 (not tested yet):** works with Desktop + Mic audio; per-app audio splitting requires Windows 11 (Build 20348+).

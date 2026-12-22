@@ -37,7 +37,7 @@ Enable [RPM Fusion](https://rpmfusion.org/Configuration) for FFmpeg development 
 
 ## Build and run
 
-This builds against the system FFmpeg 8 development files. Release packages for Linux bundle Nyxov's own FFmpeg and come from `tools/build-linux.sh`.
+This builds against the system FFmpeg development files. Release packages for Linux bundle Nyxov's own FFmpeg and come from `tools/build-linux.sh`.
 
 ```sh
 cargo build --release

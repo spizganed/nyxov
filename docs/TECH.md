@@ -50,7 +50,7 @@ Packages bundle it. The Rust side uses `ffmpeg-next` 9.1.
 
 ## Audio
 
-Per-app capture: PipeWire nodes on Linux, WASAPI process loopback on Windows 11, plus the mic. `nyxov-audio` routes apps into up to four tracks (Game, Comms, Mic, Background) and an `All` mix, encodes each as Opus in 20 ms blocks, and the clip keeps them as separate streams. Trim and track mute use stream copy.
+Per-app capture: PipeWire nodes on Linux, WASAPI process loopback on Windows 11, plus the mic. `nyxov-audio` gives each app its own track, plus the mic and an `All` mix, encodes each as Opus in 20 ms blocks, and the clip keeps them as separate streams. Trim and track mute use stream copy.
 
 ## Player and editor
 
@@ -58,7 +58,7 @@ The player decodes with NVDEC or VA-API when it can (NVDEC frames are scaled on 
 
 ## UI
 
-`gpui-kit` 1.0.0 on the GPUI Fast engine (`gpui-fast-*` 0.1.23, with two upstream fixes patched in from our fork, see `Cargo.toml`). Retained mode: only changed views redraw, so the window costs no CPU while idle.
+`gpui-kit` 1.0.0 on the GPUI Fast engine (`gpui-fast-*` 0.1.23, with two upstream fixes and our own Windows player path patched in from our fork, see `Cargo.toml`). Retained mode: only changed views redraw, so the window costs no CPU while idle.
 
 ## Workspace
 

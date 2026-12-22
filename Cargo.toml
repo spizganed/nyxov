@@ -28,7 +28,8 @@ nyxov-audio = { path = "crates/nyxov-audio" }
 nyxov-encode = { path = "crates/nyxov-encode" }
 nyxov-cloud = { path = "crates/nyxov-cloud" }
 
-# GPUI Fast 0.1.23 with two upstream fixes backported. Drop each when a
+# GPUI Fast 0.1.23 with two upstream fixes backported, and gpui-fast-d3d11
+# with the texture access of our Windows player. Drop each fix when a
 # gpui-fast release includes it.
 # - gpui-fast-wgpu, #266: a reused popup renderer asked for Mailbox, which
 #   NVIDIA on X11 lacks, and the app panicked.

@@ -143,7 +143,9 @@ Numbers quoted in the FAQ, KNOWN_ISSUES and OPTIMIZATIONS, with their source. Al
 | GPU scaling in the player: colours against swscale | PSNR 50 dB (the later CUDA to Vulkan path: 69.5 dB) | commits a3cc0cf, bfaff68 |
 | Zero-copy D3D11 frames to NVENC (Windows) | all earlier drops were `channel_full`; no drop count after the change | commit 9b503a6 |
 
-Not measured: the zero-copy Linux path and WGC against DXGI as separate A/B runs, the startup gain of our FFmpeg, average clip size, and the replay buffer idle cost on KDE (KWin CPU 15 % with the daemon on is in the UI table above; the 3 % with it off and the 7 W were one run and the raw data was not kept).
+WGC against DXGI (Windows, CS2, 2 mirrored passes, 2026-12-19): 328.3 / 328.4 FPS with WGC, 303.2 / 302.5 with DXGI, 359.4 / 358.9 without a recorder, so -8.6 % against -15.7 %.
+
+Not measured: the zero-copy Linux path as a separate A/B run, the startup gain of our FFmpeg, average clip size, and the replay buffer idle cost on KDE (KWin CPU 15 % with the daemon on is in the UI table above; the 3 % with it off and the 7 W were one run and the raw data was not kept).
 
 ### Older round (v0.1.0, Windows 11, Valorant)
 
@@ -166,7 +168,7 @@ Valorant Practice Range with some background apps open, no recorder: 463 FPS. Th
 | 5,000 | 922 -> 171 ms | 84 s | 8 ms | 1,856 -> 385 MB | 147 MiB |
 | 20,000 | 11.2 s -> 0.58 s | 5.8 min | 14 -> 8 ms | 6,624 -> 428 MB | 147 MiB |
 
-"Before" is `f5da755`, "after" is `d09d079` (an O(N^2) check removed, time-based refresh, cached search keys, decoded thumbnails capped at 300). The first run is bound by FFmpeg decoding one frame per clip and is not faster yet. The worst scroll frame stays at 13 to 24 ms at every size (165 Hz screen, one run each).
+"Before" is `f5da755`, "after" is `d09d079` (an O(N^2) check removed, time-based refresh, cached search keys, decoded thumbnails capped at 300). The first run is bound by FFmpeg decoding one frame per clip. Later work (commits 3a2c928 and 3b13feb) brought it from 84-104 s to 50 s with 5,000 clips; 20,000 is not measured again. The worst scroll frame stays at 13 to 24 ms at every size (165 Hz screen, one run each).
 
 ### UI window cost (Linux)
 
@@ -193,7 +195,7 @@ An idle window costs no measurable GPU or CPU, in focus or not. Playback and scr
 
 Idle desktop: 35.6 W. How it got there, 1080p window: 30 % (whole window redrawn at the display rate, 165 Hz) → 21 % (redraw when the next frame is due) → 12.7 % (scale and convert to BGRA on the GPU with `scale_cuda`, copy only the picture on screen) → 11.4 % (copy straight into the image buffer) → 7.7 % (per frame only the picture, timecode, played bar and playheads are built again; the rest of the editor comes from the last frame) → 6.5 % (the picture is one GPU texture written in place, not a new image per frame; 2026-12-20, A B B A against the build before: window 7.1 → 6.5 %, full screen 13.4 → 11.5 %, 1440p HEVC 7.8 → 6.7 %; power and drops unchanged, so the power column is from the run before). What is left: the copy of each picture to memory and its upload to the GPU.
 
-GPU-to-GPU video (2026-12-20, A B B A, 2 passes each, headless sway 1920x1080@60, `--bench` 45 s CPU): NVDEC frames go from CUDA into a Vulkan buffer that GPUI copies into the texture, with no copy through memory. 1080p window 7.4 → 5.0 %, 1080p full screen 13.5 → 4.9 %, 1440p HEVC window 7.6 → 5.3 %, 1440p HEVC full screen 13.7 → 5.1 %. The cost no longer grows with the picture size. Colours match the CPU path (PSNR 69.5 dB). VA-API (AMD, Intel) and Windows still copy through memory.
+GPU-to-GPU video (2026-12-20, A B B A, 2 passes each, headless sway 1920x1080@60, `--bench` 45 s CPU): NVDEC frames go from CUDA into a Vulkan buffer that GPUI copies into the texture, with no copy through memory. 1080p window 7.4 → 5.0 %, 1080p full screen 13.5 → 4.9 %, 1440p HEVC window 7.6 → 5.3 %, 1440p HEVC full screen 13.7 → 5.1 %. The cost no longer grows with the picture size. Colours match the CPU path (PSNR 69.5 dB). VA-API (AMD, Intel) still copies through memory.
 
 gpui-fast PRs #269 and #270 on top (2026-12-20, A B B A, 2 passes each, `--bench` CPU): 1080p window 7.0 vs 7.0 %, full screen 13.6 vs 13.6 %, 1440p HEVC 7.6 vs 7.5 %. A tie, so Nyxov does not carry them. This run had the replay buffer on, so its absolute numbers sit above the table.
 
@@ -208,7 +210,7 @@ Library with 200 clips: list after 0.84 s, visible thumbnails after 1.0 s, all a
 | 1080p H.264, window | 11 to 13 % | 62 to 71 % |
 | 1080p HEVC, window | 8 to 15 % | 86 to 97 % |
 
-Every mode shows about 52 of 60 fps (about 14 % of the frames replaced before they were drawn); on Linux it is 1 of 2700. Not explained yet: a 1 ms timer resolution did not change it, and the run was at night with the monitor possibly asleep. D3D11VA with `scale_d3d11` is not used: on this NVIDIA driver the filter cannot create its output textures (E_INVALIDARG), so D3D11VA playback scales with swscale.
+In this run every mode showed about 52 of 60 fps; on Linux it was 1 lost frame of 2700. One cause was the playback clock, which followed the audio in steps (fixed in f7b972a). Since commit 60daeb9 D3D11VA pictures stay on the graphics card: about 10.1 % of a core at 58.5 fps once warm, no CPU gain over NVDEC with a copy. The FFmpeg filter `scale_d3d11` is not used: on this NVIDIA driver it cannot create its output textures (E_INVALIDARG).
 
 ### Clip quality vs size (NVENC HEVC, Linux)
 

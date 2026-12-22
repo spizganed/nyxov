@@ -8,10 +8,10 @@ This page lists what we chose, why, and what it did. It also lists what we tried
 
 - **Zero-copy capture on Linux** (`nyxov-capture`, `nyxov-encode::gpu`). The portal hands over DMA-BUF frames. On NVIDIA they go through EGL into CUDA and straight to NVENC, with no CPU copy. On AMD and Intel the path is DRM PRIME and VA-API (not tested yet on hardware). Why: a CPU copy of every frame costs time, and some compositors offer no shared memory. Effect: (not measured yet as a separate A/B).
 - **CUDA copy on its own stream** (`nyxov-encode::gpu::cuda`). The copy uses `cuMemcpy2DAsync` on a non-blocking stream and waits for that stream only, not for the encode work in flight. Effect: (not measured yet).
-- **Wait for the GPU before dropping a frame** (`nyxov-capture`). KWin on NVIDIA hands over buffers before the GPU finished them. We wait up to 3 ms. A 20 s test on a 165 Hz screen: 372 drops and 830 of 1200 unique frames before, 0 drops and 1196 of 1200 after (commit 3fcaeab).
+- **Wait for the GPU before dropping a frame** (`nyxov-capture`). KWin on NVIDIA hands over buffers before the GPU finished them. We wait up to 20 ms (3 ms at the time of this test). A 20 s test on a 165 Hz screen: 372 drops and 830 of 1200 unique frames before, 0 drops and 1196 of 1200 after (commit 3fcaeab).
 - **One frame slot per 1/fps** (`nyxov-capture::pacer`, `FramePacer`). The clip has a constant frame rate, and a frame above the target rate is dropped before any copy. A 144 or 240 Hz monitor does not flood the encoder. A 30 min soak on a 165 Hz monitor: daemon CPU 2.4 % against 6.7 to 8.6 % before, 0 drops (commit c05f06a).
 - **X11: BGRA straight to NVENC, XDamage, shared frame buffers** (`nyxov-capture::x11`). At 1080p60 with a moving window: about 7 % CPU instead of 21 % (commit cb66de6).
-- **Windows: Windows.Graphics.Capture (WGC) by default, DXGI as the fallback.** WGC is the native path. (OBS's automatic display capture starts with DXGI and switches to WGC only when DXGI cannot see the monitor or on a laptop on battery with two GPUs.) Effect: (not measured yet as a separate A/B).
+- **Windows: Windows.Graphics.Capture (WGC) by default, DXGI as the fallback.** WGC is the native path. (OBS's automatic display capture starts with DXGI and switches to WGC only when DXGI cannot see the monitor or on a laptop on battery with two GPUs.) CS2, 2 mirrored passes (2026-12-19): -8.6 % FPS with WGC against -15.7 % with DXGI.
 - **Windows: zero-copy D3D11 frames to NVENC.** Before, every drop on Windows was `channel_full`: the encode thread copied each 8 MB BGRA frame through the CPU. Now capture sends pooled D3D11 textures and the GPU copies them (commit 9b503a6). AMF, QSV, software encoding or a failed import fall back to CPU frames. Effect: (no drop count in the commit).
 
 ## Encode
@@ -51,7 +51,7 @@ Full screen: 13.4 -> 11.5 % in the last step. 1440p HEVC window: 7.8 -> 6.7 %. m
 
 - **Redraw on demand** (`nyxov-ui`). On a 165 Hz screen the whole window was rebuilt 165 times a second for 60 fps video. Also 3 W less.
 - **GPU scaling** (`nyxov-ui::media`). Only the picture size on screen is copied to memory. Colours match swscale (PSNR 50 dB for the `scale_cuda` step, commit a3cc0cf; 69.5 dB for the later GPU copy). swscale with area scaling is the fallback for CPU decode, D3D11VA and a failing filter.
-- **Windows** (D3D11): NVDEC 8 to 15 %, CPU decode 62 to 97 % of a core on real 1080p60 clips. About 52 of 60 fps are shown, and the cause is not known yet ([BENCHMARKS.md](BENCHMARKS.md#player-cost-windows)).
+- **Windows** (D3D11): the decoded picture stays on the graphics card (`VideoProcessorBlt` into the UI texture, commit 60daeb9). About 10.1 % of a core at 58.5 of 60 fps on real 1080p60 clips, the same as NVDEC with a copy through memory. CPU decode takes 62 to 97 %. Playback once showed only 52 of 60 fps; the clock that followed the audio in steps was one cause (commit f7b972a).
 
 ## UI
 
@@ -67,17 +67,17 @@ Full screen: 13.4 -> 11.5 % in the last step. 1440p HEVC window: 7.8 -> 6.7 %. m
 
 ## Tried and dropped
 
-- **`scale_d3d11` for the Windows player** (commit 74d3815). On NVIDIA, FFmpeg could not create the filter's output textures, even as plain render targets (`E_INVALIDARG`). D3D11VA playback scales with swscale.
+- **`scale_d3d11` for the Windows player** (commit 74d3815). On NVIDIA, FFmpeg could not create the filter's output textures, even as plain render targets (`E_INVALIDARG`). The player calls the D3D11 video processor itself instead; swscale is the fallback.
 - **gpui-fast PRs #269 and #270.** A B B A test: 1080p full screen 13.6 vs 13.6 %, window 7.0 vs 7.0 %. A tie, so we do not carry them ([BENCHMARKS.md](BENCHMARKS.md#player-cost-linux)).
 - **NVIDIA-only EGL vendor** (commits e83430f, reverted in 337df9c). Loading only NVIDIA's EGL kept Mesa's libraries (about 7 MB) out of the daemon. NVIDIA's EGL then mapped more of its own. Private memory 295 -> 296 MB (no change), PSS 308 -> 324 MB (worse), RSS 389 -> 360 MB.
 
 ## Open ideas
 
-- **Player GPU path on AMD, Intel and Windows.** NVIDIA on Linux now copies on the GPU only (full screen 13.5 → 4.9 %, mpv about 3 %). VA-API (DMA-BUF into Vulkan) and Windows (a D3D11 GPU copy) still copy through memory. (Not tested yet.)
+- **Player GPU path on AMD and Intel.** NVIDIA on Linux copies on the GPU only (full screen 13.5 → 4.9 %, mpv about 3 %), and Windows does too (D3D11). VA-API on Linux (DMA-BUF into Vulkan) still copies through memory. (Not tested yet.)
 - **Replay buffer idle cost on KDE.** With the daemon on, KWin CPU was 15 % ([BENCHMARKS.md](BENCHMARKS.md#ui-window-cost-linux)). One run showed 3 % with it off and 7 W more power with it on; the raw data was not kept, so treat both as (not tested yet) until a repeat. Next: measure at 30 and 60 fps and compare OBS. Capture at 30 fps is capped by `maxFramerate`.
 - **UI cost not measured:** Windows, scrolling, a library with 1000 or more clips.
 - **AMD and Intel GPUs.** Encode and capture paths exist. They are (not tested yet) on hardware.
-- **Windows WGC wait.** The capture waits for `FrameArrived` instead of polling every 2 ms. The gain is (not measured yet).
+- **Windows WGC wait.** The capture polls for a new frame every 2 ms. Waiting for `FrameArrived` instead is planned; the gain is (not measured yet).
 - **Windows fat LTO.** (Not measured yet.)
 
 ## Help wanted

@@ -186,7 +186,7 @@ The default microphone goes on a separate **Mic** track, so you can mute it in t
 
 **TL;DR:** Nyxov records each app on its own track, so you keep only the ones you want. You can also block apps for good.
 
-- Each app that plays sound gets its own track (up to four tracks: Game, Comms, Mic and Background, plus an `All` mix). In the editor you can mute any track or change its volume.
+- Each app that plays sound gets its own track, named after the app, plus one for the mic and an `All` mix. In the editor you can mute any track or change its volume.
 - Blocked apps: add an app to **Excluded apps** in Settings ("Apps whose audio is never recorded"), or set `audio_exclude = ["spotify"]` in `config.toml`.
 - With `audio_split = false` all apps go to one Game track and the mic stays on Mic.
 - After an editor save, the audio tracks are mixed into one `All` track. Trim and mute alone keep the separate tracks.
@@ -235,7 +235,7 @@ Counter-Strike 2, Medium settings, HEVC NVENC, constant QP 22, 30 s buffer, RTX 
 
 - A difference under about 1 % is a tie.
 - On Windows the Nyxov window adds about 120 MB while it is open and nothing once you close it, because the UI is a separate process. On Linux an idle open window shows no measurable GPU or CPU cost. The memory the window adds on Linux is (not measured yet).
-- Saving a clip in the middle of a run costs no measurable FPS. A 2-hour run with a save every 10 minutes keeps memory flat (both on Windows; Linux is (not measured yet)).
+- Saving a clip in the middle of a run costs no measurable FPS. That is measured on Windows and Linux. In a 2-hour run with a save every 10 minutes memory stays flat on Windows; on Linux it settled at 420 MB after 361 MB at the start.
 - Recording at 165 fps costs about twice as much as 60 fps (Windows, CS2: -17 % against -8 % FPS).
 - One PC, one NVIDIA GPU, one game. AMD, Intel, 1440p and 4K are (not measured yet).
 
@@ -312,7 +312,7 @@ Why Nyxov is built this way, and the number behind each choice. All numbers: one
 
 **TL;DR:** Each system has its own built-in way to share the screen. Using it keeps Nyxov fast and out of the game.
 
-- Linux, Wayland: the ScreenCast portal and PipeWire, with DMA-BUF frames (graphics-card memory handed over directly). On NVIDIA they go through EGL into CUDA and to NVENC with no CPU copy. Waiting up to 3 ms for the GPU before dropping a frame: a 20 s test on a 165 Hz screen went from 372 drops to 0 (commit 3fcaeab). A frame pacer (one frame slot per 1/fps): daemon CPU 2.4 % against 6.7 to 8.6 % on a 30 min soak. The zero-copy path as a separate A/B is (not measured yet). On Linux, the portal itself accounts for most of the FPS cost (Nyxov -10.0 %, OBS -15.0 %, which uses the same portal).
+- Linux, Wayland: the ScreenCast portal and PipeWire, with DMA-BUF frames (graphics-card memory handed over directly). On NVIDIA they go through EGL into CUDA and to NVENC with no CPU copy. Waiting for the GPU before dropping a frame: a 20 s test on a 165 Hz screen went from 372 drops to 0 (commit 3fcaeab). A frame pacer (one frame slot per 1/fps): daemon CPU 2.4 % against 6.7 to 8.6 % on a 30 min soak. The zero-copy path as a separate A/B is (not measured yet). On Linux, the portal itself accounts for most of the FPS cost (Nyxov -10.0 %, OBS -15.0 %, which uses the same portal).
 - Linux, X11: BGRA straight to NVENC, about 7 % CPU instead of 21 % at 1080p60 with a moving window.
 - Windows: Windows Graphics Capture (WGC) by default, DXGI as the fallback. Frames go from D3D11 to NVENC on the GPU. Nyxov and OBS cost the same FPS on Windows (-8.7 % and -9.2 %); the D3D11 zero-copy step has no drop count in its commit (not measured yet).
 - No hooks, no injection: anti-cheat has nothing to flag.
@@ -357,7 +357,7 @@ Rust for the daemon and the UI. The UI uses `gpui-kit` on gpui-fast (our fork of
 
 **TL;DR:** Playing a clip uses little power because the graphics card decodes and scales the picture.
 
-On NVIDIA with Linux, NVDEC frames are scaled on the GPU and handed to the UI without a copy through memory. 1080p60 H.264 in a window: 30 % of one core at the start, 5.0 % now (mpv takes 3 %). Full screen: 13.5 % to 4.9 %. VA-API (AMD, Intel) and Windows still copy through memory, so they cost more (Windows: NVDEC 8 to 15 % and CPU decode 62 to 97 % of a core, and about 52 of 60 fps shown, cause unknown). Steps: [docs/OPTIMIZATIONS.md](docs/OPTIMIZATIONS.md#player).
+On NVIDIA with Linux, NVDEC frames are scaled on the GPU and handed to the UI without a copy through memory. 1080p60 H.264 in a window: 30 % of one core at the start, 5.0 % now (mpv takes 3 %). Full screen: 13.5 % to 4.9 %. Windows also keeps the picture on the card: about 10.1 % of a core at 58.5 of 60 fps (CPU decode 62 to 97 %). VA-API (AMD, Intel) on Linux still copies through memory. Steps: [docs/OPTIMIZATIONS.md](docs/OPTIMIZATIONS.md#player).
 
 ### Why only the newest versions?
 
