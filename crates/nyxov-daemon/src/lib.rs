@@ -10,6 +10,7 @@ pub mod cue;
 pub mod focus;
 pub mod hotkey;
 pub mod monitor;
+pub mod overlay;
 pub mod pipeline;
 pub mod record;
 mod session;
@@ -43,6 +44,7 @@ use nyxov_encode::{BackendPreference, Container, DEFAULT_AUDIO_BITRATE, Snapshot
 
 use backoff::Backoff;
 use cue::KeyCue;
+use overlay::Note;
 use pipeline::{BufferHandle, Cancel, Pipeline, PipelineSpec, Source, StartError, SyntheticVideo};
 
 /// "Delete old clips" keeps a clip this long after its save.
@@ -1127,6 +1129,7 @@ impl Daemon {
 
     /// Play the sound of a key and block until it ends (`key_cue` setting).
     fn key_cue(&self, cue: KeyCue) {
+        self.overlay(Note::Key(cue));
         let (on, volume) = {
             let live = lock(&self.live);
             (live.key_cue, live.cue_volume)
@@ -1141,6 +1144,12 @@ impl Daemon {
         }
         #[cfg(not(test))]
         cue::play_key(cue, volume);
+    }
+
+    /// Show `note` on the screen (`[overlay]` setting).
+    fn overlay(&self, note: Note) {
+        let config = lock(&self.live).overlay.clone();
+        overlay::show(&config, note);
     }
 
     /// `StatusInfo::hotkey_hint`: the hotkey hint, after a warning when
@@ -1486,6 +1495,7 @@ impl Daemon {
     }
 
     fn cue(&self, path: &Path) {
+        self.overlay(Note::Clip);
         let (notify, volume) = {
             let live = lock(&self.live);
             (live.notify, live.cue_volume)
@@ -1538,11 +1548,13 @@ impl Daemon {
                 return;
             }
             let chime = chime && self.cue_sound() != CueSound::Off;
+            let config = lock(&self.live).overlay.clone();
             let _ = std::thread::Builder::new()
                 .name("nyxov-warn".into())
                 .spawn(move || {
                     nyxov_core::i18n::set_language(nyxov_core::i18n::ui_language());
                     let (summary, body) = text();
+                    overlay::show(&config, Note::Warning(summary));
                     if chime {
                         cue::play_error_chime();
                     }

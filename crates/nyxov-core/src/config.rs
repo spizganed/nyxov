@@ -147,6 +147,87 @@ impl CueSound {
     }
 }
 
+/// The screen corner of the on-screen note.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Corner {
+    TopLeft,
+    #[default]
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+impl Corner {
+    pub const ALL: [Self; 4] = [
+        Self::TopLeft,
+        Self::TopRight,
+        Self::BottomLeft,
+        Self::BottomRight,
+    ];
+}
+
+/// What the on-screen note tells about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OverlayEvent {
+    Clip,
+    Recording,
+    Buffer,
+    Marker,
+    Warnings,
+}
+
+/// The `[overlay]` table: a small note on the screen, off by default.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OverlayConfig {
+    pub enabled: bool,
+    pub corner: Corner,
+    /// How long a note stays. `seconds` in the file, clamped to 0.5-5.
+    #[serde(rename = "seconds", with = "overlay_seconds")]
+    pub millis: u32,
+    pub events: Vec<OverlayEvent>,
+}
+
+impl Default for OverlayConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            corner: Corner::default(),
+            millis: 1800,
+            events: vec![
+                OverlayEvent::Clip,
+                OverlayEvent::Recording,
+                OverlayEvent::Buffer,
+                OverlayEvent::Marker,
+                OverlayEvent::Warnings,
+            ],
+        }
+    }
+}
+
+impl OverlayConfig {
+    /// True when no value is set.
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
+/// Milliseconds, written as seconds.
+mod overlay_seconds {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(millis: &u32, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_f64(f64::from(*millis) / 1000.0)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+        // The cast saturates, and NaN gives 0.
+        Ok(((f64::deserialize(d)? * 1000.0).round() as u32).clamp(500, 5000))
+    }
+}
+
 /// Global hotkey settings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -322,6 +403,8 @@ pub struct Config {
     /// Show a desktop notification when something goes wrong: the capture or
     /// a recording stopped, a clip failed, the disk is almost full.
     pub notify_warnings: bool,
+    #[serde(skip_serializing_if = "OverlayConfig::is_default")]
+    pub overlay: OverlayConfig,
     /// Pause the replay buffer while the session is locked or (Linux) the
     /// desktop reports idle. A full recording keeps it running.
     pub pause_when_locked: bool,
@@ -366,6 +449,7 @@ pub struct LiveSettings {
     pub key_cue: bool,
     pub notify: bool,
     pub notify_warnings: bool,
+    pub overlay: OverlayConfig,
     pub pause_when_locked: bool,
     /// `auto_delete`, `None` while it is off.
     pub cleanup: Option<Cleanup>,
@@ -417,6 +501,7 @@ impl Default for Config {
             key_cue: true,
             notify: false,
             notify_warnings: true,
+            overlay: OverlayConfig::default(),
             pause_when_locked: false,
             auto_delete: false,
             auto_delete_days: None,
@@ -464,8 +549,8 @@ impl std::error::Error for ConfigError {}
 impl Config {
     /// True when `new` changes a setting that only a restart of the daemon
     /// applies. The save folder, `organize_by_game`, the container, the
-    /// sounds, the notifications, `pause_when_locked` and `auto_delete` apply live
-    /// (`Request::SetLive`).
+    /// sounds, the notifications, `[overlay]`, `pause_when_locked` and
+    /// `auto_delete` apply live (`Request::SetLive`).
     pub fn restart_needed(&self, new: &Config) -> bool {
         let live = Config {
             save_dir: self.save_dir.clone(),
@@ -477,6 +562,7 @@ impl Config {
             key_cue: self.key_cue,
             notify: self.notify,
             notify_warnings: self.notify_warnings,
+            overlay: self.overlay.clone(),
             pause_when_locked: self.pause_when_locked,
             auto_delete: self.auto_delete,
             auto_delete_days: self.auto_delete_days,
@@ -498,6 +584,7 @@ impl Config {
             key_cue: self.key_cue,
             notify: self.notify,
             notify_warnings: self.notify_warnings,
+            overlay: self.overlay.clone(),
             pause_when_locked: self.pause_when_locked,
             // The UI puts its own `ui.toml` in.
             cleanup: self.auto_delete.then(|| Cleanup {
@@ -673,6 +760,7 @@ fn known_keys(table: &str) -> &'static [&'static str] {
             "key_cue",
             "notify",
             "notify_warnings",
+            "overlay",
             "pause_when_locked",
             "auto_delete",
             "auto_delete_days",
@@ -694,6 +782,7 @@ fn known_keys(table: &str) -> &'static [&'static str] {
             "marker",
             "evdev",
         ],
+        "overlay" => &["enabled", "corner", "seconds", "events"],
         "encode" => &[
             "codec",
             "rate_control",
@@ -1096,6 +1185,10 @@ mod tests {
             key_cue: !old.key_cue,
             notify: !old.notify,
             notify_warnings: !old.notify_warnings,
+            overlay: OverlayConfig {
+                enabled: true,
+                ..Default::default()
+            },
             pause_when_locked: !old.pause_when_locked,
             auto_delete: !old.auto_delete,
             auto_delete_days: Some(30),
@@ -1268,6 +1361,41 @@ mod tests {
     }
 
     #[test]
+    fn overlay_is_off_until_turned_on_and_its_time_is_clamped() {
+        let parse = |body: &str| Config::from_toml(&format!("[overlay]\n{body}\n"));
+        let d = Config::from_toml("").unwrap().overlay;
+        assert!(!d.enabled && d.corner == Corner::TopRight && d.millis == 1800);
+        assert_eq!(d.events.len(), 5);
+        let c = parse(
+            "enabled = true\ncorner = \"bottom-left\"\nseconds = 3\nevents = [\"clip\", \"warnings\"]",
+        )
+        .unwrap();
+        assert!(c.live().overlay.enabled);
+        assert_eq!(c.overlay.corner, Corner::BottomLeft);
+        assert_eq!(c.overlay.millis, 3000);
+        assert_eq!(
+            c.overlay.events,
+            [OverlayEvent::Clip, OverlayEvent::Warnings]
+        );
+        for (text, millis) in [
+            ("1.8", 1800),
+            ("0", 500),
+            ("-1", 500),
+            ("nan", 500),
+            ("60", 5000),
+            ("inf", 5000),
+        ] {
+            let c = parse(&format!("seconds = {text}")).unwrap();
+            assert_eq!(c.overlay.millis, millis, "{text}");
+        }
+        assert!(parse("corner = \"middle\"").is_err());
+        assert!(parse("events = [\"kill\"]").is_err());
+        // The defaults are not written.
+        let text = toml::to_string(&Config::default()).unwrap();
+        assert!(!text.contains("overlay"), "{text}");
+    }
+
+    #[test]
     fn parses_each_cue_sound() {
         for sound in CueSound::ALL {
             let c = Config::from_toml(&format!("cue_sound = \"{}\"\n", sound.name())).unwrap();
@@ -1367,6 +1495,12 @@ mod tests {
             key_cue: false,
             notify: true,
             notify_warnings: false,
+            overlay: OverlayConfig {
+                enabled: true,
+                corner: Corner::BottomLeft,
+                millis: 2500,
+                events: vec![OverlayEvent::Clip],
+            },
             pause_when_locked: true,
             auto_delete: true,
             auto_delete_days: Some(30),

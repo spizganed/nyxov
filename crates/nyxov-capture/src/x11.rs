@@ -511,6 +511,17 @@ fn resolve_monitor(
     }
 }
 
+/// The RandR monitor of the focused window, else the primary one.
+pub fn active_monitor(conn: &RustConnection, root: Window) -> Option<Region> {
+    let atom = conn
+        .intern_atom(false, b"_NET_ACTIVE_WINDOW")
+        .ok()?
+        .reply()
+        .ok()?
+        .atom;
+    resolve_monitor(conn, root, MonitorSelect::Active, Some(atom))
+}
+
 /// X11 capture backend.
 pub struct X11Capture {
     fps: u32,

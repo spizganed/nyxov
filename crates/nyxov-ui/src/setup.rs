@@ -163,6 +163,7 @@ pub fn reset_recommended(category: Category, config: &mut Config) {
             config.key_cue = d.key_cue;
             config.notify = d.notify;
             config.notify_warnings = d.notify_warnings;
+            config.overlay = d.overlay;
             config.organize_by_game = d.organize_by_game;
             config.auto_delete = d.auto_delete;
             config.auto_delete_days = d.auto_delete_days;
@@ -751,6 +752,7 @@ mod tests {
         c.cue_volume = 20;
         c.key_cue = false;
         c.notify_warnings = false;
+        c.overlay.enabled = true;
         assert!(!is_recommended(Category::Clips, &c));
         reset_recommended(Category::Clips, &mut c);
         assert!(is_recommended(Category::Clips, &c));

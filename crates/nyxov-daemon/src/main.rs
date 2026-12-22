@@ -41,6 +41,10 @@ struct Args {
     /// No value: `chime`.
     #[arg(long = "play-cue", hide = true, num_args = 0..=1, default_missing_value = "chime")]
     play_cue: Option<String>,
+    /// Show each on-screen note once and exit (internal, for tests). Uses
+    /// the `[overlay]` corner and time, also when it is off.
+    #[arg(long = "overlay-test", hide = true)]
+    overlay_test: bool,
     /// Probe hardware encoders for one vendor and exit (internal child).
     #[arg(long = "probe-encoder", hide = true)]
     probe_encoder: Option<String>,
@@ -61,6 +65,7 @@ fn main() -> ExitCode {
     // players are its children; --config or --socket is a test or dev run.
     let default_run = !args.shrink_job
         && args.play_cue.is_none()
+        && !args.overlay_test
         && args.config.is_none()
         && args.socket.is_none();
     let legacy = if default_run {
@@ -90,6 +95,11 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         };
         nyxov_daemon::cue::play(sound, 100);
+        return ExitCode::SUCCESS;
+    }
+    if args.overlay_test {
+        let config = Config::load(&config_path).unwrap_or_default();
+        nyxov_daemon::overlay::test(&config.overlay);
         return ExitCode::SUCCESS;
     }
     nyxov_core::logger::to_file("nyxov-daemon.log");

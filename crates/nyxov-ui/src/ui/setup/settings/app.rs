@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 
 use nyxov_core::cleanup::{self, Clip};
+use nyxov_core::config::Corner;
 
 use super::*;
 use crate::library::format_size;
@@ -88,8 +89,58 @@ impl Setup {
                 look,
                 cx,
             ),
+            self.clip_switch(
+                "overlay",
+                t("On-screen note"),
+                Some(t(
+                    "A small note over the game when a clip is saved, a recording starts or stops, or something fails.",
+                )),
+                |c| &mut c.overlay.enabled,
+                self.draft.overlay.enabled,
+                d.overlay.enabled,
+                look,
+                cx,
+            ),
         ]);
+        if self.draft.overlay.enabled {
+            rows.push(self.overlay_corner_row(look, cx));
+        }
         rows
+    }
+
+    fn overlay_corner_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+        let entity = cx.entity();
+        let corner = self.draft.overlay.corner;
+        let picker = segmented(
+            "overlay-corner",
+            vec![
+                Segment::new("↖", t("Top left")),
+                Segment::new("↗", t("Top right")),
+                Segment::new("↙", t("Bottom left")),
+                Segment::new("↘", t("Bottom right")),
+            ],
+            Corner::ALL.iter().position(|c| *c == corner),
+            size::SEGMENT_W,
+            look,
+            move |ix, _, cx| {
+                entity.update(cx, |this, cx| {
+                    this.edit(cx, |c| c.overlay.corner = Corner::ALL[ix]);
+                });
+            },
+        );
+        setting_row(
+            t("Corner of the note"),
+            None,
+            self.with_revert(
+                picker,
+                "overlay-corner",
+                corner != Corner::default(),
+                |this, cx| this.edit(cx, |c| c.overlay.corner = Corner::default()),
+                cx,
+            ),
+            look,
+        )
+        .into_any_element()
     }
 
     /// "Review new clips" is in `ui.toml` and applies at once.
