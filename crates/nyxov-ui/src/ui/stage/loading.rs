@@ -119,6 +119,9 @@ impl Stage {
     /// memory and the audio stream. The picture stays, from memory. The next
     /// play or seek opens them again (see `wake_up`).
     pub(super) fn rest(&mut self, cx: &mut Context<Self>) {
+        if self.playing || self.seeking || self.phase != Phase::Ready {
+            return;
+        }
         #[cfg(any(target_os = "linux", target_os = "windows"))]
         if let Some(frame) = &mut self.current
             && let PictureData::Gpu(gpu) = &frame.picture.data
@@ -353,6 +356,7 @@ impl Stage {
     }
 
     fn close_decoder(&mut self) {
+        self.rest = None;
         self.decoder = None;
         self.audio = None;
         self.info = None;

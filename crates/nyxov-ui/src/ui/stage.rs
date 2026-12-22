@@ -1261,6 +1261,41 @@ mod tests {
         t
     }
 
+    /// Only a render cancels the timer else, and a minimized window has none.
+    #[gpui_kit::test]
+    async fn a_rest_never_takes_the_decoder_of_an_opening_clip(cx: &mut gpui_kit::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let stage = cx.update(|cx| {
+            cx.new(|_| Stage::new(dir.path().into(), dir.path().into(), Default::default()))
+        });
+        let clip = |name: &str| StageClip {
+            path: dir.path().join(name),
+            title: "".into(),
+            detail: "".into(),
+            bytes: 0,
+        };
+        cx.update(|cx| {
+            stage.update(cx, |s, cx| {
+                s.open(clip("a.mkv"), cx);
+                s.rest = Some(Task::ready(()));
+                s.open(clip("b.mkv"), cx);
+                assert!(s.rest.is_none());
+                s.rest(cx);
+                assert!(s.decoder.is_some(), "opening");
+                s.phase = Phase::Ready;
+                s.rest(cx);
+                assert!(s.decoder.is_some(), "a seek runs");
+                s.seeking = false;
+                s.playing = true;
+                s.rest(cx);
+                assert!(s.decoder.is_some(), "playing");
+                s.playing = false;
+                s.rest(cx);
+                assert!(s.decoder.is_none());
+            })
+        });
+    }
+
     #[test]
     fn play_starts_at_in_when_outside_the_range() {
         let s = Duration::from_secs;
