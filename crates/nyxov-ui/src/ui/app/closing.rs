@@ -57,6 +57,7 @@ impl NyxovApp {
         let footer = h_flex()
             .child(
                 Button::new("job-close-cancel")
+                    .track_focus(&dialog_first("job-close-dialog", cx))
                     .outline()
                     .label(t("Cancel"))
                     .on_click(cx.listener(|this, _, _, cx| this.hide_job_dialog(cx))),
@@ -88,7 +89,7 @@ impl NyxovApp {
             Some(footer),
             cx.listener(|this, _, _, cx| this.hide_job_dialog(cx)),
             look,
-            cx.reduce_motion(),
+            cx,
         ))
     }
 
@@ -169,6 +170,7 @@ impl NyxovApp {
         let footer = h_flex()
             .child(
                 Button::new("close-choice-cancel")
+                    .track_focus(&dialog_first("close-dialog", cx))
                     .outline()
                     .label(t("Cancel"))
                     .on_click(cx.listener(|this, _, _, cx| this.hide_close_dialog(cx))),
@@ -199,7 +201,7 @@ impl NyxovApp {
             Some(footer),
             cx.listener(|this, _, _, cx| this.hide_close_dialog(cx)),
             look,
-            cx.reduce_motion(),
+            cx,
         ))
     }
 }

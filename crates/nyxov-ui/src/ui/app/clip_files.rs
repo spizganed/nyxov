@@ -406,6 +406,7 @@ impl NyxovApp {
         let footer = h_flex()
             .child(
                 Button::new("delete-cancel")
+                    .track_focus(&dialog_first("delete-dialog", cx))
                     .outline()
                     .label(t("Cancel"))
                     .on_click(cx.listener(|this, _, _, cx| this.close_delete_dialog(cx))),
@@ -432,7 +433,7 @@ impl NyxovApp {
             Some(footer),
             cx.listener(|this, _, _, cx| this.close_delete_dialog(cx)),
             look,
-            cx.reduce_motion(),
+            cx,
         ))
     }
 

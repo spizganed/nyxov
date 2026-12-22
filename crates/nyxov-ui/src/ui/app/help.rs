@@ -158,6 +158,7 @@ impl NyxovApp {
                     )
                     .child(
                         Button::new("help-done")
+                            .track_focus(&dialog_first("help-dialog", cx))
                             .outline()
                             .label(t("Close"))
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -178,7 +179,7 @@ impl NyxovApp {
                 cx.notify();
             }),
             look,
-            cx.reduce_motion(),
+            cx,
         ))
     }
 

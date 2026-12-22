@@ -22,7 +22,7 @@ use crate::edit::{self, DISCORD_MB, Format, SHRINK_PRESETS, SaveBlock};
 use crate::i18n::{t, tf};
 use crate::library::{format_size, format_timecode};
 use crate::tokens::{Look, size, space, text};
-use crate::ui::widgets::{ClipAction, Segment, modal, note, segmented};
+use crate::ui::widgets::{ClipAction, Segment, dialog_first, modal, note, segmented};
 
 /// The open dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -270,7 +270,6 @@ impl Stage {
 
     pub(super) fn render_modal(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
         let close = cx.listener(|this, _, _, cx| this.close_modal(cx));
-        let reduce = cx.reduce_motion();
         Some(match self.modal? {
             Modal::Share => modal(
                 "share-dialog",
@@ -281,7 +280,7 @@ impl Stage {
                 Some(self.render_share_footer(look, cx)),
                 close,
                 look,
-                reduce,
+                cx,
             ),
             Modal::Replace => self.render_replace(look, cx),
             Modal::Delete => {
@@ -294,6 +293,7 @@ impl Stage {
                     .child(div().flex_1())
                     .child(
                         Button::new("clip-delete-cancel")
+                            .track_focus(&dialog_first("delete-clip-dialog", cx))
                             .outline()
                             .label(t("Cancel"))
                             .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
@@ -316,7 +316,7 @@ impl Stage {
                     Some(footer),
                     close,
                     look,
-                    reduce,
+                    cx,
                 )
             }
         })
@@ -353,6 +353,7 @@ impl Stage {
         let footer = h_flex()
             .child(
                 Button::new("replace-cancel")
+                    .track_focus(&dialog_first("replace-dialog", cx))
                     .outline()
                     .label(t("Cancel"))
                     .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
@@ -382,7 +383,7 @@ impl Stage {
             Some(footer),
             cx.listener(|this, _, _, cx| this.close_modal(cx)),
             look,
-            cx.reduce_motion(),
+            cx,
         )
     }
 
@@ -774,6 +775,7 @@ impl Stage {
             tf("Est. ≈ {0} · {1}", &[&size, &opts.format.label()])
         };
         let reason = self.share_block();
+        let first = dialog_first("share-dialog", cx);
         let sharing = opts.copy || opts.host.is_some();
         h_flex()
             .child(
@@ -790,12 +792,14 @@ impl Stage {
             )
             .child(
                 Button::new("share-cancel")
+                    .when(reason.is_some(), |b| b.track_focus(&first))
                     .outline()
                     .label(t("Cancel"))
                     .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
             )
             .child(
                 Button::new("share-run")
+                    .when(reason.is_none(), |b| b.track_focus(&first))
                     .primary()
                     .label(if sharing {
                         t("Save & Share")

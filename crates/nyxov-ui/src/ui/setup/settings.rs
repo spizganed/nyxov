@@ -32,8 +32,8 @@ use crate::setup::{self, BUFFER_CHOICES, Category, FPS_CHOICES, Quality};
 use crate::tokens::{self, Look, ThemeName, UiScale, size, space, text};
 use crate::ui::stage::reveal;
 use crate::ui::widgets::{
-    Eased, Segment, command_box, error_line, keycap, modal, note, segmented, setting_block,
-    setting_row,
+    Eased, Segment, command_box, dialog_first, error_line, keycap, modal, note, segmented,
+    setting_block, setting_row,
 };
 use crate::ui::{FAQ, FAQ_ENCODER, SHORTCUTS, SITE};
 use crate::update::{self, UpdateMode, UpdateState};
@@ -162,6 +162,7 @@ impl Setup {
         let footer = h_flex()
             .child(
                 Button::new("confirm-cancel")
+                    .track_focus(&dialog_first("confirm-dialog", cx))
                     .outline()
                     .label(t("Cancel"))
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -197,7 +198,7 @@ impl Setup {
                 cx.notify();
             }),
             look,
-            cx.reduce_motion(),
+            cx,
         ))
     }
 

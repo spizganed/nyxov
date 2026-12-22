@@ -330,6 +330,7 @@ impl Setup {
             );
         let footer = h_flex().child(div().flex_1()).child(
             Button::new("pick-done")
+                .track_focus(&dialog_first("pick-app-dialog", cx))
                 .primary()
                 .label(crate::i18n::t("Done"))
                 .on_click(cx.listener(|this, _, _, cx| this.close_picker(cx))),
@@ -346,7 +347,7 @@ impl Setup {
             Some(footer),
             cx.listener(|this, _, _, cx| this.close_picker(cx)),
             look,
-            cx.reduce_motion(),
+            cx,
         ))
     }
 }

@@ -36,8 +36,8 @@ use nyxov_core::ipc::{self, DaemonInfo, HotkeyBackend};
 use nyxov_core::{CaptureMode, Config, ContainerKind, CueSound};
 
 use super::widgets::{
-    Notices, Segment, error_line, keycap, modal, note, notice, segmented, setting_block,
-    setting_row,
+    Notices, Segment, dialog_first, error_line, keycap, modal, note, notice, segmented,
+    setting_block, setting_row,
 };
 use crate::assets::Lucide;
 use crate::i18n::{Language, t, tf};

@@ -27,8 +27,8 @@ use super::setup::{Mode, Setup, SetupEvent, SetupOptions};
 use super::stage::{Stage, StageClip, StageEvent};
 use super::thumb_cache::ThumbCache;
 use super::widgets::{
-    ClipAction, Eased, Segment, Toast, clip_menu, command_box, dot, enter, error_line,
-    favorite_icon, key_hint, message, modal, note, segmented, sort_menu,
+    ClipAction, Eased, Segment, Toast, clip_menu, command_box, dialog_first, dot, enter,
+    error_line, favorite_icon, key_hint, message, modal, note, segmented, sort_menu,
 };
 use super::*;
 use crate::assets::{ARROW_UP_DOWN, Lucide, NYXOV_MARK, TRASH};
@@ -226,6 +226,10 @@ pub struct NyxovApp {
     job_dialog: bool,
     /// Show the Shortcuts & Help dialog.
     help_open: bool,
+    /// `top_dialog` of the last frame.
+    dialog: Option<&'static str>,
+    /// What had the focus before the dialog opened.
+    focus_before: Option<FocusHandle>,
     /// Bypass the close dialog on intentional close/quit.
     force_close: bool,
     /// Shutdown IPC to daemon is in flight before exiting.
@@ -392,11 +396,16 @@ impl NyxovApp {
                 .unwrap_or(true)
         });
         // A focused control can leave the tree: a popover closes when its
-        // job starts, a page closes. Keys then reach no view, so the
-        // shortcuts stop. Give the focus back to the current screen.
-        let focus_lost = cx.on_focus_lost(window, |this, window, cx| match this.screen {
-            Screen::Main => window.focus(&this.focus, cx),
-            Screen::Settings | Screen::Wizard => this.focus_setup(window, cx),
+        // job starts, a page or a dialog closes. Keys then reach no view, so
+        // the shortcuts stop. Give the focus back to what had it before the
+        // dialog, else to the current screen.
+        let focus_lost = cx.on_focus_lost(window, |this, window, cx| {
+            let before = this.focus_before.take();
+            match before.filter(|f| f.is_rendered(window)) {
+                Some(before) => window.focus(&before, cx),
+                None if this.screen == Screen::Main => window.focus(&this.focus, cx),
+                None => this.focus_setup(window, cx),
+            }
         });
 
         let mut tasks = Vec::new();
@@ -583,6 +592,8 @@ impl NyxovApp {
             close_remember: false,
             job_dialog: false,
             help_open: false,
+            dialog: None,
+            focus_before: None,
             force_close: false,
             quitting: false,
             dir_stamp: None,
@@ -1316,9 +1327,21 @@ impl Render for NyxovApp {
                 self.render_shell(&look, page, window, cx)
             }
         };
+        let dialog = self.top_dialog(cx);
+        if dialog != self.dialog {
+            if self.dialog.is_none() {
+                self.focus_before = window.focused(cx);
+            }
+            if let Some(id) = dialog {
+                window.focus(&dialog_first(id, cx), cx);
+            }
+            self.dialog = dialog;
+        } else if dialog.is_none() {
+            self.focus_before = None;
+        }
         let mut keys = KeyContext::default();
         keys.add(CONTEXT);
-        if let Some(dialog) = self.top_dialog(cx) {
+        if let Some(dialog) = dialog {
             keys.add("Modal");
             keys.add(dialog);
         }

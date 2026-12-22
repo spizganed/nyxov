@@ -2166,6 +2166,136 @@ async fn delete_in_settings_does_not_touch_the_clip_behind_it(cx: &mut TestAppCo
     .unwrap();
 }
 
+/// Press Tab until the control `id` has the focus.
+fn tab_to(window: &mut gpui_kit::Window, id: &'static str, cx: &mut App) {
+    for _ in 0..100 {
+        window.press("tab", cx);
+        if focused(window, id) {
+            return;
+        }
+    }
+    panic!("Tab does not reach {id}");
+}
+
+fn focused(window: &gpui_kit::Window, id: &'static str) -> bool {
+    window.find(id).focused() == Some(true)
+}
+
+/// A dialog takes the focus on its safe button, keeps Tab inside and gives
+/// the focus back.
+#[gpui_kit::test]
+async fn a_dialog_holds_the_keyboard_and_gives_the_focus_back(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (handle, app) = library_of(3, dir.path(), cache.path(), cx).await;
+    let c01 = card(dir.path(), "c01.mkv");
+    // The delete question: Enter runs Cancel, and Tab goes round.
+    cx.update_window(handle, |_, window, cx| {
+        tab_to(window, "filters-toggle", cx);
+        window.hover(c01, cx);
+        window.render_frame(cx);
+        window.click(("card-delete", c01.1), cx);
+        window.render_frame(cx);
+        assert!(focused(window, "delete-cancel"));
+        window.press("tab", cx);
+        assert!(focused(window, "delete-confirm"));
+        window.press("tab", cx);
+        assert!(focused(window, "delete-dialog-close"));
+        window.press("tab", cx);
+        assert!(focused(window, "delete-cancel"));
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("delete-dialog").is_none());
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(focused(window, "filters-toggle"), "the focus is back");
+        // Help: Tab stays inside, Escape closes it.
+        window.press("?", cx);
+        window.render_frame(cx);
+        assert!(focused(window, "help-done"));
+        for _ in 0..8 {
+            window.press("tab", cx);
+            assert!(focused(window, "help-dialog"));
+        }
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("help-dialog").is_none());
+    })
+    .unwrap();
+    assert_eq!(shown_titles(&app, cx).len(), 3);
+    // The question before Quit is on top of any other dialog.
+    let info = running();
+    cx.update(|cx| {
+        app.update(cx, |app, cx| {
+            app.on_daemon(DaemonState::Running(info), cx);
+            assert!(!app.on_close_requested(cx));
+        })
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(focused(window, "close-choice-cancel"));
+        window.press("space", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("close-dialog").is_none());
+    })
+    .unwrap();
+}
+
+/// The dialogs of the editor and of Settings follow the same rules.
+#[gpui_kit::test]
+async fn editor_and_settings_dialogs_hold_the_keyboard(cx: &mut TestAppContext) {
+    use nyxov_ui::setup::Category;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    video_clip(&dir.path().join("clip.mkv"), 1);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
+    let stage = cx.update(|cx| app.read(cx).stage().clone());
+    cx.update_window(handle, |_, window, cx| {
+        window.press("ctrl-u", cx);
+        window.render_frame(cx);
+        assert!(focused(window, "share-run"));
+        // Shift+F belongs to this dialog. The keys of the player rest.
+        let format = stage.read(cx).share_format();
+        window.press("shift-f", cx);
+        assert_ne!(stage.read(cx).share_format(), format);
+        window.press("k", cx);
+        assert!(!stage.read(cx).is_playing());
+        for _ in 0..20 {
+            window.press("tab", cx);
+            assert!(focused(window, "share-dialog"));
+        }
+        window.press("escape", cx);
+        // In full screen the question shows too.
+        window.press("f", cx);
+        window.press("delete", cx);
+        window.render_frame(cx);
+        assert!(focused(window, "clip-delete-cancel"));
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert!(stage.read(cx).dialog().is_none());
+        assert!(stage.read(cx).is_fullscreen());
+        window.press("f", cx);
+        window.press("ctrl-,", cx);
+        click_category(window, Category::System, cx);
+        window.click("reset-all", cx);
+        window.render_frame(cx);
+        assert!(focused(window, "confirm-cancel"));
+        // Ctrl+S must not save behind the question.
+        window.press("ctrl-s", cx);
+        assert!(window.find("confirm-dialog").visible());
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("confirm-dialog").is_none());
+    })
+    .unwrap();
+    assert!(dir.path().join("clip.mkv").exists());
+}
+
 #[gpui_kit::test]
 async fn f2_renames_the_clip_on_disk(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();

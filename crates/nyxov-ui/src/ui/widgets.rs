@@ -1,18 +1,19 @@
 //! Small shared pieces. Each reads the active `Look`.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui_kit::TestSupportExt;
-use gpui_kit::base::{Spring, spring};
+use gpui_kit::base::{FocusTrapElement, Spring, spring};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{Animation, AnimationExt, AnyElement};
 use gpui_kit::{
-    App, ClickEvent, ClipboardItem, Div, ElementId, FontWeight, Hsla, InteractiveElement,
-    IntoElement, MouseButton, ParentElement, Rems, RenderOnce, SharedString, Stateful, Styled,
-    Window, div, rems, transparent_black,
+    App, ClickEvent, ClipboardItem, Div, ElementId, FocusHandle, FontWeight, Global, Hsla,
+    InteractiveElement, IntoElement, MouseButton, ParentElement, Rems, RenderOnce, SharedString,
+    Stateful, Styled, Window, div, rems, transparent_black,
 };
 
 use crate::assets::{PENCIL, TRASH};
@@ -612,7 +613,8 @@ pub fn clip_menu(
 /// A flat dialog (the modal standard): a centered panel card with a
 /// hairline border and a solid accent top edge over a dimmed backdrop, a
 /// title row with `×`, the body and an optional footer row. The host closes
-/// it on Esc (its `Dismiss`) and on `on_close` (`×`).
+/// it on Esc (its `Dismiss`) and on `on_close` (`×`). One button of it tracks
+/// `dialog_first`.
 #[allow(clippy::too_many_arguments)]
 pub fn modal(
     id: &'static str,
@@ -623,8 +625,9 @@ pub fn modal(
     footer: Option<Div>,
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     look: &Look,
-    reduce: bool,
+    cx: &mut App,
 ) -> AnyElement {
+    let (frame, _) = dialog_handles(id, cx);
     let card = v_flex()
         .id(id)
         .w(width)
@@ -670,7 +673,8 @@ pub fn modal(
                     .border_color(look.c(|p| p.border)),
             )
         })
-        .test_support();
+        .test_support()
+        .focus_trap(id, &frame);
     div()
         .id(SharedString::from(format!("{id}-backdrop")))
         .absolute()
@@ -682,8 +686,31 @@ pub fn modal(
         .bg(gpui_kit::black().opacity(0.6))
         // The page behind takes no click while the dialog is open.
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(enter(card, SharedString::from(format!("{id}-in")), reduce))
+        .child(enter(
+            card,
+            SharedString::from(format!("{id}-in")),
+            cx.reduce_motion(),
+        ))
         .into_any_element()
+}
+
+/// The focus handles of each dialog, by its element id: the card, which
+/// keeps Tab inside, and the button that gets the focus first.
+#[derive(Default)]
+struct DialogHandles(HashMap<&'static str, (FocusHandle, FocusHandle)>);
+
+impl Global for DialogHandles {}
+
+fn dialog_handles(id: &'static str, cx: &mut App) -> (FocusHandle, FocusHandle) {
+    let new = (cx.focus_handle(), cx.focus_handle());
+    let all = cx.default_global::<DialogHandles>();
+    all.0.entry(id).or_insert(new).clone()
+}
+
+/// The focus handle of the button that gets the focus when the dialog `id`
+/// opens: the safe one of a destructive question.
+pub fn dialog_first(id: &'static str, cx: &mut App) -> FocusHandle {
+    dialog_handles(id, cx).1
 }
 
 /// A short message (the toast standard). The host keeps it and hides it
