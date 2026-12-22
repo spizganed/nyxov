@@ -334,6 +334,15 @@ pub fn translate(lang: Language, en: &'static str) -> &'static str {
     table(lang.resolve()).get(en).copied().unwrap_or(en)
 }
 
+/// The English source of `text`, a result of [`t`] in the active language.
+/// For a place that cannot draw the script of that language.
+pub fn english(text: &'static str) -> &'static str {
+    table(current())
+        .iter()
+        .find(|(_, v)| **v == text)
+        .map_or(text, |(en, _)| en)
+}
+
 /// Translate the template `en`, then replace `{0}`, `{1}`, ... with `args`.
 /// Unknown or out-of-range placeholders stay as written.
 pub fn tf(en: &'static str, args: &[&dyn Display]) -> String {
