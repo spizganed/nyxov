@@ -13,6 +13,8 @@
 //! A WebM output always encodes the video again, as AV1 (WebM cannot hold
 //! H.264 or HEVC). `video_plan` tells which case an export is, cheaply.
 
+mod gif_export;
+
 use std::fmt;
 use std::fs::OpenOptions;
 use std::io;
@@ -34,9 +36,12 @@ use crate::mux::{
     open_output, stream_metadata, to_ns, write_remuxed,
 };
 use crate::shrink::{
-    Crop, MIN_VIDEO_KBPS, OpenedVideo, Out, Rate, VideoPipe, open_single_pass, stream_fps, usable,
+    Crop, MIN_VIDEO_KBPS, OpenedVideo, Out, Rate, Sink, VideoPipe, open_single_pass, stream_fps,
+    usable,
 };
 use crate::{EncodeError, init};
+pub use gif_export::GifOptions;
+pub(crate) use gif_export::GifSink;
 
 /// A keyframe up to this long before the trim start counts as at the
 /// start: container times are rounded to 1 ms.
@@ -130,7 +135,7 @@ impl ExportError {
     /// from an FFmpeg `Error::Other`.
     pub fn errno(&self) -> Option<i32> {
         match self {
-            Self::Io { err, .. } => err.raw_os_error(),
+            Self::Io { err, .. } | Self::Encode(EncodeError::Io(err)) => err.raw_os_error(),
             Self::Encode(EncodeError::Ffmpeg(ff::Error::Other { errno })) => Some(*errno),
             _ => None,
         }
@@ -202,7 +207,20 @@ pub fn export(
     progress: &mut dyn FnMut(f64),
     cancel: &AtomicBool,
 ) -> Result<(), ExportError> {
-    export_to(input, output, false, opts, progress, cancel)
+    export_to(input, output, false, None, opts, progress, cancel)
+}
+
+/// `export` of the video of `input` as a looping GIF without sound. The cut
+/// and the effects of `opts` apply, the audio and encoder fields do not.
+pub fn export_gif(
+    input: &Path,
+    output: &Path,
+    opts: &ExportOptions,
+    gif: GifOptions,
+    progress: &mut dyn FnMut(f64),
+    cancel: &AtomicBool,
+) -> Result<(), ExportError> {
+    export_to(input, output, false, Some(gif), opts, progress, cancel)
 }
 
 /// Replace Original: `export` of `input` over itself, in its own container.
@@ -222,13 +240,14 @@ pub fn export_replace(
     progress: &mut dyn FnMut(f64),
     cancel: &AtomicBool,
 ) -> Result<(), ExportError> {
-    export_to(input, input, true, opts, progress, cancel)
+    export_to(input, input, true, None, opts, progress, cancel)
 }
 
 fn export_to(
     input: &Path,
     output: &Path,
     replace: bool,
+    gif: Option<GifOptions>,
     opts: &ExportOptions,
     progress: &mut dyn FnMut(f64),
     cancel: &AtomicBool,
@@ -257,7 +276,14 @@ fn export_to(
         Some(seg) => Some((seg.start_ns, seg.end_ns)),
         None => opts.range_ns,
     };
-    let result = if opts.segments.len() >= 2 {
+    let result = if let Some(gif) = gif {
+        let segments = if opts.segments.is_empty() {
+            whole_range(input, range_ns).map(|(a, b)| vec![TrimSegment::from_ns(a, b)])
+        } else {
+            Ok(opts.segments.clone())
+        };
+        segments.and_then(|s| gif_export::run(input, &part, &s, opts, gif, progress, cancel))
+    } else if opts.segments.len() >= 2 {
         run_multi(
             input,
             &part,
@@ -717,9 +743,10 @@ fn run(
                 };
                 let crop = Crop::from_parameters(&ist.parameters());
                 let index = octx.nb_streams() as usize;
+                let params = codec::Parameters::from(&e);
                 let pipe = VideoPipe::open(
                     &ist,
-                    e,
+                    Sink::Encoder(e),
                     upload.as_ref(),
                     fmt,
                     crop,
@@ -728,11 +755,7 @@ fn run(
                     index,
                 )?;
                 map.push(Some(index));
-                add_copy_stream(
-                    &mut octx,
-                    codec::Parameters::from(&pipe.enc),
-                    copied_metadata(&ist),
-                )?;
+                add_copy_stream(&mut octx, params, copied_metadata(&ist))?;
                 video_pipe = Some(pipe);
                 lanes.push(Lane::Video);
             }
@@ -951,9 +974,10 @@ fn run_multi(
                 };
                 let crop = Crop::from_parameters(&ist.parameters());
                 let index = octx.nb_streams() as usize;
+                let params = codec::Parameters::from(&e);
                 let mut pipe = VideoPipe::open(
                     &ist,
-                    e,
+                    Sink::Encoder(e),
                     upload.as_ref(),
                     fmt,
                     crop,
@@ -965,11 +989,7 @@ fn run_multi(
                     pipe.set_effects(opts.effects.clone());
                 }
                 map.push(Some(index));
-                add_copy_stream(
-                    &mut octx,
-                    codec::Parameters::from(&pipe.enc),
-                    copied_metadata(&ist),
-                )?;
+                add_copy_stream(&mut octx, params, copied_metadata(&ist))?;
                 video_pipe = Some(pipe);
                 lanes.push(Lane::Video);
             }
@@ -1188,6 +1208,27 @@ fn software_fallback_profile() -> GpuProfile {
     .expect("software fallback profile parses")
 }
 
+/// The size of the picture of `st` without the container crop, after the
+/// crop of the effects.
+fn picture_size(
+    st: &format::stream::Stream<'_>,
+    opts: &ExportOptions,
+) -> Result<(u32, u32), ExportError> {
+    let dec = codec::context::Context::from_parameters(st.parameters())?
+        .decoder()
+        .video()?;
+    let (w, h) = Crop::from_parameters(&st.parameters())
+        .apply_to(dec.width(), dec.height())
+        .map(|(w, h)| (w & !1, h & !1))
+        .filter(|&(w, h)| w >= 2 && h >= 2)
+        .ok_or_else(|| EncodeError::Profile("crop leaves no picture".into()))?;
+    Ok(opts
+        .effects
+        .crop
+        .and_then(|c| c.to_even_pixels(w, h))
+        .map_or((w, h), |(_, _, cw, ch)| (cw, ch)))
+}
+
 /// Open the encoder for the video of an exact trim. It has the size of the
 /// picture without the container crop. The candidates of the source codec
 /// come first, so a HEVC clip stays HEVC. The other candidates keep the
@@ -1225,30 +1266,12 @@ fn open_video_encoder(
         cands.sort_by_key(|c| Some(c.codec) != source);
         cands
     };
-    let dec = codec::context::Context::from_parameters(st.parameters())?
-        .decoder()
-        .video()?;
-    let (w, h) = Crop::from_parameters(&st.parameters())
-        .apply_to(dec.width(), dec.height())
-        .map(|(w, h)| (w & !1, h & !1))
-        .filter(|&(w, h)| w >= 2 && h >= 2)
-        .ok_or_else(|| EncodeError::Profile("crop leaves no picture".into()))?;
-    let (w, h) = opts
-        .effects
-        .crop
-        .and_then(|c| c.to_even_pixels(w, h))
-        .map_or((w, h), |(_, _, cw, ch)| (cw, ch));
+    let size = picture_size(st, opts)?;
     let rate = Rate::Vbr {
         kbps: source_video_kbps(ictx, st, audio),
     };
     let tags = ColorTags::of(&st.parameters());
-    Ok(open_single_pass(
-        &cands,
-        rate,
-        (w, h),
-        stream_fps(st),
-        tags,
-    )?)
+    Ok(open_single_pass(&cands, rate, size, stream_fps(st), tags)?)
 }
 
 #[cfg(test)]

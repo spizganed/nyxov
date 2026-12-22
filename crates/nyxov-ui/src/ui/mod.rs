@@ -136,7 +136,7 @@ gpui_kit::actions!(
         Dismiss,
         /// Enter or leave full screen for the player.
         ToggleFullscreen,
-        /// Cycle the Save & Share format: MKV, MP4, WebM.
+        /// Cycle the Save & Share format: MKV, MP4, WebM, GIF.
         ToggleFormat,
         /// Mute or unmute audio track 1 to 9.
         MuteTrack1,

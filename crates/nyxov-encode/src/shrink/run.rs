@@ -46,9 +46,10 @@ fn run_pass(
         let vst = ictx
             .stream(probe.video)
             .ok_or_else(|| ShrinkError::BadInput("video stream vanished".into()))?;
+        let vparams = codec::Parameters::from(&venc);
         let mut vpipe = VideoPipe::open(
             &vst,
-            venc,
+            Sink::Encoder(venc),
             upload,
             vfmt,
             probe.crop,
@@ -65,7 +66,7 @@ fn run_pass(
             Some((path, container)) => {
                 let mut octx = format::output_as(path, container.muxer())?;
                 let mut ost = octx.add_stream(encoder::find(codec::Id::None))?;
-                ost.set_parameters(codec::Parameters::from(&vpipe.enc));
+                ost.set_parameters(vparams);
                 ost.set_metadata(copied_metadata(&vst));
                 // SAFETY: `codecpar` is valid while the stream exists.
                 unsafe {

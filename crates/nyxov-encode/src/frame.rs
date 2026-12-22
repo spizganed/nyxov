@@ -2,6 +2,9 @@
 
 use std::sync::Arc;
 
+use ff::{frame, software::scaling};
+use ffmpeg_next as ff;
+
 /// Denominator of the fixed time base: all packet times are microseconds.
 pub const TIME_BASE_DEN: i32 = 1_000_000;
 
@@ -47,4 +50,37 @@ pub struct EncodedPacket {
     pub dts: i64,
     pub duration: i64,
     pub keyframe: bool,
+}
+
+/// The matrix of a frame, and if it has the full range.
+pub type Colours = (ff::color::Space, bool);
+
+/// The colours of `f`, for `set_colours`.
+pub fn colours(f: &frame::Video) -> Colours {
+    let space = match f.color_space() {
+        // As players do: HD without a tag is BT.709.
+        ff::color::Space::Unspecified if f.height() >= 720 => ff::color::Space::BT709,
+        space => space,
+    };
+    (space, f.color_range() == ff::color::Range::JPEG)
+}
+
+/// Tell a new YUV to RGB scaler the colours of its source: swscale takes
+/// BT.601 in limited range otherwise.
+pub fn set_colours(ctx: &mut scaling::Context, (space, full): Colours) {
+    // SAFETY: the context is valid and the coefficient table is static. An
+    // error means that the format has no matrix (RGB): nothing to set.
+    unsafe {
+        let table = ff::ffi::sws_getCoefficients(ff::ffi::AVColorSpace::from(space) as libc::c_int);
+        ff::ffi::sws_setColorspaceDetails(
+            ctx.as_mut_ptr(),
+            table,
+            full.into(),
+            table,
+            0,
+            0,
+            1 << 16,
+            1 << 16,
+        );
+    }
 }

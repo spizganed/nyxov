@@ -10,7 +10,8 @@ use ffmpeg_next as ff;
 use nyxov_encode::BackendPreference;
 use nyxov_encode::{
     AUDIO_CHANNELS, AUDIO_FRAME, AUDIO_RATE, AudioEncoder, Container, EncodeError, ExportError,
-    ExportOptions, TrackEdit, TrimSegment, VideoPlan, export, export_replace, save_mkv, video_plan,
+    ExportOptions, GifOptions, TrackEdit, TrimSegment, VideoPlan, export, export_gif,
+    export_replace, save_mkv, video_plan,
 };
 
 const SECONDS: u32 = 6;
@@ -845,6 +846,61 @@ fn webm_export_writes_av1_and_opus() {
     assert_eq!(s.len(), 2, "{s:?}");
     assert_eq!(s[0].0, "AV1");
     assert_eq!(s[1].0, "OPUS");
+    no_part_files(dir.path());
+}
+
+/// A GIF takes two parts at double speed and a crop, loops, and has the
+/// exact length.
+#[test]
+fn gif_export_honours_cuts_speed_and_crop() {
+    use nyxov_encode::{CropRect, VideoEffects};
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src.mkv");
+    make_source(&src);
+    let out = dir.path().join("out.gif");
+    let opts = ExportOptions {
+        segments: vec![
+            TrimSegment::from_secs(0.5, 2.0),
+            TrimSegment::from_secs(3.0, 4.5),
+        ],
+        effects: VideoEffects {
+            // The left half of 1280x720.
+            crop: Some(CropRect {
+                x: 0.0,
+                y: 0.0,
+                w: 0.5,
+                h: 1.0,
+            }),
+            speed: 2.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let gif = GifOptions {
+        width: 320,
+        fps: 10,
+    };
+    let go = |out: &Path, cancel: bool| {
+        export_gif(&src, out, &opts, gif, &mut |_| {}, &AtomicBool::new(cancel))
+    };
+    go(&out, false).expect("export");
+    let mut d = gif::DecodeOptions::new()
+        .read_info(std::fs::File::open(&out).unwrap())
+        .unwrap();
+    assert_eq!((d.width(), d.height()), (320, 360));
+    let (mut frames, mut cs) = (0, 0);
+    while let Some(f) = d.read_next_frame().unwrap() {
+        frames += 1;
+        cs += u32::from(f.delay);
+    }
+    // 3 s at double speed and 10 fps.
+    assert_eq!(cs, 150);
+    assert!((2..=15).contains(&frames), "{frames} frames");
+    // It never writes over a file, and a cancel leaves nothing.
+    assert!(matches!(go(&out, false), Err(ExportError::Io { .. })));
+    let cancelled = dir.path().join("cancelled.gif");
+    assert!(matches!(go(&cancelled, true), Err(ExportError::Cancelled)));
+    assert!(!cancelled.exists());
     no_part_files(dir.path());
 }
 

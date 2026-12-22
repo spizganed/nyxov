@@ -47,7 +47,7 @@ pub use plan::{plan_bitrate, plan_bitrate_for, plan_resolution, video_kbps_after
 use run::*;
 use temp::*;
 use video::*;
-pub(crate) use video::{Crop, Out, VideoPipe, stream_fps};
+pub(crate) use video::{Crop, Out, Sink, VideoPipe, stream_fps};
 
 use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
@@ -62,10 +62,10 @@ use nyxov_core::GpuProfile;
 
 use crate::audio::AudioCodec;
 use crate::backend::{Backend, BackendPreference, Candidate, Codec, EncoderOptions, candidates};
-use crate::edit::{TrackEdit, TrimSegment};
+use crate::edit::{GifSink, TrackEdit, TrimSegment};
 use crate::effects::{VideoEffects, apply_censors_rgba, crop_rgba};
 use crate::encoder::ColorTags;
-use crate::frame::{EncodedPacket, TIME_BASE_DEN};
+use crate::frame::{EncodedPacket, TIME_BASE_DEN, colours, set_colours};
 use crate::gpu::{self, BufRef};
 use crate::mix::{ALL_TITLE, Mixer, derived_streams};
 use crate::mux::{

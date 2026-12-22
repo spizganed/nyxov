@@ -22,6 +22,7 @@ use ff::format::Pixel;
 use ff::software::scaling;
 use ff::{codec, ffi, frame, media};
 use ffmpeg_next as ff;
+use nyxov_encode::{Colours, colours, set_colours};
 
 use crate::i18n::t;
 
@@ -517,38 +518,6 @@ impl Drop for HwGraph {
     fn drop(&mut self) {
         // SAFETY: the graph and its filters belong to this value.
         unsafe { ffi::avfilter_graph_free(&mut self.graph) };
-    }
-}
-
-/// The matrix of a frame, and if it has the full range.
-type Colours = (ff::color::Space, bool);
-
-fn colours(f: &frame::Video) -> Colours {
-    let space = match f.color_space() {
-        // As players do: HD without a tag is BT.709.
-        ff::color::Space::Unspecified if f.height() >= 720 => ff::color::Space::BT709,
-        space => space,
-    };
-    (space, f.color_range() == ff::color::Range::JPEG)
-}
-
-/// Tell a new YUV to RGB scaler the colours of its source: swscale takes
-/// BT.601 in limited range otherwise.
-fn set_colours(ctx: &mut scaling::Context, (space, full): Colours) {
-    // SAFETY: the context is valid and the coefficient table is static. An
-    // error means that the format has no matrix (RGB): nothing to set.
-    unsafe {
-        let table = ffi::sws_getCoefficients(ffi::AVColorSpace::from(space) as c_int);
-        ffi::sws_setColorspaceDetails(
-            ctx.as_mut_ptr(),
-            table,
-            full.into(),
-            table,
-            0,
-            0,
-            1 << 16,
-            1 << 16,
-        );
     }
 }
 

@@ -13,7 +13,7 @@ use gpui_kit::{
     Task, div, rems,
 };
 use nyxov_cloud::{Expiry, ShareHost};
-use nyxov_encode::VideoPlan;
+use nyxov_encode::{GifOptions, VideoPlan};
 
 use super::jobs::{file_name, target_label};
 use super::{Phase, Stage, StageEvent};
@@ -33,7 +33,10 @@ pub(super) enum Modal {
 }
 
 /// The formats of Save & Share, in the order of the pills.
-const FORMATS: [Format; 3] = [Format::Mp4, Format::Mkv, Format::WebM];
+const FORMATS: [Format; 4] = [Format::Mp4, Format::Mkv, Format::WebM, Format::Gif];
+/// The sizes of a GIF: its width in pixels and its frame rate.
+const GIF_WIDTHS: [u32; 3] = [320, 480, 640];
+const GIF_RATES: [u32; 3] = [10, 15, 25];
 
 /// The link hosts of Save & Share, after Off.
 fn hosts(expiry: Expiry) -> [ShareHost; 3] {
@@ -54,10 +57,11 @@ pub(super) struct Then {
 /// The choices of Save & Share. They stay for the next clip.
 pub(super) struct ShareOpts {
     /// Shrink to Size, else Original Quality.
-    shrink: bool,
+    pub(super) shrink: bool,
     /// The target in MB; `None` is the custom size field.
     target: Option<u32>,
     pub(super) format: Format,
+    pub(super) gif: GifOptions,
     copy: bool,
     /// Index into `hosts`; `None` is Off.
     host: Option<usize>,
@@ -74,6 +78,7 @@ impl Default for ShareOpts {
             shrink: false,
             target: Some(DISCORD_MB),
             format: Format::Mp4,
+            gif: GifOptions::default(),
             copy: true,
             host: None,
             expiry: Expiry::Hours24,
@@ -159,10 +164,12 @@ impl Stage {
     }
 
     /// The top switch. Shrink writes MP4 unless another format is picked.
+    /// Both halves leave GIF.
     fn set_shrink(&mut self, on: bool, cx: &mut Context<Self>) {
-        if self.share.shrink != on {
+        let gif = self.share.format == Format::Gif;
+        if self.share.shrink != on || gif {
             self.share.shrink = on;
-            if on {
+            if on || gif {
                 self.share.format = Format::Mp4;
             }
             self.refresh_plan(cx);
@@ -171,20 +178,26 @@ impl Stage {
 
     pub(super) fn set_format(&mut self, format: Format, cx: &mut Context<Self>) {
         self.share.format = format;
+        if format == Format::Gif {
+            self.share.shrink = false;
+        }
         self.refresh_plan(cx);
         cx.notify();
     }
 
     /// A link host plays MP4 in the browser and needs no small file:
-    /// picking one goes to Original Quality and MP4.
+    /// picking one goes to Original Quality and MP4. A browser shows a GIF
+    /// too, so it stays.
     fn set_host(&mut self, host: Option<usize>, cx: &mut Context<Self>) {
         self.share.host = host;
         if host.is_some() {
             // The link goes to the clipboard: a file copy would race it.
             self.share.copy = false;
-            self.share.shrink = false;
-            self.share.format = Format::Mp4;
-            self.refresh_plan(cx);
+            if self.share.format != Format::Gif {
+                self.share.shrink = false;
+                self.share.format = Format::Mp4;
+                self.refresh_plan(cx);
+            }
         }
         cx.notify();
     }
@@ -192,11 +205,15 @@ impl Stage {
     /// Read off the UI thread whether Original Quality copies the video.
     fn refresh_plan(&mut self, cx: &mut Context<Self>) {
         self.share.plan = None;
-        let (Some(clip), Some(opts)) = (&self.clip, self.export_options()) else {
+        let (Some(clip), Some(opts), Some(container)) = (
+            &self.clip,
+            self.export_options(),
+            self.share.format.container(),
+        ) else {
             self.share._plan_task = None;
             return;
         };
-        let (input, container) = (clip.path.clone(), self.share.format.container());
+        let input = clip.path.clone();
         self.share._plan_task = Some(cx.spawn(async move |this, cx| {
             let plan = cx
                 .background_executor()
@@ -229,7 +246,17 @@ impl Stage {
             self.save_block()
                 .filter(|b| *b != SaveBlock::NoChange)
                 .map(SaveBlock::reason)
+                .or_else(|| self.gif_block())
         }
+    }
+
+    /// The cut is too long for the picked GIF.
+    fn gif_block(&self) -> Option<&'static str> {
+        let ed = self.editor.as_ref()?;
+        let length = ed.trim.as_ref()?.length();
+        (self.share.format == Format::Gif)
+            .then(|| edit::gif_block(length, ed.effects.effective_speed()))
+            .flatten()
     }
 
     /// The Export button of Save & Share: shrink or export when needed,
@@ -390,6 +417,7 @@ impl Stage {
     fn render_share_body(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let opts = &self.share;
         let estimate = self.editor.as_ref().and_then(super::Editor::estimate);
+        let gif = opts.format == Format::Gif;
         // The top switch: the picked half takes the accent fill.
         let mode = |id: &'static str, label: &'static str, on: bool| {
             Button::new(id)
@@ -421,7 +449,11 @@ impl Stage {
             .border_1()
             .border_color(look.c(|p| p.border))
             .rounded(size::RADIUS)
-            .child(mode("mode-original", t("Original Quality"), !opts.shrink))
+            .child(mode(
+                "mode-original",
+                t("Original Quality"),
+                !opts.shrink && !gif,
+            ))
             .child(mode("mode-shrink", t("Shrink to Size"), opts.shrink));
         let stage = cx.entity();
         let format = {
@@ -438,14 +470,15 @@ impl Stage {
                     })
                     .collect(),
                 FORMATS.iter().position(|f| *f == opts.format),
-                size::SEGMENT_WIDE_W,
+                size::SEGMENT_MID_W,
                 look,
                 move |ix, _, cx| stage.update(cx, |this, cx| this.set_format(FORMATS[ix], cx)),
             )
             .w_full()
             .grid_cols(FORMATS.len() as u16)
         };
-        let upload_bytes = estimate.unwrap_or(0);
+        // The estimate is for the video. A GIF is far below every limit.
+        let upload_bytes = estimate.filter(|_| !gif).unwrap_or(0);
         let host_pills = {
             let stage = stage.clone();
             let mut pills = vec![Segment::new(t("Off"), t("No link"))];
@@ -494,6 +527,8 @@ impl Stage {
         let mixes_tracks = self.track_mix().len() > 1;
         let mode_body = if opts.shrink {
             self.render_shrink_options(estimate, look, cx)
+        } else if gif {
+            self.render_gif_options(look, cx)
         } else {
             let (badge, tip) = match opts.plan {
                 Some(VideoPlan::Copy) => (
@@ -584,6 +619,63 @@ impl Stage {
                     })
                     .test_support(),
             )
+            .into_any_element()
+    }
+
+    /// Width and frame rate of a GIF, and why it cannot run.
+    fn render_gif_options(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+        let gif = self.share.gif;
+        let pills = |id: &'static str,
+                     title: &'static str,
+                     values: [u32; 3],
+                     unit: &str,
+                     value: u32,
+                     set: fn(&mut GifOptions, u32)| {
+            let stage = cx.entity();
+            v_flex().gap(space::XS).child(label(title, look)).child(
+                segmented(
+                    id,
+                    values
+                        .iter()
+                        .map(|v| Segment::new(format!("{v}{unit}"), title))
+                        .collect(),
+                    values.iter().position(|v| *v == value),
+                    size::SEGMENT_MID_W,
+                    look,
+                    move |ix, _, cx| {
+                        stage.update(cx, |this, cx| {
+                            set(&mut this.share.gif, values[ix]);
+                            cx.notify();
+                        })
+                    },
+                )
+                .w_full(),
+            )
+        };
+        v_flex()
+            .id("gif-options")
+            .gap(space::MD)
+            .child(note(t("No sound. The GIF plays in a loop."), look))
+            .child(pills(
+                "gif-width",
+                t("Width"),
+                GIF_WIDTHS,
+                " px",
+                gif.width,
+                |g, v| g.width = v,
+            ))
+            .child(pills(
+                "gif-fps",
+                t("Frame rate (FPS)"),
+                GIF_RATES,
+                "",
+                gif.fps,
+                |g, v| g.fps = v,
+            ))
+            .when_some(self.gif_block(), |el, reason| {
+                el.child(warning(reason, look).id("gif-block").test_support())
+            })
+            .test_support()
             .into_any_element()
     }
 
@@ -772,6 +864,8 @@ impl Stage {
                     &format!("{codec} + {audio} {}", opts.format.label()),
                 ],
             )
+        } else if opts.format == Format::Gif {
+            format!("GIF · {} px · {} FPS", opts.gif.width, opts.gif.fps)
         } else {
             let size = estimate.map_or_else(|| "--".to_string(), format_size);
             tf("Est. ≈ {0} · {1}", &[&size, &opts.format.label()])

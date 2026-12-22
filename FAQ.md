@@ -9,7 +9,7 @@ Something broken? Look in [known issues](KNOWN_ISSUES.md) first.
 - **[Getting started](#1-getting-started):** [Windows](#windows-quick-start) · [Linux](#linux-quick-start) · [where clips go](#where-are-my-clips) · [delete old clips](#can-nyxov-delete-old-clips-for-me) · [replay length](#how-long-is-the-replay) · [change the keys](#how-do-i-change-the-keys) · [save key per desktop](#how-do-i-set-the-save-key-on-my-desktop) · [turn off or uninstall](#how-do-i-turn-it-off-or-uninstall-it)
 - **[Recording and clips](#2-recording-and-clips):** [clip or full recording](#what-is-the-difference-between-saving-a-clip-and-a-full-recording) · [mark a moment](#can-i-mark-a-moment-in-a-long-recording) · [MP4 and MKV](#why-are-clips-mp4-and-recordings-mkv) · [only one game](#can-i-record-only-one-game) · [screen-share dialog](#why-does-it-ask-to-share-my-screen-on-linux) · [no overlays](#why-are-there-no-in-game-overlays) · [go through new clips](#can-i-go-through-my-new-clips-quickly) · [clips on kills](#can-nyxov-save-clips-on-kills-or-name-clips-after-the-game-event)
 - **[Sound](#3-sound):** [microphone](#does-it-record-my-microphone) · [only one app](#can-i-record-only-one-apps-sound) · [silent clip](#why-is-my-clip-silent-or-missing-an-apps-sound)
-- **[Sharing and file size](#4-sharing-and-file-size):** [clip size](#how-big-is-a-clip) · [Discord](#how-do-i-share-a-clip-on-discord)
+- **[Sharing and file size](#4-sharing-and-file-size):** [clip size](#how-big-is-a-clip) · [Discord](#how-do-i-share-a-clip-on-discord) · [GIF](#can-i-export-a-gif)
 - **[Performance](#5-performance-and-your-games):** [FPS cost](#does-it-slow-my-game) · [other recorders](#how-does-nyxov-compare-to-medal-the-nvidia-app-steelseries-gg-and-obs) · [NVIDIA profile file](#what-is-the-nvidia-profile-file-nyxov-writes-on-linux)
 - **[Graphics cards and systems](#6-graphics-cards-and-systems):** [GPUs](#which-gpus-are-supported) · [Linux distros and desktops](#which-linux-distros-and-desktop-environments-are-supported) · [Windows](#how-does-nyxov-work-on-windows)
 - **[Privacy and safety](#7-privacy-and-safety):** [uploads](#privacy-and-uploads) · [license](#what-is-the-license)
@@ -211,6 +211,10 @@ Open the clip, shrink it with the **Discord 20 MB** preset, copy it and paste it
 - **Prefer a link?** Upload to Litterbox, Catbox or Gofile, no account needed.
 
 From a terminal: `nyxov shrink clip.mkv --target 25`.
+
+### Can I export a GIF?
+
+Yes (from the next release on, not tested yet). Trim the clip to 15 seconds or less, open **Save & Share** and pick **GIF** as the format. A GIF has no sound and is often bigger than an MP4 of the same part.
 
 ## 5. Performance and your games
 

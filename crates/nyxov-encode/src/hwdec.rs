@@ -149,14 +149,14 @@ fn cuda_device_of(enc: &ff::encoder::Video) -> Option<BufRef> {
 pub fn open_video_decoder(
     vst: &format::stream::Stream<'_>,
     hw: &[HwDecode],
-    enc: &ff::encoder::Video,
+    enc: Option<&ff::encoder::Video>,
 ) -> Result<(ff::decoder::Video, Option<(HwDecode, Pixel)>), ff::Error> {
     for &api in hw {
         let Ok(mut ctx) = codec::context::Context::from_parameters(vst.parameters()) else {
             continue;
         };
         let shared = (api == HwDecode::Cuda)
-            .then(|| cuda_device_of(enc))
+            .then(|| enc.and_then(cuda_device_of))
             .flatten();
         if let Some(format) = attach_device(&mut ctx, api, shared) {
             let mut dec = ctx.decoder();
