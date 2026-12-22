@@ -26,6 +26,31 @@ impl TempDir {
             "temp dir: could not allocate unique directory".into(),
         ))
     }
+
+    /// Give the stats of a closed first pass their final names. x264 and x265
+    /// do it when they close, but only log a failure: on Windows a virus
+    /// scanner that reads the new file blocks the rename for a moment, and
+    /// the second pass then finds no stats.
+    pub(super) fn finish_stats(&self) {
+        let end = Instant::now() + Duration::from_secs(2);
+        loop {
+            let mut failed = None;
+            for e in std::fs::read_dir(&self.0).into_iter().flatten().flatten() {
+                let path = e.path();
+                if path.extension().is_some_and(|x| x == "temp")
+                    && let Err(e) = std::fs::rename(&path, path.with_extension(""))
+                {
+                    failed = Some(e);
+                }
+            }
+            let Some(e) = failed else { return };
+            if Instant::now() >= end {
+                log::warn!("shrink: cannot rename the stats: {e}");
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
 }
 
 impl Drop for TempDir {

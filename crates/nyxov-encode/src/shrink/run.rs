@@ -379,6 +379,7 @@ pub(super) fn shrink_inner(
                             cancel,
                             &mut prog,
                         )?;
+                        tmp.finish_stats();
                         prog.base = base + span / 2.0;
                         let o2 = opts_for(rate, Pass::Second, stats_opt);
                         let venc2 =

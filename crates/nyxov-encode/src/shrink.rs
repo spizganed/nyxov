@@ -52,7 +52,7 @@ pub(crate) use video::{Crop, Out, VideoPipe, stream_fps};
 use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ff::format::Pixel;
 use ff::software::scaling;
@@ -491,6 +491,35 @@ mod tests {
         assert_ne!(d1.0, d2.0);
         assert!(d1.0.is_dir());
         assert!(d2.0.is_dir());
+    }
+
+    #[test]
+    fn stats_get_their_final_names_even_when_held_for_a_moment() {
+        let dir = TempDir::new().unwrap();
+        for name in ["p.log.temp", "p.log.mbtree.temp"] {
+            std::fs::write(dir.0.join(name), name).unwrap();
+        }
+        // A virus scanner that lets nobody rename the file.
+        #[cfg(windows)]
+        let scanner = {
+            use std::os::windows::fs::OpenOptionsExt;
+            let held = OpenOptions::new()
+                .read(true)
+                .share_mode(1)
+                .open(dir.0.join("p.log.temp"))
+                .unwrap();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(200));
+                drop(held);
+            })
+        };
+        dir.finish_stats();
+        #[cfg(windows)]
+        scanner.join().unwrap();
+        for name in ["p.log", "p.log.mbtree"] {
+            let text = std::fs::read_to_string(dir.0.join(name)).unwrap();
+            assert_eq!(text, format!("{name}.temp"));
+        }
     }
 
     #[test]
