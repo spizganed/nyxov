@@ -2066,6 +2066,12 @@ async fn saving_card_phase_3_3_keys_round_trip(cx: &mut TestAppContext) {
         window.render_frame(cx);
         window.click(("cue-sound", 1usize), cx);
         window.render_frame(cx);
+        window.scroll(
+            "settings-content",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(200.))),
+            cx,
+        );
+        window.render_frame(cx);
         // Esc cancels the recorder and keeps Settings open.
         window.click("change-key-record", cx);
         window.render_frame(cx);

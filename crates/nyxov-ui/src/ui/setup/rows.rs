@@ -365,7 +365,8 @@ impl Setup {
                 .map(|name| Segment::new(name, tf("Use the {0} sound", &[&name])))
                 .collect(),
             CueSound::ALL.iter().position(|s| *s == sound),
-            size::SEGMENT_W,
+            // Room for the long names of Polish and Russian.
+            gpui_kit::rems(5.2),
             look,
             move |ix, _, cx| {
                 entity.update(cx, |this, cx| {
