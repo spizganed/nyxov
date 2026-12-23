@@ -30,7 +30,6 @@ What does not work yet in the current version, and what you can do about it. Fou
 
 ## Windows
 
-- **Monitors above 1440p record through the CPU.** Nyxov scales 4K to 1440p, and an ultrawide picture to fit 2560x1440: 3440x1440 becomes 2560x1072. On GTX 750, 900, 10 and GTX 1650 cards the limit is 1080p. This costs more CPU (read from our source, not measured). A lower screen resolution avoids it.
 - **HDR games can look too bright in a clip** (read from the source, not tested yet). Turn HDR off in Windows to avoid it.
 - **No notification after a save?** Windows hides them when they are off in Settings > System > Notifications, and can hide them while a game runs in full screen (Do not disturb). The save sound plays either way. How the notifications look is not tested yet.
 - **The microphone drifted out of sync by about 3.6 s in one test run.** We could not repeat it yet and are looking into it. If it happens to you, [send a report](FAQ.md#how-do-i-report-a-bug).
