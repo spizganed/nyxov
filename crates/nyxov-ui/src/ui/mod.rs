@@ -448,6 +448,9 @@ pub fn init(opts: &AppOptions, cx: &mut App) {
     crate::fonts::register(cx);
     let p = &opts.prefs;
     Look::new(p.theme, p.ui_scale, p.accent_rgb(), p.tint_icons).apply(None, cx);
+    if p.reduce_motion {
+        cx.set_reduce_motion(true);
+    }
     bind_keys(&p.shortcuts, cx);
     cx.on_action(|_: &Quit, cx| cx.quit());
 }
@@ -500,14 +503,6 @@ pub fn run(opts: AppOptions) {
             app
         })
         .detach_and_log_err(cx);
-        // D-Bus can be slow, so the window does not wait for the answer.
-        let less = (cx.background_executor()).spawn(async { crate::files::less_motion() });
-        cx.spawn(async move |cx| {
-            if less.await {
-                cx.update(|cx| cx.set_reduce_motion(true));
-            }
-        })
-        .detach();
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();

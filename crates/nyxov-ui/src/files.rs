@@ -13,42 +13,6 @@ use std::path::{Path, PathBuf};
 use crate::library::Clip;
 use crate::thumbs;
 
-/// The user turned animations off or down in the system settings.
-#[cfg(target_os = "linux")]
-pub fn less_motion() -> bool {
-    use zbus::zvariant::{OwnedValue, Value};
-    let read = |space: &str, key: &str| -> Option<OwnedValue> {
-        portal("org.freedesktop.portal.Settings", "ReadOne", &(space, key))
-            .ok()?
-            .body()
-            .deserialize()
-            .ok()
-    };
-    let off = |space, key, off: Value| read(space, key).is_some_and(|v| *v == off);
-    off("org.freedesktop.appearance", "reduced-motion", Value::U32(1))
-        // Before the shared setting GNOME had its own.
-        || off("org.gnome.desktop.interface", "enable-animations", Value::Bool(false))
-}
-
-/// The user turned animations off or down in the system settings.
-#[cfg(target_os = "windows")]
-pub fn less_motion() -> bool {
-    use windows::Win32::UI::WindowsAndMessaging::{
-        SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
-    };
-    let mut on = windows::core::BOOL(1);
-    // SAFETY: this action writes one BOOL to the pointer, and `on` is one.
-    let read = unsafe {
-        SystemParametersInfoW(
-            SPI_GETCLIENTAREAANIMATION,
-            0,
-            Some((&raw mut on).cast()),
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-        )
-    };
-    read.is_ok() && !on.as_bool()
-}
-
 /// Move the clip file to the Trash and delete its cached thumbnails (they
 /// are made again when the clip comes back).
 pub fn trash_clip(clip: &Clip, thumbs_dir: &Path) -> Result<(), String> {
@@ -503,13 +467,6 @@ pub fn copy_files_to_clipboard(_paths: &[PathBuf]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Prints what the desktop of this computer says.
-    #[test]
-    #[ignore = "asks the real desktop"]
-    fn less_motion_of_this_desktop() {
-        println!("less motion: {}", super::less_motion());
-    }
 
     #[test]
     fn a_network_share_keeps_its_two_backslashes() {

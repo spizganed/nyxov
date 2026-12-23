@@ -415,6 +415,7 @@ impl Setup {
                 if self.opts.install != crate::update::InstallKind::Flatpak {
                     rows.push(self.update_mode_row(look, cx));
                 }
+                rows.push(self.motion_row(look, cx));
                 rows.push(self.ready_banner(look));
                 rows
             }

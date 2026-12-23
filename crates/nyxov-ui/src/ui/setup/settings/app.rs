@@ -561,6 +561,34 @@ impl Setup {
         cx.notify();
     }
 
+    /// The same row in Settings and in the setup guide.
+    pub(in crate::ui::setup) fn motion_row(
+        &self,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let set = |this: &mut Self, on: bool, cx: &mut Context<Self>| {
+            this.reduce_motion = on;
+            cx.emit(SetupEvent::ReduceMotion(on));
+            cx.notify();
+        };
+        let title = t("Reduce animations");
+        setting_row(
+            (Lucide::Sparkles, title),
+            Some(t("Pages, menus and switches change at once or with a short fade.").into()),
+            self.with_revert(
+                switch("reduce-motion", title, self.reduce_motion)
+                    .on_click(cx.listener(move |this, on: &bool, _, cx| set(this, *on, cx))),
+                "reduce-motion",
+                self.reduce_motion,
+                move |this, cx| set(this, false, cx),
+                cx,
+            ),
+            look,
+        )
+        .into_any_element()
+    }
+
     fn accent_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let current = tokens::parse_hex(&self.accent).unwrap_or(tokens::DEFAULT_ACCENT);
         let dots = ACCENTS.iter().enumerate().map(|(ix, hex)| {
@@ -691,6 +719,7 @@ impl Setup {
                 look,
             )
             .into_any_element(),
+            self.motion_row(look, cx),
             setting_row(
                 (Lucide::ZoomIn, t("Interface size")),
                 None,
@@ -849,6 +878,7 @@ impl Setup {
             && look.scale == d.ui_scale
             && self.accent.eq_ignore_ascii_case(&d.accent)
             && self.tint_icons == d.tint_icons
+            && self.reduce_motion == d.reduce_motion
             && self.language == d.language
             && self.start_with_system == d.start_with_system
             && self.close_action == d.close_action

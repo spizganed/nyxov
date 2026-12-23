@@ -78,6 +78,8 @@ pub enum SetupEvent {
     Accent(String),
     /// Tint the app and tray icons with the accent. `ui.toml` keeps it.
     TintIcons(bool),
+    /// Short fades only, no movement. `ui.toml` keeps it.
+    ReduceMotion(bool),
     /// Linux: draw the title bar in the window. `ui.toml` keeps it.
     CustomTitlebar(bool),
     /// The rebound in-app shortcuts (`Prefs::shortcuts`). `ui.toml` keeps them.
@@ -139,6 +141,7 @@ pub struct SetupOptions {
     pub language: Language,
     pub accent: String,
     pub tint_icons: bool,
+    pub reduce_motion: bool,
     pub custom_titlebar: bool,
     pub shortcuts: BTreeMap<String, String>,
     /// Ids of the notices the user hid for good.
@@ -435,6 +438,7 @@ pub struct Setup {
     mic_device: Option<String>,
     accent: String,
     tint_icons: bool,
+    reduce_motion: bool,
     custom_titlebar: bool,
     shortcuts: BTreeMap<String, String>,
     review_clips: bool,
@@ -571,6 +575,7 @@ impl Setup {
             mic_device: opts.mic_device.clone(),
             accent: opts.accent.clone(),
             tint_icons: opts.tint_icons,
+            reduce_motion: opts.reduce_motion,
             custom_titlebar: opts.custom_titlebar,
             shortcuts: opts.shortcuts.clone(),
             review_clips: opts.review_clips,
@@ -722,6 +727,7 @@ impl Setup {
         self.close_action = prefs.close_action;
         self.accent = prefs.accent.clone();
         self.tint_icons = prefs.tint_icons;
+        self.reduce_motion = prefs.reduce_motion;
         self.custom_titlebar = prefs.custom_titlebar;
         self.shortcuts = prefs.shortcuts.clone();
         self.review_clips = prefs.reviewed.is_some();

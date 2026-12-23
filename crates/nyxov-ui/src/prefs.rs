@@ -38,6 +38,8 @@ pub struct Prefs {
     pub accent: String,
     /// Tint the app and tray icons with the accent.
     pub tint_icons: bool,
+    /// Short fades only, no movement.
+    pub reduce_motion: bool,
     /// Linux: draw the title bar in the window (client-side decorations).
     /// Off for tiling window managers that draw no decorations anyway.
     pub custom_titlebar: bool,
@@ -108,6 +110,7 @@ impl Default for Prefs {
             theme: ThemeName::default(),
             accent: nyxov_core::i18n::DEFAULT_ACCENT.to_string(),
             tint_icons: true,
+            reduce_motion: false,
             custom_titlebar: cfg!(target_os = "linux"),
             ui_scale: UiScale::default(),
             language: Language::default(),
@@ -164,6 +167,7 @@ impl Prefs {
         self.theme = d.theme;
         self.accent = d.accent;
         self.tint_icons = d.tint_icons;
+        self.reduce_motion = d.reduce_motion;
         self.custom_titlebar = d.custom_titlebar;
         self.ui_scale = d.ui_scale;
         self.language = d.language;
@@ -382,6 +386,7 @@ mod tests {
             theme: ThemeName::Light,
             accent: "#10B981".into(),
             tint_icons: false,
+            reduce_motion: true,
             custom_titlebar: false,
             ui_scale: UiScale::Larger,
             language: Language::Pl,

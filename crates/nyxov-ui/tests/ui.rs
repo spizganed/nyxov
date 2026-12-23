@@ -1706,6 +1706,34 @@ async fn wizard_first_card_detects_language_and_theme(cx: &mut TestAppContext) {
     .unwrap();
 }
 
+/// Animations are on until the user turns them off in the app; the choice
+/// works at once and stays in `ui.toml`.
+#[gpui_kit::test]
+async fn reduce_animations_is_a_setting_of_the_app(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let (handle, app) = open(options(dir.path(), cache.path()), cx).await;
+    cx.update(|cx| assert!(!cx.reduce_motion()));
+    for on in [true, false] {
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            if on {
+                window.press("ctrl-,", cx);
+                window.render_frame(cx);
+                click_category(window, nyxov_ui::setup::Category::App, cx);
+            }
+            scroll_settings_to(window, "reduce-motion", cx);
+            window.click("reduce-motion", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert_eq!(cx.reduce_motion(), on);
+            assert_eq!(app.read(cx).prefs().reduce_motion, on);
+        });
+    }
+}
+
 #[gpui_kit::test]
 async fn wizard_opens_on_first_launch_and_walks_the_steps(cx: &mut TestAppContext) {
     use nyxov_ui::setup::Step;
@@ -1787,6 +1815,7 @@ async fn wizard_opens_on_first_launch_and_walks_the_steps(cx: &mut TestAppContex
         window.click("wizard-next", cx);
         window.render_frame(cx);
         assert!(window.find("update-mode").visible());
+        assert!(window.try_find("reduce-motion").is_some());
         // This install cannot update itself: Install automatically is off.
         assert_eq!(window.find(("update-mode", 0usize)).disabled(), Some(true));
         assert_ne!(window.find(("update-mode", 1usize)).disabled(), Some(true));
