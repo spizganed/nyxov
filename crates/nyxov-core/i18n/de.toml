@@ -767,6 +767,8 @@
 "Full GPU speed (NVIDIA)" = "Volle GPU-Leistung (NVIDIA)"
 "Keeps your NVIDIA card at full memory speed while recording, for a few more FPS in games." = "Hält deine NVIDIA-Karte beim Aufnehmen auf vollem Speichertakt, für ein paar FPS mehr in Spielen."
 "A save, shrink or upload is still running. Closing stops it, and its result is lost." = "Ein Speichern, Verkleinern oder Hochladen läuft noch. Schließen bricht es ab, und das Ergebnis geht verloren."
+"Sound not recorded" = "Ton wird nicht aufgenommen"
+"The sound system does not answer, so clips have no sound. Nyxov keeps trying. Run nyxov doctor to find the cause." = "Das Soundsystem antwortet nicht, daher haben Clips keinen Ton. Nyxov versucht es weiter. Starte nyxov doctor, um die Ursache zu finden."
 "Nothing is being recorded" = "Es wird nichts aufgenommen"
 "Your desktop asks which screen Nyxov may record. Pick one in that window. It can be behind others." = "Dein Desktop fragt, welchen Bildschirm Nyxov aufnehmen darf. Wähle ihn in diesem Fenster. Es kann hinter anderen liegen."
 "Nothing is being recorded. Nyxov keeps trying. Run nyxov doctor to find the cause." = "Es wird nichts aufgenommen. Nyxov versucht es weiter. Starte nyxov doctor, um die Ursache zu finden."

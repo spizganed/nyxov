@@ -172,7 +172,7 @@ fn matches(pattern: &str, name: &str) -> bool {
     let p = pattern.to_lowercase();
     let n = name.to_lowercase();
     // Process binaries can come with a path.
-    let n = n.rsplit('/').next().unwrap_or(&n);
+    let n = n.rsplit(['/', '\\']).next().unwrap_or(&n);
     if p.is_empty() {
         return false;
     }

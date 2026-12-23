@@ -64,9 +64,8 @@ pub fn running_allowlist_app<'a>(
     })
 }
 
-/// The game of the focused window at this moment, as a friendly name
-/// (see [`game_name`]). One cheap query, made once per second by the
-/// sampler:
+/// Asks for the focused window. It keeps what the next question needs, so
+/// one question per second costs next to nothing during a game:
 /// - Hyprland and sway: their IPC socket (the focused window and its
 ///   pid), so native Wayland windows count. Tried first.
 /// - X11 and XWayland: `_NET_ACTIVE_WINDOW`, then `_NET_WM_PID` and the
@@ -78,19 +77,54 @@ pub fn running_allowlist_app<'a>(
 ///   snapshot. No handle to the game process is opened.
 ///
 /// Nyxov's own windows and the Windows shell give `None`.
-pub fn focused_game() -> Option<String> {
+#[derive(Default)]
+pub struct Sampler {
     #[cfg(target_os = "linux")]
-    let exe = compositor_active_app().or_else(|| {
-        std::env::var_os("DISPLAY")
-            .filter(|v| !v.is_empty())
-            .and_then(|_| X11Focus::connect())
-            .and_then(|x| x.active_app())
-    });
+    x11: Option<X11Focus>,
+    /// The last process and its name.
     #[cfg(target_os = "windows")]
-    let exe = win_active_exe().filter(|e| !e.eq_ignore_ascii_case("explorer.exe"));
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-    let exe: Option<String> = None;
-    exe.as_deref().and_then(game_name)
+    last: Option<(u32, String)>,
+}
+
+impl Sampler {
+    /// The game of the focused window at this moment, as a friendly name
+    /// (see [`game_name`]).
+    pub fn game(&mut self) -> Option<String> {
+        #[cfg(target_os = "linux")]
+        let exe = compositor_active_app().or_else(|| self.x11_app());
+        #[cfg(target_os = "windows")]
+        let exe = self
+            .win_app()
+            .filter(|e| !e.eq_ignore_ascii_case("explorer.exe"));
+        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+        let exe: Option<String> = None;
+        exe.as_deref().and_then(game_name)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn x11_app(&mut self) -> Option<String> {
+        if self.x11.is_none() {
+            std::env::var_os("DISPLAY").filter(|v| !v.is_empty())?;
+            self.x11 = X11Focus::connect();
+        }
+        match self.x11.as_ref()?.active_app() {
+            Ok(app) => app,
+            // The X server is gone or restarts: connect again next time.
+            Err(_) => {
+                self.x11 = None;
+                None
+            }
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    fn win_app(&mut self) -> Option<String> {
+        let pid = win_active_pid()?;
+        if self.last.as_ref().is_none_or(|(p, _)| *p != pid) {
+            self.last = win_exe(pid).map(|e| (pid, e));
+        }
+        self.last.as_ref().map(|(_, exe)| exe.clone())
+    }
 }
 
 /// Most seconds of the game focus ring beyond the buffer length.
@@ -218,25 +252,10 @@ pub fn game_name(exe: &str) -> Option<String> {
     (!name.is_empty() && !nyxov).then_some(name)
 }
 
-/// The exe file name of the foreground window's process.
+/// The process of the foreground window.
 #[cfg(target_os = "windows")]
-fn win_active_exe() -> Option<String> {
-    use windows::Win32::Foundation::{CloseHandle, HANDLE};
-    use windows::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
-        TH32CS_SNAPPROCESS,
-    };
+fn win_active_pid() -> Option<u32> {
     use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
-
-    struct Snap(HANDLE);
-    impl Drop for Snap {
-        fn drop(&mut self) {
-            // SAFETY: valid snapshot handle from CreateToolhelp32Snapshot.
-            unsafe {
-                let _ = CloseHandle(self.0);
-            }
-        }
-    }
 
     // SAFETY: GetForegroundWindow has no preconditions.
     let hwnd = unsafe { GetForegroundWindow() };
@@ -248,8 +267,26 @@ fn win_active_exe() -> Option<String> {
     unsafe {
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
     }
-    if pid == 0 {
-        return None;
+    (pid != 0).then_some(pid)
+}
+
+/// The exe file name of process `pid`.
+#[cfg(target_os = "windows")]
+fn win_exe(pid: u32) -> Option<String> {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+
+    struct Snap(HANDLE);
+    impl Drop for Snap {
+        fn drop(&mut self) {
+            // SAFETY: valid snapshot handle from CreateToolhelp32Snapshot.
+            unsafe {
+                let _ = CloseHandle(self.0);
+            }
+        }
     }
 
     // SAFETY: TH32CS_SNAPPROCESS with pid 0 snapshots all processes without OpenProcess.
@@ -408,8 +445,9 @@ impl X11Focus {
         })
     }
 
-    /// The executable (or `WM_CLASS` instance) of the active window.
-    fn active_app(&self) -> Option<String> {
+    /// The executable (or `WM_CLASS` instance) of the active window. An
+    /// error: the connection does not work.
+    fn active_app(&self) -> Result<Option<String>, x11rb::errors::ReplyError> {
         use x11rb::protocol::xproto::{AtomEnum, ConnectionExt};
 
         let reply = self
@@ -421,14 +459,15 @@ impl X11Focus {
                 AtomEnum::WINDOW,
                 0,
                 1,
-            )
-            .ok()?
-            .reply()
-            .ok()?;
-        let win = reply
+            )?
+            .reply()?;
+        let Some(win) = reply
             .value32()
             .and_then(|mut it| it.next())
-            .filter(|&w| w != 0)?;
+            .filter(|&w| w != 0)
+        else {
+            return Ok(None);
+        };
         if let Ok(cookie) =
             self.conn
                 .get_property(false, win, self.net_wm_pid, AtomEnum::CARDINAL, 0, 1)
@@ -436,16 +475,16 @@ impl X11Focus {
             && let Some(pid) = pid_reply.value32().and_then(|mut it| it.next())
             && let Some(exe) = proc_exe(Path::new("/proc"), pid)
         {
-            return Some(exe);
+            return Ok(Some(exe));
         }
         if let Ok(cookie) =
             self.conn
                 .get_property(false, win, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 64)
             && let Ok(class_reply) = cookie.reply()
         {
-            return parse_wm_class(&class_reply.value);
+            return Ok(parse_wm_class(&class_reply.value));
         }
-        None
+        Ok(None)
     }
 }
 

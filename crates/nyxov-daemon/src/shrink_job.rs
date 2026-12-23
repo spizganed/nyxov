@@ -274,7 +274,8 @@ pub fn run_in_child(
         }
     }
     let status = child.wait();
-    if killed {
+    // A child that was killed or crashed could not clean up.
+    if !matches!(result, Some(JobMsg::Done { .. })) {
         remove_part_files(&spec.output, pid);
     }
     match result {

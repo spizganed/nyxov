@@ -767,6 +767,8 @@
 "Full GPU speed (NVIDIA)" = "GPU:n täysi nopeus (NVIDIA)"
 "Keeps your NVIDIA card at full memory speed while recording, for a few more FPS in games." = "Pitää NVIDIA-kortin muistin täydellä nopeudella tallennuksen aikana, jotta peleissä on vähän enemmän FPS:ää."
 "A save, shrink or upload is still running. Closing stops it, and its result is lost." = "Tallennus, pienennys tai lähetys on vielä käynnissä. Sulkeminen pysäyttää sen, ja tulos menetetään."
+"Sound not recorded" = "Ääntä ei tallenneta"
+"The sound system does not answer, so clips have no sound. Nyxov keeps trying. Run nyxov doctor to find the cause." = "Äänijärjestelmä ei vastaa, joten klipeissä ei ole ääntä. Nyxov yrittää edelleen. Selvitä syy komennolla nyxov doctor."
 "Nothing is being recorded" = "Mitään ei tallenneta"
 "Your desktop asks which screen Nyxov may record. Pick one in that window. It can be behind others." = "Työpöytä kysyy, mitä näyttöä Nyxov saa tallentaa. Valitse se siinä ikkunassa. Se voi olla muiden takana."
 "Nothing is being recorded. Nyxov keeps trying. Run nyxov doctor to find the cause." = "Mitään ei tallenneta. Nyxov yrittää edelleen. Selvitä syy komennolla nyxov doctor."

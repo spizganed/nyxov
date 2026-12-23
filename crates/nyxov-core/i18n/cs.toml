@@ -767,6 +767,8 @@
 "Full GPU speed (NVIDIA)" = "Plná rychlost GPU (NVIDIA)"
 "Keeps your NVIDIA card at full memory speed while recording, for a few more FPS in games." = "Při nahrávání drží kartu NVIDIA na plné rychlosti paměti, pro pár FPS navíc ve hrách."
 "A save, shrink or upload is still running. Closing stops it, and its result is lost." = "Ukládání, zmenšování nebo nahrávání stále běží. Zavřením se zastaví a jeho výsledek se ztratí."
+"Sound not recorded" = "Zvuk se nenahrává"
+"The sound system does not answer, so clips have no sound. Nyxov keeps trying. Run nyxov doctor to find the cause." = "Zvukový systém neodpovídá, takže klipy jsou bez zvuku. Nyxov to zkouší dál. Příčinu najdete pomocí nyxov doctor."
 "Nothing is being recorded" = "Nic se nenahrává"
 "Your desktop asks which screen Nyxov may record. Pick one in that window. It can be behind others." = "Plocha se ptá, kterou obrazovku smí Nyxov nahrávat. Vyberte ji v tom okně. Může být za jinými okny."
 "Nothing is being recorded. Nyxov keeps trying. Run nyxov doctor to find the cause." = "Nic se nenahrává. Nyxov to zkouší dál. Příčinu najdete pomocí nyxov doctor."

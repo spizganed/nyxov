@@ -398,6 +398,8 @@ struct Inner {
     /// takes the halt back.
     halted_by_lock: bool,
     mic: mic::MicWatch,
+    /// The user knows that no sound is recorded.
+    deaf_told: bool,
     /// A pipeline was proven since the start of the daemon.
     recorded: bool,
     /// The user was told that the config gives no pipeline.
@@ -547,6 +549,10 @@ pub struct Daemon {
     saving: Mutex<Vec<Save>>,
     /// The full recording, if one runs.
     recording: Mutex<Option<record::Recording>>,
+    /// Held while a recording starts or stops. Two at once would share the
+    /// tap of the buffer: the end of the old one would close the tap of the
+    /// new one, and a shutdown would not wait for the end of the file.
+    record_control: Mutex<()>,
     /// Tracks background late-track merges so shutdown can wait for them.
     record_merges: Arc<record::Merges>,
     /// The focused app once per second, for the game of a clip.
@@ -638,6 +644,7 @@ impl Daemon {
             jobs_done: Condvar::new(),
             saving: Mutex::default(),
             recording: Mutex::new(None),
+            record_control: Mutex::new(()),
             record_merges: Arc::new(record::Merges::default()),
             // The longest buffer there is: about 3.6k samples, under 100 kB.
             focus: Mutex::new(focus::FocusRing::new(Duration::from_secs(u64::from(
@@ -732,7 +739,7 @@ impl Daemon {
         };
         let audio = clip.map(|(s, st)| audio_share(s, st)).unwrap_or_default();
         let game = focus::clip_winner(&focus, &audio)
-            .or_else(focus::focused_game)
+            .or_else(|| focus::Sampler::default().game())
             .or_else(|| match &self.config.capture {
                 CaptureMode::Allowlist { apps } => {
                     let names = allowlist::system_process_names();
@@ -813,6 +820,16 @@ impl Daemon {
                 (t("Microphone not recorded"), mic::warning(status).into())
             });
         }
+        let deaf = g.pipeline.as_ref().is_some_and(Pipeline::audio_failing);
+        if deaf && !std::mem::replace(&mut g.deaf_told, deaf) {
+            self.warn(true, || {
+                let body = t(
+                    "The sound system does not answer, so clips have no sound. Nyxov keeps trying. Run nyxov doctor to find the cause.",
+                );
+                (t("Sound not recorded"), body.into())
+            });
+        }
+        g.deaf_told = deaf;
         let quiet = g.paused || g.sleeping || self.stop.load(Ordering::Relaxed);
         if !quiet && g.halt_notice.is_some_and(|at| Instant::now() >= at) {
             g.halt_notice = None;
@@ -1072,6 +1089,7 @@ impl Daemon {
     /// halted buffer resumes: a recording needs capture. Already
     /// recording: nothing changes.
     pub fn start_recording(&self) -> Result<(), String> {
+        let _control = lock(&self.record_control);
         if self.stop.load(Ordering::Relaxed) {
             return Err("the daemon is stopping".into());
         }
@@ -1114,6 +1132,7 @@ impl Daemon {
     /// Finish the recording file and stop. The status keeps the path of
     /// the last file.
     pub fn stop_recording(&self) {
+        let _control = lock(&self.record_control);
         // Join the writer without the lock, so the status still answers.
         let Some(mut rec) = lock(&self.recording).take() else {
             return;
@@ -1771,8 +1790,9 @@ pub fn spawn_controller(daemon: &Arc<Daemon>) -> io::Result<std::thread::JoinHan
     std::thread::Builder::new()
         .name("nyxov-focus".into())
         .spawn(move || {
+            let mut focus = focus::Sampler::default();
             while !sampler.stop.load(Ordering::Relaxed) {
-                let app = focus::focused_game();
+                let app = focus.game();
                 lock(&sampler.focus).push(Instant::now(), app.as_deref());
                 std::thread::sleep(Duration::from_secs(1));
             }
@@ -2404,6 +2424,41 @@ mod tests {
         d.stop_recording();
         d.shutdown();
         assert!(lock(&d.warned).is_empty(), "{:?}", lock(&d.warned));
+    }
+
+    #[test]
+    fn a_new_recording_waits_for_the_end_of_the_old_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = synthetic_daemon(Config {
+            save_dir: tmp.path().to_path_buf(),
+            ..Config::default()
+        });
+        let path_other_than = |old: Option<PathBuf>| {
+            let end = Instant::now() + Duration::from_secs(20);
+            loop {
+                let now = d.status().recording_path;
+                if now.is_some() && now != old {
+                    return now;
+                }
+                assert!(Instant::now() < end, "no new file");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        d.start_recording().unwrap();
+        d.reconcile();
+        let first = path_other_than(None);
+        std::thread::scope(|s| {
+            s.spawn(|| d.stop_recording());
+            std::thread::sleep(Duration::from_millis(20));
+            d.start_recording().unwrap();
+        });
+        let second = path_other_than(first);
+        // Longer than the end of the old one can take.
+        std::thread::sleep(Duration::from_millis(1500));
+        assert_eq!(d.status().recording_path, second, "one file, not split");
+        assert!(d.recording());
+        d.shutdown();
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 2);
     }
 
     #[test]

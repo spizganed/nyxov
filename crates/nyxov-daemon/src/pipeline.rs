@@ -123,14 +123,22 @@ impl From<String> for StartError {
 
 impl From<CaptureError> for StartError {
     fn from(e: CaptureError) -> Self {
-        // `ashpd` words a closed dialog as "Portal request was cancelled".
-        match &e {
-            CaptureError::Portal(m) if m.contains("was cancelled") => {
-                Self::Cancelled(e.to_string())
-            }
-            CaptureError::NoStream | CaptureError::ShareEnded => Self::Cancelled(e.to_string()),
-            _ => Self::Failed(e.to_string()),
+        if ended_by_user(&e) {
+            Self::Cancelled(e.to_string())
+        } else {
+            Self::Failed(e.to_string())
         }
+    }
+}
+
+/// The user closed the portal dialog or stopped the screen share. Also a
+/// running capture can end so: direct capture opens the portal later.
+fn ended_by_user(e: &CaptureError) -> bool {
+    match e {
+        // `ashpd` words a closed dialog as "Portal request was cancelled".
+        CaptureError::Portal(m) => m.contains("was cancelled"),
+        CaptureError::NoStream | CaptureError::ShareEnded => true,
+        _ => false,
     }
 }
 
@@ -146,6 +154,8 @@ struct Flags {
     failed: AtomicBool,
     /// The user stopped the screen share. A new start would ask again.
     share_ended: AtomicBool,
+    /// The audio capture does not start, or ends again and again.
+    audio_failing: AtomicBool,
     /// The microphone of the running audio capture.
     mic: Mutex<MicStatus>,
     /// Frames dropped before the encoder, by cause (see [`DROP_CAUSES`]).
@@ -367,6 +377,11 @@ impl Pipeline {
     /// share. The owner must not start again by itself.
     pub fn share_ended(&self) -> bool {
         self.flags.share_ended.load(Ordering::Relaxed)
+    }
+
+    /// No sound is recorded, for so long that it does not end by itself.
+    pub fn audio_failing(&self) -> bool {
+        self.flags.audio_failing.load(Ordering::Relaxed)
     }
 
     pub fn mic_status(&self) -> MicStatus {

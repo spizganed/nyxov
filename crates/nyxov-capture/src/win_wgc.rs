@@ -352,10 +352,14 @@ fn run_loop(
             next_monitor_check = Instant::now() + MONITOR_CHECK;
             let fg = foreground_monitor();
             if fg.is_some() && fg != last_fg {
-                last_fg = fg;
-                if fg != Some(s.monitor) {
+                // `last_fg` moves only once the switch worked, so a failed one
+                // is tried again at the next check.
+                if fg == Some(s.monitor) {
+                    last_fg = fg;
+                } else {
                     match Session::open(None, Some(&s.d3d), fps) {
                         Ok(n) if n.monitor != s.monitor => {
+                            last_fg = fg;
                             log::info!(
                                 "wgc: the focused window moved to another monitor; capture follows"
                             );
@@ -365,7 +369,7 @@ fn run_loop(
                             staging = None;
                             continue;
                         }
-                        Ok(_) => {}
+                        Ok(_) => last_fg = fg,
                         Err(e) => log::debug!("wgc: monitor switch: {e}"),
                     }
                 }

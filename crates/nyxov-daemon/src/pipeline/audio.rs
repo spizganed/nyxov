@@ -27,6 +27,9 @@ pub(super) fn audio_capture(
                     let started = Instant::now();
                     while !stopped() && capture.is_running() {
                         *lock(&flags.mic) = capture.mic_status();
+                        if started.elapsed() >= AUDIO_PROVEN {
+                            flags.audio_failing.store(false, Ordering::Relaxed);
+                        }
                         std::thread::sleep(AUDIO_POLL);
                     }
                     *lock(&flags.mic) = MicStatus::Off;
@@ -47,6 +50,9 @@ pub(super) fn audio_capture(
                         delay.as_secs()
                     );
                 }
+            }
+            if backoff.lasting() {
+                flags.audio_failing.store(true, Ordering::Relaxed);
             }
         }
         std::thread::sleep(AUDIO_POLL);

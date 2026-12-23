@@ -562,6 +562,21 @@ fn check_picture(a: &wire::Answer, nvidia: bool) -> Result<(), Off> {
 #[derive(Default)]
 struct Handles(Vec<(u32, u64)>);
 
+/// The handles of one capture loop. The card file lives longer than the
+/// loop, and an open handle keeps its video memory.
+struct OpenHandles<'a> {
+    card: &'a File,
+    known: Handles,
+}
+
+impl Drop for OpenHandles<'_> {
+    fn drop(&mut self) {
+        for (h, _) in self.known.0.drain(..) {
+            ioc::close_handle(self.card, h);
+        }
+    }
+}
+
 impl Handles {
     /// Notes the use of `handle`. Returns the handles to close.
     fn touch(&mut self, handle: u32, now: u64) -> Vec<u32> {
@@ -995,7 +1010,10 @@ fn capture_loop(
     frames: &Sender<CapturedFrame>,
 ) -> Result<(), Off> {
     let mut clock = SlotClock::new(fps);
-    let mut handles = Handles::default();
+    let mut handles = OpenHandles {
+        card: &s.card.file,
+        known: Handles::default(),
+    };
     let mut image = PointerImage::default();
     let mut pointer = None;
     let mut waits = false;
@@ -1057,7 +1075,7 @@ fn capture_loop(
         for fd in &fds {
             let h = ioc::import(&s.card.file, fd.as_raw_fd())
                 .map_err(|e| format!("PRIME_FD_TO_HANDLE: {e}"))?;
-            for old in handles.touch(h, seen) {
+            for old in handles.known.touch(h, seen) {
                 ioc::close_handle(&s.card.file, old);
             }
         }

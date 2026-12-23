@@ -540,7 +540,8 @@ impl Out {
             self.file.display(),
             std::fs::metadata(&self.file).map_or(0, |m| m.len())
         );
-        if !late.is_empty() {
+        // After an error (a full disk) the merge would write it all again.
+        if result.is_ok() && !late.is_empty() {
             let file = self.file;
             spawn_merge(merges, move || merge_late(&file, &late));
         }

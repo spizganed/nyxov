@@ -64,6 +64,11 @@ pub struct MixedBlock {
     pub samples: Samples,
 }
 
+/// The longest hole that silence fills: 10 s. After a longer one the PC
+/// slept (the clock of Windows goes on in that time), and the video has a
+/// hole there too: all tracks go on now.
+const MAX_CATCH_UP_BLOCKS: i64 = 10_000_000_000 / BLOCK_NS;
+
 #[derive(Debug)]
 struct TrackMix {
     track: Track,
@@ -228,7 +233,12 @@ impl Mixer {
     pub fn pop_ready(&mut self, now_ns: i64) -> Vec<MixedBlock> {
         let ready_end = self.frame_of(now_ns) - self.latency_frames;
         let mut out = Vec::new();
+        let ready = ready_end.div_euclid(BLOCK_FRAMES as i64);
         for mix in &mut self.tracks {
+            if ready - mix.next_block > MAX_CATCH_UP_BLOCKS {
+                mix.next_block = ready;
+                mix.acc.clear();
+            }
             while (mix.next_block + 1) * BLOCK_FRAMES as i64 <= ready_end {
                 let n = BLOCK_FRAMES * CHANNELS;
                 let take = n.min(mix.acc.len());
@@ -290,6 +300,22 @@ mod tests {
 
     fn of(blocks: &[MixedBlock], t: Track) -> Vec<&MixedBlock> {
         blocks.iter().filter(|b| b.track == t).collect()
+    }
+
+    #[test]
+    fn hours_of_sleep_are_no_hours_of_silence() {
+        let mut m = mixer();
+        m.push(1, game(), ORIGIN, &constant(0.25, BLOCK_FRAMES));
+        assert_eq!(m.pop_ready(ORIGIN + BLOCK_NS).len(), 2);
+        // A short stall gives silence, without a hole.
+        assert_eq!(m.pop_ready(ORIGIN + 101 * BLOCK_NS).len(), 200);
+        let wake = ORIGIN + 8 * 3600 * 1_000_000_000;
+        assert!(m.pop_ready(wake).is_empty());
+        m.push(1, game(), wake, &constant(0.5, BLOCK_FRAMES));
+        let out = m.pop_ready(wake + BLOCK_NS);
+        assert_eq!(out.len(), 2, "both tracks go on together");
+        assert!(out.iter().all(|b| b.pts_ns == wake));
+        assert!(of(&out, game())[0].samples.iter().any(|s| *s > 0.4));
     }
 
     #[test]

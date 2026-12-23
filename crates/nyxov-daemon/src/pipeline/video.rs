@@ -597,7 +597,7 @@ pub(super) fn video_loop(
                 if !g.is_running() && !flags.stop.load(Ordering::Relaxed) {
                     let cause = g.take_error();
                     drop(g);
-                    if matches!(cause, Some(CaptureError::ShareEnded)) {
+                    if cause.as_ref().is_some_and(ended_by_user) {
                         flags.share_ended.store(true, Ordering::Relaxed);
                     }
                     let cause = cause
@@ -622,7 +622,7 @@ pub(super) fn video_loop(
             None => {
                 if !flags.stop.load(Ordering::Relaxed) {
                     let cause = capture.and_then(|c| lock(c).take_error());
-                    if matches!(cause, Some(CaptureError::ShareEnded)) {
+                    if cause.as_ref().is_some_and(ended_by_user) {
                         flags.share_ended.store(true, Ordering::Relaxed);
                     }
                     let cause =

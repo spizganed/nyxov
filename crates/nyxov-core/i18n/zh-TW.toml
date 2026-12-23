@@ -767,6 +767,8 @@
 "Full GPU speed (NVIDIA)" = "GPU 全速 (NVIDIA)"
 "Keeps your NVIDIA card at full memory speed while recording, for a few more FPS in games." = "錄影時讓 NVIDIA 顯示卡維持全速記憶體，遊戲能多幾幀。"
 "A save, shrink or upload is still running. Closing stops it, and its result is lost." = "儲存、壓縮或上傳仍在進行。關閉會將其停止，結果將遺失。"
+"Sound not recorded" = "未錄製聲音"
+"The sound system does not answer, so clips have no sound. Nyxov keeps trying. Run nyxov doctor to find the cause." = "音效系統沒有回應，因此剪輯沒有聲音。Nyxov 會繼續重試。請執行 nyxov doctor 找出原因。"
 "Nothing is being recorded" = "目前沒有錄製任何內容"
 "Your desktop asks which screen Nyxov may record. Pick one in that window. It can be behind others." = "桌面正在詢問 Nyxov 可以錄製哪個螢幕。請在該視窗中選擇。它可能被其他視窗擋住。"
 "Nothing is being recorded. Nyxov keeps trying. Run nyxov doctor to find the cause." = "目前沒有錄製任何內容。Nyxov 會繼續重試。請執行 nyxov doctor 找出原因。"
