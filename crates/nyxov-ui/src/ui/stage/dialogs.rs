@@ -2,8 +2,9 @@
 //! Size, the format, the clipboard copy and the link upload), Replace
 //! Original and Delete Clip. Each is a `widgets::modal`; Esc closes it.
 
+use crate::ui::button::Button;
 use gpui_kit::TestSupportExt;
-use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::NumberInput;
 use gpui_kit::component::{Disableable, Icon, Selectable, Sizable, h_flex, v_flex};
@@ -23,7 +24,8 @@ use crate::i18n::{t, tf};
 use crate::library::{format_size, format_timecode};
 use crate::tokens::{Look, size, space, text};
 use crate::ui::widgets::{
-    ClipAction, Eased, Segment, dialog_first, enter, modal, note, pick_fill, segmented,
+    ClipAction, Eased, Grow, Segment, dialog_first, enter, marked, modal, note, pick_fill,
+    segmented,
 };
 
 /// The open dialog.
@@ -388,7 +390,7 @@ impl Stage {
                     t("Save & Share")
                 },
                 rems(30.),
-                self.render_share_body(look, cx),
+                Grow::new("share-grow", self.render_share_body(look, cx)),
                 Some(self.render_share_footer(look, cx)),
                 close,
                 look,
@@ -517,19 +519,18 @@ impl Stage {
                 .role(gpui_kit::Role::RadioButton)
                 .toggled(on)
                 .selected(on)
-                .map(|b| {
-                    if on {
-                        b.bg(look.accent()).text_color(look.on_accent())
-                    } else {
-                        b.text_color(look.c(|p| p.text_muted))
-                    }
+                .bg(gpui_kit::transparent_black())
+                .text_color(if on {
+                    look.on_accent()
+                } else {
+                    look.c(|p| p.text_muted)
                 })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.set_shrink(id == "mode-shrink", cx);
                     cx.notify();
                 }))
         };
-        let switch = div()
+        let row = div()
             .grid()
             .grid_cols(2)
             .h(size::SEGMENT_H)
@@ -537,13 +538,22 @@ impl Stage {
             .bg(look.c(|p| p.canvas))
             .border_1()
             .border_color(look.c(|p| p.border))
-            .rounded(size::RADIUS)
-            .child(mode(
-                "mode-original",
-                t("Original Quality"),
-                !opts.shrink && !gif,
-            ))
-            .child(mode("mode-shrink", t("Shrink to Size"), opts.shrink));
+            .rounded(size::RADIUS);
+        let original = !opts.shrink && !gif;
+        let switch = marked(
+            row,
+            "share-modes",
+            match (original, opts.shrink) {
+                (true, _) => Some(0),
+                (_, true) => Some(1),
+                _ => None,
+            },
+            div().rounded(size::RADIUS_SM).bg(look.accent()),
+            [
+                mode("mode-original", t("Original Quality"), original).into_any_element(),
+                mode("mode-shrink", t("Shrink to Size"), opts.shrink).into_any_element(),
+            ],
+        );
         let stage = cx.entity();
         let format = {
             let stage = stage.clone();

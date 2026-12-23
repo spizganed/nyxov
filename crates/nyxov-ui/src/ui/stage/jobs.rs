@@ -9,8 +9,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::ui::button::Button;
 use gpui_kit::TestSupportExt;
-use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{IconName, Sizable, h_flex, v_flex};
 use gpui_kit::{
@@ -869,7 +870,8 @@ impl Stage {
                     .child({
                         let accent = look.accent();
                         // Glides from one report to the next.
-                        Glide::new("job-bar", [frac, 0., 0., 0.], false, move |[frac, ..]| {
+                        Glide::new("job-bar", [frac], false, move |at| {
+                            let frac = at[0];
                             div()
                                 .w(relative(frac))
                                 .h_full()

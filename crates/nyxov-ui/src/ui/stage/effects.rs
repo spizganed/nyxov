@@ -3,8 +3,9 @@
 
 use std::time::{Duration, Instant};
 
+use crate::ui::button::Button;
 use gpui_kit::TestSupportExt;
-use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
@@ -17,7 +18,7 @@ use gpui_kit::{
 use nyxov_core::effects::{CensorRegion, CensorStyle, CropRect, DEFAULT_TAPE_RGB};
 
 use super::inspector::section;
-use super::{LivePart, Stage};
+use super::{LivePart, Stage, reveal};
 use crate::assets::{Lucide, TRASH};
 use crate::edit::{
     self, CENSOR_SWATCHES, DEFAULT_CROP, MIN_EFFECT_SIZE, RectHandle, SPEED_PRESETS,
@@ -25,7 +26,7 @@ use crate::edit::{
 use crate::i18n::{t, tf};
 use crate::library::format_timecode;
 use crate::tokens::{Look, color, on_accent, size, space, text};
-use crate::ui::widgets::{Glide, control, enter, note, pick_fill};
+use crate::ui::widgets::{Glide, control, enter, note, pick_fill, pick_text};
 
 /// Side of a grip of a box, and the thickness of its lines.
 const GRIP: Pixels = px(16.0);
@@ -641,22 +642,25 @@ impl Stage {
             .flex_shrink_0()
             .gap(space::XS)
             .when(editing || cropped, |el| {
-                el.child(
-                    Button::new("crop-center")
-                        .ghost()
-                        .xsmall()
-                        .icon(Icon::new(Lucide::Crosshair))
-                        .tooltip(t("Move the crop to the middle"))
-                        .on_click(cx.listener(|this, _, _, cx| this.center_crop(cx))),
-                )
-                .child(
-                    Button::new("crop-reset")
-                        .ghost()
-                        .xsmall()
-                        .icon(Icon::new(Lucide::RotateCcw))
-                        .tooltip(t("Reset crop"))
-                        .on_click(cx.listener(|this, _, _, cx| this.reset_crop(cx))),
-                )
+                let buttons = h_flex()
+                    .gap(space::XS)
+                    .child(
+                        Button::new("crop-center")
+                            .ghost()
+                            .xsmall()
+                            .icon(Icon::new(Lucide::Crosshair))
+                            .tooltip(t("Move the crop to the middle"))
+                            .on_click(cx.listener(|this, _, _, cx| this.center_crop(cx))),
+                    )
+                    .child(
+                        Button::new("crop-reset")
+                            .ghost()
+                            .xsmall()
+                            .icon(Icon::new(Lucide::RotateCcw))
+                            .tooltip(t("Reset crop"))
+                            .on_click(cx.listener(|this, _, _, cx| this.reset_crop(cx))),
+                    );
+                el.child(reveal(buttons, "crop-buttons-in", cx))
             })
             .child(if editing {
                 toggle.primary().label(t("Done"))
@@ -722,13 +726,14 @@ impl Stage {
                 .then(|| self.crop_pixels())
                 .flatten()
                 .map(|size| {
-                    div()
+                    let line = div()
                         .id("crop-size")
                         .font_features(crate::fonts::tnum())
                         .text_size(text::DETAIL)
                         .text_color(look.c(|p| p.text_muted))
                         .child(tf("Saved picture: {0}", &[&size]))
-                        .test_support()
+                        .test_support();
+                    reveal(line, "crop-size-in", cx)
                 }),
         )
     }
@@ -746,7 +751,7 @@ impl Stage {
         }
         let container = self.picture_bounds.get();
         let (vw, vh) = self.info.map_or((16, 9), |i| (i.width, i.height));
-        let preview_crop = self.preview_crop();
+        let preview_crop = self.crop_now;
         let (fit, whole) = placed(container, (vw, vh), preview_crop);
         let dragging = ed.effects_drag.is_some();
         let this = cx.entity().downgrade();
@@ -823,9 +828,17 @@ impl Stage {
         }
 
         // Crop editing rectangle.
-        if crop_editing {
+        // First the picture goes back to its whole size.
+        if crop_editing && preview_crop.is_none() {
             let crop = ed.effects.crop.unwrap_or(DEFAULT_CROP);
-            overlay = overlay.child(self.render_crop_overlay(crop, fit, cx));
+            overlay = overlay.child(reveal(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .child(self.render_crop_overlay(crop, fit, cx)),
+                "crop-overlay-in",
+                cx,
+            ));
         }
 
         overlay.into_any_element()
@@ -1014,7 +1027,8 @@ impl Stage {
         let held = (self.editor.as_ref()).is_some_and(|e| e.effects_drag.is_some());
         let to = [crop.x, crop.y, crop.w, crop.h];
         // A new shape glides there from the old one.
-        Glide::new("crop-glide", to, held, move |[x, y, w, h]| {
+        Glide::new("crop-glide", to, held, move |at| {
+            let [x, y, w, h] = [at[0], at[1], at[2], at[3]];
             let dim = color(0x000000).opacity(0.6);
             let band = || div().absolute().bg(dim);
             div()
@@ -1164,7 +1178,8 @@ impl Stage {
             .child(
                 h_flex()
                     .gap(space::XS)
-                    .child(
+                    .child(pick_text(
+                        "censor-blur-on",
                         Button::new("censor-style-blur")
                             .outline()
                             .xsmall()
@@ -1172,12 +1187,15 @@ impl Stage {
                             .icon(Icon::new(Lucide::Droplets))
                             .label(t("Blur"))
                             .selected(is_blur)
-                            .when(is_blur, |b| b.text_color(look.accent()))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.set_censor_style(CensorStyle::Blur, cx);
                             })),
-                    )
-                    .child(
+                        is_blur,
+                        look.c(|p| p.text),
+                        look,
+                    ))
+                    .child(pick_text(
+                        "censor-solid-on",
                         Button::new("censor-style-solid")
                             .outline()
                             .xsmall()
@@ -1185,7 +1203,6 @@ impl Stage {
                             .icon(Icon::new(Lucide::PaintBucket))
                             .label(t("Color"))
                             .selected(is_solid)
-                            .when(is_solid, |b| b.text_color(look.accent()))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 let rgb = this
                                     .editor
@@ -1197,8 +1214,12 @@ impl Stage {
                                     .unwrap_or(0x000000);
                                 this.set_censor_style(CensorStyle::Solid { rgb }, cx);
                             })),
-                    )
-                    .child(
+                        is_solid,
+                        look.c(|p| p.text),
+                        look,
+                    ))
+                    .child(pick_text(
+                        "censor-tape-on",
                         Button::new("censor-style-tape")
                             .outline()
                             .xsmall()
@@ -1206,7 +1227,6 @@ impl Stage {
                             .icon(Icon::new(Lucide::RectangleHorizontal))
                             .label(t("Tape"))
                             .selected(is_tape)
-                            .when(is_tape, |b| b.text_color(look.accent()))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 let rgb = this
                                     .editor
@@ -1218,11 +1238,14 @@ impl Stage {
                                     .unwrap_or(DEFAULT_TAPE_RGB);
                                 this.set_censor_style(CensorStyle::Tape { rgb }, cx);
                             })),
-                    ),
+                        is_tape,
+                        look.c(|p| p.text),
+                        look,
+                    )),
             )
             // Color row (for Color & Tape)
             .when_some(cur_rgb, |el, rgb| {
-                el.child(
+                el.child(reveal(
                     h_flex()
                         .gap(space::XS)
                         .items_center()
@@ -1254,7 +1277,9 @@ impl Stage {
                                     .child(Input::new(input).id("censor-hex-input").xsmall()),
                             )
                         }),
-                )
+                    "censor-colors-in",
+                    cx,
+                ))
             })
             // Its time. The bar over the timeline changes it too.
             .child(

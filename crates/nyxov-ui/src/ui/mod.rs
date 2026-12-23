@@ -3,6 +3,7 @@
 //! editor, or settings).
 
 mod app;
+mod button;
 mod setup;
 mod stage;
 mod thumb_cache;

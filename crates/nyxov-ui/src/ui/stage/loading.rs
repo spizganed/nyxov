@@ -36,6 +36,7 @@ impl Stage {
         self.panel_scroll.set_offset(Point::default());
         self.copied = None;
         self.star_pops = 0;
+        self.step = 0.0;
         // A dialog belongs to the clip it was opened for.
         self.modal = None;
         let max = if self.picture_px.0 > 0 {

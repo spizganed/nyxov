@@ -3,8 +3,9 @@
 //! Always Mute), Censor, Crop and Speed (`effects`) and the Export & Share box, which turns into the job card
 //! while a job runs.
 
+use crate::ui::button::Button;
 use gpui_kit::TestSupportExt;
-use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::component::input::{Escape, Input};
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::component::slider::Slider;
@@ -24,7 +25,7 @@ use crate::edit::{MAX_GAIN, TrackMix};
 use crate::i18n::{t, tf};
 use crate::library::format_size;
 use crate::tokens::{Look, size, space, text};
-use crate::ui::widgets::{ClipAction, enter, error_line, favorite_icon, star_pop};
+use crate::ui::widgets::{ClipAction, Grow, enter, error_line, favorite_icon, pick_text, star_pop};
 
 /// Tracks with a mute key (Alt+1 to Alt+9).
 const MUTE_KEYS: usize = 9;
@@ -98,10 +99,10 @@ impl Stage {
                             .size_full()
                             .overflow_y_scroll()
                             .track_scroll(&self.panel_scroll)
-                            .child(self.render_header(look, cx))
-                            .child(self.render_tracks(look, cx))
-                            .child(self.render_censor(look, cx))
-                            .child(self.render_crop(look, cx))
+                            .child(Grow::new("header-grow", self.render_header(look, cx)))
+                            .child(Grow::new("tracks-grow", self.render_tracks(look, cx)))
+                            .child(Grow::new("censor-grow", self.render_censor(look, cx)))
+                            .child(Grow::new("crop-grow", self.render_crop(look, cx)))
                             .test_support(),
                     )
                     // Always there when the panel has more than it shows.
@@ -166,13 +167,17 @@ impl Stage {
                             .min_w_0()
                             .gap(space::XS)
                             .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(text::TITLE)
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(look.c(|p| p.text))
-                                    .child(title),
+                                self.step_in(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(text::TITLE)
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(look.c(|p| p.text))
+                                        .child(title),
+                                    "title-in",
+                                    cx,
+                                ),
                             )
                             .child(
                                 Button::new("rename-clip")
@@ -211,18 +216,22 @@ impl Stage {
                 h_flex()
                     .gap(space::XS)
                     .child(
-                        div()
-                            .id("clip-detail")
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .font_features(crate::fonts::tnum())
-                            .text_size(text::DETAIL)
-                            .text_color(look.c(|p| p.text_muted))
-                            .child(detail.clone())
-                            .tooltip(move |window, cx| {
-                                Tooltip::new(detail.clone()).build(window, cx)
-                            }),
+                        self.step_in(
+                            div()
+                                .id("clip-detail")
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .font_features(crate::fonts::tnum())
+                                .text_size(text::DETAIL)
+                                .text_color(look.c(|p| p.text_muted))
+                                .child(detail.clone())
+                                .tooltip(move |window, cx| {
+                                    Tooltip::new(detail.clone()).build(window, cx)
+                                }),
+                            "detail-in",
+                            cx,
+                        ),
                     )
                     .child(self.render_actions(look, cx)),
             )
@@ -279,9 +288,17 @@ impl Stage {
                     ),
             )
             .child(
-                button("copy-clip", small(copy_icon), t("Copy clip to clipboard"))
-                    .tooltip(copy_tip)
-                    .on_click(cx.listener(|this, _, _, cx| this.copy_clip(cx))),
+                button(
+                    "copy-clip",
+                    reveal(
+                        copy_icon.small(),
+                        ("copy-icon", usize::from(self.copied.is_some())),
+                        cx,
+                    ),
+                    t("Copy clip to clipboard"),
+                )
+                .tooltip(copy_tip)
+                .on_click(cx.listener(|this, _, _, cx| this.copy_clip(cx))),
             )
             .child(
                 button(
@@ -485,23 +502,30 @@ impl Stage {
                 h_flex()
                     .flex_shrink_0()
                     .gap(space::XXS)
-                    .child(
+                    .child(pick_text(
+                        ("mute-on", ix),
                         icon_button(("mute", ix))
-                            .child(Icon::empty().path(icon).small())
+                            .child(reveal(
+                                Icon::empty().path(icon).small(),
+                                ("mute-icon", ix * 2 + usize::from(mix.muted)),
+                                cx,
+                            ))
                             .accessibility_label(tf("Mute {0}", &[&title]))
                             .tooltip(tip)
                             .selected(mix.muted)
                             .toggled(mix.muted)
-                            .when(mix.muted, |b| b.text_color(look.accent()))
                             .disabled(busy)
                             .on_click(cx.listener(move |this, _, _, cx| this.toggle_mute(ix, cx))),
-                    )
-                    .child(
+                        mix.muted,
+                        look.c(|p| p.text),
+                        look,
+                    ))
+                    .child(pick_text(
+                        ("auto-mute-on", ix),
                         icon_button(("auto-mute", ix))
                             .child(Icon::new(Lucide::Pin).small())
                             .selected(always)
                             .toggled(always)
-                            .when(always, |b| b.text_color(look.accent()))
                             .tooltip(if always {
                                 tf("Stop auto-muting {0} on new clips", &[&title])
                             } else {
@@ -521,7 +545,10 @@ impl Stage {
                                 }
                                 cx.emit(StageEvent::ToggleDefaultMute(owned.clone()));
                             })),
-                    ),
+                        always,
+                        look.c(|p| p.text),
+                        look,
+                    )),
             )
             .children(slider)
             .child(
@@ -564,7 +591,7 @@ impl Stage {
                 .border_color(look.c(|p| p.border))
                 .bg(look.c(|p| p.canvas))
                 .child(section_title(t("Save & Share"), look))
-                .child(body),
+                .child(Grow::new("export-grow", body)),
         )
     }
 

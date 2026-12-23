@@ -6,8 +6,9 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::ui::button::Button;
 use gpui_kit::TestSupportExt;
-use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
 use gpui_kit::component::menu::ContextMenuExt;
 use gpui_kit::component::popover::Popover;
@@ -1025,6 +1026,7 @@ impl NyxovApp {
         if let Some(p) = target_pos {
             let path = self.clips[self.shown_cache[p]].path.clone();
             self.open_path(&path, cx);
+            self.stage.update(cx, |s, _| s.stepped(next));
         }
     }
 

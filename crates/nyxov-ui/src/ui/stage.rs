@@ -27,8 +27,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::ui::button::Button;
 use gpui_kit::TestSupportExt;
-use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::spinner::Spinner;
@@ -50,9 +51,11 @@ use jobs::Job;
 pub use jobs::QuickShare;
 
 use super::SEEK_STEP;
-use super::widgets::{ClipAction, Toast, focus_ring, message, shade_out};
+use super::widgets::{
+    ClipAction, Eased, Toast, enter_from, focus_ring, glide, message, pick_text, shade_out,
+};
 use crate::assets::{Lucide, VOLUME_ON, VOLUME_X};
-use nyxov_core::effects::CensorRegion;
+use nyxov_core::effects::{CensorRegion, CropRect};
 
 use crate::edit::{self, DragMode, Format, MAX_GAIN, SaveBlock, SaveFacts, TrackMix, Trim};
 use crate::i18n::{t, tf};
@@ -252,6 +255,14 @@ pub struct Stage {
     starred: bool,
     /// Star toggles on this clip: a new count replays the star pop.
     star_pops: usize,
+    /// 1 after a step to the next clip, -1 after one back, else 0: the new
+    /// title comes from that side.
+    step: f32,
+    /// The crop the picture shows now, on its way to `preview_crop`.
+    crop_now: Option<CropRect>,
+    /// The height of the row of the censor boxes now, on its way to
+    /// `censor_lane_h`.
+    lane_now: Pixels,
     has_prev: bool,
     has_next: bool,
     default_muted: Vec<String>,
@@ -378,6 +389,9 @@ impl Stage {
             clip: None,
             starred: false,
             star_pops: 0,
+            step: 0.0,
+            crop_now: None,
+            lane_now: Pixels::ZERO,
             has_prev: false,
             has_next: false,
             default_muted: Vec::new(),
@@ -738,8 +752,54 @@ impl Stage {
             height: size::TOP_BAR.to_pixels(rem) + size::HAIRLINE,
         });
         let transport =
-            (self.transport_h.get()).unwrap_or(size::BAR.to_pixels(rem)) + self.censor_lane_h(rem);
+            (self.transport_h.get()).unwrap_or(size::BAR.to_pixels(rem)) + self.lane_now;
         share_room(window.viewport_size() - chrome, transport, self.aspect, rem)
+    }
+
+    /// The crop of the picture and the room for the censor boxes glide to a
+    /// new value. While the pointer drags, the crop follows at once.
+    fn glide_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let seq = self.editor_seq as usize;
+        let held = (self.editor.as_ref()).is_some_and(|e| e.effects_drag.is_some());
+        let to = self.preview_crop().unwrap_or(CropRect {
+            x: 0.0,
+            y: 0.0,
+            w: 1.0,
+            h: 1.0,
+        });
+        let at = glide(
+            ("crop-now", seq),
+            &[to.x, to.y, to.w, to.h],
+            held,
+            window,
+            cx,
+        );
+        self.crop_now = Some(CropRect {
+            x: at[0],
+            y: at[1],
+            w: at[2],
+            h: at[3],
+        })
+        .filter(|c| !c.is_full_frame());
+        let lane = f32::from(self.censor_lane_h(window.rem_size()));
+        self.lane_now = gpui_kit::px(glide(("lane-now", seq), &[lane], false, window, cx)[0]);
+    }
+
+    /// The app stepped to the clip next to the last one.
+    pub fn stepped(&mut self, next: bool) {
+        self.step = if next { 1.0 } else { -1.0 };
+    }
+
+    /// Text of the new clip comes from the side of the step.
+    fn step_in<E>(&self, el: E, id: &'static str, cx: &App) -> AnyElement
+    where
+        E: IntoElement + Styled + 'static,
+    {
+        if self.step == 0.0 {
+            return el.into_any_element();
+        }
+        let from = gpui_kit::point(size::STEP_SHIFT * self.step, gpui_kit::px(0.));
+        enter_from(el, (id, self.editor_seq as usize), from, cx.reduce_motion())
     }
 
     /// Keep what `read` measures in `cell`, and draw again when it changed.
@@ -798,6 +858,19 @@ impl Stage {
                     .size_full(),
             )
             .child(self.live_view(LivePart::Picture))
+            // The first picture fades in: a cover over it fades out.
+            .child(Eased::new(
+                "picture-cover",
+                self.current.is_none(),
+                move |t| match t {
+                    0.0 => div().absolute().into_any_element(),
+                    t => div()
+                        .absolute()
+                        .inset_0()
+                        .bg(free.opacity(t))
+                        .into_any_element(),
+                },
+            ))
             .child(self.render_picture_effects(look, cx))
             .when(opening_long, |el| {
                 el.child(reveal(
@@ -1312,7 +1385,7 @@ impl Stage {
                     }
                     let picture = frame.picture.clone();
                     let screen = self.screen.clone();
-                    let crop = self.preview_crop();
+                    let crop = self.crop_now;
                     let blurs = self.shown_blurs();
                     let shape = (self.info)
                         .map_or((picture.width, picture.height), |i| (i.width, i.height));
@@ -1367,6 +1440,7 @@ impl Render for Stage {
             self.snap_to_unity(ix, window, cx);
         }
         self.sync_track_sliders(window, cx);
+        self.glide_layout(window, cx);
         let look = *Look::global(cx);
         let has_clip = self.clip.is_some();
         let failed = match &self.phase {

@@ -4218,6 +4218,8 @@ fn fake_host(status: u16, reply: &'static str) -> (String, std::thread::JoinHand
 
 #[gpui_kit::test]
 async fn save_and_share_uploads_to_a_host_and_copies_the_link(cx: &mut TestAppContext) {
+    // The dialog grows for the times of the link; reduced motion does it at once.
+    cx.update(|cx| cx.set_reduce_motion(true));
     use nyxov_cloud::Expiry;
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
@@ -4243,6 +4245,7 @@ async fn save_and_share_uploads_to_a_host_and_copies_the_link(cx: &mut TestAppCo
         // No clipboard tool in the test run: copy off.
         window.click("share-copy", cx);
         window.click(("share-host", 1usize), cx);
+        window.render_frame(cx);
         window.render_frame(cx);
         // 24 h is the default; 72 h is the fourth choice.
         assert_eq!(stage.read(cx).share_expiry(), Expiry::Hours24);

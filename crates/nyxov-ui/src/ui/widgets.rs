@@ -3,9 +3,10 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use crate::ui::button::Button;
 use gpui_kit::TestSupportExt;
 use gpui_kit::base::{FocusTrapElement, Spring, spring};
-use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::component::live_region::LiveRegion;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
@@ -110,26 +111,51 @@ impl RenderOnce for Eased {
     }
 }
 
-/// A box (left, top, width, height) that glides to its new place with the
-/// Slide spring. While the pointer drags it (`held`) it follows at once.
+/// The values of `to` on their way to them, with the Slide spring and without
+/// overshoot. While the pointer drags (`held`) they follow at once. The first
+/// values of an `id` stand at once.
+pub fn glide(
+    id: impl Into<ElementId>,
+    to: &[f32],
+    held: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<f32> {
+    let id = id.into();
+    let how = if held {
+        Spring::new(std::time::Duration::from_millis(1))
+    } else {
+        Motion::slide_spring().with_damping(1.0)
+    };
+    let mut at = Vec::with_capacity(to.len());
+    for (ix, to) in to.iter().enumerate() {
+        let now = spring((id.clone(), ix.to_string()), *to, how, window, cx);
+        at.push(if held { *to } else { now });
+    }
+    at
+}
+
+/// An element that gets the values of [`glide`].
 #[derive(IntoElement)]
 pub struct Glide {
-    id: &'static str,
-    to: [f32; 4],
+    id: ElementId,
+    to: Vec<f32>,
     held: bool,
-    build: Box<dyn FnOnce([f32; 4]) -> AnyElement>,
+    build: GlideBuild,
 }
+
+type GlideBuild = Box<dyn FnOnce(&[f32]) -> AnyElement>;
 
 impl Glide {
     pub fn new(
-        id: &'static str,
-        to: [f32; 4],
+        id: impl Into<ElementId>,
+        to: impl Into<Vec<f32>>,
         held: bool,
-        build: impl FnOnce([f32; 4]) -> AnyElement + 'static,
+        build: impl FnOnce(&[f32]) -> AnyElement + 'static,
     ) -> Self {
         Self {
-            id,
-            to,
+            id: id.into(),
+            to: to.into(),
             held,
             build: Box::new(build),
         }
@@ -138,21 +164,71 @@ impl Glide {
 
 impl RenderOnce for Glide {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let mut at = self.to;
-        for (ix, value) in at.iter_mut().enumerate() {
-            let how = if self.held {
-                Spring::new(std::time::Duration::from_millis(1))
-            } else {
-                // No overshoot: the box may not leave the picture.
-                Motion::slide_spring().with_damping(1.0)
-            };
-            let now = spring(ElementId::from((self.id, ix)), *value, how, window, cx);
-            if !self.held {
-                *value = now;
-            }
-        }
-        (self.build)(at)
+        let at = glide(self.id, &self.to, self.held, window, cx);
+        (self.build)(&at)
     }
+}
+
+/// A block whose height glides when its content gets taller or lower, so the
+/// blocks under it move and do not jump.
+#[derive(IntoElement)]
+pub struct Grow {
+    id: ElementId,
+    content: AnyElement,
+}
+
+impl Grow {
+    pub fn new(id: impl Into<ElementId>, content: impl IntoElement) -> Self {
+        Self {
+            id: id.into(),
+            content: content.into_any_element(),
+        }
+    }
+}
+
+impl RenderOnce for Grow {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        // The height of the content in the last frame.
+        let measured = window.use_keyed_state(self.id.clone(), cx, |_, _| None::<f32>);
+        let tall = *measured.read(cx);
+        let now = tall.map(|h| glide((self.id, "height"), &[h], false, window, cx)[0]);
+        v_flex()
+            .w_full()
+            .flex_shrink_0()
+            // The content is cut only while the height moves: a focus ring
+            // reaches over the edge.
+            .when_some(now.filter(|h| Some(*h) != tall), |el, h| {
+                el.overflow_hidden().h(px(h))
+            })
+            .when_some(now.filter(|h| Some(*h) == tall), |el, h| el.h(px(h)))
+            .on_children_prepainted(move |bounds, window, cx| {
+                let Some(b) = bounds.first() else {
+                    return;
+                };
+                let h = f32::from(b.size.height);
+                if measured.read(cx).is_none_or(|old| (old - h).abs() >= 0.5) {
+                    measured.update(cx, |old, _| *old = Some(h));
+                    window.defer(cx, |window, _| window.refresh());
+                }
+            })
+            .child(div().w_full().flex_shrink_0().child(self.content))
+    }
+}
+
+/// A button of a set whose text takes the accent while it is picked.
+pub fn pick_text(
+    id: impl Into<ElementId>,
+    button: Button,
+    on: bool,
+    off: Hsla,
+    look: &Look,
+) -> Eased {
+    let accent = look.accent();
+    Eased::new(id, on, move |t| {
+        button
+            .when(t > 0.0, |b| b.text_color(Look::mix(off, accent, t)))
+            .into_any_element()
+    })
 }
 
 /// Show `el` while `on` is true: it fades in and out, `shift` below its
@@ -244,12 +320,12 @@ impl RenderOnce for Mark {
         let to = (self.pick).and_then(|ix| places?.get(ix).copied());
         div().absolute().top_0().left_0().children(to.map(|to| {
             let mark = self.mark;
-            Glide::new(self.id, to, false, move |[x, y, w, h]| {
+            Glide::new(self.id, to, false, move |at| {
                 mark.absolute()
-                    .left(px(x))
-                    .top(px(y))
-                    .w(px(w))
-                    .h(px(h))
+                    .left(px(at[0]))
+                    .top(px(at[1]))
+                    .w(px(at[2]))
+                    .h(px(at[3]))
                     .into_any_element()
             })
         }))
