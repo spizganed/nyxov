@@ -561,15 +561,21 @@ fn late_path(file: &Path, index: usize) -> PathBuf {
 }
 
 /// Put the merged file in the place of `file`. On Windows a player or the
-/// library can hold it open: try for about 30 s, or until `stop`.
+/// library can hold it open: try for about 30 s, or until `stop`. Not when
+/// `file` is no longer the one of `was`: the user deleted, renamed or cut it.
 #[cfg_attr(not(target_os = "windows"), allow(unused_variables))]
-fn publish(tmp: &Path, file: &Path, stop: &AtomicBool) -> std::io::Result<()> {
+fn publish(tmp: &Path, file: &Path, was: Stamp, stop: &AtomicBool) -> std::io::Result<()> {
+    let rename = || match stamp(file) == was {
+        true => std::fs::rename(tmp, file),
+        false => Err(std::io::Error::other(
+            "the recording was changed or is gone",
+        )),
+    };
     #[cfg(target_os = "windows")]
     for _ in 0..30 {
         if stop.load(Ordering::Relaxed) {
             break;
         }
-        let rename = || std::fs::rename(tmp, file);
         // ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION
         let in_use = |e: &std::io::Error| matches!(e.raw_os_error(), Some(5 | 32));
         match nyxov_encode::retry_in_use(rename, in_use) {
@@ -577,18 +583,27 @@ fn publish(tmp: &Path, file: &Path, stop: &AtomicBool) -> std::io::Result<()> {
             r => return r,
         }
     }
-    std::fs::rename(tmp, file)
+    rename()
+}
+
+/// Length and time of a file, `None` when it is gone.
+type Stamp = Option<(u64, Option<std::time::SystemTime>)>;
+
+fn stamp(file: &Path) -> Stamp {
+    let m = std::fs::metadata(file).ok()?;
+    Some((m.len(), m.modified().ok()))
 }
 
 /// Merge the late stream files into `file` (a stream copy) and remove
 /// them. On a failure they stay next to it, so no sound is lost.
 fn merge_late(file: &Path, late: &[PathBuf], stop: &AtomicBool) {
     let tmp = file.with_extension("mkv.part");
+    let was = stamp(file);
     let mut inputs = vec![file];
     inputs.extend(late.iter().map(PathBuf::as_path));
     let r = nyxov_encode::merge(&inputs, &tmp)
         .map_err(|e| e.to_string())
-        .and_then(|()| publish(&tmp, file, stop).map_err(|e| e.to_string()));
+        .and_then(|()| publish(&tmp, file, was, stop).map_err(|e| e.to_string()));
     match r {
         Ok(()) => {
             for f in late {
@@ -661,6 +676,21 @@ mod tests {
     }
 
     #[test]
+    fn a_merge_does_not_bring_a_deleted_recording_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let (tmp, file) = (dir.path().join("a.part"), dir.path().join("a.mkv"));
+        std::fs::write(&tmp, "merged").unwrap();
+        std::fs::write(&file, "old").unwrap();
+        let (was, stop) = (stamp(&file), AtomicBool::new(false));
+        std::fs::remove_file(&file).unwrap();
+        assert!(publish(&tmp, &file, was, &stop).is_err() && !file.exists());
+        // Replace Original wrote a shorter one.
+        std::fs::write(&file, "cut by the user").unwrap();
+        assert!(publish(&tmp, &file, was, &stop).is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "cut by the user");
+    }
+
+    #[test]
     fn a_merged_recording_waits_for_a_player_that_has_it_open() {
         let dir = tempfile::tempdir().unwrap();
         let (tmp, file) = (dir.path().join("a.part"), dir.path().join("a.mkv"));
@@ -678,7 +708,7 @@ mod tests {
         });
         #[cfg(windows)]
         assert!(std::fs::rename(&tmp, &file).is_err());
-        publish(&tmp, &file, &AtomicBool::new(false)).unwrap();
+        publish(&tmp, &file, stamp(&file), &AtomicBool::new(false)).unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "merged");
         t.join().unwrap();
     }

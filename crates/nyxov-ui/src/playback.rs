@@ -940,7 +940,8 @@ impl Iterator for RingSource {
             return Some(0.0);
         }
         let gain = f32::from_bits(self.shared.volume.load(Ordering::Relaxed));
-        if self.chunk.is_empty() {
+        // `right` is flipped above: a new chunk starts at a left sample only.
+        if self.chunk.is_empty() && self.right {
             let speed = f32::from_bits(self.shared.speed.load(Ordering::Relaxed));
             let mut ring = self.shared.ring.lock().ok()?;
             if is_normal_speed(speed) {
