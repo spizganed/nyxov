@@ -60,6 +60,8 @@ pub type OnError = Box<dyn Fn(&str) + Send>;
 pub struct Merges {
     active: Mutex<usize>,
     done: Condvar,
+    /// The daemon exits: do not wait for a player any more.
+    stop: AtomicBool,
 }
 
 impl Merges {
@@ -68,8 +70,9 @@ impl Merges {
         MergeGuard(Arc::clone(self))
     }
 
-    /// Wait until all running merges finish, at most `timeout`.
+    /// For the exit: wait until all running merges finish, at most `timeout`.
     pub fn wait(&self, timeout: Duration) {
+        self.stop.store(true, Ordering::Relaxed);
         let n = lock(&self.active);
         let (n, res) = self
             .done
@@ -543,7 +546,8 @@ impl Out {
         // After an error (a full disk) the merge would write it all again.
         if result.is_ok() && !late.is_empty() {
             let file = self.file;
-            spawn_merge(merges, move || merge_late(&file, &late));
+            let m = Arc::clone(merges);
+            spawn_merge(merges, move || merge_late(&file, &late, &m.stop));
         }
         result
     }
@@ -557,10 +561,14 @@ fn late_path(file: &Path, index: usize) -> PathBuf {
 }
 
 /// Put the merged file in the place of `file`. On Windows a player or the
-/// library can hold it open: try for about 30 s.
-fn publish(tmp: &Path, file: &Path) -> std::io::Result<()> {
+/// library can hold it open: try for about 30 s, or until `stop`.
+#[cfg_attr(not(target_os = "windows"), allow(unused_variables))]
+fn publish(tmp: &Path, file: &Path, stop: &AtomicBool) -> std::io::Result<()> {
     #[cfg(target_os = "windows")]
     for _ in 0..30 {
+        if stop.load(Ordering::Relaxed) {
+            break;
+        }
         let rename = || std::fs::rename(tmp, file);
         // ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION
         let in_use = |e: &std::io::Error| matches!(e.raw_os_error(), Some(5 | 32));
@@ -574,13 +582,13 @@ fn publish(tmp: &Path, file: &Path) -> std::io::Result<()> {
 
 /// Merge the late stream files into `file` (a stream copy) and remove
 /// them. On a failure they stay next to it, so no sound is lost.
-fn merge_late(file: &Path, late: &[PathBuf]) {
+fn merge_late(file: &Path, late: &[PathBuf], stop: &AtomicBool) {
     let tmp = file.with_extension("mkv.part");
     let mut inputs = vec![file];
     inputs.extend(late.iter().map(PathBuf::as_path));
     let r = nyxov_encode::merge(&inputs, &tmp)
         .map_err(|e| e.to_string())
-        .and_then(|()| publish(&tmp, file).map_err(|e| e.to_string()));
+        .and_then(|()| publish(&tmp, file, stop).map_err(|e| e.to_string()));
     match r {
         Ok(()) => {
             for f in late {
@@ -670,7 +678,7 @@ mod tests {
         });
         #[cfg(windows)]
         assert!(std::fs::rename(&tmp, &file).is_err());
-        publish(&tmp, &file).unwrap();
+        publish(&tmp, &file, &AtomicBool::new(false)).unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "merged");
         t.join().unwrap();
     }

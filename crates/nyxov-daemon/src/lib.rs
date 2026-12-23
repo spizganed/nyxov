@@ -671,6 +671,8 @@ impl Daemon {
 
     /// Ask the daemon to exit.
     pub fn request_stop(&self) {
+        #[cfg(target_os = "windows")]
+        nyxov_core::crash::no_restart();
         self.stop.store(true, Ordering::Relaxed);
         self.wake_controller();
     }

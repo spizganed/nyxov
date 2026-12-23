@@ -318,6 +318,12 @@ pub fn restart_with(arg: &'static str) {
     }
 }
 
+/// The program is about to end: a crash from now on does not start it again.
+#[cfg(windows)]
+pub fn no_restart() {
+    sys::STOPPING.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
 /// Nyxov runs with this pid. After a restart of the PC, the pid of an old
 /// marker can belong to any other program.
 #[cfg(target_os = "linux")]
@@ -433,7 +439,7 @@ mod sys {
     use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio};
     use std::sync::OnceLock;
-    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     use std::time::{Duration, Instant};
 
     use windows::Win32::Foundation::HANDLE;
@@ -458,6 +464,8 @@ mod sys {
     static CRASHED: AtomicU32 = AtomicU32::new(0);
     /// See [`super::restart_with`].
     pub static RESTART: OnceLock<(PathBuf, &'static str, Instant)> = OnceLock::new();
+    /// See [`super::no_restart`].
+    pub static STOPPING: AtomicBool = AtomicBool::new(false);
     /// A program that crashes earlier is not started again: no endless loop.
     pub const MIN_RUN: Duration = Duration::from_secs(60);
 
@@ -482,10 +490,12 @@ mod sys {
             // This handler crashed itself.
             Err(first) if first == me => return EXECUTE_HANDLER,
             // Another thread crashed too: its return would end the process
-            // before the first one has written all.
-            Err(_) => loop {
-                std::thread::sleep(MIN_RUN);
-            },
+            // before the first one has written all. With a limit: this thread
+            // can hold the heap lock that the first one waits for.
+            Err(_) => {
+                std::thread::sleep(Duration::from_secs(10));
+                return EXECUTE_HANDLER;
+            }
         }
         // SAFETY: Windows passes valid pointers (checked for null).
         let (code, addr) = unsafe {
@@ -507,6 +517,7 @@ mod sys {
         dump(info);
         if let Some((exe, arg, started)) = RESTART.get()
             && started.elapsed() >= MIN_RUN
+            && !STOPPING.load(Ordering::SeqCst)
         {
             let _ = Command::new(exe)
                 .arg(arg)

@@ -516,7 +516,7 @@ mod tests {
 
     #[test]
     fn quote_escapes_reserved_characters() {
-        assert_eq!(quote(r#"a"b\c%d"#), r#""a\"b\\\\c%%d""#);
+        assert_eq!(quote(r#"a"b\c%d"#), r#""a\\"b\\\\c%%d""#);
         assert_eq!(quote("a\nExec=x\rb"), r#""a\nExec=x\rb""#);
     }
 

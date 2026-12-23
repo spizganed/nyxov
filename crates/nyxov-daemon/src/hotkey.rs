@@ -293,8 +293,10 @@ pub fn start(
         } else {
             Box::new(|| {})
         };
-        // The portal cannot bind a mouse button.
-        if evdev && env("WAYLAND_DISPLAY") && binds[0].hotkey.is_mouse() {
+        // The portal cannot bind a mouse button. Without access to the
+        // devices it still binds the other keys.
+        let mouse = binds[0].hotkey.is_mouse();
+        if evdev && env("WAYLAND_DISPLAY") && mouse && evdev::can_read() {
             fallback();
         } else if env("WAYLAND_DISPLAY") {
             portal::spawn(binds, info, configure.portal, fallback);
@@ -1226,6 +1228,16 @@ mod evdev {
         if let Err(e) = r {
             log::warn!("hotkey evdev: thread: {e}");
         }
+    }
+
+    /// The user may open the devices (group `input`).
+    pub fn can_read() -> bool {
+        std::fs::read_dir("/dev/input").is_ok_and(|dir| {
+            dir.flatten().any(|e| {
+                e.file_name().to_string_lossy().starts_with("event")
+                    && std::fs::File::open(e.path()).is_ok()
+            })
+        })
     }
 
     /// Start a reader for each `/dev/input/event*` device that has none.

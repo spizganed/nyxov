@@ -174,7 +174,8 @@ fn main() -> ExitCode {
         && (args.after_crash || nyxov_core::ipc::stop_outdated(&path).unwrap_or(false))
     {
         log::info!("waiting for the old daemon to end");
-        for _ in 0..20 {
+        // A crashed one can hang in the GPU driver for a while.
+        for _ in 0..if args.after_crash { 300 } else { 20 } {
             bound = ipc::lock_instance(&path).and_then(|lock| bind(&path).map(|l| (lock, l)));
             if bound.is_ok() {
                 break;
