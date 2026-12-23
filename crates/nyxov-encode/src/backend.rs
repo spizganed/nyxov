@@ -270,6 +270,26 @@ pub fn nvenc_options(
     Ok(o)
 }
 
+/// NVENC option sets: the profile, then without adaptive quantization and
+/// B-frames for a driver that refuses one of them.
+fn nvenc_option_sets(
+    rec: &Recommended,
+    codec: Codec,
+    b_frames: u32,
+) -> Result<Vec<EncoderOptions>, EncodeError> {
+    let plain = Recommended {
+        spatial_aq: Some(false),
+        temporal_aq: Some(false),
+        ..rec.clone()
+    };
+    let mut sets = vec![
+        nvenc_options(rec, codec, b_frames)?,
+        nvenc_options(&plain, codec, 0)?,
+    ];
+    sets.dedup();
+    Ok(sets)
+}
+
 /// VA-API rate control and quality options. Every set includes these.
 fn vaapi_core(rec: &Recommended, codec: Codec) -> Result<EncoderOptions, EncodeError> {
     // VA-API refuses VBR and CBR without a bit rate.
@@ -537,7 +557,7 @@ pub(crate) fn candidates_for_platform(
                 continue;
             };
             let option_sets = match backend {
-                Backend::Nvenc => vec![nvenc_options(rec, codec, bf)?],
+                Backend::Nvenc => nvenc_option_sets(rec, codec, bf)?,
                 Backend::Vaapi => vaapi_option_sets(rec, codec, bf)?,
                 Backend::Amf => amf_option_sets(rec, codec, bf)?,
                 Backend::Qsv => qsv_option_sets(rec, bf)?,
@@ -640,6 +660,28 @@ mod tests {
         assert_eq!(get(&o, "delay"), Some("0"));
         assert_eq!(get(&o, "g"), Some("120"));
         assert_eq!(get(&o, "multipass"), None);
+    }
+
+    #[test]
+    fn nvenc_tries_without_aq_and_b_frames_second() {
+        let nvenc_sets = |p: &GpuProfile| {
+            let c = candidates_for_platform(p, 2, BackendPreference::Auto, false).unwrap();
+            c[0].option_sets.clone()
+        };
+        let mut p = turing();
+        let sets = nvenc_sets(&p);
+        assert_eq!(sets.len(), 2);
+        assert_eq!(get(&sets[0], "spatial-aq"), Some("1"));
+        assert_eq!(get(&sets[0], "bf"), Some("2"));
+        assert_eq!(get(&sets[1], "spatial-aq"), Some("0"));
+        assert_eq!(get(&sets[1], "temporal-aq"), Some("0"));
+        assert_eq!(get(&sets[1], "bf"), Some("0"));
+        assert_eq!(get(&sets[1], "qp"), Some("22"));
+        // Nothing to leave out: one set.
+        p.recommended.spatial_aq = Some(false);
+        p.recommended.temporal_aq = Some(false);
+        p.recommended.b_frames = 0;
+        assert_eq!(nvenc_sets(&p).len(), 1);
     }
 
     #[test]
