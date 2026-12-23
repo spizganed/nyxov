@@ -57,7 +57,7 @@ modules:
     sources:
       - type: git
         url: https://github.com/spizganed/nyxov.git
-        tag: v0.3.2
+        tag: v0.3.3
       # Flathub needs vendored crates: generate cargo-sources.json from
       # Cargo.lock before running flatpak-builder:
       #   flatpak-cargo-generator.py Cargo.lock -o packaging/linux/flatpak/cargo-sources.json
