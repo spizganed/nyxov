@@ -1,5 +1,9 @@
 //! Rows that the wizard and the settings share.
 
+use gpui_kit::Anchor;
+use gpui_kit::component::Selectable;
+use gpui_kit::component::popover::Popover;
+
 use super::*;
 
 impl Setup {
@@ -29,7 +33,10 @@ impl Setup {
         .detach();
     }
 
-    /// Render a dismissable notice when `id` has not been dismissed or hidden.
+    /// The warning `id` as a red sign for the row it belongs to: the text is
+    /// its tooltip, a click asks to hide it for now or for good. `None` when
+    /// the user did that. Elements: `notice-<id>`, `notice-<id>-dismiss`,
+    /// `notice-<id>-hide`.
     pub(super) fn notice_el(
         &self,
         id: &'static str,
@@ -40,20 +47,75 @@ impl Setup {
         if !self.notices.shown(id) {
             return None;
         }
-        Some(notice(
-            id,
-            text,
-            look,
-            cx.listener(move |this, _, _, cx| {
-                this.notices.dismiss(id);
-                cx.notify();
-            }),
-            cx.listener(move |this, _, _, cx| {
-                this.notices.hide(id);
-                cx.emit(SetupEvent::HiddenNotices(this.notices.hidden().to_vec()));
-                cx.notify();
-            }),
-        ))
+        let text = text.into();
+        let look = *look;
+        let (setup, open) = (cx.entity(), self.open_notice == Some(id));
+        let name = |suffix: &str| SharedString::from(format!("notice-{id}{suffix}"));
+        let (dismiss_id, hide_id) = (name("-dismiss"), name("-hide"));
+        let this = setup.clone();
+        let sign = Popover::new(name("-popover"))
+            .anchor(Anchor::TopRight)
+            .trigger(
+                Button::new(name(""))
+                    .ghost()
+                    .small()
+                    .icon(Icon::new(IconName::TriangleAlert))
+                    .text_color(look.c(|p| p.danger_text))
+                    .selected(open)
+                    .accessibility_label(text.clone())
+                    .tooltip(text.clone()),
+            )
+            .open(open)
+            .on_open_change(move |open, _, cx| {
+                this.update(cx, |this, cx| {
+                    this.open_notice = open.then_some(id);
+                    cx.notify();
+                });
+            })
+            .content(move |_, _, _| {
+                let (later, never) = (setup.clone(), setup.clone());
+                v_flex()
+                    .w(size::POPOVER_W)
+                    .gap(space::MD)
+                    .p(space::SM)
+                    .child(
+                        div()
+                            .text_size(text::BODY)
+                            .text_color(look.c(|p| p.text))
+                            .child(text.clone()),
+                    )
+                    .child(
+                        h_flex()
+                            .gap(space::SM)
+                            .child(
+                                Button::new(dismiss_id.clone())
+                                    .outline()
+                                    .label(t("Dismiss"))
+                                    .on_click(move |_, _, cx| {
+                                        later.update(cx, |this, cx| {
+                                            this.open_notice = None;
+                                            this.notices.dismiss(id);
+                                            cx.notify();
+                                        })
+                                    }),
+                            )
+                            .child(
+                                Button::new(hide_id.clone())
+                                    .ghost()
+                                    .label(t("Don't show again"))
+                                    .on_click(move |_, _, cx| {
+                                        never.update(cx, |this, cx| {
+                                            this.open_notice = None;
+                                            this.notices.hide(id);
+                                            let hidden = this.notices.hidden().to_vec();
+                                            cx.emit(SetupEvent::HiddenNotices(hidden));
+                                            cx.notify();
+                                        })
+                                    }),
+                            ),
+                    )
+            });
+        Some(sign.into_any_element())
     }
 
     /// Ask the daemon to play `sound` once at `volume` percent.
@@ -177,25 +239,19 @@ impl Setup {
             |this, cx| this.edit(cx, |c| c.capture = CaptureMode::default()),
             cx,
         );
-        let row = setting_row(
-            (Lucide::Monitor, crate::i18n::t("Monitor")),
+        let sign = wayland
+            .then(|| {
+                let text =
+                    t("You pick the monitor in the screen share dialog when recording starts.");
+                self.notice_el("wayland-screen-share", text, look, cx)
+            })
+            .flatten();
+        setting_row(
+            (Lucide::Monitor, t("Monitor")),
             hint,
-            control,
+            h_flex().gap(space::SM).children(sign).child(control),
             look,
-        );
-        if wayland
-            && let Some(n) = self.notice_el(
-                "wayland-screen-share",
-                crate::i18n::t(
-                    "You pick the monitor in the screen share dialog when recording starts.",
-                ),
-                look,
-                cx,
-            )
-        {
-            return v_flex().w_full().gap(space::XS).child(row).child(n);
-        }
-        v_flex().w_full().child(row)
+        )
     }
 
     /// The detected GPU: its name, the encoder and the profile in use.

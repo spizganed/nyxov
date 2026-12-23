@@ -2218,7 +2218,9 @@ async fn a_bare_key_warns_and_the_notice_can_be_dismissed_or_hidden(cx: &mut Tes
     record("home", cx);
     cx.update_window(handle, |_, window, cx| {
         window.find("notice-bare-key");
-        scroll_settings_to(window, "notice-bare-key-dismiss", cx);
+        scroll_settings_to(window, "notice-bare-key", cx);
+        window.click("notice-bare-key", cx);
+        window.render_frame(cx);
         window.click("notice-bare-key-dismiss", cx);
         window.render_frame(cx);
         assert!(window.try_find("notice-bare-key").is_none());
@@ -2229,7 +2231,9 @@ async fn a_bare_key_warns_and_the_notice_can_be_dismissed_or_hidden(cx: &mut Tes
     record("k", cx);
     cx.update_window(handle, |_, window, cx| {
         window.find("notice-bare-key");
-        scroll_settings_to(window, "notice-bare-key-hide", cx);
+        scroll_settings_to(window, "notice-bare-key", cx);
+        window.click("notice-bare-key", cx);
+        window.render_frame(cx);
         window.click("notice-bare-key-hide", cx);
         window.render_frame(cx);
         assert!(window.try_find("notice-bare-key").is_none());
@@ -2447,12 +2451,7 @@ async fn cpu_encoder_notice_hides_and_persists(cx: &mut TestAppContext) {
         // Auto (0), CPU (1) when no GPUs are listed.
         window.click(("encoder-option", 1usize), cx);
         window.render_frame(cx);
-        window.find("notice-cpu-encoder");
-        window.scroll(
-            "settings-content",
-            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-2000.))),
-            cx,
-        );
+        window.click("notice-cpu-encoder", cx);
         window.render_frame(cx);
         window.click("notice-cpu-encoder-hide", cx);
         window.render_frame(cx);

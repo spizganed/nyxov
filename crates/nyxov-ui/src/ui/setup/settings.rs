@@ -80,6 +80,18 @@ fn card(
     rows: Vec<AnyElement>,
     look: &Look,
 ) -> AnyElement {
+    card_with_sign(id, icon, title, None, rows, look)
+}
+
+/// A card with a warning sign at the right of its title.
+fn card_with_sign(
+    id: &'static str,
+    icon: impl Into<Icon>,
+    title: &'static str,
+    sign: Option<AnyElement>,
+    rows: Vec<AnyElement>,
+    look: &Look,
+) -> AnyElement {
     v_flex()
         .id(id)
         .w_full()
@@ -108,7 +120,8 @@ fn card(
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(look.c(|p| p.text))
                         .child(title),
-                ),
+                )
+                .children(sign.map(|sign| div().ml_auto().child(sign))),
         )
         .children(rows.into_iter().flat_map(|row| {
             let line = div()
@@ -395,10 +408,16 @@ impl Setup {
                     self.diagnostics_rows(look, cx),
                     look,
                 ),
-                card(
+                card_with_sign(
                     "debug-card",
                     Lucide::Bug,
                     t("Debug options"),
+                    self.notice_el(
+                        "debug-troubleshooting",
+                        t("For bug reports. Can make recording slower or fail."),
+                        look,
+                        cx,
+                    ),
                     self.debug_rows(look, cx),
                     look,
                 ),

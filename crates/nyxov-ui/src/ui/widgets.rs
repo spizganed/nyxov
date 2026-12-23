@@ -410,6 +410,8 @@ fn setting_label(
         .child(
             h_flex()
                 .id(title.clone())
+                // A long title takes a second line, not the control's room.
+                .max_w_full()
                 .gap(space::SM)
                 .text_size(text::BODY)
                 .font_weight(FontWeight::MEDIUM)
@@ -417,7 +419,7 @@ fn setting_label(
                 .when_some(icon, |el, icon| {
                     el.child(Icon::new(icon).small().text_color(look.c(|p| p.text_muted)))
                 })
-                .child(title)
+                .child(div().min_w_0().child(title))
                 .when_some(info, |el, info| {
                     el.child(
                         Icon::new(IconName::Info)
@@ -551,39 +553,6 @@ impl Notices {
     pub fn set_hidden(&mut self, hidden: Vec<String>) {
         self.hidden = hidden;
     }
-}
-
-/// A one-line warning with Dismiss and Don't show again. `id` names the
-/// notice for [`Notices`] and keys its elements: `notice-<id>`,
-/// `notice-<id>-dismiss`, `notice-<id>-hide`.
-pub fn notice(
-    id: &'static str,
-    text_: impl Into<SharedString>,
-    look: &Look,
-    on_dismiss: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    on_hide: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> AnyElement {
-    let button = |suffix: &str, label: &'static str| {
-        Button::new(SharedString::from(format!("notice-{id}-{suffix}")))
-            .ghost()
-            .label(label)
-    };
-    v_flex()
-        .id(SharedString::from(format!("notice-{id}")))
-        .gap(space::XS)
-        .child(error_line(
-            SharedString::from(format!("notice-{id}-text")),
-            text_,
-            look,
-        ))
-        .child(
-            h_flex()
-                .gap(space::SM)
-                .child(button("dismiss", t("Dismiss")).on_click(on_dismiss))
-                .child(button("hide", t("Don't show again")).on_click(on_hide)),
-        )
-        .test_support()
-        .into_any_element()
 }
 
 /// Star icon for a clip's favorite state: filled with the accent when

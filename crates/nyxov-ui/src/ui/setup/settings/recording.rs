@@ -478,31 +478,25 @@ impl Setup {
             |this, cx| this.edit(cx, |c| setup::set_encoder(c, None, false)),
             cx,
         );
-        let row = setting_row(
+        let sign = software
+            .then(|| {
+                let text = t(
+                    "CPU encoding (libx264) can lower game FPS. Switch to Auto or a GPU encoder if games slow down.",
+                );
+                self.notice_el("cpu-encoder", text, look, cx)
+            })
+            .flatten();
+        setting_row(
             (Lucide::Cpu, t("Encoder")),
             Some(hint.into()),
             h_flex()
                 .gap(space::SM)
+                .children(sign)
                 .child(self.more_link("encoder-more", FAQ_ENCODER, cx))
                 .child(control),
             look,
-        );
-        if software
-            && let Some(n) = self.notice_el(
-                "cpu-encoder",
-                t("CPU encoding (libx264) can lower game FPS. Switch to Auto or a GPU encoder if games slow down."),
-                look,
-                cx,
-            )
-        {
-            return v_flex()
-                .w_full()
-                .gap(space::XS)
-                .child(row)
-                .child(n)
-                .into_any_element();
-        }
-        row.into_any_element()
+        )
+        .into_any_element()
     }
 
     /// The GPU summary and the Encoder dropdown.

@@ -36,8 +36,8 @@ use nyxov_core::ipc::{self, DaemonInfo, DirectCapture, HotkeyBackend};
 use nyxov_core::{CaptureMode, Config, ContainerKind, CueSound};
 
 use super::widgets::{
-    Notices, Segment, dialog_first, error_line, keycap, modal, note, notice, segmented,
-    setting_block, setting_row, setting_row_open, switch,
+    Notices, Segment, dialog_first, error_line, keycap, modal, note, segmented, setting_block,
+    setting_row, setting_row_open, switch,
 };
 use crate::assets::Lucide;
 use crate::i18n::{Language, t, tf};
@@ -470,6 +470,8 @@ pub struct Setup {
     key_error: Option<&'static str>,
     key_focus: FocusHandle,
     key_blur: Option<gpui_kit::Subscription>,
+    /// The warning sign whose question is open.
+    open_notice: Option<&'static str>,
     cue_error: Option<String>,
     diagnostics: Diagnostics,
     /// The self-check of the Troubleshooting page.
@@ -602,6 +604,7 @@ impl Setup {
             key_error: None,
             key_focus: cx.focus_handle(),
             key_blur: None,
+            open_notice: None,
             cue_error: None,
             diagnostics: Diagnostics::Idle,
             selfcheck: Diagnostics::Idle,

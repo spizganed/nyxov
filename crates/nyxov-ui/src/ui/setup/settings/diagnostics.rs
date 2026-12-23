@@ -83,14 +83,6 @@ impl Setup {
             cx,
         );
         let mut rows = Vec::new();
-        if let Some(n) = self.notice_el(
-            "debug-troubleshooting",
-            t("For bug reports. Can make recording slower or fail."),
-            look,
-            cx,
-        ) {
-            rows.push(n);
-        }
         rows.push(
             setting_row(
                 (Lucide::ScrollText, t("Log detail")),
