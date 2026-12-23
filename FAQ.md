@@ -22,7 +22,7 @@ Something broken? Look in [known issues](KNOWN_ISSUES.md) first.
 
 Run the installer, play, and press `Alt+F10` when something good happens.
 
-1. Download [`nyxov-windows-x64-setup.exe`](https://github.com/spizganed/nyxov/releases/latest/download/nyxov-windows-x64-setup.exe) and run it. It installs for your user only and needs no admin rights.
+1. Download [`nyxov-windows-x64-setup.exe`](https://github.com/spizganed/nyxov/releases/latest/download/nyxov-windows-x64-setup.exe) and run it. It installs for your user only and needs no admin rights. No installer wanted? Unzip the [portable version](https://github.com/spizganed/nyxov/releases/latest/download/nyxov-windows-x64-portable.zip) and start `nyxov-ui.exe`.
 2. The setup asks for language, theme, capture, audio, GPU, save key and startup. After that Nyxov sits in the tray.
 3. Your clips are in `Videos\Nyxov` and in the Nyxov window.
 
@@ -117,7 +117,7 @@ Pause it with `Alt+F8` (`Alt+F11` on GNOME) or the tray icon. If you uninstall N
 
 - **Keep it from starting with the PC:** turn off **Start with system** in Settings > App & Appearance.
 - **Pause while the PC is locked:** the replay pauses by itself while the PC is locked (tested on KDE). Turn it off with **Pause when locked** in Settings > Capture & Video. Full recordings keep running.
-- **Uninstall on Windows:** Windows Settings > Apps > Nyxov > Uninstall.
+- **Uninstall on Windows:** Windows Settings > Apps > Nyxov > Uninstall. Portable version: turn off **Start with system**, quit Nyxov from the tray and delete the folder.
 - **Uninstall the AppImage:** Settings > System & About > **Remove Nyxov from this PC**.
 - **Uninstall a package:** `sudo apt remove nyxov`, `sudo dnf remove nyxov` or `sudo pacman -R nyxov`.
 

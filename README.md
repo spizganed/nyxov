@@ -50,6 +50,7 @@ It is also as light as we can make it. We use the newest tools and each system's
 | System | Download | Then |
 | --- | --- | --- |
 | **Windows 11** | [Installer](https://github.com/spizganed/nyxov/releases/latest/download/nyxov-windows-x64-setup.exe) | Run it. No admin rights needed. |
+| **Windows 11, portable** | [Zip](https://github.com/spizganed/nyxov/releases/latest/download/nyxov-windows-x64-portable.zip) | Unzip it, start `nyxov-ui.exe`. No installer. |
 | **Any Linux** | [AppImage](https://github.com/spizganed/nyxov/releases/latest/download/nyxov-x86_64.AppImage) | `chmod +x nyxov-*.AppImage && ./nyxov-*.AppImage` |
 | **Debian 12+, Ubuntu 24.04+, Mint 22** | [.deb](https://github.com/spizganed/nyxov/releases/latest/download/nyxov_amd64.deb) | `sudo apt install ./nyxov_amd64.deb` |
 | **Fedora 40 to 45** | [.rpm](https://github.com/spizganed/nyxov/releases/latest/download/nyxov.x86_64.rpm) | `sudo dnf install ./nyxov.x86_64.rpm` |
@@ -60,7 +61,7 @@ It is also as light as we can make it. We use the newest tools and each system's
 mkdir -p ~/nyxov-pkg && cd ~/nyxov-pkg && curl -fLo PKGBUILD https://github.com/spizganed/nyxov/releases/latest/download/nyxov.PKGBUILD && makepkg -si
 ```
 
-The Windows installer and the AppImage update themselves from inside the app. For the packages, Nyxov tells you when there is a new version and what to run.
+The Windows installer, the portable zip and the AppImage update themselves from inside the app. For the packages, Nyxov tells you when there is a new version and what to run.
 
 Linux needs glibc 2.36 and PipeWire 0.3.65 or newer, so Ubuntu 22.04 and Mint 21 are too old. Flatpak, tarball, checksums and the settings file are in the [install guide](docs/INSTALL.md), [older versions](https://github.com/spizganed/nyxov/releases) on the releases page.
 
@@ -162,6 +163,7 @@ nyxov doctor --report               # everything we need for a bug report
 Your clips and settings always stay.
 
 - **Windows:** Windows Settings > Apps > Nyxov > Uninstall
+- **Windows, portable:** turn off **Start with system** in Settings, quit Nyxov from the tray, delete the folder
 - **AppImage:** Settings > System & About > **Remove Nyxov from this PC**
 - **Packages:** `sudo apt remove nyxov`, `sudo dnf remove nyxov` or `sudo pacman -R nyxov`
 

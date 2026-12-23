@@ -38,6 +38,14 @@ Download [`nyxov-windows-x64-setup.exe`](https://github.com/spizganed/nyxov/rele
 - Everything is inside, FFmpeg included. Nothing else to install.
 - The installer is not signed, so Windows can say "Windows protected your PC". Click **More info**, then **Run anyway**. To check the file first, compare its checksum (`Get-FileHash` in PowerShell) with [`SHA256SUMS`](https://github.com/spizganed/nyxov/releases/latest/download/SHA256SUMS).
 
+### Portable version
+
+No installer: unzip [`nyxov-windows-x64-portable.zip`](https://github.com/spizganed/nyxov/releases/latest/download/nyxov-windows-x64-portable.zip) into a folder where you can write, for example in Documents, and start `nyxov-ui.exe`.
+
+- It updates itself from inside the app. Keep the file `nyxov-portable.txt` in the folder: Nyxov knows by it that this is the portable version.
+- Settings are in `%APPDATA%\nyxov`, as with the installer. So you can switch between the two.
+- Before you move or delete the folder, turn off **Start with system** in Settings and quit Nyxov from the tray.
+
 ## Debian, Ubuntu, Mint
 
 Download [`nyxov_amd64.deb`](https://github.com/spizganed/nyxov/releases/latest/download/nyxov_amd64.deb), then:
