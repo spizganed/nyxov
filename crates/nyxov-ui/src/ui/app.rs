@@ -10,6 +10,7 @@ use gpui_kit::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
 use gpui_kit::component::menu::ContextMenuExt;
+use gpui_kit::component::popover::Popover;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -24,7 +25,7 @@ use nyxov_core::Config;
 use nyxov_core::ipc::{DaemonInfo, RecordAction, Request, Response};
 
 use super::setup::{Mode, Setup, SetupEvent, SetupOptions};
-use super::stage::{Stage, StageClip, StageEvent};
+use super::stage::{QuickShare, Stage, StageClip, StageEvent};
 use super::thumb_cache::ThumbCache;
 use super::widgets::{
     ClipAction, Eased, Segment, Toast, clip_menu, command_box, control, dialog_first, dot, enter,
@@ -243,6 +244,10 @@ pub struct NyxovApp {
     close_remember: bool,
     /// Ask before a close or a restart that stops the running job.
     job_dialog: Option<JobStop>,
+    /// The clip whose quick share menu is open.
+    share_menu: Option<PathBuf>,
+    /// The card of a job without its clip was drawn last time.
+    job_card: bool,
     /// Show the Shortcuts & Help dialog.
     help_open: bool,
     /// The work of the key that is being dispatched (see `press_once`), and
@@ -308,6 +313,16 @@ impl NyxovApp {
             stage.init_volume(opts.prefs.volume, opts.prefs.muted, cx);
             stage
         });
+        // The progress of a job shows on the other pages too.
+        cx.observe(&stage, |this, stage, cx| {
+            let job = stage.read(cx).job_source().is_some();
+            let clip = this.screen == Screen::Main && this.page == Page::Clip;
+            if !clip && (job || this.job_card) {
+                cx.notify();
+            }
+            this.job_card = job;
+        })
+        .detach();
         let stage_events = cx.subscribe_in(
             &stage,
             window,
@@ -603,6 +618,8 @@ impl NyxovApp {
             close_dialog: false,
             close_remember: false,
             job_dialog: None,
+            share_menu: None,
+            job_card: false,
             help_open: false,
             once: None,
             once_down: None,
@@ -929,6 +946,25 @@ impl NyxovApp {
         cx.notify();
     }
 
+    /// The quick share menu of a clip: run `what`, or open the clip with the
+    /// Save & Share dialog.
+    fn quick_share(&mut self, path: &Path, what: Option<QuickShare>, cx: &mut Context<Self>) {
+        self.share_menu = None;
+        let Some(what) = what else {
+            self.open_path(path, cx);
+            self.stage.update(cx, |stage, cx| stage.open_upload(cx));
+            return;
+        };
+        let muted_tracks = self.prefs.muted_tracks.clone();
+        let track_gains = self.prefs.track_gains.clone();
+        self.stage.update(cx, |stage, cx| {
+            stage.set_default_muted(muted_tracks, cx);
+            stage.set_default_gains(track_gains, cx);
+            stage.quick_share(path, what, cx);
+        });
+        cx.notify();
+    }
+
     /// Update the stage's Previous / Next clip availability for the current clip.
     fn sync_stage_nav(&self, cx: &mut Context<Self>) {
         let current = self.stage.read(cx).clip().map(|c| c.path.clone());
@@ -1077,6 +1113,28 @@ impl NyxovApp {
             });
         })
         .detach();
+    }
+
+    /// The job of a clip that is not open: on every page but the clip page.
+    fn render_loose_job(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.screen == Screen::Main && self.page == Page::Clip {
+            return None;
+        }
+        let look = *look;
+        let card = self
+            .stage
+            .update(cx, |stage, cx| stage.render_loose_job(&look, cx))?;
+        let card = div().shadow_lg().child(card);
+        Some(
+            div()
+                .id("loose-job")
+                .absolute()
+                .bottom(space::LG)
+                .right(space::LG)
+                .occlude()
+                .child(enter(card, "loose-job-in", cx.reduce_motion()))
+                .into_any_element(),
+        )
     }
 
     fn render_toast(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1302,6 +1360,7 @@ impl NyxovApp {
             )
             .children(self.render_crash(look, cx))
             .children(self.render_update(look, cx))
+            .children(self.render_loose_job(look, cx))
             .children(self.render_toast(look, cx))
             .when_some(self.opts.config_error.clone(), |el, err| {
                 el.child(

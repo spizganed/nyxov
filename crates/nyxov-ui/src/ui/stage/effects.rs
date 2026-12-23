@@ -25,12 +25,15 @@ use crate::edit::{
 use crate::i18n::{t, tf};
 use crate::library::format_timecode;
 use crate::tokens::{Look, color, on_accent, size, space, text};
-use crate::ui::widgets::control;
+use crate::ui::widgets::{Glide, control, enter, note};
 
 /// Side of a grip of a box, and the thickness of its lines.
 const GRIP: Pixels = px(16.0);
 const GRIP_LINE: Pixels = px(3.0);
 const SWATCH_PX: Pixels = px(18.0);
+/// Height of a crop shape button, and the longer side of its mark.
+const SHAPE_H: gpui_kit::Rems = rems(2.75);
+const SHAPE_MARK: f32 = 16.0;
 const HEX_W: gpui_kit::Rems = rems(5.5);
 
 /// Active drag interaction inside the video preview overlay.
@@ -138,10 +141,25 @@ impl Stage {
     /// currently editing the crop box).
     pub(super) fn preview_crop(&self) -> Option<CropRect> {
         let ed = self.editor.as_ref()?;
-        if ed.crop_editing {
+        if ed.crop_editing && !self.fullscreen {
             return None;
         }
         ed.effects.crop.filter(|c| !c.is_full_frame())
+    }
+
+    /// The blur boxes at the playhead.
+    pub(super) fn shown_blurs(&self) -> Vec<CensorRegion> {
+        let Some(ed) = &self.editor else {
+            return Vec::new();
+        };
+        if ed.crop_editing && !self.fullscreen {
+            return Vec::new();
+        }
+        let now = duration_to_ns(self.position);
+        (ed.effects.censors.iter())
+            .filter(|c| c.style == CensorStyle::Blur && c.is_active(now))
+            .cloned()
+            .collect()
     }
 
     /// Bitmask/hash of which censor boxes are active at the current playhead.
@@ -234,6 +252,40 @@ impl Stage {
         }
     }
 
+    /// Put a copy of the box `ix` a little lower, for the same time.
+    pub fn duplicate_censor(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(ed) = self.editable() else {
+            return;
+        };
+        let Some(mut copy) = ed.effects.censors.get(ix).cloned() else {
+            return;
+        };
+        let before = ed.state();
+        copy.x = (copy.x + 0.04).min(1.0 - copy.w).max(0.0);
+        copy.y = (copy.y + 0.04).min(1.0 - copy.h).max(0.0);
+        ed.effects.censors.push(copy);
+        ed.selected_censor = Some(ed.effects.censors.len() - 1);
+        ed.record(before);
+        self.sync_censor_hex_value = true;
+        self.notify_part(LivePart::Picture, cx);
+        cx.notify();
+    }
+
+    /// Move the crop to the middle of the picture.
+    pub fn center_crop(&mut self, cx: &mut Context<Self>) {
+        let Some(ed) = self.editable() else {
+            return;
+        };
+        let before = ed.state();
+        if let Some(c) = ed.effects.crop.as_mut() {
+            c.x = (1.0 - c.w) / 2.0;
+            c.y = (1.0 - c.h) / 2.0;
+        }
+        ed.record(before);
+        self.notify_part(LivePart::Picture, cx);
+        cx.notify();
+    }
+
     pub fn remove_censor(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some(ed) = self.editable() else {
             return;
@@ -248,6 +300,7 @@ impl Stage {
             };
             ed.record(before);
             self.sync_censor_hex_value = true;
+            self.notify_part(LivePart::Picture, cx);
             cx.notify();
         }
     }
@@ -264,6 +317,7 @@ impl Stage {
             c.style = style;
             ed.record(before);
             self.sync_censor_hex_value = true;
+            self.notify_part(LivePart::Picture, cx);
             cx.notify();
         }
     }
@@ -284,6 +338,7 @@ impl Stage {
             };
             ed.record(before);
             self.sync_censor_hex_value = true;
+            self.notify_part(LivePart::Picture, cx);
             cx.notify();
         }
     }
@@ -301,6 +356,7 @@ impl Stage {
         if let Some(c) = ed.effects.censors.get_mut(ix) {
             edit::set_censor_end(c, start, now, duration);
             ed.record(before);
+            self.notify_part(LivePart::Picture, cx);
             cx.notify();
         }
     }
@@ -318,6 +374,7 @@ impl Stage {
             c.start_ns = 0;
             c.end_ns = end;
             ed.record(before);
+            self.notify_part(LivePart::Picture, cx);
             cx.notify();
         }
     }
@@ -487,6 +544,7 @@ impl Stage {
                     c.y = y;
                     c.w = rw;
                     c.h = rh;
+                    self.notify_part(LivePart::Picture, cx);
                     cx.notify();
                 }
             }
@@ -538,11 +596,9 @@ impl Stage {
                     cx.notify();
                 });
             })
-            .content(move |_, _, _| {
-                h_flex()
-                    .id("speed-presets")
-                    .gap(space::XS)
-                    .children(SPEED_PRESETS.into_iter().map(|preset| {
+            .content(move |_, _, cx| {
+                let presets = h_flex().id("speed-presets").gap(space::XS).children(
+                    SPEED_PRESETS.into_iter().map(|preset| {
                         let is_cur = (preset - speed).abs() < 1e-3;
                         let stage = stage.clone();
                         Button::new(("speed-preset", (preset * 100.0).round() as usize))
@@ -557,7 +613,9 @@ impl Stage {
                                     this.set_speed(preset, cx);
                                 });
                             })
-                    }))
+                    }),
+                );
+                enter(presets, "speed-presets-in", cx.reduce_motion())
             })
     }
 
@@ -569,6 +627,11 @@ impl Stage {
         let cropped = ed.is_some_and(|e| e.effects.crop.is_some_and(|c| !c.is_full_frame()));
         let toggle = Button::new("crop-toggle-btn")
             .xsmall()
+            .icon(Icon::new(if editing {
+                Lucide::Check
+            } else {
+                Lucide::Crop
+            }))
             .tooltip(t("Crop or zoom the video"))
             .disabled(!editing && !self.can_edit())
             .on_click(cx.listener(|this, _, _, cx| this.toggle_crop_editing(cx)));
@@ -577,6 +640,14 @@ impl Stage {
             .gap(space::XS)
             .when(editing || cropped, |el| {
                 el.child(
+                    Button::new("crop-center")
+                        .ghost()
+                        .xsmall()
+                        .icon(Icon::new(Lucide::Crosshair))
+                        .tooltip(t("Move the crop to the middle"))
+                        .on_click(cx.listener(|this, _, _, cx| this.center_crop(cx))),
+                )
+                .child(
                     Button::new("crop-reset")
                         .ghost()
                         .xsmall()
@@ -592,6 +663,7 @@ impl Stage {
             });
         section(
             "crop-section",
+            Lucide::Crop,
             t("Crop"),
             Some(actions.into_any_element()),
             look,
@@ -620,7 +692,15 @@ impl Stage {
                             .xsmall()
                             .flex_1()
                             .px_0()
-                            .label(label)
+                            .h(SHAPE_H)
+                            .accessibility_label(label.clone())
+                            .child(
+                                v_flex()
+                                    .items_center()
+                                    .gap(space::XXS)
+                                    .child(shape_mark(choice, on, look))
+                                    .child(label),
+                            )
                             .tooltip(tip)
                             .disabled(!self.can_edit())
                             .selected(on)
@@ -631,6 +711,10 @@ impl Stage {
                     }),
             ),
         )
+        .children(editing.then(|| {
+            let hint = t("Drag the frame to move it, its edges to resize it. Esc closes it.");
+            enter(note(hint, look), "crop-hint", cx.reduce_motion())
+        }))
         .children(
             (editing || cropped)
                 .then(|| self.crop_pixels())
@@ -654,7 +738,7 @@ impl Stage {
             return div().into_any_element();
         };
         let has_censors = !ed.effects.censors.is_empty();
-        let crop_editing = ed.crop_editing;
+        let crop_editing = ed.crop_editing && !self.fullscreen;
         if !has_censors && !crop_editing {
             return div().into_any_element();
         }
@@ -718,7 +802,7 @@ impl Stage {
         if has_censors && !crop_editing {
             let pts_ns = duration_to_ns(self.position);
             for (ix, region) in ed.effects.censors.iter().enumerate() {
-                let is_sel = ed.selected_censor == Some(ix);
+                let is_sel = ed.selected_censor == Some(ix) && !self.fullscreen;
                 let active = region.is_active(pts_ns);
                 if !active && (!is_sel || self.playing) {
                     continue;
@@ -781,50 +865,34 @@ impl Stage {
             .h(relative(rh))
             .rounded(size::RADIUS)
             .overflow_hidden()
-            .cursor(CursorStyle::OpenHand)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                    cx.stop_propagation();
-                    if let Some(ed) = this.editor.as_mut() {
-                        ed.selected_censor = Some(ix);
-                        ed.begin_gesture();
-                        ed.effects_drag = Some(EffectsDrag::Censor {
-                            index: ix,
-                            handle: RectHandle::Move,
-                            orig,
-                            press: ev.position,
-                            bounds: whole,
-                        });
-                        this.sync_censor_hex_value = true;
-                        cx.notify();
-                    }
-                }),
-            )
+            // Full screen only shows the boxes.
+            .when(!self.fullscreen, |el| {
+                el.cursor(CursorStyle::OpenHand).on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        if let Some(ed) = this.editor.as_mut() {
+                            ed.selected_censor = Some(ix);
+                            ed.begin_gesture();
+                            ed.effects_drag = Some(EffectsDrag::Censor {
+                                index: ix,
+                                handle: RectHandle::Move,
+                                orig,
+                                press: ev.position,
+                                bounds: whole,
+                            });
+                            this.sync_censor_hex_value = true;
+                            cx.notify();
+                        }
+                    }),
+                )
+            })
             .when(selected, |el| el.border_2().border_color(accent));
 
         let styled = match region.style {
             _ if !active => body.border_dashed(),
-            CensorStyle::Blur => body
-                .bg(color(0xFFFFFF).opacity(0.28))
-                .border_1()
-                .border_color(if selected {
-                    accent
-                } else {
-                    color(0xFFFFFF).opacity(0.45)
-                })
-                .child(
-                    div()
-                        .size_full()
-                        .bg(color(0x111111).opacity(0.22))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_size(text::DETAIL)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(color(0xFFFFFF).opacity(0.72))
-                        .child(t("Blur")),
-                ),
+            // The picture view paints the blur (`Screen::paint_blurs`).
+            CensorStyle::Blur => body,
             CensorStyle::Solid { rgb } => body.bg(color(rgb)),
             CensorStyle::Tape { rgb } => {
                 let fg = color(on_accent(rgb));
@@ -886,63 +954,10 @@ impl Stage {
         fit: Bounds<Pixels>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let dim = color(0x000000).opacity(0.6);
-        let right_x = (crop.x + crop.w).clamp(0.0, 1.0);
-        let bottom_y = (crop.y + crop.h).clamp(0.0, 1.0);
-
-        let layer = div()
-            .id("crop-overlay")
-            .absolute()
-            .inset_0()
-            // Top dimmed band.
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
-                    .h(relative(crop.y))
-                    .bg(dim),
-            )
-            // Bottom dimmed band.
-            .child(
-                div()
-                    .absolute()
-                    .top(relative(bottom_y))
-                    .bottom_0()
-                    .left_0()
-                    .right_0()
-                    .bg(dim),
-            )
-            // Left dimmed band.
-            .child(
-                div()
-                    .absolute()
-                    .top(relative(crop.y))
-                    .h(relative(crop.h))
-                    .left_0()
-                    .w(relative(crop.x))
-                    .bg(dim),
-            )
-            // Right dimmed band.
-            .child(
-                div()
-                    .absolute()
-                    .top(relative(crop.y))
-                    .h(relative(crop.h))
-                    .left(relative(right_x))
-                    .right_0()
-                    .bg(dim),
-            );
-
         // Draggable crop rectangle.
         let mut rect = div()
             .id("crop-rect")
             .absolute()
-            .left(relative(crop.x))
-            .top(relative(crop.y))
-            .w(relative(crop.w))
-            .h(relative(crop.h))
             .border_1()
             .border_color(color(0xFFFFFF).opacity(0.8))
             .cursor(CursorStyle::OpenHand)
@@ -993,7 +1008,42 @@ impl Stage {
                 bounds: fit,
             });
         }));
-        layer.child(rect.test_support()).into_any_element()
+        let held = (self.editor.as_ref()).is_some_and(|e| e.effects_drag.is_some());
+        let to = [crop.x, crop.y, crop.w, crop.h];
+        // A new shape glides there from the old one.
+        Glide::new("crop-glide", to, held, move |[x, y, w, h]| {
+            let dim = color(0x000000).opacity(0.6);
+            let band = || div().absolute().bg(dim);
+            div()
+                .id("crop-overlay")
+                .absolute()
+                .inset_0()
+                .child(band().top_0().left_0().right_0().h(relative(y)))
+                .child(band().top(relative(y + h)).bottom_0().left_0().right_0())
+                .child(
+                    band()
+                        .top(relative(y))
+                        .h(relative(h))
+                        .left_0()
+                        .w(relative(x)),
+                )
+                .child(
+                    band()
+                        .top(relative(y))
+                        .h(relative(h))
+                        .left(relative(x + w))
+                        .right_0(),
+                )
+                .child(
+                    rect.left(relative(x))
+                        .top(relative(y))
+                        .w(relative(w))
+                        .h(relative(h))
+                        .test_support(),
+                )
+                .into_any_element()
+        })
+        .into_any_element()
     }
 
     /// Censor: Add puts a box at the playhead; with a box its options show
@@ -1011,11 +1061,19 @@ impl Stage {
         );
         section(
             "censor-section",
+            Lucide::EyeOff,
             t("Censor"),
             Some(actions.into_any_element()),
             look,
         )
-        .children(self.render_censor_options(look, cx))
+        .child(match self.render_censor_options(look, cx) {
+            Some(options) => enter(
+                div().child(options),
+                "censor-options-in",
+                cx.reduce_motion(),
+            ),
+            None => note(t("Hide a name, a chat or a face."), look).into_any_element(),
+        })
     }
 
     /// The options of the picked censor box.
@@ -1080,6 +1138,14 @@ impl Stage {
                     .test_support(),
                 )
                 .child(
+                    Button::new(("censor-copy", ix))
+                        .ghost()
+                        .xsmall()
+                        .icon(Icon::new(Lucide::CopyPlus))
+                        .tooltip(t("Duplicate this box"))
+                        .on_click(cx.listener(move |this, _, _, cx| this.duplicate_censor(ix, cx))),
+                )
+                .child(
                     Button::new(("censor-remove", ix))
                         .ghost()
                         .xsmall()
@@ -1100,6 +1166,7 @@ impl Stage {
                             .outline()
                             .xsmall()
                             .flex_1()
+                            .icon(Icon::new(Lucide::Droplets))
                             .label(t("Blur"))
                             .selected(is_blur)
                             .when(is_blur, |b| b.text_color(look.accent()))
@@ -1112,6 +1179,7 @@ impl Stage {
                             .outline()
                             .xsmall()
                             .flex_1()
+                            .icon(Icon::new(Lucide::PaintBucket))
                             .label(t("Color"))
                             .selected(is_solid)
                             .when(is_solid, |b| b.text_color(look.accent()))
@@ -1132,6 +1200,7 @@ impl Stage {
                             .outline()
                             .xsmall()
                             .flex_1()
+                            .icon(Icon::new(Lucide::RectangleHorizontal))
                             .label(t("Tape"))
                             .selected(is_tape)
                             .when(is_tape, |b| b.text_color(look.accent()))
@@ -1195,6 +1264,11 @@ impl Stage {
                                     .outline()
                                     .xsmall()
                                     .flex_1()
+                                    .icon(Icon::new(if start {
+                                        Lucide::ArrowRightToLine
+                                    } else {
+                                        Lucide::ArrowLeftToLine
+                                    }))
                                     .label(if start {
                                         t("Start here")
                                     } else {
@@ -1216,6 +1290,7 @@ impl Stage {
                             .outline()
                             .xsmall()
                             .flex_1()
+                            .icon(Icon::new(Lucide::UnfoldHorizontal))
                             .label(t("Whole clip"))
                             .on_click(cx.listener(|this, _, _, cx| this.set_censor_whole_clip(cx))),
                     ),
@@ -1223,6 +1298,27 @@ impl Stage {
 
         Some(options.into_any_element())
     }
+}
+
+/// A small frame with the shape of a crop; free is a dashed one.
+fn shape_mark(shape: Option<(u32, u32)>, on: bool, look: &Look) -> impl IntoElement {
+    let (w, h) = shape.map_or((1.3, 1.0), |(w, h)| (w as f32, h as f32));
+    let scale = SHAPE_MARK / w.max(h);
+    let color = if on {
+        look.on_accent()
+    } else {
+        look.c(|p| p.text_muted)
+    };
+    // The same height for all, so the labels line up.
+    div().h(px(SHAPE_MARK)).flex().items_center().child(
+        div()
+            .w(px(w * scale))
+            .h(px(h * scale))
+            .rounded(px(2.0))
+            .border_1()
+            .border_color(color)
+            .when(shape.is_none(), |el| el.border_dashed()),
+    )
 }
 
 /// The grips around a box: a white bracket at each corner and a bar at each

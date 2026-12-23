@@ -88,7 +88,7 @@ The script is `tools/ffmpeg/build.sh`. Sources and SHA-256 sums are pinned in `t
 | `nyxov-capture` | capture sources per OS, frame pacing |
 | `nyxov-audio` | per-app capture, track routing, mixer |
 | `nyxov-encode` | encoders, GPU frame import, ring buffer, remux, edit, shrink |
-| `nyxov-cloud` | link upload (Litterbox, Catbox, Gofile) |
+| `nyxov-cloud` | link upload (Litterbox, Catbox, Gofile, Pomf, qu.ax, tmpfiles.org) |
 | `nyxov-daemon` | headless recorder: pipeline, hotkeys, tray, IPC server |
 | `nyxov-kms` | helper of direct capture on Linux, `libc` only |
 | `nyxov-cli` | the `nyxov` command |

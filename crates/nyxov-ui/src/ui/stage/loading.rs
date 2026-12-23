@@ -322,10 +322,7 @@ impl Stage {
                 let mix: Vec<TrackMix> = facts
                     .audio
                     .iter()
-                    .map(|t| TrackMix {
-                        muted: self.is_default_muted(&t.title),
-                        gain: self.default_gain(&t.title),
-                    })
+                    .map(|t| self.default_mix(&t.title))
                     .collect();
                 let ed = self.editor.as_mut().expect("checked above");
                 ed.mix = mix;

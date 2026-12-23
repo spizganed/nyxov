@@ -615,6 +615,9 @@ impl NyxovApp {
             this.set_hover(Hover::Card(id), *hovered, cx)
         });
         let app = cx.entity();
+        // The buttons stay while the menu of one of them is open.
+        let sharing = self.share_menu.as_ref() == Some(&clip.path);
+        let share_path = clip.path.clone();
         let game = self.game_of(clip);
         let clip = clip.clone();
         // `pick` eases the selected look in and out.
@@ -671,7 +674,7 @@ impl NyxovApp {
                         .child(card_detail_line(&clip, game.as_deref(), &look))
                         .into_any_element(),
                 };
-                let overlay = hovered.then(|| {
+                let overlay = (hovered || sharing).then(|| {
                     let button = |name: &'static str, icon: Icon, tip: &'static str| {
                         Button::new((name, id)).ghost().icon(icon).tooltip(tip)
                     };
@@ -730,6 +733,13 @@ impl NyxovApp {
                                 }
                             }),
                         )
+                        .child(quick_share_menu(
+                            id,
+                            share_path.clone(),
+                            sharing,
+                            &app,
+                            &look,
+                        ))
                         .child(
                             button(
                                 "card-folder",
@@ -820,6 +830,127 @@ impl NyxovApp {
         })
         .into_any_element()
     }
+}
+
+/// The share button of a card and its menu: ready for Discord, a link, or
+/// the dialog of the editor.
+fn quick_share_menu(
+    id: u64,
+    path: PathBuf,
+    open: bool,
+    app: &Entity<NyxovApp>,
+    look: &Look,
+) -> impl IntoElement {
+    use crate::edit::DISCORD_MB;
+    let (this, app, look) = (app.clone(), app.clone(), *look);
+    let mine = path.clone();
+    Popover::new(("quick-share", id))
+        .anchor(Anchor::TopRight)
+        .trigger(
+            Button::new(("card-share", id))
+                .ghost()
+                .icon(Icon::new(Lucide::Share2))
+                .selected(open)
+                .tooltip(t("Quick share")),
+        )
+        .open(open)
+        .on_open_change(move |open, _, cx| {
+            this.update(cx, |this, cx| {
+                if *open {
+                    this.share_menu = Some(mine.clone());
+                } else if this.share_menu.as_ref() == Some(&mine) {
+                    this.share_menu = None;
+                }
+                cx.notify();
+            });
+        })
+        .content(move |_, _, cx| {
+            let run = |what: Option<QuickShare>| {
+                let (app, path) = (app.clone(), path.clone());
+                move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut gpui_kit::App| {
+                    app.update(cx, |this, cx| this.quick_share(&path, what, cx))
+                }
+            };
+            let row = |id: &'static str, icon: Icon, label: String, about: &'static str| {
+                Button::new(id)
+                    .ghost()
+                    .w_full()
+                    .h_auto()
+                    .px(space::SM)
+                    .py(space::XS)
+                    .justify_start()
+                    .accessibility_label(label.clone())
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .gap(space::MD)
+                            .child(icon.size(size::ICON).flex_shrink_0())
+                            .child(
+                                v_flex()
+                                    .min_w_0()
+                                    .items_start()
+                                    .child(div().text_size(text::BODY).child(label))
+                                    .child(note(about, &look)),
+                            ),
+                    )
+            };
+            let links = crate::ui::hosts(nyxov_cloud::Expiry::Hours24)
+                .into_iter()
+                .enumerate()
+                .map(|(ix, host)| {
+                    let tip = format!("{} · {}", host.name(), crate::ui::host_note(host));
+                    Button::new(("quick-link", ix))
+                        .outline()
+                        .small()
+                        .flex_1()
+                        .px_0()
+                        .accessibility_label(host.name())
+                        .child(crate::ui::host_logo(host))
+                        .tooltip(tip)
+                        .on_click(run(Some(QuickShare::Link(ix))))
+                });
+            let menu = v_flex()
+                .id("quick-share-menu")
+                .w(size::QUICK_W)
+                .gap(space::XS)
+                .child(
+                    row(
+                        "quick-discord",
+                        Icon::empty().path(crate::assets::BRAND_DISCORD),
+                        tf("Fit into Discord ({0} MB)", &[&DISCORD_MB]),
+                        t("Copies the file, ready to paste."),
+                    )
+                    .on_click(run(Some(QuickShare::Discord))),
+                )
+                .child(
+                    v_flex()
+                        .px(space::SM)
+                        .py(space::XS)
+                        .gap(space::XS)
+                        .child(
+                            div()
+                                .text_size(text::BODY)
+                                .text_color(look.c(|p| p.text))
+                                .child(t("Upload and copy a link")),
+                        )
+                        .child(h_flex().gap(space::XS).children(links))
+                        .child(note(
+                            t("The link is public. Anyone who gets it can watch the clip."),
+                            &look,
+                        )),
+                )
+                .child(
+                    row(
+                        "quick-more",
+                        Icon::new(Lucide::SlidersHorizontal),
+                        t("More options").to_string(),
+                        t("Size, format and cuts, in the editor."),
+                    )
+                    .on_click(run(None)),
+                )
+                .test_support();
+            enter(menu, "quick-share-in", cx.reduce_motion())
+        })
 }
 
 /// The thumbnail of a card: 16:9, with the length in a badge. The slot

@@ -44,12 +44,16 @@ use gpui_kit::{
 };
 
 use dialogs::{Modal, ShareOpts};
+pub use dialogs::{host_logo, host_note, hosts};
 use edits::EditState;
 use jobs::Job;
+pub use jobs::QuickShare;
 
 use super::SEEK_STEP;
 use super::widgets::{ClipAction, Toast, focus_ring, message};
 use crate::assets::{Lucide, VOLUME_ON, VOLUME_X};
+use nyxov_core::effects::CensorRegion;
+
 use crate::edit::{self, DragMode, Format, MAX_GAIN, SaveBlock, SaveFacts, TrackMix, Trim};
 use crate::i18n::{t, tf};
 use crate::library::{Clip, format_timecode};
@@ -412,7 +416,7 @@ impl Stage {
             cache_dir,
             socket,
             editor: None,
-            two_pass: false,
+            two_pass: true,
             strip_bounds: Rc::default(),
             handle_hover: None,
             segment_hover: None,
@@ -580,6 +584,14 @@ impl Stage {
         self.default_gains
             .get(&title.trim().to_lowercase())
             .map_or(1.0, |p| (f32::from(*p) / 100.0).clamp(0.0, MAX_GAIN))
+    }
+
+    /// The mix of the track `title` in a newly opened clip.
+    fn default_mix(&self, title: &str) -> TrackMix {
+        TrackMix {
+            muted: self.is_default_muted(title),
+            gain: self.default_gain(title),
+        }
     }
 
     pub(super) fn is_default_muted(&self, title: &str) -> bool {
@@ -786,9 +798,7 @@ impl Stage {
                     .size_full(),
             )
             .child(self.live_view(LivePart::Picture))
-            .when(!self.fullscreen, |el| {
-                el.child(self.render_picture_effects(look, cx))
-            })
+            .child(self.render_picture_effects(look, cx))
             .when(opening_long, |el| {
                 el.child(reveal(
                     div()
@@ -1000,6 +1010,9 @@ struct Screen {
     /// Old textures and their age in ticks, removed after they left the
     /// screen.
     retired: Vec<(Retired, u8)>,
+    /// The blurred pixels of each blur box on screen, and what they show.
+    blurs: Vec<(DynamicTexture, Size<DevicePixels>)>,
+    blurred: Option<(Arc<Picture>, Vec<CensorRegion>)>,
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     gpu: Option<crate::video_gpu::Target>,
 }
@@ -1075,6 +1088,95 @@ impl Screen {
                 }
             }
         }
+    }
+
+    /// Paint the blur boxes over the picture, as an export makes them. They
+    /// are made again only for a new picture or a moved box.
+    fn paint_blurs(
+        &mut self,
+        picture: &Arc<Picture>,
+        boxes: Vec<CensorRegion>,
+        (shown, whole): (Bounds<Pixels>, Bounds<Pixels>),
+        window: &mut Window,
+    ) {
+        if boxes.is_empty() {
+            self.blurred = None;
+            let old = self.blurs.drain(..);
+            self.retired.extend(old.map(|(t, _)| (Retired::Bgra(t), 0)));
+            return;
+        }
+        let same =
+            (self.blurred.as_ref()).is_some_and(|(p, b)| Arc::ptr_eq(p, picture) && *b == boxes);
+        if !same {
+            let copy;
+            let pixels: &[u8] = match &picture.data {
+                PictureData::Bgra(bgra) => bgra,
+                #[cfg(any(target_os = "linux", target_os = "windows"))]
+                PictureData::Gpu(frame) => match frame.download() {
+                    Ok(bgra) => {
+                        copy = bgra;
+                        &copy
+                    }
+                    Err(e) => {
+                        log::warn!("blur preview: {}", e.0);
+                        return;
+                    }
+                },
+            };
+            let frame = (picture.width, picture.height);
+            let row = picture.width as usize * 4;
+            let mut old = std::mem::take(&mut self.blurs).into_iter();
+            for region in &boxes {
+                let Some((small, w, h)) = nyxov_encode::blurred_small(pixels, row, frame, region)
+                else {
+                    continue;
+                };
+                let size = Size {
+                    width: DevicePixels(w as i32),
+                    height: DevicePixels(h as i32),
+                };
+                let all = Bounds {
+                    origin: Point::default(),
+                    size,
+                };
+                let texture = match old.next() {
+                    Some((t, s)) if s == size => window
+                        .update_dynamic_texture(t, all, &small, w * 4)
+                        .map(|()| t),
+                    other => {
+                        self.retired
+                            .extend(other.map(|(t, _)| (Retired::Bgra(t), 0)));
+                        window.create_dynamic_texture(size, &small, w * 4)
+                    }
+                };
+                match texture {
+                    Ok(t) => self.blurs.push((t, size)),
+                    Err(e) => log::warn!("blur preview: {e:#}"),
+                }
+            }
+            self.retired.extend(old.map(|(t, _)| (Retired::Bgra(t), 0)));
+            self.blurred = Some((picture.clone(), boxes));
+        }
+        let Some((_, boxes)) = &self.blurred else {
+            return;
+        };
+        window.with_content_mask(Some(gpui_kit::ContentMask { bounds: shown }), |window| {
+            for (region, (texture, _)) in boxes.iter().zip(&self.blurs) {
+                let at = Bounds {
+                    origin: Point {
+                        x: whole.origin.x + whole.size.width * region.x,
+                        y: whole.origin.y + whole.size.height * region.y,
+                    },
+                    size: Size {
+                        width: whole.size.width * region.w,
+                        height: whole.size.height * region.h,
+                    },
+                };
+                if let Err(e) = window.paint_dynamic_texture(at, *texture) {
+                    log::warn!("blur preview paint: {e:#}");
+                }
+            }
+        });
     }
 
     /// Show a GPU picture without a copy through memory.
@@ -1154,6 +1256,9 @@ impl Screen {
 impl Drop for Screen {
     fn drop(&mut self) {
         self.retire();
+        let blurs = self.blurs.drain(..);
+        self.retired
+            .extend(blurs.map(|(t, _)| (Retired::Bgra(t), 0)));
         for (texture, _) in self.retired.drain(..) {
             match texture {
                 Retired::Bgra(texture) => texture.remove(),
@@ -1208,13 +1313,16 @@ impl Stage {
                     let picture = frame.picture.clone();
                     let screen = self.screen.clone();
                     let crop = self.preview_crop();
+                    let blurs = self.shown_blurs();
                     let shape = (self.info)
                         .map_or((picture.width, picture.height), |i| (i.width, i.height));
                     canvas(
                         |_, _, _| (),
                         move |bounds, (), window, _| {
                             let at = effects::placed(bounds, shape, crop);
-                            screen.borrow_mut().paint(&picture, at, window);
+                            let mut screen = screen.borrow_mut();
+                            screen.paint(&picture, at, window);
+                            screen.paint_blurs(&picture, blurs, at, window);
                         },
                     )
                     .absolute()

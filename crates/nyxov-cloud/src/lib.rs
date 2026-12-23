@@ -1,4 +1,4 @@
-//! Anonymous link upload of clips to Litterbox, Catbox or Gofile over HTTPS.
+//! Anonymous link upload of clips to a free host over HTTPS.
 
 mod error;
 mod share;

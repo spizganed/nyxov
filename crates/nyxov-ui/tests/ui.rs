@@ -742,8 +742,9 @@ async fn the_editor_bar_shows_every_clip_action(cx: &mut TestAppContext) {
             "show-clip",
             "delete-clip",
             "save",
-            "save-menu",
+            "save-replace",
             "share",
+            "share-replace",
         ] {
             assert!(window.find(id).visible(), "{id}");
         }
@@ -1458,6 +1459,23 @@ async fn ctrl_z_takes_back_speed_censor_and_crop_edits(cx: &mut TestAppContext) 
     assert_eq!(effects(cx).censors.len(), 1);
     press_all(handle, &["ctrl-z", "ctrl-z"], cx);
     assert!(effects(cx).censors.is_empty());
+
+    // A copy of a box, then the middle of the picture for a crop.
+    click("censor-add", cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(("censor-copy", 0usize), cx);
+    })
+    .unwrap();
+    let both = effects(cx).censors;
+    assert!(both.len() == 2 && both[1].x > both[0].x && both[1].end_ns == both[0].end_ns);
+    press_all(handle, &["ctrl-z", "ctrl-z"], cx);
+    click("crop-toggle-btn", cx);
+    drag("crop-rect".into(), cx);
+    click("crop-center", cx);
+    let crop = effects(cx).crop.unwrap();
+    assert!((crop.x * 2.0 + crop.w - 1.0).abs() < 1e-4, "{crop:?}");
+    click("crop-reset", cx);
 
     // The bar over the timeline: an end changes the time, the bar moves it.
     click("censor-add", cx);
@@ -4251,6 +4269,111 @@ async fn save_and_share_uploads_to_a_host_and_copies_the_link(cx: &mut TestAppCo
     .unwrap();
 }
 
+/// The menu on a card shares without the editor. A track that is always muted
+/// stays out of the file.
+#[gpui_kit::test]
+async fn quick_share_uploads_from_the_library_without_the_muted_track(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    many_tracks(dir.path(), 2);
+    let (url, server) = fake_host(
+        200,
+        r#"{"success":true,"files":[{"url":"https://pomf2.lain.la/f/quick1.mp4"}]}"#,
+    );
+    let mut opts = options(dir.path(), cache.path());
+    opts.share_hosts.pomf = url;
+    opts.prefs.muted_tracks = vec!["App 1".into(), "App 2".into()];
+    let (handle, app) = open(opts, cx).await;
+    let card = cx
+        .update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let id = app.read(cx).clips()[0].id();
+            window.hover(("clip", id), cx);
+            window.render_frame(cx);
+            window.click(("card-share", id), cx);
+            id
+        })
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("quick-share-menu").visible());
+        assert!(window.find("quick-discord").visible());
+        // The menu keeps the buttons of its card.
+        assert!(window.find(("card-share", card)).visible());
+        window.click(("quick-link", 3usize), cx);
+    })
+    .unwrap();
+    wait_for(cx, handle, &app, "the link", |_, cx| {
+        cx.read_from_clipboard()
+            .and_then(|c| c.text())
+            .is_some_and(|t| t == "https://pomf2.lain.la/f/quick1.mp4")
+    });
+    let req = String::from_utf8_lossy(&server.join().unwrap()).to_string();
+    assert!(req.contains("name=\"files[]\"") && req.contains("Edit of clip.mp4"));
+    cx.update(|cx| {
+        assert_eq!(app.read(cx).page(), ui::Page::Library);
+        assert!(app.read(cx).stage().read(cx).clip().is_none());
+    });
+    let made = nyxov_ui::media::clip_facts(&dir.path().join("Edit of clip.mp4")).unwrap();
+    assert!(made.audio.is_empty(), "{:?}", made.audio.len());
+}
+
+/// Replace & Share: the edit goes over the clip, then the new file goes up.
+#[gpui_kit::test]
+async fn replace_and_share_writes_over_the_clip_first(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let clip = dir.path().join("clip.mkv");
+    video_clip(&clip, 3);
+    let (url, server) = fake_host(200, "https://files.catbox.moe/fake3.mp4\n");
+    let mut opts = options(dir.path(), cache.path());
+    opts.share_hosts.catbox = url;
+    let (handle, app) = open_clip_with(opts, cx).await;
+    let stage = cx.update(|cx| app.read(cx).stage().clone());
+    let click = |id: &'static str, cx: &mut TestAppContext| {
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(id, cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        // Without an edit there is nothing to replace.
+        assert_eq!(window.find("share-replace").disabled(), Some(true));
+    })
+    .unwrap();
+    cx.update(|cx| {
+        stage.update(cx, |s, cx| {
+            s.seek(secs(1.0), cx);
+            s.mark_in(cx);
+        })
+    });
+    click("share-replace", cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("share-replace-note").visible());
+        window.click("share-copy", cx);
+        window.click(("share-host", 2usize), cx);
+        window.render_frame(cx);
+        window.click("share-run", cx);
+    })
+    .unwrap();
+    wait_for(cx, handle, &app, "the link", |_, cx| {
+        cx.read_from_clipboard()
+            .and_then(|c| c.text())
+            .is_some_and(|t| t == "https://files.catbox.moe/fake3.mp4")
+    });
+    server.join().unwrap();
+    let length = nyxov_ui::media::clip_facts(&clip).unwrap().duration;
+    assert!(length < secs(2.5), "{length:?}");
+}
+
 #[gpui_kit::test]
 async fn a_chained_upload_runs_after_the_clip_is_closed(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
@@ -5152,7 +5275,11 @@ async fn the_smallest_window_keeps_every_control_in_reach(cx: &mut TestAppContex
                 inspector,
             );
             // Save & Share stays in view; the tools scroll into it.
-            inside(window, &["save", "save-menu", "share"], WINDOW_MIN_W);
+            inside(
+                window,
+                &["save", "save-replace", "share", "share-replace"],
+                WINDOW_MIN_W,
+            );
             window.scroll(
                 "inspector-scroll",
                 gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-2000.))),

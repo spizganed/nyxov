@@ -459,6 +459,10 @@ pub mod size {
     pub const TAB_LINE: Pixels = px(2.);
     /// The mark of a starred clip on its thumbnail.
     pub const STAR: Rems = rems(1.5);
+    /// The website icon of an upload host.
+    pub const HOST_ICON: Rems = rems(1.);
+    /// The quick share menu of a clip.
+    pub const QUICK_W: Rems = rems(17.);
     /// Icon in an icon button.
     pub const ICON: Rems = rems(1.25);
     /// Save progress bar.

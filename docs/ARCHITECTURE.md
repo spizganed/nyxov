@@ -21,7 +21,7 @@ How Nyxov works inside, for contributors. The short version is [TECH.md](TECH.md
 - `nyxov-capture`: capture traits and the sources per OS. Linux uses the Wayland portal with PipeWire, and an X11 path. Windows uses Windows.Graphics.Capture or DXGI.
 - `nyxov-audio`: per-app audio capture, track routing and the track mixer.
 - `nyxov-encode`: hardware encoders (NVENC, VA-API, AMF, Quick Sync), the ring buffer, and the MKV and MP4 remuxer.
-- `nyxov-cloud`: opt-in link upload to Litterbox, Catbox or Gofile.
+- `nyxov-cloud`: opt-in link upload to a free host (Litterbox, Catbox, Gofile, Pomf, qu.ax, tmpfiles.org).
 - `nyxov-daemon`: headless process. It owns capture, the buffer, hotkeys, the tray and the IPC server.
 - `nyxov-cli`: the `nyxov` command. It sends commands to the daemon over IPC. `nyxov tui` (`src/tui.rs`) is a small terminal screen on `ratatui`.
 - `nyxov-ui`: GUI on `gpui-kit` 1.0.0 (GPUI Fast). It starts on demand and exits when the window closes.
@@ -726,6 +726,9 @@ The `share` module of `nyxov-cloud` sends a clip with one blocking HTTPS POST (`
 | Litterbox | temporary | 1 GB | link as plain text |
 | Catbox | permanent | 200 MB | link as plain text |
 | Gofile | | any size | JSON |
+| Pomf | permanent | 1 GB | JSON |
+| qu.ax | 30 days, no MKV | 256 MB | JSON |
+| tmpfiles.org | 48 h | 100 MB | JSON |
 
 - The body is multipart, built by a pure function and streamed from the file. A reader wrapper counts the bytes for progress and stops on cancel.
 - The parser accepts only one `https://` link. A file over the host limit is refused before the request.

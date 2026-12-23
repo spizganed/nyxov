@@ -35,7 +35,7 @@ pub use edit::{
 };
 pub use effects::{
     CensorRegion, CensorStyle, CropRect, DEFAULT_TAPE_RGB, MAX_SPEED, MIN_SPEED, VideoEffects,
-    apply_censors_rgba, crop_rgba,
+    apply_censors_rgba, blurred_small, crop_rgba,
 };
 pub use encoder::{Encoder, apply_nvenc_overrides};
 pub use frame::{

@@ -10,19 +10,19 @@ use gpui_kit::component::{Disableable, Icon, Selectable, Sizable, h_flex, v_flex
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, Styled,
-    Task, div, rems,
+    Task, div, img, rems,
 };
 use nyxov_cloud::{Expiry, ShareHost};
 use nyxov_encode::{GifOptions, VideoPlan};
 
 use super::jobs::{file_name, target_label};
 use super::{Phase, Stage, StageEvent};
-use crate::assets::{BRAND_DISCORD, Lucide};
+use crate::assets::{BRAND_DISCORD, Lucide, host_icon};
 use crate::edit::{self, DISCORD_MB, Format, SHRINK_PRESETS, SaveBlock};
 use crate::i18n::{t, tf};
 use crate::library::{format_size, format_timecode};
 use crate::tokens::{Look, size, space, text};
-use crate::ui::widgets::{ClipAction, Segment, dialog_first, modal, note, segmented};
+use crate::ui::widgets::{ClipAction, Eased, Segment, dialog_first, enter, modal, note, segmented};
 
 /// The open dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,13 +38,46 @@ const FORMATS: [Format; 4] = [Format::Mp4, Format::Mkv, Format::WebM, Format::Gi
 const GIF_WIDTHS: [u32; 3] = [320, 480, 640];
 const GIF_RATES: [u32; 3] = [10, 15, 25];
 
-/// The link hosts of Save & Share, after Off.
-fn hosts(expiry: Expiry) -> [ShareHost; 3] {
+/// The link hosts of Save & Share, after None.
+pub fn hosts(expiry: Expiry) -> [ShareHost; 6] {
     [
         ShareHost::Litterbox(expiry),
         ShareHost::Catbox,
         ShareHost::Gofile,
+        ShareHost::Pomf,
+        ShareHost::Quax,
+        ShareHost::Tmpfiles,
     ]
+}
+
+/// What a host takes and how long it keeps a file.
+pub fn host_note(host: ShareHost) -> String {
+    let size = match host.limit_label() {
+        Some(limit) => tf("Up to {0}", &[&limit]),
+        None => t("No size limit").to_string(),
+    };
+    let keeps = match host {
+        ShareHost::Litterbox(expiry) => tf("kept for {0}", &[&expiry.label()]),
+        ShareHost::Tmpfiles => tf("kept for {0}", &[&"48 h"]),
+        ShareHost::Quax => t("kept for 30 days").to_string(),
+        ShareHost::Catbox | ShareHost::Pomf => t("no end date").to_string(),
+        ShareHost::Gofile => t("opens a download page").to_string(),
+    };
+    format!("{size} · {keeps}")
+}
+
+/// The website icon of a host.
+pub fn host_logo(host: ShareHost) -> gpui_kit::Img {
+    img(host_icon(host.name()))
+        .size(size::HOST_ICON)
+        .flex_shrink_0()
+}
+
+/// How a file without an open editor gets ready to share.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct How {
+    pub(super) shrink: Option<u32>,
+    pub(super) format: Format,
 }
 
 /// What runs on the file of Save & Share once it is ready.
@@ -52,10 +85,14 @@ fn hosts(expiry: Expiry) -> [ShareHost; 3] {
 pub(super) struct Then {
     pub(super) copy: bool,
     pub(super) host: Option<ShareHost>,
+    /// After Replace Original: what else the new file needs.
+    pub(super) how: Option<How>,
 }
 
 /// The choices of Save & Share. They stay for the next clip.
 pub(super) struct ShareOpts {
+    /// Write the edit over the original first.
+    replace: bool,
     /// Shrink to Size, else Original Quality.
     pub(super) shrink: bool,
     /// The target in MB; `None` is the custom size field.
@@ -63,7 +100,7 @@ pub(super) struct ShareOpts {
     pub(super) format: Format,
     pub(super) gif: GifOptions,
     copy: bool,
-    /// Index into `hosts`; `None` is Off.
+    /// Index into `hosts`; `None` is no link.
     host: Option<usize>,
     expiry: Expiry,
     /// Stream copy or re-encode for the current cut and format; `None`
@@ -75,6 +112,7 @@ pub(super) struct ShareOpts {
 impl Default for ShareOpts {
     fn default() -> Self {
         Self {
+            replace: false,
             shrink: false,
             target: Some(DISCORD_MB),
             format: Format::Mp4,
@@ -127,12 +165,19 @@ impl Stage {
             self.set_shrink(on, cx);
         }
         self.shrink_error = None;
+        self.share.replace = false;
         self.modal = Some(Modal::Share);
         self.refresh_plan(cx);
         cx.notify();
     }
 
-    /// Ctrl+U and the Save & Share button.
+    /// The Share half of a save row.
+    pub(super) fn open_save_share(&mut self, replace: bool, cx: &mut Context<Self>) {
+        self.open_share(None, cx);
+        self.share.replace = replace && self.save_block().is_none();
+    }
+
+    /// Ctrl+U.
     pub fn open_upload(&mut self, cx: &mut Context<Self>) {
         self.open_share(None, cx);
     }
@@ -250,6 +295,10 @@ impl Stage {
         };
         edit.map(Into::into).or_else(|| {
             let host = self.share.share_host()?;
+            if !host.takes(self.share.format.ext()) {
+                let format = self.share.format.label();
+                return Some(tf("{0} takes no {1} files.", &[&host.name(), &format]).into());
+            }
             host.block(self.upload_bytes()).map(Into::into)
         })
     }
@@ -287,7 +336,9 @@ impl Stage {
         let then = Then {
             copy: self.share.copy,
             host: self.share.share_host(),
+            how: None,
         };
+        let mut shrink = None;
         if self.share.shrink {
             let estimate = self.editor.as_ref().and_then(super::Editor::estimate);
             let mb = match self.shrink_choice(estimate) {
@@ -301,6 +352,16 @@ impl Stage {
                     }
                 },
             };
+            shrink = Some(mb);
+        }
+        if self.share.replace && self.has_edits() {
+            let how = Some(How {
+                shrink,
+                format: self.share.format,
+            });
+            self.modal = None;
+            self.start_export(self.source_format(), true, Then { how, ..then }, cx);
+        } else if let Some(mb) = shrink {
             self.modal = None;
             self.start_shrink_with(mb, then, cx);
         } else if self.has_edits() || self.share.format != self.source_format() {
@@ -318,9 +379,13 @@ impl Stage {
         Some(match self.modal? {
             Modal::Share => modal(
                 "share-dialog",
-                Some(Icon::new(Lucide::Save)),
-                t("Save & Share"),
-                rems(28.),
+                Some(Icon::new(Lucide::Upload)),
+                if self.share.replace {
+                    t("Replace & Share")
+                } else {
+                    t("Save & Share")
+                },
+                rems(30.),
                 self.render_share_body(look, cx),
                 Some(self.render_share_footer(look, cx)),
                 close,
@@ -367,21 +432,25 @@ impl Stage {
         })
     }
 
-    /// Mockup 05: what Replace Original overwrites, and the safe write.
-    fn render_replace(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+    /// What Replace Original overwrites.
+    fn replace_warning(&self, look: &Look) -> Div {
         let name = self.clip.as_ref().map(|c| file_name(&c.path));
         let (full, kept) = self.trim().map_or((String::new(), String::new()), |t| {
             (format_timecode(t.duration()), format_timecode(t.length()))
         });
+        warning(
+            tf(
+                "This will overwrite {0} with your current cuts (keeps {2} of {1}) and audio mix. The original file cannot be recovered.",
+                &[&name.unwrap_or_default(), &full, &kept],
+            ),
+            look,
+        )
+    }
+
+    fn render_replace(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let body = v_flex()
             .gap(space::MD)
-            .child(warning(
-                tf(
-                    "This will overwrite {0} with your current cuts (keeps {2} of {1}) and audio mix. The original file cannot be recovered.",
-                    &[&name.unwrap_or_default(), &full, &kept],
-                ),
-                look,
-            ))
+            .child(self.replace_warning(look))
             .child(
                 h_flex()
                     .gap(space::SM)
@@ -496,24 +565,59 @@ impl Stage {
             .grid_cols(FORMATS.len() as u16)
         };
         let upload_bytes = self.upload_bytes();
-        let host_pills = {
-            let stage = stage.clone();
-            let mut pills = vec![Segment::new(t("Off"), t("No link"))];
-            pills.extend(hosts(opts.expiry).into_iter().map(|h| {
-                Segment::new(
-                    h.name(),
-                    tf("Upload the clip to {0} and copy the link", &[&h.name()]),
+        let host_tiles = {
+            let tile = |ix: usize, host: Option<ShareHost>, cx: &mut Context<Self>| {
+                let on = opts.host.map_or(0, |ix| ix + 1) == ix;
+                let name = host.map_or(t("None"), ShareHost::name);
+                let block = host.and_then(|h| h.block(upload_bytes));
+                let tip = match (host, &block) {
+                    (_, Some(why)) => why.clone(),
+                    (Some(h), None) => host_note(h),
+                    (None, None) => t("No link").to_string(),
+                };
+                let (disabled, look) = (block.is_some(), *look);
+                let pick = cx.listener(move |this, _, _, cx| this.set_host(ix.checked_sub(1), cx));
+                Eased::new(("share-host-pick", ix), on, move |t| {
+                    Button::new(("share-host", ix))
+                        .outline()
+                        .role(gpui_kit::Role::RadioButton)
+                        .toggled(on)
+                        .selected(on)
+                        .w_full()
+                        .px(space::XS)
+                        .justify_start()
+                        .accessibility_label(name)
+                        .border_color(Look::mix(look.c(|p| p.border), look.accent(), t))
+                        .child(
+                            h_flex()
+                                .gap(space::XS)
+                                .min_w_0()
+                                .when(disabled, |el| el.opacity(0.5))
+                                .child(match host {
+                                    Some(h) => host_logo(h).into_any_element(),
+                                    None => Icon::new(Lucide::CircleMinus)
+                                        .size(size::HOST_ICON)
+                                        .into_any_element(),
+                                })
+                                .child(div().min_w_0().truncate().child(name)),
+                        )
+                        .tooltip(tip)
+                        .disabled(disabled)
+                        .on_click(pick)
+                        .into_any_element()
+                })
+            };
+            let all = std::iter::once(None).chain(hosts(opts.expiry).map(Some));
+            div()
+                .id("share-hosts")
+                .grid()
+                .grid_cols(4)
+                .gap(space::XS)
+                .children(
+                    all.enumerate()
+                        .map(|(ix, h)| tile(ix, h, cx))
+                        .collect::<Vec<_>>(),
                 )
-                .disabled_because(h.block(upload_bytes))
-            }));
-            segmented(
-                "share-host",
-                pills,
-                Some(opts.host.map_or(0, |ix| ix + 1)),
-                size::SEGMENT_MID_W,
-                look,
-                move |ix, _, cx| stage.update(cx, |this, cx| this.set_host(ix.checked_sub(1), cx)),
-            )
         };
         let expiry = (opts.host == Some(0)).then(|| {
             let stage = stage.clone();
@@ -542,6 +646,7 @@ impl Stage {
             .grid_cols(Expiry::ALL.len() as u16)
         });
         let mixes_tracks = self.track_mix().len() > 1;
+        let reduce = cx.reduce_motion();
         let mode_body = if opts.shrink {
             self.render_shrink_options(estimate, look, cx)
         } else if gif {
@@ -592,8 +697,22 @@ impl Stage {
             .id("share-body")
             .gap(space::MD)
             .pt(space::SM)
+            .when(opts.replace, |el| {
+                el.child(
+                    self.replace_warning(look)
+                        .id("share-replace-note")
+                        .test_support(),
+                )
+            })
             .child(switch)
-            .child(mode_body)
+            .child(enter(
+                div().child(mode_body),
+                (
+                    "share-mode",
+                    usize::from(opts.shrink) + 2 * usize::from(gif),
+                ),
+                reduce,
+            ))
             .child(
                 v_flex()
                     .gap(space::XS)
@@ -615,17 +734,16 @@ impl Stage {
                             })),
                     )
                     .child(
-                        h_flex()
-                            .gap(space::SM)
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .text_size(text::BODY)
-                                    .text_color(look.c(|p| p.text_muted))
-                                    .child(t("Upload Link:")),
-                            )
-                            .child(host_pills),
+                        div()
+                            .text_size(text::BODY)
+                            .text_color(look.c(|p| p.text_muted))
+                            .child(t("Upload Link:")),
                     )
+                    .child(host_tiles)
+                    .children(opts.share_host().map(|h| {
+                        let about = div().id("host-note").child(note(host_note(h), look));
+                        enter(about, ("host-note", opts.host.unwrap_or(0)), reduce)
+                    }))
                     .children(expiry)
                     .when(opts.host.is_some(), |el| {
                         el.child(note(
@@ -914,7 +1032,9 @@ impl Stage {
                     .when(reason.is_none(), |b| b.track_focus(&first))
                     .disabled(reason.is_some())
                     .primary()
-                    .label(if sharing {
+                    .label(if opts.replace {
+                        t("Replace & Share")
+                    } else if sharing {
                         t("Save & Share")
                     } else {
                         t("Export")

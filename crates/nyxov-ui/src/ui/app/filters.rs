@@ -499,18 +499,19 @@ impl NyxovApp {
                     cx.notify();
                 });
             })
-            .content(move |_, _, _| {
+            .content(move |_, _, cx| {
                 let list = rows
                     .iter()
                     .enumerate()
                     .map(|(ix, row)| facet_row(ix, row, &app, &look));
-                v_flex()
+                let list = v_flex()
                     .id("facet-list")
                     .w(size::FACET_W)
                     .max_h(size::PICKER_H)
                     .overflow_y_scroll()
                     .children(list)
-                    .test_support()
+                    .test_support();
+                enter(list, "facet-list-in", cx.reduce_motion())
             })
             .into_any_element()
     }

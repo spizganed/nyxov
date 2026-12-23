@@ -184,22 +184,28 @@ fn a_cancel_ends_an_upload_to_a_host_that_stopped_reading() {
     });
 }
 
-/// Manual check against the real Litterbox: `NYXOV_SHARE_FILE=<file> cargo test
+/// Manual check against the real hosts: `NYXOV_SHARE_FILE=<file> cargo test
 /// -p nyxov-cloud --test share share_real -- --ignored --nocapture`.
 #[test]
 #[ignore = "uses the network"]
-fn share_real_litterbox() {
+fn share_real_hosts() {
     use nyxov_cloud::{Expiry, ShareHost, ShareHosts};
     let file = std::env::var("NYXOV_SHARE_FILE").expect("set NYXOV_SHARE_FILE");
-    let link = nyxov_cloud::share(
-        &ShareHosts::default(),
+    for host in [
         ShareHost::Litterbox(Expiry::Hour1),
-        Path::new(&file),
-        &mut |_| {},
-        &AtomicBool::new(false),
-    )
-    .unwrap();
-    println!("LINK {link}");
+        ShareHost::Pomf,
+        ShareHost::Quax,
+        ShareHost::Tmpfiles,
+    ] {
+        let link = nyxov_cloud::share(
+            &ShareHosts::default(),
+            host,
+            Path::new(&file),
+            &mut |_| {},
+            &AtomicBool::new(false),
+        );
+        println!("{}: {link:?}", host.name());
+    }
 }
 
 #[test]

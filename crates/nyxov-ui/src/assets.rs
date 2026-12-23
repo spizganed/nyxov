@@ -97,7 +97,18 @@ gpui_kit::assets::icon_assets!(
         Film,
         CircleMinus,
         ClipboardList,
-        Bug
+        Bug,
+        EyeOff,
+        Crop,
+        Droplets,
+        PaintBucket,
+        RectangleHorizontal,
+        CopyPlus,
+        Crosshair,
+        UnfoldHorizontal,
+        Scan,
+        Replace,
+        FilePlus
     ]
 );
 
@@ -114,6 +125,23 @@ pub const BRAND_DISCORD: &str = "icons/brand-discord.svg";
 pub const BRAND_GITHUB: &str = "icons/brand-github.svg";
 pub const BRAND_KOFI: &str = "icons/brand-kofi.svg";
 
+/// The icon of an upload host: the favicon of its website, by its name.
+pub fn host_icon(name: &str) -> SharedString {
+    format!("icons/hosts/{}.png", name.replace('.', "").to_lowercase()).into()
+}
+
+fn host_png(path: &str) -> Option<&'static [u8]> {
+    Some(match path.strip_prefix("icons/hosts/")? {
+        "catbox.png" => include_bytes!("../assets/icons/hosts/catbox.png"),
+        "gofile.png" => include_bytes!("../assets/icons/hosts/gofile.png"),
+        "litterbox.png" => include_bytes!("../assets/icons/hosts/litterbox.png"),
+        "pomf.png" => include_bytes!("../assets/icons/hosts/pomf.png"),
+        "quax.png" => include_bytes!("../assets/icons/hosts/quax.png"),
+        "tmpfiles.png" => include_bytes!("../assets/icons/hosts/tmpfiles.png"),
+        _ => return None,
+    })
+}
+
 /// The asset source of the app: the `R` mark, the extra icons, then the
 /// gpui-kit icons.
 pub struct Assets;
@@ -129,7 +157,7 @@ impl AssetSource for Assets {
             BRAND_DISCORD => Some(include_bytes!("../assets/icons/brand-discord.svg")),
             BRAND_GITHUB => Some(include_bytes!("../assets/icons/brand-github.svg")),
             BRAND_KOFI => Some(include_bytes!("../assets/icons/brand-kofi.svg")),
-            _ => None,
+            _ => host_png(path),
         };
         if let Some(bytes) = brand {
             return Ok(Some(Cow::Borrowed(bytes)));
@@ -167,6 +195,10 @@ mod tests {
         ] {
             let bytes = Assets.load(path).unwrap().unwrap();
             assert!(bytes.starts_with(b"<svg"), "{path}");
+        }
+        for host in crate::ui::hosts(nyxov_cloud::Expiry::Hour1) {
+            let bytes = Assets.load(&host_icon(host.name())).unwrap().unwrap();
+            assert!(bytes.starts_with(b"\x89PNG"), "{host:?}");
         }
         for icon in [Lucide::Scissors, Lucide::CircleStop, Lucide::Power] {
             assert!(Assets.load(&icon.path()).unwrap().is_some(), "{icon:?}");

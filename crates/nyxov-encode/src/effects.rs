@@ -72,7 +72,7 @@ pub fn apply_censors_rgba(
         };
         match region.style {
             CensorStyle::Solid { rgb } => fill_solid_rounded(rgba, stride, x, y, w, h, rgb),
-            CensorStyle::Blur => blur_rounded(rgba, stride, x, y, w, h),
+            CensorStyle::Blur => blur_rounded(rgba, stride, height, (x, y, w, h)),
             CensorStyle::Tape { rgb } => draw_tape(rgba, stride, width, height, x, y, w, h, rgb),
         }
     }
@@ -96,16 +96,70 @@ fn fill_solid_rounded(rgba: &mut [u8], stride: usize, x: u32, y: u32, w: u32, h:
     }
 }
 
+/// Blur radius of a box of `w` x `h` in a picture `frame_h` high. It grows
+/// with the box and the picture, so text stays unreadable in a big box and at
+/// a high resolution.
+fn blur_radius(w: u32, h: u32, frame_h: u32) -> usize {
+    let side = w.min(h);
+    (side / 4)
+        .clamp((frame_h / 54).max(1), (frame_h / 12).max(1))
+        .min(side.max(1)) as usize
+}
+
+/// The blur of the box `region` of a picture with 4 bytes for each pixel, made
+/// small: for a preview that draws it scaled up over the box. Gives the pixels
+/// (alpha 255) and their size.
+pub fn blurred_small(
+    pixels: &[u8],
+    stride: usize,
+    frame: (u32, u32),
+    region: &CensorRegion,
+) -> Option<(Vec<u8>, u32, u32)> {
+    let (x, y, w, h) = region.to_pixels(frame.0, frame.1)?;
+    if stride < frame.0 as usize * 4 || pixels.len() < stride * frame.1 as usize {
+        return None;
+    }
+    let r = blur_radius(w, h, frame.1);
+    let step = (r / 4).max(1);
+    let (sw, sh) = ((w as usize).div_ceil(step), (h as usize).div_ceil(step));
+    let mut a = vec![0u8; sw * sh * 3];
+    for sy in 0..sh {
+        let rows = (sy * step)..((sy + 1) * step).min(h as usize);
+        for sx in 0..sw {
+            let cols = (sx * step)..((sx + 1) * step).min(w as usize);
+            let count = (rows.len() * cols.len()) as u32;
+            let mut sum = [0u32; 3];
+            for row in rows.clone() {
+                let at = (y as usize + row) * stride + (x as usize + cols.start) * 4;
+                for p in pixels[at..at + cols.len() * 4].as_chunks::<4>().0 {
+                    for (s, c) in sum.iter_mut().zip(p) {
+                        *s += u32::from(*c);
+                    }
+                }
+            }
+            let to = (sy * sw + sx) * 3;
+            for (c, s) in sum.into_iter().enumerate() {
+                a[to + c] = (s / count) as u8;
+            }
+        }
+    }
+    let mut b = vec![0u8; a.len()];
+    blur_passes(&mut a, &mut b, sw, sh, (r / step).max(1));
+    let out = a
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .flat_map(|p| [p[0], p[1], p[2], 255]);
+    Some((out.collect(), sw as u32, sh as u32))
+}
+
 /// Separable 2-pass running-sum box blur (O(1) per pixel per pass) applied only
 /// inside the rounded censor rectangle.
-fn blur_rounded(rgba: &mut [u8], stride: usize, x: u32, y: u32, w: u32, h: u32) {
+fn blur_rounded(rgba: &mut [u8], stride: usize, frame_h: u32, (x, y, w, h): (u32, u32, u32, u32)) {
     let wu = w as usize;
     let hu = h as usize;
     let rad = corner_radius(w, h);
-    let blur_r = (w.min(h) / 6).clamp(12, 24).min(w.min(h).max(1)) as usize;
-    if blur_r == 0 {
-        return;
-    }
+    let blur_r = blur_radius(w, h, frame_h);
 
     let len = wu * hu * 3;
     let mut a = vec![0u8; len];
@@ -124,11 +178,7 @@ fn blur_rounded(rgba: &mut [u8], stride: usize, x: u32, y: u32, w: u32, h: u32) 
         }
     }
 
-    // Two separable passes approximate a Gaussian blur smoothly.
-    box_blur_h(&a, &mut b, wu, hu, blur_r);
-    box_blur_v(&b, &mut a, wu, hu, blur_r);
-    box_blur_h(&a, &mut b, wu, hu, blur_r);
-    box_blur_v(&b, &mut a, wu, hu, blur_r);
+    blur_passes(&mut a, &mut b, wu, hu, blur_r);
 
     // Write back only pixels inside the rounded rect.
     for ly in 0..h {
@@ -144,6 +194,15 @@ fn blur_rounded(rgba: &mut [u8], stride: usize, x: u32, y: u32, w: u32, h: u32) 
             rgba[dp + 1] = a[sp + 1];
             rgba[dp + 2] = a[sp + 2];
         }
+    }
+}
+
+/// Two separable passes approximate a Gaussian blur smoothly. The result is in
+/// `a`; `b` is scratch.
+fn blur_passes(a: &mut [u8], b: &mut [u8], w: usize, h: usize, r: usize) {
+    for _ in 0..2 {
+        box_blur_h(a, b, w, h, r);
+        box_blur_v(b, a, w, h, r);
     }
 }
 
@@ -495,6 +554,42 @@ mod tests {
                 assert_eq!(&img[p..p + 4], &orig[p..p + 4]);
             }
         }
+    }
+
+    #[test]
+    fn blur_grows_with_the_box_and_the_picture_and_the_preview_matches() {
+        // A name tag, a big box, and the same big box in a 4K picture.
+        assert_eq!(blur_radius(300, 40, 1080), 20);
+        assert_eq!(blur_radius(576, 216, 1080), 54);
+        assert_eq!(blur_radius(1152, 432, 2160), 108);
+        assert_eq!(blur_radius(1920, 1080, 1080), 90);
+        assert!(blur_radius(3, 3, 1080) <= 3);
+
+        let (w, h) = (480u32, 270u32);
+        let orig = make_checker(w, h);
+        let region = CensorRegion {
+            x: 0.2,
+            y: 0.2,
+            w: 0.5,
+            h: 0.5,
+            start_ns: 0,
+            end_ns: 1,
+            style: CensorStyle::Blur,
+        };
+        let mut img = orig.clone();
+        let regions = [region];
+        apply_censors_rgba(&mut img, (w * 4) as usize, w, h, 0, &regions);
+        let (small, sw, sh) = blurred_small(&orig, (w * 4) as usize, (w, h), &regions[0]).unwrap();
+        assert_eq!(small.len(), (sw * sh * 4) as usize);
+        assert!(sw < w / 4 && sh < h / 4, "{sw}x{sh}");
+        // The middle of both has nearly the same colour.
+        let full = (((h * 45 / 100) * w + w * 45 / 100) * 4) as usize;
+        let mid = ((sh / 2 * sw + sw / 2) * 4) as usize;
+        for c in 0..3 {
+            let (a, b) = (i32::from(img[full + c]), i32::from(small[mid + c]));
+            assert!((a - b).abs() < 25, "{a} {b}");
+        }
+        assert!(blurred_small(&orig[..100], (w * 4) as usize, (w, h), &regions[0]).is_none());
     }
 
     #[test]

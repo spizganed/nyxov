@@ -78,6 +78,51 @@ impl RenderOnce for Eased {
     }
 }
 
+/// A box (left, top, width, height) that glides to its new place with the
+/// Slide spring. While the pointer drags it (`held`) it follows at once.
+#[derive(IntoElement)]
+pub struct Glide {
+    id: &'static str,
+    to: [f32; 4],
+    held: bool,
+    build: Box<dyn FnOnce([f32; 4]) -> AnyElement>,
+}
+
+impl Glide {
+    pub fn new(
+        id: &'static str,
+        to: [f32; 4],
+        held: bool,
+        build: impl FnOnce([f32; 4]) -> AnyElement + 'static,
+    ) -> Self {
+        Self {
+            id,
+            to,
+            held,
+            build: Box::new(build),
+        }
+    }
+}
+
+impl RenderOnce for Glide {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let mut at = self.to;
+        for (ix, value) in at.iter_mut().enumerate() {
+            let how = if self.held {
+                Spring::new(std::time::Duration::from_millis(1))
+            } else {
+                // No overshoot: the box may not leave the picture.
+                Motion::slide_spring().with_damping(1.0)
+            };
+            let now = spring(ElementId::from((self.id, ix)), *value, how, window, cx);
+            if !self.held {
+                *value = now;
+            }
+        }
+        (self.build)(at)
+    }
+}
+
 /// A key cap: a hotkey in mono type inside a hairline box.
 pub fn keycap(label: impl Into<SharedString>, look: &Look) -> Div {
     div()
@@ -270,21 +315,26 @@ pub fn segmented(
         } else {
             look.accent()
         };
-        choice(Button::new((id, ix)).small(), on, disabled, look)
-            // The thumb is the selected segment's own fill and edge, so it
-            // always matches the segment, whatever width the grid gave it.
-            .border_1()
-            .border_color(if on { thumb } else { transparent_black() })
-            .when(on, |b| b.bg(thumb))
-            .map(|b| match wrap {
-                true => b.flex_grow(1.).h(size::SEGMENT_INNER_H),
-                false => b.h_full(),
-            })
-            .when_some(s.icon, |b, icon| b.icon(Icon::new(icon)))
-            .label(s.label)
-            .tooltip(tip)
-            .disabled(disabled)
-            .on_click(move |_, window, cx| on_pick(ix, window, cx))
+        let look = *look;
+        // The fill fades from the old choice to the new one.
+        Eased::new(("segment", ix), on, move |t| {
+            choice(Button::new((id, ix)).small(), on, disabled, &look)
+                // The thumb is the selected segment's own fill and edge, so it
+                // always matches the segment, whatever width the grid gave it.
+                .border_1()
+                .border_color(thumb.opacity(t))
+                .bg(thumb.opacity(t))
+                .map(|b| match wrap {
+                    true => b.flex_grow(1.).h(size::SEGMENT_INNER_H),
+                    false => b.h_full(),
+                })
+                .when_some(s.icon, |b, icon| b.icon(Icon::new(icon)))
+                .label(s.label)
+                .tooltip(tip)
+                .disabled(disabled)
+                .on_click(move |_, window, cx| on_pick(ix, window, cx))
+                .into_any_element()
+        })
     });
     div()
         .id(id)
@@ -749,7 +799,8 @@ pub fn modal(
         })
         .test_support()
         .focus_trap(id, &frame);
-    div()
+    let shade = Motion::Reveal.duration(cx.reduce_motion());
+    let backdrop = div()
         .id(SharedString::from(format!("{id}-backdrop")))
         .absolute()
         .inset_0()
@@ -766,7 +817,16 @@ pub fn modal(
             card,
             SharedString::from(format!("{id}-in")),
             cx.reduce_motion(),
-        ))
+        ));
+    if shade.is_zero() {
+        return backdrop.into_any_element();
+    }
+    backdrop
+        .with_animation(
+            SharedString::from(format!("{id}-shade")),
+            Animation::new(shade),
+            |el, t| el.bg(gpui_kit::black().opacity(0.6 * t)),
+        )
         .into_any_element()
 }
 

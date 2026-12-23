@@ -24,7 +24,7 @@ use crate::edit::{MAX_GAIN, TrackMix};
 use crate::i18n::{t, tf};
 use crate::library::format_size;
 use crate::tokens::{Look, size, space, text};
-use crate::ui::widgets::{ClipAction, error_line, favorite_icon, star_pop};
+use crate::ui::widgets::{ClipAction, enter, error_line, favorite_icon, star_pop};
 
 /// Tracks with a mute key (Alt+1 to Alt+9).
 const MUTE_KEYS: usize = 9;
@@ -34,11 +34,14 @@ const ACTION: gpui_kit::Rems = rems(1.75);
 /// A longer name is cut; its tooltip shows all of it.
 const NAME_W: gpui_kit::Rems = rems(5.);
 const PERCENT_W: gpui_kit::Rems = rems(2.5);
+/// Least width of the Share half of a save row, so both rows line up.
+const SHARE_W: gpui_kit::Rems = rems(6.);
 
 /// A section of the inspector: a line above it, its title and the buttons at
 /// the right of the title.
 pub(super) fn section(
     id: &'static str,
+    icon: Lucide,
     title: &'static str,
     actions: Option<AnyElement>,
     look: &Look,
@@ -55,7 +58,18 @@ pub(super) fn section(
             h_flex()
                 .justify_between()
                 .gap(space::SM)
-                .child(section_title(title, look).min_w_0().truncate())
+                .child(
+                    h_flex()
+                        .min_w_0()
+                        .gap(space::SM)
+                        .child(
+                            Icon::new(icon)
+                                .small()
+                                .flex_shrink_0()
+                                .text_color(look.c(|p| p.text_muted)),
+                        )
+                        .child(section_title(title, look).min_w_0().truncate()),
+                )
                 .children(actions),
         )
 }
@@ -311,7 +325,13 @@ impl Stage {
     /// "Audio Tracks": one line per track, one "All Audio" line for a
     /// single mixed track, or a note when the clip has none.
     fn render_tracks(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
-        let section = section("audio-tracks", t("Audio Tracks"), None, look);
+        let section = section(
+            "audio-tracks",
+            Lucide::AudioLines,
+            t("Audio Tracks"),
+            None,
+            look,
+        );
         let center = |id: &'static str| {
             div()
                 .id(id)
@@ -518,12 +538,21 @@ impl Stage {
             .into_any_element()
     }
 
-    /// The bottom box: the estimate, the split Save ▾ and Save & Share;
+    /// The bottom box: the estimate, Save as new and Replace original, each
+    /// with Share;
     /// the job card while a job runs.
     fn render_export_box(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
+        let reduce = cx.reduce_motion();
         let body: AnyElement = match self.clip_job() {
-            Some(job) => self.render_job(job, look, cx),
-            None => self.render_save_buttons(look, cx).into_any_element(),
+            Some(job) => {
+                let card = div().child(self.render_job(job, look, cx));
+                enter(card, "export-job-in", reduce)
+            }
+            None => enter(
+                self.render_save_buttons(look, cx),
+                "export-buttons-in",
+                reduce,
+            ),
         };
         div().flex_shrink_0().p(space::LG).child(
             v_flex()
@@ -545,8 +574,6 @@ impl Stage {
             .as_ref()
             .filter(|_| self.is_ready())
             .and_then(super::Editor::estimate);
-        let block = self.save_block();
-        let failed = matches!(self.phase, super::Phase::Failed(_));
         v_flex()
             .gap(space::SM)
             .child(
@@ -561,45 +588,80 @@ impl Stage {
                     })
                     .test_support(),
             )
-            .child(
-                h_flex()
-                    .child(
-                        Button::new("save")
-                            .outline()
-                            .flex_1()
-                            .rounded_r_none()
-                            .icon(Icon::new(Lucide::Save))
-                            .label(t("Save"))
-                            .tooltip(match block {
-                                Some(b) => tf("Save (Ctrl+S). {0}", &[&b.reason()]),
-                                None => t("Write a new file next to the clip (Ctrl+S)").to_string(),
-                            })
-                            .disabled(block.is_some())
-                            .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
-                    )
-                    .child(
-                        Button::new("save-menu")
-                            .outline()
-                            .rounded_l_none()
-                            .icon(IconName::ChevronDown)
-                            .tooltip(t("Replace Original"))
-                            .disabled(block.is_some())
-                            .on_click(cx.listener(|this, _, _, cx| this.ask_replace(cx))),
-                    ),
+            .child(self.save_row(false, look, cx))
+            .child(self.save_row(true, look, cx))
+    }
+
+    /// One way to save and, at its right, the same with sharing: as a new
+    /// file, or over the original.
+    fn save_row(&self, replace: bool, look: &Look, cx: &mut Context<Self>) -> Div {
+        let block = self.save_block();
+        let failed = matches!(self.phase, super::Phase::Failed(_));
+        let (id, icon, label, tip) = if replace {
+            (
+                "save-replace",
+                Lucide::Replace,
+                t("Replace Original"),
+                t("Write your edit over the clip. It asks first."),
             )
+        } else {
+            (
+                "save",
+                Lucide::FilePlus,
+                t("Save as new"),
+                t("Write a new file next to the clip (Ctrl+S)"),
+            )
+        };
+        // Sharing a clip as it is needs no edit; replacing it does.
+        let share_block = if replace {
+            block.map(|b| b.reason())
+        } else if self.job.is_some() {
+            Some(t("Wait until the current save, shrink or upload ends."))
+        } else {
+            (failed || !self.is_ready()).then(|| t("The clip is still opening."))
+        };
+        let share_tip = if replace {
+            t("Replace the original, then share it")
+        } else {
+            t("Save & Share (Ctrl+U)")
+        };
+        h_flex()
             .child(
-                Button::new("share")
-                    .primary()
-                    .w_full()
-                    .icon(Icon::new(Lucide::Upload))
-                    .label(t("Save & Share"))
-                    .tooltip(if self.job.is_some() {
-                        t("Wait until the current save, shrink or upload ends.")
-                    } else {
-                        t("Save & Share (Ctrl+U)")
+                Button::new(id)
+                    .outline()
+                    .flex_1()
+                    .min_w_0()
+                    .rounded_r_none()
+                    .icon(Icon::new(icon))
+                    .label(label)
+                    .tooltip(match block {
+                        Some(b) => format!("{tip}. {}", b.reason()),
+                        None => tip.to_string(),
                     })
-                    .disabled(failed || !self.is_ready() || self.job.is_some())
-                    .on_click(cx.listener(|this, _, _, cx| this.open_upload(cx))),
+                    .disabled(block.is_some())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if replace {
+                            this.ask_replace(cx)
+                        } else {
+                            this.save(cx)
+                        }
+                    })),
             )
+            .child(
+                Button::new(if replace { "share-replace" } else { "share" })
+                    .map(|b| if replace { b.outline() } else { b.primary() })
+                    .flex_shrink_0()
+                    .min_w(SHARE_W)
+                    .rounded_l_none()
+                    .icon(Icon::new(Lucide::Upload))
+                    .label(t("Share"))
+                    .tooltip(match share_block {
+                        Some(why) => format!("{share_tip}. {why}"),
+                        None => share_tip.to_string(),
+                    })
+                    .disabled(share_block.is_some())
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_save_share(replace, cx))),
+            )
+            .text_color(look.c(|p| p.text))
     }
 }
