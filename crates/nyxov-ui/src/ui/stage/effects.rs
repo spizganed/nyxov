@@ -77,7 +77,7 @@ pub(super) fn fitted_video_bounds(
     let fit = ObjectFit::Contain.get_bounds(container, size);
     // The layout made the room for this shape: no bar from rounding.
     let spare = container.size - fit.size;
-    if spare.width.max(spare.height) < px(1.5) {
+    if spare.width.max(spare.height) < px(2.5) {
         container
     } else {
         fit
