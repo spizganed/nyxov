@@ -68,25 +68,16 @@ impl Recommended {
     }
 }
 
-/// Parses a resolution cap label (such as `"1080p"`, `"1440p"`, `"4k"`,
-/// `"2160p"`) into a 16:9 `(width, height)` bounding box.
+/// Parses a resolution cap label (such as `"1080p"`, `"1440p"`, `"4k"`) into
+/// the largest `(width, height)`. The label is the height: an ultrawide
+/// picture keeps its width, up to the 4096 that every H.264 encoder takes.
 pub fn parse_max_resolution(spec: &str) -> Option<(u32, u32)> {
     let s = spec.trim().to_ascii_lowercase();
-    match s.as_str() {
-        "720p" => Some((1280, 720)),
-        "1080p" => Some((1920, 1080)),
-        "1440p" => Some((2560, 1440)),
-        "4k" | "2160p" => Some((3840, 2160)),
-        _ => {
-            let h = s.strip_suffix('p')?.parse::<u32>().ok()?;
-            if h < 2 {
-                return None;
-            }
-            let h = h & !1;
-            let w = ((u64::from(h) * 16) / 9) as u32 & !1;
-            Some((w.max(2), h))
-        }
-    }
+    let h = match s.as_str() {
+        "4k" => 2160,
+        _ => s.strip_suffix('p')?.parse::<u32>().ok()? & !1,
+    };
+    (h >= 2).then_some((h.max(4096), h))
 }
 
 /// Caps `(width, height)` to fit inside `(max_w, max_h)`, keeping aspect
@@ -319,15 +310,24 @@ mod tests {
 
     #[test]
     fn parses_max_resolution_labels() {
-        assert_eq!(parse_max_resolution("720p"), Some((1280, 720)));
-        assert_eq!(parse_max_resolution("1080p"), Some((1920, 1080)));
-        assert_eq!(parse_max_resolution("1440p"), Some((2560, 1440)));
-        assert_eq!(parse_max_resolution("4k"), Some((3840, 2160)));
-        assert_eq!(parse_max_resolution("4K"), Some((3840, 2160)));
-        assert_eq!(parse_max_resolution("2160p"), Some((3840, 2160)));
-        assert_eq!(parse_max_resolution("900p"), Some((1600, 900)));
+        assert_eq!(parse_max_resolution("720p"), Some((4096, 720)));
+        assert_eq!(parse_max_resolution("1080p"), Some((4096, 1080)));
+        assert_eq!(parse_max_resolution("1440p"), Some((4096, 1440)));
+        assert_eq!(parse_max_resolution("4k"), Some((4096, 2160)));
+        assert_eq!(parse_max_resolution("4K"), Some((4096, 2160)));
+        assert_eq!(parse_max_resolution("2160p"), Some((4096, 2160)));
+        assert_eq!(parse_max_resolution("900p"), Some((4096, 900)));
         assert_eq!(parse_max_resolution(""), None);
         assert_eq!(parse_max_resolution("bogus"), None);
+        let cap = |w, h| {
+            let (mw, mh) = parse_max_resolution("1440p").unwrap();
+            cap_resolution(w, h, mw, mh)
+        };
+        assert_eq!(cap(3840, 2160), (2560, 1440));
+        assert_eq!(cap(2160, 3840), (1440, 2560));
+        // Ultrawide keeps its size, a double-wide monitor fits the encoder.
+        assert_eq!(cap(3440, 1440), (3440, 1440));
+        assert_eq!(cap(5120, 1440), (4096, 1152));
     }
 
     #[test]
