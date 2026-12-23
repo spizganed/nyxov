@@ -2,6 +2,7 @@
 //! start only (no `config.toml` yet); Settings can open it again with the
 //! current config. The theme toggle in its header applies at once.
 
+use crate::assets::Lucide;
 use gpui_kit::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::spinner::Spinner;
@@ -230,7 +231,7 @@ impl Setup {
         let on = self.draft.audio_split;
         let default = nyxov_core::Config::default().audio_split;
         setting_row(
-            t("Split app audio into separate tracks"),
+            (Lucide::Split, t("Split app audio into separate tracks")),
             Some(
                 t("Each app that plays sound gets its own track, plus All and Mic, so you can mute one later.")
                     .into(),

@@ -20,6 +20,7 @@ use gpui_kit::{
 };
 use nyxov_core::config::{Config, config_path};
 
+use crate::assets::Lucide;
 use crate::i18n::t;
 use crate::setup::Session;
 
@@ -263,6 +264,7 @@ pub struct Shortcut {
     /// The `ui.toml` id.
     pub id: &'static str,
     pub label: fn() -> &'static str,
+    pub icon: Lucide,
     /// The default key in the GPUI form (`ctrl-s`).
     pub key: &'static str,
     action: fn() -> Box<dyn gpui_kit::Action>,
@@ -277,6 +279,7 @@ impl Shortcut {
 
 const fn sc(
     id: &'static str,
+    icon: Lucide,
     label: fn() -> &'static str,
     key: &'static str,
     action: fn() -> Box<dyn gpui_kit::Action>,
@@ -284,6 +287,7 @@ const fn sc(
     Shortcut {
         id,
         label,
+        icon,
         key,
         action,
     }
@@ -291,21 +295,21 @@ const fn sc(
 
 #[rustfmt::skip]
 pub static SHORTCUTS: [Shortcut; 15] = [
-    sc("play", || t("Play / Pause"), "space", || Box::new(TogglePlay)),
-    sc("seek-back", || t("Seek back"), "left", || Box::new(SeekBack)),
-    sc("seek-forward", || t("Seek forward"), "right", || Box::new(SeekForward)),
-    sc("set-in", || t("Set In"), "i", || Box::new(SetIn)),
-    sc("set-out", || t("Set Out"), "o", || Box::new(SetOut)),
-    sc("split", || t("Split clip"), "s", || Box::new(SplitAtPlayhead)),
-    sc("prev-marker", || t("Previous marker"), "shift-n", || Box::new(PrevMarker)),
-    sc("next-marker", || t("Next marker"), "n", || Box::new(NextMarker)),
-    sc("undo", || t("Undo"), "ctrl-z", || Box::new(UndoTrim)),
-    sc("redo", || t("Redo"), "ctrl-shift-z", || Box::new(RedoTrim)),
-    sc("save", || t("Save clip"), "ctrl-s", || Box::new(SaveClip)),
-    sc("share", || t("Save & Share"), "ctrl-u", || Box::new(OpenUpload)),
-    sc("format", || t("Toggle format"), "shift-f", || Box::new(ToggleFormat)),
-    sc("cancel", || t("Cancel job"), "escape", || Box::new(Dismiss)),
-    sc("help", || t("Shortcuts help"), "?", || Box::new(ShowHelp)),
+    sc("play", Lucide::Play, || t("Play / Pause"), "space", || Box::new(TogglePlay)),
+    sc("seek-back", Lucide::Rewind, || t("Seek back"), "left", || Box::new(SeekBack)),
+    sc("seek-forward", Lucide::FastForward, || t("Seek forward"), "right", || Box::new(SeekForward)),
+    sc("set-in", Lucide::ArrowRightToLine, || t("Set In"), "i", || Box::new(SetIn)),
+    sc("set-out", Lucide::ArrowLeftToLine, || t("Set Out"), "o", || Box::new(SetOut)),
+    sc("split", Lucide::Scissors, || t("Split clip"), "s", || Box::new(SplitAtPlayhead)),
+    sc("prev-marker", Lucide::ChevronsLeft, || t("Previous marker"), "shift-n", || Box::new(PrevMarker)),
+    sc("next-marker", Lucide::ChevronsRight, || t("Next marker"), "n", || Box::new(NextMarker)),
+    sc("undo", Lucide::Undo2, || t("Undo"), "ctrl-z", || Box::new(UndoTrim)),
+    sc("redo", Lucide::Redo2, || t("Redo"), "ctrl-shift-z", || Box::new(RedoTrim)),
+    sc("save", Lucide::Save, || t("Save clip"), "ctrl-s", || Box::new(SaveClip)),
+    sc("share", Lucide::Share2, || t("Save & Share"), "ctrl-u", || Box::new(OpenUpload)),
+    sc("format", Lucide::FilePlay, || t("Toggle format"), "shift-f", || Box::new(ToggleFormat)),
+    sc("cancel", Lucide::CircleX, || t("Cancel job"), "escape", || Box::new(Dismiss)),
+    sc("help", Lucide::CircleQuestionMark, || t("Shortcuts help"), "?", || Box::new(ShowHelp)),
 ];
 
 /// Register keys. The window content handles the actions. `shortcuts`

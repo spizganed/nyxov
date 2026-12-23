@@ -242,7 +242,7 @@ enum Running {
     Ready(Vec<RunningApp>),
 }
 
-/// Output of `nyxov doctor` in Settings › System & About.
+/// Output of `nyxov doctor` in Settings › Troubleshooting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Diagnostics {
     Idle,
@@ -251,7 +251,7 @@ pub(super) enum Diagnostics {
     Failed(String),
 }
 
-/// The number fields of the Advanced drawer of Recording.
+/// The number fields of Settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Num {
     Quality,
@@ -282,14 +282,6 @@ impl Num {
         Self::DeleteGb,
     ];
 
-    /// True for the fields in the Advanced drawer.
-    fn advanced(self) -> bool {
-        !matches!(
-            self,
-            Self::Buffer | Self::Fps | Self::SaveLast | Self::DeleteDays | Self::DeleteGb
-        )
-    }
-
     /// Read the field text. Empty means "use the profile value".
     fn parse(self, text: &str) -> Result<Option<u32>, String> {
         if self != Self::Buffer {
@@ -305,6 +297,28 @@ impl Num {
             _ => Err(crate::i18n::t("Enter 5 s to 60 min as seconds (90) or minutes and seconds (1:30), or leave it empty.").into()),
         }
     }
+
+    /// What one press of the minus or plus button changes.
+    fn step(self) -> u32 {
+        match self {
+            Self::Bitrate => 1000,
+            Self::DeleteGb | Self::Fps => 10,
+            Self::Buffer | Self::SaveLast => 5,
+            _ => 1,
+        }
+    }
+
+    /// The next value from `v`, on a multiple of the step.
+    fn stepped(self, v: u32, up: bool) -> u32 {
+        let (step, (lo, hi)) = (self.step(), self.range());
+        let next = if up {
+            (v / step + 1) * step
+        } else {
+            (v.div_ceil(step).saturating_sub(1)) * step
+        };
+        next.clamp(lo, hi)
+    }
+
     fn range(self) -> (u32, u32) {
         match self {
             Self::Quality => setup::QUALITY_RANGE,
@@ -455,8 +469,12 @@ pub struct Setup {
     recording_key: Option<KeyTarget>,
     key_error: Option<&'static str>,
     key_focus: FocusHandle,
+    key_blur: Option<gpui_kit::Subscription>,
     cue_error: Option<String>,
     diagnostics: Diagnostics,
+    /// The self-check of the Troubleshooting page.
+    selfcheck: Diagnostics,
+    selfcheck_task: Option<gpui_kit::Task<()>>,
     diagnostics_copied: bool,
     diagnostics_saved: Option<String>,
     diagnostics_busy: bool,
@@ -470,10 +488,6 @@ pub struct Setup {
     #[cfg_attr(windows, allow(dead_code))]
     uninstall_error: Option<String>,
     save_error: Option<String>,
-    /// The Advanced Encoder drawer is open.
-    advanced: bool,
-    /// The Troubleshooting group is open.
-    troubleshooting: bool,
     /// Counter that keys the reveal of the step or category body.
     page_seq: usize,
     /// The wizard went to an earlier step: its card slides in from the left.
@@ -587,8 +601,11 @@ impl Setup {
             recording_key: None,
             key_error: None,
             key_focus: cx.focus_handle(),
+            key_blur: None,
             cue_error: None,
             diagnostics: Diagnostics::Idle,
+            selfcheck: Diagnostics::Idle,
+            selfcheck_task: None,
             diagnostics_copied: false,
             diagnostics_saved: None,
             diagnostics_busy: false,
@@ -599,8 +616,6 @@ impl Setup {
             cleanup_task: None,
             uninstall_error: None,
             save_error: None,
-            advanced: false,
-            troubleshooting: false,
             page_seq: 0,
             page_back: false,
             detect_look,
@@ -912,24 +927,18 @@ impl Setup {
     /// is bad.
     fn validate(&mut self, cx: &mut Context<Self>) -> bool {
         let mut ok = true;
-        let mut hidden = false;
-        for (num, f) in &mut self.inputs.nums {
+        for (_, f) in &mut self.inputs.nums {
             if f.error.is_some() {
                 f.shown = true;
                 ok = false;
-                hidden |= num.advanced();
             }
         }
         for key in DEBUG_TEXT {
             if self.debug_text_error(key).is_some() {
                 ok = false;
-                self.troubleshooting = true;
             }
         }
         if !ok {
-            if hidden {
-                self.advanced = true;
-            }
             self.save_error =
                 Some(crate::i18n::t("A field has a bad value. Fix it, then save again.").into());
             cx.notify();
@@ -1041,6 +1050,15 @@ mod tests {
     #[test]
     fn an_empty_short_clip_length_is_the_default() {
         let mut c = Config::default();
+        assert_eq!(Num::SaveLast.stepped(30, true), 35);
+        assert_eq!(Num::SaveLast.stepped(33, true), 35);
+        assert_eq!(Num::SaveLast.stepped(33, false), 30);
+        assert_eq!(
+            Num::SaveLast.stepped(1, false),
+            5.min(Num::SaveLast.range().0)
+        );
+        assert_eq!(Num::DeleteDays.stepped(1, false), 1);
+        assert_eq!(Num::Fps.stepped(240, true), Num::Fps.range().1);
         assert!(Num::SaveLast.parse("0").is_err());
         Num::SaveLast.set(&mut c, Num::SaveLast.parse("12").unwrap());
         assert_eq!(c.hotkey.save_last_seconds, 12);

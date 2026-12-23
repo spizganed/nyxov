@@ -130,7 +130,7 @@ impl Setup {
         let on = self.draft.record_mic;
         let default = Config::default().record_mic;
         setting_row(
-            t("Record microphone"),
+            (Lucide::Mic, t("Record microphone")),
             Some(t("Off: no Mic track and the microphone is not opened.").into()),
             self.with_revert(
                 switch("record-mic", t("Record microphone"), on)
@@ -157,7 +157,7 @@ impl Setup {
         let on = self.draft.mic_noise_suppression;
         let default = Config::default().mic_noise_suppression;
         setting_row(
-            t("Mic noise suppression"),
+            (Lucide::AudioWaveform, t("Mic noise suppression")),
             Some(t("Reduce background noise on the microphone (RNNoise).").into()),
             self.with_revert(
                 switch("mic-noise-suppression", t("Mic noise suppression"), on)
@@ -247,7 +247,7 @@ impl Setup {
                 .into_any_element(),
         };
         setting_block(
-            t("Microphone"),
+            (Lucide::Headset, t("Microphone")),
             // Windows has no public way to switch the default microphone.
             Some(if cfg!(windows) {
                 t("The Mic track records the Windows default microphone. Change it in the Windows sound settings.").into()

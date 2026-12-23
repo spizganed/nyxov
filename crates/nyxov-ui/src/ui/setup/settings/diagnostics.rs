@@ -1,6 +1,7 @@
 //! Settings rows for troubleshooting and diagnostics.
 
 use super::*;
+use crate::daemon::CheckMark;
 
 impl Setup {
     /// A `[debug]` switch. The default position clears the key.
@@ -8,7 +9,7 @@ impl Setup {
     fn debug_switch(
         &self,
         id: &'static str,
-        title: &'static str,
+        (icon, title): (Lucide, &'static str),
         desc: &'static str,
         on: bool,
         set: fn(&mut nyxov_core::config::DebugConfig, bool),
@@ -22,7 +23,7 @@ impl Setup {
             this.edit(cx, |c| set(&mut c.debug, on));
         }));
         setting_row(
-            title,
+            (icon, title),
             Some(desc.into()),
             self.with_revert(
                 switch,
@@ -52,14 +53,8 @@ impl Setup {
         bad.then_some(t("Use key=value, separated by commas."))
     }
 
-    /// The collapsed Troubleshooting group: the `[debug]` table and the
-    /// debug report.
-    pub(super) fn troubleshooting_rows(
-        &self,
-        look: &Look,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let open = self.troubleshooting;
+    /// The `[debug]` table.
+    pub(super) fn debug_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let d = &self.draft.debug;
         let entity = cx.entity();
         let levels = ["error", "warn", "info", "debug", "trace"];
@@ -98,7 +93,7 @@ impl Setup {
         }
         rows.push(
             setting_row(
-                t("Log detail"),
+                (Lucide::ScrollText, t("Log detail")),
                 Some(t("More detail fills the log faster.").into()),
                 level,
                 look,
@@ -134,7 +129,7 @@ impl Setup {
             );
             rows.push(
                 setting_row(
-                    t("Capture method"),
+                    (Lucide::Camera, t("Capture method")),
                     Some(t("Windows only.").into()),
                     capture,
                     look,
@@ -144,7 +139,7 @@ impl Setup {
         }
         rows.push(self.debug_switch(
             "debug-gpu-frames",
-            t("Keep frames on the GPU"),
+            (Lucide::Cpu, t("Keep frames on the GPU")),
             t("Off copies every frame through the CPU."),
             d.gpu_frames.unwrap_or(true),
             |d, on| d.gpu_frames = (!on).then_some(false),
@@ -155,7 +150,7 @@ impl Setup {
         ));
         rows.push(self.debug_switch(
             "debug-nv12",
-            t("Convert to NV12 on the GPU"),
+            (Lucide::Repeat, t("Convert to NV12 on the GPU")),
             t("Off uses more video memory."),
             d.nv12.unwrap_or(true),
             |d, on| d.nv12 = (!on).then_some(false),
@@ -167,17 +162,17 @@ impl Setup {
         for (key, title, desc) in [
             (
                 "nvenc",
-                t("Encoder options"),
+                (Lucide::SlidersHorizontal, t("Encoder options")),
                 t("key=value list for the encoder."),
             ),
             (
                 "opus",
-                t("Audio codec options"),
+                (Lucide::AudioLines, t("Audio codec options")),
                 t("key=value list for Opus."),
             ),
             (
                 "prio",
-                t("Thread priority"),
+                (Lucide::ListOrdered, t("Thread priority")),
                 t("For example capture=-5,encode=-5."),
             ),
         ] {
@@ -195,7 +190,7 @@ impl Setup {
                 .gap(space::XS)
                 .child(
                     div()
-                        .w(size::SEGMENT_WIDE_W)
+                        .w(size::DEBUG_TEXT_W)
                         .child(Input::new(input).id(SharedString::from(format!("debug-{key}")))),
                 )
                 .when_some(error, |el, e| {
@@ -223,59 +218,112 @@ impl Setup {
             );
             rows.push(setting_row(title, Some(desc.into()), control, look).into_any_element());
         }
-        rows.push(
-            h_flex()
-                .flex_wrap()
-                .gap(space::SM)
-                .child(
-                    Button::new("copy-debug-report")
-                        .outline()
-                        .icon(IconName::Copy)
-                        .label(if self.diagnostics_copied {
-                            t("Copied")
-                        } else {
-                            t("Copy debug report")
-                        })
-                        .tooltip(t(
-                            "Copy the full report (logs, config, GPU, newest clip) to the clipboard",
-                        ))
-                        .disabled(self.diagnostics_busy)
-                        .on_click(cx.listener(|this, _, _, cx| this.export_report(false, cx))),
-                )
-                .when_some(self.diagnostics_error.clone(), |el, e| {
-                    el.child(error_line("debug-report-error", e, look))
-                })
-                .into_any_element(),
-        );
-        vec![
-            h_flex()
-                .child(
-                    Button::new("troubleshooting-toggle")
-                        .ghost()
-                        .small()
-                        .icon(if open {
-                            IconName::ChevronDown
-                        } else {
-                            IconName::ChevronRight
-                        })
-                        .label(t("Troubleshooting"))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.troubleshooting = !open;
-                            cx.notify();
-                        })),
-                )
-                .into_any_element(),
-            Collapsible::new()
-                .motion_id("troubleshooting-drawer")
-                .open(open)
-                .content(
+        rows
+    }
+
+    /// The self-check: a button, then one line for each check.
+    pub(super) fn selfcheck_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let running = self.selfcheck == Diagnostics::Running;
+        let start = h_flex()
+            .gap(space::MD)
+            .child(
+                Button::new("run-selfcheck")
+                    .primary()
+                    .icon(Icon::new(Lucide::HeartPulse))
+                    .label(if running {
+                        t("Testing…")
+                    } else {
+                        t("Test everything")
+                    })
+                    .loading(running)
+                    .disabled(running)
+                    .on_click(cx.listener(|this, _, _, cx| this.run_selfcheck(cx))),
+            )
+            .child(
+                div().flex_1().min_w_0().child(note(
+                    t(
+                        "Saves a short test clip and recording, then removes them. You may hear a sound.",
+                    ),
+                    look,
+                )),
+            );
+        let mut rows = vec![start.into_any_element()];
+        match &self.selfcheck {
+            Diagnostics::Idle | Diagnostics::Running => {}
+            Diagnostics::Failed(e) => {
+                rows.push(error_line("selfcheck-error", e.clone(), look).into_any_element())
+            }
+            Diagnostics::Ready(output) => {
+                let lines = crate::daemon::check_lines(output);
+                if lines.is_empty() {
+                    rows.push(note(output.clone(), look).into_any_element());
+                }
+                rows.push(
                     v_flex()
-                        .id("troubleshooting-body")
+                        .id("selfcheck-lines")
                         .w_full()
-                        .gap(space::MD)
-                        .children(rows)
-                        .test_support(),
-                )
+                        .gap(space::SM)
+                        .children(
+                            lines
+                                .into_iter()
+                                .map(|(mark, name, text)| check_line(mark, name, text, look)),
+                        )
+                        .test_support()
+                        .into_any_element(),
+                );
+            }
+        }
+        rows
+    }
+
+    /// The setup wizard, the reset and, for an AppImage, the uninstall.
+    pub(super) fn maintenance_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        #[allow(unused_mut)]
+        let mut maintenance = h_flex()
+            .flex_wrap()
+            .gap(space::SM)
+            .child(
+                Button::new("run-wizard")
+                    .outline()
+                    .icon(Icon::new(Lucide::Rocket))
+                    .label(t("Run setup wizard again"))
+                    .tooltip(t("Open the first-launch setup with your current settings"))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(SetupEvent::RunWizard))),
+            )
+            .child(
+                Button::new("reset-all")
+                    .outline()
+                    .border_color(look.c(|p| p.danger_text))
+                    .text_color(look.c(|p| p.danger_text))
+                    .icon(Icon::new(Lucide::RotateCcw))
+                    .label(t("Reset all settings"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.confirm = Some(Confirm::ResetAll);
+                        cx.notify();
+                    })),
+            );
+        #[cfg(not(target_os = "windows"))]
+        if let update::InstallKind::AppImage(image) = &self.opts.install {
+            let image = image.clone();
+            maintenance = maintenance.child(
+                Button::new("uninstall")
+                    .danger()
+                    .label(t("Remove Nyxov from this PC"))
+                    .tooltip(t(
+                        "Deletes the Nyxov app, menu shortcut and login startup entry. Your clips and \
+                         settings stay.",
+                    ))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.confirm = Some(Confirm::Uninstall(image.clone()));
+                        cx.notify();
+                    })),
+            );
+        }
+        vec![
+            maintenance
+                .when_some(self.uninstall_error.clone(), |el, e| {
+                    el.child(error_line("uninstall-error", e, look))
+                })
                 .into_any_element(),
         ]
     }
@@ -295,22 +343,36 @@ impl Setup {
             Diagnostics::Failed(e) => {
                 error_line("diagnostics-error", e.clone(), look).into_any_element()
             }
-            Diagnostics::Ready(output) => v_flex()
-                .w_full()
-                .child("$ nyxov doctor env")
-                .children(strip_markdown_fences(output).lines().map(|line| {
-                    div().child(if line.is_empty() {
-                        " ".to_string()
-                    } else {
-                        line.to_string()
-                    })
-                }))
-                .into_any_element(),
+            Diagnostics::Ready(output) => {
+                let (checks, facts) = crate::daemon::env_lines(strip_markdown_fences(output));
+                v_flex()
+                    .w_full()
+                    .gap(space::SM)
+                    .children(
+                        checks
+                            .into_iter()
+                            .map(|(mark, text)| check_line(mark, String::new(), text, look)),
+                    )
+                    .children(facts.into_iter().map(|(name, value)| {
+                        h_flex()
+                            .items_start()
+                            .gap(space::MD)
+                            .child(
+                                div()
+                                    .w(size::FACT_NAME_W)
+                                    .flex_shrink_0()
+                                    .text_color(look.c(|p| p.text_muted))
+                                    .child(name),
+                            )
+                            .child(div().flex_1().min_w_0().child(value))
+                    }))
+                    .into_any_element()
+            }
         };
         let doctor = div()
             .id("diagnostics-output")
             .w_full()
-            .max_h(gpui_kit::rems(12.))
+            .max_h(size::PICKER_H)
             .overflow_y_scroll()
             .p(space::MD)
             .bg(look.c(|p| p.canvas))
@@ -328,6 +390,7 @@ impl Setup {
             .child(
                 Button::new("run-diagnostics")
                     .outline()
+                    .icon(Icon::new(Lucide::RefreshCw))
                     .label(t("Re-run doctor"))
                     .tooltip(t(
                         "Run nyxov doctor to inspect GPU, capture, audio and recorder health",
@@ -353,6 +416,7 @@ impl Setup {
             .child(
                 Button::new("save-report")
                     .outline()
+                    .icon(Icon::new(Lucide::Save))
                     .label(t("Save report"))
                     .tooltip(t("Save the full report as a text file next to your clips"))
                     .disabled(self.diagnostics_busy)
@@ -366,45 +430,6 @@ impl Setup {
                     .tooltip(nyxov_core::config::state_dir().display().to_string())
                     .on_click(cx.listener(|this, _, _, cx| this.open_logs_folder(cx))),
             );
-        #[allow(unused_mut)]
-        let mut maintenance = h_flex()
-            .flex_wrap()
-            .gap(space::SM)
-            .child(
-                Button::new("run-wizard")
-                    .outline()
-                    .label(t("Run setup wizard again"))
-                    .tooltip(t("Open the first-launch setup with your current settings"))
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(SetupEvent::RunWizard))),
-            )
-            .child(
-                Button::new("reset-all")
-                    .outline()
-                    .border_color(look.c(|p| p.danger_text))
-                    .text_color(look.c(|p| p.danger_text))
-                    .label(t("Reset all settings"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.confirm = Some(Confirm::ResetAll);
-                        cx.notify();
-                    })),
-            );
-        #[cfg(not(target_os = "windows"))]
-        if let update::InstallKind::AppImage(image) = &self.opts.install {
-            let image = image.clone();
-            maintenance = maintenance.child(
-                Button::new("uninstall")
-                    .danger()
-                    .label(t("Remove Nyxov from this PC"))
-                    .tooltip(t(
-                        "Deletes the Nyxov app, menu shortcut and login startup entry. Your clips and \
-                         settings stay.",
-                    ))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.confirm = Some(Confirm::Uninstall(image.clone()));
-                        cx.notify();
-                    })),
-            );
-        }
         vec![
             doctor.into_any_element(),
             tools
@@ -415,16 +440,38 @@ impl Setup {
                     el.child(note(m, look))
                 })
                 .into_any_element(),
-            div()
-                .w_full()
-                .h(size::HAIRLINE)
-                .bg(look.c(|p| p.border))
-                .into_any_element(),
-            maintenance
-                .when_some(self.uninstall_error.clone(), |el, e| {
-                    el.child(error_line("uninstall-error", e, look))
-                })
-                .into_any_element(),
         ]
     }
+}
+
+/// One result: a mark in its colour, the name and the text.
+fn check_line(mark: CheckMark, name: String, text: String, look: &Look) -> impl IntoElement {
+    let (icon, color) = match mark {
+        CheckMark::Ok => (Lucide::CircleCheck, look.c(|p| p.recommended)),
+        CheckMark::Note => (Lucide::Info, look.c(|p| p.warning)),
+        CheckMark::Skip => (Lucide::CircleMinus, look.c(|p| p.text_muted)),
+        CheckMark::Fail => (Lucide::CircleX, look.c(|p| p.danger_text)),
+    };
+    h_flex()
+        .items_start()
+        .gap(space::SM)
+        .text_size(text::DETAIL)
+        .child(Icon::new(icon).small().text_color(color))
+        .when(!name.is_empty(), |el| {
+            el.child(
+                div()
+                    .w(size::CHECK_NAME_W)
+                    .flex_shrink_0()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(look.c(|p| p.text))
+                    .child(name),
+            )
+        })
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_color(look.c(|p| p.text_muted))
+                .child(text),
+        )
 }

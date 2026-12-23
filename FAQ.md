@@ -332,7 +332,7 @@ The downloads include our own build of FFmpeg, which is under the GPL. Its licen
 
 ### How do I report a bug?
 
-Open Settings > System & About, press **Copy report** and paste it into a [GitHub issue](https://github.com/spizganed/nyxov/issues). The report hides your home path and user name.
+Open Settings > Troubleshooting, press **Copy report** and paste it into a [GitHub issue](https://github.com/spizganed/nyxov/issues). The report hides your home path and user name.
 
 If the app does not open, run `nyxov doctor report` in a terminal. It gives you the same report.
 
@@ -340,7 +340,7 @@ If your clips are too large, look wrong or do not play, run `nyxov doctor` too a
 
 If we ask for more detail (not tested yet on every system):
 
-1. Open Settings > Capture & Video > **Troubleshooting** and raise **Log detail**.
+1. Open Settings > **Troubleshooting** and raise **Log detail**.
 2. Make the problem happen again.
 3. Press **Copy debug report**.
 4. Reset the switches with the arrow next to each one. They can make recording slower or fail.

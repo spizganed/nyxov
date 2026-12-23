@@ -11,7 +11,6 @@ mod recording;
 
 use gpui_kit::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::collapsible::Collapsible;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
@@ -84,7 +83,7 @@ fn card(
     v_flex()
         .id(id)
         .w_full()
-        .gap(space::MD)
+        .gap(space::SM)
         .p(space::LG)
         .bg(look.c(|p| p.panel))
         .border_1()
@@ -93,7 +92,16 @@ fn card(
         .child(
             h_flex()
                 .gap(space::SM)
-                .child(icon.into().text_color(look.accent()))
+                .pb(space::XS)
+                .child(
+                    h_flex()
+                        .size(size::CARD_ICON)
+                        .flex_shrink_0()
+                        .justify_center()
+                        .rounded(size::RADIUS)
+                        .bg(look.accent().opacity(0.14))
+                        .child(icon.into().text_color(look.accent())),
+                )
                 .child(
                     div()
                         .text_size(text::TITLE)
@@ -102,7 +110,13 @@ fn card(
                         .child(title),
                 ),
         )
-        .children(rows)
+        .children(rows.into_iter().flat_map(|row| {
+            let line = div()
+                .w_full()
+                .h(size::HAIRLINE)
+                .bg(look.c(|p| p.border).opacity(0.45));
+            [line.into_any_element(), row]
+        }))
         .test_support()
         .into_any_element()
 }
@@ -222,6 +236,7 @@ impl Setup {
     fn right_cards(category: Category) -> &'static [usize] {
         match category {
             Category::Audio => &[1, 2],
+            Category::Capture => &[1, 3],
             _ => &[1],
         }
     }
@@ -255,6 +270,13 @@ impl Setup {
                     Lucide::Cpu,
                     t("Graphics Card (GPU)"),
                     self.gpu_rows(look, cx),
+                    look,
+                ),
+                card(
+                    "advanced-card",
+                    Lucide::SlidersHorizontal,
+                    t("Advanced video settings"),
+                    self.recording_advanced(look, cx),
                     look,
                 ),
             ],
@@ -358,20 +380,43 @@ impl Setup {
                     look,
                 ),
             ],
+            Category::Troubleshooting => vec![
+                card(
+                    "selfcheck-card",
+                    Lucide::HeartPulse,
+                    t("Self-check"),
+                    self.selfcheck_rows(look, cx),
+                    look,
+                ),
+                card(
+                    "diagnostics-card",
+                    Lucide::ClipboardList,
+                    t("System report"),
+                    self.diagnostics_rows(look, cx),
+                    look,
+                ),
+                card(
+                    "debug-card",
+                    Lucide::Bug,
+                    t("Debug options"),
+                    self.debug_rows(look, cx),
+                    look,
+                ),
+            ],
             Category::System => {
                 let mut cards = vec![
-                    card(
-                        "diagnostics-card",
-                        Lucide::HeartPulse,
-                        t("Diagnostics & Maintenance"),
-                        self.diagnostics_rows(look, cx),
-                        look,
-                    ),
                     card(
                         "about-card",
                         Lucide::Info,
                         t("About Nyxov"),
                         self.about_rows(look, cx),
+                        look,
+                    ),
+                    card(
+                        "maintenance-card",
+                        Lucide::Wrench,
+                        t("Maintenance"),
+                        self.maintenance_rows(look, cx),
                         look,
                     ),
                 ];
@@ -396,6 +441,7 @@ impl Setup {
             Category::Hotkeys => Icon::new(Lucide::Keyboard),
             Category::Notify => Icon::new(Lucide::BellRing),
             Category::App => Icon::new(IconName::Palette),
+            Category::Troubleshooting => Icon::new(Lucide::HeartPulse),
             Category::System => Icon::new(IconName::Info),
         }
     }
@@ -419,8 +465,8 @@ impl Setup {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        // The doctor box runs on the first open of System & About.
-        if category == Category::System
+        // The doctor box runs on the first open of its page.
+        if category == Category::Troubleshooting
             && self.opts.background
             && self.diagnostics == Diagnostics::Idle
         {

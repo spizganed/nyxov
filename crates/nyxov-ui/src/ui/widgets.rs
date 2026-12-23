@@ -19,6 +19,7 @@ use gpui_kit::{
     SharedString, Stateful, Styled, Window, div, point, px, rems, transparent_black,
 };
 
+use crate::assets::Lucide;
 use crate::assets::{PENCIL, TRASH};
 use crate::i18n::{t, tf};
 use crate::tokens::{Look, Motion, UiScale, size, space, text};
@@ -202,6 +203,7 @@ pub struct Segment {
     pub tooltip: SharedString,
     /// The reason when the choice cannot work.
     pub disabled: Option<SharedString>,
+    pub icon: Option<Lucide>,
 }
 
 impl Segment {
@@ -210,7 +212,13 @@ impl Segment {
             label: label.into(),
             tooltip: tooltip.into(),
             disabled: None,
+            icon: None,
         }
+    }
+
+    pub fn icon(mut self, icon: Lucide) -> Self {
+        self.icon = Some(icon);
+        self
     }
 
     pub fn disabled_because(mut self, reason: Option<impl Into<SharedString>>) -> Self {
@@ -272,6 +280,7 @@ pub fn segmented(
                 true => b.flex_grow(1.).h(size::SEGMENT_INNER_H),
                 false => b.h_full(),
             })
+            .when_some(s.icon, |b, icon| b.icon(Icon::new(icon)))
             .label(s.label)
             .tooltip(tip)
             .disabled(disabled)
@@ -297,11 +306,35 @@ pub fn segmented(
         .children(buttons)
 }
 
+/// The title of a settings row, with the icon that helps to find it.
+pub struct RowTitle {
+    icon: Option<Lucide>,
+    text: SharedString,
+}
+
+impl From<&'static str> for RowTitle {
+    fn from(text: &'static str) -> Self {
+        Self {
+            icon: None,
+            text: text.into(),
+        }
+    }
+}
+
+impl From<(Lucide, &'static str)> for RowTitle {
+    fn from((icon, text): (Lucide, &'static str)) -> Self {
+        Self {
+            icon: Some(icon),
+            text: text.into(),
+        }
+    }
+}
+
 /// A settings row: a medium title on the left,
 /// the control at the right edge. The description is the tooltip of the
 /// title, with an info icon.
 pub fn setting_row(
-    title: impl Into<SharedString>,
+    title: impl Into<RowTitle>,
     desc: Option<SharedString>,
     control: impl IntoElement,
     look: &Look,
@@ -311,7 +344,7 @@ pub fn setting_row(
 
 /// A `setting_row` whose description shows as text: a warning or a state.
 pub fn setting_row_open(
-    title: impl Into<SharedString>,
+    title: impl Into<RowTitle>,
     desc: impl Into<SharedString>,
     control: impl IntoElement,
     look: &Look,
@@ -345,7 +378,7 @@ fn row(label: Div, control: impl IntoElement) -> Div {
 /// A settings row with a wide body (a list, an editor): the title and the
 /// description, then the body below them.
 pub fn setting_block(
-    title: impl Into<SharedString>,
+    title: impl Into<RowTitle>,
     desc: Option<SharedString>,
     body: impl IntoElement,
     look: &Look,
@@ -363,12 +396,12 @@ pub fn setting_block(
 }
 
 fn setting_label(
-    title: impl Into<SharedString>,
+    title: impl Into<RowTitle>,
     desc: Option<SharedString>,
     fold: bool,
     look: &Look,
 ) -> Div {
-    let title = title.into();
+    let RowTitle { icon, text: title } = title.into();
     let (info, desc) = if fold { (desc, None) } else { (None, desc) };
     gpui_kit::component::v_flex()
         .min_w_0()
@@ -377,10 +410,13 @@ fn setting_label(
         .child(
             h_flex()
                 .id(title.clone())
-                .gap(space::XS)
+                .gap(space::SM)
                 .text_size(text::BODY)
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(look.c(|p| p.text))
+                .when_some(icon, |el, icon| {
+                    el.child(Icon::new(icon).small().text_color(look.c(|p| p.text_muted)))
+                })
                 .child(title)
                 .when_some(info, |el, info| {
                     el.child(

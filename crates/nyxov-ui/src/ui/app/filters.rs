@@ -20,23 +20,26 @@ struct FacetRow {
     label: SharedString,
     count: Option<usize>,
     on: bool,
-    toggle: Rc<dyn Fn(&mut LibraryFilters)>,
+    /// A pick that replaces the last one closes the menu.
+    closes: bool,
+    pick: Rc<dyn Fn(&mut LibraryFilters)>,
 }
 
 impl FacetRow {
-    /// One row for each value of a group. A click adds or removes the value.
-    fn group<T: Copy + Ord + 'static>(
+    /// One row for each value of a group that takes one value.
+    fn one_of<T: Copy + PartialEq + 'static>(
         all: &[T],
-        picked: &BTreeSet<T>,
-        label: fn(T) -> &'static str,
-        set: fn(&mut LibraryFilters) -> &mut BTreeSet<T>,
+        picked: Option<T>,
+        label: impl Fn(T) -> SharedString,
+        set: fn(&mut LibraryFilters, T),
     ) -> Vec<Self> {
         all.iter()
             .map(|&value| Self {
-                label: label(value).into(),
+                label: label(value),
                 count: None,
-                on: picked.contains(&value),
-                toggle: Rc::new(move |f| flip(set(f), value)),
+                on: picked == Some(value),
+                closes: true,
+                pick: Rc::new(move |f| set(f, value)),
             })
             .collect()
     }
@@ -158,33 +161,9 @@ impl NyxovApp {
         self.refilter(cx);
     }
 
-    /// Clear the picked values of one filter menu.
-    fn clear_facet(&mut self, facet: Facet, window: &mut Window, cx: &mut Context<Self>) {
-        match facet {
-            Facet::Game => self.filters.games.clear(),
-            Facet::Date => {
-                self.filters.dates.clear();
-                self.clear_date_range(window, cx);
-            }
-            Facet::Length => self.filters.lengths.clear(),
-            Facet::Size => self.filters.sizes.clear(),
-            Facet::Format => self.filters.formats.clear(),
-        }
-        self.refilter(cx);
-    }
-
-    fn clear_date_range(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.filters.date_from = None;
-        self.filters.date_to = None;
-        for input in [&self.date_from_input, &self.date_to_input] {
-            input.update(cx, |s, cx| s.set_value("", window, cx));
-        }
-    }
-
     pub(super) fn clear_all_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.filter = Filter::All;
         self.filters = LibraryFilters::default();
-        self.clear_date_range(window, cx);
         self.clear_search(window, cx);
     }
 
@@ -210,10 +189,11 @@ impl NyxovApp {
             Filter::Edits,
         ];
         let segments = vec![
-            Segment::new(t("All"), t("Show all clips")),
-            Segment::new(t("Starred"), t("Show starred clips only")),
-            Segment::new(t("Originals"), t("Show clips that are no saved edits")),
-            Segment::new(t("Edits"), t("Show saved edits only")),
+            Segment::new(t("All"), t("Show all clips")).icon(Lucide::LayoutGrid),
+            Segment::new(t("Starred"), t("Show starred clips only")).icon(Lucide::Star),
+            Segment::new(t("Originals"), t("Show clips that are no saved edits"))
+                .icon(Lucide::Film),
+            Segment::new(t("Edits"), t("Show saved edits only")).icon(Lucide::Scissors),
         ];
         let has_any_filter = !self.filters.is_empty();
         h_flex()
@@ -240,7 +220,7 @@ impl NyxovApp {
                 segments,
                 filters.iter().position(|&f| f == self.filter),
                 // Room for the long names of German and Russian.
-                rems(5.4),
+                rems(6.6),
                 look,
                 move |ix, _, cx| entity.update(cx, |this, cx| this.set_filter(filters[ix], cx)),
             ))
@@ -315,12 +295,12 @@ impl NyxovApp {
                 });
             })
             .content(move |_, _, _| {
-                const IDS: [&str; 5] = [
-                    "sort-date",
-                    "sort-size",
-                    "sort-length",
-                    "sort-name",
-                    "sort-game",
+                const IDS: [(&str, Lucide); 5] = [
+                    ("sort-date", Lucide::CalendarDays),
+                    ("sort-size", Lucide::HardDrive),
+                    ("sort-length", Lucide::Clock),
+                    ("sort-name", Lucide::ALargeSmall),
+                    ("sort-game", Lucide::Gamepad2),
                 ];
                 let rows = SortKey::rows().into_iter().zip(IDS);
                 v_flex()
@@ -328,7 +308,7 @@ impl NyxovApp {
                     .w(size::SORT_W)
                     .p(space::SM)
                     .gap(space::SM)
-                    .children(rows.map(|((name, orders), id)| {
+                    .children(rows.map(|((name, orders), (id, icon))| {
                         let app = app.clone();
                         let segments = orders
                             .iter()
@@ -338,9 +318,15 @@ impl NyxovApp {
                             .justify_between()
                             .gap(space::MD)
                             .child(
-                                div()
+                                h_flex()
+                                    .gap(space::SM)
                                     .text_size(text::BODY)
                                     .text_color(look.c(|p| p.text))
+                                    .child(
+                                        Icon::new(icon)
+                                            .small()
+                                            .text_color(look.c(|p| p.text_muted)),
+                                    )
                                     .child(name),
                             )
                             .child(segmented(
@@ -361,52 +347,90 @@ impl NyxovApp {
             })
     }
 
-    /// The rows of one filter menu.
+    /// The rows of one filter menu. The first one takes the filter away.
     fn facet_rows(&self, facet: Facet) -> Vec<FacetRow> {
         let f = &self.filters;
-        match facet {
-            Facet::Game => self
-                .game_counts
-                .iter()
-                .map(|(name, count)| {
-                    let game = name.clone();
-                    FacetRow {
-                        label: name.clone().into(),
-                        count: Some(*count),
-                        on: f.games.contains(name),
-                        toggle: Rc::new(move |f| flip(&mut f.games, game.clone())),
-                    }
-                })
-                .collect(),
-            Facet::Date => FacetRow::group(&DatePreset::ALL, &f.dates, DatePreset::label, |f| {
-                &mut f.dates
-            }),
-            Facet::Length => {
-                FacetRow::group(&LengthRange::ALL, &f.lengths, LengthRange::label, |f| {
-                    &mut f.lengths
-                })
-            }
-            Facet::Size => FacetRow::group(&SizeRange::ALL, &f.sizes, SizeRange::label, |f| {
-                &mut f.sizes
-            }),
-            Facet::Format => {
-                FacetRow::group(&Format::ALL, &f.formats, Format::label, |f| &mut f.formats)
-            }
-        }
+        let (mut rows, clear): (Vec<FacetRow>, fn(&mut LibraryFilters)) = match facet {
+            Facet::Game => (
+                self.game_counts
+                    .iter()
+                    .map(|(name, count)| {
+                        let game = name.clone();
+                        FacetRow {
+                            label: name.clone().into(),
+                            count: Some(*count),
+                            on: f.games.contains(name),
+                            closes: false,
+                            pick: Rc::new(move |f| flip(&mut f.games, game.clone())),
+                        }
+                    })
+                    .collect(),
+                |f| f.games.clear(),
+            ),
+            Facet::Date => (
+                FacetRow::one_of(
+                    &DatePreset::ALL,
+                    f.date,
+                    |d| d.label().into(),
+                    |f, v| f.date = Some(v),
+                ),
+                |f| f.date = None,
+            ),
+            Facet::Length => (
+                FacetRow::one_of(
+                    &Limit::LENGTHS,
+                    f.length,
+                    |l| l.length_label().into(),
+                    |f, v| f.length = Some(v),
+                ),
+                |f| f.length = None,
+            ),
+            Facet::Size => (
+                FacetRow::one_of(
+                    &Limit::SIZES,
+                    f.size,
+                    |l| l.size_label().into(),
+                    |f, v| f.size = Some(v),
+                ),
+                |f| f.size = None,
+            ),
+            Facet::Format => (
+                Format::ALL
+                    .iter()
+                    .map(|&format| FacetRow {
+                        label: format.label().into(),
+                        count: None,
+                        on: f.formats.contains(&format),
+                        closes: false,
+                        pick: Rc::new(move |f| flip(&mut f.formats, format)),
+                    })
+                    .collect(),
+                |f| f.formats.clear(),
+            ),
+        };
+        let any = FacetRow {
+            label: t("Any").into(),
+            count: None,
+            on: !rows.iter().any(|r| r.on),
+            closes: true,
+            pick: Rc::new(clear),
+        };
+        rows.insert(0, any);
+        rows
     }
 
     /// The filter menus of the bar. A menu with nothing to choose is left out.
     fn render_facets(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
         [
-            (Facet::Game, "facet-game", t("Game")),
-            (Facet::Date, "facet-date", t("Date")),
-            (Facet::Length, "facet-length", t("Length")),
-            (Facet::Size, "facet-size", t("Size")),
-            (Facet::Format, "facet-format", t("Format")),
+            (Facet::Game, "facet-game", Lucide::Gamepad2, t("Game")),
+            (Facet::Date, "facet-date", Lucide::CalendarDays, t("Date")),
+            (Facet::Length, "facet-length", Lucide::Clock, t("Length")),
+            (Facet::Size, "facet-size", Lucide::HardDrive, t("Size")),
+            (Facet::Format, "facet-format", Lucide::FilePlay, t("Format")),
         ]
         .into_iter()
         .filter(|(facet, ..)| *facet != Facet::Game || !self.game_counts.is_empty())
-        .map(|(facet, id, name)| self.render_facet(facet, id, name, look, cx))
+        .map(|(facet, id, icon, name)| self.render_facet(facet, id, icon, name, look, cx))
         .collect()
     }
 
@@ -416,27 +440,18 @@ impl NyxovApp {
         &self,
         facet: Facet,
         id: &'static str,
+        icon: Lucide,
         name: &'static str,
         look: &Look,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let rows = Rc::new(self.facet_rows(facet));
-        let mut picked: Vec<String> = rows
+        let picked: Vec<String> = rows
             .iter()
+            .skip(1)
             .filter(|r| r.on)
             .map(|r| r.label.to_string())
             .collect();
-        if facet == Facet::Date {
-            let (from, to) = (self.filters.date_from, self.filters.date_to);
-            if from.is_some() || to.is_some() {
-                let day = |d: Option<jiff::civil::Date>| d.map(|d| d.to_string());
-                picked.push(format!(
-                    "{}\u{2013}{}",
-                    day(from).unwrap_or_default(),
-                    day(to).unwrap_or_default()
-                ));
-            }
-        }
         let active = !picked.is_empty();
         let label = match picked.as_slice() {
             [] => name.to_string(),
@@ -449,8 +464,6 @@ impl NyxovApp {
             None => label,
         };
         let open = self.facet_open == Some(facet);
-        let dates = (facet == Facet::Date)
-            .then(|| (self.date_from_input.clone(), self.date_to_input.clone()));
         let entity = cx.entity();
         let app = entity.clone();
         let look = *look;
@@ -459,6 +472,7 @@ impl NyxovApp {
             .trigger(
                 Button::new(id)
                     .outline()
+                    .icon(Icon::new(icon))
                     .dropdown_caret(true)
                     .selected(open)
                     .label(short)
@@ -496,32 +510,6 @@ impl NyxovApp {
                     .max_h(size::PICKER_H)
                     .overflow_y_scroll()
                     .children(list)
-                    .children(dates.clone().map(|(from, to)| {
-                        h_flex()
-                            .p(space::SM)
-                            .gap(space::XS)
-                            .child(div().flex_1().child(Input::new(&from).id("date-from")))
-                            .child(
-                                div()
-                                    .text_size(text::DETAIL)
-                                    .text_color(look.c(|p| p.text_muted))
-                                    .child("\u{2013}"),
-                            )
-                            .child(div().flex_1().child(Input::new(&to).id("date-to")))
-                    }))
-                    .when(active, |el| {
-                        let app = app.clone();
-                        el.child(
-                            Button::new("facet-clear")
-                                .ghost()
-                                .w_full()
-                                .label(t("Clear"))
-                                .text_color(look.c(|p| p.text_muted))
-                                .on_click(move |_, window, cx| {
-                                    app.update(cx, |this, cx| this.clear_facet(facet, window, cx))
-                                }),
-                        )
-                    })
                     .test_support()
             })
             .into_any_element()
@@ -530,7 +518,7 @@ impl NyxovApp {
 
 /// One value of a filter menu: a check mark, the name and the number of clips.
 fn facet_row(ix: usize, row: &FacetRow, app: &Entity<NyxovApp>, look: &Look) -> impl IntoElement {
-    let (app, toggle) = (app.clone(), row.toggle.clone());
+    let (app, pick, closes) = (app.clone(), row.pick.clone(), row.closes);
     let hover = look.c(|p| p.hover);
     control(
         div().id(("facet-option", ix)),
@@ -562,7 +550,10 @@ fn facet_row(ix: usize, row: &FacetRow, app: &Entity<NyxovApp>, look: &Look) -> 
     )
     .on_click(move |_, _, cx| {
         app.update(cx, |this, cx| {
-            toggle(&mut this.filters);
+            pick(&mut this.filters);
+            if closes {
+                this.facet_open = None;
+            }
             this.refilter(cx);
         })
     })

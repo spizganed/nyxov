@@ -218,59 +218,64 @@ impl DatePreset {
     }
 }
 
-/// Duration buckets for library filtering.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum LengthRange {
-    Under30s,
-    Between30sAnd2m,
-    Over2m,
+/// A limit of the Length menu (seconds) or of the Size menu (decimal MB,
+/// like `format_size`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Limit {
+    UpTo(u32),
+    Over(u32),
 }
 
-impl LengthRange {
-    pub const ALL: [Self; 3] = [Self::Under30s, Self::Between30sAnd2m, Self::Over2m];
+impl Limit {
+    pub const LENGTHS: [Self; 8] = [
+        Self::UpTo(10),
+        Self::UpTo(15),
+        Self::UpTo(30),
+        Self::UpTo(45),
+        Self::UpTo(60),
+        Self::UpTo(120),
+        Self::UpTo(300),
+        Self::Over(300),
+    ];
+    /// 20 MB is the limit of Discord.
+    pub const SIZES: [Self; 7] = [
+        Self::UpTo(10),
+        Self::UpTo(20),
+        Self::UpTo(50),
+        Self::UpTo(100),
+        Self::UpTo(250),
+        Self::UpTo(500),
+        Self::Over(500),
+    ];
 
-    pub fn label(self) -> &'static str {
+    pub fn length_label(self) -> String {
         match self {
-            Self::Under30s => crate::i18n::t("Under 30 s"),
-            Self::Between30sAnd2m => crate::i18n::t("30 s–2 min"),
-            Self::Over2m => crate::i18n::t("Over 2 min"),
+            Self::UpTo(s) if s < 60 => crate::i18n::tf("Up to {0} s", &[&s]),
+            Self::UpTo(s) => crate::i18n::tf("Up to {0} min", &[&(s / 60)]),
+            Self::Over(s) => crate::i18n::tf("Over {0} min", &[&(s / 60)]),
         }
     }
 
-    pub fn matches(self, d: Duration) -> bool {
-        let secs = d.as_secs();
+    pub fn size_label(self) -> String {
         match self {
-            Self::Under30s => secs < 30,
-            Self::Between30sAnd2m => (30..=120).contains(&secs),
-            Self::Over2m => secs > 120,
-        }
-    }
-}
-
-/// File size buckets for library filtering (decimal MB, matching `format_size`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum SizeRange {
-    Under25Mb,
-    Between25And100Mb,
-    Over100Mb,
-}
-
-impl SizeRange {
-    pub const ALL: [Self; 3] = [Self::Under25Mb, Self::Between25And100Mb, Self::Over100Mb];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Under25Mb => crate::i18n::t("Under 25 MB"),
-            Self::Between25And100Mb => crate::i18n::t("25–100 MB"),
-            Self::Over100Mb => crate::i18n::t("Over 100 MB"),
+            Self::UpTo(mb) => crate::i18n::tf("Up to {0} MB", &[&mb]),
+            Self::Over(mb) => crate::i18n::tf("Over {0} MB", &[&mb]),
         }
     }
 
-    pub fn matches(self, bytes: u64) -> bool {
+    /// A replay is always a bit longer than its setting: 30.9 s is 30 s.
+    pub fn holds_length(self, d: Duration) -> bool {
         match self {
-            Self::Under25Mb => bytes < 25_000_000,
-            Self::Between25And100Mb => (25_000_000..=100_000_000).contains(&bytes),
-            Self::Over100Mb => bytes > 100_000_000,
+            Self::UpTo(s) => d.as_secs() <= s.into(),
+            Self::Over(s) => d.as_secs() > s.into(),
+        }
+    }
+
+    pub fn holds_size(self, bytes: u64) -> bool {
+        let limit = |mb: u32| u64::from(mb) * 1_000_000;
+        match self {
+            Self::UpTo(mb) => bytes <= limit(mb),
+            Self::Over(mb) => bytes > limit(mb),
         }
     }
 }
@@ -301,15 +306,6 @@ impl Format {
     }
 }
 
-/// Parse a `YYYY-MM-DD` string into a calendar date.
-pub fn parse_date(s: &str) -> Option<Date> {
-    let s = s.trim();
-    if s.len() != 10 {
-        return None;
-    }
-    s.parse::<Date>().ok()
-}
-
 /// Local calendar date for a `SystemTime` using a pre-fetched `TimeZone`.
 fn local_date_in(t: SystemTime, tz: &TimeZone) -> Option<Date> {
     jiff::Timestamp::try_from(t)
@@ -317,22 +313,14 @@ fn local_date_in(t: SystemTime, tz: &TimeZone) -> Option<Date> {
         .map(|ts| ts.to_zoned_datetime(tz.clone()).date())
 }
 
-/// Local calendar date for a `SystemTime`.
-#[cfg(test)]
-fn local_date(t: SystemTime) -> Option<Date> {
-    local_date_in(t, &TimeZone::system())
-}
-
 /// Active facet filters in the library.
-/// Groups combine with AND; selections inside a group combine with OR.
+/// Groups combine with AND; games and formats combine with OR.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LibraryFilters {
     pub games: BTreeSet<String>,
-    pub dates: BTreeSet<DatePreset>,
-    pub date_from: Option<Date>,
-    pub date_to: Option<Date>,
-    pub lengths: BTreeSet<LengthRange>,
-    pub sizes: BTreeSet<SizeRange>,
+    pub date: Option<DatePreset>,
+    pub length: Option<Limit>,
+    pub size: Option<Limit>,
     pub formats: BTreeSet<Format>,
 }
 
@@ -349,38 +337,19 @@ impl LibraryFilters {
         now: SystemTime,
         tz: &TimeZone,
     ) -> bool {
-        let has_custom = self.date_from.is_some() || self.date_to.is_some();
-        if self.dates.is_empty() && !has_custom {
-            return true;
+        let within = |days: u64| {
+            now.duration_since(modified)
+                .is_ok_and(|age| age <= Duration::from_secs(days * 86_400))
+        };
+        match self.date {
+            None => true,
+            Some(DatePreset::Today) => match (local_date_in(modified, tz), today) {
+                (Some(clip), Some(today)) => clip == today,
+                _ => within(1),
+            },
+            Some(DatePreset::Last7Days) => within(7),
+            Some(DatePreset::Last30Days) => within(30),
         }
-        let preset_hit = self.dates.iter().any(|preset| match preset {
-            DatePreset::Today => {
-                if let (Some(clip_d), Some(now_d)) = (local_date_in(modified, tz), today) {
-                    clip_d == now_d
-                } else {
-                    now.duration_since(modified)
-                        .is_ok_and(|age| age < Duration::from_secs(86_400))
-                }
-            }
-            DatePreset::Last7Days => now
-                .duration_since(modified)
-                .is_ok_and(|age| age <= Duration::from_secs(7 * 86_400)),
-            DatePreset::Last30Days => now
-                .duration_since(modified)
-                .is_ok_and(|age| age <= Duration::from_secs(30 * 86_400)),
-        });
-        if preset_hit {
-            return true;
-        }
-        if has_custom {
-            let Some(clip_d) = local_date_in(modified, tz) else {
-                return false;
-            };
-            let after_from = self.date_from.is_none_or(|f| clip_d >= f);
-            let before_to = self.date_to.is_none_or(|t| clip_d <= t);
-            return after_from && before_to;
-        }
-        false
     }
 
     /// Whether one clip matches all active filter groups.
@@ -410,12 +379,12 @@ impl LibraryFilters {
         if !self.matches_date(clip.modified, today, now, tz) {
             return false;
         }
-        if !self.lengths.is_empty()
-            && !duration.is_some_and(|d| self.lengths.iter().any(|r| r.matches(d)))
+        if let Some(limit) = self.length
+            && !duration.is_some_and(|d| limit.holds_length(d))
         {
             return false;
         }
-        if !self.sizes.is_empty() && !self.sizes.iter().any(|r| r.matches(clip.bytes)) {
+        if self.size.is_some_and(|limit| !limit.holds_size(clip.bytes)) {
             return false;
         }
         if !self.formats.is_empty() && !self.formats.iter().any(|f| f.matches(&clip.path)) {
@@ -497,7 +466,9 @@ pub fn arrange_with(
 ) -> Vec<usize> {
     let query = search.query.trim().to_lowercase();
     let tz = TimeZone::system();
-    let today = (!filters.dates.is_empty())
+    let today = filters
+        .date
+        .is_some()
         .then(|| local_date_in(now, &tz))
         .flatten();
     let by_game = matches!(key, SortKey::Game | SortKey::GameDesc);
@@ -516,7 +487,7 @@ pub fn arrange_with(
             if filters.is_empty() {
                 return true;
             }
-            let dur = if filters.lengths.is_empty() {
+            let dur = if filters.length.is_none() {
                 None
             } else {
                 duration(clip)
@@ -1033,38 +1004,40 @@ mod tests {
 
         // AND across groups: game CS2 AND format mp4 AND length over 2 min.
         f.formats.insert(Format::Mp4);
-        f.lengths.insert(LengthRange::Over2m);
+        f.length = Some(Limit::Over(120));
         assert_eq!(arrange(&clips, SortKey::Date, "", &f, now, len, game), [2]);
 
-        // OR within size group.
-        let mut fs = LibraryFilters::default();
-        fs.sizes.insert(SizeRange::Under25Mb);
-        fs.sizes.insert(SizeRange::Over100Mb);
-        assert_eq!(
-            arrange(&clips, SortKey::Date, "", &fs, now, len, game),
-            [0, 2, 3]
-        );
+        // A limit includes its own value, and a clip with no known length
+        // matches none.
+        let size = |limit| LibraryFilters {
+            size: Some(limit),
+            ..Default::default()
+        };
+        let length = |limit| LibraryFilters {
+            length: Some(limit),
+            ..Default::default()
+        };
+        for (f, want) in [
+            (size(Limit::UpTo(10)), vec![0, 3]),
+            (size(Limit::UpTo(50)), vec![0, 1, 3]),
+            (size(Limit::Over(100)), vec![2]),
+            (length(Limit::UpTo(10)), vec![]),
+            (length(Limit::UpTo(15)), vec![0]),
+            (length(Limit::UpTo(60)), vec![0, 1]),
+            (length(Limit::Over(120)), vec![2]),
+        ] {
+            assert_eq!(arrange(&clips, SortKey::Date, "", &f, now, len, game), want);
+        }
 
         // Date presets: 7 days matches clips 0 and 1.
-        let mut fd = LibraryFilters::default();
-        fd.dates.insert(DatePreset::Last7Days);
+        let fd = LibraryFilters {
+            date: Some(DatePreset::Last7Days),
+            ..Default::default()
+        };
         assert_eq!(
             arrange(&clips, SortKey::Date, "", &fd, now, len, game),
             [0, 1]
         );
-
-        // Custom date bounds: inclusive on local calendar dates.
-        let fc = LibraryFilters {
-            date_from: local_date(clips[2].modified),
-            date_to: local_date(clips[1].modified),
-            ..Default::default()
-        };
-        assert_eq!(
-            arrange(&clips, SortKey::Date, "", &fc, now, len, game),
-            [1, 2]
-        );
-        assert_eq!(parse_date("2026-12-20").unwrap().year(), 2026);
-        assert!(parse_date("not-a-date").is_none());
 
         assert!(!f.is_empty());
         assert!(LibraryFilters::default().is_empty());

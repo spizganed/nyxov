@@ -343,25 +343,25 @@ async fn the_filter_menus_narrow_the_grid_and_clear_undoes_it(cx: &mut TestAppCo
         // 2 clips and comes first.
         window.click("facet-game", cx);
         window.render_frame(cx);
-        window.click(("facet-option", 0usize), cx);
-        window.render_frame(cx);
-        assert_eq!(app.read(cx).shown().len(), 2);
         window.click(("facet-option", 1usize), cx);
         window.render_frame(cx);
+        assert_eq!(app.read(cx).shown().len(), 2);
+        window.click(("facet-option", 2usize), cx);
+        window.render_frame(cx);
         assert_eq!(app.read(cx).shown().len(), 3);
-        window.click(("facet-option", 0usize), cx);
+        window.click(("facet-option", 1usize), cx);
         window.render_frame(cx);
         assert_eq!(app.read(cx).shown().len(), 1);
-        window.click("facet-clear", cx);
+        // Any takes the filter away and closes the menu.
+        window.click(("facet-option", 0usize), cx);
         window.render_frame(cx);
         assert_eq!(app.read(cx).shown().len(), 3);
-        window.press("escape", cx);
         window.render_frame(cx);
         assert!(window.try_find("facet-list").is_none());
         // A second menu works together with the first.
         window.click("facet-format", cx);
         window.render_frame(cx);
-        window.click(("facet-option", 0usize), cx);
+        window.click(("facet-option", 1usize), cx);
         window.render_frame(cx);
         assert_eq!(app.read(cx).shown().len(), 1, "one MP4");
         window.press("escape", cx);
@@ -1752,9 +1752,7 @@ async fn wizard_opens_on_first_launch_and_walks_the_steps(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
-async fn troubleshooting_is_closed_until_opened_and_a_switch_writes_its_key(
-    cx: &mut TestAppContext,
-) {
+async fn a_debug_switch_writes_its_key(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     cx.update(|cx| cx.set_reduce_motion(true));
@@ -1766,26 +1764,10 @@ async fn troubleshooting_is_closed_until_opened_and_a_switch_writes_its_key(
         window.render_frame(cx);
         window.press("ctrl-,", cx);
         window.render_frame(cx);
-        // The card sits below the fold.
-        window.scroll(
-            "settings-content",
-            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-4000.))),
-            cx,
-        );
-        window.render_frame(cx);
-        // Closed by default: the toggle shows, the options do not.
-        assert!(window.find("troubleshooting-toggle").visible());
-        assert!(!window.find("debug-nv12").visible());
-        assert!(!window.find("copy-debug-report").visible());
-        window.click("troubleshooting-toggle", cx);
-        window.render_frame(cx);
-        window.scroll(
-            "settings-content",
-            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-4000.))),
-            cx,
-        );
-        window.render_frame(cx);
-        assert!(window.find("copy-debug-report").visible());
+        click_category(window, nyxov_ui::setup::Category::Troubleshooting, cx);
+        assert!(window.find("run-selfcheck").visible());
+        assert!(window.find("copy-diagnostics").visible());
+        scroll_settings_to(window, "debug-nv12", cx);
         window.click("debug-nv12", cx);
         window.render_frame(cx);
         window.click("settings-save", cx);
@@ -1854,14 +1836,12 @@ async fn settings_change_saves_config_and_reset_category_resets(cx: &mut TestApp
         window.render_frame(cx);
         window.click("reset-category", cx);
         window.render_frame(cx);
-        // The encoder drawer opens on its toggle, below the fold.
+        // The advanced card is below the fold in a small window.
         window.scroll(
             "settings-content",
             gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-2000.))),
             cx,
         );
-        window.render_frame(cx);
-        window.click("advanced-toggle", cx);
         window.render_frame(cx);
         window.find(("num-input", 0usize));
         window.scroll(
@@ -2165,13 +2145,7 @@ async fn delete_old_clips_shows_the_list_before_it_turns_on(cx: &mut TestAppCont
         window.render_frame(cx);
         window.click(("settings-category", 2usize), cx);
         window.render_frame(cx);
-        assert_eq!(window.find("auto-delete").disabled(), Some(true));
-        retype(window, field, "30", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
+        // No limit yet: the switch starts with 30 days.
         window.click("auto-delete", cx);
         window.render_frame(cx);
         assert_eq!(window.find("confirm-yes").disabled(), Some(true));
@@ -3589,7 +3563,8 @@ async fn space_and_enter_press_the_focused_control(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert_eq!(app.read(cx).page(), ui::Page::Library, "no clip opens");
         assert!(window.find("facet-list").visible());
-        // The first game is CS2.
+        // Any, then CS2.
+        window.press("tab", cx);
         window.press("tab", cx);
         window.press("space", cx);
         window.render_frame(cx);
@@ -3665,7 +3640,7 @@ async fn mouse_controls_are_named_controls(cx: &mut TestAppContext) {
         window.press("enter", cx);
         window.render_frame(cx);
         assert_control(window, ("filter", 0usize), RadioButton, "All", true);
-        let row = ("facet-option", 0usize);
+        let row = ("facet-option", 1usize);
         window.click("facet-game", cx);
         window.render_frame(cx);
         assert_control(window, row, gpui_kit::Role::CheckBox, "CS2", false);
@@ -4479,11 +4454,12 @@ async fn system_tab_holds_updates_diagnostics_and_about(cx: &mut TestAppContext)
         window.click("check-update", cx);
         window.render_frame(cx);
         assert!(window.find("update-status").visible());
-        assert!(window.find("diagnostics-output").visible());
-        assert!(window.find("open-logs-folder").visible());
         assert!(window.find("about-version").visible());
         assert!(window.find("about-releases").visible());
         assert!(window.find("about-kofi").visible());
+        click_category(window, Category::Troubleshooting, cx);
+        assert!(window.find("diagnostics-output").visible());
+        assert!(window.find("open-logs-folder").visible());
     })
     .unwrap();
 }
@@ -5249,6 +5225,45 @@ async fn segments_stay_in_their_card_at_the_largest_size(cx: &mut TestAppContext
             }
         }
         assert!(seen > 15, "{seen}");
+    })
+    .unwrap();
+}
+
+/// Esc, the cross and a click elsewhere end the recording of an in-app shortcut and
+/// keep its key.
+#[gpui_kit::test]
+async fn escape_cancels_a_new_in_app_shortcut(cx: &mut TestAppContext) {
+    use nyxov_ui::setup::Category;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let (handle, app) = recording_settings(dir.path(), cache.path(), cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        click_category(window, Category::Hotkeys, cx);
+        window.render_frame(cx);
+        for ix in [0usize, 13] {
+            window.click(("shortcut", ix), cx);
+            window.render_frame(cx);
+            assert!(window.find("shortcut-recorder").visible());
+            window.press("escape", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("shortcut-recorder").is_none(), "{ix}");
+        }
+        window.click(("shortcut", 0usize), cx);
+        window.render_frame(cx);
+        window.click("cancel-key", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("shortcut-recorder").is_none());
+        // The short clip length has a minus and a plus: 30, 35, 30, 25.
+        for (button, want) in [("num-more", 35), ("num-less", 30), ("num-less", 25)] {
+            window.click((button, 6usize), cx);
+            window.render_frame(cx);
+            let setup = app.read(cx).setup().expect("Settings").read(cx);
+            assert_eq!(setup.draft().hotkey.save_last_seconds, want);
+        }
+        assert!(
+            window.find("app-keys-card").visible(),
+            "Settings stays open"
+        );
     })
     .unwrap();
 }

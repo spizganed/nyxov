@@ -105,17 +105,19 @@ pub enum Category {
     Hotkeys,
     Notify,
     App,
+    Troubleshooting,
     System,
 }
 
 impl Category {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Capture,
         Self::Audio,
         Self::Clips,
         Self::Hotkeys,
         Self::Notify,
         Self::App,
+        Self::Troubleshooting,
         Self::System,
     ];
 
@@ -127,6 +129,7 @@ impl Category {
             Self::Hotkeys => crate::i18n::t("Hotkeys"),
             Self::Notify => crate::i18n::t("Notifications"),
             Self::App => crate::i18n::t("App & Appearance"),
+            Self::Troubleshooting => crate::i18n::t("Troubleshooting"),
             Self::System => crate::i18n::t("System & About"),
         }
     }
@@ -153,7 +156,6 @@ pub fn reset_recommended(category: Category, config: &mut Config) {
             config.pause_when_locked = d.pause_when_locked;
             config.direct_capture = d.direct_capture;
             config.encode = Default::default();
-            config.debug = Default::default();
         }
         Category::Audio => {
             config.audio_preset = d.audio_preset;
@@ -179,6 +181,7 @@ pub fn reset_recommended(category: Category, config: &mut Config) {
             config.notify_warnings = d.notify_warnings;
             config.overlay = d.overlay;
         }
+        Category::Troubleshooting => config.debug = Default::default(),
         Category::App | Category::System => {}
     }
 }
@@ -775,7 +778,7 @@ mod tests {
         let all = reset_all(&c);
         assert_eq!(all.save_dir, std::path::Path::new("/clips"));
         assert!(all.audio_split);
-        assert_eq!(Category::ALL.iter().filter(|c| c.in_config()).count(), 5);
+        assert_eq!(Category::ALL.iter().filter(|c| c.in_config()).count(), 6);
     }
 
     #[test]

@@ -11,6 +11,12 @@ impl Setup {
     ) {
         self.recording_key = Some(target);
         self.key_error = None;
+        // A click elsewhere takes the focus: without it no key would arrive.
+        self.key_blur = Some(cx.on_focus_out(&self.key_focus, window, |this, _, _, cx| {
+            this.recording_key = None;
+            this.key_error = None;
+            cx.notify();
+        }));
         window.focus(&self.key_focus, cx);
         cx.notify();
     }
@@ -55,9 +61,24 @@ impl Setup {
         out
     }
 
-    pub(super) fn stop_key_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// The mouse way out of a key recorder.
+    pub(super) fn cancel_key_button(&self, cx: &mut Context<Self>) -> Button {
+        Button::new("cancel-key")
+            .ghost()
+            .xsmall()
+            .icon(IconName::Close)
+            .tooltip(t("Cancel"))
+            .on_click(cx.listener(|this, _, window, cx| this.stop_key_recording(window, cx)))
+    }
+
+    pub(in crate::ui) fn stop_key_recording(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.recording_key = None;
         self.key_error = None;
+        self.key_blur = None;
         window.focus(&self.focus, cx);
         cx.notify();
     }
@@ -313,6 +334,7 @@ impl Setup {
                                 .child(crate::i18n::t("Press the new key")),
                         )
                         .child(note(crate::i18n::t("Esc cancels"), look))
+                        .child(self.cancel_key_button(cx))
                         .test_support(),
                 )
                 .when_some(self.key_error, |el, e| {
@@ -356,24 +378,29 @@ impl Setup {
                 })
                 .into_any_element()
         };
-        let (title, desc) = match field {
+        let (icon, title, desc) = match field {
             HotkeyField::Save => (
+                Lucide::Save,
                 t("Save key"),
                 t("Press it in a game to save the last moments."),
             ),
             HotkeyField::ToggleBuffer => (
+                Lucide::Pause,
                 t("Pause key"),
                 t("Pauses or resumes the replay buffer. Empty: no key."),
             ),
             HotkeyField::ToggleRecording => (
+                Lucide::CircleDot,
                 t("Recording key"),
                 t("Starts or stops a full recording. Empty: no key."),
             ),
             HotkeyField::SaveLast => (
+                Lucide::Timer,
                 t("Short save key"),
                 t("Saves only the last seconds of the replay. Empty: no key."),
             ),
             HotkeyField::Marker => (
+                Lucide::Bookmark,
                 t("Marker key"),
                 t("Marks a moment in a full recording, to find it in the editor. Empty: no key."),
             ),
@@ -403,9 +430,9 @@ impl Setup {
             cx,
         );
         if wayland {
-            setting_block(title, Some(desc.into()), control, look).into_any_element()
+            setting_block((icon, title), Some(desc.into()), control, look).into_any_element()
         } else {
-            setting_row(title, Some(desc.into()), control, look).into_any_element()
+            setting_row((icon, title), Some(desc.into()), control, look).into_any_element()
         }
     }
 
@@ -413,7 +440,7 @@ impl Setup {
     pub(super) fn evdev_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let evdev = self.draft.hotkey.evdev;
         let row = setting_row_open(
-            t("Input devices"),
+            (Lucide::Keyboard, t("Input devices")),
             t("For desktops without shortcut support. Not for anti-cheat games."),
             self.with_revert(
                 switch("evdev", t("Input devices"), evdev)

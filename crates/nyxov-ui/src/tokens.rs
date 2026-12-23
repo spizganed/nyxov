@@ -462,6 +462,11 @@ pub mod size {
     /// Save progress bar.
     pub const PROGRESS_W: Rems = rems(7.5);
     pub const PROGRESS_H: Rems = rems(0.3125);
+    /// The tile of the icon in the title of a settings card.
+    pub const CARD_ICON: Rems = rems(2.);
+    /// The name column of the self-check and of the system report.
+    pub const CHECK_NAME_W: Rems = rems(6.);
+    pub const FACT_NAME_W: Rems = rems(11.);
     /// Width of a filter menu of the library.
     pub const FACET_W: Rems = rems(17.);
     /// Width of the sort menu, and of one order in it.
@@ -472,7 +477,9 @@ pub mod size {
     /// The list of running apps scrolls above this height.
     pub const PICKER_H: Rems = rems(22.);
     /// Number field of the custom Shrink size.
-    pub const NUMBER_W: Rems = rems(6.25);
+    pub const NUMBER_W: Rems = rems(5.);
+    /// A key=value list of the debug options.
+    pub const DEBUG_TEXT_W: Rems = rems(14.);
     /// Width of the wizard card.
     pub const SETUP_W: Rems = rems(52.);
     /// Least height of the wizard card body, so Back and Next move little

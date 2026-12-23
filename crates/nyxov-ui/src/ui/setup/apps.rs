@@ -190,7 +190,7 @@ impl Setup {
                 ))
             });
         setting_block(
-            crate::i18n::t("Apps"),
+            (Lucide::AppWindow, crate::i18n::t("Apps")),
             Some(crate::i18n::t("Case does not matter; .exe is ignored.").into()),
             body,
             look,
@@ -208,7 +208,7 @@ impl Setup {
             cx,
         );
         setting_block(
-            crate::i18n::t("Excluded apps"),
+            (Lucide::VolumeX, crate::i18n::t("Excluded apps")),
             Some(crate::i18n::t("Apps whose audio is never recorded.").into()),
             div().w_full().child(body),
             look,

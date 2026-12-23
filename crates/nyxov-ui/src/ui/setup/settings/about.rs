@@ -164,7 +164,13 @@ impl Setup {
                 });
             },
         );
-        setting_row(t("Update mode"), None, control.test_support(), look).into_any_element()
+        setting_row(
+            (Lucide::RefreshCw, t("Update mode")),
+            None,
+            control.test_support(),
+            look,
+        )
+        .into_any_element()
     }
 
     pub(super) fn about_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {

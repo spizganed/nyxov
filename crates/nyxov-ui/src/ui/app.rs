@@ -37,9 +37,8 @@ use crate::daemon::{self, DaemonState, FooterAction, Tone};
 use crate::files;
 use crate::i18n::{self, Language, t, tf};
 use crate::library::{
-    self, Arrow, Clip, DatePreset, Filter, Format, LengthRange, LibraryFilters, ScanError,
-    SizeRange, SortKey, card_detail, card_width, detail_line, format_duration, grid_columns,
-    grid_rows, grid_step,
+    self, Arrow, Clip, DatePreset, Filter, Format, LibraryFilters, Limit, ScanError, SortKey,
+    card_detail, card_width, detail_line, format_duration, grid_columns, grid_rows, grid_step,
 };
 use crate::prefs::{CloseAction, Prefs};
 use crate::setup::{Category, Step};
@@ -207,8 +206,6 @@ pub struct NyxovApp {
     /// The open filter menu of the library bar.
     facet_open: Option<filters::Facet>,
     sort_open: bool,
-    date_from_input: Entity<InputState>,
-    date_to_input: Entity<InputState>,
     /// Distinct game labels from clips in the library, sorted by count desc.
     /// Rebuilt when clips or game tags change (never per keystroke or frame).
     game_counts: Vec<(String, usize)>,
@@ -288,7 +285,7 @@ pub struct NyxovApp {
     _setup_events: Option<gpui_kit::Subscription>,
     _tasks: Vec<Task<()>>,
     _stage_events: gpui_kit::Subscription,
-    _field_events: [gpui_kit::Subscription; 4],
+    _field_events: [gpui_kit::Subscription; 2],
     _focus_lost: gpui_kit::Subscription,
 }
 
@@ -375,34 +372,6 @@ impl NyxovApp {
                 }
                 InputEvent::PressEnter { .. } => this.open_first_match(window, cx),
                 _ => {}
-            },
-        );
-        let date_from_input = cx.new(|cx| InputState::new(window, cx).placeholder("YYYY-MM-DD"));
-        let date_from_events = cx.subscribe_in(
-            &date_from_input,
-            window,
-            |this, input, ev: &InputEvent, _, cx| {
-                if matches!(ev, InputEvent::Change) {
-                    let parsed = library::parse_date(&input.read(cx).value());
-                    if this.filters.date_from != parsed {
-                        this.filters.date_from = parsed;
-                        this.refilter(cx);
-                    }
-                }
-            },
-        );
-        let date_to_input = cx.new(|cx| InputState::new(window, cx).placeholder("YYYY-MM-DD"));
-        let date_to_events = cx.subscribe_in(
-            &date_to_input,
-            window,
-            |this, input, ev: &InputEvent, _, cx| {
-                if matches!(ev, InputEvent::Change) {
-                    let parsed = library::parse_date(&input.read(cx).value());
-                    if this.filters.date_to != parsed {
-                        this.filters.date_to = parsed;
-                        this.refilter(cx);
-                    }
-                }
             },
         );
         let rename_input = cx.new(|cx| InputState::new(window, cx));
@@ -611,8 +580,6 @@ impl NyxovApp {
             filters: LibraryFilters::default(),
             facet_open: None,
             sort_open: false,
-            date_from_input,
-            date_to_input,
             game_counts: Vec::new(),
             search_keys: Vec::new(),
             rename_input,
@@ -659,12 +626,7 @@ impl NyxovApp {
             _setup_events: None,
             _tasks: tasks,
             _stage_events: stage_events,
-            _field_events: [
-                search_events,
-                rename_events,
-                date_from_events,
-                date_to_events,
-            ],
+            _field_events: [search_events, rename_events],
             _focus_lost: focus_lost,
             opts,
         };
@@ -1253,6 +1215,13 @@ impl NyxovApp {
     /// Escape: close the top dialog, leave full screen, else close the rename field, else the popover or message of the
     /// stage, else leave the clip. On the Library page it does nothing.
     fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The recorder of a key can wait without the focus.
+        if let Some(setup) = self.setup.clone()
+            && setup.read(cx).is_recording_key()
+        {
+            setup.update(cx, |s, cx| s.stop_key_recording(window, cx));
+            return;
+        }
         if self.job_dialog.is_some() {
             self.hide_job_dialog(cx);
             return;

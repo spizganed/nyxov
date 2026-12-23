@@ -177,7 +177,12 @@ impl Setup {
             |this, cx| this.edit(cx, |c| c.capture = CaptureMode::default()),
             cx,
         );
-        let row = setting_row(crate::i18n::t("Monitor"), hint, control, look);
+        let row = setting_row(
+            (Lucide::Monitor, crate::i18n::t("Monitor")),
+            hint,
+            control,
+            look,
+        );
         if wayland
             && let Some(n) = self.notice_el(
                 "wayland-screen-share",
@@ -330,7 +335,7 @@ impl Setup {
             cx,
         );
         setting_block(
-            crate::i18n::t("Clip folder"),
+            (Lucide::Folder, crate::i18n::t("Clip folder")),
             Some(
                 crate::i18n::t("~ means your home folder. Nyxov makes the folder when it saves.")
                     .into(),
@@ -435,7 +440,7 @@ impl Setup {
             },
             cx,
         );
-        setting_block(t("Save sound"), None, control, look).into_any_element()
+        setting_block((Lucide::Music, t("Save sound")), None, control, look).into_any_element()
     }
 
     pub(super) fn container_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
@@ -473,7 +478,7 @@ impl Setup {
             cx,
         );
         setting_row(
-            crate::i18n::t("File type"),
+            (Lucide::FilePlay, crate::i18n::t("File type")),
             Some(crate::i18n::t("MP4 plays almost everywhere. MKV survives a crash.").into()),
             h_flex()
                 .gap(space::SM)
