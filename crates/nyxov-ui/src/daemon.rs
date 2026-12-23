@@ -480,9 +480,12 @@ fn user_service(program: &Path, args: &[&str]) -> Command {
             "-p",
             "PartOf=graphical-session.target",
         ]);
-    // A name alone takes the value from this process.
+    // A name alone takes the value from this process. One name that systemd
+    // refuses (an exported bash function: `BASH_FUNC_which%%`) stops it all.
     for (name, _) in std::env::vars_os() {
-        cmd.arg("-E").arg(name);
+        if valid_env_name(&name) {
+            cmd.arg("-E").arg(name);
+        }
     }
     cmd.arg("--")
         .arg(program)
@@ -493,6 +496,14 @@ fn user_service(program: &Path, args: &[&str]) -> Command {
     cmd
 }
 
+/// A name that systemd takes: letters, digits and `_`, no digit first.
+#[cfg(unix)]
+fn valid_env_name(name: &std::ffi::OsStr) -> bool {
+    let b = name.as_encoded_bytes();
+    b.first().is_some_and(|c| !c.is_ascii_digit())
+        && b.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_')
+}
+
 /// Restarts allowed in [`RESTART_WINDOW`].
 const MAX_RESTARTS: usize = 3;
 const RESTART_WINDOW: Duration = Duration::from_secs(600);
@@ -500,7 +511,8 @@ const RESTART_WINDOW: Duration = Duration::from_secs(600);
 /// Once the UI started a daemon: restart it when it dies without a clean
 /// exit (its `nyxov-daemon.running` marker stays behind with a dead pid).
 /// A Quit or Stop removes the marker, so it is not restarted. After
-/// [`MAX_RESTARTS`] in [`RESTART_WINDOW`] it gives up and logs it.
+/// [`MAX_RESTARTS`] in [`RESTART_WINDOW`] it leaves that one dead and logs it;
+/// one that the user starts later is watched again.
 fn watch(program: &Path, before: Option<u32>) {
     static STARTED: std::sync::Once = std::sync::Once::new();
     let program = program.to_path_buf();
@@ -525,7 +537,7 @@ fn watch(program: &Path, before: Option<u32>) {
                             "daemon died again ({MAX_RESTARTS} restarts in {} min); not restarting",
                             RESTART_WINDOW.as_secs() / 60
                         );
-                        return;
+                        continue;
                     }
                     restarts.push(Instant::now());
                     log::warn!("daemon (pid {pid}) died unexpectedly; restarting");
@@ -540,6 +552,14 @@ fn watch(program: &Path, before: Option<u32>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn systemd_gets_only_names_that_it_takes() {
+        let ok = |n: &str| valid_env_name(std::ffi::OsStr::new(n));
+        assert!(ok("PATH") && ok("_x1"));
+        assert!(!ok("BASH_FUNC_which%%") && !ok("A-B") && !ok("1A") && !ok(""));
+    }
 
     #[test]
     fn an_appimage_starts_its_own_daemon() {

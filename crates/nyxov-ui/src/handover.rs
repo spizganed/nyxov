@@ -232,14 +232,19 @@ unsafe fn activate_wayland(
     // SAFETY: the display outlives this function, see above.
     let conn = Connection::from_backend(unsafe { Backend::from_foreign_display(display.cast()) });
     let (globals, queue) = registry_queue_init::<Globals>(&conn)?;
-    let activation: XdgActivationV1 = globals.bind(&queue.handle(), 1..=1, ())?;
-    // SAFETY: the surface outlives this function, see above.
-    let surface = unsafe { ObjectId::from_ptr(WlSurface::interface(), surface.cast()) }?;
-    activation.activate(token.into(), &WlSurface::from_id(&conn, surface)?);
-    activation.destroy();
+    let result = (|| -> Result<(), Box<dyn Error>> {
+        // SAFETY: the surface outlives this function, see above.
+        let surface = unsafe { ObjectId::from_ptr(WlSurface::interface(), surface.cast()) }?;
+        let surface = WlSurface::from_id(&conn, surface)?;
+        let activation: XdgActivationV1 = globals.bind(&queue.handle(), 1..=1, ())?;
+        activation.activate(token.into(), &surface);
+        activation.destroy();
+        Ok(())
+    })();
+    // Also after an error: nothing may stay on the queue that ends here.
     globals.destroy();
     conn.flush()?;
-    Ok(())
+    result
 }
 
 /// `_NET_ACTIVE_WINDOW` with the time of the X server. GPUI sends no time,

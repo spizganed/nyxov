@@ -501,7 +501,7 @@ mod tests {
         let image = OsStr::new("/home/me/My Apps/Nyxov $1.AppImage");
         assert_eq!(
             exec_line(Some(image), Some(Path::new("/x/nyxov"))),
-            "\"/home/me/My Apps/Nyxov \\$1.AppImage\" daemon"
+            "\"/home/me/My Apps/Nyxov \\\\$1.AppImage\" daemon"
         );
     }
 

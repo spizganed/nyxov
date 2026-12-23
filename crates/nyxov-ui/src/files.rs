@@ -245,9 +245,13 @@ pub fn show_in_file_manager(path: &Path) -> Result<(), String> {
 /// Reveal the file in Windows Explorer, or open its parent folder.
 #[cfg(target_os = "windows")]
 pub fn show_in_file_manager(path: &Path) -> Result<(), String> {
-    let mut select = std::ffi::OsString::from("/select,");
+    use std::os::windows::process::CommandExt;
+    // Explorer splits at a comma, so only the path is in quotes. A Windows
+    // path has no quote in it.
+    let mut select = std::ffi::OsString::from("/select,\"");
     select.push(path.as_os_str());
-    if spawn_reaped(std::process::Command::new("explorer.exe").arg(select)).is_ok() {
+    select.push("\"");
+    if spawn_reaped(std::process::Command::new("explorer.exe").raw_arg(select)).is_ok() {
         return Ok(());
     }
     let dir = path.parent().unwrap_or(path);
