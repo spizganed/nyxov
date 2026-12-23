@@ -11,7 +11,7 @@ case "$_D" in KDE) _L=plasmashell;; GNOME) _L=gnome-shell;; Hyprland) _L=Hyprlan
 for _n in $_L plasmashell gnome-shell Hyprland sway cinnamon; do _P=$(pgrep -u "$_U" -x "$_n" | head -1); [ -n "$_P" ] && break; done
 unset WAYLAND_DISPLAY
 while IFS= read -r -d '' kv; do
-  case "$kv" in DISPLAY=*|XAUTHORITY=*|WAYLAND_DISPLAY=*|XDG_CURRENT_DESKTOP=*|XDG_SESSION_TYPE=*|XDG_SESSION_DESKTOP=*|XDG_DATA_DIRS=*|KDE_FULL_SESSION=*|DESKTOP_SESSION=*|HYPRLAND_INSTANCE_SIGNATURE=*|SWAYSOCK=*) export "$kv";; esac
+  case "$kv" in DISPLAY=*|XAUTHORITY=*|WAYLAND_DISPLAY=*|XDG_CURRENT_DESKTOP=*|XDG_SESSION_TYPE=*|XDG_SESSION_DESKTOP=*|XDG_DATA_DIRS=*|KDE_FULL_SESSION=*|KDE_SESSION_VERSION=*|DESKTOP_SESSION=*|HYPRLAND_INSTANCE_SIGNATURE=*|SWAYSOCK=*) export "$kv";; esac
 done < <(if [ -r "/proc/${_P:-self}/environ" ]; then cat "/proc/${_P:-self}/environ"
           else systemctl --user show-environment | tr '\n' '\0'; fi)   # sway has file caps: environ unreadable
 # An X11 session can inherit a stale WAYLAND_DISPLAY from the user manager.
