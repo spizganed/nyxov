@@ -304,6 +304,18 @@ pub fn install(name: &'static str) {
     sys::install(name, &dir);
 }
 
+/// After a crash, start this program again with the argument `arg`, if it ran
+/// for a minute by then. Call it once at the start.
+#[cfg(windows)]
+pub fn restart_with(arg: &'static str) {
+    match std::env::current_exe() {
+        Ok(exe) => {
+            let _ = sys::RESTART.set((exe, arg, std::time::Instant::now()));
+        }
+        Err(e) => log::warn!("no restart after a crash: {e}"),
+    }
+}
+
 #[cfg(unix)]
 fn pid_alive(pid: u32) -> bool {
     let Ok(pid) = libc::pid_t::try_from(pid) else {
@@ -395,8 +407,10 @@ mod sys {
     use std::io::Write as _;
     use std::os::windows::io::AsRawHandle;
     use std::path::{Path, PathBuf};
+    use std::process::{Command, Stdio};
     use std::sync::OnceLock;
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
 
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::System::Diagnostics::Debug::{
@@ -417,6 +431,10 @@ mod sys {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
     static NAME: OnceLock<&'static str> = OnceLock::new();
     static ENTERED: AtomicBool = AtomicBool::new(false);
+    /// See [`super::restart_with`].
+    pub static RESTART: OnceLock<(PathBuf, &'static str, Instant)> = OnceLock::new();
+    /// A program that crashes earlier is not started again: no endless loop.
+    pub const MIN_RUN: Duration = Duration::from_secs(60);
 
     pub fn install(name: &'static str, dir: &Path) {
         let crashes = dir.join("crashes");
@@ -453,6 +471,16 @@ mod sys {
             let _ = f.write_all(b.as_bytes());
         }
         dump(info);
+        if let Some((exe, arg, started)) = RESTART.get()
+            && started.elapsed() >= MIN_RUN
+        {
+            let _ = Command::new(exe)
+                .arg(arg)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn();
+        }
         EXECUTE_HANDLER
     }
 

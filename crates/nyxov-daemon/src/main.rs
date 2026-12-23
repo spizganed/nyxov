@@ -54,6 +54,9 @@ struct Args {
     /// Test the GPU encoders and exit (internal; `nyxov doctor --test`).
     #[arg(long = "self-test", hide = true)]
     self_test: bool,
+    /// Started by the daemon that just crashed (internal, Windows).
+    #[arg(long = "after-crash", hide = true)]
+    after_crash: bool,
 }
 
 fn main() -> ExitCode {
@@ -163,14 +166,14 @@ fn main() -> ExitCode {
     let path = args.socket.unwrap_or_else(nyxov_core::ipc::socket_path);
     // The lock lives until exit (or the restart below).
     let mut bound = ipc::lock_instance(&path).and_then(|lock| bind(&path).map(|l| (lock, l)));
-    // An older daemon (another protocol version) is stopped; the same
-    // version is a second starter and stays alone.
+    // An older daemon (another protocol version) is stopped, one that crashed
+    // is about to end; the same version is a second starter and stays alone.
     if bound
         .as_ref()
         .is_err_and(|e| e.kind() == std::io::ErrorKind::AddrInUse)
-        && nyxov_core::ipc::stop_outdated(&path).unwrap_or(false)
+        && (args.after_crash || nyxov_core::ipc::stop_outdated(&path).unwrap_or(false))
     {
-        log::info!("stopped an outdated daemon");
+        log::info!("waiting for the old daemon to end");
         for _ in 0..20 {
             bound = ipc::lock_instance(&path).and_then(|lock| bind(&path).map(|l| (lock, l)));
             if bound.is_ok() {
@@ -198,6 +201,11 @@ fn main() -> ExitCode {
     if default_run {
         // Must run before any portal call so xdg-desktop-portal finds the app ID.
         nyxov_core::launcher::apply_tarball();
+    }
+    // Linux has systemd for this.
+    #[cfg(target_os = "windows")]
+    if default_run {
+        nyxov_core::crash::restart_with("--after-crash");
     }
     let stop = Arc::new(AtomicBool::new(false));
     #[cfg(unix)]

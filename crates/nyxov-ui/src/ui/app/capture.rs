@@ -87,9 +87,13 @@ impl NyxovApp {
                 state
             }
         };
+        let running = matches!(state, DaemonState::Running(_));
+        let was_running = matches!(self.daemon, DaemonState::Running(_));
+        // A daemon that restarted between two polls can have the same status.
+        if running && (!was_running || self.info.is_none()) && self.opts.background {
+            self.fetch_info(cx);
+        }
         if self.daemon != state {
-            let running = matches!(state, DaemonState::Running(_));
-            let was_running = matches!(self.daemon, DaemonState::Running(_));
             self.stage
                 .update(cx, |stage, cx| stage.set_daemon_running(running, cx));
             if let Some(setup) = &self.setup {
@@ -100,9 +104,6 @@ impl NyxovApp {
                     s.set_capped_seconds(capped, cx);
                     s.set_direct_capture(direct, cx);
                 });
-            }
-            if running && (!was_running || self.info.is_none()) && self.opts.background {
-                self.fetch_info(cx);
             }
             let recorded = self.recording_file().map(Path::to_path_buf);
             self.daemon = state;

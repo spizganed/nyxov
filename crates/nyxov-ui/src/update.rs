@@ -670,19 +670,37 @@ pub fn install(kind: &InstallKind, release: &Release, key: &[u8]) -> Result<(), 
 }
 
 /// Drop the staging dirs that earlier updates left: a full installer, or the
-/// old files of a Windows zip, which cannot go while they run.
+/// old files of a Windows zip, which cannot go while they run. The old window
+/// can still be closing, so try for some seconds. Blocks.
 pub fn remove_old_stages(dir: &Path) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
-    for e in entries.flatten() {
-        if e.file_name()
-            .to_string_lossy()
-            .starts_with(".nyxov-update-")
-            && let Err(err) = fs::remove_dir_all(e.path())
-        {
-            log::warn!("update: cannot remove {}: {err}", e.path().display());
+    // The list is fixed here: a new update makes its own dir meanwhile.
+    let mut old: Vec<PathBuf> = entries
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with(".nyxov-update-")
+        })
+        .map(|e| e.path())
+        .collect();
+    for tries_left in (0..10).rev() {
+        old.retain(|p| match fs::remove_dir_all(p) {
+            Ok(()) => false,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(e) => {
+                if tries_left == 0 {
+                    log::warn!("update: cannot remove {}: {e}", p.display());
+                }
+                true
+            }
+        });
+        if old.is_empty() || tries_left == 0 {
+            return;
         }
+        std::thread::sleep(Duration::from_millis(500));
     }
 }
 
@@ -1541,7 +1559,6 @@ mod tests {
         }
         assert_eq!(fs::read_to_string(app.join("mine.txt")).unwrap(), "keep");
         // The program that ran is still in the staging folder until now.
-        std::thread::sleep(Duration::from_millis(500));
         remove_old_stages(&app);
         assert_eq!(all_names(&app).unwrap().len(), 6);
     }
