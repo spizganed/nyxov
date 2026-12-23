@@ -142,11 +142,14 @@ pub fn redact(text: &str, id: &Identity) -> String {
         let end = |_: &str, after: &str| !after.starts_with(is_word);
         out = replace_matching(&out, h, "~", ci, end);
         out = replace_matching(&out, &h.replace('\\', "/"), "~", ci, end);
+        // As TOML and the debug output of Rust write it.
+        out = replace_matching(&out, &h.replace('\\', r"\\"), "~", ci, end);
     }
     if let Some(s) = id.save_dir.as_deref().filter(|s| s.len() > 1) {
         let end = |_: &str, after: &str| !after.starts_with(is_word);
         out = replace_matching(&out, s, "<save_dir>", ci, end);
         out = replace_matching(&out, &s.replace('\\', "/"), "<save_dir>", ci, end);
+        out = replace_matching(&out, &s.replace('\\', r"\\"), "<save_dir>", ci, end);
     }
     out = redact_serials(&out);
     out = redact_tokens(&out);
@@ -395,6 +398,21 @@ mod tests {
 
     fn r(t: &str) -> String {
         redact(t, &id())
+    }
+
+    #[test]
+    fn escaped_windows_paths() {
+        let id = Identity {
+            home: Some(r"C:\Users\bobby".into()),
+            users: Vec::new(),
+            hosts: Vec::new(),
+            save_dir: Some(r"D:\My Clips".into()),
+        };
+        let t = r#"save_dir: "D:\\My Clips\\CS2", log: "C:\\Users\\bobby\\x""#;
+        assert_eq!(
+            redact(t, &id),
+            r#"save_dir: "<save_dir>\\CS2", log: "~\\x""#
+        );
     }
 
     #[test]

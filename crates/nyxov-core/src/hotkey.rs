@@ -55,7 +55,7 @@ const fn named(name: &'static str, keysym: u32, evdev: u16, vk: u32, xkb: &'stat
 }
 
 const NAMED: [Named; 13] = [
-    named("Space", 0x20, 57, 0x20, "Space"),
+    named("Space", 0x20, 57, 0x20, "space"),
     named("Print", 0xff61, 99, 0x2c, "Print"),
     named("Pause", 0xff13, 119, 0x13, "Pause"),
     named("Insert", 0xff63, 110, 0x2d, "Insert"),
@@ -251,7 +251,8 @@ impl Hotkey {
         }
         let m = self.mods;
         let bare = !(m.ctrl || m.alt || m.shift || m.logo);
-        let silent = self.key.starts_with('F') || matches!(self.key.as_str(), "Print" | "Pause");
+        let function = self.key.len() > 1 && self.key.starts_with('F');
+        let silent = function || matches!(self.key.as_str(), "Print" | "Pause");
         bare && !silent
     }
 
@@ -376,6 +377,9 @@ mod tests {
         let h = Hotkey::parse("ctrl+shift+PageUp").unwrap();
         assert_eq!(h.label(), "Ctrl+Shift+PageUp");
         assert_eq!(h.portal_trigger(), "CTRL+SHIFT+Page_Up");
+        // XKB names are case sensitive.
+        let space = Hotkey::parse("Alt+Space").unwrap();
+        assert_eq!(space.portal_trigger(), "ALT+space");
         assert_eq!(h.xkb_name(), "Page_Up");
     }
 
@@ -389,7 +393,7 @@ mod tests {
     #[test]
     fn only_a_bare_typing_key_is_risky() {
         let risky = |s: &str| Hotkey::parse(s).unwrap().types_text_bare();
-        assert!(risky("K") && risky("Home") && risky("Space") && risky("5"));
+        assert!(risky("K") && risky("F") && risky("Home") && risky("Space") && risky("5"));
         assert!(!risky("F9") && !risky("Print") && !risky("Pause"));
         assert!(!risky("Alt+K") && !risky("Shift+Home"));
     }

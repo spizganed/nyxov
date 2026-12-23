@@ -25,10 +25,11 @@ pub fn quote(arg: &str) -> String {
     let mut out = String::from("\"");
     for c in arg.chars() {
         match c {
-            // The string escape rule applies first, so `\` needs 4.
+            // The string escape rule applies first, so `\` needs 4, and the
+            // backslash of the others 2.
             '\\' => out.push_str("\\\\\\\\"),
             '"' | '`' | '$' => {
-                out.push('\\');
+                out.push_str("\\\\");
                 out.push(c);
             }
             '%' => out.push_str("%%"),
@@ -211,6 +212,8 @@ mod tests {
 
     #[test]
     fn try_exec_cannot_start_another_key() {
+        // Read back: string escapes first, then the quoting of `Exec`.
+        assert_eq!(quote("/a$b\"c"), r#""/a\\$b\\"c""#);
         let text = entry("/a\nExec=x\\b");
         assert!(text.contains("TryExec=/a\\nExec=x\\\\b\n"), "{text}");
         assert_eq!(text.matches("\nExec=").count(), 1, "{text}");
