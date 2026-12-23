@@ -485,6 +485,8 @@ impl VideoLoop<'_> {
                     self.flags.encoder_err.fetch_add(1, Ordering::Relaxed);
                     self.err_log
                         .log(|n| log::warn!("video: frame skipped: {e} (+{n} more)"));
+                    // The next try is one slot later, not at once.
+                    self.out_slot = Some(slot);
                     return true;
                 }
             },

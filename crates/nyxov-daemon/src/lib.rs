@@ -415,10 +415,10 @@ struct Retained {
 impl Inner {
     /// True when the state wants a running pipeline. `pause_away`: a locked
     /// or idle session pauses (see [`Daemon::pause_away`]).
-    fn wants_pipeline(&self, pause_away: bool) -> bool {
+    fn wants_pipeline(&self, pause_away: bool, recording: bool) -> bool {
         !self.paused
             && !self.sleeping
-            && self.wanted
+            && (self.wanted || recording)
             && !self.halted
             && !(pause_away && self.away != 0)
     }
@@ -756,8 +756,9 @@ impl Daemon {
 
     /// True when the state wants a running pipeline.
     fn should_run(&self) -> bool {
-        let pause_away = self.pause_away();
-        lock(&self.inner).wants_pipeline(pause_away) && !self.stop.load(Ordering::Relaxed)
+        let (pause_away, recording) = (self.pause_away(), self.recording());
+        lock(&self.inner).wants_pipeline(pause_away, recording)
+            && !self.stop.load(Ordering::Relaxed)
     }
 
     /// True when a locked or idle session pauses the buffer: the setting is
@@ -803,7 +804,7 @@ impl Daemon {
     pub fn reconcile(&self) {
         let _control = lock(&self.control);
         self.check_share_dialog();
-        let pause_away = self.pause_away();
+        let (pause_away, recording) = (self.pause_away(), self.recording());
         // A long pause must not hold a buffer that no clip can use. The drop
         // frees gigabytes or deletes files, so not under the lock.
         let stale = lock(&self.inner).take_stale(Instant::now(), self.max_age());
@@ -864,7 +865,8 @@ impl Daemon {
             g = lock(&self.inner);
             g.refresh_retained(&stopped, Instant::now());
         }
-        let should_run = g.wants_pipeline(pause_away) && !self.stop.load(Ordering::Relaxed);
+        let should_run =
+            g.wants_pipeline(pause_away, recording) && !self.stop.load(Ordering::Relaxed);
         match (&g.pipeline, should_run) {
             (None, true) => {
                 let spec = match &self.spec {
@@ -2620,6 +2622,21 @@ mod tests {
     }
 
     #[test]
+    fn a_recording_needs_no_app_of_the_list() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = synthetic_daemon(Config {
+            capture: CaptureMode::Allowlist { apps: Vec::new() },
+            save_dir: tmp.path().to_path_buf(),
+            ..Config::default()
+        });
+        assert!(!d.should_run());
+        d.start_recording().unwrap();
+        assert!(d.should_run());
+        d.stop_recording();
+        assert!(!d.should_run());
+    }
+
+    #[test]
     fn a_locked_session_pauses_only_what_it_may() {
         let inner = || Inner {
             wanted: true,
@@ -2629,10 +2646,10 @@ mod tests {
             away: session::SESSION,
             ..inner()
         };
-        assert!(inner().wants_pipeline(true));
-        assert!(!locked.wants_pipeline(true));
+        assert!(inner().wants_pipeline(true, false));
+        assert!(!locked.wants_pipeline(true, false));
         // The switch is off, or a recording runs.
-        assert!(locked.wants_pipeline(false));
+        assert!(locked.wants_pipeline(false, false));
         // Every other reason to stop stays one after the unlock.
         for g in [
             Inner {
@@ -2649,7 +2666,7 @@ mod tests {
             },
             Inner::default(),
         ] {
-            assert!(!g.wants_pipeline(true) && !g.wants_pipeline(false));
+            assert!(!g.wants_pipeline(true, false) && !g.wants_pipeline(false, false));
         }
     }
 

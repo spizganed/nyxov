@@ -293,7 +293,10 @@ pub fn start(
         } else {
             Box::new(|| {})
         };
-        if env("WAYLAND_DISPLAY") {
+        // The portal cannot bind a mouse button.
+        if evdev && env("WAYLAND_DISPLAY") && binds[0].hotkey.is_mouse() {
+            fallback();
+        } else if env("WAYLAND_DISPLAY") {
             portal::spawn(binds, info, configure.portal, fallback);
         } else if env("DISPLAY") {
             x11::spawn(binds, info, fallback);
@@ -335,8 +338,8 @@ mod win {
         RIDEV_INPUTSINK, RIM_TYPEMOUSE, RegisterRawInputDevices,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DestroyWindow, GetMessageW, HWND_MESSAGE, MSG, PostThreadMessageW,
-        WINDOW_EX_STYLE, WINDOW_STYLE, WM_HOTKEY, WM_INPUT, WM_QUIT,
+        CreateWindowExW, DestroyWindow, GetMessageW, HWND_MESSAGE, MSG, PM_NOREMOVE, PeekMessageW,
+        PostThreadMessageW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_HOTKEY, WM_INPUT, WM_QUIT,
     };
     use windows::core::w;
 
@@ -355,11 +358,14 @@ mod win {
 
     impl Drop for WinHotkey {
         fn drop(&mut self) {
-            // SAFETY: thread_id is from GetCurrentThreadId on our live message-loop thread.
-            unsafe {
-                let _ = PostThreadMessageW(self.thread_id, WM_QUIT, WPARAM(0), LPARAM(0));
-            }
             if let Some(h) = self.handle.take() {
+                // After its end, Windows can give the id to another thread.
+                if !h.is_finished() {
+                    // SAFETY: thread_id is from GetCurrentThreadId on our live message-loop thread.
+                    unsafe {
+                        let _ = PostThreadMessageW(self.thread_id, WM_QUIT, WPARAM(0), LPARAM(0));
+                    }
+                }
                 let _ = h.join();
             }
         }
@@ -480,11 +486,21 @@ mod win {
                 ..Default::default()
             };
         }
-        let (tx, rx) = mpsc::sync_channel::<Result<u32, String>>(1);
+        let (tx, rx) = mpsc::sync_channel::<u32>(1);
 
         let Ok(handle) = std::thread::Builder::new()
             .name("nyxov-hotkey-win".into())
             .spawn(move || {
+                // The queue must exist before anyone posts to this thread.
+                // The caller does not wait for the keys: a taken one costs
+                // some seconds.
+                let mut msg = MSG::default();
+                // SAFETY: `msg` is a valid MSG; no preconditions otherwise.
+                let tid = unsafe {
+                    let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
+                    GetCurrentThreadId()
+                };
+                let _ = tx.send(tid);
                 // On a restart the old daemon may hold the key a moment longer.
                 let busy = windows::core::HRESULT::from_win32(ERROR_HOTKEY_ALREADY_REGISTERED.0);
                 let mut ids = Vec::new();
@@ -508,6 +524,13 @@ mod win {
                             Err(e) if e.code() == busy && tries < REGISTER_TRIES => {
                                 tries += 1;
                                 std::thread::sleep(REGISTER_RETRY);
+                                // SAFETY: `msg` is a valid MSG.
+                                let quit = unsafe {
+                                    PeekMessageW(&mut msg, None, WM_QUIT, WM_QUIT, PM_NOREMOVE)
+                                };
+                                if quit.as_bool() {
+                                    return;
+                                }
                             }
                             r => break r,
                         }
@@ -576,14 +599,8 @@ mod win {
                     }
                 };
                 if ids.is_empty() && raw_hwnd.is_none() {
-                    let _ = tx.send(Err("no key registered".into()));
                     return;
                 }
-                // SAFETY: GetCurrentThreadId has no preconditions.
-                let tid = unsafe { GetCurrentThreadId() };
-                let _ = tx.send(Ok(tid));
-
-                let mut msg = MSG::default();
                 loop {
                     // SAFETY: msg is a valid stack MSG; NULL hwnd receives thread and owned window messages.
                     let ret = unsafe { GetMessageW(&mut msg, None, 0, 0) };
@@ -631,7 +648,7 @@ mod win {
             return;
         };
 
-        if let Ok(Ok(thread_id)) = rx.recv() {
+        if let Ok(thread_id) = rx.recv() {
             *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(WinHotkey {
                 thread_id,
                 handle: Some(handle),
@@ -718,6 +735,10 @@ mod portal {
             fallback();
             return;
         }
+        if hotkey.is_mouse() {
+            // The other keys still work, but the user must know.
+            set_unbound(&info, HotkeyBackend::None, &hotkey);
+        }
         let r = std::thread::Builder::new()
             .name("nyxov-hotkey-portal".into())
             .spawn(move || {
@@ -746,7 +767,15 @@ mod portal {
                     } else if !ever_connected {
                         startup_failures += 1;
                     }
-                    let delay = next_retry_delay(ever_connected, startup_failures, &mut backoff);
+                    // The user closed the dialog: do not show it again.
+                    let refused = matches!(
+                        result,
+                        Err(ashpd::Error::Response(
+                            ashpd::desktop::ResponseError::Cancelled
+                        ))
+                    );
+                    let delay = next_retry_delay(ever_connected, startup_failures, &mut backoff)
+                        .filter(|_| !refused);
                     match result {
                         Err(e) if delay.is_some() => {
                             log::warn!("hotkey portal: GlobalShortcuts failed: {e}");

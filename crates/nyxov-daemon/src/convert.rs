@@ -111,7 +111,7 @@ pub fn to_video_frame<'a>(
         });
     }
     let order = bgr_offsets(f.format).ok_or(ConvertError::UnsupportedFormat(f.format))?;
-    if h == 0 || stride < w * 4 || bytes.len() < stride * (h - 1) + w * 4 {
+    if w == 0 || h == 0 || stride < w * 4 || bytes.len() < stride * (h - 1) + w * 4 {
         return Err(ConvertError::Short);
     }
     let data: &[u8] = if order == [0, 1, 2] {
