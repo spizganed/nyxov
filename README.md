@@ -180,11 +180,17 @@ Stop Nyxov, delete the AppImage, then these files:
 ## Help out
 
 - **Found a bug?** Settings > System & About > **Copy report**, then paste it into an [issue](https://github.com/spizganed/nyxov/issues). It hides your home path and user name.
-- **Have an AMD or Intel card?** A report from you helps the most right now.
+- **Have an AMD or Intel card, another NVIDIA card or a laptop?** We own one RTX 2060. Save a clip, run `nyxov doctor --test` and tell us how it went, also when it just works.
 - **Have an idea?** [Tell us](https://github.com/spizganed/nyxov/issues/new/choose). Every idea is public and gets an answer.
 - **Want to code?** Start with [contributing](CONTRIBUTING.md), [how it works](docs/TECH.md), [building](docs/BUILD.md) and the [architecture](docs/ARCHITECTURE.md). Ideas to make it faster: [help wanted](docs/OPTIMIZATIONS.md#help-wanted).
 - **Security problem?** See [SECURITY.md](SECURITY.md).
-- **Like it?** [Ko-fi](https://ko-fi.com/spizganed) keeps it going. Nyxov stays free either way.
+- **Like it?** [Ko-fi](https://ko-fi.com/spizganed) pays for renting graphics cards to test on and a faster PC for builds and benchmarks. Nyxov stays free either way.
+
+## How it is made
+
+One person makes Nyxov in their free time, with a lot of help from AI, and plans to keep at it for a long time. AI writes code, tests decide: on a real PC, on Linux and Windows, with repeatable tests and [benchmarks](docs/BENCHMARKS.md) under the same conditions.
+
+For hardware we do not own, we read how OBS, FFmpeg and GPU Screen Recorder deal with driver problems. We learn from them and do not copy their code.
 
 ## License
 
