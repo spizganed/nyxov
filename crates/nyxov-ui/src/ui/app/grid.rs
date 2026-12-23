@@ -34,6 +34,7 @@ impl NyxovApp {
             let from = from.or_else(|| self.selected.as_deref().and_then(at));
             if let Some(b) = at(path) {
                 let a = from.unwrap_or(b);
+                self.anchor = Some(self.clips[self.shown_cache[a]].path.clone());
                 set = self.shown_cache[a.min(b)..=a.max(b)]
                     .iter()
                     .map(|&ix| self.clips[ix].path.clone())

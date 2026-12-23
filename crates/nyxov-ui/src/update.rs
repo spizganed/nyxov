@@ -129,7 +129,7 @@ pub fn in_flatpak() -> bool {
 #[cfg(any(not(unix), test))]
 fn can_write(dir: &Path) -> bool {
     let file = dir.join(format!(".nyxov-write-{}", std::process::id()));
-    let made = fs::File::create_new(&file).is_ok();
+    let made = fs::File::create(&file).is_ok();
     if made {
         let _ = fs::remove_file(&file);
     }
