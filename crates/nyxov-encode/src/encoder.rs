@@ -223,7 +223,10 @@ fn open_one(
     // SPS/PPS go to extradata. Matroska and MP4 need them there.
     // Closed GOPs: no frame refers back past a keyframe, so a clip that
     // starts at any keyframe decodes from its first frame.
-    enc.set_flags(codec::Flags::GLOBAL_HEADER | codec::Flags::CLOSED_GOP);
+    // LOOP_FILTER: AMF turns the deblocking filter off without it.
+    enc.set_flags(
+        codec::Flags::GLOBAL_HEADER | codec::Flags::CLOSED_GOP | codec::Flags::LOOP_FILTER,
+    );
     let mut dict = Dictionary::new();
     let level = level_option(c.encoder, options, width, height, f64::from(fps));
     for (k, v) in open_options(c.encoder, options).iter().chain(&level) {
@@ -1089,6 +1092,30 @@ mod tests {
             color::TransferCharacteristic::from(p.color_trc),
             color::TransferCharacteristic::BT709
         );
+    }
+
+    #[test]
+    fn encoders_open_with_the_deblocking_filter() {
+        init().unwrap();
+        let c = Candidate {
+            encoder: "libx264",
+            backend: Backend::Software,
+            codec: Codec::H264,
+            vendor: nyxov_core::Vendor::Nvidia,
+            option_sets: vec![],
+        };
+        let o: EncoderOptions = vec![("preset", "ultrafast".into())];
+        let fmt = Pixel::YUV420P;
+        let tags = ColorTags::screen(c.backend, fmt);
+        let live = open_one(&c, &o, 64, 64, 30, fmt, None, tags).unwrap();
+        let fps = Rational(30, 1);
+        let shrink =
+            crate::shrink::encoders::open_video(&c, &o, 64, 64, fps, fmt, None, tags).unwrap();
+        for enc in [live, shrink] {
+            // SAFETY: `enc` is a valid open context.
+            let flags = unsafe { (*enc.as_ptr()).flags } as u32;
+            assert_ne!(flags & codec::Flags::LOOP_FILTER.bits(), 0);
+        }
     }
 
     #[test]
