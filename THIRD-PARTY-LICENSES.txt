@@ -10490,14 +10490,15 @@ SOFTWARE.
 MIT License (MIT)
 
 Used by:
-- nyxov-audio 0.2.0
-- nyxov-capture 0.2.0
-- nyxov-cli 0.2.0
-- nyxov-cloud 0.2.0
-- nyxov-core 0.2.0
-- nyxov-daemon 0.2.0
-- nyxov-encode 0.2.0
-- nyxov-ui 0.2.0
+- nyxov-audio 0.3.0
+- nyxov-capture 0.3.0
+- nyxov-cli 0.3.0
+- nyxov-cloud 0.3.0
+- nyxov-core 0.3.0
+- nyxov-daemon 0.3.0
+- nyxov-encode 0.3.0
+- nyxov-kms 0.3.0
+- nyxov-ui 0.3.0
 - accesskit 0.25.2
 - accesskit_atspi_common 0.21.2
 - accesskit_consumer 0.39.3

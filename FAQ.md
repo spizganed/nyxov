@@ -51,7 +51,7 @@ Each clip is also tagged with its game: the app that had the focus for most of t
 
 ### Can Nyxov delete old clips for me?
 
-Yes, on Linux, from the next release on, if you turn it on: Settings > Clips & Hotkeys > **Delete old clips**. It is off by default, and not available on Windows or in the Flatpak.
+Yes, on Linux, if you turn it on: Settings > Clips & Hotkeys > **Delete old clips**. It is off by default, and not available on Windows or in the Flatpak.
 
 Set an age, a total size, or both. Nyxov first shows how many clips would go. From then on it moves old clips to the Trash after each save, oldest first, at most 50 at a time.
 
@@ -63,11 +63,11 @@ Set an age, a total size, or both. Nyxov first shows how many clips would go. Fr
 
 ### How long is the replay?
 
-60 seconds by default. Change **Replay length** in Settings > Capture & Video: 15 seconds to 5 minutes with one click, or your own value up to 1 hour (30 minutes in 0.2.0).
+60 seconds by default. Change **Replay length** in Settings > Capture & Video: 15 seconds to 5 minutes with one click, or your own value up to 1 hour.
 
 A longer replay uses more memory: about 190 MB per minute at 25 Mbit/s. With constant quality (the default) the size depends on the game. With a fixed bitrate the setting shows an estimate.
 
-From the next release on, Nyxov keeps up to 2 GB of the replay in RAM and moves the older part to your drive (tested on Linux). It leaves 5 GB of the drive free. If the full length does not fit, the setting shows how much the replay holds. A shorter replay, such as the default 60 seconds, writes nothing to the drive. Version 0.2.0 stops at 2 GB, which is about 11 minutes at 25 Mbit/s.
+Nyxov keeps up to 2 GB of the replay in RAM and moves the older part to your drive (tested on Linux). It leaves 5 GB of the drive free. If the full length does not fit, the setting shows how much the replay holds. A shorter replay, such as the default 60 seconds, writes nothing to the drive.
 
 ### How do I change the keys?
 
@@ -116,7 +116,7 @@ If no key is set, the Nyxov window says "Save key not bound" and shows what to d
 Pause it with `Alt+F8` (`Alt+F11` on GNOME) or the tray icon. If you uninstall Nyxov, your clips and settings stay.
 
 - **Keep it from starting with the PC:** turn off **Start with system** in Settings > App & Appearance.
-- **Pause while the PC is locked:** from the next release on, the replay pauses by itself while the PC is locked (tested on KDE). Turn it off with **Pause when locked** in Settings > Capture & Video. Full recordings keep running.
+- **Pause while the PC is locked:** the replay pauses by itself while the PC is locked (tested on KDE). Turn it off with **Pause when locked** in Settings > Capture & Video. Full recordings keep running.
 - **Uninstall on Windows:** Windows Settings > Apps > Nyxov > Uninstall.
 - **Uninstall the AppImage:** Settings > System & About > **Remove Nyxov from this PC**.
 - **Uninstall a package:** `sudo apt remove nyxov`, `sudo dnf remove nyxov` or `sudo pacman -R nyxov`.
@@ -131,13 +131,13 @@ A clip is what just happened. A full recording is what happens from now on, unti
 
 - **Clip** (`Alt+F10`): saves the last minute, or whatever length you set.
 - **Full recording** (`Alt+F7`): press once to start, again to stop.
-- **Short clip** (from the next release on): set a **Short save key** and **Short clip length** in Settings > Clips & Hotkeys to save only the last seconds. The clip can come out a little longer. Tested on KDE, Windows and X11. KDE asks before it gives Nyxov a new key, and no Nyxov key works until you answer.
+- **Short clip**: set a **Short save key** and **Short clip length** in Settings > Clips & Hotkeys to save only the last seconds. The clip can come out a little longer. Tested on KDE, Windows and X11. KDE asks before it gives Nyxov a new key, and no Nyxov key works until you answer.
 
 In a terminal: `nyxov clip --last 30`.
 
 ### Can I mark a moment in a long recording?
 
-Yes, from the next release on. Set a **Marker key** in Settings > Clips & Hotkeys and press it during a full recording, or run `nyxov marker`. The editor shows a tick for each marker, and `N` and `Shift+N` jump to the next and the previous one. A saved edit has no markers. On Windows the NVIDIA App already uses `Alt+F9`, so pick another key.
+Yes. Set a **Marker key** in Settings > Clips & Hotkeys and press it during a full recording, or run `nyxov marker`. The editor shows a tick for each marker, and `N` and `Shift+N` jump to the next and the previous one. A saved edit has no markers. On Windows the NVIDIA App already uses `Alt+F9`, so pick another key.
 
 ### Why are clips MP4 and recordings MKV?
 
@@ -161,7 +161,7 @@ Because Wayland does not let apps read the screen without your permission. It is
 
 Nothing goes into your game: no injection, no hooks. You hear a short sound when a clip is saved.
 
-From the next release on there is also a small note in a screen corner, off by default: **On-screen note** in Settings > Clips & Hotkeys. It says for about 2 seconds that a clip is saved, a recording starts or stops, or something failed. It is a window of Nyxov, not of the game, and takes no clicks and no focus.
+There is also a small note in a screen corner, off by default: **On-screen note** in Settings > Clips & Hotkeys. It says for about 2 seconds that a clip is saved, a recording starts or stops, or something failed. It is a window of Nyxov, not of the game, and takes no clicks and no focus.
 
 - **Windows 11:** the note is not in your clips. In CS2 it cost no measurable FPS ([numbers](docs/BENCHMARKS.md)).
 - **Linux:** the note is also in your clips. It works on KDE Plasma. Hyprland, Sway, COSMIC and X11 are not tested yet. GNOME on Wayland does not allow such windows.
@@ -171,7 +171,7 @@ There is also a notification for each saved clip, off by default: **Desktop noti
 
 ### Can I go through my new clips quickly?
 
-Yes, from the next release on. Turn on **Review new clips** in Settings > Clips & Hotkeys. The library then shows **Review** when there are new clips. It plays them one by one: Enter keeps a clip, B stars it, Del moves it to the Trash (Ctrl+Z brings it back).
+Yes. Turn on **Review new clips** in Settings > Clips & Hotkeys. The library then shows **Review** when there are new clips. It plays them one by one: Enter keeps a clip, B stars it, Del moves it to the Trash (Ctrl+Z brings it back).
 
 ### Can Nyxov save clips on kills, or name clips after the game event?
 
@@ -185,7 +185,7 @@ Yes, by default, on its own **Mic** track. You can mute it later without touchin
 
 To never record it, turn off **Record microphone** in Settings > Audio.
 
-From the next release on, Nyxov warns you when your microphone does not work, for example because the Windows privacy settings block it (not tested yet).
+Nyxov warns you when your microphone does not work, for example because the Windows privacy settings block it (not tested yet).
 
 ### Can I record only one app's sound?
 
@@ -224,7 +224,7 @@ From a terminal: `nyxov shrink clip.mkv --target 25`.
 
 ### Can I export a GIF?
 
-Yes, from the next release on. Trim the clip to 15 seconds or less, open **Save & Share** and pick **GIF** as the format. A GIF has no sound and is often bigger than an MP4 of the same part.
+Yes. Trim the clip to 15 seconds or less, open **Save & Share** and pick **GIF** as the format. A GIF has no sound and is often bigger than an MP4 of the same part.
 
 ## 5. Performance and your games
 

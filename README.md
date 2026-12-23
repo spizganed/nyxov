@@ -82,7 +82,7 @@ Clips land in `Videos/Nyxov` as MP4, full recordings as MKV.
   <img src="docs/media/editor-oled.png" alt="The Nyxov editor: video, filmstrip timeline, and volume sliders for game, voice, music and mic" width="800">
 </p>
 
-- **A replay that is always ready.** 15 seconds to 5 minutes, all the time or only while the apps you pick are open.
+- **A replay that is always ready.** 15 seconds to 1 hour, all the time or only while the apps you pick are open.
 - **Every app on its own audio track.** Change the mix after the clip is saved, or leave an app out for good. Optional noise suppression for the mic.
 - **A real editor.** Trim, split, crop, slow motion, blur or censor boxes, with undo.
 - **Shrink to size.** One click fits a clip into Discord's 20 MB, or any size you set.
@@ -90,13 +90,16 @@ Clips land in `Videos/Nyxov` as MP4, full recordings as MKV.
 - **A library that stays tidy.** Clips know their game. Search, filter, sort and star them.
 - **Your look.** OLED, dark or light, your accent colour, 18 languages.
 
-New on `main`, in the next release:
+New in 0.3:
 
 - a second key that saves only the last seconds (`nyxov clip --last 30`)
 - old clips move to the Trash by themselves, if you turn it on (Linux)
-- pause the replay while the PC is locked
+- the replay pauses while the PC is locked
+- Linux on Wayland: [direct capture](docs/INSTALL.md#direct-capture), without the screen share dialog (off by default)
 - save the frame on screen as a PNG
 - undo for deleted clips and for every edit
+- a marker key for full recordings, GIF export, and a review of new clips
+- replays of up to 1 hour: what does not fit in 2 GB of RAM goes to your drive
 
 ## Benchmarks
 
