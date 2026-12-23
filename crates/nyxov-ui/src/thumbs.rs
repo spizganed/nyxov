@@ -178,19 +178,18 @@ pub fn make_meta(dir: &Path, clip: &Clip) -> ClipMeta {
                 t.duration.map_or(0, |d| d.as_micros()).to_string(),
             );
         }
-        (
-            t.duration,
-            t.made.map(|()| out).map_err(|e| e.0),
-            Some(t.game),
-        )
+        (t.duration, t.made.map(|()| out).map_err(|e| e.0), t.game)
     };
     // The tag sits next to the PNG too (`<key>.game`, empty for none).
     let game = match (game_cached, opened_game) {
         (Some(g), _) => Some(g).filter(|g| !g.is_empty()),
         (None, opened) => {
-            let g = opened.unwrap_or_else(|| media::probe_game(&clip.path));
-            let _ = std::fs::write(&game_file, g.as_deref().unwrap_or_default());
-            g
+            // A file that is locked for a moment is asked again next time.
+            let g = opened.or_else(|| media::probe_game(&clip.path));
+            if let Some(g) = &g {
+                let _ = std::fs::write(&game_file, g.as_deref().unwrap_or_default());
+            }
+            g.flatten()
         }
     };
     ClipMeta {

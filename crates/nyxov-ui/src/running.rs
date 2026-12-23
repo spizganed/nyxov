@@ -409,7 +409,8 @@ fn steamapps_common_dir(path: &str) -> Option<String> {
     let lower = normalized.to_lowercase();
     let marker = "/steamapps/common/";
     let start = lower.find(marker)? + marker.len();
-    let rest = normalized.get(start..)?;
+    // Of `lower`: a letter can have another length in lower case.
+    let rest = lower.get(start..)?;
     let dir = rest.split('/').next()?;
     (!dir.is_empty()).then(|| dir.to_string())
 }
@@ -807,6 +808,13 @@ mod tests {
             Some((7, 42))
         );
         assert_eq!(parse_stat("garbage"), None);
+    }
+
+    #[test]
+    fn steam_folder_after_a_letter_that_grows_in_lower_case() {
+        let dir = |p: &str| steamapps_common_dir(p).map(|d| d.to_lowercase());
+        let path = "/games/\u{130}\u{130}/SteamApps/common/Portal 2/portal2";
+        assert_eq!(dir(path).as_deref(), Some("portal 2"));
     }
 
     #[test]

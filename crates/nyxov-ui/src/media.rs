@@ -66,10 +66,11 @@ pub fn probe_duration(path: &Path) -> Option<Duration> {
 }
 
 /// The `game` tag of a clip (the app that owned it), if it has one.
-pub fn probe_game(path: &Path) -> Option<String> {
+/// `None` when the file does not open.
+pub fn probe_game(path: &Path) -> Option<Option<String>> {
     init();
     let ictx = nyxov_encode::open_local(path).ok()?;
-    game_tag(&ictx)
+    Some(game_tag(&ictx))
 }
 
 fn game_tag(ictx: &ff::format::context::Input) -> Option<String> {
@@ -627,7 +628,7 @@ pub fn thumbnail(path: &Path, out: &Path, max: (u32, u32)) -> Thumbnail {
         }
     };
     input.skip_loop_filter();
-    let game = game_tag(&input.ictx);
+    let game = Some(game_tag(&input.ictx));
     let length = input.duration();
     let duration = (!length.is_zero()).then_some(length);
     let at = (length / 10).min(Duration::from_secs(2));
@@ -727,7 +728,8 @@ fn to_rgb(f: &frame::Video) -> Result<frame::Video, MediaError> {
 /// What one open of a clip gave.
 pub struct Thumbnail {
     pub duration: Option<Duration>,
-    pub game: Option<String>,
+    /// `None` when the file did not open, `Some(None)` without a game tag.
+    pub game: Option<Option<String>>,
     pub made: Result<(), MediaError>,
 }
 
@@ -1118,12 +1120,20 @@ fn decode_loop(
                 data,
             }),
         });
-        select! {
-            send(events, event) -> res => if res.is_err() { return Ok(()) },
-            recv(commands) -> cmd => {
-                let Ok(cmd) = cmd else { return Ok(()) };
-                if let Next::Stop = apply(cmd, &mut input, &mut st, events) {
-                    return Ok(());
+        loop {
+            select! {
+                send(events, event) -> res => match res {
+                    Ok(()) => break,
+                    Err(_) => return Ok(()),
+                },
+                recv(commands) -> cmd => match cmd {
+                    // For later frames: this one still goes out.
+                    Ok(Command::Resize(max)) => st.max = max,
+                    Ok(cmd) => match apply(cmd, &mut input, &mut st, events) {
+                        Next::Stop => return Ok(()),
+                        Next::Continue => break,
+                    },
+                    Err(_) => return Ok(()),
                 }
             }
         }
@@ -1515,6 +1525,34 @@ mod tests {
             got.iter().zip(want).all(|(g, w)| g.abs_diff(w) <= 3),
             "{what}: {got:?}, want {want:?}"
         );
+    }
+
+    #[test]
+    fn a_new_window_size_loses_no_frame() {
+        let dir = tempfile::tempdir().unwrap();
+        let clip = dir.path().join("a.mkv");
+        let (bt709, tv) = (
+            ffi::AVColorTransferCharacteristic::AVCOL_TRC_BT709,
+            ff::color::Range::MPEG,
+        );
+        flat_clip(&clip, &[[90, 128, 128]; 20], tv, bt709);
+        let d = Decoder::open(clip, (640, 360), 0);
+        // The queue is full, so the decoder waits with a frame in its hand.
+        std::thread::sleep(Duration::from_millis(500));
+        for w in 0..5 {
+            d.resize((400 + w * 20, 360));
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let mut pts = Vec::new();
+        for _ in 0..300 {
+            match d.try_next() {
+                Some(DecoderEvent::Frame(f)) => pts.push(f.pts.as_millis()),
+                Some(DecoderEvent::End(_)) => break,
+                Some(_) => {}
+                None => std::thread::sleep(Duration::from_millis(10)),
+            }
+        }
+        assert_eq!(pts, (0..20).map(|n| n * 100).collect::<Vec<_>>());
     }
 
     #[test]

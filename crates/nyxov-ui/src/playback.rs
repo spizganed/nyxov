@@ -909,6 +909,10 @@ struct RingSource {
     shared: Arc<Shared>,
     pulls: Arc<AtomicU64>,
     channel: usize,
+    /// `playing`, read at the left sample only: a pause between the two
+    /// samples of a frame would swap left and right after it.
+    on: bool,
+    right: bool,
     /// Samples taken from the ring in one lock, so the mixer thread does
     /// not lock per sample.
     chunk: std::collections::VecDeque<f32>,
@@ -928,7 +932,11 @@ impl Iterator for RingSource {
         self.pulls.fetch_add(1, Ordering::Relaxed);
         // Keep the chunk while paused: dropping an odd count would swap
         // the stereo channels.
-        if !self.shared.playing.load(Ordering::Relaxed) {
+        if !self.right {
+            self.on = self.shared.playing.load(Ordering::Relaxed);
+        }
+        self.right = !self.right;
+        if !self.on {
             return Some(0.0);
         }
         let gain = f32::from_bits(self.shared.volume.load(Ordering::Relaxed));
@@ -1007,6 +1015,8 @@ fn rodio_loop(sh: &Arc<Shared>) -> Result<(), String> {
             shared: sh.clone(),
             pulls: pulls.clone(),
             channel: 0,
+            on: false,
+            right: false,
             chunk: Default::default(),
         });
         sh.streaming.store(true, Ordering::Relaxed);
