@@ -227,7 +227,7 @@
 "Fast (GPU)" = "Rápido (GPU)"
 "Star clip" = "Destacar clip"
 "File clipboard copy is only supported on Linux." = "Copiar archivos al portapapeles solo es compatible con Linux."
-"File type (MP4 or MKV)" = "Tipo de archivo (MP4 o MKV)"
+"File type" = "Tipo de archivo"
 "Filter running apps" = "Filtrar apps en ejecución"
 "Finish" = "Finalizar"
 "For bug reports. Can make recording slower or fail." = "Para informes de errores. Puede ralentizar la grabación o hacer que falle."

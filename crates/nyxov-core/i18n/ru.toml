@@ -227,7 +227,7 @@
 "Fast (GPU)" = "Быстро (GPU)"
 "Star clip" = "Отметить клип"
 "File clipboard copy is only supported on Linux." = "Копирование файлов в буфер обмена поддерживается только в Linux."
-"File type (MP4 or MKV)" = "Тип файла (MP4 или MKV)"
+"File type" = "Тип файла"
 "Filter running apps" = "Фильтр запущенных приложений"
 "Finish" = "Готово"
 "For bug reports. Can make recording slower or fail." = "Для отчётов об ошибках. Может замедлить запись или нарушить её."

@@ -143,7 +143,7 @@ Yes. Set a **Marker key** in Settings > Hotkeys and press it during a full recor
 
 MP4 plays almost everywhere, so it is good for sharing. MKV still plays if the PC crashes in the middle of a long recording.
 
-If you want clips as MKV too, change **File type (MP4 or MKV)** in Settings > Clips & Storage. Full recordings are always MKV. Both keep your separate audio tracks.
+If you want clips as MKV too, change **File type** in Settings > Clips & Storage. Full recordings are always MKV. Both keep your separate audio tracks.
 
 ### Can I record only one game?
 

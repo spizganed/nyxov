@@ -227,7 +227,7 @@
 "Fast (GPU)" = "高速 (GPU)"
 "Star clip" = "クリップにスターを付ける"
 "File clipboard copy is only supported on Linux." = "ファイルのクリップボードコピーは Linux のみ対応しています。"
-"File type (MP4 or MKV)" = "ファイル形式 (MP4 または MKV)"
+"File type" = "ファイル形式"
 "Filter running apps" = "実行中のアプリを絞り込む"
 "Finish" = "完了"
 "For bug reports. Can make recording slower or fail." = "不具合報告用です。録画が遅くなったり失敗したりすることがあります。"

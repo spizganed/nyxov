@@ -473,7 +473,7 @@ impl Setup {
             cx,
         );
         setting_row(
-            crate::i18n::t("File type (MP4 or MKV)"),
+            crate::i18n::t("File type"),
             Some(crate::i18n::t("MP4 plays almost everywhere. MKV survives a crash.").into()),
             h_flex()
                 .gap(space::SM)

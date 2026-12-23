@@ -227,7 +227,7 @@
 "Fast (GPU)" = "Nopea (GPU)"
 "Star clip" = "Merkitse leike tähdellä"
 "File clipboard copy is only supported on Linux." = "Tiedoston kopiointi leikepöydälle toimii vain Linuxissa."
-"File type (MP4 or MKV)" = "Tiedostotyyppi (MP4 tai MKV)"
+"File type" = "Tiedostotyyppi"
 "Filter running apps" = "Suodata käynnissä olevat sovellukset"
 "Finish" = "Valmis"
 "For bug reports. Can make recording slower or fail." = "Virheraportteja varten. Voi hidastaa tallennusta tai estää sen."
