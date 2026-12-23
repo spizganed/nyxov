@@ -28,6 +28,8 @@ gpui_kit::assets::icon_assets!(
         Pencil,
         Trash,
         Scissors,
+        Download,
+        Gauge,
         CircleStop,
         CircleDot,
         Power,

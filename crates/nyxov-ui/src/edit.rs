@@ -49,9 +49,38 @@ pub fn is_light_rgb(rgb: u32) -> bool {
 pub enum RectHandle {
     Move,
     TopLeft,
+    Top,
     TopRight,
-    BottomLeft,
+    Right,
     BottomRight,
+    Bottom,
+    BottomLeft,
+    Left,
+}
+
+impl RectHandle {
+    /// The grips around a box.
+    pub const GRIPS: [Self; 8] = [
+        Self::TopLeft,
+        Self::Top,
+        Self::TopRight,
+        Self::Right,
+        Self::BottomRight,
+        Self::Bottom,
+        Self::BottomLeft,
+        Self::Left,
+    ];
+
+    /// The sides it moves: left, top, right, bottom.
+    pub fn sides(self) -> (bool, bool, bool, bool) {
+        use RectHandle::*;
+        (
+            matches!(self, TopLeft | Left | BottomLeft),
+            matches!(self, TopLeft | Top | TopRight),
+            matches!(self, TopRight | Right | BottomRight),
+            matches!(self, BottomLeft | Bottom | BottomRight),
+        )
+    }
 }
 
 /// Apply a normalized pointer delta `(dx, dy)` to `orig = (x, y, w, h)`,
@@ -65,35 +94,143 @@ pub fn apply_rect_drag(
 ) -> (f32, f32, f32, f32) {
     let (ox, oy, ow, oh) = orig;
     let min_s = min_size.clamp(0.01, 1.0);
-    match handle {
-        RectHandle::Move => {
-            let x = (ox + dx).clamp(0.0, (1.0 - ow).max(0.0));
-            let y = (oy + dy).clamp(0.0, (1.0 - oh).max(0.0));
-            (x, y, ow, oh)
+    if handle == RectHandle::Move {
+        let x = (ox + dx).clamp(0.0, (1.0 - ow).max(0.0));
+        let y = (oy + dy).clamp(0.0, (1.0 - oh).max(0.0));
+        return (x, y, ow, oh);
+    }
+    let (left, top, right, bottom) = handle.sides();
+    let axis = |from: f32, len: f32, d: f32, low: bool, high: bool| {
+        let end = (from + len).clamp(min_s, 1.0);
+        if low {
+            let start = (from + d).clamp(0.0, end - min_s);
+            (start, end - start)
+        } else if high {
+            let start = from.clamp(0.0, 1.0 - min_s);
+            (start, (end + d).clamp(start + min_s, 1.0) - start)
+        } else {
+            (from, len)
         }
-        RectHandle::TopLeft => {
-            let x1 = (ox + ow).clamp(min_s, 1.0);
-            let y1 = (oy + oh).clamp(min_s, 1.0);
-            let x0 = (ox + dx).clamp(0.0, x1 - min_s);
-            let y0 = (oy + dy).clamp(0.0, y1 - min_s);
-            (x0, y0, x1 - x0, y1 - y0)
+    };
+    let (x, w) = axis(ox, ow, dx, left, right);
+    let (y, h) = axis(oy, oh, dy, top, bottom);
+    (x, y, w, h)
+}
+
+/// Like [`apply_rect_drag`], and the box keeps `shape` (its normalized width
+/// divided by its height). The side or the corner across the grip stays.
+pub fn apply_shape_drag(
+    orig: (f32, f32, f32, f32),
+    handle: RectHandle,
+    dx: f32,
+    dy: f32,
+    min_size: f32,
+    shape: f32,
+) -> (f32, f32, f32, f32) {
+    let free = apply_rect_drag(orig, handle, dx, dy, min_size);
+    if handle == RectHandle::Move {
+        return free;
+    }
+    let (ox, oy, ow, oh) = orig;
+    let (left, top, right, bottom) = handle.sides();
+    let (across, down) = (left || right, top || bottom);
+    // The axis that the pointer moved more decides.
+    let by_width = across && (!down || (free.2 - ow).abs() >= (free.3 - oh).abs() * shape);
+    let want = if by_width { free.2 } else { free.3 * shape };
+    // The room from the part that stays.
+    let room = |from: f32, len: f32, low: bool, high: bool| {
+        if low {
+            from + len
+        } else if high {
+            1.0 - from
+        } else {
+            let middle = from + len / 2.0;
+            2.0 * middle.min(1.0 - middle)
         }
-        RectHandle::TopRight => {
-            let y1 = (oy + oh).clamp(min_s, 1.0);
-            let x1 = (ox + ow + dx).clamp(ox + min_s, 1.0);
-            let y0 = (oy + dy).clamp(0.0, y1 - min_s);
-            (ox, y0, x1 - ox, y1 - y0)
+    };
+    let w = want
+        .max(min_size)
+        .max(min_size * shape)
+        .min(room(ox, ow, left, right))
+        .min(room(oy, oh, top, bottom) * shape);
+    let h = w / shape;
+    let place = |from: f32, old: f32, new: f32, low: bool, high: bool| {
+        let at = if low {
+            from + old - new
+        } else if high {
+            from
+        } else {
+            from + (old - new) / 2.0
+        };
+        at.clamp(0.0, (1.0 - new).max(0.0))
+    };
+    (
+        place(ox, ow, w, left, right),
+        place(oy, oh, h, top, bottom),
+        w,
+        h,
+    )
+}
+
+/// The shapes a crop can keep, as width and height.
+pub const CROP_SHAPES: [(u32, u32); 4] = [(16, 9), (9, 16), (1, 1), (4, 5)];
+
+/// The normalized width divided by the height of a crop with the pixel shape
+/// `(w, h)` in a video of `video` pixels.
+pub fn crop_shape_ratio((w, h): (u32, u32), video: (u32, u32)) -> f32 {
+    (w as f32 / h as f32) * (video.1.max(1) as f32 / video.0.max(1) as f32)
+}
+
+/// The largest crop of `shape` (normalized width by height), as near to the
+/// middle of `around` as it fits.
+pub fn largest_crop(shape: f32, around: Option<CropRect>) -> CropRect {
+    let (w, h) = (shape.min(1.0), (1.0 / shape).min(1.0));
+    let (cx, cy) = around.map_or((0.5, 0.5), |c| (c.x + c.w / 2.0, c.y + c.h / 2.0));
+    CropRect {
+        x: (cx - w / 2.0).clamp(0.0, 1.0 - w),
+        y: (cy - h / 2.0).clamp(0.0, 1.0 - h),
+        w,
+        h,
+    }
+}
+
+/// The most rows that censor boxes take over the timeline.
+const CENSOR_ROWS: usize = 3;
+
+/// The timeline row of each censor box, and the number of rows: boxes whose
+/// times overlap get different rows while there are any.
+pub fn censor_rows(boxes: &[CensorRegion]) -> (Vec<usize>, usize) {
+    let mut rows: Vec<usize> = Vec::with_capacity(boxes.len());
+    for (ix, c) in boxes.iter().enumerate() {
+        let taken = |row: usize| {
+            (rows.iter().zip(boxes))
+                .any(|(r, b)| *r == row && b.start_ns < c.end_ns && c.start_ns < b.end_ns)
+        };
+        let row = (0..CENSOR_ROWS).find(|row| !taken(*row));
+        rows.push(row.unwrap_or(ix % CENSOR_ROWS));
+    }
+    let count = rows.iter().max().map_or(0, |last| last + 1);
+    (rows, count)
+}
+
+/// Shortest time of a censor box.
+pub const MIN_CENSOR_LEN: Duration = Duration::from_millis(100);
+
+/// Move one end of the time of a censor box to `to`. When it passes the other
+/// end, the box keeps its length and moves along.
+pub fn set_censor_end(c: &mut CensorRegion, start: bool, to: Duration, duration: Duration) {
+    let ns = |d: Duration| i64::try_from(d.as_nanos()).unwrap_or(i64::MAX);
+    let (to, end, least) = (ns(to.min(duration)), ns(duration), ns(MIN_CENSOR_LEN));
+    let len = (c.end_ns - c.start_ns).max(least);
+    if start {
+        c.start_ns = to.min(end - least).max(0);
+        if c.end_ns < c.start_ns + least {
+            c.end_ns = (c.start_ns + len).min(end);
         }
-        RectHandle::BottomLeft => {
-            let x1 = (ox + ow).clamp(min_s, 1.0);
-            let x0 = (ox + dx).clamp(0.0, x1 - min_s);
-            let y1 = (oy + oh + dy).clamp(oy + min_s, 1.0);
-            (x0, oy, x1 - x0, y1 - oy)
-        }
-        RectHandle::BottomRight => {
-            let x1 = (ox + ow + dx).clamp(ox + min_s, 1.0);
-            let y1 = (oy + oh + dy).clamp(oy + min_s, 1.0);
-            (ox, oy, x1 - ox, y1 - oy)
+    } else {
+        c.end_ns = to.max(least).min(end);
+        if c.start_ns > c.end_ns - least {
+            c.start_ns = (c.end_ns - len).max(0);
         }
     }
 }
@@ -193,6 +330,8 @@ pub enum DragMode {
     Handle(Handle),
     /// The whole segment `ix`: its length stays.
     MoveSegment(usize),
+    /// The time of the censor box `ix`: one end, or all of it.
+    Censor(usize, Option<Handle>),
     /// The playhead.
     Scrub,
 }
@@ -1326,6 +1465,48 @@ mod tests {
         assert!((tl.1 - 0.40).abs() < 1e-6);
         assert!(((tl.0 + tl.2) - (orig.0 + orig.2)).abs() < 1e-6);
         assert!(((tl.1 + tl.3) - (orig.1 + orig.3)).abs() < 1e-6);
+
+        // One side moves alone.
+        let right = apply_rect_drag(orig, RectHandle::Right, 0.1, 0.4, MIN_EFFECT_SIZE);
+        assert!((right.2 - orig.2 - 0.1).abs() < 1e-6 && right.3 == orig.3);
+
+        // A shape stays, inside the picture, from every grip.
+        let video = (1920, 1080);
+        for shape in CROP_SHAPES {
+            let k = crop_shape_ratio(shape, video);
+            let c = largest_crop(k, None);
+            assert!(c.w.max(c.h) > 0.999 && (c.w / c.h - k).abs() < 1e-3);
+            let small = (0.3, 0.3, 0.3 * k.min(1.0), 0.3 * k.min(1.0) / k);
+            for from in [(c.x, c.y, c.w, c.h), small] {
+                for grip in RectHandle::GRIPS {
+                    for (dx, dy) in [(0.2, 0.1), (-0.2, -0.3), (2.0, 2.0), (-2.0, -2.0)] {
+                        let r = apply_shape_drag(from, grip, dx, dy, MIN_EFFECT_SIZE, k);
+                        assert!((r.2 / r.3 - k).abs() < 1e-3, "{shape:?} {grip:?} {r:?}");
+                        assert!(r.0 >= 0.0 && r.1 >= 0.0, "{shape:?} {grip:?} {r:?}");
+                        assert!(r.0 + r.2 < 1.0001 && r.1 + r.3 < 1.0001, "{grip:?} {r:?}");
+                    }
+                }
+            }
+        }
+
+        // Boxes at the same time get rows of their own.
+        let clip = Duration::from_secs(10);
+        let at = |s| new_censor_at(Duration::from_secs(s), clip);
+        assert_eq!(censor_rows(&[]), (vec![], 0));
+        assert_eq!(censor_rows(&[at(0), at(5)]), (vec![0, 0], 1));
+        assert_eq!(
+            censor_rows(&[at(0), at(1), at(2), at(2), at(5)]),
+            (vec![0, 1, 2, 0, 0], 3)
+        );
+
+        // An end that passes the other takes the box along.
+        let mut c = new_censor_at(Duration::from_secs(1), clip);
+        set_censor_end(&mut c, true, Duration::from_secs(6), clip);
+        assert_eq!((c.start_ns, c.end_ns), (6_000_000_000, 9_000_000_000));
+        set_censor_end(&mut c, false, Duration::from_secs(4), clip);
+        assert_eq!((c.start_ns, c.end_ns), (1_000_000_000, 4_000_000_000));
+        set_censor_end(&mut c, true, clip, clip);
+        assert!(c.start_ns < c.end_ns && c.end_ns == 10_000_000_000, "{c:?}");
 
         assert_eq!(format_speed(0.25), "0.25x");
         assert_eq!(format_speed(0.5), "0.5x");

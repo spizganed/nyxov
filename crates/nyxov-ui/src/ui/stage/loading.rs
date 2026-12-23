@@ -259,6 +259,7 @@ impl Stage {
             effects: nyxov_core::effects::VideoEffects::default(),
             selected_censor: None,
             crop_editing: false,
+            crop_shape: None,
             effects_drag: None,
             censor_hex_input: None,
             censor_hex_sub: None,

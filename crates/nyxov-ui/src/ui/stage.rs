@@ -193,6 +193,8 @@ struct Editor {
     selected_censor: Option<usize>,
     /// True while dragging/resizing the crop rectangle.
     crop_editing: bool,
+    /// The shape the crop keeps, as width and height. `None` is free.
+    crop_shape: Option<(u32, u32)>,
     /// Active drag inside the video effects overlay.
     effects_drag: Option<effects::EffectsDrag>,
     /// Hex color text input for Color/Tape censor styles.
@@ -295,6 +297,8 @@ pub struct Stage {
     /// row, as last drawn. Neither depends on the shape of the clip.
     chrome: Rc<Cell<Option<Size<Pixels>>>>,
     transport_h: Rc<Cell<Option<Pixels>>>,
+    /// The speed menu in the player bar shows.
+    speed_open: bool,
     bench: Option<Bench>,
     cache_dir: PathBuf,
     socket: PathBuf,
@@ -403,6 +407,7 @@ impl Stage {
             sound: true,
             chrome: Rc::default(),
             transport_h: Rc::default(),
+            speed_open: false,
             bench: None,
             cache_dir,
             socket,
@@ -676,7 +681,7 @@ impl Stage {
             self.hide_snack(cx);
             true
         } else {
-            false
+            self.end_crop_editing(cx)
         };
         cx.notify();
         done
@@ -720,7 +725,8 @@ impl Stage {
             width: Pixels::ZERO,
             height: size::TOP_BAR.to_pixels(rem) + size::HAIRLINE,
         });
-        let transport = (self.transport_h.get()).unwrap_or(size::BAR.to_pixels(rem));
+        let transport =
+            (self.transport_h.get()).unwrap_or(size::BAR.to_pixels(rem)) + self.censor_lane_h(rem);
         share_room(window.viewport_size() - chrome, transport, self.aspect, rem)
     }
 

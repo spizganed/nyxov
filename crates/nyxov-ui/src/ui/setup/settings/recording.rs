@@ -252,9 +252,11 @@ impl Setup {
         let quality_control = segmented(
             "quality",
             vec![
-                Segment::new(t("High"), t("Better picture, bigger files")),
-                Segment::new(t("Balanced"), t("Best fit for your GPU")),
+                Segment::new(t("Tiny"), t("The smallest files, a soft picture")),
                 Segment::new(t("Small"), t("Smaller files, softer picture")),
+                Segment::new(t("Balanced"), t("Best fit for your GPU")),
+                Segment::new(t("High"), t("Better picture, bigger files")),
+                Segment::new(t("Best"), t("The best picture, very big files")),
             ],
             quality.map(|q| q as usize),
             size::SEGMENT_MID_W,

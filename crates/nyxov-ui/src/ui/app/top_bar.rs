@@ -81,7 +81,19 @@ impl NyxovApp {
             .h_full()
             .items_center()
             .gap(space::XS)
-            .child(div().mr(space::XS).child(brand_mark(look).size(size::ICON)))
+            .child(brand_mark(look).size(size::ICON))
+            .when(full, |el| {
+                el.child(
+                    div()
+                        .id("wordmark")
+                        .mr(space::MD)
+                        .text_size(text::BODY)
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(look.c(|p| p.text))
+                        .child("Nyxov")
+                        .test_support(),
+                )
+            })
             .when(full, |el| {
                 el.child(self.nav_tab(
                     "nav-clips",

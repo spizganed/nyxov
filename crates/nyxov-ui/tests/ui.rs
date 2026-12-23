@@ -1230,8 +1230,8 @@ async fn twelve_tracks_scroll_and_the_wheel_leaves_the_volume(cx: &mut TestAppCo
             // Down to the last control, above Save & Share.
             window.scroll("inspector-scroll", wheel(-5000.), cx);
             window.render_frame(cx);
-            let speed = window.find(("speed-preset", 200usize)).bounds();
-            assert!(speed.bottom() <= window.find("save").bounds().top());
+            let last = window.find(("crop-shape", 4usize)).bounds();
+            assert!(last.bottom() <= window.find("save").bounds().top());
         })
         .unwrap();
         cx.update(|cx| {
@@ -1410,7 +1410,8 @@ async fn ctrl_z_takes_back_speed_censor_and_crop_edits(cx: &mut TestAppContext) 
         cx.run_until_parked();
     };
 
-    // Speed.
+    // Speed: the menu in the player bar.
+    click("speed", cx);
     cx.update_window(handle, |_, window, cx| {
         window.click(("speed-preset", 50usize), cx);
     })
@@ -1447,12 +1448,58 @@ async fn ctrl_z_takes_back_speed_censor_and_crop_edits(cx: &mut TestAppContext) 
     assert_eq!((back.x, back.y), (added.x, added.y));
     press_all(handle, &["ctrl-shift-z"], cx);
     assert_eq!(effects(cx).censors[0].x, moved.x);
-    click("censor-remove", cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(("censor-remove", 0usize), cx);
+    })
+    .unwrap();
     assert!(effects(cx).censors.is_empty());
     press_all(handle, &["ctrl-z"], cx);
     assert_eq!(effects(cx).censors.len(), 1);
     press_all(handle, &["ctrl-z", "ctrl-z"], cx);
     assert!(effects(cx).censors.is_empty());
+
+    // The bar over the timeline: an end changes the time, the bar moves it.
+    click("censor-add", cx);
+    cx.update(|cx| stage.update(cx, |s, cx| s.seek(secs(1.0), cx)));
+    click("censor-snap-end", cx);
+    let added = effects(cx).censors[0].clone();
+    drag(("censor-bar-out", 0usize).into(), cx);
+    let longer = effects(cx).censors[0].clone();
+    assert!(longer.end_ns > added.end_ns && longer.start_ns == added.start_ns);
+    press_all(handle, &["ctrl-z"], cx);
+    drag(("censor-bar", 0usize).into(), cx);
+    let moved = effects(cx).censors[0].clone();
+    assert!(moved.start_ns > added.start_ns, "{moved:?}");
+    assert_eq!(
+        moved.end_ns - moved.start_ns,
+        added.end_ns - added.start_ns,
+        "{moved:?}"
+    );
+    press_all(handle, &["ctrl-z", "ctrl-z", "ctrl-z"], cx);
+    assert!(effects(cx).censors.is_empty());
+
+    // A crop shape: it opens the frame, a side grip keeps it, Escape ends it.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(("crop-shape", 3usize), cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    let square = effects(cx).crop.unwrap();
+    drag(("crop-handle", 0usize).into(), cx);
+    let smaller = effects(cx).crop.unwrap();
+    assert!(smaller.w < square.w, "{smaller:?}");
+    assert!((smaller.w / smaller.h - square.w / square.h).abs() < 0.01);
+    press_all(handle, &["escape"], cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("crop-rect").is_none());
+        assert!(window.find("crop-size").visible());
+    })
+    .unwrap();
+    click("crop-reset", cx);
+    assert!(effects(cx).crop.is_none());
 
     // Crop: turn on, drag, then undo both.
     click("crop-toggle-btn", cx);
@@ -3979,8 +4026,8 @@ async fn the_edits_are_locked_while_replace_original_runs(cx: &mut TestAppContex
             s.replace_original(cx);
             assert!(s.job_source().is_some());
             s.add_censor(cx);
-            s.remove_selected_censor(cx);
-            s.snap_censor_end(cx);
+            s.remove_censor(0, cx);
+            s.snap_censor(false, cx);
             s.set_speed(2.0, cx);
             s.toggle_crop_editing(cx);
             s.toggle_mute(0, cx);
@@ -4454,6 +4501,7 @@ async fn system_tab_holds_updates_diagnostics_and_about(cx: &mut TestAppContext)
         window.render_frame(cx);
         assert!(window.find("update-status").visible());
         assert!(window.find("about-version").visible());
+        assert!(window.find("about-source").visible());
         assert!(window.find("about-releases").visible());
         assert!(window.find("about-kofi").visible());
         click_category(window, Category::Troubleshooting, cx);
@@ -5112,10 +5160,10 @@ async fn the_smallest_window_keeps_every_control_in_reach(cx: &mut TestAppContex
             );
             window.render_frame(cx);
             let save = window.find("save").bounds().top();
-            let speed = window.find(("speed-preset", 200usize)).bounds();
+            let last = window.find(("crop-shape", 4usize)).bounds();
             assert!(
-                speed.bottom() <= save && speed.right() <= WINDOW_MIN_W,
-                "{speed:?}"
+                last.bottom() <= save && last.right() <= WINDOW_MIN_W,
+                "{last:?}"
             );
             inside(window, &["save", "crop-toggle-btn"], WINDOW_MIN_W);
             window.press("ctrl-u", cx);

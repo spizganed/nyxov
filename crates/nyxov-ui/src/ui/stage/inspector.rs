@@ -88,7 +88,6 @@ impl Stage {
                             .child(self.render_tracks(look, cx))
                             .child(self.render_censor(look, cx))
                             .child(self.render_crop(look, cx))
-                            .child(self.render_speed(look, cx))
                             .test_support(),
                     )
                     // Always there when the panel has more than it shows.

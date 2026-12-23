@@ -413,6 +413,7 @@ impl Stage {
                                 .on_click(cx.listener(|this, _, _, cx| this.save_frame(cx))),
                         )
                     })
+                    .child(self.render_speed(look, cx))
                     .child(self.render_volume(look, cx))
                     .child(self.render_fullscreen_button(cx)),
             )

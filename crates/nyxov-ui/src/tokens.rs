@@ -421,6 +421,8 @@ pub mod size {
     pub const DECK_BODY: Rems = rems(10.5);
     /// Time ruler above the timeline strip.
     pub const RULER: Rems = rems(1.5);
+    /// The row of the censor boxes between the ruler and the strip.
+    pub const CENSOR_LANE: Rems = rems(1.);
     /// Timeline: the small pictures and the waveform under them.
     pub const STRIP: Rems = rems(5.25);
     pub const WAVE: Rems = rems(1.75);

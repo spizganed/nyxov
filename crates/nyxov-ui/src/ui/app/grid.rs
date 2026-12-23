@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// Thickness of the edge of a picked clip, over its hairline.
+const PICK_EDGE: Pixels = px(3.);
+
 impl NyxovApp {
     /// Keep `set` as the multi-selection. One clip is the plain selection.
     pub(super) fn set_picked(&mut self, set: HashSet<PathBuf>) {
@@ -562,6 +565,7 @@ impl NyxovApp {
         } else {
             self.picked.contains(&clip.path)
         };
+        let multi = !self.picked.is_empty();
         let hovered = self.hover == Some(Hover::Card(id));
         let renaming = self
             .rename
@@ -619,13 +623,24 @@ impl NyxovApp {
                 // Flat: the accent edge marks the pick and the hover.
                 let ring = Look::mix(look.c(|p| p.border), look.accent(), pick.max(lift));
                 let mut shadow: Vec<BoxShadow> = Vec::new();
+                // A picked clip has a thick edge outside its hairline.
+                let edge = if multi { PICK_EDGE * pick } else { px(0.) };
                 if keyed && focused {
                     // The keyboard focus ring sits outside the selection ring.
                     shadow.push(BoxShadow {
                         color: look.c(|p| p.focus),
                         offset: point(px(0.), px(0.)),
                         blur_radius: px(0.),
-                        spread_radius: size::FOCUS,
+                        spread_radius: size::FOCUS + edge,
+                        inset: false,
+                    });
+                }
+                if edge > px(0.) {
+                    shadow.push(BoxShadow {
+                        color: look.accent(),
+                        offset: point(px(0.), px(0.)),
+                        blur_radius: px(0.),
+                        spread_radius: edge,
                         inset: false,
                     });
                 }

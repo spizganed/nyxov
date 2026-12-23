@@ -117,7 +117,7 @@ fn main() -> ExitCode {
             log::error!("unknown sound {name}");
             return ExitCode::FAILURE;
         };
-        nyxov_daemon::cue::play(sound, 100);
+        nyxov_daemon::cue::play(sound, 50);
         return ExitCode::SUCCESS;
     }
     if args.overlay_test {

@@ -14,12 +14,14 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, Context, CursorStyle, InteractiveElement, IntoElement, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement, Pixels,
-    StatefulInteractiveElement, Styled, StyledImage, canvas, div, fill, img, point, px, relative,
+    StatefulInteractiveElement, Styled, StyledImage, Window, canvas, div, fill, img, point, px,
+    relative,
 };
 
+use super::effects::{duration_to_ns, ns_to_duration};
 use super::{LivePart, Stage, reveal, tick_steps};
 use crate::edit::{self, DragMode, Handle};
-use crate::i18n::t;
+use crate::i18n::{t, tf};
 use crate::library::format_duration;
 use crate::tokens::{DIM_OUTSIDE, HANDLE_HOVER, Look, size, space, text};
 use crate::ui::widgets::Eased;
@@ -124,6 +126,34 @@ impl Stage {
                     None => return,
                 }
             }
+            (Some(DragMode::Censor(ix, edge)), _) => {
+                let Some(c) = ed.effects.censors.get_mut(ix) else {
+                    return;
+                };
+                if (at - ed.press).abs() * width < MOVE_SLOP {
+                    return;
+                }
+                match edge {
+                    Some(edge) => {
+                        // An end stops at the other one here.
+                        let least = edit::MIN_CENSOR_LEN;
+                        let (from, to) = (ns_to_duration(c.start_ns), ns_to_duration(c.end_ns));
+                        let target = match edge {
+                            Handle::In => target.min(to.saturating_sub(least)),
+                            Handle::Out => target.max(from + least),
+                        };
+                        edit::set_censor_end(c, edge == Handle::In, target, duration);
+                        target.min(duration)
+                    }
+                    None => {
+                        let len = c.end_ns - c.start_ns;
+                        let last = duration_to_ns(duration) - len;
+                        c.start_ns = duration_to_ns(target).clamp(0, last.max(0));
+                        c.end_ns = c.start_ns + len;
+                        ns_to_duration(c.start_ns)
+                    }
+                }
+            }
             _ => duration.mul_f32(at.clamp(0.0, 1.0)),
         };
         // The picture follows the handle. Skip seeks under one frame at
@@ -133,6 +163,148 @@ impl Stage {
         } else {
             cx.notify();
         }
+    }
+
+    /// A press on the bar of a censor box: `edge` is the end it takes.
+    fn censor_press(&mut self, ix: usize, edge: Option<Handle>, x: Pixels, cx: &mut Context<Self>) {
+        let at = self.strip_fraction(x);
+        let duration = self.duration();
+        self.select_censor(ix, cx);
+        let Some(ed) = self.editable() else {
+            return;
+        };
+        let Some(c) = ed.effects.censors.get(ix) else {
+            return;
+        };
+        let from = match edge {
+            Some(Handle::Out) => c.end_ns,
+            _ => c.start_ns,
+        };
+        ed.grab = edit::fraction(ns_to_duration(from), duration) - at;
+        ed.press = at;
+        ed.drag = Some(DragMode::Censor(ix, edge));
+        ed.begin_gesture();
+        cx.notify();
+    }
+
+    fn on_censor_press(
+        ix: usize,
+        edge: Option<Handle>,
+        cx: &Context<Self>,
+    ) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static + use<> {
+        let this = cx.entity();
+        move |ev: &MouseDownEvent, _: &mut Window, cx: &mut App| {
+            cx.stop_propagation();
+            this.update(cx, |this, cx| {
+                this.censor_press(ix, edge, ev.position.x, cx)
+            });
+        }
+    }
+
+    /// The height of the row of the censor boxes: none without a box.
+    pub(super) fn censor_lane_h(&self, rem: Pixels) -> Pixels {
+        match &self.editor {
+            Some(ed) if !ed.effects.censors.is_empty() => {
+                let rows = edit::censor_rows(&ed.effects.censors).1;
+                (size::CENSOR_LANE + space::XXS).to_pixels(rem) * rows as f32
+            }
+            _ => Pixels::ZERO,
+        }
+    }
+
+    /// When each censor box shows: a bar over the strip. Drag it to move the
+    /// time, drag an end to change it.
+    fn render_censor_lane(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let ed = self.editor.as_ref()?;
+        if ed.effects.censors.is_empty() || !self.is_ready() {
+            return None;
+        }
+        let duration = self.duration();
+        let selected = ed.selected_censor;
+        let (rows, count) = edit::censor_rows(&ed.effects.censors);
+        let bar = |ix: usize, cx: &mut Context<Self>| {
+            let c = &ed.effects.censors[ix];
+            let from = edit::fraction(ns_to_duration(c.start_ns), duration);
+            let to = edit::fraction(ns_to_duration(c.end_ns), duration);
+            let on = selected == Some(ix);
+            let (bg, fg) = if on {
+                // Not the accent: that is the trim under it.
+                (look.c(|p| p.text), look.c(|p| p.canvas))
+            } else {
+                (look.c(|p| p.hover), look.c(|p| p.text))
+            };
+            let grip = |edge: Handle, cx: &mut Context<Self>| {
+                div()
+                    .id((
+                        if edge == Handle::In {
+                            "censor-bar-in"
+                        } else {
+                            "censor-bar-out"
+                        },
+                        ix,
+                    ))
+                    .flex_shrink_0()
+                    .w(px(8.))
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor(CursorStyle::ResizeLeftRight)
+                    .on_mouse_down(MouseButton::Left, Self::on_censor_press(ix, Some(edge), cx))
+                    .child(div().w(size::HAIRLINE).h(px(8.)).bg(fg))
+                    .test_support()
+            };
+            div()
+                .id(("censor-bar", ix))
+                .absolute()
+                .top((size::CENSOR_LANE + space::XXS) * rows[ix] as f32)
+                .h(size::CENSOR_LANE)
+                .left(relative(from))
+                .w(relative((to - from).max(0.0)))
+                // A short time still has both ends to take.
+                .min_w(px(20.))
+                .flex()
+                .items_center()
+                .justify_between()
+                .overflow_hidden()
+                .rounded(size::RADIUS)
+                .bg(bg)
+                .border_1()
+                .border_color(if on { bg } else { look.c(|p| p.border) })
+                .text_size(text::DETAIL)
+                .text_color(fg)
+                .cursor(CursorStyle::OpenHand)
+                .on_mouse_down(MouseButton::Left, Self::on_censor_press(ix, None, cx))
+                .tooltip(move |window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new(t(
+                        "Censor box: drag to move its time, drag an end to change it",
+                    ))
+                    .build(window, cx)
+                })
+                .child(grip(Handle::In, cx))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .line_height(relative(1.))
+                        .child(tf("Box {0}", &[&(ix + 1)])),
+                )
+                .child(grip(Handle::Out, cx))
+                .test_support()
+        };
+        // The selected box lies on top of the others.
+        let mut order: Vec<usize> = (0..ed.effects.censors.len()).collect();
+        order.sort_by_key(|ix| selected == Some(*ix));
+        let bars: Vec<_> = order.into_iter().map(|ix| bar(ix, cx)).collect();
+        Some(
+            div()
+                .id("censor-lane")
+                .relative()
+                .h((size::CENSOR_LANE + space::XXS) * count as f32 - space::XXS)
+                .mx(size::HANDLE_W)
+                .children(bars)
+                .into_any_element(),
+        )
     }
 
     /// The drag ends. A changed trim goes on the Undo list.
@@ -436,6 +608,7 @@ impl Stage {
                 }))
             })
             .child(self.render_ruler(ready, look, cx))
+            .children(self.render_censor_lane(look, cx))
             .child(strip)
             .into_any_element()
     }

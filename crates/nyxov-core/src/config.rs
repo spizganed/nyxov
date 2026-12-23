@@ -391,9 +391,10 @@ pub struct Config {
     pub save_cue: bool,
     /// Which sound `save_cue` plays. `off` is the same as `save_cue = false`.
     pub cue_sound: CueSound,
-    /// Loudness of the save sound in percent. 100 is the full sound; a value
-    /// out of 0-100 is clamped.
-    #[serde(deserialize_with = "clamp_percent")]
+    /// Loudness of the save sound in percent. 50 is the normal sound and 100
+    /// is twice that; a value out of 0-100 is clamped. Up to 0.3.2 the key was
+    /// `cue_volume` and 100 was the normal sound.
+    #[serde(rename = "cue_level", deserialize_with = "clamp_percent")]
     pub cue_volume: u8,
     /// Play a short sound when a key pauses or resumes the buffer, or starts
     /// or stops a recording. `cue_volume` sets its loudness too.
@@ -501,7 +502,7 @@ impl Default for Config {
             hotkey: HotkeyConfig::default(),
             save_cue: true,
             cue_sound: CueSound::Chime,
-            cue_volume: 100,
+            cue_volume: 50,
             key_cue: true,
             notify: false,
             notify_warnings: true,
@@ -609,7 +610,19 @@ impl Config {
 
     /// Parse TOML text.
     pub fn from_toml(text: &str) -> Result<Self, toml::de::Error> {
-        toml::from_str(text)
+        /// The key of 0.3.2 and older, where 100 was the normal loudness.
+        #[derive(Deserialize)]
+        struct Old {
+            cue_level: Option<toml::Value>,
+            #[serde(default, deserialize_with = "clamp_some_percent")]
+            cue_volume: Option<u8>,
+        }
+        let mut config: Self = toml::from_str(text)?;
+        let old: Old = toml::from_str(text)?;
+        if let (None, Some(volume)) = (old.cue_level, old.cue_volume) {
+            config.cue_volume = volume.div_ceil(2);
+        }
+        Ok(config)
     }
 
     /// Load `path`. A missing file gives the defaults. A value out of its
@@ -744,6 +757,10 @@ fn clamp_percent<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error>
     Ok(i64::deserialize(d)?.clamp(0, 100) as u8)
 }
 
+fn clamp_some_percent<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u8>, D::Error> {
+    clamp_percent(d).map(Some)
+}
+
 /// The keys of each table that Nyxov writes. `save` removes these when the
 /// config does not set them. `table` is the dotted name; "" is the root.
 fn known_keys(table: &str) -> &'static [&'static str] {
@@ -761,6 +778,7 @@ fn known_keys(table: &str) -> &'static [&'static str] {
             "hotkey",
             "save_cue",
             "cue_sound",
+            "cue_level",
             "cue_volume",
             "key_cue",
             "notify",
@@ -1344,14 +1362,29 @@ mod tests {
 
     #[test]
     fn cue_volume_defaults_and_clamps() {
-        assert_eq!(Config::from_toml("").unwrap().cue_volume, 100);
+        assert_eq!(Config::from_toml("").unwrap().cue_volume, 50);
         let volume =
-            |v: &str| Config::from_toml(&format!("cue_volume = {v}\n")).map(|c| c.cue_volume);
+            |v: &str| Config::from_toml(&format!("cue_level = {v}\n")).map(|c| c.cue_volume);
         assert_eq!(volume("35").unwrap(), 35);
         assert_eq!(volume("0").unwrap(), 0);
         assert_eq!(volume("250").unwrap(), 100);
         assert_eq!(volume("-5").unwrap(), 0);
         assert!(volume("\"loud\"").is_err());
+        // An old config sounds as loud as before.
+        for (old, now) in [("100", 50), ("35", 18), ("1", 1), ("0", 0), ("250", 50)] {
+            let c = Config::from_toml(&format!("cue_volume = {old}\n")).unwrap();
+            assert_eq!(c.cue_volume, now, "{old}");
+        }
+        let both = Config::from_toml("cue_volume = 100\ncue_level = 80\n").unwrap();
+        assert_eq!(both.cue_volume, 80);
+        // Saving writes the new key only.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "cue_volume = 100\n").unwrap();
+        Config::load(&path).unwrap().save(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("cue_volume"), "{text}");
+        assert_eq!(Config::load(&path).unwrap().cue_volume, 50);
     }
 
     #[test]

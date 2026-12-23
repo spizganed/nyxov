@@ -22,9 +22,9 @@ impl Setup {
             let on = *on;
             this.edit(cx, |c| set(&mut c.debug, on));
         }));
-        setting_row(
+        setting_row_open(
             (icon, title),
-            Some(desc.into()),
+            desc,
             self.with_revert(
                 switch,
                 id,
@@ -66,7 +66,7 @@ impl Setup {
                 .collect(),
             levels
                 .iter()
-                .position(|l| d.log_level.as_deref() == Some(*l)),
+                .position(|l| d.log_level.as_deref().unwrap_or("info") == *l),
             size::SEGMENT_WIDE_W,
             look,
             move |ix, _, cx| {
@@ -84,9 +84,9 @@ impl Setup {
         );
         let mut rows = Vec::new();
         rows.push(
-            setting_row(
+            setting_row_open(
                 (Lucide::ScrollText, t("Log detail")),
-                Some(t("More detail fills the log faster.").into()),
+                t("How much Nyxov writes to its log. Info fits normal use. Pick debug before you report a problem; trace writes a lot, so turn it off after."),
                 level,
                 look,
             )
@@ -120,9 +120,9 @@ impl Setup {
                 cx,
             );
             rows.push(
-                setting_row(
+                setting_row_open(
                     (Lucide::Camera, t("Capture method")),
-                    Some(t("Windows only.").into()),
+                    t("How Nyxov reads the screen. WGC is the normal way. Try DXGI if the video is black, stutters or shows a yellow frame."),
                     capture,
                     look,
                 )
@@ -132,7 +132,7 @@ impl Setup {
         rows.push(self.debug_switch(
             "debug-gpu-frames",
             (Lucide::Cpu, t("Keep frames on the GPU")),
-            t("Off copies every frame through the CPU."),
+            t("Frames go from the game to the encoder inside the graphics card, which costs almost no CPU. Turn it off only if clips come out black, green or broken: every frame then goes through the CPU."),
             d.gpu_frames.unwrap_or(true),
             |d, on| d.gpu_frames = (!on).then_some(false),
             true,
@@ -143,7 +143,7 @@ impl Setup {
         rows.push(self.debug_switch(
             "debug-nv12",
             (Lucide::Repeat, t("Convert to NV12 on the GPU")),
-            t("Off uses more video memory."),
+            t("Turns the picture into the format of video encoders before it is encoded. Turn it off if the colours look wrong. It then uses more video memory."),
             d.nv12.unwrap_or(true),
             |d, on| d.nv12 = (!on).then_some(false),
             true,
@@ -155,17 +155,23 @@ impl Setup {
             (
                 "nvenc",
                 (Lucide::SlidersHorizontal, t("Encoder options")),
-                t("key=value list for the encoder."),
+                t(
+                    "Extra FFmpeg options for the video encoder, as key=value with commas between them. They win over the video settings, and a wrong one can stop the recording. Leave it empty if you are not sure.",
+                ),
             ),
             (
                 "opus",
                 (Lucide::AudioLines, t("Audio codec options")),
-                t("key=value list for Opus."),
+                t(
+                    "Extra FFmpeg options for the Opus sound encoder, as key=value with commas between them. Leave it empty if you are not sure.",
+                ),
             ),
             (
                 "prio",
                 (Lucide::ListOrdered, t("Thread priority")),
-                t("For example capture=-5,encode=-5."),
+                t(
+                    "How much the system favours each part of Nyxov when the CPU is full. Lower numbers go first, for example capture=-5,encode=-5. Try it if clips stutter while a game uses the whole CPU.",
+                ),
             ),
         ] {
             let Some((_, input)) = self.inputs.debug_text.iter().find(|(k, _)| *k == key) else {
@@ -208,7 +214,7 @@ impl Setup {
                 },
                 cx,
             );
-            rows.push(setting_row(title, Some(desc.into()), control, look).into_any_element());
+            rows.push(setting_row_open(title, desc, control, look).into_any_element());
         }
         rows
     }
@@ -364,8 +370,6 @@ impl Setup {
         let doctor = div()
             .id("diagnostics-output")
             .w_full()
-            .max_h(size::PICKER_H)
-            .overflow_y_scroll()
             .p(space::MD)
             .bg(look.c(|p| p.canvas))
             .border_1()

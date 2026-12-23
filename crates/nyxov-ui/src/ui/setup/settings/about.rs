@@ -206,12 +206,19 @@ impl Setup {
         vec![
             identity.into_any_element(),
             h_flex()
+                .flex_wrap()
                 .gap(space::SM)
                 .child(link(
-                    "about-releases",
+                    "about-source",
                     Icon::empty().path(BRAND_GITHUB),
-                    t("GitHub Releases"),
-                    RELEASES,
+                    t("Source code"),
+                    SOURCE,
+                ))
+                .child(link(
+                    "about-releases",
+                    Icon::new(Lucide::Download),
+                    t("Latest release"),
+                    LATEST,
                 ))
                 .child(link(
                     "about-kofi",

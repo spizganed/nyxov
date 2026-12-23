@@ -5,7 +5,7 @@ audio_split = true
 record_mic = true
 save_cue = true
 cue_sound = "chime"
-cue_volume = 100
+cue_level = 50
 notify = false
 buffer_seconds = 30
 

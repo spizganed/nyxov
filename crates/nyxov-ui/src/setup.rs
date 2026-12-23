@@ -211,19 +211,29 @@ pub const FPS_CHOICES: [u32; 3] = [30, 60, 120];
 /// target quality: lower is better and bigger.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Quality {
-    High,
-    Balanced,
+    Smallest,
     Small,
+    Balanced,
+    High,
+    Best,
 }
 
 impl Quality {
-    pub const ALL: [Self; 3] = [Self::High, Self::Balanced, Self::Small];
+    pub const ALL: [Self; 5] = [
+        Self::Smallest,
+        Self::Small,
+        Self::Balanced,
+        Self::High,
+        Self::Best,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::High => crate::i18n::t("High"),
-            Self::Balanced => crate::i18n::t("Balanced"),
+            Self::Smallest => crate::i18n::t("Tiny"),
             Self::Small => crate::i18n::t("Small"),
+            Self::Balanced => crate::i18n::t("Balanced"),
+            Self::High => crate::i18n::t("High"),
+            Self::Best => crate::i18n::t("Best"),
         }
     }
 
@@ -231,9 +241,11 @@ impl Quality {
     /// it writes no override.
     pub fn value(self, base: u32) -> Option<u32> {
         match self {
-            Self::High => Some(base.saturating_sub(QUALITY_HIGH)),
-            Self::Balanced => None,
+            Self::Smallest => Some(base + QUALITY_SMALLEST),
             Self::Small => Some(base + QUALITY_SMALL),
+            Self::Balanced => None,
+            Self::High => Some(base.saturating_sub(QUALITY_HIGH)),
+            Self::Best => Some(base.saturating_sub(QUALITY_BEST)),
         }
     }
 
@@ -248,10 +260,12 @@ impl Quality {
     }
 }
 
-/// High quality is this much below the profile value.
+/// High and Best are this much below the profile value.
 const QUALITY_HIGH: u32 = 4;
-/// Small files are this much above the profile value.
+const QUALITY_BEST: u32 = 8;
+/// Small and Smallest are this much above the profile value.
 const QUALITY_SMALL: u32 = 6;
+const QUALITY_SMALLEST: u32 = 10;
 /// The quality value when no profile is known (the encoder default QP).
 pub const DEFAULT_QUALITY: u32 = 22;
 
@@ -850,6 +864,10 @@ mod tests {
         assert_eq!(Quality::Balanced.value(22), None);
         assert_eq!(Quality::High.value(22), Some(18));
         assert_eq!(Quality::Small.value(22), Some(28));
+        assert_eq!(Quality::Best.value(22), Some(14));
+        for q in Quality::ALL {
+            assert_eq!(Quality::of(q.value(22), 22), Some(q));
+        }
         assert_eq!(Quality::of(None, 22), Some(Quality::Balanced));
         assert_eq!(Quality::of(Some(22), 22), Some(Quality::Balanced));
         assert_eq!(Quality::of(Some(18), 22), Some(Quality::High));

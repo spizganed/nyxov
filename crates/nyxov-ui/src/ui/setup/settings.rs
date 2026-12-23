@@ -38,7 +38,8 @@ use crate::ui::widgets::{
 use crate::ui::{FAQ, FAQ_ENCODER, SHORTCUTS, SITE};
 use crate::update::{self, UpdateMode, UpdateState};
 
-const RELEASES: &str = "https://github.com/spizganed/nyxov/releases";
+const SOURCE: &str = "https://github.com/spizganed/nyxov";
+const LATEST: &str = "https://github.com/spizganed/nyxov/releases/latest";
 const KOFI: &str = "https://ko-fi.com/spizganed";
 
 /// How many characters of the release notes the page shows.
@@ -443,7 +444,7 @@ impl Setup {
                 if self.opts.install != update::InstallKind::Flatpak {
                     let rows = vec![self.update_status(look, cx), self.update_mode_row(look, cx)];
                     cards.insert(
-                        0,
+                        1,
                         card("updates-card", Lucide::RefreshCw, t("Updates"), rows, look),
                     );
                 }
