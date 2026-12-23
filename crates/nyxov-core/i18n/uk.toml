@@ -16,7 +16,7 @@
 "Debug options" = "Параметри налагодження"
 "Drag the frame to move it, its edges to resize it. Esc closes it." = "Перетягніть рамку, щоб зсунути, краї — щоб змінити розмір. Esc закриває."
 "Duplicate this box" = "Дублювати цю область"
-"End here" = "Закінчити тут"
+"End here" = "Кінець тут"
 "Extra FFmpeg options for the Opus sound encoder, as key=value with commas between them. Leave it empty if you are not sure." = "Додаткові параметри FFmpeg для звукового кодувальника Opus: ключ=значення через кому. Якщо не впевнені, залиште порожнім."
 "Extra FFmpeg options for the video encoder, as key=value with commas between them. They win over the video settings, and a wrong one can stop the recording. Leave it empty if you are not sure." = "Додаткові параметри FFmpeg для відеокодувальника: ключ=значення через кому. Вони важливіші за налаштування відео, а неправильний може зупинити запис. Якщо не впевнені, залиште порожнім."
 "Filter" = "Фільтр"

@@ -11,9 +11,10 @@ use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, Bounds, Context, CursorStyle, FontWeight, InteractiveElement, IntoElement,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement, Pixels,
-    Point, Role, Size, StatefulInteractiveElement, Styled, Window, canvas, div, px, relative, rems,
+    Anchor, AnyElement, Bounds, Context, CursorStyle, ElementId, FontWeight, InteractiveElement,
+    IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
+    ParentElement, Pixels, Point, Role, SharedString, Size, StatefulInteractiveElement, Styled,
+    Window, canvas, div, px, relative, rems,
 };
 use nyxov_core::effects::{CensorRegion, CensorStyle, CropRect, DEFAULT_TAPE_RGB};
 
@@ -26,15 +27,17 @@ use crate::edit::{
 use crate::i18n::{t, tf};
 use crate::library::format_timecode;
 use crate::tokens::{Look, color, on_accent, size, space, text};
-use crate::ui::widgets::{Glide, control, enter, note, pick_fill, pick_text};
+use crate::ui::widgets::{Glide, control, enter, note, pick_fill};
 
 /// Side of a grip of a box, and the thickness of its lines.
 const GRIP: Pixels = px(16.0);
 const GRIP_LINE: Pixels = px(3.0);
-const SWATCH_PX: Pixels = px(18.0);
+const SWATCH_PX: Pixels = px(24.0);
 /// Height of a crop shape button, and the longer side of its mark.
 const SHAPE_H: gpui_kit::Rems = rems(2.75);
 const SHAPE_MARK: f32 = 16.0;
+/// Height of the row of a censor box.
+const ROW_H: gpui_kit::Rems = rems(2.0);
 const HEX_W: gpui_kit::Rems = rems(5.5);
 
 /// Active drag interaction inside the video preview overlay.
@@ -677,7 +680,7 @@ impl Stage {
         let editing = ed.is_some_and(|e| e.crop_editing);
         let cropped = ed.is_some_and(|e| e.effects.crop.is_some_and(|c| !c.is_full_frame()));
         let toggle = Button::new("crop-toggle-btn")
-            .xsmall()
+            .small()
             .icon(Icon::new(if editing {
                 Lucide::Check
             } else {
@@ -695,7 +698,7 @@ impl Stage {
                     .child(
                         Button::new("crop-center")
                             .ghost()
-                            .xsmall()
+                            .small()
                             .icon(Icon::new(Lucide::Crosshair))
                             .tooltip(t("Move the crop to the middle"))
                             .on_click(cx.listener(|this, _, _, cx| this.center_crop(cx))),
@@ -703,7 +706,7 @@ impl Stage {
                     .child(
                         Button::new("crop-reset")
                             .ghost()
-                            .xsmall()
+                            .small()
                             .icon(Icon::new(Lucide::RotateCcw))
                             .tooltip(t("Reset crop"))
                             .on_click(cx.listener(|this, _, _, cx| this.reset_crop(cx))),
@@ -736,20 +739,8 @@ impl Stage {
                                     },
                                 ),
                             };
-                            let button = Button::new(("crop-shape", ix))
-                                .outline()
-                                .xsmall()
-                                .flex_1()
-                                .px_0()
-                                .h(SHAPE_H)
-                                .accessibility_label(label.clone())
-                                .child(
-                                    v_flex()
-                                        .items_center()
-                                        .gap(space::XXS)
-                                        .child(shape_mark(choice, on, look))
-                                        .child(label),
-                                )
+                            let mark = shape_mark(choice, on, look);
+                            let button = tile(("crop-shape", ix), mark, label)
                                 .tooltip(tip)
                                 .disabled(!self.can_edit())
                                 .selected(on)
@@ -1123,7 +1114,7 @@ impl Stage {
         let actions = h_flex().flex_shrink_0().child(
             Button::new("censor-add")
                 .outline()
-                .xsmall()
+                .small()
                 .icon(IconName::Plus)
                 .label(t("Add"))
                 .tooltip(t("Add a censor box at the playhead"))
@@ -1187,8 +1178,8 @@ impl Stage {
                     .min_w_0()
                     .justify_between()
                     .gap(space::SM)
+                    .h(ROW_H)
                     .px(space::SM)
-                    .py(space::XS)
                     .rounded(size::RADIUS)
                     .border_1()
                     .border_color(if on {
@@ -1212,7 +1203,7 @@ impl Stage {
                 .child(
                     Button::new(("censor-copy", ix))
                         .ghost()
-                        .xsmall()
+                        .small()
                         .icon(Icon::new(Lucide::CopyPlus))
                         .tooltip(t("Duplicate this box"))
                         .on_click(cx.listener(move |this, _, _, cx| this.duplicate_censor(ix, cx))),
@@ -1220,7 +1211,7 @@ impl Stage {
                 .child(
                     Button::new(("censor-remove", ix))
                         .ghost()
-                        .xsmall()
+                        .small()
                         .child(Icon::empty().path(TRASH).small())
                         .tooltip(t("Remove censor box"))
                         .on_click(cx.listener(move |this, _, _, cx| this.remove_censor(ix, cx))),
@@ -1237,7 +1228,7 @@ impl Stage {
                     .child(
                         Button::new("censor-fetch")
                             .outline()
-                            .xsmall()
+                            .small()
                             .label(t("Move it here"))
                             .on_click(
                                 cx.listener(move |this, _, _, cx| this.fetch_censor(sel_ix, cx)),
@@ -1249,68 +1240,58 @@ impl Stage {
             .child(
                 h_flex()
                     .gap(space::XS)
-                    .child(pick_text(
+                    .child(pick_fill(
                         "censor-blur-on",
-                        Button::new("censor-style-blur")
-                            .outline()
-                            .xsmall()
-                            .flex_1()
-                            .icon(Icon::new(Lucide::Droplets))
-                            .label(t("Blur"))
+                        tile("censor-style-blur", tile_icon(Lucide::Droplets), t("Blur"))
                             .selected(is_blur)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.set_censor_style(CensorStyle::Blur, cx);
                             })),
                         is_blur,
-                        look.c(|p| p.text),
                         look,
                     ))
-                    .child(pick_text(
+                    .child(pick_fill(
                         "censor-solid-on",
-                        Button::new("censor-style-solid")
-                            .outline()
-                            .xsmall()
-                            .flex_1()
-                            .icon(Icon::new(Lucide::PaintBucket))
-                            .label(t("Color"))
-                            .selected(is_solid)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let rgb = this
-                                    .editor
-                                    .as_ref()
-                                    .and_then(|e| {
-                                        e.selected_censor.and_then(|i| e.effects.censors.get(i))
-                                    })
-                                    .and_then(|c| active_censor_rgb(c.style))
-                                    .unwrap_or(0x000000);
-                                this.set_censor_style(CensorStyle::Solid { rgb }, cx);
-                            })),
+                        tile(
+                            "censor-style-solid",
+                            tile_icon(Lucide::PaintBucket),
+                            t("Color"),
+                        )
+                        .selected(is_solid)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let rgb = this
+                                .editor
+                                .as_ref()
+                                .and_then(|e| {
+                                    e.selected_censor.and_then(|i| e.effects.censors.get(i))
+                                })
+                                .and_then(|c| active_censor_rgb(c.style))
+                                .unwrap_or(0x000000);
+                            this.set_censor_style(CensorStyle::Solid { rgb }, cx);
+                        })),
                         is_solid,
-                        look.c(|p| p.text),
                         look,
                     ))
-                    .child(pick_text(
+                    .child(pick_fill(
                         "censor-tape-on",
-                        Button::new("censor-style-tape")
-                            .outline()
-                            .xsmall()
-                            .flex_1()
-                            .icon(Icon::new(Lucide::RectangleHorizontal))
-                            .label(t("Tape"))
-                            .selected(is_tape)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let rgb = this
-                                    .editor
-                                    .as_ref()
-                                    .and_then(|e| {
-                                        e.selected_censor.and_then(|i| e.effects.censors.get(i))
-                                    })
-                                    .and_then(|c| active_censor_rgb(c.style))
-                                    .unwrap_or(DEFAULT_TAPE_RGB);
-                                this.set_censor_style(CensorStyle::Tape { rgb }, cx);
-                            })),
+                        tile(
+                            "censor-style-tape",
+                            tile_icon(Lucide::RectangleHorizontal),
+                            t("Tape"),
+                        )
+                        .selected(is_tape)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let rgb = this
+                                .editor
+                                .as_ref()
+                                .and_then(|e| {
+                                    e.selected_censor.and_then(|i| e.effects.censors.get(i))
+                                })
+                                .and_then(|c| active_censor_rgb(c.style))
+                                .unwrap_or(DEFAULT_TAPE_RGB);
+                            this.set_censor_style(CensorStyle::Tape { rgb }, cx);
+                        })),
                         is_tape,
-                        look.c(|p| p.text),
                         look,
                     )),
             )
@@ -1345,7 +1326,7 @@ impl Stage {
                                 div()
                                     .w(HEX_W)
                                     .ml(space::XS)
-                                    .child(Input::new(input).id("censor-hex-input").xsmall()),
+                                    .child(Input::new(input).id("censor-hex-input").small()),
                             )
                         }),
                     "censor-colors-in",
@@ -1359,20 +1340,12 @@ impl Stage {
                     .children(
                         [(true, "censor-snap-start"), (false, "censor-snap-end")].map(
                             |(start, id)| {
-                                Button::new(id)
-                                    .outline()
-                                    .xsmall()
-                                    .flex_1()
-                                    .icon(Icon::new(if start {
-                                        Lucide::ArrowRightToLine
-                                    } else {
-                                        Lucide::ArrowLeftToLine
-                                    }))
-                                    .label(if start {
-                                        t("Start here")
-                                    } else {
-                                        t("End here")
-                                    })
+                                let (icon, label) = if start {
+                                    (Lucide::ArrowRightToLine, t("Start here"))
+                                } else {
+                                    (Lucide::ArrowLeftToLine, t("End here"))
+                                };
+                                tile(id, tile_icon(icon), label)
                                     .tooltip(if start {
                                         t("Set censor start to playhead")
                                     } else {
@@ -1385,18 +1358,47 @@ impl Stage {
                         ),
                     )
                     .child(
-                        Button::new("censor-whole-clip")
-                            .outline()
-                            .xsmall()
-                            .flex_1()
-                            .icon(Icon::new(Lucide::UnfoldHorizontal))
-                            .label(t("Whole clip"))
-                            .on_click(cx.listener(|this, _, _, cx| this.set_censor_whole_clip(cx))),
+                        tile(
+                            "censor-whole-clip",
+                            tile_icon(Lucide::UnfoldHorizontal),
+                            t("Whole clip"),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.set_censor_whole_clip(cx))),
                     ),
             );
 
         Some(options.into_any_element())
     }
+}
+
+/// A button of the Censor and Crop cards: the mark over its label.
+fn tile(
+    id: impl Into<ElementId>,
+    mark: impl IntoElement,
+    label: impl Into<SharedString>,
+) -> Button {
+    let label = label.into();
+    Button::new(id)
+        .outline()
+        .xsmall()
+        .flex_1()
+        .min_w_0()
+        .px_0()
+        .h(SHAPE_H)
+        .accessibility_label(label.clone())
+        .child(
+            v_flex()
+                .min_w_0()
+                .items_center()
+                .gap(space::XXS)
+                .child(mark)
+                .child(div().max_w_full().truncate().child(label)),
+        )
+}
+
+/// The icon of a [`tile`], as high as the marks of the crop shapes.
+fn tile_icon(icon: Lucide) -> Icon {
+    Icon::new(icon).size(px(SHAPE_MARK))
 }
 
 /// A small frame with the shape of a crop; free is a dashed one.
