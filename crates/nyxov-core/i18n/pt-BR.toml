@@ -613,6 +613,7 @@
 "The cut or the format needs the video encoded again." = "O corte ou o formato exige recodificar o vídeo."
 "The daemon asks your desktop for this key when it starts." = "O serviço pede esta tecla ao desktop quando inicia."
 "The daemon did not start. Run {0} in a terminal to see why." = "O serviço não iniciou. Execute {0} em um terminal para ver o motivo."
+"The daemon did not take the change: {0}" = "O serviço não aceitou a alteração: {0}"
 "The daemon did not stop. Not installing." = "O serviço não parou. Instalação cancelada."
 "The disk is full. Free some space in {0}, then save again." = "O disco está cheio. Libere espaço em {0} e salve de novo."
 "The download of {0} does not match {1}. Not installing." = "O download de {0} não corresponde a {1}. Não vou instalar."

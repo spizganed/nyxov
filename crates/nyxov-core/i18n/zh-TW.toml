@@ -613,6 +613,7 @@
 "The cut or the format needs the video encoded again." = "剪輯點或格式需要重新編碼影片。"
 "The daemon asks your desktop for this key when it starts." = "背景服務啟動時會向你的桌面申請此按鍵。"
 "The daemon did not start. Run {0} in a terminal to see why." = "背景服務未能啟動。請在終端機中執行 {0} 查看原因。"
+"The daemon did not take the change: {0}" = "背景服務未接受變更：{0}"
 "The daemon did not stop. Not installing." = "背景服務未停止。不安裝。"
 "The disk is full. Free some space in {0}, then save again." = "磁碟已滿。請在 {0} 中騰出空間，然後重新儲存。"
 "The download of {0} does not match {1}. Not installing." = "{0} 的下載內容與 {1} 不符。不會安裝。"

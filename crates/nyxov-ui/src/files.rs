@@ -17,7 +17,7 @@ use crate::thumbs;
 /// are made again when the clip comes back).
 pub fn trash_clip(clip: &Clip, thumbs_dir: &Path) -> Result<(), String> {
     #[cfg(target_os = "windows")]
-    let r = retry_in_use(
+    let r = nyxov_encode::retry_in_use(
         || trash::delete(&clip.path),
         // HRESULTs of a sharing violation or access denied, plain and
         // from the shell's copy engine (source side).
@@ -144,7 +144,7 @@ pub fn rename_noreplace(from: &Path, to: &Path) -> Result<(), String> {
     use windows::Win32::Storage::FileSystem::{MOVE_FILE_FLAGS, MoveFileExW};
     use windows::core::HSTRING;
     let (from, to) = (HSTRING::from(from), HSTRING::from(to));
-    let r = retry_in_use(
+    let r = nyxov_encode::retry_in_use(
         || {
             // SAFETY: both HSTRINGs are valid NUL-terminated wide strings
             // that live across the call.
@@ -162,23 +162,6 @@ pub fn rename_noreplace(from: &Path, to: &Path) -> Result<(), String> {
         }
         Err(e) => Err(crate::i18n::tf("Cannot rename the file: {0}.", &[&e])),
     }
-}
-
-/// Run `op` again for about a second while `in_use` says another handle
-/// holds the file: the player threads close the clip a moment after the
-/// stage closes.
-#[cfg(target_os = "windows")]
-fn retry_in_use<T, E>(
-    mut op: impl FnMut() -> Result<T, E>,
-    in_use: impl Fn(&E) -> bool,
-) -> Result<T, E> {
-    for _ in 0..10 {
-        match op() {
-            Err(e) if in_use(&e) => std::thread::sleep(std::time::Duration::from_millis(100)),
-            r => return r,
-        }
-    }
-    op()
 }
 
 /// Rename `from` to `to`, failing if `to` already exists.

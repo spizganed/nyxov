@@ -613,6 +613,7 @@
 "The cut or the format needs the video encoded again." = "Leikkaus tai muoto vaatii videon koodaamisen uudelleen."
 "The daemon asks your desktop for this key when it starts." = "Palvelu pyytää tätä näppäintä työpöydältäsi käynnistyessään."
 "The daemon did not start. Run {0} in a terminal to see why." = "Palvelu ei käynnistynyt. Suorita {0} päätteessä nähdäksesi syyn."
+"The daemon did not take the change: {0}" = "Palvelu ei hyväksynyt muutosta: {0}"
 "The daemon did not stop. Not installing." = "Palvelu ei pysähtynyt. Ei asenneta."
 "The disk is full. Free some space in {0}, then save again." = "Levy on täynnä. Vapauta tilaa kohteessa {0} ja tallenna uudelleen."
 "The download of {0} does not match {1}. Not installing." = "Tiedoston {0} lataus ei vastaa arvoa {1}. Ei asenneta."

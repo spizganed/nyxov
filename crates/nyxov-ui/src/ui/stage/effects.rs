@@ -529,7 +529,7 @@ impl Stage {
         let container = self.picture_bounds.get();
         let (vw, vh) = self.info.map_or((16, 9), |i| (i.width, i.height));
         let preview_crop = self.preview_crop();
-        let fit = fitted_video_bounds(container, vw, vh, preview_crop);
+        let (fit, whole) = placed(container, (vw, vh), preview_crop);
         let dragging = ed.effects_drag.is_some();
         let this = cx.entity().downgrade();
 
@@ -596,7 +596,7 @@ impl Stage {
                     region,
                     is_sel,
                     preview_crop,
-                    fit,
+                    whole,
                     look,
                     cx,
                 ));
@@ -613,13 +613,15 @@ impl Stage {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// `whole`: the screen area of the picture without the crop. The box has
+    /// its place in that.
     fn render_censor_box(
         &self,
         ix: usize,
         region: &CensorRegion,
         selected: bool,
         crop: Option<CropRect>,
-        fit: Bounds<Pixels>,
+        whole: Bounds<Pixels>,
         look: &Look,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -657,7 +659,7 @@ impl Stage {
                             handle: RectHandle::Move,
                             orig,
                             press: ev.position,
-                            bounds: fit,
+                            bounds: whole,
                         });
                         this.sync_censor_hex_value = true;
                         cx.notify();
@@ -750,7 +752,7 @@ impl Stage {
                                 handle,
                                 orig,
                                 press: ev.position,
-                                bounds: fit,
+                                bounds: whole,
                             });
                             cx.notify();
                         }

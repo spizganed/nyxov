@@ -613,6 +613,7 @@
 "The cut or the format needs the video encoded again." = "컷 또는 형식 때문에 영상을 다시 인코딩합니다."
 "The daemon asks your desktop for this key when it starts." = "서비스는 시작할 때 데스크톱에 이 키를 요청합니다."
 "The daemon did not start. Run {0} in a terminal to see why." = "서비스가 시작되지 않았습니다. 이유를 보려면 터미널에서 {0}을(를) 실행하세요."
+"The daemon did not take the change: {0}" = "서비스가 변경 사항을 적용하지 못했습니다: {0}"
 "The daemon did not stop. Not installing." = "서비스가 중지되지 않았습니다. 설치하지 않습니다."
 "The disk is full. Free some space in {0}, then save again." = "디스크가 가득 찼습니다. {0}의 공간을 확보한 뒤 다시 저장하세요."
 "The download of {0} does not match {1}. Not installing." = "{0} 다운로드가 {1}과(와) 일치하지 않습니다. 설치하지 않습니다."

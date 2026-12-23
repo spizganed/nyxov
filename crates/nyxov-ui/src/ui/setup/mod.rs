@@ -484,6 +484,9 @@ pub struct Setup {
     focus: FocusHandle,
     _subs: Vec<Subscription>,
     _tasks: Vec<Task<()>>,
+    /// Asks for the apps and the sound sources every `APPS_POLL` while the
+    /// page is on screen.
+    apps_task: Option<Task<()>>,
 }
 
 impl EventEmitter<SetupEvent> for Setup {}
@@ -532,44 +535,11 @@ impl Setup {
                     cx.notify();
                 });
             }));
-            tasks.push(cx.spawn(async move |this, cx| {
-                loop {
-                    let Ok(split) = this.read_with(cx, |this, _| this.draft.audio_split) else {
-                        return;
-                    };
-                    let result = cx
-                        .background_executor()
-                        .spawn(async move { pwapps::detect_all(split) })
-                        .await;
-                    let alive = this.update(cx, |this, cx| {
-                        let (apps, sources) = match result {
-                            Ok((a, s)) => (Apps::Ready(a), Sources::Ready(s)),
-                            Err(e) => (Apps::Failed(e.clone()), Sources::Failed(e)),
-                        };
-                        let mut changed = false;
-                        if this.apps != apps {
-                            this.apps = apps;
-                            changed = true;
-                        }
-                        if this.sources != sources {
-                            this.sources = sources;
-                            changed = true;
-                        }
-                        if changed {
-                            cx.notify();
-                        }
-                    });
-                    if alive.is_err() {
-                        return;
-                    }
-                    cx.background_executor().timer(APPS_POLL).await;
-                }
-            }));
         }
         let detect_look = opts.background
             && matches!(mode, Mode::Wizard(_))
             && setup::is_first_launch(&opts.config_path);
-        Self {
+        let mut this = Self {
             mode,
             saved: config.clone(),
             draft: config,
@@ -637,7 +607,44 @@ impl Setup {
             focus: cx.focus_handle(),
             _subs: Vec::new(),
             _tasks: tasks,
+            apps_task: None,
             opts,
+        };
+        this.set_shown(true, cx);
+        this
+    }
+
+    /// The page came on screen or left it. A hidden page asks for nothing.
+    pub fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
+        if !shown {
+            self.close_picker(cx);
+            self.apps_task = None;
+        } else if self.opts.background && self.apps_task.is_none() {
+            self.apps_task = Some(cx.spawn(async move |this, cx| {
+                loop {
+                    let Ok(split) = this.read_with(cx, |this, _| this.draft.audio_split) else {
+                        return;
+                    };
+                    let result = cx
+                        .background_executor()
+                        .spawn(async move { pwapps::detect_all(split) })
+                        .await;
+                    let alive = this.update(cx, |this, cx| {
+                        let (apps, sources) = match result {
+                            Ok((a, s)) => (Apps::Ready(a), Sources::Ready(s)),
+                            Err(e) => (Apps::Failed(e.clone()), Sources::Failed(e)),
+                        };
+                        if this.apps != apps || this.sources != sources {
+                            (this.apps, this.sources) = (apps, sources);
+                            cx.notify();
+                        }
+                    });
+                    if alive.is_err() {
+                        return;
+                    }
+                    cx.background_executor().timer(APPS_POLL).await;
+                }
+            }));
         }
     }
 

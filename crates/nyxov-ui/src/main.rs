@@ -20,6 +20,10 @@ fn main() -> ExitCode {
         .map_or(0, |d| d.as_millis());
     // SAFETY: no thread runs yet.
     unsafe { nyxov_core::appimage::restore_host_env() };
+    // An update started this app.
+    let after_update = std::env::var_os(nyxov_ui::update::RESTART_ENV);
+    // SAFETY: no thread runs yet. The daemon must not inherit it.
+    unsafe { std::env::remove_var(nyxov_ui::update::RESTART_ENV) };
     // Moves the 0.1.0 folders before the log file opens in the new one.
     let legacy = nyxov_core::legacy::migrate();
     nyxov_core::logger::init("nyxov-ui");
@@ -35,6 +39,7 @@ fn main() -> ExitCode {
     nyxov_ui::autostart::apply_launcher();
     nyxov_ui::startup_mark("launcher");
     let mut opts = AppOptions::from_config();
+    opts.start_daemon = after_update.as_ref().is_some_and(|v| v == "1");
     nyxov_ui::startup_mark("options");
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -73,7 +78,8 @@ fn main() -> ExitCode {
         DisplayAwake::keep()
     });
     #[cfg(target_os = "windows")]
-    if opts.bench.is_none() && !opts.bench_library && focus_running_instance() {
+    if opts.bench.is_none() && !opts.bench_library && focus_running_instance(after_update.is_some())
+    {
         return ExitCode::SUCCESS;
     }
     #[cfg(target_os = "linux")]
@@ -122,7 +128,7 @@ impl Drop for DisplayAwake {
 /// to the front and return true: this process should quit. `--open` is not
 /// forwarded.
 #[cfg(target_os = "windows")]
-fn focus_running_instance() -> bool {
+fn focus_running_instance(after_update: bool) -> bool {
     use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
     use windows::Win32::System::Threading::CreateMutexW;
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -135,7 +141,7 @@ fn focus_running_instance() -> bool {
         if CreateMutexW(None, false, w!("Local\\io.github.spizganed.Nyxov.ui")).is_err()
             || GetLastError() != ERROR_ALREADY_EXISTS
             // An update started this app; the old one is about to close.
-            || std::env::var_os(nyxov_ui::update::RESTART_ENV).is_some()
+            || after_update
         {
             return false;
         }

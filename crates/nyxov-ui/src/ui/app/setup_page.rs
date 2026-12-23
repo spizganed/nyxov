@@ -73,7 +73,10 @@ impl NyxovApp {
         if !reuse {
             self.new_setup(Mode::Settings(category), window, cx);
         } else if let Some(setup) = &self.setup {
-            setup.update(cx, |s, cx| s.set_mode(Mode::Settings(category), cx));
+            setup.update(cx, |s, cx| {
+                s.set_shown(true, cx);
+                s.set_mode(Mode::Settings(category), cx);
+            });
         }
         self.screen = Screen::Settings;
         self.focus_setup(window, cx);
@@ -89,6 +92,9 @@ impl NyxovApp {
 
     pub(super) fn close_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.screen = Screen::Main;
+        if let Some(setup) = &self.setup {
+            setup.update(cx, |s, cx| s.set_shown(false, cx));
+        }
         window.focus(&self.focus, cx);
         cx.notify();
     }
@@ -162,12 +168,8 @@ impl NyxovApp {
                         .await;
                     let _ = this.update(cx, |this, cx| match reply {
                         Ok(Response::Ok) => this.fetch_info(cx),
-                        Ok(Response::Error(e)) => {
-                            log::warn!("configure shortcuts: {e}");
-                        }
-                        Err(e) => {
-                            log::warn!("configure shortcuts ipc: {e}");
-                        }
+                        Ok(Response::Error(e)) => this.change_refused(&e, cx),
+                        Err(e) => this.change_refused(&e, cx),
                         _ => {}
                     });
                 })
@@ -252,23 +254,39 @@ impl NyxovApp {
             DaemonState::Running(_) => {
                 if restart {
                     self.start_at = Some(Instant::now());
-                    self.info = None;
                 }
                 let socket = self.opts.socket.clone();
                 let req = if restart { Request::Restart } else { live };
-                cx.background_executor()
-                    .spawn(async move {
-                        if let Err(e) = daemon::request(&socket, &req) {
-                            log::warn!("daemon config: {e}");
+                cx.spawn(async move |this, cx| {
+                    let reply = cx
+                        .background_executor()
+                        .spawn(async move { daemon::request(&socket, &req) })
+                        .await;
+                    let _ = this.update(cx, |this, cx| {
+                        match reply {
+                            Ok(Response::Error(e)) => this.change_refused(&e, cx),
+                            Err(e) => this.change_refused(&e, cx),
+                            Ok(_) => {}
                         }
-                    })
-                    .detach();
+                        // The next `Running` asks the new daemon.
+                        if restart {
+                            this.info = None;
+                        }
+                    });
+                })
+                .detach();
             }
             _ if finish && self.opts.background => {
                 self.run_footer_action(FooterAction::StartDaemon, cx)
             }
             _ => {}
         }
+    }
+
+    fn change_refused(&mut self, why: &dyn std::fmt::Display, cx: &mut Context<Self>) {
+        log::warn!("daemon config: {why}");
+        let text = tf("The daemon did not take the change: {0}", &[&why]);
+        self.show_toast(true, text, None, cx);
     }
 
     pub(super) fn set_look(

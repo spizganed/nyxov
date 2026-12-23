@@ -613,6 +613,7 @@
 "The cut or the format needs the video encoded again." = "Kesim veya biçim, videonun yeniden kodlanmasını gerektiriyor."
 "The daemon asks your desktop for this key when it starts." = "Hizmet başlarken bu tuşu masaüstünüzden ister."
 "The daemon did not start. Run {0} in a terminal to see why." = "Hizmet başlamadı. Nedenini görmek için bir terminalde {0} çalıştırın."
+"The daemon did not take the change: {0}" = "Hizmet değişikliği kabul etmedi: {0}"
 "The daemon did not stop. Not installing." = "Hizmet durmadı. Yüklenmiyor."
 "The disk is full. Free some space in {0}, then save again." = "Disk dolu. {0} içinde yer açıp tekrar kaydedin."
 "The download of {0} does not match {1}. Not installing." = "{0} indirmesi {1} ile eşleşmiyor. Kurulmuyor."

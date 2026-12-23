@@ -613,6 +613,7 @@
 "The cut or the format needs the video encoded again." = "De knip of het formaat vereist dat de video opnieuw wordt gecodeerd."
 "The daemon asks your desktop for this key when it starts." = "De service vraagt je bureaublad om deze toets als hij start."
 "The daemon did not start. Run {0} in a terminal to see why." = "De service is niet gestart. Voer {0} uit in een terminal om te zien waarom."
+"The daemon did not take the change: {0}" = "De service heeft de wijziging niet overgenomen: {0}"
 "The daemon did not stop. Not installing." = "De service is niet gestopt. Niet geïnstalleerd."
 "The disk is full. Free some space in {0}, then save again." = "De schijf is vol. Maak ruimte vrij in {0} en sla opnieuw op."
 "The download of {0} does not match {1}. Not installing." = "De download van {0} komt niet overeen met {1}. Niet geïnstalleerd."

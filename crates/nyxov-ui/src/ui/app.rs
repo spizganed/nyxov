@@ -222,6 +222,8 @@ pub struct NyxovApp {
     stage: Entity<Stage>,
     daemon: DaemonState,
     start_at: Option<Instant>,
+    /// Why the last start of the daemon failed. It shows until the daemon runs.
+    start_error: Option<String>,
     /// The first daemon poll came in.
     polled: bool,
     /// True once the daemon was observed running in this session, so a clean
@@ -615,6 +617,7 @@ impl NyxovApp {
                 DaemonState::NotRunning
             },
             start_at: None,
+            start_error: None,
             polled: false,
             daemon_was_running: false,
             replacing_daemon: None,
@@ -655,14 +658,8 @@ impl NyxovApp {
             opts,
         };
         app.rescan(cx);
-        // An update can stop the old daemon and ask the new app to start its
-        // own one (see `restart`).
-        if let Some(start) = std::env::var_os(update::RESTART_ENV) {
-            // SAFETY: the UI starts no thread that reads the environment yet.
-            unsafe { std::env::remove_var(update::RESTART_ENV) };
-            if start == "1" {
-                app.run_footer_action(FooterAction::StartDaemon, cx);
-            }
+        if app.opts.start_daemon {
+            app.run_footer_action(FooterAction::StartDaemon, cx);
         }
         if let update::InstallKind::Portable(dir) = app.opts.install.clone() {
             cx.background_executor()
@@ -860,6 +857,10 @@ impl NyxovApp {
 
     pub fn prefs(&self) -> &Prefs {
         &self.prefs
+    }
+
+    pub fn daemon(&self) -> &DaemonState {
+        &self.daemon
     }
 
     pub fn update_state(&self) -> &UpdateState {

@@ -36,6 +36,7 @@ fn options(save_dir: &Path, cache: &Path) -> AppOptions {
         prefs_path: None,
         prefs: Prefs::default(),
         background: false,
+        start_daemon: false,
         open: None,
         #[cfg(target_os = "linux")]
         handover: None,
@@ -396,6 +397,19 @@ async fn daemon_states_change_the_footer(cx: &mut TestAppContext) {
         window.click("daemon-start", cx);
     })
     .unwrap();
+    // The next poll does not hide the reason. A daemon that runs does.
+    let failed = |cx: &mut TestAppContext| {
+        cx.update(|cx| matches!(app.read(cx).daemon(), DaemonState::Failed(_)))
+    };
+    let poll = |state: DaemonState, cx: &mut TestAppContext| {
+        cx.update(|cx| app.update(cx, |app, cx| app.on_daemon(state, cx)));
+    };
+    assert!(failed(cx));
+    poll(DaemonState::NotRunning, cx);
+    assert!(failed(cx));
+    poll(DaemonState::Running(running()), cx);
+    poll(DaemonState::NotRunning, cx);
+    assert!(!failed(cx));
 }
 
 #[gpui_kit::test]
@@ -1434,6 +1448,27 @@ async fn ctrl_z_takes_back_speed_censor_and_crop_edits(cx: &mut TestAppContext) 
     assert!(effects(cx).crop.is_none());
     press_all(handle, &["ctrl-shift-z"], cx);
     assert!(effects(cx).crop.is_some());
+
+    // A box in the cropped picture stays under the pointer.
+    click("crop-toggle-btn", cx);
+    click("crop-toggle-btn", cx);
+    let crop = effects(cx).crop.unwrap();
+    assert!(crop.w < 0.95, "{crop:?}");
+    click("censor-add", cx);
+    let place = |cx: &mut TestAppContext| {
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.find(("censor-box", 0usize)).bounds()
+        })
+        .unwrap()
+    };
+    let before = place(cx);
+    drag(("censor-box", 0usize).into(), cx);
+    let by = place(cx).origin - before.origin;
+    assert!((by.x - px(60.)).abs() < px(1.), "{by:?}");
+    assert!((by.y - px(20.)).abs() < px(1.), "{by:?}");
+    press_all(handle, &["ctrl-z", "ctrl-z"], cx);
+    assert!(effects(cx).censors.is_empty());
 
     // Behind a dialog Undo rests.
     press_all(handle, &["delete", "ctrl-z"], cx);

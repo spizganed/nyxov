@@ -32,7 +32,7 @@ impl Stage {
             self.muted,
         ));
         player.set_speed(self.speed());
-        player.set_playing(self.playing);
+        player.set_playing(self.playing && !self.waking);
         self.audio = Some(player);
         self.push_gains();
     }

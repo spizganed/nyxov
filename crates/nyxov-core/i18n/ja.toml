@@ -613,6 +613,7 @@
 "The cut or the format needs the video encoded again." = "カットまたは形式のため、映像を再エンコードします。"
 "The daemon asks your desktop for this key when it starts." = "サービスは起動時に、このキーをデスクトップに要求します。"
 "The daemon did not start. Run {0} in a terminal to see why." = "サービスを起動できませんでした。原因を確認するには、ターミナルで {0} を実行してください。"
+"The daemon did not take the change: {0}" = "サービスが変更を受け付けませんでした: {0}"
 "The daemon did not stop. Not installing." = "サービスが停止しませんでした。インストールしません。"
 "The disk is full. Free some space in {0}, then save again." = "ディスクがいっぱいです。{0} の空き容量を確保してから、もう一度保存してください。"
 "The download of {0} does not match {1}. Not installing." = "{0} のダウンロードが {1} と一致しません。インストールしません。"

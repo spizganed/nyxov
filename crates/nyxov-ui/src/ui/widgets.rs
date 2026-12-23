@@ -754,7 +754,9 @@ pub fn modal(
         .justify_center()
         .p(space::LG)
         .bg(gpui_kit::black().opacity(0.6))
-        // The page behind takes no click while the dialog is open.
+        // The page behind takes no click, right click or scroll while the
+        // dialog is open.
+        .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(enter(
             card,

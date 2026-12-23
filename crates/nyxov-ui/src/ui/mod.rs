@@ -201,6 +201,8 @@ pub struct AppOptions {
     pub prefs: Prefs,
     /// Poll the daemon and the clip folder. Off in tests.
     pub background: bool,
+    /// Start the daemon: an update stopped the old one (see `restart_now`).
+    pub start_daemon: bool,
     pub open: Option<PathBuf>,
     /// Calls of later starts of the app (`handover`).
     #[cfg(target_os = "linux")]
@@ -242,6 +244,7 @@ impl AppOptions {
             prefs: Prefs::load(&prefs_path),
             prefs_path: Some(prefs_path),
             background: true,
+            start_daemon: false,
             open: None,
             #[cfg(target_os = "linux")]
             handover: None,

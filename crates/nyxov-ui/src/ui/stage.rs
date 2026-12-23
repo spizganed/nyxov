@@ -911,7 +911,12 @@ pub fn tick_steps(duration: Duration) -> (f32, f32) {
             return (major, minor);
         }
     }
-    (600.0, 120.0)
+    // A broken file can claim any length.
+    let mut minor = 120.0;
+    while secs / minor > 40.0 {
+        minor *= 2.0;
+    }
+    (minor * 5.0, minor)
 }
 
 /// CPU time of this process (all threads), in seconds.
@@ -1388,6 +1393,10 @@ mod tests {
         assert_eq!(tick_steps(Duration::from_secs(60)), (10.0, 2.0));
         assert_eq!(tick_steps(Duration::from_secs(120)), (30.0, 5.0));
         assert_eq!(tick_steps(Duration::from_secs(3600)), (600.0, 120.0));
+        assert_eq!(tick_steps(Duration::from_secs(7200)), (1200.0, 240.0));
+        // The length in a broken file.
+        let (_, minor) = tick_steps(Duration::MAX);
+        assert!(Duration::MAX.as_secs_f32() / minor <= 40.0);
     }
 
     /// Every clip shape and window: the panel and the waveform stay in their

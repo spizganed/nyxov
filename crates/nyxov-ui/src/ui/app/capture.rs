@@ -69,14 +69,20 @@ impl NyxovApp {
             }
             (DaemonState::NotRunning, Some(_)) => {
                 self.start_at = None;
-                DaemonState::Failed(tf(
+                let e = tf(
                     "The daemon did not start. Run {0} in a terminal to see why.",
                     &[&self.opts.daemon_program.display()],
-                ))
+                );
+                self.start_error = Some(e.clone());
+                DaemonState::Failed(e)
+            }
+            (DaemonState::NotRunning, None) if let Some(e) = &self.start_error => {
+                DaemonState::Failed(e.clone())
             }
             (state, _) => {
                 if matches!(state, DaemonState::Running(_)) {
                     self.start_at = None;
+                    self.start_error = None;
                 }
                 state
             }
@@ -95,7 +101,7 @@ impl NyxovApp {
                     s.set_direct_capture(direct, cx);
                 });
             }
-            if running && !was_running && self.opts.background {
+            if running && (!was_running || self.info.is_none()) && self.opts.background {
                 self.fetch_info(cx);
             }
             let recorded = self.recording_file().map(Path::to_path_buf);
@@ -140,6 +146,7 @@ impl NyxovApp {
                 if let Some(e) = failed {
                     this.start_at = None;
                     let msg = tf("Cannot restart the outdated daemon: {0}", &[&e]);
+                    this.start_error = Some(msg.clone());
                     this.on_daemon(DaemonState::Failed(msg), cx);
                 }
             });
@@ -152,13 +159,17 @@ impl NyxovApp {
             FooterAction::StartDaemon => match daemon::start(&self.opts.daemon_program) {
                 Ok(()) => {
                     self.start_at = Some(Instant::now());
+                    self.start_error = None;
                     self.daemon = DaemonState::Starting;
                 }
                 Err(e) => {
-                    self.daemon = DaemonState::Failed(tf(
+                    let e = tf(
                         "{0}. Install nyxov-daemon or start it from a terminal.",
                         &[&e],
-                    ));
+                    );
+                    self.start_at = None;
+                    self.start_error = Some(e.clone());
+                    self.daemon = DaemonState::Failed(e);
                 }
             },
             FooterAction::Pause => {
@@ -178,10 +189,18 @@ impl NyxovApp {
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { daemon::request(&socket, &req).map(|_| daemon::poll(&socket)) })
+                .spawn(async move {
+                    daemon::request(&socket, &req).map(|reply| (reply, daemon::poll(&socket)))
+                })
                 .await;
             let _ = this.update(cx, |this, cx| match result {
-                Ok(state) => this.on_daemon(state, cx),
+                Ok((reply, state)) => {
+                    if let Response::Error(e) = reply {
+                        log::warn!("daemon: {e}");
+                        this.show_toast(true, tf(error, &[&e]), None, cx);
+                    }
+                    this.on_daemon(state, cx)
+                }
                 Err(e) => this.on_daemon(DaemonState::Failed(tf(error, &[&e])), cx),
             });
         })

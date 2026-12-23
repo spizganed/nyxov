@@ -613,6 +613,7 @@
 "The cut or the format needs the video encoded again." = "Klippet eller formatet kräver att videon kodas om."
 "The daemon asks your desktop for this key when it starts." = "Tjänsten ber ditt skrivbord om den här tangenten när den startar."
 "The daemon did not start. Run {0} in a terminal to see why." = "Tjänsten startade inte. Kör {0} i en terminal för att se varför."
+"The daemon did not take the change: {0}" = "Tjänsten tog inte emot ändringen: {0}"
 "The daemon did not stop. Not installing." = "Tjänsten stoppades inte. Installerar inte."
 "The disk is full. Free some space in {0}, then save again." = "Disken är full. Frigör utrymme i {0} och spara igen."
 "The download of {0} does not match {1}. Not installing." = "Nedladdningen av {0} stämmer inte med {1}. Installerar inte."

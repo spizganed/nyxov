@@ -613,6 +613,7 @@
 "The cut or the format needs the video encoded again." = "Розріз або формат потребують перекодувати відео."
 "The daemon asks your desktop for this key when it starts." = "Під час запуску служба запитує цю клавішу в робочого столу."
 "The daemon did not start. Run {0} in a terminal to see why." = "Службу не запущено. Виконайте {0} у терміналі, щоб дізнатися причину."
+"The daemon did not take the change: {0}" = "Служба не прийняла зміну: {0}"
 "The daemon did not stop. Not installing." = "Служба не зупинилася. Встановлення скасовано."
 "The disk is full. Free some space in {0}, then save again." = "Диск заповнено. Звільніть місце в {0} і збережіть знову."
 "The download of {0} does not match {1}. Not installing." = "Завантажений файл {0} не збігається з {1}. Встановлення скасовано."

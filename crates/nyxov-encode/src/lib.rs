@@ -26,6 +26,8 @@ pub use audio::{
 };
 pub use backend::{Backend, BackendPreference, Candidate, Codec, candidates};
 pub use buffer::{ReplayBuffer, Snapshot, StoredPacket};
+#[cfg(target_os = "windows")]
+pub use edit::retry_in_use;
 pub use edit::{
     ExportError, ExportOptions, GifOptions, TrackEdit, TrimSegment, VideoPlan, export, export_gif,
     export_replace, video_plan,

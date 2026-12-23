@@ -613,6 +613,7 @@
 "The cut or the format needs the video encoded again." = "Střih nebo formát vyžaduje nové zakódování videa."
 "The daemon asks your desktop for this key when it starts." = "Služba si tuto klávesu při spuštění vyžádá od vaší plochy."
 "The daemon did not start. Run {0} in a terminal to see why." = "Služba se nespustila. Spusťte {0} v terminálu a zjistěte proč."
+"The daemon did not take the change: {0}" = "Služba změnu nepřijala: {0}"
 "The daemon did not stop. Not installing." = "Služba se nezastavila. Neinstaluje se."
 "The disk is full. Free some space in {0}, then save again." = "Disk je plný. Uvolněte místo v {0} a uložte znovu."
 "The download of {0} does not match {1}. Not installing." = "Stažený soubor {0} neodpovídá {1}. Neinstaluje se."

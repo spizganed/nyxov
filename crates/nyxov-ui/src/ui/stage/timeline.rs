@@ -663,8 +663,13 @@ fn loudness(path: &Path, cancel: &AtomicBool) -> Result<Vec<u8>, ff::Error> {
                 1
             };
             let bytes = format.bytes() * usize::from(packed);
+            // A broken file can give a frame without a format.
+            if bytes == 0 {
+                continue;
+            }
             for plane in 0..frame.planes() {
-                let data = &frame.data(plane)[..frame.samples() * bytes];
+                let data = frame.data(plane);
+                let data = &data[..data.len().min(frame.samples() * bytes)];
                 for (n, chunk) in data.chunks(WAVE_CHUNK * bytes).enumerate() {
                     let slot = (at + (n * WAVE_CHUNK) as f64 / rate) * per_sec;
                     if slot >= 0.0
