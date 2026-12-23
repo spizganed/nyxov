@@ -46,6 +46,10 @@ h1 em{font-style:normal;color:var(--signal)}
 .facts strong,.more strong,.why strong{display:block;color:var(--text);font-size:1.05rem;margin-bottom:2px}
 
 section{padding:88px 0;border-top:1px solid var(--border)}
+section.page-head{border-top:0;padding:56px 0 36px}
+section.page-head h1{font-size:clamp(2rem,5vw,3rem);line-height:1.1;margin:0 0 12px}
+section.page-head .sub{margin-bottom:0}
+header.top a.l[aria-current="page"]{color:var(--text)}
 h2{font-size:clamp(1.7rem,4vw,2.5rem);line-height:1.15;margin:0 0 12px;letter-spacing:-.025em;text-wrap:balance}
 .sub{color:var(--muted);font-size:1.08rem;margin:0 0 40px;max-width:640px;text-wrap:pretty}
 .row{display:grid;grid-template-columns:1fr 1fr;gap:24px 64px;align-items:center;margin-top:88px}

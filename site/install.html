@@ -1,0 +1,441 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Install Nyxov — Windows 11, Linux Packages, Wayland &amp; Config</title>
+<meta name="description" content="Install and set up Nyxov on Windows 11 and Linux (AppImage, .deb, .rpm, Arch PKGBUILD, tarball, Flatpak), verify checksums and configure save keys.">
+<meta name="theme-color" content="#000000">
+<meta name="color-scheme" content="dark">
+<link rel="canonical" href="https://spizganed.github.io/nyxov/install.html">
+<link rel="icon" type="image/png" href="favicon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Nyxov">
+<meta property="og:title" content="Install Nyxov — Windows 11, Linux Packages, Wayland &amp; Config">
+<meta property="og:description" content="Install and set up Nyxov on Windows 11 and Linux (AppImage, .deb, .rpm, Arch PKGBUILD, tarball, Flatpak), verify checksums and configure save keys.">
+<meta property="og:url" content="https://spizganed.github.io/nyxov/install.html">
+<meta property="og:image" content="https://spizganed.github.io/nyxov/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Install Nyxov — Windows 11, Linux Packages, Wayland &amp; Config">
+<meta name="twitter:description" content="Install and set up Nyxov on Windows 11 and Linux (AppImage, .deb, .rpm, Arch PKGBUILD, tarball, Flatpak), verify checksums and configure save keys.">
+<meta name="twitter:image" content="https://spizganed.github.io/nyxov/og.jpg">
+<link rel="stylesheet" href="style.css">
+<script type="application/ld+json">
+{"@context": "https://schema.org", "@type": "WebPage", "name": "Install Nyxov — Windows 11, Linux Packages, Wayland & Config", "description": "Install and set up Nyxov on Windows 11 and Linux (AppImage, .deb, .rpm, Arch PKGBUILD, tarball, Flatpak), verify checksums and configure save keys.", "url": "https://spizganed.github.io/nyxov/install.html", "isPartOf": {"@type": "WebSite", "name": "Nyxov", "url": "https://spizganed.github.io/nyxov/"}}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><div class="wrap">
+<a class="brand" href="./"><img src="icon.png" width="28" height="28" alt=""><img class="wm" src="wordmark.svg" width="86" height="16" alt="Nyxov"></a>
+<input type="checkbox" id="nav-toggle" class="nav-cb" aria-label="Toggle navigation">
+<label for="nav-toggle" class="nav-btn" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path class="l1" d="M4 7h16"/><path class="l2" d="M4 12h16"/><path class="l3" d="M4 17h16"/></svg></label>
+<nav class="nav" aria-label="Main">
+<a class="l" href="./#features">Features</a>
+<a class="l" href="linux.html">Linux</a>
+<a class="l" href="compare.html">Compare</a>
+<a class="l" href="install.html">Install</a>
+<a class="l" href="faq.html">FAQ</a>
+<a class="l" href="https://github.com/spizganed/nyxov">GitHub</a>
+<a class="l get" href="./#install">Download</a>
+</nav>
+</div></header>
+
+<main id="main" class="faq">
+<h1 id="install-and-set-up-nyxov">Install and set up Nyxov</h1>
+<p>Pick your system, copy the command, set the save key. This page also covers <code>config.toml</code>.</p>
+<p>New here? Start with the <a href="https://github.com/spizganed/nyxov/blob/main/README.md">README</a>. Building from source: <a href="https://github.com/spizganed/nyxov/blob/main/docs/BUILD.md">BUILD.md</a>. Something does not work: <a href="https://github.com/spizganed/nyxov/blob/main/KNOWN_ISSUES.md">known issues</a> and the <a href="faq.html">FAQ</a>.</p>
+<h2 id="pick-your-system">Pick your system</h2>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Your system</th>
+<th style="text-align: left;">Use</th>
+<th style="text-align: left;">Section</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;">Windows 11</td>
+<td style="text-align: left;">installer</td>
+<td style="text-align: left;"><a href="#windows-11">Windows 11</a></td>
+</tr>
+<tr>
+<td style="text-align: left;">Debian 12, 13, testing; Ubuntu 24.04, 25.10, 26.04; Linux Mint 22</td>
+<td style="text-align: left;"><code>.deb</code></td>
+<td style="text-align: left;"><a href="#debian-ubuntu-mint">Debian, Ubuntu, Mint</a></td>
+</tr>
+<tr>
+<td style="text-align: left;">Fedora 40 to 45</td>
+<td style="text-align: left;"><code>.rpm</code></td>
+<td style="text-align: left;"><a href="#fedora">Fedora</a></td>
+</tr>
+<tr>
+<td style="text-align: left;">Arch, CachyOS, EndeavourOS</td>
+<td style="text-align: left;">native package or AppImage</td>
+<td style="text-align: left;"><a href="#arch-cachyos-endeavouros">Arch</a></td>
+</tr>
+<tr>
+<td style="text-align: left;">Any other Linux</td>
+<td style="text-align: left;">AppImage</td>
+<td style="text-align: left;"><a href="#appimage">AppImage</a></td>
+</tr>
+<tr>
+<td style="text-align: left;">You want plain files, no package</td>
+<td style="text-align: left;">tarball</td>
+<td style="text-align: left;"><a href="#tarball">Tarball</a></td>
+</tr>
+<tr>
+<td style="text-align: left;">You want a sandbox</td>
+<td style="text-align: left;">Flatpak, built locally (not tested yet)</td>
+<td style="text-align: left;"><a href="#flatpak">Flatpak</a></td>
+</tr>
+</tbody>
+</table>
+<p>All prebuilt Linux packages need glibc 2.36 and PipeWire 0.3.65 or newer. Ubuntu 22.04 and Linux Mint 21 are too old.</p>
+<p>They bundle Nyxov's own FFmpeg 9.1 build, so your distro's FFmpeg does not matter and stays untouched.</p>
+<p>The download links always point to the latest release. Older versions are on the <a href="https://github.com/spizganed/nyxov/releases">releases page</a>.</p>
+<h3 id="verify-a-download">Verify a download</h3>
+<p>Optional. Get <a href="https://github.com/spizganed/nyxov/releases/latest/download/SHA256SUMS"><code>SHA256SUMS</code></a> into the same folder, then:</p>
+<pre><code class="language-sh">sha256sum -c --ignore-missing SHA256SUMS
+</code></pre>
+<h2 id="windows-11">Windows 11</h2>
+<p>Download <a href="https://github.com/spizganed/nyxov/releases/latest/download/nyxov-windows-x64-setup.exe"><code>nyxov-windows-x64-setup.exe</code></a> and run it.</p>
+<ul>
+<li>It installs for your user only and needs no admin rights.</li>
+<li>Everything is inside, FFmpeg included. Nothing else to install.</li>
+<li>The installer is not signed, so Windows can say "Windows protected your PC". Click <strong>More info</strong>, then <strong>Run anyway</strong>. To check the file first, compare its checksum (<code>Get-FileHash</code> in PowerShell) with <a href="https://github.com/spizganed/nyxov/releases/latest/download/SHA256SUMS"><code>SHA256SUMS</code></a>.</li>
+</ul>
+<h3 id="portable-version">Portable version</h3>
+<p>No installer: unzip <a href="https://github.com/spizganed/nyxov/releases/latest/download/nyxov-windows-x64-portable.zip"><code>nyxov-windows-x64-portable.zip</code></a> into a folder where you can write, for example in Documents, and start <code>nyxov-ui.exe</code>.</p>
+<ul>
+<li>It updates itself from inside the app. Keep the file <code>nyxov-portable.txt</code> in the folder: Nyxov knows by it that this is the portable version.</li>
+<li>Settings are in <code>%APPDATA%\nyxov</code>, as with the installer. So you can switch between the two.</li>
+<li>Before you move or delete the folder, turn off <strong>Start with system</strong> in Settings and quit Nyxov from the tray.</li>
+</ul>
+<h2 id="debian-ubuntu-mint">Debian, Ubuntu, Mint</h2>
+<p>Download <a href="https://github.com/spizganed/nyxov/releases/latest/download/nyxov_amd64.deb"><code>nyxov_amd64.deb</code></a>, then:</p>
+<pre><code class="language-sh">sudo apt install ./nyxov_amd64.deb
+</code></pre>
+<ul>
+<li><code>apt</code> pulls in the libraries it needs.</li>
+<li>The bundled FFmpeg lives in <code>/usr/lib/nyxov</code>.</li>
+</ul>
+<h2 id="fedora">Fedora</h2>
+<p>Download <a href="https://github.com/spizganed/nyxov/releases/latest/download/nyxov.x86_64.rpm"><code>nyxov.x86_64.rpm</code></a>, then:</p>
+<pre><code class="language-sh">sudo dnf install ./nyxov.x86_64.rpm
+</code></pre>
+<ul>
+<li>You do not need RPM Fusion.</li>
+<li>The bundled FFmpeg lives in <code>/usr/lib/nyxov</code>.</li>
+</ul>
+<h2 id="arch-cachyos-endeavouros">Arch, CachyOS, EndeavourOS</h2>
+<p>There is no AUR package right now, because AUR submissions are locked. You have two options.</p>
+<h3 id="native-package">Native package</h3>
+<p>This builds a package from the <code>PKGBUILD</code> of the latest release. It installs the build dependencies and asks for your password once. Works in bash and fish:</p>
+<pre><code class="language-sh">mkdir -p ~/nyxov-pkg &amp;&amp; cd ~/nyxov-pkg &amp;&amp; curl -fLo PKGBUILD https://github.com/spizganed/nyxov/releases/latest/download/nyxov.PKGBUILD &amp;&amp; makepkg -si
+</code></pre>
+<ul>
+<li>Nyxov shows up in pacman and your package manager. Remove it with <code>sudo pacman -R nyxov</code>.</li>
+<li><code>pacman -Syu</code> does not update it, because it is in no Arch repository. Nyxov tells you when a new release is out. Run the same command again to update (not tested yet).</li>
+<li>It links the FFmpeg you have. Arch moves to new FFmpeg majors before a prebuilt package can follow, so the package is built on your PC.</li>
+</ul>
+<p>With a <code>PKGBUILD</code> you downloaded yourself:</p>
+<pre><code class="language-sh">makepkg -si -p nyxov.PKGBUILD
+</code></pre>
+<p>From a cloned repo (<code>nyxov</code> builds the release, <code>nyxov-git</code> the main branch):</p>
+<pre><code class="language-sh">cd packaging/linux/aur/nyxov      # or packaging/linux/aur/nyxov-git
+makepkg -si
+</code></pre>
+<h3 id="no-build-step">No build step</h3>
+<p>Use the <a href="#appimage">AppImage</a>.</p>
+<h2 id="appimage">AppImage</h2>
+<p>Download <a href="https://github.com/spizganed/nyxov/releases/latest/download/nyxov-x86_64.AppImage"><code>nyxov-x86_64.AppImage</code></a>, then:</p>
+<pre><code class="language-sh">chmod +x nyxov-x86_64.AppImage
+./nyxov-x86_64.AppImage
+</code></pre>
+<p>Or make it executable and double-click it in your file manager.</p>
+<ul>
+<li>Opening the app starts the background recorder (the daemon).</li>
+<li>The setup wizard asks if the daemon should start at login. Change it later in <strong>Settings &gt; App &amp; Appearance &gt; Startup &amp; Window &gt; Start with system</strong>.</li>
+<li><code>nyxov daemon</code> runs the daemon in the foreground.</li>
+</ul>
+<p>On each start the AppImage adds two files:</p>
+<ul>
+<li><code>~/.local/share/applications/io.github.spizganed.Nyxov.desktop</code>: the app menu entry. The save key needs it on Wayland.</li>
+<li><code>~/.local/bin/nyxov</code>: a link, so <code>nyxov clip</code> and <code>nyxov doctor</code> work in a terminal.</li>
+</ul>
+<p>To remove Nyxov, delete the AppImage, those two files and <code>~/.config/autostart/io.github.spizganed.Nyxov.Daemon.desktop</code>.</p>
+<h2 id="tarball">Tarball</h2>
+<p>Download <a href="https://github.com/spizganed/nyxov/releases/latest/download/nyxov-x86_64-linux.tar.gz"><code>nyxov-x86_64-linux.tar.gz</code></a>. You may need some <a href="#runtime-dependencies">system libraries</a>.</p>
+<ol>
+<li>Extract the whole tarball into one folder, for example <code>~/.local/bin</code> or anywhere on your <code>PATH</code>.</li>
+<li>Keep the files together. FFmpeg is in <code>lib/</code> next to the binaries. The updater and the launcher installer look for <code>nyxov-daemon.service</code> to see that this is a tarball install.</li>
+<li>Start Nyxov. It installs its own menu entry (<code>~/.local/share/applications/io.github.spizganed.Nyxov.desktop</code>) and icon with the absolute path to <code>nyxov</code>, so the screen-share and shortcut portals accept the app ID.</li>
+</ol>
+<p>Optional: run the daemon as a systemd user service. Copy <code>nyxov-daemon.service</code> to <code>~/.config/systemd/user/</code>, change <code>ExecStart=/usr/bin/nyxov-daemon</code> to the place of your <code>nyxov-daemon</code>, then:</p>
+<pre><code class="language-sh">systemctl --user enable --now nyxov-daemon.service
+</code></pre>
+<h2 id="flatpak">Flatpak</h2>
+<p>Not on Flathub, and not tested yet. You can build it from a cloned repo.</p>
+<ol>
+<li>Generate the offline crate list from <code>Cargo.lock</code>:</li>
+</ol>
+<p><code>sh
+   flatpak-cargo-generator.py Cargo.lock -o packaging/linux/flatpak/cargo-sources.json</code></p>
+<ol>
+<li>Build and install it for your user:</li>
+</ol>
+<p><code>sh
+   flatpak-builder --user --install --force-clean build packaging/linux/flatpak/io.github.spizganed.Nyxov.yml</code></p>
+<p>Clips go to <code>~/Videos/Nyxov</code>. To save them elsewhere, give the sandbox access to that folder:</p>
+<pre><code class="language-sh">flatpak override --user --filesystem=/path/to/folder io.github.spizganed.Nyxov
+</code></pre>
+<p>Limits of the sandbox (not tested yet):</p>
+<ul>
+<li>Nyxov sees no games outside the sandbox, so game names, per-game folders and Steam libraries do not work.</li>
+<li>The <code>evdev</code> hotkey fallback cannot open <code>/dev/input</code>. Use a desktop that binds the key, or another package.</li>
+</ul>
+<h2 id="save-key-per-desktop">Save key per desktop</h2>
+<p>The save key is <code>Alt+F10</code>, and <code>Alt+F9</code> on GNOME.</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Desktop</th>
+<th style="text-align: left;">What you do</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;">Windows 11</td>
+<td style="text-align: left;">Nothing. Nyxov binds the key itself (<code>RegisterHotKey</code>).</td>
+</tr>
+<tr>
+<td style="text-align: left;">KDE Plasma</td>
+<td style="text-align: left;">Nothing. The <code>GlobalShortcuts</code> portal binds it.</td>
+</tr>
+<tr>
+<td style="text-align: left;">GNOME</td>
+<td style="text-align: left;">Nothing if <code>gnome-control-center</code> is installed. See <a href="#gnome">GNOME</a>.</td>
+</tr>
+<tr>
+<td style="text-align: left;">X11</td>
+<td style="text-align: left;">Nothing. Nyxov grabs the key directly.</td>
+</tr>
+<tr>
+<td style="text-align: left;">Hyprland</td>
+<td style="text-align: left;">Add one line to your config. See <a href="#hyprland">Hyprland</a>.</td>
+</tr>
+<tr>
+<td style="text-align: left;">sway</td>
+<td style="text-align: left;">Add one line to your config. See <a href="#sway">sway</a>.</td>
+</tr>
+<tr>
+<td style="text-align: left;">Anything else</td>
+<td style="text-align: left;">See <a href="#other-desktops">other desktops</a>.</td>
+</tr>
+</tbody>
+</table>
+<p>To change the key, click <strong>Change shortcut</strong> in Nyxov Settings. On KDE you can also do it in Plasma System Settings.</p>
+<p>If no key is bound, Nyxov shows "Save key not bound" and the bind line for your desktop. <code>nyxov doctor</code> shows the state of <code>GlobalShortcuts</code>.</p>
+<h3 id="gnome">GNOME</h3>
+<p>GNOME already uses some of the usual keys, so Nyxov has other defaults there:</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Action</th>
+<th style="text-align: left;">GNOME</th>
+<th style="text-align: left;">Everywhere else</th>
+<th style="text-align: left;">GNOME uses that key for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;">Save a clip</td>
+<td style="text-align: left;"><code>Alt+F9</code></td>
+<td style="text-align: left;"><code>Alt+F10</code></td>
+<td style="text-align: left;">Toggle maximization</td>
+</tr>
+<tr>
+<td style="text-align: left;">Buffer on or off</td>
+<td style="text-align: left;"><code>Alt+F11</code></td>
+<td style="text-align: left;"><code>Alt+F8</code></td>
+<td style="text-align: left;">resize</td>
+</tr>
+<tr>
+<td style="text-align: left;">Recording on or off</td>
+<td style="text-align: left;"><code>Alt+F12</code></td>
+<td style="text-align: left;"><code>Alt+F7</code></td>
+<td style="text-align: left;">move</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>The portal binds the keys and needs <code>gnome-control-center</code>. Without it, bind <code>nyxov clip</code> in <strong>Settings &gt; Keyboard</strong>.</li>
+<li>If your save key clashes with a GNOME shortcut, the app footer and <code>nyxov doctor</code> warn you.</li>
+<li>On Ubuntu 26.04 with GNOME 50 all three keys work through the portal.</li>
+<li>Key bound but nothing happens? In our GNOME 51 test under another login manager than GDM, GNOME did not pass the key presses on. A shortcut that runs <code>nyxov clip</code> in <strong>Settings &gt; Keyboard</strong> worked. See <a href="https://github.com/spizganed/nyxov/blob/main/KNOWN_ISSUES.md#linux">known issues</a>.</li>
+</ul>
+<h3 id="hyprland">Hyprland</h3>
+<p>Hyprland 0.57 and newer, in <code>hyprland.lua</code>:</p>
+<pre><code class="language-lua">hl.bind(&quot;ALT + F10&quot;, hl.dsp.global(&quot;io.github.spizganed.Nyxov:save-clip&quot;))
+</code></pre>
+<p>Older versions, in <code>hyprland.conf</code>:</p>
+<pre><code class="language-conf">bind = ALT, F10, global, io.github.spizganed.Nyxov:save-clip
+</code></pre>
+<h3 id="sway">sway</h3>
+<p>sway has no <code>GlobalShortcuts</code> portal. Add this to your sway config:</p>
+<pre><code class="language-conf">bindsym Alt+F10 exec nyxov clip
+</code></pre>
+<h3 id="other-desktops">Other desktops</h3>
+<p>Bind <code>nyxov clip</code> in the shortcut settings of your desktop.</p>
+<p>If it has none, set <code>evdev = true</code> under <code>[hotkey]</code> in <code>config.toml</code> and join the <code>input</code> group, so Nyxov can read <code>/dev/input/event*</code>.</p>
+<h2 id="direct-capture">Direct capture</h2>
+<p>Linux with Wayland only, off by default. Nyxov then takes the picture straight from the screen, without the screen share of the desktop and its dialog. The cost in games is the same. Tested with KDE Plasma on NVIDIA. Other desktops, AMD and Intel: not tested yet.</p>
+<blockquote>
+<p><strong>Direct capture lets programs you run read your screen without asking. It also records windows that hide from screen sharing. Turn it on only if you accept that.</strong></p>
+</blockquote>
+<ol>
+<li>Run <code>sudo nyxov setup-direct-capture</code> once. For the AppImage or the tarball, use the full path: <code>sudo ~/Downloads/nyxov-x86_64.AppImage setup-direct-capture</code>.</li>
+<li>Log out and in again, or restart the PC.</li>
+<li>Turn on <strong>Settings &gt; Capture &gt; Direct capture</strong> and save.</li>
+</ol>
+<p>The setup copies the small helper <code>nyxov-kms</code> to <code>/usr/local/libexec/</code>, makes the group <code>nyxov</code>, adds you to it, and gives the copy the right <code>cap_sys_admin</code>. Only root can change the copy, and only the group can start it. Packages never do this by themselves.</p>
+<p>Settings and <code>nyxov doctor</code> show if Nyxov records directly, or through the portal and why. The portal takes over while:</p>
+<ul>
+<li>the screen is locked, or the desktop does not say if it is</li>
+<li>another user or terminal is on the screen</li>
+<li>the monitor is in HDR mode or rotated (not tested yet)</li>
+<li>KDE Night Light is on</li>
+<li>the desktop uses overlay planes, or the picture does not fill the monitor</li>
+<li>several monitors are on and <code>capture.monitor</code> names none</li>
+</ul>
+<p>The portal can ask you to pick a monitor at that moment, if you never picked one before. Screen lockers that do not tell the desktop, such as swaylock, are not seen as a lock.</p>
+<p>An update of Nyxov does not change the copy. When the new version needs another helper, the portal records until you run the setup again. Settings and <code>nyxov doctor</code> tell you.</p>
+<p>To undo everything, turn the switch off, run <code>sudo nyxov remove-direct-capture</code> and restart Nyxov. <strong>Do this before you uninstall Nyxov:</strong> removing the package leaves <code>/usr/local/libexec/nyxov-kms</code> and the group <code>nyxov</code> in place. The Flatpak has no direct capture.</p>
+<h2 id="configuration">Configuration</h2>
+<p>The <strong>Settings</strong> page edits this file. You can also edit it by hand:</p>
+<ul>
+<li>Linux: <code>$XDG_CONFIG_HOME/nyxov/config.toml</code>, usually <code>~/.config/nyxov/config.toml</code></li>
+<li>Windows: <code>%APPDATA%\nyxov\config.toml</code></li>
+</ul>
+<p>A missing file or key means the default.</p>
+<pre><code class="language-toml">save_dir = &quot;~/Videos/Nyxov&quot;
+container = &quot;mp4&quot;          # or &quot;mkv&quot;; recordings are always MKV
+audio_split = true
+# audio_exclude = [&quot;spotify&quot;]  # optional: apps never captured into clips
+save_cue = true
+key_cue = true             # sounds of the pause and record keys
+notify = false             # notification for each saved clip
+notify_warnings = true     # notification when recording stops, a clip fails or the disk is almost full
+pause_when_locked = true   # pause the buffer while the session is locked
+# direct_capture = false   # Linux, Wayland: see &quot;Direct capture&quot;
+# auto_delete = true       # optional, Linux: move old saved clips to the Trash after a save (default false)
+# auto_delete_days = 30    # clips older than this many days
+# auto_delete_gb = 100     # the oldest clips while all saved clips are over this size
+# profile = &quot;turing&quot;       # optional: override auto-detected GPU profile generation
+# buffer_seconds = 120     # optional: defaults to the GPU profile's recommended length
+
+[capture]
+mode = &quot;desktop&quot;           # or &quot;allowlist&quot; with apps = [&quot;game&quot;], or &quot;manual&quot;
+monitor = &quot;active&quot;         # or a number from 1 (not with the Wayland portal); direct capture also takes a name such as &quot;DP-1&quot;
+
+[hotkey]
+save_clip = &quot;Alt+F10&quot;
+# toggle_buffer = &quot;Alt+F8&quot;    # pause or resume the buffer
+# toggle_recording = &quot;Alt+F7&quot; # start or stop a full recording
+# save_last = &quot;Alt+F6&quot;     # optional: a second key that saves only the last seconds
+# save_last_seconds = 30
+# marker = &quot;Alt+F5&quot;        # optional: mark a moment in a full recording
+# evdev = false            # optional: opt-in /dev/input/event* fallback
+
+[encode]
+# Omitted keys inherit from the resolved GPU profile.
+codec = &quot;hevc&quot;             # h264, hevc or av1
+rate_control = &quot;vbr&quot;       # cqp, vbr or cbr
+bitrate_kbps = 40000
+# quality = 24             # CQP value or VBR target quality (lower is better)
+# preset = &quot;p4&quot;            # NVENC preset p1..p7 (ignored by VA-API)
+# b_frames = 2
+# keyframe_interval_sec = 2
+# fps = 60
+# nvidia_keep_p0 = false   # Linux, NVIDIA: skip the app profile that keeps the GPU in P0 (default true)
+</code></pre>
+<p>The <code>[encode]</code> values above are examples. The defaults of <code>buffer_seconds</code> and <code>[encode]</code> come from the GPU profile in <code>profiles/gpus/</code>. A key you set wins over the profile.</p>
+<h2 id="what-is-tested">What is tested</h2>
+<p>"Container" means: install, run the daemon with a synthetic source, save, shrink and <code>nyxov doctor</code>. It does not cover capture on a real desktop.</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">System</th>
+<th style="text-align: left;">Where</th>
+<th style="text-align: left;">What we checked</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;">Windows 11</td>
+<td style="text-align: left;">real PC, NVIDIA</td>
+<td style="text-align: left;">recording and saved clips, see <a href="https://github.com/spizganed/nyxov/blob/main/docs/BENCHMARKS.md">BENCHMARKS.md</a></td>
+</tr>
+<tr>
+<td style="text-align: left;">CachyOS</td>
+<td style="text-align: left;">real PC, NVIDIA</td>
+<td style="text-align: left;">KDE Plasma, GNOME, Hyprland, sway and Cinnamon (X11); the <code>PKGBUILD</code></td>
+</tr>
+<tr>
+<td style="text-align: left;">Ubuntu 26.04</td>
+<td style="text-align: left;">container, virtual machine with GNOME 50</td>
+<td style="text-align: left;">first start, the desktop's keys, next start without a dialog</td>
+</tr>
+<tr>
+<td style="text-align: left;">Ubuntu 24.04</td>
+<td style="text-align: left;">container, virtual machine with GNOME 46 and CPU encoding</td>
+<td style="text-align: left;">screen-share dialog, desktop and microphone tracks, a saved clip, next start without the dialog</td>
+</tr>
+<tr>
+<td style="text-align: left;">Debian 12, 13 and testing, Ubuntu 25.10, Mint 22</td>
+<td style="text-align: left;">container</td>
+<td style="text-align: left;">real desktop (not tested yet)</td>
+</tr>
+<tr>
+<td style="text-align: left;">Fedora 40 to 45</td>
+<td style="text-align: left;">container</td>
+<td style="text-align: left;">real desktop (not tested yet)</td>
+</tr>
+<tr>
+<td style="text-align: left;">Arch</td>
+<td style="text-align: left;">container</td>
+<td style="text-align: left;">tarball and AppImage run</td>
+</tr>
+<tr>
+<td style="text-align: left;">EndeavourOS, Manjaro</td>
+<td style="text-align: left;">nowhere</td>
+<td style="text-align: left;">(not tested yet)</td>
+</tr>
+<tr>
+<td style="text-align: left;">Flatpak</td>
+<td style="text-align: left;">nowhere</td>
+<td style="text-align: left;">(not tested yet)</td>
+</tr>
+</tbody>
+</table>
+<h2 id="runtime-dependencies">Runtime dependencies</h2>
+<p>Only for tarball installs and troubleshooting. The Windows installer, <code>.deb</code>, <code>.rpm</code>, <code>makepkg</code>, AppImage and Flatpak bring or install what they need.</p>
+<p>You need no FFmpeg package: it is bundled (<code>libavcodec-nyxov.so.63</code> and friends). These system libraries are still needed:</p>
+<ul>
+<li><strong>Debian, Ubuntu:</strong> <code>libpipewire-0.3-0t64</code> (<code>libpipewire-0.3-0</code> on Debian 12), <code>libasound2t64</code>, <code>libxkbcommon0</code>, <code>libxkbcommon-x11-0</code>, <code>libxcb1</code>, <code>libva2</code>, <code>libva-drm2</code>, <code>libdrm2</code>, <code>zlib1g</code>, <code>libfontconfig1</code>, <code>libfreetype6</code>, <code>libwayland-client0</code>, <code>xdg-desktop-portal</code></li>
+<li><strong>Fedora:</strong> <code>pipewire-libs</code>, <code>alsa-lib</code>, <code>libva</code>, <code>libdrm</code>, <code>libxkbcommon</code>, <code>libxkbcommon-x11</code>, <code>libxcb</code>, <code>libwayland-client</code>, <code>fontconfig</code>, <code>freetype</code>, <code>xdg-desktop-portal</code></li>
+<li><strong>Arch, CachyOS, EndeavourOS:</strong> <code>pipewire</code>, <code>libva</code>, <code>libxkbcommon</code>, <code>libxkbcommon-x11</code>, <code>xdg-desktop-portal</code></li>
+</ul>
+</main>
+<footer><div class="wrap">
+<p class="flinks"><a href="./">Home</a> <a href="linux.html">Linux</a> <a href="compare.html">Compare</a> <a href="install.html">Install</a> <a href="faq.html">FAQ</a> <a href="https://github.com/spizganed/nyxov">Source</a> <a href="https://github.com/spizganed/nyxov/releases">All releases</a> <a href="https://github.com/spizganed/nyxov/issues">Report a bug</a> <a href="https://github.com/spizganed/nyxov/blob/main/CONTRIBUTING.md">Contribute</a> <a href="https://github.com/spizganed/nyxov/blob/main/SECURITY.md">Security</a> <a href="https://ko-fi.com/spizganed">Ko-fi</a></p>
+<p>Nyxov is <a href="https://github.com/spizganed/nyxov/blob/main/LICENSE">MIT licensed</a>. The downloads include FFmpeg (GPL). System icons from <a href="https://github.com/simple-icons/simple-icons">Simple Icons</a> (CC0).</p>
+</div></footer>
+
+</body>
+</html>

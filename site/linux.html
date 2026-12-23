@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nyxov on Linux — Wayland, X11, PipeWire &amp; Hotkeys</title>
+<meta name="description" content="Instant replay game clip recorder for Linux on Wayland and X11. Setup for KDE Plasma, GNOME, Hyprland and sway, PipeWire per-app audio and save key bindings.">
+<meta name="theme-color" content="#000000">
+<meta name="color-scheme" content="dark">
+<link rel="canonical" href="https://spizganed.github.io/nyxov/linux.html">
+<link rel="icon" type="image/png" href="favicon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Nyxov">
+<meta property="og:title" content="Nyxov on Linux — Wayland, X11, PipeWire &amp; Hotkeys">
+<meta property="og:description" content="Instant replay game clip recorder for Linux on Wayland and X11. Setup for KDE Plasma, GNOME, Hyprland and sway, PipeWire per-app audio and save key bindings.">
+<meta property="og:url" content="https://spizganed.github.io/nyxov/linux.html">
+<meta property="og:image" content="https://spizganed.github.io/nyxov/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Nyxov on Linux — Wayland, X11, PipeWire &amp; Hotkeys">
+<meta name="twitter:description" content="Instant replay game clip recorder for Linux on Wayland and X11. Setup for KDE Plasma, GNOME, Hyprland and sway, PipeWire per-app audio and save key bindings.">
+<meta name="twitter:image" content="https://spizganed.github.io/nyxov/og.jpg">
+<link rel="stylesheet" href="style.css">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"TechArticle","headline":"Instant replay on Linux (Wayland and X11)","description":"How Nyxov records instant replay clips on Linux across KDE Plasma, GNOME, Hyprland, sway and X11, including PipeWire audio and save key bindings.","url":"https://spizganed.github.io/nyxov/linux.html","isPartOf":{"@type":"WebSite","name":"Nyxov","url":"https://spizganed.github.io/nyxov/"}}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><div class="wrap">
+<a class="brand" href="./"><img src="icon.png" width="28" height="28" alt=""><img class="wm" src="wordmark.svg" width="86" height="16" alt="Nyxov"></a>
+<input type="checkbox" id="nav-toggle" class="nav-cb" aria-label="Toggle navigation">
+<label for="nav-toggle" class="nav-btn" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path class="l1" d="M4 7h16"/><path class="l2" d="M4 12h16"/><path class="l3" d="M4 17h16"/></svg></label>
+<nav class="nav" aria-label="Main">
+<a class="l" href="./#features">Features</a>
+<a class="l" href="linux.html" aria-current="page">Linux</a>
+<a class="l" href="compare.html">Compare</a>
+<a class="l" href="install.html">Install</a>
+<a class="l" href="faq.html">FAQ</a>
+<a class="l" href="https://github.com/spizganed/nyxov">GitHub</a>
+<a class="l get" href="./#install">Download</a>
+</nav>
+</div></header>
+
+<main id="main" class="faq">
+<h1>Instant replay on Linux (Wayland and X11)</h1>
+<p>Nyxov records instant replay clips natively on Linux without game hooks or overlays. It captures video through the XDG Desktop Portal and PipeWire on Wayland, or directly on X11, and separates each application’s sound onto its own PipeWire audio track.</p>
+
+<nav class="toc" aria-label="On this page">
+<ul>
+<li><a href="#requirements">Requirements and tested desktops</a></li>
+<li><a href="#save-key">How the save key works per desktop</a></li>
+<li><a href="#wayland-capture">Wayland screen share and direct capture</a></li>
+<li><a href="#audio-gpu">PipeWire audio and graphics cards</a></li>
+<li><a href="#linux-benchmarks">Linux benchmark numbers</a></li>
+<li><a href="#linux-caveats">Known Linux caveats</a></li>
+</ul>
+</nav>
+
+<h2 id="requirements">Requirements and tested desktops</h2>
+<p>Linux builds need <strong>glibc 2.36</strong> and <strong>PipeWire 0.3.65</strong> or newer. Ubuntu 22.04 and Linux Mint 21 are too old.</p>
+<ul>
+<li><strong>Tested on a real PC (CachyOS, NVIDIA RTX 2060):</strong> KDE Plasma, GNOME, Hyprland, sway and Cinnamon (X11).</li>
+<li><strong>Tested in a VM:</strong> Ubuntu 26.04 (GNOME 50) and Ubuntu 24.04 (GNOME 46, CPU encoding).</li>
+<li><strong>Packages:</strong> AppImage (self-updates), <code>.deb</code> (Debian 12+, Ubuntu 24.04–26.04, Mint 22), <code>.rpm</code> (Fedora 40–45, no RPM Fusion needed), Arch <code>PKGBUILD</code> (for Arch, CachyOS, EndeavourOS, Manjaro), tarball and local Flatpak recipe (untested). See the <a href="install.html">install guide</a>.</li>
+</ul>
+<p>Other desktops are not tested yet, though any desktop with PipeWire and an XDG Desktop Portal can bind <code>nyxov clip</code> to a shortcut.</p>
+
+<h2 id="save-key">How the save key works per desktop</h2>
+<p>On Wayland, the compositor owns global shortcuts, so apps cannot silently listen to your keyboard. Default keys are <code>Alt+F10</code> to save a clip, <code>Alt+F8</code> to pause or resume replay, and <code>Alt+F7</code> for full recordings (different on GNOME to avoid conflicts).</p>
+
+<h3>KDE Plasma</h3>
+<p>Works automatically through the <code>GlobalShortcuts</code> portal. You can change the keys in Nyxov or in KDE System Settings.</p>
+
+<h3>GNOME</h3>
+<p>Works automatically through the portal when <code>gnome-control-center</code> is installed. Defaults are <code>Alt+F9</code> (save clip), <code>Alt+F11</code> (pause/resume) and <code>Alt+F12</code> (full recording), because GNOME uses <code>Alt+F10</code> itself. If the key does nothing (seen on GNOME 51 under login managers other than GDM), add a custom shortcut in GNOME Settings &gt; Keyboard that runs <code>nyxov clip</code>.</p>
+
+<h3>Hyprland</h3>
+<p>Hyprland uses the <code>GlobalShortcuts</code> portal, but requires one bind line in your config.</p>
+<p>Hyprland 0.57+ (<code>hyprland.lua</code>):</p>
+<pre><code>hl.bind("ALT + F10", hl.dsp.global("io.github.spizganed.Nyxov:save-clip"))</code></pre>
+<p>Older Hyprland (<code>hyprland.conf</code>):</p>
+<pre><code>bind = ALT, F10, global, io.github.spizganed.Nyxov:save-clip</code></pre>
+
+<h3>sway</h3>
+<p>sway does not implement the <code>GlobalShortcuts</code> portal. Add one line to your sway config:</p>
+<pre><code>bindsym Alt+F10 exec nyxov clip</code></pre>
+
+<h3>X11 (Cinnamon and others)</h3>
+<p>Works automatically with direct key grabs.</p>
+
+<h3>Other Wayland desktops</h3>
+<p>Bind <code>nyxov clip</code> in your desktop’s keyboard shortcuts. If you prefer direct keyboard reading without a compositor binding, you can opt into <code>evdev = true</code> under <code>[hotkey]</code> in <code>~/.config/nyxov/config.toml</code> and add your user to the <code>input</code> group. See <a href="install.html#save-key-per-desktop">save key per desktop</a> in the install guide for full details.</p>
+
+<h2 id="wayland-capture">Wayland screen share and direct capture</h2>
+<p>By default on Wayland, Nyxov uses the standard XDG Desktop Portal. Your desktop asks once which monitor to share and remembers the choice across restarts.</p>
+<p>If you want to skip the portal dialog, Nyxov includes an optional <strong>direct capture</strong> mode (off by default, tested on KDE Plasma with NVIDIA only). It installs the <code>nyxov-kms</code> helper with <code>cap_sys_admin</code> via <code>sudo nyxov setup-direct-capture</code> and falls back to the portal when the screen is locked, another user or VT is active, KDE Night Light is on, or on unsupported configurations (AMD, Intel, HDR and rotated monitors are not tested yet). Because direct capture lets programs you run read the screen without asking and records windows hidden from screen sharing, keep the default portal unless you specifically want it. Remove it with <code>sudo nyxov remove-direct-capture</code> before uninstalling Nyxov. Full steps are in <a href="install.html#direct-capture">Direct capture</a>.</p>
+
+<h2 id="audio-gpu">PipeWire audio and graphics cards</h2>
+<ul>
+<li><strong>Per-app audio:</strong> PipeWire lets Nyxov record each application and your microphone onto separate Opus tracks (128 kbit/s per track). Adjust levels after saving, mute voice chat, or exclude an app permanently in settings.</li>
+<li><strong>NVIDIA:</strong> Tested on an RTX 2060 with NVENC. Playback uses zero-copy CUDA to Vulkan decoding (4.5 % of one CPU core on the test PC). By default Nyxov sets an application profile (<code>nvidia_keep_p0 = true</code>) so CUDA does not drop memory clocks from P0 to P2 while recording.</li>
+<li><strong>AMD and Intel (VA-API):</strong> Support is built in, not tested on our own hardware yet. VA-API video playback currently copies through system memory. On AMD with HEVC at 1080p and Mesa older than 26.2, some players may show 8 extra lines at the bottom (from driver source, not seen on hardware); use H.264 or update Mesa.</li>
+<li><strong>CPU fallback:</strong> If no supported hardware encoder is available, Nyxov falls back to CPU encoding and tells you.</li>
+</ul>
+
+<h2 id="linux-benchmarks">Linux benchmark numbers</h2>
+<p>Measured in Counter-Strike 2 on CachyOS (KDE Plasma 6 Wayland, Ryzen 5 5600X, RTX 2060, 1080p60 HEVC, constant QP 22, 30 s replay, 3 audio tracks, tray). Baseline without a recorder: 226.9 FPS.</p>
+<table>
+<thead><tr><th>Recorder</th><th>FPS cost</th><th>1% low</th><th>CPU (1 core)</th><th>RAM (PSS)</th><th>VRAM</th></tr></thead>
+<tbody>
+<tr><td><strong>Nyxov 0.3.0</strong></td><td>-5.6 %</td><td>91.2</td><td>4 %</td><td>365 MB</td><td>120 MB</td></tr>
+<tr><td>GPU Screen Recorder 6.2.3</td><td>-3.8 %</td><td>93.9</td><td>8 %</td><td>329 MB</td><td>169 MB</td></tr>
+<tr><td>OBS Studio 33</td><td>-12.6 %</td><td>87.5</td><td>39 %</td><td>503 MB</td><td>284 MB</td></tr>
+</tbody>
+</table>
+<p>GPU Screen Recorder loses about 2 % less FPS here, partly because it reads from the kernel with a <code>cap_sys_admin</code> helper; Nyxov uses half as much CPU and less VRAM while asking the desktop through the portal. See <a href="compare.html">the full comparison</a> or <a href="https://github.com/spizganed/nyxov/blob/main/docs/BENCHMARKS.md">all benchmark methodology</a>.</p>
+
+<h2 id="linux-caveats">Known Linux caveats</h2>
+<ul>
+<li><strong>Hyprland still desktop:</strong> Clipping a completely static desktop can save sound without video because Hyprland sends no new frames when nothing changes. Works normally in games and video.</li>
+<li><strong>KDE save notification:</strong> Plasma enables Do Not Disturb during screen sharing, so desktop notifications on save are hidden while recording. The save sound and warning sounds still play.</li>
+<li><strong>GNOME lock screen:</strong> Locking the screen ends the Wayland screen share; replay restarts empty after unlock and full recordings stop at lock.</li>
+<li><strong>Auto-delete old clips:</strong> Moving old saved clips to the Trash by age or folder size is available on Linux (off by default).</li>
+</ul>
+<p>More in <a href="faq.html">the FAQ</a> and <a href="https://github.com/spizganed/nyxov/blob/main/KNOWN_ISSUES.md">known issues</a>.</p>
+</main>
+
+<footer><div class="wrap">
+<p class="flinks"><a href="./">Home</a> <a href="linux.html">Linux</a> <a href="compare.html">Compare</a> <a href="install.html">Install</a> <a href="faq.html">FAQ</a> <a href="https://github.com/spizganed/nyxov">Source</a> <a href="https://github.com/spizganed/nyxov/releases">All releases</a> <a href="https://github.com/spizganed/nyxov/issues">Report a bug</a> <a href="https://github.com/spizganed/nyxov/blob/main/CONTRIBUTING.md">Contribute</a> <a href="https://github.com/spizganed/nyxov/blob/main/SECURITY.md">Security</a> <a href="https://ko-fi.com/spizganed">Ko-fi</a></p>
+<p>Nyxov is <a href="https://github.com/spizganed/nyxov/blob/main/LICENSE">MIT licensed</a>. The downloads include FFmpeg (GPL). System icons from <a href="https://github.com/simple-icons/simple-icons">Simple Icons</a> (CC0).</p>
+</div></footer>
+</body>
+</html>
