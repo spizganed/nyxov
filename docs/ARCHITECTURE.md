@@ -554,7 +554,7 @@ The hotkeys, the tray, the sounds and the notifications are the desktop parts. E
 
 - **Wayland:** the `GlobalShortcuts` portal binds each action with the config key as the preferred trigger.
 - **X11:** `XGrabKey` grabs the key on the root window. XKB detectable auto-repeat is on, and `PressFilter` triggers once for each physical press.
-- **evdev** (`hotkey.evdev = true`) reads `/dev/input/event*`. It starts only when the portal and X11 backends fail or the session has neither, so one press never saves two clips.
+- **evdev** (`hotkey.evdev = true`) reads `/dev/input/event*`. It starts only when the portal and X11 backends fail or the session has neither, so one press never saves two clips. On Wayland with a mouse button as the save key it takes all keys instead of the portal, which cannot bind a mouse button, if it may open the devices.
 - **Windows:** `RegisterHotKey`.
 
 The default save key is `Alt+F10`, and `Alt+F9` on GNOME, where `Alt+F10` is "Toggle maximization" (`nyxov_core::gnome::default_save_key`).
@@ -708,7 +708,7 @@ Enter or a click on a card shows the Clip page and opens a `Decoder` (one thread
 
 - **Two processes.** The UI costs nothing when closed.
 - **New cards** in a known generation work without a code change.
-- **MP4 for clips, MKV for recordings.** Clips get shared, MP4 plays almost everywhere, and a fragmented file still plays when the save is cut off. A partial MKV recording stays playable after a crash or a power loss. Both hold many audio tracks, and a cut at a keyframe keeps the video as a stream copy.
+- **MP4 for clips, MKV for recordings.** Clips get shared, MP4 plays almost everywhere, and a fragmented file still plays when the save is cut off. A partial MKV recording stays playable after a crash or a power loss. It is flushed every second, so about one second is lost. Both hold many audio tracks, and a cut at a keyframe keeps the video as a stream copy.
 - **FFmpeg, not direct NVENC and VA-API code** (`ffmpeg-next`). One code path covers all backends, FFmpeg handles driver quirks, and tests run on any machine with `libx264`. Nyxov is not an OBS fork. The cost is a dependency on FFmpeg (8 or 9 development files) and on `libclang` at build time.
 - **DMA-BUF import.** Some compositors (sway with the GLES renderer and `xdg-desktop-portal-wlr`) offer no shared memory buffers, and a CPU copy of each frame costs time. `libEGL` and `libcuda` load with `dlopen`, so the binary runs without NVIDIA.
 - **`gpui-kit` with the GPUI Fast engine.** Its retained mode redraws only the views that changed. The player redraws the stage at the video frame rate, and the rest of the window must cost no CPU then. `gpui-fast` needs Rust 1.100, so `rust-toolchain.toml` pins it.
