@@ -195,7 +195,7 @@ GNOME already uses some of the usual keys, so Nyxov has other defaults there:
 - The portal binds the keys and needs `gnome-control-center`. Without it, bind `nyxov clip` in **Settings > Keyboard**.
 - If your save key clashes with a GNOME shortcut, the app footer and `nyxov doctor` warn you.
 - On Ubuntu 26.04 with GNOME 50 all three keys work through the portal.
-- Key bound but nothing happens? In our GNOME 51 test under another login manager than GDM, GNOME did not pass the key presses on. A shortcut that runs `nyxov clip` in **Settings > Keyboard** worked. See [known issues](../KNOWN_ISSUES.md#linux).
+- Key bound but nothing happens? In my GNOME 51 test under another login manager than GDM, GNOME did not pass the key presses on. A shortcut that runs `nyxov clip` in **Settings > Keyboard** worked. See [known issues](../KNOWN_ISSUES.md#linux).
 
 ### Hyprland
 
@@ -317,7 +317,7 @@ The `[encode]` values above are examples. The defaults of `buffer_seconds` and `
 
 "Container" means: install, run the daemon with a synthetic source, save, shrink and `nyxov doctor`. It does not cover capture on a real desktop.
 
-| System | Where | What we checked |
+| System | Where | What I checked |
 | :--- | :--- | :--- |
 | Windows 11 | real PC, NVIDIA | recording and saved clips, see [BENCHMARKS.md](BENCHMARKS.md) |
 | CachyOS | real PC, NVIDIA | KDE Plasma, GNOME, Hyprland, sway and Cinnamon (X11); the `PKGBUILD` |

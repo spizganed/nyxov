@@ -36,7 +36,7 @@ It stays out of your game: no injection, no hooks.
 
 Saving the last minute is a small job. Most apps that do it want a lot in return.
 
-- **A gigabyte of memory, just waiting in the tray.** We measured SteelSeries GG at 1213 MB in 7 processes and Medal at 1165 MB in 8. Nyxov: 364 MB in one.
+- **A gigabyte of memory, just waiting in the tray.** I measured SteelSeries GG at 1213 MB in 7 processes and Medal at 1165 MB in 8. Nyxov: 364 MB in one.
 - **Connections you did not ask for.** During the same game Medal talked to 81 internet addresses, SteelSeries GG to 7, the NVIDIA App to 6. Nyxov: none in that test.
 - **An account before the first clip.** [Medal](https://medal.tv/auto-clipping) records nothing until you sign in, and the [SteelSeries guide](https://steelseries.com/blog/how-to-record-your-screen-desktop-862) starts with a login too.
 - **Paying to get rid of things.** Free Medal [shows ads and adds a watermark](https://support.medal.tv/support/solutions/articles/48001218475-medal-premium-faq). To download your own clip without it, you watch an ad or pay. Recording your desktop is free, [uploading that clip is not](https://support.medal.tv/support/solutions/articles/48001157616-how-to-choose-your-recording-method).
@@ -45,7 +45,7 @@ Saving the last minute is a small job. Most apps that do it want a lot in return
 
 So Nyxov has no account, no ads, no watermark and no paid tier. Clips are normal files on your disk, and Linux and Windows get the same care.
 
-It is also as light as we can make it, without leaving features out. We use the newest tools and each system's own way to capture, keep the video on the graphics card, and measure what we change. What does not help goes out again, and we [write that down too](docs/OPTIMIZATIONS.md#tried-and-dropped). When we [compare with others](#benchmarks), it is the same PC, the same game and the same settings, and a tie is called a tie.
+It is also as light as I can make it, without leaving features out. I use the newest tools and each system's own way to capture, keep the video on the graphics card, and measure what I change. What does not help goes out again, and I [write that down too](docs/OPTIMIZATIONS.md#tried-and-dropped). When I [compare with others](#benchmarks), it is the same PC, the same game and the same settings, and a tie is called a tie.
 
 ## Install
 
@@ -124,7 +124,7 @@ Recording is never free. This is what it costs in Counter-Strike 2, with every a
 
 One PC (Ryzen 5 5600X, RTX 2060, 1080p). Windows: a pre-release build of Nyxov 0.3, all apps at 25 Mbit/s (SteelSeries GG at 21, it has no such setting). The NVIDIA App loses about 1 % less FPS than Nyxov, OBS and Nyxov are a tie. Linux: Nyxov 0.3.0, KDE Plasma on Wayland, the same settings. GPU Screen Recorder loses about 2 % less FPS than Nyxov, partly because it reads the screen from the kernel with extra rights; Nyxov asks the desktop. The Windows apps do not run there.
 
-[All numbers and how we measure](docs/BENCHMARKS.md) · [What we optimized, and what did not work](docs/OPTIMIZATIONS.md)
+[All numbers and how I measure](docs/BENCHMARKS.md) · [What I optimized, and what did not work](docs/OPTIMIZATIONS.md)
 
 ## What is tested
 
@@ -134,7 +134,7 @@ One PC (Ryzen 5 5600X, RTX 2060, 1080p). Windows: a pre-release build of Nyxov 0
 | **Windows** | Windows 11 | Windows 10 |
 | **Linux desktop** | KDE Plasma, GNOME, Hyprland, sway, Cinnamon | all others |
 
-All built, just not run on that hardware by us. If you do, [tell us how it went](https://github.com/spizganed/nyxov/issues). Without a supported graphics card Nyxov records on the CPU and says so. Details per distribution are in the [install guide](docs/INSTALL.md), current problems in [known issues](KNOWN_ISSUES.md).
+All built, just not run on that hardware by me. If you do, [tell me how it went](https://github.com/spizganed/nyxov/issues). Without a supported graphics card Nyxov records on the CPU and says so. Details per distribution are in the [install guide](docs/INSTALL.md), current problems in [known issues](KNOWN_ISSUES.md).
 
 ## Privacy
 
@@ -155,7 +155,7 @@ nyxov ui                            # open the window
 nyxov tui                           # state, clips and keys in the terminal
 nyxov doctor                        # check everything, about a minute
 nyxov doctor fast                   # only the quick checks
-nyxov doctor report                 # everything we need for a bug report
+nyxov doctor report                 # everything I need for a bug report
 ```
 
 ## Uninstall
@@ -183,8 +183,8 @@ Stop Nyxov, delete the AppImage, then these files:
 ## Help out
 
 - **Found a bug?** Settings > Troubleshooting > **Copy report**, then paste it into an [issue](https://github.com/spizganed/nyxov/issues). It hides your home path and user name.
-- **Have an AMD or Intel card, another NVIDIA card or a laptop?** We own one RTX 2060. Start Nyxov, run `nyxov doctor` (it tests each part, from the picture to the keys) and tell us how it went, also when it just works.
-- **Have an idea?** [Tell us](https://github.com/spizganed/nyxov/issues/new/choose). Every idea is public and gets an answer.
+- **Have an AMD or Intel card, another NVIDIA card or a laptop?** I own one RTX 2060. Start Nyxov, run `nyxov doctor` (it tests each part, from the picture to the keys) and tell me how it went, also when it just works.
+- **Have an idea?** [Tell me](https://github.com/spizganed/nyxov/issues/new/choose). Every idea is public and gets an answer.
 - **Want to code?** Start with [contributing](CONTRIBUTING.md), [how it works](docs/TECH.md), [building](docs/BUILD.md) and the [architecture](docs/ARCHITECTURE.md). Ideas to make it faster: [help wanted](docs/OPTIMIZATIONS.md#help-wanted).
 - **Security problem?** See [SECURITY.md](SECURITY.md).
 - **Like it?** [Ko-fi](https://ko-fi.com/spizganed) pays for renting graphics cards to test on and a faster PC for builds and benchmarks. Nyxov stays free either way.
@@ -193,7 +193,7 @@ Stop Nyxov, delete the AppImage, then these files:
 
 One person makes Nyxov in their free time, with a lot of help from AI, and plans to keep at it for a long time. AI writes code, tests decide: on a real PC, on Linux and Windows, with repeatable tests and [benchmarks](docs/BENCHMARKS.md) under the same conditions.
 
-For hardware we do not own, we read how OBS, FFmpeg and GPU Screen Recorder deal with driver problems. We learn from them and do not copy their code.
+For hardware I do not own, I read how OBS, FFmpeg and GPU Screen Recorder deal with driver problems. I learn from them and do not copy their code.
 
 ## License
 

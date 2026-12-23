@@ -1,6 +1,6 @@
 # Optimizations
 
-What we did to make Nyxov light, what each step gained, and what we tried and dropped. The aim: the fastest game recorder with the best compatibility, through each OS's native paths, without cutting features or UI polish.
+What I did to make Nyxov light, what each step gained, and what I tried and dropped. The aim: the fastest game recorder with the best compatibility, through each OS's native paths, without cutting features or UI polish.
 
 The full tables and the method are in [BENCHMARKS.md](BENCHMARKS.md). How the parts fit together: [TECH.md](TECH.md). Want to join in? See [Help wanted](#help-wanted).
 
@@ -27,7 +27,7 @@ How to read this page:
 
 - **Frames stay on the GPU** (`nyxov-capture`, `nyxov-encode::gpu`). The portal hands over DMA-BUF frames. On NVIDIA they go through Vulkan and CUDA straight to NVENC. On AMD and Intel the path is DRM PRIME and VA-API (not tested yet on hardware). Why: a CPU copy of every frame costs time, and some compositors offer no shared memory. Effect: (not measured yet as a separate A/B).
 - **The copy engine copies the frames, not the graphics engine** (`nyxov-encode::gpu::vkcopy`, NVIDIA). The GL pass and the CUDA copy took the graphics engine from the game 60 times a second. Now a transfer-only Vulkan queue copies the frame, and NVENC converts the colours. CS2 on KDE, 30 s flights, 2 passes each (2026-12-22, `cs2-1222-1946`): -3.5 % FPS, before -7.3 %. CPU 3.6 instead of 4.4 % of a core, 0 dropped frames. It took more memory: video memory 126 instead of 120 MiB, RAM 378 instead of 358 MB. Since that run the NVIDIA driver loads without the Vulkan loader, and EGL and GL only when a frame needs them. A test program that opens the importer now takes 4 to 17 MB less than with the GL path (PSS: it depends on what else on the desktop uses the same libraries). The recorder: (not measured yet).
-- **NVENC gets the frame before we wait for the GPU** (`nyxov-daemon`, NVIDIA through GL). The wait for the CUDA copy came between the copy and the encoder. Now it comes after. Same round: -5.9 % FPS, before -7.3 %. This is the path for frames that need scaling.
+- **NVENC gets the frame before I wait for the GPU** (`nyxov-daemon`, NVIDIA through GL). The wait for the CUDA copy came between the copy and the encoder. Now it comes after. Same round: -5.9 % FPS, before -7.3 %. This is the path for frames that need scaling.
 - **The CUDA copy has its own stream** (`nyxov-encode::gpu::cuda`). `cuMemcpy2DAsync` on a non-blocking stream waits for that stream only, not for the encode work in flight. Effect: (not measured yet).
 - **Wait for the GPU before dropping a frame** (`nyxov-capture`). KWin on NVIDIA hands over buffers before the GPU finished them. A 20 s test on a 165 Hz screen went from 372 drops and 830 of 1200 unique frames to 0 drops and 1196 of 1200 (commit 3fcaeab). The test waited 3 ms at most. Now it is 20 ms.
 - **X11: BGRA straight to NVENC, XDamage, shared frame buffers** (`nyxov-capture::x11`). About 7 % CPU instead of 21 % at 1080p60 with a moving window (commit cb66de6).
@@ -86,7 +86,7 @@ Linux, 1080p60 H.264 in a window, CPU as a share of one core ([all numbers](BENC
 - **Retained views** (`nyxov-ui`, gpui-fast). The editor around the video is drawn from the last frame. This is the 7.7 % step above.
 - **Library grid.** It borrows clips instead of cloning them per render, and the UI keeps one status connection. Effect: (not measured yet). With 200 clips: list after 0.84 s, thumbnails visible after 1.0 s, memory 362 MB ([more](BENCHMARKS.md#library-and-window)).
 - **Thumbnails** come from a PNG cache and up to four background workers (`nyxov-ui::thumbs`). The cards in view go first.
-- **Resizing the window is expensive.** 85 resizes a second cost 33 % of a core while it resizes. We have not changed this.
+- **Resizing the window is expensive.** 85 resizes a second cost 33 % of a core while it resizes. I have not changed this.
 
 ## Packaging and build
 
@@ -98,7 +98,7 @@ Linux, 1080p60 H.264 in a window, CPU as a share of one core ([all numbers](BENC
   | Daemon | 19.7 MB | 12.0 MB |
   | CLI | 2.9 MB | 2.2 MB |
 
-- **Our own trimmed FFmpeg 9.1** (`tools/ffmpeg`). Only the codecs, muxers and filters Nyxov uses, the same on every distro, with the hardware paths we tested. What is in it: [TECH.md](TECH.md#our-ffmpeg-build). The Windows bundle is 24 MB (commit 035f034). Startup effect: (not measured yet).
+- **My own trimmed FFmpeg 9.1** (`tools/ffmpeg`). Only the codecs, muxers and filters Nyxov uses, the same on every distro, with the hardware paths I tested. What is in it: [TECH.md](TECH.md#my-ffmpeg-build). The Windows bundle is 24 MB (commit 035f034). Startup effect: (not measured yet).
 - **Built on Debian 12**, so glibc 2.36 and PipeWire 0.3.65 are the floor.
 
 ## Tried and dropped
@@ -112,15 +112,15 @@ Linux, 1080p60 H.264 in a window, CPU as a share of one core ([all numbers](BENC
 
 - **Player GPU path for VA-API on Linux** (DMA-BUF into Vulkan). It still copies through memory. On NVIDIA the same idea took full screen from 13.5 to 4.9 % (mpv about 3 %). (Not tested yet.)
 - **Replay buffer on an idle KDE desktop.** KWin CPU was 15 % with the daemon on ([table](BENCHMARKS.md#ui-window-cost-linux)). One run showed 3 % with it off and 7 W more power with it on, but the raw data was not kept. Treat both as (not tested yet) until a repeat. Next: measure at 30 and 60 fps and compare OBS. Capture at 30 fps is capped by `maxFramerate`.
-- **Windows WGC wait.** The capture polls for a new frame every 2 ms. We plan to wait for `FrameArrived` instead. Gain: (not measured yet).
+- **Windows WGC wait.** The capture polls for a new frame every 2 ms. I plan to wait for `FrameArrived` instead. Gain: (not measured yet).
 - **AMD and Intel GPUs.** The encode and capture paths exist. They are (not tested yet) on hardware.
 - **UI cost on Windows** and **fat LTO on Windows:** (not measured yet).
 
 ## Help wanted
 
-We want more eyes on this. Three ways to help:
+I want more eyes on this. Three ways to help:
 
-- **Review** the optimizations above and the open ideas. Tell us what is wrong, missing or already solved better elsewhere.
+- **Review** the optimizations above and the open ideas. Tell me what is wrong, missing or already solved better elsewhere.
 - **Propose** new ones. A number from your own test is the best argument.
 - **Report** performance or compatibility problems on Windows, Linux distros, desktops or GPU drivers, especially AMD and Intel.
 

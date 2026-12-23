@@ -6,7 +6,7 @@ Want to use it? See the [README](../README.md). Want every detail? See [ARCHITEC
 
 ## Goals
 
-1. **Fast.** The lowest FPS cost, CPU and memory while recording. The numbers are in [BENCHMARKS.md](BENCHMARKS.md). What we tuned and dropped is in [OPTIMIZATIONS.md](OPTIMIZATIONS.md).
+1. **Fast.** The lowest FPS cost, CPU and memory while recording. The numbers are in [BENCHMARKS.md](BENCHMARKS.md). What I tuned and dropped is in [OPTIMIZATIONS.md](OPTIMIZATIONS.md).
 2. **Native.** Use what each OS already does best: the portal and PipeWire on Linux, Windows.Graphics.Capture on Windows.
 3. **Compatible.** Linux and Windows from one codebase, with NVIDIA, AMD and Intel profiles (AMD and Intel not tested yet). No hooks in the game.
 4. **New.** FFmpeg 9.1, Rust 1.100, gpui-fast.
@@ -66,9 +66,9 @@ Details: [ARCHITECTURE.md](ARCHITECTURE.md#ui).
 
 `gpui-kit` 1.0.0 on the GPUI Fast engine (`gpui-fast-*` 0.1.23). Only changed views redraw, so an idle window costs no CPU.
 
-We patch in two upstream fixes and our own Windows player path from our fork, see `Cargo.toml`.
+I patch in two upstream fixes and my own Windows player path from my fork, see `Cargo.toml`.
 
-## Our FFmpeg build
+## My FFmpeg build
 
 The deb, rpm, tarball, AppImage and Windows packages bundle a trimmed FFmpeg 9.1 (GPL). You get the same codecs on every system, with no need for the distro's FFmpeg or RPM Fusion.
 

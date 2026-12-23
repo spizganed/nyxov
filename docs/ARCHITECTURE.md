@@ -716,7 +716,7 @@ Enter or a click on a card shows the Clip page and opens a `Decoder` (one thread
 - **DMA-BUF import.** Some compositors (sway with the GLES renderer and `xdg-desktop-portal-wlr`) offer no shared memory buffers, and a CPU copy of each frame costs time. `libEGL` and `libcuda` load with `dlopen`, so the binary runs without NVIDIA.
 - **`gpui-kit` with the GPUI Fast engine.** Its retained mode redraws only the views that changed. The player redraws the stage at the video frame rate, and the rest of the window must cost no CPU then. `gpui-fast` needs Rust 1.100, so `rust-toolchain.toml` pins it.
 - **GPU profiles are TOML data** in `profiles/gpus/`, so the community can fix a default in a pull request. The match uses vendor and generation. PCI IDs are for overrides only.
-- **Our own FFmpeg in the packages.** See [Packaging](#packaging).
+- **My own FFmpeg in the packages.** See [Packaging](#packaging).
 
 ## Upload
 

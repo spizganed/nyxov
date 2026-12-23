@@ -1,8 +1,8 @@
 # Benchmarks
 
-What Nyxov costs your game, next to other recorders on the same PC. Results first, then how we measure.
+What Nyxov costs your game, next to other recorders on the same PC. Results first, then how I measure.
 
-What we did to get here: [OPTIMIZATIONS.md](OPTIMIZATIONS.md). The scripts: [tools/bench](../tools/bench/README.md). Charts: [README](../README.md#benchmarks) and the [site](https://spizganed.github.io/nyxov/#benchmarks). The tables on this page are the source of truth.
+What I did to get here: [OPTIMIZATIONS.md](OPTIMIZATIONS.md). The scripts: [tools/bench](../tools/bench/README.md). Charts: [README](../README.md#benchmarks) and the [site](https://spizganed.github.io/nyxov/#benchmarks). The tables on this page are the source of truth.
 
 **In short**, with Counter-Strike 2 on one PC with an RTX 2060:
 
@@ -63,8 +63,8 @@ What the clips were:
 | Medal | HEVC | 26 Mbit/s | 0 |
 
 - **FPS:** Nyxov and OBS are a tie. The NVIDIA App is about 1% ahead of both, with the older H.264 codec.
-- **GG has two speeds.** Some passes cost about 8%, others 14%, with the same settings. We do not know why, so the table has the range. Its numbers come from an extra round on the same day.
-- **Power and heat:** no difference that we can measure. The card runs at its power limit in this game, so recording costs frames, not watts. The whole PC (CPU and graphics card) stayed within 3 W of the run without a recorder.
+- **GG has two speeds.** Some passes cost about 8%, others 14%, with the same settings. I do not know why, so the table has the range. Its numbers come from an extra round on the same day.
+- **Power and heat:** no difference that I can measure. The card runs at its power limit in this game, so recording costs frames, not watts. The whole PC (CPU and graphics card) stayed within 3 W of the run without a recorder.
 - **Disk:** while it records in the tray, the NVIDIA App writes about 190 MB per minute. The others write next to nothing until you save.
 - **Internet addresses** are the different addresses outside the home network that the app had connections to during a pass.
 
@@ -139,7 +139,7 @@ One difference: Nyxov records separate audio tracks (all apps, microphone, each 
 
 The round with [five recorders](#five-recorders-windows-11-cs2) uses a constant 25 Mbit/s instead, because most of these apps have only a bit rate. Constant QP is also not the same in both apps: at "22", OBS gives every frame QP 22, and FFmpeg (Nyxov) gives B-frames about QP 29. In one test flight that was 46 Mbit/s for OBS and 30 for Nyxov.
 
-### What we measure
+### What I measure
 
 | Number | Meaning |
 | :--- | :--- |
@@ -157,11 +157,11 @@ The round with [five recorders](#five-recorders-windows-11-cs2) uses a constant 
 3. Each pass starts the recorder from its own clean config folder, waits for its buffer to run and launches CS2 straight into the map. It samples CPU, memory and GPU until CS2 prints its result.
 4. The recorder saves a clip, then everything is closed.
 
-We throw a pass out when:
+I throw a pass out when:
 
 - **CS2 lost focus.** The game slows down then. The runner logs every focus change. In one round an OBS "Crash Detected" dialog did this; those passes are not in the results.
 - **CS2 printed no result.**
-- **The recorder ran in the wrong mode.** For debug variants the runner checks the log for the setting we asked for.
+- **The recorder ran in the wrong mode.** For debug variants the runner checks the log for the setting I asked for.
 
 ### Noise
 
@@ -171,7 +171,7 @@ We throw a pass out when:
 
 ### Short windows for A/B tests
 
-To compare Nyxov settings with each other we use a faster method. It measures a fixed window of the same flight: from 15 s after the map starts, for 45 s. PresentMon records every frame time in it (average FPS, and the FPS at the 99th percentile frame time). CS2 closes after the window.
+To compare Nyxov settings with each other I use a faster method. It measures a fixed window of the same flight: from 15 s after the map starts, for 45 s. PresentMon records every frame time in it (average FPS, and the FPS at the 99th percentile frame time). CS2 closes after the window.
 
 The round with [five recorders](#five-recorders-windows-11-cs2) measures two windows of 30 s in one flight: from 5 s with the window of the app open, then from 43 s with it closed. A pass counts only when CS2 kept the focus, the encoder ran and the app saved a clip. One pass at the start warms up the PC and does not count.
 
@@ -237,7 +237,7 @@ Source: 2026-12-21, `cs2-1221-1341.csv`, `cs2-1221-1357.csv`.
 | HEVC without B-frames against 2 B-frames (Windows, CS2, 25 Mbit/s CBR, 3 passes each) | FPS +1.0 % (259.1 against 256.6), VRAM 135 against 144 MiB, private memory 304 against 363 MB. H.264 +0.6 %, H.264 without B-frames +0.5 %, preset p3 -0.3 % (all within about 1 FPS of noise). Picture quality without B-frames not compared yet | 2026-12-22, `comp-1222/notes` |
 | On-screen notes shown one after the other for 30 s (Windows, CS2, 3 passes each) | FPS 255.8 against 256.6 without notes, 1% low 138.6 against 145.6 (the other builds of the round without notes: 137.3 to 142.2). The game stays in independent flip for every frame | 2026-12-22, `comp-1222/notes` |
 | NVENC adaptive quantization (spatial and temporal) off against on (Linux, CS2, 130 s full run, 3 passes each) | FPS 212.6 against 209.3 (-6.9 against -8.3 % of 228.3 without a recorder), recorder VRAM 120 against 124 MiB. Off is the default for RTX 20 and 30 | 2026-12-22, `cs2-1222-1545` |
-| KDE's share of the cost (Linux, CS2, 130 s full run, 2 passes each): frames taken from the desktop and dropped, without conversion and encoder | FPS 225.1 against 228.7 without a recorder (-1.6 %). The full recorder in the same round: 212.1 (-7.3 %). So most of the cost is our conversion and the encoder | 2026-12-22, `cs2-1222-1734` |
+| KDE's share of the cost (Linux, CS2, 130 s full run, 2 passes each): frames taken from the desktop and dropped, without conversion and encoder | FPS 225.1 against 228.7 without a recorder (-1.6 %). The full recorder in the same round: 212.1 (-7.3 %). So most of the cost is the conversion in Nyxov and the encoder | 2026-12-22, `cs2-1222-1734` |
 | NVIDIA import: copy engine (Vulkan) against GL and CUDA (Linux, CS2, 30 s of the flight, 3 passes each) | FPS 206.3 against 201.8 (+2.2 %), every pass above every GL pass. Recorder CPU 3.8 against 4.3 % of a core, VRAM 125 against 120 MiB. No dropped frames. The passes without a recorder went from 207 to 215 FPS, so this round gives no exact cost | 2026-12-22, `cs2-1222-2328` |
 | Direct capture (KMS) against the portal (Linux, CS2, 30 s of the flight, 2 passes each) | FPS 219.8 against 219.2 (-3.9 against -4.1 % of 228.6 without a recorder): a tie. Recorder CPU 4.6 against 3.8 % of a core, VRAM 123 against 125 MiB | 2026-12-23, `cs2-1223-0100` |
 | GL import: wait for the GPU after the encoder got the frame, not before (same method, 2 passes each) | FPS 201.6 against 198.7 (+1.4 %) | 2026-12-22, `cs2-1222-1946` |
@@ -269,7 +269,7 @@ VRAM per process (Linux, desktop at 1080p60, `nvidia-smi`, one run each, 2026-12
 ### Not measured
 
 - The zero-copy Linux path as a separate A/B run.
-- The startup gain of our FFmpeg.
+- The startup gain of my FFmpeg.
 - Average clip size.
 - What the replay buffer costs an idle KDE desktop. KWin uses 15 % CPU with the daemon on (see [UI window cost](#ui-window-cost-linux)). One run showed 3 % with it off and 7 W between the two, but the raw data was not kept.
 
@@ -293,7 +293,7 @@ Playing a clip in Nyxov, with mpv 0.41 as the reference. Both decode with NVDEC.
 - **Long pause:** after 30 s Nyxov lets go of the decoder. That leaves 78 MiB VRAM and 34.5 W instead of 39.3 W (single reading). The first seek after such a pause takes about 0.3 s.
 - **Closed clip:** leaves 78 MiB instead of 163 MiB (single reading).
 
-How we measured: order before / after / mpv / mpv / after / before, 8 s per state, sound on and the same picture size for both. CPU is the run time of all threads. VRAM is per process from `nvidia-smi`, RAM is PSS.
+How I measured: order before / after / mpv / mpv / after / before, 8 s per state, sound on and the same picture size for both. CPU is the run time of all threads. VRAM is per process from `nvidia-smi`, RAM is PSS.
 
 ### GPU-to-GPU video
 
@@ -396,7 +396,7 @@ FFmpeg decodes one frame per clip on the first run, and that sets its speed. Lat
 - **Jump to the middle** of 5,000 clips while they load: thumbnails after 0.16 s (13 cards in view). Before, those cards lost their place in the queue and waited 24 s.
 - **Scrolling:** the worst frame stays at 13 to 24 ms at every size (165 Hz screen, one run each).
 
-How we measured: 2026-12-21, `nyxov-ui --bench-library <dir>` (scripts in `tools/bench/linux/libstress/`). The clips are btrfs reflinks of 3 real clips, with dates spread over a year and a third in game folders. The bench loads the library, waits for every thumbnail, scrolls the whole grid, then filters. One run per cell. VRAM is the UI's own, from `nvidia-smi`.
+How I measured: 2026-12-21, `nyxov-ui --bench-library <dir>` (scripts in `tools/bench/linux/libstress/`). The clips are btrfs reflinks of 3 real clips, with dates spread over a year and a third in game folders. The bench loads the library, waits for every thumbnail, scrolls the whole grid, then filters. One run per cell. VRAM is the UI's own, from `nvidia-smi`.
 
 ## Clip quality and size (NVENC HEVC, Linux)
 
@@ -417,4 +417,4 @@ The NVIDIA profiles default to QP 20. It passes on all six clips, at 20-30 % mor
 
 These numbers are with adaptive quantization on, the default until 2026-12-22. Now it is off for RTX 20 and 30 ([why](#capture-and-encode)).
 
-How we measured: 2026-12-20, RTX 2060 (Turing NVENC, driver 620.85.02), ffmpeg 9.1 with the daemon's NVENC options (p5, constant QP, spatial and temporal AQ, 2 B-frames, 2 s keyframes). 20 s of 1080p60 per clip from decoded YouTube sources, so absolute sizes run high. VMAF 3.2.0, default model. "Worst 1 %" is the mean VMAF of the worst 1 % of frames.
+How I measured: 2026-12-20, RTX 2060 (Turing NVENC, driver 620.85.02), ffmpeg 9.1 with the daemon's NVENC options (p5, constant QP, spatial and temporal AQ, 2 B-frames, 2 s keyframes). 20 s of 1080p60 per clip from decoded YouTube sources, so absolute sizes run high. VMAF 3.2.0, default model. "Worst 1 %" is the mean VMAF of the worst 1 % of frames.

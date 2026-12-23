@@ -35,7 +35,7 @@ body:
     id: steps
     attributes:
       label: Steps to reproduce
-      description: How can we reproduce this?
+      description: How can I reproduce this?
       placeholder: |
         1. Start nyxov-daemon
         2. ...

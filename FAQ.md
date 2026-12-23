@@ -1,6 +1,6 @@
 # FAQ
 
-Short answers first, details after. "(not tested yet)" means it is built but has not run on real hardware. We test on one PC: Ryzen 5 5600X, RTX 2060, Windows 11 and CachyOS.
+Short answers first, details after. "(not tested yet)" means it is built but has not run on real hardware. I test on one PC: Ryzen 5 5600X, RTX 2060, Windows 11 and CachyOS.
 
 Something broken? Look in [known issues](KNOWN_ISSUES.md) first.
 
@@ -203,7 +203,7 @@ Most often the app is excluded, its track is muted, or it made no sound before y
 
 1. Look at **Excluded apps** and the preset in Settings > Audio.
 2. Open the clip in the editor and check that the track is not muted or at 0 volume.
-3. Still silent? [Send us a report](#how-do-i-report-a-bug).
+3. Still silent? [Send me a report](#how-do-i-report-a-bug).
 
 ## 4. Sharing and file size
 
@@ -232,7 +232,7 @@ Yes. Trim the clip to 15 seconds or less, open **Save & Share** and pick **GIF**
 
 ### Does it slow my game?
 
-A little. In our Counter-Strike 2 test it cost about 6 to 8 % of the frames per second.
+A little. In my Counter-Strike 2 test it cost about 6 to 8 % of the frames per second.
 
 | System | Recorder | FPS cost | CPU (of one core) | Memory |
 | --- | --- | ---: | ---: | ---: |
@@ -263,7 +263,7 @@ All five on Windows, in Counter-Strike 2, in the tray, at about the same bit rat
 | SteelSeries GG Moments | -8 to -14 % | 11 % | 1213 MB | 263 MB |
 | Medal.tv | -13.6 % | 20 % | 1165 MB | 264 MB |
 
-- The NVIDIA App costs about 1 % less FPS than Nyxov. It records H.264 on our card, the others except GG record HEVC.
+- The NVIDIA App costs about 1 % less FPS than Nyxov. It records H.264 on my card, the others except GG record HEVC.
 - Side-by-side feature table and Linux numbers: [comparison](https://spizganed.github.io/nyxov/compare.html) and [site benchmarks](https://spizganed.github.io/nyxov/#benchmarks). Full raw data: [benchmarks](docs/BENCHMARKS.md#five-recorders-windows-11-cs2).
 
 ### What is the NVIDIA profile file Nyxov writes on Linux?
@@ -278,7 +278,7 @@ To remove it, turn off **Full GPU speed (NVIDIA)** in Settings > Capture & Video
 
 ### Which GPUs are supported?
 
-NVIDIA GTX 16 and RTX 20 or newer, AMD RX 5000 or newer, and Intel. We have tested only an RTX 2060, so the rest should work but is not tested yet.
+NVIDIA GTX 16 and RTX 20 or newer, AMD RX 5000 or newer, and Intel. I have tested only an RTX 2060, so the rest should work but is not tested yet.
 
 | Your card | What happens |
 | --- | --- |
@@ -301,7 +301,7 @@ Most current ones should work. You need glibc 2.36 and PipeWire 0.3.65 or newer,
 
 - **Tested on CachyOS with NVIDIA:** KDE Plasma 6.8, GNOME 51, Hyprland 0.57, sway 1.12 and Cinnamon 6.8 (X11).
 - **Tested in a virtual machine:** Ubuntu 24.04 with GNOME 46 and Ubuntu 26.04 with GNOME 50.
-- **Other desktops:** not tested yet. Tell us how it goes.
+- **Other desktops:** not tested yet. Tell me how it goes.
 
 On Arch and CachyOS, use the AppImage or the `nyxov.PKGBUILD`. For other distros see the [install guide](docs/INSTALL.md), and for Wayland/X11 setup see the [Linux guide](https://spizganed.github.io/nyxov/linux.html).
 
@@ -321,14 +321,14 @@ Your clips stay on your PC unless you upload one yourself. Nyxov has no account,
 
 It goes online for two things only:
 
-- **Uploads you start,** to Litterbox, Catbox, Gofile, Pomf, qu.ax or tmpfiles.org. These are public link hosts that we do not run.
+- **Uploads you start,** to Litterbox, Catbox, Gofile, Pomf, qu.ax or tmpfiles.org. These are public link hosts that I do not run.
 - **The update check,** which asks GitHub for the latest release. Set it to **Off** in Settings > System & About > Updates if you do not want it.
 
 ### What is the license?
 
 Nyxov is free and open source under the [MIT license](LICENSE).
 
-The downloads include our own build of FFmpeg, which is under the GPL. Its licences and a link to its source come with it (`FFmpeg-SOURCE.txt`). It does not touch the FFmpeg of your system.
+The downloads include my own build of FFmpeg, which is under the GPL. Its licences and a link to its source come with it (`FFmpeg-SOURCE.txt`). It does not touch the FFmpeg of your system.
 
 ## 8. Troubleshooting
 
@@ -340,7 +340,7 @@ If the app does not open, run `nyxov doctor report` in a terminal. It gives you 
 
 If your clips are too large, look wrong or do not play, run `nyxov doctor` too and add its output (not tested yet on AMD and Intel). Start Nyxov first. The test saves a short clip and a short recording of your screen, shrinks one, checks the files and deletes them. Then it records a test picture with each video codec of your graphics card. It takes about a minute. Nothing leaves your PC. You may hear the save sound. While "Delete old clips" is on, the test saves no clip, because each new clip can move old ones to the Trash.
 
-If we ask for more detail (not tested yet on every system):
+If I ask for more detail (not tested yet on every system):
 
 1. Open Settings > **Troubleshooting** and raise **Log detail**.
 2. Make the problem happen again.
@@ -349,7 +349,7 @@ If we ask for more detail (not tested yet on every system):
 
 ## 9. Engineering decisions
 
-For the curious. How it all works is in [the tech overview](docs/TECH.md), and what we tuned, tried and dropped is in [the optimizations](docs/OPTIMIZATIONS.md). All numbers come from [the benchmarks](docs/BENCHMARKS.md), measured on our one test PC.
+For the curious. How it all works is in [the tech overview](docs/TECH.md), and what I tuned, tried and dropped is in [the optimizations](docs/OPTIMIZATIONS.md). All numbers come from [the benchmarks](docs/BENCHMARKS.md), measured on my one test PC.
 
 ### Why capture the screen the way each system does it?
 
@@ -368,13 +368,13 @@ In Counter-Strike 2 on Linux, the CPU encoder used 93 % of one core against 5 %.
 
 ### Why constant quality instead of a fixed bitrate?
 
-A fixed bitrate starves fast scenes and wastes data on calm ones. Nyxov gives every frame the same quality setting instead. The NVIDIA default is QP 20, the lightest setting of the two we compared that kept fireworks and fast snow clean. The price is that clip sizes vary, and Shrink solves that when you share.
+A fixed bitrate starves fast scenes and wastes data on calm ones. Nyxov gives every frame the same quality setting instead. The NVIDIA default is QP 20, the lightest setting of the two I compared that kept fireworks and fast snow clean. The price is that clip sizes vary, and Shrink solves that when you share.
 
 ### Why keep the replay in RAM as encoded video?
 
 Encoded video is small, and RAM saves your SSD from constant writing. In a 2-hour test on Windows with a save every 10 minutes, the memory stayed flat. If you are low on RAM and want a long replay, set **Replay buffer storage** to **Disk** in Settings > Capture & Video.
 
-### Why our own trimmed FFmpeg 9.1?
+### Why my own trimmed FFmpeg 9.1?
 
 So every install has the same codecs, whatever your system ships. It holds only what Nyxov uses and has no network code. The Windows bundle is 24 MB. Only the Arch package uses your system's FFmpeg.
 
@@ -392,4 +392,4 @@ It keeps the CPU free. On Linux with NVIDIA, a 1080p60 clip in a window takes 4.
 
 ### Why only the newest versions?
 
-Newer tools are faster and have fewer bugs, so we build for the latest Rust, FFmpeg, drivers and desktops. Older setups are best effort: they may work, but we do not promise it.
+Newer tools are faster and have fewer bugs, so I build for the latest Rust, FFmpeg, drivers and desktops. Older setups are best effort: they may work, but I do not promise it.

@@ -1,20 +1,20 @@
 # Known issues
 
-What does not work yet in the current version, and what you can do about it. Found something else? [Tell us](FAQ.md#how-do-i-report-a-bug).
+What does not work yet in the current version, and what you can do about it. Found something else? [Tell me](FAQ.md#how-do-i-report-a-bug).
 
 ## Hardware and systems
 
-- **AMD and Intel GPUs are not tested yet.** We only have an NVIDIA RTX 2060. PCs with two GPUs, such as many laptops, are not tested yet either. If Nyxov records on the wrong GPU, pick the right one under **Encoder** in Settings > Capture & Video.
+- **AMD and Intel GPUs are not tested yet.** I only have an NVIDIA RTX 2060. PCs with two GPUs, such as many laptops, are not tested yet either. If Nyxov records on the wrong GPU, pick the right one under **Encoder** in Settings > Capture & Video.
 - **AV1 hardware encoding is not tested yet.** It needs an RTX 40, RX 7000 or Intel Arc GPU.
 - **AMD on Linux, HEVC at 1080p with Mesa older than 26.2:** some players may show 8 extra lines at the bottom of a clip (read from the driver source, not seen on hardware). Pick H.264 or update Mesa.
-- **Intel on Windows: each frame goes through the CPU** before Quick Sync encodes it (read from our source, not tested yet). It works, but costs more CPU than on NVIDIA.
+- **Intel on Windows: each frame goes through the CPU** before Quick Sync encodes it (read from the source, not tested yet). It works, but costs more CPU than on NVIDIA.
 - **Only some desktops are tested.** Those are KDE Plasma, GNOME, Hyprland, sway and Cinnamon (X11) on CachyOS with NVIDIA, and GNOME on Ubuntu 24.04 and 26.04 in a virtual machine.
 - **Windows 10 has no separate track for each app** (not tested yet). It records Desktop + Mic. Separate tracks need Windows 11 (build 20348 or newer).
 
 ## Linux
 
 - **Hyprland: a clip of a still desktop can have sound but no picture.** Hyprland sends no frames while nothing on the screen changes. In a game or a video it works.
-- **GNOME: the save key can do nothing if you do not log in through GDM.** It works on Ubuntu 26.04 (GNOME 50, GDM). In our GNOME 51 test with another login manager, Nyxov showed the key, but GNOME did not pass the key presses on. Add a shortcut that runs `nyxov clip` in the GNOME Settings > Keyboard instead.
+- **GNOME: the save key can do nothing if you do not log in through GDM.** It works on Ubuntu 26.04 (GNOME 50, GDM). In my GNOME 51 test with another login manager, Nyxov showed the key, but GNOME did not pass the key presses on. Add a shortcut that runs `nyxov clip` in the GNOME Settings > Keyboard instead.
 - **GNOME: locking the screen ends the screen share.** The replay starts again after you unlock, but empty. A full recording ends at the lock, so start a new one.
 - **KDE: no "Clip saved" notification while Nyxov records.** Plasma turns on Do Not Disturb while the screen is shared. You still hear the save sound, and warnings still show. To see the notification, turn that option off in System Settings > Notifications.
 - **Ubuntu 22.04 and Linux Mint 21 are too old** for the Linux packages. You need glibc 2.36 and PipeWire 0.3.65 or newer.
@@ -27,10 +27,10 @@ What does not work yet in the current version, and what you can do about it. Fou
 
 - **A clip that you copy without shrinking can freeze or have no sound in Discord.** It is HEVC or AV1 with several sound tracks. The same goes for a link to it. Use **Fit into Discord (20 MB)** in the share menu of the clip, also for small clips: it makes a file that plays there.
 - **After a change of the screen resolution, a clip keeps the size it started with.** The part in the other resolution is scaled to it, and can look stretched. Tested on KDE with an NVIDIA card.
-- **165 fps costs about twice as much as 60 fps.** We measured -17 % game FPS against -8 %, 12 % of one CPU core against 5 %, and about 75 MB more memory (RTX 2060, Windows, Counter-Strike 2). Stay at 60 fps unless you need more.
+- **165 fps costs about twice as much as 60 fps.** I measured -17 % game FPS against -8 %, 12 % of one CPU core against 5 %, and about 75 MB more memory (RTX 2060, Windows, Counter-Strike 2). Stay at 60 fps unless you need more.
 
 ## Windows
 
 - **HDR games can look too bright in a clip** (read from the source, not tested yet). Turn HDR off in Windows to avoid it.
 - **No notification after a save?** Windows hides them when they are off in Settings > System > Notifications, and can hide them while a game runs in full screen (Do not disturb). The save sound plays either way. How the notifications look is not tested yet.
-- **The microphone drifted out of sync by about 3.6 s in one test run.** We could not repeat it yet and are looking into it. If it happens to you, [send a report](FAQ.md#how-do-i-report-a-bug).
+- **The microphone drifted out of sync by about 3.6 s in one test run.** I could not repeat it yet and am looking into it. If it happens to you, [send a report](FAQ.md#how-do-i-report-a-bug).

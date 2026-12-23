@@ -46,7 +46,7 @@ cargo test -p nyxov-encode --test hardware -- --ignored
 
 ## Performance
 
-Read [docs/OPTIMIZATIONS.md](docs/OPTIMIZATIONS.md) first. It lists what we optimized, what we dropped, the open ideas and what a good report holds. Ideas and reports are welcome.
+Read [docs/OPTIMIZATIONS.md](docs/OPTIMIZATIONS.md) first. It lists what I optimized, what I dropped, the open ideas and what a good report holds. Ideas and reports are welcome.
 
 A performance change needs a number from an A/B run, see [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 

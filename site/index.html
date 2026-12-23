@@ -124,7 +124,7 @@
 <div class="them"><h3>What others take for it</h3>
 <ul>
 <li><strong>A gigabyte of memory, just waiting</strong>In the tray, SteelSeries GG held 1213 MB in 7 processes and Medal 1165 MB in 8. With its window open, GG went to 1790 MB, and Medal used half a CPU core.</li>
-<li><strong>Connections you did not ask for</strong>Medal talked to 81 internet addresses while we played, SteelSeries GG to 7, the NVIDIA App to 6. The NVIDIA App also wrote about 190 MB to the drive every minute.</li>
+<li><strong>Connections you did not ask for</strong>Medal talked to 81 internet addresses while I played, SteelSeries GG to 7, the NVIDIA App to 6. The NVIDIA App also wrote about 190 MB to the drive every minute.</li>
 <li><strong>An account before the first clip</strong><a href="https://medal.tv/auto-clipping">Medal</a> requires sign-in before recording. The <a href="https://steelseries.com/blog/how-to-record-your-screen-desktop-862">SteelSeries guide</a> starts with a login too.</li>
 <li><strong>Ads, watermarks and paid tiers</strong>Free Medal <a href="https://support.medal.tv/support/solutions/articles/48001218475-medal-premium-faq">shows ads and adds a watermark</a>. Downloading without it requires watching an ad or paying, and <a href="https://support.medal.tv/support/solutions/articles/48001157616-how-to-choose-your-recording-method">uploading desktop clips is paid</a>.</li>
 <li><strong>Clips in AI training policies</strong>Medal’s <a href="https://medal.tv/privacy">privacy policy</a> covers training AI models with clips, unless you opt out in the settings.</li>
@@ -173,9 +173,9 @@ curl -fLo PKGBUILD https://github.com/spizganed/nyxov/releases/latest/download/n
 makepkg -si</code></pre></div>
 </div>
 <div class="tested">
-<h3>What we tested</h3>
+<h3>What I tested</h3>
 <ul>
-<li><strong>Graphics cards:</strong> tested on an NVIDIA RTX 2060. AMD and Intel support is built in but not tested on our hardware yet. If GPU encoding does not work on your card, Nyxov falls back to CPU recording and tells you.</li>
+<li><strong>Graphics cards:</strong> tested on an NVIDIA RTX 2060. AMD and Intel support is built in but not tested on my hardware yet. If GPU encoding does not work on your card, Nyxov falls back to CPU recording and tells you.</li>
 <li><strong>Linux desktops:</strong> KDE Plasma, GNOME, Hyprland, sway and Cinnamon.</li>
 <li><strong>Linux needs</strong> glibc 2.36 and PipeWire 0.3.65 or newer. Ubuntu 22.04 and Mint 21 are too old.</li>
 </ul>
@@ -185,7 +185,7 @@ makepkg -si</code></pre></div>
 
 <section id="benchmarks"><div class="wrap">
 <h2>Game FPS and CPU benchmarks</h2>
-<p class="sub">Recording is never free, so we measured it: same PC, same game, the same video settings where the app lets us. Where another app is better, we say so. Shorter is better.</p>
+<p class="sub">Recording is never free, so I measured it: same PC, same game, the same video settings where the app lets me. Where another app is better, I say so. Shorter is better.</p>
 <!-- BENCH:START -->
 <div class="panels">
 <div class="panel"><h3>Linux</h3>
@@ -242,10 +242,10 @@ makepkg -si</code></pre></div>
 <p class="fine">Without a recorder: 278.8 FPS.</p></div>
 </div>
 <!-- BENCH:END -->
-<p class="fine">Counter-Strike 2, Ryzen 5 5600X, RTX 2060, 1080p, medium settings. All apps record 1080p at 60 FPS on the graphics card with a 30 second replay and sit in the tray. On Windows all are set to 25 Mbit/s (SteelSeries GG has no such setting and records 21), and the NVIDIA App loses about 1 % less FPS than Nyxov. The FPS difference between Nyxov and OBS there is a tie. On Linux GPU Screen Recorder loses about 2 % less FPS than Nyxov, partly because it reads the screen from the kernel with extra rights; Nyxov asks the desktop. Medal, SteelSeries GG and the NVIDIA App do not run on Linux. <a href="https://github.com/spizganed/nyxov/blob/main/docs/BENCHMARKS.md">All numbers and how we measure</a>.</p>
+<p class="fine">Counter-Strike 2, Ryzen 5 5600X, RTX 2060, 1080p, medium settings. All apps record 1080p at 60 FPS on the graphics card with a 30 second replay and sit in the tray. On Windows all are set to 25 Mbit/s (SteelSeries GG has no such setting and records 21), and the NVIDIA App loses about 1 % less FPS than Nyxov. The FPS difference between Nyxov and OBS there is a tie. On Linux GPU Screen Recorder loses about 2 % less FPS than Nyxov, partly because it reads the screen from the kernel with extra rights; Nyxov asks the desktop. Medal, SteelSeries GG and the NVIDIA App do not run on Linux. <a href="https://github.com/spizganed/nyxov/blob/main/docs/BENCHMARKS.md">All numbers and how I measure</a>.</p>
 <div class="tuned">
 <h3>Tuned down to the last frame</h3>
-<p>Nyxov uses each system’s own capture, video that stays on the graphics card, our own slim build of FFmpeg 9.1, and a window drawn by the GPU. Before and after on our test PC:</p>
+<p>Nyxov uses each system’s own capture, video that stays on the graphics card, my own slim build of FFmpeg 9.1, and a window drawn by the GPU. Before and after on my test PC:</p>
 <dl>
 <div><dt>Playing a clip on Linux</dt><dd><s>30 %</s> 4.5 %</dd><dd class="u">of one CPU core</dd></div>
 <div><dt>Recording on X11</dt><dd><s>21 %</s> 7 %</dd><dd class="u">of one CPU core</dd></div>
@@ -272,7 +272,7 @@ makepkg -si</code></pre></div>
 <tr><td>Per-app audio tracks</td><td class="me">Built in</td><td>Game, mic and Discord only</td><td>Game and mic only</td><td>Manual source setup</td><td>Game, chat and mic only</td></tr>
 <tr><td>Instant replay out of the box</td><td class="me">Yes</td><td>Yes</td><td>Yes</td><td>Replay buffer, manual setup</td><td>Yes</td></tr>
 </tbody></table></div>
-<p class="fine">From public information about each product, December 2026. “Nothing found” means we found no paid tier. <a href="compare.html">Full comparison including GPU Screen Recorder and benchmark numbers</a>. Something wrong? <a href="https://github.com/spizganed/nyxov/issues">Tell us</a>.</p>
+<p class="fine">From public information about each product, December 2026. “Nothing found” means I found no paid tier. <a href="compare.html">Full comparison including GPU Screen Recorder and benchmark numbers</a>. Something wrong? <a href="https://github.com/spizganed/nyxov/issues">Tell me</a>.</p>
 </div></section>
 
 </main>

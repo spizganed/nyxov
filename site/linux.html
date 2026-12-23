@@ -103,7 +103,7 @@
 <ul>
 <li><strong>Per-app audio:</strong> PipeWire lets Nyxov record each application and your microphone onto separate Opus tracks (128 kbit/s per track). Adjust levels after saving, mute voice chat, or exclude an app permanently in settings.</li>
 <li><strong>NVIDIA:</strong> Tested on an RTX 2060 with NVENC. Playback uses zero-copy CUDA to Vulkan decoding (4.5 % of one CPU core on the test PC). By default Nyxov sets an application profile (<code>nvidia_keep_p0 = true</code>) so CUDA does not drop memory clocks from P0 to P2 while recording.</li>
-<li><strong>AMD and Intel (VA-API):</strong> Support is built in, not tested on our own hardware yet. VA-API video playback currently copies through system memory. On AMD with HEVC at 1080p and Mesa older than 26.2, some players may show 8 extra lines at the bottom (from driver source, not seen on hardware); use H.264 or update Mesa.</li>
+<li><strong>AMD and Intel (VA-API):</strong> Support is built in, not tested on my own hardware yet. VA-API video playback currently copies through system memory. On AMD with HEVC at 1080p and Mesa older than 26.2, some players may show 8 extra lines at the bottom (from driver source, not seen on hardware); use H.264 or update Mesa.</li>
 <li><strong>CPU fallback:</strong> If no supported hardware encoder is available, Nyxov falls back to CPU encoding and tells you.</li>
 </ul>
 
