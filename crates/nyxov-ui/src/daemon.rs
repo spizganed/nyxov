@@ -616,7 +616,6 @@ fn watch(program: &Path, before: Option<u32>) {
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     #[test]
     fn reads_the_lines_of_the_doctor() {
         let out = "Testing the recorder.\n\nOK    Picture     buffer 7 s\nOK    Save folder writable, 3 GB free\nFAIL  Clip        no file\n\n1 of 3 checks failed";
@@ -644,6 +643,7 @@ mod tests {
         assert_eq!(facts, [("Kernel".to_string(), "7.3".to_string())]);
     }
 
+    #[cfg(unix)]
     #[test]
     fn systemd_gets_only_names_that_it_takes() {
         let ok = |n: &str| valid_env_name(std::ffi::OsStr::new(n));
