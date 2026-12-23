@@ -1,5 +1,5 @@
 //! Anonymous link upload to Litterbox (temporary), Catbox (permanent) or
-//! Gofile (web player, no size limit). One blocking HTTPS POST with a
+//! Gofile (download page, no size limit). One blocking HTTPS POST with a
 //! streamed multipart body. Litterbox and Catbox answer with the link as
 //! plain text, Gofile with JSON (`data.downloadPage`).
 //!
