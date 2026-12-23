@@ -38,6 +38,11 @@ def make_fix_link(source_rel):
 
     def fix_link(m):
         url = m.group(2)
+        if url.startswith(SITE):
+            rel = url[len(SITE):]
+            if not rel or rel.startswith("#"):
+                rel = "./" + rel
+            return f'{m.group(1)}"{rel}"'
         if re.match(r"[a-z][a-z0-9+.-]*:|#|/|\./", url, re.I):
             return f'{m.group(1)}"{url}"'
         path_part, sep, frag = url.partition("#")

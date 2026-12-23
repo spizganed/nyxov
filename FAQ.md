@@ -22,7 +22,7 @@ Something broken? Look in [known issues](KNOWN_ISSUES.md) first.
 
 Run the installer, play, and press `Alt+F10` when something good happens.
 
-1. Download [`nyxov-windows-x64-setup.exe`](https://github.com/spizganed/nyxov/releases/latest/download/nyxov-windows-x64-setup.exe) and run it. It installs for your user only and needs no admin rights. No installer wanted? Unzip the [portable version](https://github.com/spizganed/nyxov/releases/latest/download/nyxov-windows-x64-portable.zip) and start `nyxov-ui.exe`.
+1. Download [`nyxov-windows-x64-setup.exe`](https://github.com/spizganed/nyxov/releases/latest/download/nyxov-windows-x64-setup.exe) and run it. It installs for your user only and needs no admin rights. Because the installer is not code-signed yet, Windows may show "Windows protected your PC": click **More info**, then **Run anyway**, or verify the file against [`SHA256SUMS`](https://github.com/spizganed/nyxov/releases/latest/download/SHA256SUMS). No installer wanted? Unzip the [portable version](https://github.com/spizganed/nyxov/releases/latest/download/nyxov-windows-x64-portable.zip) and start `nyxov-ui.exe`.
 2. The setup asks for language, theme, capture, audio, GPU, save key and startup. After that Nyxov sits in the tray.
 3. Your clips are in `Videos\Nyxov` and in the Nyxov window.
 
@@ -39,7 +39,7 @@ Run the AppImage, play, and press `Alt+F10` (`Alt+F9` on GNOME) when something g
 chmod +x nyxov-*.AppImage && ./nyxov-*.AppImage
 ```
 
-Prefer a `.deb`, `.rpm` or Arch `PKGBUILD`? See [Install](README.md#install).
+Prefer a `.deb`, `.rpm` or Arch `PKGBUILD`? See the [install guide](docs/INSTALL.md). For Wayland, X11 and desktop setup details, see the [Linux guide](https://spizganed.github.io/nyxov/linux.html).
 
 ### Where are my clips?
 
@@ -262,7 +262,8 @@ All five on Windows, in Counter-Strike 2, in the tray, at about the same bit rat
 | Medal.tv | -13.6 % | 20 % | 1165 MB | 264 MB |
 
 - The NVIDIA App costs about 1 % less FPS than Nyxov. It records H.264 on our card, the others except GG record HEVC.
-- Settings, open windows and clips: [benchmarks](docs/BENCHMARKS.md#five-recorders-windows-11-cs2).
+- Why the two Windows tables differ: the table above is from the earlier Nyxov 0.2.0 full-map CS2 run at constant quality (CQP 22, 360.5 FPS baseline), while this five-recorder table is from the newer 0.3 pre-release round at a fixed 25 Mbit/s bit rate over a 30-second flight window (278.8 FPS baseline) so all five apps could be tested at matching bit rates.
+- Side-by-side feature table and Linux numbers: [comparison](https://spizganed.github.io/nyxov/compare.html) and [site benchmarks](https://spizganed.github.io/nyxov/#benchmarks). Full raw data: [benchmarks](docs/BENCHMARKS.md#five-recorders-windows-11-cs2).
 
 ### What is the NVIDIA profile file Nyxov writes on Linux?
 
@@ -300,7 +301,7 @@ Most current ones should work. You need glibc 2.36 and PipeWire 0.3.65 or newer,
 - **Tested in a virtual machine:** Ubuntu 24.04 with GNOME 46 and Ubuntu 26.04 with GNOME 50.
 - **Other desktops:** not tested yet. Tell us how it goes.
 
-On Arch and CachyOS, use the AppImage or the `nyxov.PKGBUILD`. For other distros see [Install](README.md#install).
+On Arch and CachyOS, use the AppImage or the `nyxov.PKGBUILD`. For other distros see the [install guide](docs/INSTALL.md), and for Wayland/X11 setup see the [Linux guide](https://spizganed.github.io/nyxov/linux.html).
 
 ### How does Nyxov work on Windows?
 
