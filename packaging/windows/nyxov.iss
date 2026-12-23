@@ -58,10 +58,12 @@ Type: files; Name: "{autoprograms}\Revry.lnk"
 Type: files; Name: "{autodesktop}\Revry.lnk"
 
 [Files]
-Source: "{#StageDir}\nyxov-ui.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#StageDir}\nyxov-daemon.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#StageDir}\nyxov.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#StageDir}\*.dll"; DestDir: "{app}"; Flags: ignoreversion
+; Windows can start the recorder at login while the setup copies: stop it
+; again right before each program file, or the file is in use.
+Source: "{#StageDir}\nyxov-ui.exe"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: StopNyxovProcesses
+Source: "{#StageDir}\nyxov-daemon.exe"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: StopNyxovProcesses
+Source: "{#StageDir}\nyxov.exe"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: StopNyxovProcesses
+Source: "{#StageDir}\*.dll"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: StopNyxovProcesses
 Source: "{#StageDir}\FFmpeg-LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\FFmpeg-SOURCE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion recursesubdirs
