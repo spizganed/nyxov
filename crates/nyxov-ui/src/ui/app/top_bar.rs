@@ -97,7 +97,7 @@ impl NyxovApp {
             .when(full, |el| {
                 el.child(self.nav_tab(
                     "nav-clips",
-                    t("Clips"),
+                    t("Library"),
                     in_clip,
                     main,
                     look,

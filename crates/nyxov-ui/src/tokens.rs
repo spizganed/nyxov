@@ -373,7 +373,7 @@ pub mod size {
     /// Width of the search field in the library header.
     pub const SEARCH_W: Rems = rems(18.);
     /// The search field shrinks to this before the header wraps.
-    pub const SEARCH_MIN_W: Rems = rems(9.);
+    pub const SEARCH_MIN_W: Rems = rems(8.);
     /// A page, toast or new card rises from this far below its place.
     pub const ENTER_SHIFT: Pixels = px(8.);
     /// How far a wizard step slides in from the side.
@@ -473,11 +473,14 @@ pub mod size {
     /// The name column of the self-check and of the system report.
     pub const CHECK_NAME_W: Rems = rems(6.);
     pub const FACT_NAME_W: Rems = rems(11.);
-    /// Width of a filter menu of the library.
-    pub const FACET_W: Rems = rems(17.);
-    /// Width of the sort menu, and of one order in it.
-    pub const SORT_W: Rems = rems(24.);
-    pub const SORT_ORDER_W: Rems = rems(8.);
+    /// The filter panel of the library; it scrolls above its height.
+    pub const FILTER_W: Rems = rems(26.);
+    pub const FILTER_H: Rems = rems(28.);
+    /// Height of a filter pill, and the room for the value in a chip.
+    pub const CHIP_H: Rems = rems(1.625);
+    pub const CHIP_VALUE_W: Rems = rems(12.);
+    /// Width of the sort menu.
+    pub const SORT_W: Rems = rems(12.);
     /// Popover width.
     pub const POPOVER_W: Rems = rems(23.);
     /// The list of running apps scrolls above this height.

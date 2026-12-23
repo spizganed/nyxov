@@ -19,7 +19,7 @@ use gpui_kit::{
     Div, Entity, FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement, KeyContext,
     KeyDownEvent, KeyUpEvent, ListAlignment, ListOffset, ListState, MouseButton, ObjectFit,
     ParentElement, Pixels, Render, Role, SharedString, StatefulInteractiveElement, Styled,
-    StyledImage, Task, Window, div, img, list, point, px, rems,
+    StyledImage, Task, Window, div, img, list, point, px,
 };
 use nyxov_core::Config;
 use nyxov_core::ipc::{DaemonInfo, RecordAction, Request, Response};
@@ -28,11 +28,11 @@ use super::setup::{Mode, Setup, SetupEvent, SetupOptions};
 use super::stage::{QuickShare, Stage, StageClip, StageEvent};
 use super::thumb_cache::ThumbCache;
 use super::widgets::{
-    ClipAction, Eased, Segment, Toast, clip_menu, command_box, control, dialog_first, dot, enter,
-    error_line, favorite_icon, key_hint, keycap, message, modal, note, segmented,
+    ClipAction, Eased, Toast, clip_menu, command_box, control, dialog_first, dot, enter,
+    error_line, favorite_icon, key_hint, keycap, message, modal, note,
 };
 use super::*;
-use crate::assets::{ARROW_UP_DOWN, Lucide, NYXOV_MARK, TRASH};
+use crate::assets::{Lucide, NYXOV_MARK, TRASH};
 use crate::autostart;
 use crate::daemon::{self, DaemonState, FooterAction, Tone};
 use crate::files;
@@ -205,7 +205,10 @@ pub struct NyxovApp {
     filter: Filter,
     filters: LibraryFilters,
     /// The open filter menu of the library bar.
-    facet_open: Option<filters::Facet>,
+    /// The filter panel is open.
+    filters_open: bool,
+    /// Clips in each of `filters::TABS`.
+    tab_counts: [usize; filters::TABS.len()],
     sort_open: bool,
     /// Distinct game labels from clips in the library, sorted by count desc.
     /// Rebuilt when clips or game tags change (never per keystroke or frame).
@@ -593,7 +596,8 @@ impl NyxovApp {
             query: String::new(),
             filter: Filter::All,
             filters: LibraryFilters::default(),
-            facet_open: None,
+            filters_open: false,
+            tab_counts: [0; filters::TABS.len()],
             sort_open: false,
             game_counts: Vec::new(),
             search_keys: Vec::new(),

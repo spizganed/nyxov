@@ -173,6 +173,13 @@ impl SortKey {
         ]
     }
 
+    /// The same field in its other order.
+    pub fn flipped(self) -> Self {
+        let rows = Self::rows();
+        let (_, [a, b]) = (rows.iter().find(|(_, o)| o.contains(&self))).expect("each has a row");
+        if self == *a { *b } else { *a }
+    }
+
     /// The order alone, for the menu.
     pub fn order(self) -> &'static str {
         match self {

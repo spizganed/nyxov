@@ -248,7 +248,6 @@ pub struct Segment {
     pub tooltip: SharedString,
     /// The reason when the choice cannot work.
     pub disabled: Option<SharedString>,
-    pub icon: Option<Lucide>,
 }
 
 impl Segment {
@@ -257,13 +256,7 @@ impl Segment {
             label: label.into(),
             tooltip: tooltip.into(),
             disabled: None,
-            icon: None,
         }
-    }
-
-    pub fn icon(mut self, icon: Lucide) -> Self {
-        self.icon = Some(icon);
-        self
     }
 
     pub fn disabled_because(mut self, reason: Option<impl Into<SharedString>>) -> Self {
@@ -328,7 +321,6 @@ pub fn segmented(
                     true => b.flex_grow(1.).h(size::SEGMENT_INNER_H),
                     false => b.h_full(),
                 })
-                .when_some(s.icon, |b, icon| b.icon(Icon::new(icon)))
                 .label(s.label)
                 .tooltip(tip)
                 .disabled(disabled)

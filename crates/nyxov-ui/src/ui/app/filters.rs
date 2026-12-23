@@ -5,9 +5,9 @@ use std::rc::Rc;
 
 use super::*;
 
-/// One filter menu of the library bar.
+/// One group of the filter panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Facet {
+enum Facet {
     Game,
     Date,
     Length,
@@ -15,31 +15,58 @@ pub(super) enum Facet {
     Format,
 }
 
-/// One row of a filter menu.
-struct FacetRow {
+impl Facet {
+    const ALL: [Self; 5] = [
+        Self::Game,
+        Self::Date,
+        Self::Length,
+        Self::Size,
+        Self::Format,
+    ];
+
+    fn look(self) -> (&'static str, Lucide, &'static str) {
+        match self {
+            Self::Game => ("facet-game", Lucide::Gamepad2, t("Game")),
+            Self::Date => ("facet-date", Lucide::CalendarDays, t("Date")),
+            Self::Length => ("facet-length", Lucide::Clock, t("Length")),
+            Self::Size => ("facet-size", Lucide::HardDrive, t("Size")),
+            Self::Format => ("facet-format", Lucide::FilePlay, t("Format")),
+        }
+    }
+
+    fn clear(self, f: &mut LibraryFilters) {
+        match self {
+            Self::Game => f.games.clear(),
+            Self::Date => f.date = None,
+            Self::Length => f.length = None,
+            Self::Size => f.size = None,
+            Self::Format => f.formats.clear(),
+        }
+    }
+}
+
+/// One value of a group. A press picks it, another press takes it back.
+struct FacetValue {
     label: SharedString,
     count: Option<usize>,
     on: bool,
-    /// A pick that replaces the last one closes the menu.
-    closes: bool,
     pick: Rc<dyn Fn(&mut LibraryFilters)>,
 }
 
-impl FacetRow {
-    /// One row for each value of a group that takes one value.
+impl FacetValue {
+    /// The values of a group that takes one value.
     fn one_of<T: Copy + PartialEq + 'static>(
         all: &[T],
         picked: Option<T>,
         label: impl Fn(T) -> SharedString,
-        set: fn(&mut LibraryFilters, T),
+        set: fn(&mut LibraryFilters, Option<T>),
     ) -> Vec<Self> {
         all.iter()
             .map(|&value| Self {
                 label: label(value),
                 count: None,
                 on: picked == Some(value),
-                closes: true,
-                pick: Rc::new(move |f| set(f, value)),
+                pick: Rc::new(move |f| set(f, (picked != Some(value)).then_some(value))),
             })
             .collect()
     }
@@ -48,6 +75,25 @@ impl FacetRow {
 fn flip<T: Ord>(set: &mut BTreeSet<T>, value: T) {
     if !set.remove(&value) {
         set.insert(value);
+    }
+}
+
+/// The tabs of the library, left to right.
+pub(super) const TABS: [Filter; 4] = [
+    Filter::All,
+    Filter::Starred,
+    Filter::Originals,
+    Filter::Edits,
+];
+
+impl Filter {
+    fn keeps(self, path: &Path, starred: bool) -> bool {
+        match self {
+            Self::All => true,
+            Self::Starred => starred,
+            Self::Edits => library::is_edit(path),
+            Self::Originals => !library::is_edit(path),
+        }
     }
 }
 
@@ -78,6 +124,14 @@ impl NyxovApp {
             query: &self.query,
             keys: &self.search_keys,
         };
+        let live = self.recording_file().map(Path::to_path_buf);
+        self.tab_counts = [0; TABS.len()];
+        for clip in self.clips.iter().filter(|c| Some(&c.path) != live.as_ref()) {
+            let starred = self.prefs.is_starred(&clip.path);
+            for (count, tab) in self.tab_counts.iter_mut().zip(TABS) {
+                *count += usize::from(tab.keeps(&clip.path, starred));
+            }
+        }
         let mut shown = library::arrange_with(
             &self.clips,
             self.prefs.sort,
@@ -87,13 +141,11 @@ impl NyxovApp {
             |c| self.meta.get(&c.path).and_then(|m| m.duration),
             |c| self.game_of(c),
         );
-        match self.filter {
-            Filter::All => {}
-            Filter::Starred => shown.retain(|&ix| self.prefs.is_starred(&self.clips[ix].path)),
-            Filter::Edits => shown.retain(|&ix| library::is_edit(&self.clips[ix].path)),
-            Filter::Originals => shown.retain(|&ix| !library::is_edit(&self.clips[ix].path)),
-        }
-        if let Some(file) = self.recording_file() {
+        shown.retain(|&ix| {
+            let path = &self.clips[ix].path;
+            self.filter.keeps(path, self.prefs.is_starred(path))
+        });
+        if let Some(file) = live {
             shown.retain(|&ix| self.clips[ix].path != file);
         }
         self.shown_bytes = shown.iter().map(|&ix| self.clips[ix].bytes).sum();
@@ -173,117 +225,382 @@ impl NyxovApp {
         self.save_prefs();
     }
 
-    /// The toolbar of the library: search, filter, sort and the count with
-    /// the total size of the shown clips.
+    /// The toolbar of the library. One line: the tabs, then the number of
+    /// clips, the search, the filters and the sort. A second line shows only
+    /// while a filter is on: a chip for each, which takes it away.
     pub(super) fn render_library_toolbar(
         &self,
         look: &Look,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let total = self.shown_bytes;
-        let entity = cx.entity();
-        let filters = [
-            Filter::All,
-            Filter::Starred,
-            Filter::Originals,
-            Filter::Edits,
+        let args: [&dyn std::fmt::Display; 2] = [
+            &self.shown_cache.len(),
+            &library::format_size(self.shown_bytes),
         ];
-        let segments = vec![
-            Segment::new(t("All"), t("Show all clips")).icon(Lucide::LayoutGrid),
-            Segment::new(t("Starred"), t("Show starred clips only")).icon(Lucide::Star),
-            Segment::new(t("Originals"), t("Show clips that are no saved edits"))
-                .icon(Lucide::Film),
-            Segment::new(t("Edits"), t("Show saved edits only")).icon(Lucide::Scissors),
-        ];
-        let has_any_filter = !self.filters.is_empty();
-        h_flex()
-            .id("library-header")
-            .flex_shrink_0()
+        let count = if self.shown_cache.len() == 1 {
+            tf("{0} clip \u{b7} {1}", &args)
+        } else {
+            tf("{0} clips \u{b7} {1}", &args)
+        };
+        let chips = self.render_chips(look, cx);
+        let bar = h_flex()
             // A narrow window or a large interface size takes a second line.
             .flex_wrap()
-            .min_h(size::BAR)
-            .py(space::XS)
-            .px(space::XL)
-            .gap(space::MD)
+            .gap(space::SM)
+            .child(self.render_tabs(look, cx))
             .child(
-                div()
+                h_flex()
                     .flex_1()
-                    .min_w(size::SEARCH_MIN_W)
-                    .max_w(size::SEARCH_W)
-                    .on_action(
-                        cx.listener(|this, _: &Escape, window, cx| this.clear_search(window, cx)),
-                    )
-                    .child(Input::new(&self.search).id("search-input")),
-            )
-            .child(segmented(
-                "filter",
-                segments,
-                filters.iter().position(|&f| f == self.filter),
-                // Room for the long names of German and Russian.
-                rems(6.6),
-                look,
-                move |ix, _, cx| entity.update(cx, |this, cx| this.set_filter(filters[ix], cx)),
-            ))
-            .child(
-                h_flex()
-                    .id("filter-menus")
-                    .flex_shrink_0()
-                    .gap(space::XS)
-                    .children(self.render_facets(look, cx))
-                    .when(has_any_filter, |el| {
-                        el.child(
-                            Button::new("filters-clear-bar")
-                                .ghost()
-                                .label(t("Clear"))
-                                .text_color(look.c(|p| p.text_muted))
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.clear_all_filters(window, cx)
-                                })),
-                        )
-                    }),
-            )
-            .child(
-                h_flex()
-                    .flex_shrink_0()
-                    .ml_auto()
-                    .gap(space::MD)
-                    .children(self.review_button(cx))
-                    .child(self.render_sort(look, cx))
+                    .flex_wrap()
+                    .justify_end()
+                    .gap(space::SM)
                     .child(
                         div()
                             .id("clip-count")
+                            .flex_shrink_0()
+                            .mr(space::XS)
                             .font_features(crate::fonts::tnum())
                             .text_size(text::DETAIL)
                             .text_color(look.c(|p| p.text_muted))
-                            .child({
-                                let args: [&dyn std::fmt::Display; 2] =
-                                    [&self.shown_cache.len(), &library::format_size(total)];
-                                if self.shown_cache.len() == 1 {
-                                    tf("{0} clip \u{b7} {1}", &args)
-                                } else {
-                                    tf("{0} clips \u{b7} {1}", &args)
-                                }
-                            })
+                            .child(count)
                             .test_support(),
-                    ),
-            )
+                    )
+                    .children(self.review_button(cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(size::SEARCH_MIN_W)
+                            .max_w(size::SEARCH_W)
+                            .on_action(cx.listener(|this, _: &Escape, window, cx| {
+                                this.clear_search(window, cx)
+                            }))
+                            .child(
+                                Input::new(&self.search)
+                                    .id("search-input")
+                                    .prefix(Icon::new(IconName::Search).small()),
+                            ),
+                    )
+                    .child(self.render_filter_button(look, cx))
+                    .child(self.render_sort(look, cx)),
+            );
+        v_flex()
+            .id("library-header")
+            .flex_shrink_0()
+            .justify_center()
+            .min_h(size::BAR)
+            .py(space::SM)
+            .px(space::XL)
+            .gap(space::SM)
+            .child(bar)
+            .children(chips)
             .test_support()
     }
 
-    /// The sort button and its menu: one row for each thing to sort by, with
-    /// its two orders side by side.
+    /// Quiet tabs: the name and how many clips it has.
+    fn render_tabs(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
+        let tabs = TABS.into_iter().enumerate().map(|(ix, tab)| {
+            let (name, tip, icon) = match tab {
+                Filter::All => (t("All"), t("Show all clips"), Lucide::LayoutGrid),
+                Filter::Starred => (t("Starred"), t("Show starred clips only"), Lucide::Star),
+                Filter::Originals => (
+                    t("Originals"),
+                    t("Show clips that are no saved edits"),
+                    Lucide::Film,
+                ),
+                Filter::Edits => (t("Edits"), t("Show saved edits only"), Lucide::Scissors),
+            };
+            let (on, count, look) = (tab == self.filter, self.tab_counts[ix], *look);
+            let pick =
+                cx.listener(move |this, _: &gpui_kit::ClickEvent, _, cx| this.set_filter(tab, cx));
+            Eased::new(("filter-pick", ix), on, move |s| {
+                let color = Look::mix(look.c(|p| p.text_muted), look.c(|p| p.text), s);
+                let mark = Look::mix(look.c(|p| p.text_muted), look.accent(), s);
+                Button::new(("filter", ix))
+                    .ghost()
+                    .role(Role::RadioButton)
+                    .toggled(on)
+                    .accessibility_label(name)
+                    .h(size::SEGMENT_H)
+                    .px(space::SM)
+                    .bg(look.c(|p| p.pressed).opacity(s))
+                    .text_color(color)
+                    .child(
+                        h_flex()
+                            .gap(space::XS)
+                            .text_size(text::BODY)
+                            .child(Icon::new(icon).small().text_color(mark))
+                            .child(name)
+                            .child(
+                                div()
+                                    .font_features(crate::fonts::tnum())
+                                    .text_size(text::DETAIL)
+                                    .text_color(look.c(|p| p.text_muted))
+                                    .child(count.to_string()),
+                            ),
+                    )
+                    .tooltip(tip)
+                    .on_click(pick)
+                    .into_any_element()
+            })
+        });
+        h_flex()
+            .id("library-tabs")
+            .flex_shrink_0()
+            // The text of the first tab lines up with the cards.
+            .gap(space::XXS)
+            .children(tabs.collect::<Vec<_>>())
+    }
+
+    /// The values of one group.
+    fn facet_values(&self, facet: Facet) -> Vec<FacetValue> {
+        let f = &self.filters;
+        match facet {
+            Facet::Game => (self.game_counts.iter())
+                .map(|(name, count)| {
+                    let game = name.clone();
+                    FacetValue {
+                        label: name.clone().into(),
+                        count: Some(*count),
+                        on: f.games.contains(name),
+                        pick: Rc::new(move |f| flip(&mut f.games, game.clone())),
+                    }
+                })
+                .collect(),
+            Facet::Date => FacetValue::one_of(
+                &DatePreset::ALL,
+                f.date,
+                |d| d.label().into(),
+                |f, v| f.date = v,
+            ),
+            Facet::Length => FacetValue::one_of(
+                &Limit::LENGTHS,
+                f.length,
+                |l| l.length_label().into(),
+                |f, v| f.length = v,
+            ),
+            Facet::Size => FacetValue::one_of(
+                &Limit::SIZES,
+                f.size,
+                |l| l.size_label().into(),
+                |f, v| f.size = v,
+            ),
+            Facet::Format => (Format::ALL.iter())
+                .map(|&format| FacetValue {
+                    label: format.label().into(),
+                    count: None,
+                    on: f.formats.contains(&format),
+                    pick: Rc::new(move |f| flip(&mut f.formats, format)),
+                })
+                .collect(),
+        }
+    }
+
+    /// The picked values of each group that has any.
+    fn active_facets(&self) -> Vec<(Facet, Vec<String>)> {
+        (Facet::ALL.into_iter())
+            .map(|facet| {
+                let on = (self.facet_values(facet).into_iter())
+                    .filter(|v| v.on)
+                    .map(|v| v.label.to_string());
+                (facet, on.collect::<Vec<_>>())
+            })
+            .filter(|(_, on)| !on.is_empty())
+            .collect()
+    }
+
+    /// The Filter button and its panel: every choice in sight, as pills.
+    fn render_filter_button(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
+        let groups: Rc<Vec<(Facet, Vec<FacetValue>)>> = Rc::new(
+            (Facet::ALL.into_iter())
+                .map(|facet| (facet, self.facet_values(facet)))
+                // Without a known game there is nothing to pick.
+                .filter(|(_, values)| !values.is_empty())
+                .collect(),
+        );
+        let active = self.active_facets().len();
+        let shown = self.shown_cache.len();
+        let (this, app, look) = (cx.entity(), cx.entity(), *look);
+        Popover::new("filters-popover")
+            .anchor(Anchor::TopRight)
+            .trigger(
+                Button::new("filters")
+                    .outline()
+                    .icon(Icon::new(Lucide::ListFilter))
+                    .label(if active > 0 {
+                        format!("{} \u{b7} {active}", t("Filter"))
+                    } else {
+                        t("Filter").to_string()
+                    })
+                    .when(active > 0, |b| b.border_color(look.accent()))
+                    .selected(self.filters_open)
+                    .tooltip(t("Filter by game, date, length, size or format")),
+            )
+            .open(self.filters_open)
+            .on_open_change(move |open, _, cx| {
+                this.update(cx, |this, cx| {
+                    this.filters_open = *open;
+                    cx.notify();
+                });
+            })
+            .content(move |_, _, cx| {
+                let groups = groups.iter().map(|(facet, values)| {
+                    let (id, icon, name) = facet.look();
+                    v_flex()
+                        .gap(space::XS)
+                        .child(
+                            h_flex()
+                                .gap(space::XS)
+                                .text_size(text::DETAIL)
+                                .text_color(look.c(|p| p.text_muted))
+                                .child(Icon::new(icon).small())
+                                .child(name),
+                        )
+                        .child(
+                            h_flex().flex_wrap().gap(space::XS).children(
+                                (values.iter().enumerate())
+                                    .map(|(ix, value)| facet_pill((id, ix), value, &app, &look)),
+                            ),
+                        )
+                });
+                let clear = app.clone();
+                let panel = v_flex()
+                    .id("filter-panel")
+                    .w(size::FILTER_W)
+                    .child(
+                        v_flex()
+                            .id("filter-groups")
+                            .max_h(size::FILTER_H)
+                            .overflow_y_scroll()
+                            .p(space::SM)
+                            .gap(space::MD)
+                            .children(groups),
+                    )
+                    .child(
+                        h_flex()
+                            .justify_between()
+                            .px(space::SM)
+                            .pt(space::SM)
+                            .border_t_1()
+                            .border_color(look.c(|p| p.border))
+                            .child(note(
+                                if shown == 1 {
+                                    t("1 clip found").to_string()
+                                } else {
+                                    tf("{0} clips found", &[&shown])
+                                },
+                                &look,
+                            ))
+                            .child(
+                                Button::new("filters-clear")
+                                    .ghost()
+                                    .small()
+                                    .label(t("Clear all"))
+                                    .disabled(active == 0)
+                                    .on_click(move |_, _, cx| {
+                                        clear.update(cx, |this, cx| this.clear_facets(cx))
+                                    }),
+                            ),
+                    )
+                    .test_support();
+                enter(panel, "filter-panel-in", cx.reduce_motion())
+            })
+    }
+
+    fn clear_facets(&mut self, cx: &mut Context<Self>) {
+        self.filters = LibraryFilters::default();
+        self.refilter(cx);
+    }
+
+    /// The active filters under the bar. A press on a chip opens the panel,
+    /// its × takes the filter away.
+    fn render_chips(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let active = self.active_facets();
+        if active.is_empty() {
+            return None;
+        }
+        let chips = active.into_iter().map(|(facet, picked)| {
+            let (id, icon, name) = facet.look();
+            let value = match picked.as_slice() {
+                [first, rest @ ..] if !rest.is_empty() => format!("{first} +{}", rest.len()),
+                _ => picked.concat(),
+            };
+            let ix = facet as usize;
+            h_flex()
+                .h(size::CHIP_H)
+                .rounded_full()
+                .border_1()
+                .border_color(look.c(|p| p.border))
+                .bg(look.c(|p| p.panel))
+                .text_size(text::DETAIL)
+                .child(
+                    Button::new(("chip", ix))
+                        .ghost()
+                        .xsmall()
+                        .rounded_full()
+                        .icon(Icon::new(icon))
+                        .tooltip(format!("{name}: {}", picked.join(", ")))
+                        .accessibility_label(format!("{name}: {value}"))
+                        .child(
+                            h_flex()
+                                .gap(space::XS)
+                                .child(div().text_color(look.c(|p| p.text_muted)).child(name))
+                                .child(
+                                    div()
+                                        .max_w(size::CHIP_VALUE_W)
+                                        .truncate()
+                                        .text_color(look.c(|p| p.text))
+                                        .child(value),
+                                ),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.filters_open = true;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new((id, 1000usize))
+                        .ghost()
+                        .xsmall()
+                        .rounded_full()
+                        .icon(IconName::Close)
+                        .tooltip(tf("Remove the filter: {0}", &[&name]))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            facet.clear(&mut this.filters);
+                            this.refilter(cx);
+                        })),
+                )
+        });
+        let row = h_flex()
+            .id("filter-chips")
+            .flex_wrap()
+            .gap(space::XS)
+            .children(chips.collect::<Vec<_>>())
+            .child(
+                Button::new("filters-clear-bar")
+                    .ghost()
+                    .xsmall()
+                    .label(t("Clear all"))
+                    .text_color(look.c(|p| p.text_muted))
+                    .on_click(cx.listener(|this, _, _, cx| this.clear_facets(cx))),
+            );
+        Some(enter(row, "filter-chips-in", cx.reduce_motion()))
+    }
+
+    /// The sort: a menu with what to sort by, and a button that turns the
+    /// order around.
     fn render_sort(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
         let current = self.prefs.sort;
         let (entity, app) = (cx.entity(), cx.entity());
         let look = *look;
-        gpui_kit::component::popover::Popover::new("sort-popover")
+        let down = SortKey::rows().iter().any(|(_, [a, _])| *a == current);
+        let menu = Popover::new("sort-popover")
             .anchor(Anchor::TopRight)
             .trigger(
                 Button::new("sort")
                     .outline()
-                    .icon(Icon::empty().path(ARROW_UP_DOWN))
+                    .rounded_r_none()
                     .label(current.label())
-                    .text_color(look.c(|p| p.text_muted))
+                    .dropdown_caret(true)
                     .selected(self.sort_open)
                     .tooltip(tf("Sort by {0}", &[&current.label()])),
             )
@@ -294,281 +611,111 @@ impl NyxovApp {
                     cx.notify();
                 });
             })
-            .content(move |_, _, _| {
-                const IDS: [(&str, Lucide); 5] = [
-                    ("sort-date", Lucide::CalendarDays),
-                    ("sort-size", Lucide::HardDrive),
-                    ("sort-length", Lucide::Clock),
-                    ("sort-name", Lucide::ALargeSmall),
-                    ("sort-game", Lucide::Gamepad2),
+            .content(move |_, _, cx| {
+                const ICONS: [Lucide; 5] = [
+                    Lucide::CalendarDays,
+                    Lucide::HardDrive,
+                    Lucide::Clock,
+                    Lucide::ALargeSmall,
+                    Lucide::Gamepad2,
                 ];
-                let rows = SortKey::rows().into_iter().zip(IDS);
-                v_flex()
+                let rows = SortKey::rows().into_iter().zip(ICONS).enumerate();
+                let list = v_flex()
                     .id("sort-list")
                     .w(size::SORT_W)
-                    .p(space::SM)
-                    .gap(space::SM)
-                    .children(rows.map(|((name, orders), (id, icon))| {
+                    .children(rows.map(|(ix, ((name, orders), icon))| {
                         let app = app.clone();
-                        let segments = orders
-                            .iter()
-                            .map(|o| Segment::new(o.order(), tf("Sort by {0}", &[&o.label()])))
-                            .collect();
-                        h_flex()
-                            .justify_between()
-                            .gap(space::MD)
-                            .child(
-                                h_flex()
-                                    .gap(space::SM)
-                                    .text_size(text::BODY)
-                                    .text_color(look.c(|p| p.text))
-                                    .child(
-                                        Icon::new(icon)
-                                            .small()
-                                            .text_color(look.c(|p| p.text_muted)),
-                                    )
-                                    .child(name),
-                            )
-                            .child(segmented(
-                                id,
-                                segments,
-                                orders.iter().position(|&o| o == current),
-                                size::SORT_ORDER_W,
-                                &look,
-                                move |ix, _, cx| {
-                                    app.update(cx, |this, cx| {
-                                        this.sort_open = false;
-                                        this.set_sort(orders[ix], cx);
-                                    })
-                                },
-                            ))
+                        let on = orders.contains(&current);
+                        let hover = look.c(|p| p.hover);
+                        control(
+                            div().id(("sort-by", ix)),
+                            Role::RadioButton,
+                            name,
+                            on,
+                            &look,
+                        )
+                        .flex()
+                        .items_center()
+                        .gap(space::SM)
+                        .px(space::SM)
+                        .py(space::XS)
+                        .rounded(size::RADIUS)
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover))
+                        .text_size(text::BODY)
+                        .text_color(look.c(|p| p.text))
+                        .child(Icon::new(icon).small().text_color(look.c(|p| p.text_muted)))
+                        .child(div().flex_1().child(name))
+                        .when(on, |el| {
+                            el.child(Icon::new(IconName::Check).small().text_color(look.accent()))
+                        })
+                        .on_click(move |_, _, cx| {
+                            app.update(cx, |this, cx| {
+                                this.sort_open = false;
+                                // The same field again keeps its order.
+                                this.set_sort(if on { current } else { orders[0] }, cx);
+                            })
+                        })
+                        .test_support()
                     }))
-                    .test_support()
-            })
-    }
-
-    /// The rows of one filter menu. The first one takes the filter away.
-    fn facet_rows(&self, facet: Facet) -> Vec<FacetRow> {
-        let f = &self.filters;
-        let (mut rows, clear): (Vec<FacetRow>, fn(&mut LibraryFilters)) = match facet {
-            Facet::Game => (
-                self.game_counts
-                    .iter()
-                    .map(|(name, count)| {
-                        let game = name.clone();
-                        FacetRow {
-                            label: name.clone().into(),
-                            count: Some(*count),
-                            on: f.games.contains(name),
-                            closes: false,
-                            pick: Rc::new(move |f| flip(&mut f.games, game.clone())),
-                        }
-                    })
-                    .collect(),
-                |f| f.games.clear(),
-            ),
-            Facet::Date => (
-                FacetRow::one_of(
-                    &DatePreset::ALL,
-                    f.date,
-                    |d| d.label().into(),
-                    |f, v| f.date = Some(v),
-                ),
-                |f| f.date = None,
-            ),
-            Facet::Length => (
-                FacetRow::one_of(
-                    &Limit::LENGTHS,
-                    f.length,
-                    |l| l.length_label().into(),
-                    |f, v| f.length = Some(v),
-                ),
-                |f| f.length = None,
-            ),
-            Facet::Size => (
-                FacetRow::one_of(
-                    &Limit::SIZES,
-                    f.size,
-                    |l| l.size_label().into(),
-                    |f, v| f.size = Some(v),
-                ),
-                |f| f.size = None,
-            ),
-            Facet::Format => (
-                Format::ALL
-                    .iter()
-                    .map(|&format| FacetRow {
-                        label: format.label().into(),
-                        count: None,
-                        on: f.formats.contains(&format),
-                        closes: false,
-                        pick: Rc::new(move |f| flip(&mut f.formats, format)),
-                    })
-                    .collect(),
-                |f| f.formats.clear(),
-            ),
-        };
-        let any = FacetRow {
-            label: t("Any").into(),
-            count: None,
-            on: !rows.iter().any(|r| r.on),
-            closes: true,
-            pick: Rc::new(clear),
-        };
-        rows.insert(0, any);
-        rows
-    }
-
-    /// The filter menus of the bar. A menu with nothing to choose is left out.
-    fn render_facets(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        [
-            (Facet::Game, "facet-game", Lucide::Gamepad2, t("Game")),
-            (Facet::Date, "facet-date", Lucide::CalendarDays, t("Date")),
-            (Facet::Length, "facet-length", Lucide::Clock, t("Length")),
-            (Facet::Size, "facet-size", Lucide::HardDrive, t("Size")),
-            (Facet::Format, "facet-format", Lucide::FilePlay, t("Format")),
-        ]
-        .into_iter()
-        .filter(|(facet, ..)| *facet != Facet::Game || !self.game_counts.is_empty())
-        .map(|(facet, id, icon, name)| self.render_facet(facet, id, icon, name, look, cx))
-        .collect()
-    }
-
-    /// One filter menu: the button shows what is picked, the list stays open
-    /// so more than one value can be picked.
-    fn render_facet(
-        &self,
-        facet: Facet,
-        id: &'static str,
-        icon: Lucide,
-        name: &'static str,
-        look: &Look,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let rows = Rc::new(self.facet_rows(facet));
-        let picked: Vec<String> = rows
-            .iter()
-            .skip(1)
-            .filter(|r| r.on)
-            .map(|r| r.label.to_string())
-            .collect();
-        let active = !picked.is_empty();
-        let label = match picked.as_slice() {
-            [] => name.to_string(),
-            [one] => one.clone(),
-            [first, rest @ ..] => format!("{first} +{}", rest.len()),
-        };
-        // A long game name must not push the bar into another line.
-        let short = match label.char_indices().nth(22) {
-            Some((end, _)) => format!("{}\u{2026}", &label[..end]),
-            None => label,
-        };
-        let open = self.facet_open == Some(facet);
-        let entity = cx.entity();
-        let app = entity.clone();
-        let look = *look;
-        gpui_kit::component::popover::Popover::new((id, 1usize))
-            .anchor(Anchor::TopLeft)
-            .trigger(
-                Button::new(id)
-                    .outline()
-                    .icon(Icon::new(icon))
-                    .dropdown_caret(true)
-                    .selected(open)
-                    .label(short)
-                    .tooltip(if active {
-                        format!("{name}: {}", picked.join(", "))
-                    } else {
-                        name.to_string()
-                    })
-                    .when(active, |b| b.border_color(look.c(|p| p.signal)))
-                    .text_color(if active {
-                        look.c(|p| p.text)
-                    } else {
-                        look.c(|p| p.text_muted)
-                    }),
-            )
-            .open(open)
-            .on_open_change(move |open, _, cx| {
-                entity.update(cx, |this, cx| {
-                    if *open {
-                        this.facet_open = Some(facet);
-                    } else if this.facet_open == Some(facet) {
-                        this.facet_open = None;
-                    }
-                    cx.notify();
-                });
-            })
-            .content(move |_, _, cx| {
-                let list = rows
-                    .iter()
-                    .enumerate()
-                    .map(|(ix, row)| facet_row(ix, row, &app, &look));
-                let list = v_flex()
-                    .id("facet-list")
-                    .w(size::FACET_W)
-                    .max_h(size::PICKER_H)
-                    .overflow_y_scroll()
-                    .children(list)
                     .test_support();
-                enter(list, "facet-list-in", cx.reduce_motion())
-            })
-            .into_any_element()
+                enter(list, "sort-list-in", cx.reduce_motion())
+            });
+        h_flex().flex_shrink_0().child(menu).child(
+            Button::new("sort-flip")
+                .outline()
+                .rounded_l_none()
+                .icon(Icon::new(if down {
+                    Lucide::ArrowDownWideNarrow
+                } else {
+                    Lucide::ArrowUpNarrowWide
+                }))
+                .tooltip(tf("Turn around: {0}", &[&current.flipped().label()]))
+                .on_click(cx.listener(move |this, _, _, cx| this.set_sort(current.flipped(), cx))),
+        )
     }
 }
 
-/// One value of a filter menu: a check mark, the name and the number of clips.
-fn facet_row(ix: usize, row: &FacetRow, app: &Entity<NyxovApp>, look: &Look) -> impl IntoElement {
-    let (app, pick, closes) = (app.clone(), row.pick.clone(), row.closes);
-    let hover = look.c(|p| p.hover);
-    control(
-        div().id(("facet-option", ix)),
-        Role::CheckBox,
-        row.label.clone(),
-        row.on,
-        look,
-    )
-    .flex()
-    .items_center()
-    .gap(space::SM)
-    .px(space::SM)
-    .py(space::XS)
-    .rounded(size::RADIUS)
-    .cursor_pointer()
-    .hover(move |s| s.bg(hover))
-    .text_size(text::BODY)
-    .text_color(look.c(|p| p.text))
-    .child(
-        div()
-            .size(size::ICON)
-            .flex_shrink_0()
-            .when(row.on, |el| el.child(Icon::new(IconName::Check).small())),
-    )
-    .child(div().flex_1().min_w_0().truncate().child(row.label.clone()))
-    .children(
-        row.count
-            .map(|n| count_badge(n, look.c(|p| p.pressed), look.c(|p| p.text_muted))),
-    )
-    .on_click(move |_, _, cx| {
-        app.update(cx, |this, cx| {
-            pick(&mut this.filters);
-            if closes {
-                this.facet_open = None;
-            }
-            this.refilter(cx);
-        })
+/// One value in the filter panel: a pill, filled while it is picked.
+fn facet_pill(
+    id: (&'static str, usize),
+    value: &FacetValue,
+    app: &Entity<NyxovApp>,
+    look: &Look,
+) -> impl IntoElement {
+    let (app, pick, look, on) = (app.clone(), value.pick.clone(), *look, value.on);
+    let (label, count) = (value.label.clone(), value.count);
+    Eased::new((id.0, id.1 + 500), on, move |s| {
+        let hover = look.accent();
+        control(div().id(id), Role::CheckBox, label.clone(), on, &look)
+            .flex()
+            .items_center()
+            .gap(space::XS)
+            .h(size::CHIP_H)
+            .max_w_full()
+            .px(space::SM)
+            .rounded_full()
+            .border_1()
+            .border_color(Look::mix(look.c(|p| p.border), look.accent(), s))
+            .bg(look.accent().opacity(s))
+            .hover(move |el| el.border_color(hover))
+            .cursor_pointer()
+            .text_size(text::DETAIL)
+            .text_color(Look::mix(look.c(|p| p.text), look.on_accent(), s))
+            .child(div().min_w_0().truncate().child(label))
+            .children(count.map(|n| {
+                div()
+                    .font_features(crate::fonts::tnum())
+                    .opacity(0.7)
+                    .child(n.to_string())
+            }))
+            .on_click(move |_, _, cx| {
+                app.update(cx, |this, cx| {
+                    pick(&mut this.filters);
+                    this.refilter(cx);
+                })
+            })
+            .test_support()
+            .into_any_element()
     })
-    .test_support()
-}
-
-/// A number in a small pill.
-fn count_badge(count: usize, bg: gpui_kit::Hsla, fg: gpui_kit::Hsla) -> gpui_kit::Div {
-    div()
-        .px(space::XS)
-        .rounded_full()
-        .bg(bg)
-        .text_color(fg)
-        .text_size(text::BADGE)
-        .font_features(crate::fonts::tnum())
-        .child(count.to_string())
 }

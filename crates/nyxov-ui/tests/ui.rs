@@ -339,34 +339,36 @@ async fn the_filter_menus_narrow_the_grid_and_clear_undoes_it(cx: &mut TestAppCo
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(app.read(cx).shown().len(), 3);
-        // The menu stays open, so more than one value can be picked. CS2 has
+        assert!(window.try_find("filter-chips").is_none());
+        // The panel stays open, so more than one value can be picked. CS2 has
         // 2 clips and comes first.
-        window.click("facet-game", cx);
+        let press = |window: &mut gpui_kit::Window, id: (&'static str, usize), cx: &mut App| {
+            window.click(id, cx);
+            window.render_frame(cx);
+        };
+        window.click("filters", cx);
         window.render_frame(cx);
-        window.click(("facet-option", 1usize), cx);
-        window.render_frame(cx);
+        press(window, ("facet-game", 0), cx);
         assert_eq!(app.read(cx).shown().len(), 2);
-        window.click(("facet-option", 2usize), cx);
-        window.render_frame(cx);
+        press(window, ("facet-game", 1), cx);
         assert_eq!(app.read(cx).shown().len(), 3);
-        window.click(("facet-option", 1usize), cx);
-        window.render_frame(cx);
+        press(window, ("facet-game", 0), cx);
         assert_eq!(app.read(cx).shown().len(), 1);
-        // Any takes the filter away and closes the menu.
-        window.click(("facet-option", 0usize), cx);
-        window.render_frame(cx);
+        // A second press takes the value back.
+        press(window, ("facet-game", 1), cx);
         assert_eq!(app.read(cx).shown().len(), 3);
-        window.render_frame(cx);
-        assert!(window.try_find("facet-list").is_none());
-        // A second menu works together with the first.
-        window.click("facet-format", cx);
-        window.render_frame(cx);
-        window.click(("facet-option", 1usize), cx);
-        window.render_frame(cx);
+        // Two groups work together, and each has a chip.
+        press(window, ("facet-format", 0), cx);
         assert_eq!(app.read(cx).shown().len(), 1, "one MP4");
+        press(window, ("facet-game", 0), cx);
+        assert_eq!(app.read(cx).shown().len(), 0, "no MP4 in CS2");
         window.press("escape", cx);
         window.render_frame(cx);
-        // Clear in the bar undoes all of them.
+        assert!(window.try_find("filter-panel").is_none());
+        // The × of the format chip leaves the game.
+        press(window, ("facet-format", 1000), cx);
+        assert_eq!(app.read(cx).shown().len(), 2);
+        // Clear all undoes the rest.
         window.click("filters-clear-bar", cx);
         window.render_frame(cx);
         assert_eq!(app.read(cx).shown().len(), 3);
@@ -2681,9 +2683,13 @@ async fn sort_and_search_change_the_list(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.click("sort", cx);
         window.render_frame(cx);
-        window.click(("sort-size", 0usize), cx);
+        window.click(("sort-by", 1usize), cx);
         window.render_frame(cx);
         assert!(window.try_find("sort-list").is_none(), "a pick closes it");
+        // The arrow turns the order around, and back.
+        window.click("sort-flip", cx);
+        assert_eq!(Prefs::load(&prefs_path).sort, SortKey::Smallest);
+        window.click("sort-flip", cx);
     })
     .unwrap();
     assert_eq!(shown_titles(&app, cx), ["bravo", "Charlie", "alpha"]);
@@ -3622,13 +3628,12 @@ async fn space_and_enter_press_the_focused_control(cx: &mut TestAppContext) {
     let (handle, app) = open(options(dir.path(), cache.path()), cx).await;
     cx.update_window(handle, |_, window, cx| {
         window.press("right", cx);
-        tab_to(window, "facet-game", cx);
+        tab_to(window, "filters", cx);
         window.press("enter", cx);
         window.render_frame(cx);
         assert_eq!(app.read(cx).page(), ui::Page::Library, "no clip opens");
-        assert!(window.find("facet-list").visible());
-        // Any, then CS2.
-        window.press("tab", cx);
+        assert!(window.find("filter-panel").visible());
+        // CS2.
         window.press("tab", cx);
         window.press("space", cx);
         window.render_frame(cx);
@@ -3638,7 +3643,7 @@ async fn space_and_enter_press_the_focused_control(cx: &mut TestAppContext) {
         assert_eq!(app.read(cx).shown().len(), 3);
         window.press("escape", cx);
         window.render_frame(cx);
-        assert!(window.try_find("facet-list").is_none());
+        assert!(window.try_find("filter-panel").is_none());
         // After a click the arrows and Enter belong to the grid again.
         let before = app.read(cx).selected().map(Path::to_path_buf);
         window.click(("filter", 1usize), cx);
@@ -3693,7 +3698,7 @@ async fn mouse_controls_are_named_controls(cx: &mut TestAppContext) {
     let (handle, _app) = open(options(dir.path(), cache.path()), cx).await;
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert_control(window, "nav-clips", Tab, "Clips", true);
+        assert_control(window, "nav-clips", Tab, "Library", true);
         assert_control(window, "nav-settings", Tab, "Settings", false);
         assert_control(window, ("filter", 1usize), RadioButton, "Starred", false);
         tab_to(window, ("filter", 1usize), cx);
@@ -3704,8 +3709,8 @@ async fn mouse_controls_are_named_controls(cx: &mut TestAppContext) {
         window.press("enter", cx);
         window.render_frame(cx);
         assert_control(window, ("filter", 0usize), RadioButton, "All", true);
-        let row = ("facet-option", 1usize);
-        window.click("facet-game", cx);
+        let row = ("facet-game", 0usize);
+        window.click("filters", cx);
         window.render_frame(cx);
         assert_control(window, row, gpui_kit::Role::CheckBox, "CS2", false);
         window.click(row, cx);
@@ -5236,13 +5241,7 @@ async fn the_smallest_window_keeps_every_control_in_reach(cx: &mut TestAppContex
             );
             inside(
                 window,
-                &[
-                    "search-input",
-                    "facet-date",
-                    "facet-format",
-                    "sort",
-                    "clip-count",
-                ],
+                &["search-input", "filters", "sort", "sort-flip", "clip-count"],
                 WINDOW_MIN_W,
             );
             window.press("right", cx);
