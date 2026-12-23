@@ -245,6 +245,12 @@ impl ThemeName {
 impl Palette {
     /// Fill the accent roles from `accent` (`0xRRGGBB`).
     pub fn with_accent(mut self, accent: u32) -> Self {
+        // White on Light: sliders and selected rows would not show.
+        let accent = if contrast(accent, self.panel) < 1.3 {
+            self.text
+        } else {
+            accent
+        };
         let tint = if luminance(self.panel) > 0.5 {
             0.10
         } else {
@@ -771,6 +777,17 @@ pub mod player {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_accent_shows_on_every_theme() {
+        for theme in ThemeName::ALL {
+            for hex in ACCENTS {
+                let p = theme.palette().with_accent(parse_hex(hex).unwrap());
+                assert!(contrast(p.signal, p.panel) > 1.3, "{hex} on {theme:?}");
+                assert_ne!(p.selected, p.panel, "{hex} on {theme:?}");
+            }
+        }
+    }
 
     #[test]
     fn text_contrast_is_at_least_4_5_in_every_theme() {
