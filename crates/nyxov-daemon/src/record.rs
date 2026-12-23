@@ -556,6 +556,22 @@ fn late_path(file: &Path, index: usize) -> PathBuf {
     file.with_file_name(format!("{stem}.track{index}.mka"))
 }
 
+/// Put the merged file in the place of `file`. On Windows a player or the
+/// library can hold it open: try for about 30 s.
+fn publish(tmp: &Path, file: &Path) -> std::io::Result<()> {
+    #[cfg(target_os = "windows")]
+    for _ in 0..30 {
+        let rename = || std::fs::rename(tmp, file);
+        // ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION
+        let in_use = |e: &std::io::Error| matches!(e.raw_os_error(), Some(5 | 32));
+        match nyxov_encode::retry_in_use(rename, in_use) {
+            Err(e) if in_use(&e) => {}
+            r => return r,
+        }
+    }
+    std::fs::rename(tmp, file)
+}
+
 /// Merge the late stream files into `file` (a stream copy) and remove
 /// them. On a failure they stay next to it, so no sound is lost.
 fn merge_late(file: &Path, late: &[PathBuf]) {
@@ -564,7 +580,7 @@ fn merge_late(file: &Path, late: &[PathBuf]) {
     inputs.extend(late.iter().map(PathBuf::as_path));
     let r = nyxov_encode::merge(&inputs, &tmp)
         .map_err(|e| e.to_string())
-        .and_then(|()| std::fs::rename(&tmp, file).map_err(|e| e.to_string()));
+        .and_then(|()| publish(&tmp, file).map_err(|e| e.to_string()));
     match r {
         Ok(()) => {
             for f in late {
@@ -634,6 +650,29 @@ mod tests {
             .filter(|p| p.stream_index == stream)
             .map(|p| p.pts)
             .collect()
+    }
+
+    #[test]
+    fn a_merged_recording_waits_for_a_player_that_has_it_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let (tmp, file) = (dir.path().join("a.part"), dir.path().join("a.mkv"));
+        std::fs::write(&tmp, "merged").unwrap();
+        std::fs::write(&file, "old").unwrap();
+        let mut open = std::fs::OpenOptions::new();
+        open.read(true);
+        // As the C runtime opens it: others may read and write, not delete.
+        #[cfg(windows)]
+        std::os::windows::fs::OpenOptionsExt::share_mode(&mut open, 3);
+        let player = open.open(&file).unwrap();
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(2500));
+            drop(player);
+        });
+        #[cfg(windows)]
+        assert!(std::fs::rename(&tmp, &file).is_err());
+        publish(&tmp, &file).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "merged");
+        t.join().unwrap();
     }
 
     #[test]

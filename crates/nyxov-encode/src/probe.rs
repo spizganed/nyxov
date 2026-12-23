@@ -78,7 +78,8 @@ pub fn format_caps(c: &EncoderCaps) -> String {
 
 /// Parse caps from the `--probe-encoder` child stdout protocol.
 pub fn parse_caps(text: &str) -> Option<EncoderCaps> {
-    decode_caps("probe", text.trim())
+    // A driver can print its own lines before.
+    decode_caps("probe", text[text.find("probe\nh264=")?..].trim())
 }
 
 fn daemon_exe() -> Option<PathBuf> {
