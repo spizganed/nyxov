@@ -67,7 +67,7 @@ Set an age, a total size, or both. Nyxov first shows how many clips would go. Fr
 
 A longer replay uses more memory: about 190 MB per minute at 25 Mbit/s. With constant quality (the default) the size depends on the game. With a fixed bitrate the setting shows an estimate.
 
-Nyxov keeps up to 2 GB of the replay in RAM and moves the older part to your drive (tested on Linux and Windows). It leaves 5 GB of the drive free. If the full length does not fit, the setting shows how much the replay holds. A shorter replay, such as the default 60 seconds, writes nothing to the drive.
+Nyxov keeps up to 2 GB of the replay in RAM and moves the older part to your drive (tested on Linux and Windows). It leaves 5 GB of the drive free; with less than that, the replay stays in RAM. If the full length does not fit, the setting shows how much the replay holds. A shorter replay, such as the default 60 seconds, writes nothing to the drive.
 
 ### How do I change the keys?
 

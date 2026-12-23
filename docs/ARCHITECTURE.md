@@ -255,7 +255,7 @@ If the shader pass is not available, or with `NYXOV_NV12=0`, a GL blit into an R
 - **`snapshot()`** copies the packet list. The data is shared through `Arc`, so a save does not block the encoder.
 - **`save`** writes MKV or fragmented MP4 by stream copy with timestamps from 0. It drops audio packets that start before the first video keyframe, and writes the track title (`StreamParams.title`) and the language `und` for audio.
 - **Above 2 GiB** (`with_overflow_dir`): when a GOP ends and the RAM part is over 2 GiB, the spill thread moves the oldest finished GOPs to `nyxov-buffer` in the cache folder, each once, one file per GOP. A replay that fits into 2 GiB writes nothing: the thread sleeps and the folder is not made. `push` never waits for the disk.
-- **Limit on disk** (`total_limit`): before each write the thread reads the free space. It leaves 5 GiB free; at that point the disk part stops to grow. After a write error the oldest GOPs go instead. A slow disk can leave 256 MiB more in RAM; above that the oldest GOPs go, those on disk first, because a clip has no gap.
+- **Limit on disk** (`total_limit`): before each write the thread reads the free space. It leaves 5 GiB free; at that point the disk part stops to grow. With less free space and under 2 GiB of files, nothing goes to disk (`may_spill`): the buffer stays in RAM, 2 GiB at most. After a write error the oldest GOPs go instead. A slow disk can leave 256 MiB more in RAM; above that the oldest GOPs go, those on disk first, because a clip has no gap.
 - **All on disk:** with `buffer_storage = "disk"` in `config.toml` or the profile, the thread writes every finished GOP at once. The same disk limit counts, but the total never goes below 2 GiB.
 - **A save** reads the packets back from disk one by one. A snapshot keeps the files it uses until it drops, also after an eviction.
 
@@ -376,6 +376,7 @@ Responses: `Ok`, `Status(StatusInfo)`, `Info(DaemonInfo)`, `Clip(path)`, `Shrunk
 ### Start and stop
 
 - At start, the daemon removes an old socket file only if no daemon answers on it.
+- **Update** (`nyxov-ui/src/update.rs`, `InstallKind`): AppImage, tarball, Windows installer and Windows zip update themselves. The zip is known by `nyxov-portable.txt`. Windows cannot delete a running program, so the old files move to `.nyxov-update-*` and go at the next start. The daemon stops first (`ipc::stop_and_wait`, also behind `nyxov quit`), so a save ends before its program goes.
 - After an update the UI, or a starting daemon, stops a daemon of an older protocol (`ipc::stop_outdated`) and waits until it is gone, at most `STOP_WAIT` (90 s). A stopping daemon ends its saves (30 s) and track merges (30 s) first.
 - On SIGINT or SIGTERM, the daemon removes the socket and exits.
 
