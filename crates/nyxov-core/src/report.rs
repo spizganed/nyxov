@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-const CLIP_EXTS: [&str; 4] = ["mp4", "mkv", "webm", "mov"];
+use crate::clips::EXTENSIONS;
 
 /// The newest clip under `dir`, `depth` folder levels deep.
 pub fn newest_clip(dir: &Path, depth: u8) -> Option<PathBuf> {
@@ -20,7 +20,7 @@ pub fn newest_clip(dir: &Path, depth: u8) -> Option<PathBuf> {
         } else if path
             .extension()
             .and_then(|x| x.to_str())
-            .is_some_and(|x| CLIP_EXTS.contains(&x.to_ascii_lowercase().as_str()))
+            .is_some_and(|x| EXTENSIONS.contains(&x.to_ascii_lowercase().as_str()))
         {
             meta.modified().ok().map(|t| (t, path))
         } else {

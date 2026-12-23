@@ -23,7 +23,7 @@ How Nyxov works inside, for contributors. The short version is [TECH.md](TECH.md
 - `nyxov-encode`: hardware encoders (NVENC, VA-API, AMF, Quick Sync), the ring buffer, and the MKV and MP4 remuxer.
 - `nyxov-cloud`: opt-in link upload to Litterbox, Catbox or Gofile.
 - `nyxov-daemon`: headless process. It owns capture, the buffer, hotkeys, the tray and the IPC server.
-- `nyxov-cli`: the `nyxov` command. It sends commands to the daemon over IPC.
+- `nyxov-cli`: the `nyxov` command. It sends commands to the daemon over IPC. `nyxov tui` (`src/tui.rs`) is a small terminal screen on `ratatui`.
 - `nyxov-ui`: GUI on `gpui-kit` 1.0.0 (GPUI Fast). It starts on demand and exits when the window closes.
 
 ## Flows

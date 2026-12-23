@@ -8,6 +8,7 @@ use nyxov_core::ipc::{self, IpcStream, RecordAction, Request, Response};
 #[cfg(target_os = "linux")]
 mod direct;
 mod doctor;
+mod tui;
 
 /// The daemon reads each request at once.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -80,6 +81,8 @@ enum Cmd {
     Daemon,
     /// Open the GUI
     Ui,
+    /// Control Nyxov in the terminal: state, clips and keys on one screen
+    Tui,
 }
 
 /// What `nyxov record` does.
@@ -105,6 +108,7 @@ fn main() -> ExitCode {
 fn run(cmd: Cmd) -> Result<(), String> {
     let req = match cmd {
         Cmd::Ui => return spawn_ui(),
+        Cmd::Tui => return tui::run(),
         Cmd::Daemon => return exec_daemon(),
         #[cfg(target_os = "linux")]
         Cmd::SetupDirectCapture => return direct::setup(),
@@ -392,6 +396,8 @@ mod tests {
             let cli = Cli::try_parse_from(["nyxov", arg]).unwrap();
             assert_eq!(cli.command, Some(command));
         }
+        let tui = Cli::try_parse_from(["nyxov", "tui"]).unwrap();
+        assert_eq!(tui.command, Some(Cmd::Tui));
         let toggle = Cli::try_parse_from(["nyxov", "toggle"]).unwrap();
         assert_eq!(toggle.command, Some(Cmd::Toggle));
         for (arg, action) in [

@@ -23,6 +23,7 @@ jiff = "1"
 crossbeam-channel = "0.5"
 log = "0.4"
 trash = "5"
+ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
 nyxov-core = { path = "crates/nyxov-core" }
 nyxov-capture = { path = "crates/nyxov-capture" }
 nyxov-audio = { path = "crates/nyxov-audio" }

@@ -3,6 +3,7 @@
 
 pub mod appimage;
 pub mod cleanup;
+pub mod clips;
 pub mod config;
 pub mod crash;
 pub mod debug;
