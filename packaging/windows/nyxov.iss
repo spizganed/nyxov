@@ -60,10 +60,10 @@ Type: files; Name: "{autodesktop}\Revry.lnk"
 [Files]
 ; Windows can start the recorder at login while the setup copies: stop it
 ; again right before each program file, or the file is in use.
-Source: "{#StageDir}\nyxov-ui.exe"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: StopNyxovProcesses
-Source: "{#StageDir}\nyxov-daemon.exe"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: StopNyxovProcesses
-Source: "{#StageDir}\nyxov.exe"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: StopNyxovProcesses
-Source: "{#StageDir}\*.dll"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: StopNyxovProcesses
+Source: "{#StageDir}\nyxov-ui.exe"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: KillNyxov
+Source: "{#StageDir}\nyxov-daemon.exe"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: KillNyxov
+Source: "{#StageDir}\nyxov.exe"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: KillNyxov
+Source: "{#StageDir}\*.dll"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: KillNyxov
 Source: "{#StageDir}\FFmpeg-LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\FFmpeg-SOURCE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion recursesubdirs
@@ -168,6 +168,14 @@ begin
     RegWriteExpandStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', NewPath);
 end;
 
+procedure KillNyxov;
+var
+  ResultCode: Integer;
+begin
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM nyxov-daemon.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM nyxov-ui.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
 procedure StopNyxovProcesses;
 var
   ResultCode: Integer;
@@ -182,8 +190,7 @@ begin
     if not Exec(NyxovExe, 'quit', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
       Sleep(1500);
   end;
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM nyxov-daemon.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM nyxov-ui.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  KillNyxov;
   Sleep(200);
 end;
 
