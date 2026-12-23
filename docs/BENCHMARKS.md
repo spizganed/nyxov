@@ -72,14 +72,16 @@ What the clips were:
 
 2026-12-23, CachyOS, KDE Plasma 6 on Wayland, Nyxov 0.3.0. No recorder: 226.9 FPS, 1% low 97.3. 3 passes each, 30 s of the flight, all in the tray: 1080p60, HEVC, constant QP 22, preset p5, 2 B-frames, 30 s replay, 3 audio tracks. Source: `cs2-1223-0230.csv`. Two of the OBS passes come from a second round 10 minutes later and are compared with the runs without a recorder of that round (231.0 FPS, `cs2-1223-0240.csv`).
 
-| Recorder | FPS cost | 1% low | CPU | RAM (PSS) | Video memory | Processes | Lost frames in 3 clips |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| GPU Screen Recorder 6.2.3 | -3.8% | 93.9 | 8% | 329 MB | 169 MB | 2 | 0 |
-| **Nyxov 0.3.0** | -5.6% | 91.2 | 4% | 365 MB | 120 MB | 1 | 0 |
-| OBS Studio 33 | -12.6% | 87.5 | 39% | 503 MB | 284 MB | 1 | 0 |
+| Recorder | FPS cost | 1% low | CPU | RAM (PSS) | Video memory | Processes |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| GPU Screen Recorder 6.2.3 | -3.8% | 93.9 | 8% | 329 MB | 169 MB | 2 |
+| **Nyxov 0.3.0** | -5.6% | 91.2 | 4% | 365 MB | 120 MB | 1 |
+| OBS Studio 33 | -12.6% | 87.5 | 39% | 503 MB | 284 MB | 1 |
 
 - **Memory** comes from a round with 60 s of the flight the same night, when every replay was full (`cs2-1223-0213.csv`). Its FPS are not used: the runs without a recorder went from 206 to 225 FPS.
 - KDE's Night Light was paused for all runs.
+- **Left out:** the first run without a recorder of each round (214.6 and 216.2 FPS, the game was still warming up), and a fourth Nyxov pass in the second round (-5.8%).
+- Lost frames were not counted in this round.
 - **GPU Screen Recorder is ahead in FPS.** It reads the picture from the kernel, with a helper that has the right to read the whole screen (`cap_sys_admin`). Nyxov and OBS ask the desktop for it, through the screen-sharing portal. That explains only a part of the gap: taking the frames from KDE alone costs 1.6% ([capture and encode](#capture-and-encode)).
 - **The same program through the portal** cost 8.7%, against 4.6% through the kernel and 6.8% for a pre-release of Nyxov 0.3 (2026-12-22, 3 passes each, no recorder: 227.5 FPS, `cs2-1222-1647.csv`).
 - With its own default settings GPU Screen Recorder cost the same on 2026-12-22 (-4.8% against -4.7%) and used less video memory (133 MB).
