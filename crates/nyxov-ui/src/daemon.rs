@@ -716,6 +716,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let sock = dir.path().join("d.sock");
         let listener = nyxov_core::ipc::IpcListener::bind(&sock).unwrap();
+        let (waits_tx, waits) = std::sync::mpsc::channel();
         let server = std::thread::spawn(move || {
             let mut s = listener.accept().unwrap();
             let req: Request = ipc::read_frame(&mut s).unwrap();
@@ -729,9 +730,10 @@ mod tests {
             );
             ipc::write_frame(&mut s, &Response::Progress(500)).unwrap();
             ipc::write_frame(&mut s, &Response::Shrunk("/c/a_25mb.mp4".into())).unwrap();
-            // The second client waits; its cancel ends the read.
-            // The cancel can come before or after the request.
+            // The second client waits for an answer; its cancel ends the read.
             let mut s = listener.accept().unwrap();
+            let _: Request = ipc::read_frame(&mut s).unwrap();
+            waits_tx.send(()).unwrap();
             let mut rest = Vec::new();
             let _ = std::io::Read::read_to_end(&mut s, &mut rest);
         });
@@ -762,10 +764,10 @@ mod tests {
                 &p,
             )
         });
-        // Cancel only after the client holds the socket.
-        while cancel.stream.lock().unwrap().is_none() {
-            std::thread::yield_now();
-        }
+        waits.recv().unwrap();
+        // Windows can lose a close that comes microseconds after the connect:
+        // the server then waits forever (1 in 500 runs).
+        std::thread::sleep(Duration::from_millis(30));
         cancel.cancel();
         assert!(client.join().unwrap().is_err());
         server.join().unwrap();

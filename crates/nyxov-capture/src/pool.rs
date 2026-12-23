@@ -2,9 +2,9 @@
 
 use std::sync::Arc;
 
-/// Buffers that the pool keeps. The channel holds 3 frames and the
-/// consumer keeps about 2 more.
-pub(crate) const POOL_MAX: usize = 6;
+/// Buffers that the pool keeps. The channel holds 3 frames (Windows: 8) and
+/// the consumer keeps about 2 more.
+pub(crate) const POOL_MAX: usize = if cfg!(windows) { 11 } else { 6 };
 
 /// Returns the index of a pool buffer of `len` bytes that no consumer
 /// holds, so the caller can write it with `Arc::get_mut`. Allocates when
@@ -42,7 +42,7 @@ mod tests {
         pool_take(&mut pool, 4);
         assert_eq!(pool.len(), 1);
         // Never more than POOL_MAX.
-        let held: Vec<_> = (0..10)
+        let held: Vec<_> = (0..POOL_MAX + 4)
             .map(|_| {
                 let k = pool_take(&mut pool, 4);
                 Arc::clone(&pool[k])

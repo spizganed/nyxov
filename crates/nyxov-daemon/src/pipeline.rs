@@ -67,8 +67,11 @@ use crate::convert::to_dmabuf;
 use crate::convert::to_video_frame;
 use crate::monitor::MonitorSelect;
 
-/// Frames that wait for the encoder. More frames are dropped.
-const VIDEO_QUEUE: usize = 3;
+/// Frames that wait for the encoder. More frames are dropped. On Windows the
+/// encoder stands still for up to ~100 ms while other apps open and close
+/// windows. The capture makes the textures only when the queue fills.
+/// Raise `POOL_MAX` in nyxov-capture with it.
+const VIDEO_QUEUE: usize = if cfg!(windows) { 8 } else { 3 };
 /// Audio chunks that wait for the mixer.
 const AUDIO_QUEUE: usize = 256;
 /// How long the mixer waits for late chunks.
