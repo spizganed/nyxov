@@ -972,6 +972,13 @@ pub fn fits_under(estimate: u64, mb: u32) -> bool {
     estimate <= u64::from(mb) * 1_000_000
 }
 
+/// The target of a clip that is small enough but must become H.264: half as
+/// big again, because HEVC and AV1 need less for the same picture.
+pub fn convert_mb(bytes: u64, max_mb: u32) -> u32 {
+    let mb = (bytes / 2).saturating_mul(3).div_ceil(1_000_000);
+    u32::try_from(mb).unwrap_or(u32::MAX).clamp(1, max_mb)
+}
+
 /// Read the custom Shrink size. The error text says what to type.
 pub fn parse_shrink_mb(text: &str) -> Result<u32, String> {
     let range = || {
@@ -1025,6 +1032,14 @@ pub fn save_error_text(errno: Option<i32>, detail: &str, dir: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_converted_clip_gets_half_as_much_again() {
+        assert_eq!(convert_mb(11_000_000, DISCORD_MB), 17);
+        assert_eq!(convert_mb(19_000_000, DISCORD_MB), 20);
+        assert_eq!(convert_mb(1_000, DISCORD_MB), 1);
+        assert_eq!(convert_mb(u64::MAX, SHRINK_MAX_MB), SHRINK_MAX_MB);
+    }
 
     fn s(secs: f64) -> Duration {
         Duration::from_secs_f64(secs)

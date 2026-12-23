@@ -440,11 +440,12 @@ impl Stage {
                 .background_executor()
                 .spawn(async move {
                     let bytes = std::fs::metadata(&read).map_or(0, |m| m.len());
-                    crate::media::clip_facts(&read).map(|f| (f.audio, bytes))
+                    let plays = crate::media::plays_everywhere(&read);
+                    crate::media::clip_facts(&read).map(|f| (f.audio, bytes, plays))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                let (audio, bytes) = match facts {
+                let (audio, bytes, plays) = match facts {
                     Ok(facts) => facts,
                     Err(e) => return this.show_snack(true, tf("Share failed. {0}", &[&e.0]), cx),
                 };
@@ -463,14 +464,23 @@ impl Stage {
                     &tracks,
                     Default::default(),
                 );
+                let fits = how.shrink.is_some_and(|mb| edit::fits_under(bytes, mb));
+                // Without the recorder a link gets the file as it is.
+                let keep = plays || (then.host.is_some() && !this.daemon_running);
                 match how.shrink {
-                    Some(mb) if !edit::fits_under(bytes, mb) => {
+                    Some(mb) if !(fits && keep) => {
                         if !this.daemon_running {
                             let why = t("Start the recorder to shrink.");
                             return this.show_snack(true, why.into(), cx);
                         }
-                        let mut edit = edit::shrink_edit(&opts, this.two_pass);
+                        // There is room enough for the fast encoder.
+                        let mut edit = edit::shrink_edit(&opts, this.two_pass && !fits);
                         edit.format = how.format.shrink();
+                        let mb = if fits {
+                            edit::convert_mb(bytes, mb)
+                        } else {
+                            mb
+                        };
                         this.shrink_file(source, mb, edit, then, cx);
                     }
                     _ if !opts.audio.is_empty() || how.format != Format::from_path(&source) => {
@@ -485,16 +495,20 @@ impl Stage {
 
     /// The menu of a clip in the library: share it without the editor.
     pub fn quick_share(&mut self, path: &Path, what: QuickShare, cx: &mut Context<Self>) {
-        let (shrink, copy, host) = match what {
-            QuickShare::Discord => (Some(DISCORD_MB), true, None),
-            QuickShare::Link(ix) => (None, false, Some(super::hosts(self.share_expiry())[ix])),
+        let (copy, host) = match what {
+            QuickShare::Discord => (true, None),
+            QuickShare::Link(ix) => (false, Some(super::hosts(self.share_expiry())[ix])),
         };
         let bytes = std::fs::metadata(path).map_or(0, |m| m.len());
         if let Some(why) = host.and_then(|h| h.block(bytes)) {
             return self.show_snack(true, why, cx);
         }
+        let shrink = host.map_or(DISCORD_MB, |h| {
+            u32::try_from(h.limit() / 1_000_000).map_or(SHRINK_MAX_MB, |mb| mb.min(SHRINK_MAX_MB))
+        });
         let how = How {
-            shrink,
+            // A link takes a clip that is too big to convert as it is.
+            shrink: (host.is_none() || edit::fits_under(bytes, shrink)).then_some(shrink),
             format: Format::Mp4,
         };
         let then = Then {
@@ -646,7 +660,7 @@ impl Stage {
             })
         };
         self.shrink_error = None;
-        let detail = if self.two_pass {
+        let detail = if edit.high_efficiency {
             t("High Quality (2-Pass)")
         } else {
             t("Fast (GPU)")

@@ -1227,6 +1227,30 @@ pub struct ClipFacts {
     pub markers: Vec<Duration>,
 }
 
+/// Whether chats, browsers and phones play the file as it is: MP4 with H.264
+/// and at most one sound track, in AAC. `false` when it does not open.
+pub fn plays_everywhere(path: &Path) -> bool {
+    init();
+    if !path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("mp4"))
+    {
+        return false;
+    }
+    let Ok(ictx) = nyxov_encode::open_local(path) else {
+        return false;
+    };
+    let ids = |kind| {
+        ictx.streams()
+            .map(|s| s.parameters())
+            .filter(move |p| p.medium() == kind)
+            .map(|p| p.id())
+            .collect::<Vec<_>>()
+    };
+    ids(media::Type::Video) == [codec::Id::H264]
+        && matches!(ids(media::Type::Audio)[..], [] | [codec::Id::AAC])
+}
+
 /// Read the audio tracks, markers and duration of a clip.
 pub fn clip_facts(path: &Path) -> Result<ClipFacts, MediaError> {
     init();
@@ -1572,6 +1596,18 @@ mod tests {
         enc.send_eof().unwrap();
         write(&mut enc);
         octx.write_trailer().unwrap();
+    }
+
+    #[test]
+    fn only_h264_in_mp4_plays_everywhere() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, plays) in [("a.mp4", true), ("a.mkv", false)] {
+            let path = dir.path().join(name);
+            let trc = ffi::AVColorTransferCharacteristic::AVCOL_TRC_BT709;
+            flat_clip(&path, &[[80, 112, 198]], ff::color::Range::MPEG, trc);
+            assert_eq!(plays_everywhere(&path), plays, "{name}");
+        }
+        assert!(!plays_everywhere(&dir.path().join("none.mp4")));
     }
 
     /// RGB 200, 40, 40 as BT.709 in both ranges. No channel clips, so a wrong
