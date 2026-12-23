@@ -230,15 +230,15 @@ Yes. Trim the clip to 15 seconds or less, open **Save & Share** and pick **GIF**
 
 ### Does it slow my game?
 
-A little. In our Counter-Strike 2 test it cost about 7 to 9 % of the frames per second.
+A little. In our Counter-Strike 2 test it cost about 6 to 9 % of the frames per second.
 
 | System | Recorder | FPS cost | CPU (of one core) | Memory |
 | --- | --- | ---: | ---: | ---: |
 | Windows 11 | **Nyxov** | -8.7 % | 4-5 % | 472 MB |
 | Windows 11 | OBS Studio 33 | -9.2 % | 12 % | 544 MB |
-| Linux (KDE, Wayland) | **Nyxov** (0.3 pre-release) | -6.9 % | 5 % | 396 MB |
-| Linux (KDE, Wayland) | GPU Screen Recorder 6.2 | -4.7 % | 9 % | 378 MB |
-| Linux (KDE, Wayland) | OBS Studio 33 | -14.8 % | 46 % | 584 MB |
+| Linux (KDE, Wayland) | **Nyxov** 0.3.0 | -5.6 % | 4 % | 365 MB |
+| Linux (KDE, Wayland) | GPU Screen Recorder 6.2 | -3.8 % | 8 % | 329 MB |
+| Linux (KDE, Wayland) | OBS Studio 33 | -12.6 % | 39 % | 503 MB |
 
 - All ran in the tray with the same settings. A difference under 1 % is a tie.
 - On Windows the open Nyxov window adds about 120 MB. Close it and that is gone.
