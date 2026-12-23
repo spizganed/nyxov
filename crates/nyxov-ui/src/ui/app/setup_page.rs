@@ -105,7 +105,7 @@ impl NyxovApp {
                 self.apply_config(*config, finish, cx);
                 if finish {
                     if self.opts.background {
-                        autostart::apply(self.prefs.start_with_system);
+                        let _ = autostart::apply(self.prefs.start_with_system);
                     }
                     self.setup = None;
                     self._setup_events = None;
@@ -131,7 +131,10 @@ impl NyxovApp {
             SetupEvent::StartWithSystem(on) => {
                 self.prefs.start_with_system = on;
                 self.save_prefs();
-                autostart::apply(on);
+                if let Err(e) = autostart::apply(on) {
+                    let text = format!("{}: {e}", crate::i18n::t("Start with system"));
+                    self.show_toast(true, text, None, cx);
+                }
             }
             SetupEvent::CloseAction(action) => {
                 self.prefs.close_action = action;
@@ -220,7 +223,7 @@ impl NyxovApp {
             super::rebind_keys(&self.prefs.shortcuts, cx);
         }
         if self.opts.background {
-            autostart::apply(self.prefs.start_with_system);
+            let _ = autostart::apply(self.prefs.start_with_system);
         }
         if titlebar != self.prefs.custom_titlebar && cfg!(target_os = "linux") {
             window.request_decorations(gpui_kit::WindowDecorations::Client);

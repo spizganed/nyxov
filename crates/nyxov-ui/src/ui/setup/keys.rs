@@ -155,7 +155,8 @@ impl Setup {
         let taken = crate::ui::SHORTCUTS
             .iter()
             .enumerate()
-            .any(|(i, s)| i != ix && s.key_in(&self.shortcuts) == key);
+            .any(|(i, s)| i != ix && s.key_in(&self.shortcuts) == key)
+            || key != shortcut.key && crate::ui::key_in_use(&key, &*(shortcut.action)(), cx);
         if taken {
             return Err(crate::i18n::t("Another shortcut uses this key."));
         }

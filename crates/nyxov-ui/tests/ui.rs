@@ -4580,6 +4580,15 @@ async fn in_app_shortcuts_rebind_and_revert(cx: &mut TestAppContext) {
         scroll_settings_to(window, "shortcut-error", cx);
         window.press("escape", cx);
         window.render_frame(cx);
+        // So is a key that is not in the list, as M for mute.
+        scroll_settings_to(window, ("shortcut", 1usize), cx);
+        window.click(("shortcut", 1usize), cx);
+        window.render_frame(cx);
+        window.press("m", cx);
+        window.render_frame(cx);
+        scroll_settings_to(window, "shortcut-error", cx);
+        window.press("escape", cx);
+        window.render_frame(cx);
         scroll_settings_to(window, "revert-play", cx);
         window.click("revert-play", cx);
     })

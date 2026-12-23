@@ -239,14 +239,32 @@ impl Stage {
     }
 
     /// Why the Export button of the dialog cannot run, or `None`.
-    fn share_block(&self) -> Option<&'static str> {
-        if self.share.shrink {
+    fn share_block(&self) -> Option<gpui_kit::SharedString> {
+        let edit = if self.share.shrink {
             self.shrink_block()
         } else {
             self.save_block()
                 .filter(|b| *b != SaveBlock::NoChange)
                 .map(SaveBlock::reason)
                 .or_else(|| self.gif_block())
+        };
+        edit.map(Into::into).or_else(|| {
+            let host = self.share.share_host()?;
+            host.block(self.upload_bytes()).map(Into::into)
+        })
+    }
+
+    /// About how big the shared file gets. 0 when unknown, and for a GIF:
+    /// it is far below every limit.
+    fn upload_bytes(&self) -> u64 {
+        let estimate = self.editor.as_ref().and_then(super::Editor::estimate);
+        if self.share.shrink {
+            let mb = self.shrink_choice(estimate).unwrap_or(0);
+            u64::from(mb) * 1_000_000
+        } else if self.share.format == Format::Gif {
+            0
+        } else {
+            estimate.unwrap_or(0)
         }
     }
 
@@ -477,8 +495,7 @@ impl Stage {
             .w_full()
             .grid_cols(FORMATS.len() as u16)
         };
-        // The estimate is for the video. A GIF is far below every limit.
-        let upload_bytes = estimate.filter(|_| !gif).unwrap_or(0);
+        let upload_bytes = self.upload_bytes();
         let host_pills = {
             let stage = stage.clone();
             let mut pills = vec![Segment::new(t("Off"), t("No link"))];
@@ -896,6 +913,7 @@ impl Stage {
             .child(
                 Button::new("share-run")
                     .when(reason.is_none(), |b| b.track_focus(&first))
+                    .disabled(reason.is_some())
                     .primary()
                     .label(if sharing {
                         t("Save & Share")
@@ -903,7 +921,6 @@ impl Stage {
                         t("Export")
                     })
                     .when_some(reason, |b, reason| b.tooltip(reason))
-                    .disabled(reason.is_some())
                     .on_click(cx.listener(|this, _, _, cx| this.run_share(cx))),
             )
     }

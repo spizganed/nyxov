@@ -400,6 +400,20 @@ pub fn bind_keys(shortcuts: &BTreeMap<String, String>, cx: &mut App) {
     cx.bind_keys(bindings);
 }
 
+/// `key` does something else than `action` in the app now, also as a key
+/// that is not in `SHORTCUTS`.
+pub fn key_in_use(key: &str, action: &dyn gpui_kit::Action, cx: &App) -> bool {
+    let Ok(key) = gpui_kit::Keystroke::parse_with_os(key, cx.platform_info().os) else {
+        return false;
+    };
+    cx.key_bindings().borrow().bindings().any(|b| {
+        let name = b.action().name();
+        name.starts_with("nyxov::")
+            && name != action.name()
+            && matches!(b.keystrokes(), [k] if *k.inner() == key)
+    })
+}
+
 /// Bind the keys again after Settings changed a shortcut: the bindings of
 /// other crates (text fields) stay.
 pub fn rebind_keys(shortcuts: &BTreeMap<String, String>, cx: &mut App) {

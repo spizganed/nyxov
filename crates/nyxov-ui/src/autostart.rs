@@ -110,8 +110,9 @@ fn request_background(autostart: bool) -> zbus::Result<()> {
 }
 
 #[cfg(not(target_os = "windows"))]
-/// `reconcile` with the real environment. Logs a failure.
-pub fn apply(enabled: bool) {
+/// `reconcile` with the real environment. Logs a failure and returns it
+/// (from the portal of a Flatpak it is only in the log).
+pub fn apply(enabled: bool) -> Result<(), String> {
     // A Flatpak cannot write the entry: the Background portal does it.
     #[cfg(target_os = "linux")]
     if crate::update::in_flatpak() {
@@ -123,12 +124,12 @@ pub fn apply(enabled: bool) {
                     log::warn!("autostart through the portal: {e}");
                 }
             });
-        return;
+        return Ok(());
     }
     // `config.toml` is `<config home>/nyxov/config.toml`.
     let config = nyxov_core::config::config_path();
     let Some(home) = config.parent().and_then(Path::parent) else {
-        return;
+        return Ok(());
     };
     let cli: Option<PathBuf> = std::env::current_exe()
         .ok()
@@ -150,8 +151,12 @@ pub fn apply(enabled: bool) {
                 });
         }
         Ok(_) => {}
-        Err(e) => log::warn!("autostart entry: {e}"),
+        Err(e) => {
+            log::warn!("autostart entry: {e}");
+            return Err(e.to_string());
+        }
     }
+    Ok(())
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -485,11 +490,13 @@ pub fn apply_legacy() {
 }
 
 #[cfg(target_os = "windows")]
-pub fn apply(enabled: bool) {
+/// Set or remove the Run value. Logs a failure and returns it.
+pub fn apply(enabled: bool) -> Result<(), String> {
     let res = if enabled { enable() } else { disable() };
-    if let Err(e) = res {
+    res.map_err(|e| {
         log::warn!("autostart entry: {e}");
-    }
+        e.to_string()
+    })
 }
 
 #[cfg(all(test, not(target_os = "windows")))]

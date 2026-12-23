@@ -266,6 +266,9 @@ impl Setup {
                 "Not enough room for the full length. The replay now holds {0}.",
                 &[&format_duration(Duration::from_secs(s.into()))],
             ),
+            (None, Some(kbps)) if buffer_storage == BufferStorage::Disk => {
+                setup::buffer_ram_text(kbps, buffer)
+            }
             (None, Some(kbps)) => tf(
                 "Stored in RAM; over 2 GB uses disk. {0}",
                 &[&setup::buffer_ram_text(kbps, buffer)],

@@ -1382,7 +1382,7 @@ impl Render for NyxovApp {
                 .spawn(async move {
                     // On the first launch the wizard asks first (see `on_setup`).
                     if background {
-                        autostart::apply(on);
+                        let _ = autostart::apply(on);
                     }
                     #[cfg(not(target_os = "windows"))]
                     autostart::apply_cli_link();
