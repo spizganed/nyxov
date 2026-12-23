@@ -55,6 +55,8 @@ const LEAD_NS: u64 = 3_000_000;
 const LAYOUT_NS: u64 = 2_000_000_000;
 /// Time between two looks while the monitor is off or the portal captures.
 const OFF_WAIT: Duration = Duration::from_millis(200);
+/// A mode switch is over by then.
+const OTHER_SIZE_NS: u64 = 2_000_000_000;
 /// The portal keeps the capture at least this long, and twice as long each
 /// time (at most `PORTAL_MAX_NS`): a picture that never fits must not make
 /// the capture jump to and fro.
@@ -347,7 +349,8 @@ struct Card {
 impl Card {
     /// The card with the monitor: one that is on, else a connected one.
     fn find(monitor: &str) -> Result<Self, String> {
-        let mut dark = None;
+        let by_name = monitor.contains('-');
+        let (mut lit, mut dark) = (None, None);
         for index in 0..16 {
             let Ok(file) = ioc::open_card(index) else {
                 continue;
@@ -365,14 +368,21 @@ impl Card {
                 continue;
             };
             card.planes = planes;
-            if !card.lit()?.is_empty() {
+            let connectors = card.connectors();
+            // A PC with two GPUs: the card that has the monitor of this name.
+            if connectors.iter().any(|(_, name, _)| name == monitor.trim()) {
                 return Ok(card);
             }
-            if card.connectors().iter().any(|(.., connected)| *connected) {
+            if !card.lit()?.is_empty() {
+                if !by_name {
+                    return Ok(card);
+                }
+                lit.get_or_insert(card);
+            } else if connectors.iter().any(|(.., connected)| *connected) {
                 dark.get_or_insert(card);
             }
         }
-        dark.ok_or_else(|| "no card with a monitor".into())
+        lit.or(dark).ok_or_else(|| "no card with a monitor".into())
     }
 
     fn ioctl<T>(&self, request: libc::Ioctl, arg: &mut T, what: &str) -> Result<(), String> {
@@ -609,7 +619,8 @@ fn read_pointer(a: &wire::Answer, fd: &OwnedFd, serial: u64) -> Result<CursorIma
     if rows == 0 || row == 0 || pitch < row {
         return Err("bad size".into());
     }
-    let len = offset + pitch * rows;
+    // The kernel checked this much; the last row can end at `row`.
+    let len = offset + pitch * (rows - 1) + row;
     // SAFETY: a new shared mapping. The result is checked.
     let map = unsafe {
         libc::mmap(
@@ -929,6 +940,8 @@ fn run(
 ) -> Result<(), CaptureError> {
     let mut keep_ns = PORTAL_NS;
     loop {
+        // A late report of a portal frame says nothing about direct capture.
+        s.rejected.store(false, Ordering::Relaxed);
         // A new helper each time: none waits with its right while the portal
         // captures.
         let result = Helper::start()
@@ -1020,6 +1033,7 @@ fn capture_loop(
     let mut active = false;
     let mut layout = None;
     let mut checked = 0;
+    let mut other_size = None;
     while !s.stop.load(Ordering::Relaxed) {
         if s.rejected.load(Ordering::Relaxed) {
             return Err(String::from("the GPU cannot import the scanout buffer").into());
@@ -1068,10 +1082,15 @@ fn capture_loop(
         check_picture(&a, s.card.nvidia)?;
         if (a.width, a.height) != l.source {
             // A new mode or a new kind of buffer: look at the planes again.
+            // It stays: the buffer is larger than the picture.
+            if seen - *other_size.get_or_insert(seen) > OTHER_SIZE_NS {
+                return Err(Off::unsupported("the monitor shows a part of the buffer"));
+            }
             layout = None;
             pause(POLL_NS);
             continue;
         }
+        other_size = None;
         for fd in &fds {
             let h = ioc::import(&s.card.file, fd.as_raw_fd())
                 .map_err(|e| format!("PRIME_FD_TO_HANDLE: {e}"))?;

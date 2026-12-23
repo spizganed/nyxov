@@ -158,8 +158,14 @@ impl Mixer {
     /// Add interleaved stereo samples of source `id`. `pts_ns` is the time
     /// of the first frame. Samples for blocks that are already out are
     /// dropped (late join). If the mixer has a [`Track::All`] track, the
-    /// samples go into it too.
+    /// samples go into it too. No samples: the source pauses, and its next
+    /// sound starts at its own time, also after a gap that is too short to
+    /// tell from clock drift.
     pub fn push(&mut self, id: u32, track: Track, pts_ns: i64, samples: &[f32]) {
+        if samples.is_empty() {
+            self.sources.remove(&id);
+            return;
+        }
         let t = match self.tracks.iter().position(|m| m.track == track) {
             Some(ix) => Some(ix),
             None if self.dynamic && matches!(track, Track::App(_) | Track::Desktop) => {
@@ -478,6 +484,29 @@ mod tests {
         let mut m = Mixer::new(&[game()], ORIGIN, 40_000_000);
         assert!(m.pop_ready(ORIGIN + BLOCK_NS).is_empty());
         assert_eq!(m.pop_ready(ORIGIN + 3 * BLOCK_NS).len(), 1);
+    }
+
+    #[test]
+    fn sound_after_a_short_pause_starts_at_its_time() {
+        // 10 and 20 ms: Windows leaves silent packets of 10 ms out.
+        for pause in [480, 960] {
+            let mut m = Mixer::new(&[Track::All], ORIGIN, 0);
+            let chunk = constant(0.5, 480);
+            let at = |frame| ORIGIN + frames_to_ns(frame);
+            m.push(1, Track::All, at(0), &chunk);
+            m.push(1, Track::All, at(480), &[]);
+            for i in 0..4 {
+                m.push(1, Track::All, at(480 + pause + i * 480), &chunk);
+            }
+            let mut out = Vec::new();
+            for b in m.pop_ready(ORIGIN + 3 * BLOCK_NS) {
+                out.extend(b.samples.iter().step_by(CHANNELS).copied());
+            }
+            let loud = |r: std::ops::Range<usize>| out[r].iter().all(|s| *s > 0.4);
+            let start = 480 + pause as usize;
+            assert!(loud(0..480) && loud(start..start + 4 * 480), "{pause}");
+            assert!(out[480..start].iter().all(|s| *s == 0.0), "{pause}");
+        }
     }
 
     #[test]

@@ -53,10 +53,18 @@ fn win(what: &str) -> impl Fn(windows::core::Error) -> CaptureError + '_ {
     move |e| CaptureError::Windows(format!("{what}: {e}"))
 }
 
-fn open_err(e: OpenError) -> CaptureError {
-    match e {
-        OpenError::Transient(m) => CaptureError::Windows(m),
-        OpenError::Fatal(e) => e,
+impl From<OpenError> for CaptureError {
+    fn from(e: OpenError) -> Self {
+        match e {
+            OpenError::Transient(m) => Self::Windows(m),
+            OpenError::Fatal(e) => e,
+        }
+    }
+}
+
+impl From<CaptureError> for OpenError {
+    fn from(e: CaptureError) -> Self {
+        Self::Fatal(e)
     }
 }
 
@@ -127,7 +135,7 @@ impl WgcCapture {
                         s
                     }
                     Err(e) => {
-                        let _ = opened_tx.send(Err(e));
+                        let _ = opened_tx.send(Err(e.into()));
                         return;
                     }
                 };
@@ -209,13 +217,9 @@ struct Session {
 }
 
 impl Session {
-    fn open(
-        monitor_index: Option<u32>,
-        reuse: Option<&D3d>,
-        fps: u32,
-    ) -> Result<Self, CaptureError> {
-        let (_, adapter, _, monitor) = find_output(monitor_index).map_err(open_err)?;
-        let d3d = device_for(&adapter, reuse).map_err(open_err)?;
+    fn open(monitor_index: Option<u32>, reuse: Option<&D3d>, fps: u32) -> Result<Self, OpenError> {
+        let (_, adapter, _, monitor) = find_output(monitor_index)?;
+        let d3d = device_for(&adapter, reuse)?;
         let dxgi: IDXGIDevice = d3d.device.cast().map_err(win("IDXGIDevice cast"))?;
         // SAFETY: a live DXGI device.
         let device: IDirect3DDevice = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi) }
@@ -318,7 +322,8 @@ fn run_loop(
             textures = TexturePool::default();
             staging = None;
             let mut reopened = None;
-            for attempt in 1..=5 {
+            let mut attempt = 1;
+            while attempt <= 5 {
                 if stop.load(Ordering::Relaxed) {
                     return Ok(());
                 }
@@ -329,8 +334,12 @@ fn run_loop(
                         reopened = Some(n);
                         break;
                     }
-                    Err(e) => {
+                    // No monitor (a DisplayPort monitor that sleeps goes
+                    // away), or the lock screen: wait for it.
+                    Err(OpenError::Transient(e)) => log::debug!("wgc: reopen: {e}"),
+                    Err(OpenError::Fatal(e)) => {
                         log::warn!("wgc: reopen attempt {attempt}/5 failed: {e}");
+                        attempt += 1;
                     }
                 }
             }
@@ -370,7 +379,9 @@ fn run_loop(
                             continue;
                         }
                         Ok(_) => last_fg = fg,
-                        Err(e) => log::debug!("wgc: monitor switch: {e}"),
+                        Err(e) => {
+                            log::debug!("wgc: monitor switch: {}", CaptureError::from(e));
+                        }
                     }
                 }
             }

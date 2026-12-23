@@ -11,6 +11,7 @@
 //! endpoint (Nyxov included) as [`Track::Desktop`]. The default microphone
 //! is [`Track::Mic`].
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::mem::ManuallyDrop;
@@ -94,7 +95,7 @@ pub struct AudioChunk {
     pub track: Track,
     /// Time of the first frame on the shared monotonic clock.
     pub pts_ns: i64,
-    /// Interleaved F32 stereo at 48 kHz.
+    /// Interleaved F32 stereo at 48 kHz. Empty: silence is left out from here.
     pub samples: Vec<f32>,
 }
 
@@ -518,6 +519,8 @@ struct WasapiStream {
     node_id: u32,
     /// Size of the capture buffer in frames.
     capacity: u32,
+    /// The last packet had sound (only with `skip_silence`).
+    sounding: Cell<bool>,
 }
 
 impl WasapiStream {
@@ -627,6 +630,7 @@ impl WasapiStream {
             capture,
             node_id,
             capacity,
+            sounding: Cell::new(false),
         })
     }
 
@@ -708,9 +712,9 @@ impl WasapiStream {
             };
             let _ = unsafe { self.capture.ReleaseBuffer(num_frames) };
 
-            if let Some(samples) = samples
-                && !samples.is_empty()
-            {
+            // The mixer must know of the pause: a short one looks like drift.
+            let paused = self.sounding.replace(samples.is_some()) && samples.is_none();
+            if let Some(samples) = samples.or_else(|| paused.then(Vec::new)) {
                 match chunks.try_send(AudioChunk {
                     node_id: self.node_id,
                     track: track.clone(),
