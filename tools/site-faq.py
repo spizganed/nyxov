@@ -92,8 +92,9 @@ def build_page(source_rel, out_name, title, desc, header, footer, head_icon):
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{esc_title}</title>
 <meta name="description" content="{esc_desc}">
-<meta name="theme-color" content="#000000">
-<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)">
+<meta name="color-scheme" content="dark light">
 <link rel="canonical" href="{url}">
 {head_icon}
 <link rel="apple-touch-icon" href="icon.png">

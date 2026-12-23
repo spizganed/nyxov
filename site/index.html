@@ -5,9 +5,11 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Nyxov — Free Game Clip Recorder for Linux &amp; Windows 11</title>
 <meta name="description" content="Free, open-source instant replay game clip recorder for Linux (Wayland, X11) and Windows 11. Per-app audio tracks, built-in editor, Discord shrink, no account.">
-<meta name="theme-color" content="#000000">
-<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)">
+<meta name="color-scheme" content="dark light">
 <link rel="canonical" href="https://spizganed.github.io/nyxov/">
+<link rel="preload" as="image" href="library-oled.webp" type="image/webp" fetchpriority="high">
 <link rel="icon" type="image/png" href="favicon.png">
 <link rel="apple-touch-icon" href="icon.png">
 <meta property="og:type" content="website">
@@ -69,7 +71,7 @@
 <a class="btn" id="dl-win" href="#install-win"><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-windows"/></svg><span>Download for Windows 11</span></a>
 </div>
 <p class="note"><a href="https://github.com/spizganed/nyxov/releases/latest" id="rel">Latest release</a> · AppImage, .deb, .rpm, Arch, Windows installer &amp; portable · <a href="https://ko-fi.com/spizganed">Support on Ko-fi</a></p>
-<div class="shot"><img src="library-oled.webp" width="1600" height="667" fetchpriority="high" alt="Nyxov game clip library showing saved clips sorted by game with search, filters and stars"></div>
+<div class="shot"><img src="library-oled.webp" width="1600" height="667" fetchpriority="high" decoding="async" alt="Nyxov game clip library showing saved clips sorted by game with search, filters and stars"></div>
 <ul class="facts">
 <li><strong>Nothing in your game</strong>No DLL injection, no game hooks, no reading game memory. Uses PipeWire and Windows Graphics Capture.</li>
 <li><strong>4 to 5 % of one CPU core</strong>Hardware encoding on your graphics card. <a href="#benchmarks">See the numbers</a>.</li>
