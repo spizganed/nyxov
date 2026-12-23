@@ -499,7 +499,7 @@ mod tests {
                 m.push(1, Track::All, at(480 + pause + i * 480), &chunk);
             }
             let mut out = Vec::new();
-            for b in m.pop_ready(ORIGIN + 3 * BLOCK_NS) {
+            for b in m.pop_ready(ORIGIN + 4 * BLOCK_NS) {
                 out.extend(b.samples.iter().step_by(CHANNELS).copied());
             }
             let loud = |r: std::ops::Range<usize>| out[r].iter().all(|s| *s > 0.4);
