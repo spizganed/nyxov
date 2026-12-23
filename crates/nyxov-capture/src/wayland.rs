@@ -1,6 +1,6 @@
 //! Wayland capture: xdg-desktop-portal ScreenCast and a PipeWire stream.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
@@ -576,6 +576,9 @@ fn pods(bytes: &[Vec<u8>]) -> Vec<&Pod> {
         .collect()
 }
 
+/// How long after the end of a share the end of the connection can follow.
+const LOST_WAIT: Duration = Duration::from_millis(500);
+
 /// Runs the PipeWire stream of the portal node `remote` (the remote fd and
 /// the node ID) until stop or failure.
 #[allow(clippy::too_many_arguments)]
@@ -594,8 +597,19 @@ fn run_stream(
     let mainloop = pw::main_loop::MainLoopRc::new(None)?;
     let context = pw::context::ContextRc::new(&mainloop, None)?;
     let core = context.connect_fd_rc(fd, None)?;
+    // An error on the core object: the connection is gone.
+    let lost = Rc::new(Cell::new(false));
+    let is_lost = lost.clone();
+    let _core_listener = core
+        .add_listener_local()
+        .error(move |id, _seq, _res, _message| {
+            if id == pw::core::PW_ID_CORE {
+                is_lost.set(true);
+            }
+        })
+        .register();
     let stream = pw::stream::StreamRc::new(
-        core,
+        core.clone(),
         "nyxov-capture",
         properties! {
             *pw::keys::MEDIA_TYPE => "Video",
@@ -741,14 +755,24 @@ fn run_stream(
         return Ok(());
     }
     mainloop.run();
+    let mut end = crate::take_error(&failure);
+    if matches!(end, Some(CaptureError::ShareEnded)) {
+        // A restart of PipeWire ends the stream and the session too, in any
+        // order. The user did not stop the share then: the owner tries again.
+        let until = Instant::now() + LOST_WAIT;
+        while !lost.get() && Instant::now() < until {
+            let step = pw::loop_::Timeout::Finite(Duration::from_millis(50));
+            mainloop.loop_().iterate(step);
+        }
+        if lost.get() {
+            end = Some(CaptureError::PipeWire("connection lost".into()));
+        }
+    }
     // Our own disconnect is not an end of the share: remove the listener
     // first.
     drop(listener);
     let _ = stream.disconnect();
-    match crate::take_error(&failure) {
-        Some(e) => Err(e),
-        None => Ok(()),
-    }
+    end.map_or(Ok(()), Err)
 }
 
 /// Ends the stream with `e`. `run_stream` returns the error.
