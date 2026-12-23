@@ -30,26 +30,26 @@ fn direct_text(state: DirectCapture) -> Option<&'static str> {
         DirectCapture::Active => t("Now: direct capture."),
         DirectCapture::Portal(reason) => match reason {
             NotSetUp => {
-                t("Now: portal. Run this once in a terminal: sudo nyxov setup-direct-capture")
+                t("Now: screen share. Run this once in a terminal: sudo nyxov setup-direct-capture")
             }
-            NotInGroup => t("Now: portal. Log out and in again to finish the setup."),
+            NotInGroup => t("Now: screen share. Log out and in again to finish the setup."),
             OtherVersion => t(
-                "Now: portal. Nyxov was updated. Run this again in a terminal: sudo nyxov setup-direct-capture",
+                "Now: screen share. Nyxov was updated. Run this again in a terminal: sudo nyxov setup-direct-capture",
             ),
-            Locked => t("Now: portal, because the screen is locked."),
+            Locked => t("Now: screen share, because the screen is locked."),
             LockUnknown => {
-                t("Now: portal, because the desktop does not say if the screen is locked.")
+                t("Now: screen share, because the desktop does not report if the screen is locked.")
             }
-            OtherSession => t("Now: portal, because another session is on the screen."),
-            Hdr => t("Now: portal, because the monitor is in HDR mode."),
-            Rotated => t("Now: portal, because the monitor is rotated."),
-            NightLight => t("Now: portal, because Night Light is on."),
-            Overlay => t("Now: portal, because the desktop draws in several layers."),
+            OtherSession => t("Now: screen share, because another session is on the screen."),
+            Hdr => t("Now: screen share, because the monitor is in HDR mode."),
+            Rotated => t("Now: screen share, because the monitor is rotated."),
+            NightLight => t("Now: screen share, because Night Light is on."),
+            Overlay => t("Now: screen share, because the desktop draws in several layers."),
             SeveralMonitors => t(
-                "Now: portal, because several monitors are on. Set capture.monitor in config.toml to a name such as DP-1.",
+                "Now: screen share, because several monitors are on. Set capture.monitor in config.toml to a name such as DP-1.",
             ),
             Unsupported => t(
-                "Now: portal, because this picture, GPU or desktop does not fit. The log says why.",
+                "Now: screen share, because this display, GPU or desktop is not supported. The log says why.",
             ),
         },
     })
@@ -219,7 +219,10 @@ impl Setup {
                     t("RAM (recommended)"),
                     t("Keep the replay buffer in memory"),
                 ),
-                Segment::new(t("Disk"), t("Spill completed GOPs to cache dir")),
+                Segment::new(
+                    t("Disk"),
+                    t("Keep the replay buffer on disk instead of RAM"),
+                ),
             ],
             Some(match buffer_storage {
                 BufferStorage::Ram => 0,
@@ -264,12 +267,10 @@ impl Setup {
                 &[&format_duration(Duration::from_secs(s.into()))],
             ),
             (None, Some(kbps)) => tf(
-                "Kept in memory (RAM), above 2 GB on your drive. {0}",
+                "Stored in RAM; over 2 GB uses disk. {0}",
                 &[&setup::buffer_ram_text(kbps, buffer)],
             ),
-            (None, None) => {
-                t("Kept in memory (RAM), above 2 GB on your drive. Longer uses more.").to_string()
-            }
+            (None, None) => t("Stored in RAM; over 2 GB uses disk. Longer needs more.").to_string(),
         }
         .into();
         let quality_hint: SharedString = match (quality, self.draft.encode.quality) {

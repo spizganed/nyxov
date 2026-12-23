@@ -231,7 +231,7 @@ fn run(daemon: &Arc<Daemon>) {
     let save = MenuItem::new(tf("●  {0}", &[&t("Save clip")]), true, None);
     let pause = MenuItem::new(tf("‖  {0}", &[&t("Stop recording")]), true, None);
     let record = MenuItem::new(format!("◉  {}", t("Start full recording")), true, None);
-    let folder = MenuItem::new(tf("›  {0}", &[&t("Open clips folder")]), true, None);
+    let folder = MenuItem::new(tf("›  {0}", &[&t("Open clip folder")]), true, None);
     let quit = MenuItem::new(tf("✕  {0}", &[&t("Quit")]), true, None);
     let menu = Menu::new();
     let sep = PredefinedMenuItem::separator();
@@ -338,7 +338,7 @@ fn run(daemon: &Arc<Daemon>) {
                 lang = current();
                 ui.set_text(tf("↗  {0}", &[&t("Open Nyxov")]));
                 save.set_text(tf("●  {0}", &[&t("Save clip")]));
-                folder.set_text(tf("›  {0}", &[&t("Open clips folder")]));
+                folder.set_text(tf("›  {0}", &[&t("Open clip folder")]));
                 quit.set_text(tf("✕  {0}", &[&t("Quit")]));
                 last = None;
             }

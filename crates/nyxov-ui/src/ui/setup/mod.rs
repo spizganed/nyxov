@@ -948,7 +948,7 @@ impl Setup {
         }
         if let Err(e) = self.draft.save(&self.opts.config_path) {
             self.save_error = Some(crate::i18n::tf(
-                "{0}. Nothing was saved. Fix the file, then save again.",
+                "{0}. Nothing was saved. Fix config.toml, then save again.",
                 &[&e],
             ));
             cx.notify();

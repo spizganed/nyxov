@@ -831,7 +831,7 @@ impl Daemon {
         if deaf && !std::mem::replace(&mut g.deaf_told, deaf) {
             self.warn(true, || {
                 let body = t(
-                    "The sound system does not answer, so clips have no sound. Nyxov keeps trying. Run nyxov doctor to find the cause.",
+                    "The sound system is not responding, so clips have no sound. Nyxov keeps trying. Run nyxov doctor to find the cause.",
                 );
                 (t("Sound not recorded"), body.into())
             });
@@ -1480,7 +1480,7 @@ impl Daemon {
         );
         self.warn(false, move || {
             let body = tf(
-                "Less than 2 GB are free in {0}. Delete some clips or pick another folder before saves fail.",
+                "Less than 2 GB free in {0}. Delete some clips or pick another folder before saves fail.",
                 &[&dir.display()],
             );
             (t("Low disk space"), body)
@@ -1900,7 +1900,7 @@ fn spawn_sleep_watcher(daemon: &Arc<Daemon>) {
 
 fn share_dialog_text() -> &'static str {
     t(
-        "Your desktop asks which screen Nyxov may record. Pick one in that window. It can be behind others.",
+        "Your desktop is asking which screen Nyxov can record. Pick one in that window (it may be behind others).",
     )
 }
 
@@ -2496,7 +2496,7 @@ mod tests {
         let (title, body) = lock(&d.warned)[0].clone();
         assert_eq!(title, "Low disk space");
         assert!(
-            body.starts_with("Less than 2 GB are free in /clips. "),
+            body.starts_with("Less than 2 GB free in /clips. "),
             "{body}"
         );
     }

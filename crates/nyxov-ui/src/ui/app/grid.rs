@@ -330,7 +330,7 @@ impl NyxovApp {
                 .child(message(
                     t("Cannot read the clip folder"),
                     tf(
-                        "{0}. Check the folder permissions or set save_dir in config.toml.",
+                        "{0}. Check folder permissions or pick another folder in Settings.",
                         &[&msg],
                     ),
                     look,
@@ -690,9 +690,9 @@ impl NyxovApp {
                                     IconName::Star.into()
                                 },
                                 if favorited {
-                                    t("Remove favorite")
+                                    t("Remove star")
                                 } else {
-                                    t("Favorite")
+                                    t("Star")
                                 },
                             )
                             .on_click({

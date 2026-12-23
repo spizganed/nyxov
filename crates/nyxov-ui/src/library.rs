@@ -86,7 +86,7 @@ impl std::fmt::Display for ScanError {
             Self::Io(p, e) => write!(
                 f,
                 "{}",
-                crate::i18n::tf("cannot read {0}: {1}", &[&p.display(), e])
+                crate::i18n::tf("Cannot read {0}: {1}", &[&p.display(), e])
             ),
         }
     }

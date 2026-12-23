@@ -311,7 +311,7 @@ impl Stage {
                                 Button::new(("remove-segment", ix))
                                     .xsmall()
                                     .icon(IconName::Close)
-                                    .tooltip(t("Remove this part from the export"))
+                                    .tooltip(t("Remove this part"))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.remove_trim_segment(ix, cx)
                                     })),

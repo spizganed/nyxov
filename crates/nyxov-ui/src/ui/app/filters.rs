@@ -178,7 +178,7 @@ impl NyxovApp {
         let filters = [Filter::All, Filter::Starred, Filter::Edits];
         let segments = vec![
             Segment::new(t("All"), t("Show all clips")),
-            Segment::new(t("Starred"), t("Show favorite clips only")),
+            Segment::new(t("Starred"), t("Show starred clips only")),
             Segment::new(t("Edits"), t("Show saved edits only")),
         ];
         let adv_count = self.filters.advanced_count();

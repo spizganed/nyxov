@@ -252,12 +252,12 @@ impl Stage {
             .flex_shrink_0()
             .gap(space::XXS)
             .child(
-                button("star-clip", star, t("Favorite clip"))
+                button("star-clip", star, t("Star clip"))
                     .toggled(self.starred)
                     .tooltip(if self.starred {
-                        t("Remove favorite")
+                        t("Remove star")
                     } else {
-                        t("Favorite clip")
+                        t("Star clip")
                     })
                     .on_click(
                         cx.listener(|_, _, _, cx| {
@@ -274,9 +274,9 @@ impl Stage {
                 button(
                     "show-clip",
                     small(Icon::new(IconName::Folder)),
-                    t("Show in file manager"),
+                    t("Show in folder"),
                 )
-                .tooltip(t("Show in file manager"))
+                .tooltip(t("Show in folder"))
                 .on_click(cx.listener(|_, _, _, cx| {
                     cx.emit(StageEvent::Clip(ClipAction::ShowInFileManager))
                 })),

@@ -285,7 +285,10 @@ impl NyxovApp {
 
     fn change_refused(&mut self, why: &dyn std::fmt::Display, cx: &mut Context<Self>) {
         log::warn!("daemon config: {why}");
-        let text = tf("The daemon did not take the change: {0}", &[&why]);
+        let text = tf(
+            "Could not apply the change: {0}. Try restarting Nyxov.",
+            &[&why],
+        );
         self.show_toast(true, text, None, cx);
     }
 

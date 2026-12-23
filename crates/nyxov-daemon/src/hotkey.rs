@@ -68,7 +68,7 @@ fn set_info(info: &SharedInfo, backend: HotkeyBackend, trigger: Option<String>, 
 fn clash_hint(key: &str, by: &str) -> String {
     let name = by.rsplit(' ').next().unwrap_or(by);
     tf(
-        "GNOME also uses {0} for {1}. Pick another key in Nyxov setup, or remove it in GNOME Settings > Keyboard.",
+        "GNOME also uses {0} for {1}. Pick another key in Settings, or remove it in GNOME Settings > Keyboard.",
         &[&key, &name],
     )
 }
@@ -254,7 +254,7 @@ pub fn start(
                 backend: HotkeyBackend::None,
                 trigger: None,
                 hint: Some(tf(
-                    "Save key not bound ({0}). Pick another key in Nyxov setup.",
+                    "Save key not bound ({0}). Pick another key in Settings.",
                     &[&e],
                 )),
                 ..Default::default()
@@ -484,7 +484,10 @@ mod win {
             *info.lock().unwrap_or_else(|e| e.into_inner()) = HotkeyInfo {
                 backend: HotkeyBackend::None,
                 trigger: None,
-                hint: Some(tf("Save key not bound: unsupported key {0}", &[&save.key])),
+                hint: Some(tf(
+                    "Save key not bound: {0} is not supported. Pick another key in Settings.",
+                    &[&save.key],
+                )),
                 ..Default::default()
             };
         }
@@ -552,12 +555,12 @@ mod win {
                                 let taken = e.code() == busy;
                                 let hint = if taken {
                                     tf(
-                                        "Another app uses {0} (maybe NVIDIA Instant Replay).",
+                                        "Another app uses {0} (maybe NVIDIA Instant Replay). Pick another key or turn it off there.",
                                         &[&save.label()],
                                     )
                                 } else {
                                     tf(
-                                        "Save key not bound ({0}). Pick another key in Nyxov setup.",
+                                        "Save key not bound ({0}). Pick another key in Settings.",
                                         &[&msg],
                                     )
                                 };
@@ -589,7 +592,7 @@ mod win {
                                     backend: HotkeyBackend::None,
                                     trigger: None,
                                     hint: Some(tf(
-                                        "Save key not bound ({0}). Pick another key in Nyxov setup.",
+                                        "Save key not bound ({0}). Pick another key in Settings.",
                                         &[&e],
                                     )),
                                     ..Default::default()
@@ -1539,8 +1542,8 @@ mod tests {
                 "Alt+F10",
                 "org.gnome.desktop.wm.keybindings toggle-maximized"
             ),
-            "GNOME also uses Alt+F10 for toggle-maximized. Pick another key in Nyxov \
-             setup, or remove it in GNOME Settings > Keyboard."
+            "GNOME also uses Alt+F10 for toggle-maximized. Pick another key in \
+             Settings, or remove it in GNOME Settings > Keyboard."
         );
     }
 

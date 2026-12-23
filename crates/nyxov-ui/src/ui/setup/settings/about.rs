@@ -137,9 +137,9 @@ impl Setup {
                 .unwrap_or(t("This install cannot update itself."))
         });
         let tips = [
-            t("Download and install new releases. A restart uses them."),
+            t("Download and install new releases automatically. Restart to apply."),
             t("Check once a day and show a note when a release is out."),
-            t("Make no request to GitHub. You can still use Check for updates."),
+            t("Do not check automatically. You can still use Check for updates."),
         ];
         let entity = cx.entity();
         let control = segmented(

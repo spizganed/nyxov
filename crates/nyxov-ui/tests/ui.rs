@@ -901,7 +901,7 @@ async fn shrink_needs_the_daemon_and_runs_from_save_and_share(cx: &mut TestAppCo
         assert!(window.find("shrink-block").visible());
         let run = window.find("share-run");
         assert_eq!(run.disabled(), Some(true));
-        assert!(run.description().unwrap().contains("Start the daemon"));
+        assert!(run.description().unwrap().contains("Start the recorder"));
     })
     .unwrap();
 
@@ -3657,7 +3657,7 @@ async fn mouse_controls_are_named_controls(cx: &mut TestAppContext) {
         window.render_frame(cx);
         let preset = ("audio-preset", 1usize);
         assert_control(window, preset, RadioButton, "Game + Discord + Mic", false);
-        // The five cards are right before the "Split tracks" switch.
+        // The five cards are right before the "Separate tracks" switch.
         tab_to(window, "audio-split", cx);
         for _ in 0..4 {
             window.press("shift-tab", cx);

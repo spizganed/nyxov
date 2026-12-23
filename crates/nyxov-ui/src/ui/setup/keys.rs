@@ -26,7 +26,7 @@ impl Setup {
         if self.opts.session == Session::Wayland && hotkey.is_mouse() && !self.draft.hotkey.evdev {
             out.push((
                 "wayland-mouse-hotkey",
-                t("Wayland's shortcut portal does not accept mouse buttons. Pick a keyboard key, or enable Input devices (evdev).").to_string(),
+                t("Wayland does not allow mouse buttons for shortcuts. Pick a keyboard key, or enable Input devices.").to_string(),
             ));
         }
         if hotkey.types_text_bare() {
@@ -46,7 +46,7 @@ impl Setup {
             out.push((
                 "busy-key",
                 tf(
-                    "Another app uses {0} (maybe NVIDIA Instant Replay).",
+                    "Another app uses {0} (maybe NVIDIA Instant Replay). Pick another key or turn it off there.",
                     &[&hotkey.label()],
                 ),
             ));
@@ -213,11 +213,11 @@ impl Setup {
                     crate::i18n::t("Your desktop has no key for it yet.").into()
                 }
                 (Some(_), _) => crate::i18n::t(
-                    "No backend bound the key. Bind `nyxov clip` in your compositor.",
+                    "Could not bind the key. Bind `nyxov clip` in your desktop's shortcut settings.",
                 )
                 .into(),
                 (None, _) => {
-                    crate::i18n::t("The daemon asks your desktop for this key when it starts.")
+                    crate::i18n::t("The recorder asks your desktop for this key when it starts.")
                         .into()
                 }
             };
