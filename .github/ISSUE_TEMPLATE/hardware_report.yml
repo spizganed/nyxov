@@ -1,0 +1,45 @@
+name: Hardware report
+description: Tell us how Nyxov runs on your graphics card, also when it just works
+title: "[Hardware]: "
+labels: ["hardware"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. We own one RTX 2060, so every other card counts: AMD, Intel, other NVIDIA cards, laptops.
+        Save a clip in a game first, then run `nyxov doctor --test` (about a minute).
+  - type: input
+    id: hardware
+    attributes:
+      label: Graphics card and system
+      placeholder: RX 6700 XT, Fedora 44 KDE, desktop PC
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: How did it go?
+      options:
+        - It just works
+        - It works, with problems
+        - It does not work
+    validations:
+      required: true
+  - type: textarea
+    id: test
+    attributes:
+      label: Output of `nyxov doctor --test`
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `nyxov doctor`
+      description: It has no personal data. It shows your driver, desktop and encoder.
+      render: text
+  - type: textarea
+    id: notes
+    attributes:
+      label: What did you see?
+      description: Wrong colours, stutter, missing sound, a drop in FPS, high CPU load. The game and your screen resolution help.
