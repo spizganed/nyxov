@@ -499,6 +499,14 @@ pub fn run(opts: AppOptions) {
             app
         })
         .detach_and_log_err(cx);
+        // D-Bus can be slow, so the window does not wait for the answer.
+        let less = (cx.background_executor()).spawn(async { crate::files::less_motion() });
+        cx.spawn(async move |cx| {
+            if less.await {
+                cx.update(|cx| cx.set_reduce_motion(true));
+            }
+        })
+        .detach();
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
