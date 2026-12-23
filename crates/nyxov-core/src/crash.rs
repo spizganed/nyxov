@@ -199,7 +199,9 @@ fn crash_line(tail: &str, pid: u32) -> Option<String> {
 /// Write `last-crash.toml` if the log shows that `pid` crashed. Returns
 /// whether it did.
 fn record(name: &str, pid: u32) -> bool {
-    let log = std::fs::read_to_string(state_dir().join(format!("{name}.log"))).unwrap_or_default();
+    // A crash can cut a character in two.
+    let log = std::fs::read(state_dir().join(format!("{name}.log"))).unwrap_or_default();
+    let log = String::from_utf8_lossy(&log);
     let log_tail = tail(&log, TAIL_LINES);
     let Some(line) = crash_line(&log_tail, pid) else {
         return false;
@@ -316,7 +318,22 @@ pub fn restart_with(arg: &'static str) {
     }
 }
 
-#[cfg(unix)]
+/// Nyxov runs with this pid. After a restart of the PC, the pid of an old
+/// marker can belong to any other program.
+#[cfg(target_os = "linux")]
+fn pid_alive(pid: u32) -> bool {
+    std::fs::read(format!("/proc/{pid}/comm")).is_ok_and(|name| is_ours(&name))
+}
+
+#[cfg(any(target_os = "linux", windows))]
+fn is_ours(program: &[u8]) -> bool {
+    program
+        .to_ascii_lowercase()
+        .windows(5)
+        .any(|w| w == b"nyxov")
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
 fn pid_alive(pid: u32) -> bool {
     let Ok(pid) = libc::pid_t::try_from(pid) else {
         return false;
@@ -332,7 +349,8 @@ fn pid_alive(pid: u32) -> bool {
 fn pid_alive(pid: u32) -> bool {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Threading::{
-        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        GetExitCodeProcess, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW,
     };
     const STILL_ACTIVE: u32 = 259;
     // SAFETY: plain handle calls; the handle is closed.
@@ -342,8 +360,14 @@ fn pid_alive(pid: u32) -> bool {
         };
         let mut code = 0;
         let ok = GetExitCodeProcess(h, &mut code).is_ok();
+        let mut path = [0u16; 1024];
+        let mut len = path.len() as u32;
+        let name = windows::core::PWSTR(path.as_mut_ptr());
+        let named = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, name, &mut len).is_ok();
         let _ = CloseHandle(h);
-        ok && code == STILL_ACTIVE
+        let path = String::from_utf16_lossy(&path[..len as usize]);
+        let program = path.rsplit('\\').next().unwrap_or_default();
+        ok && code == STILL_ACTIVE && named && is_ours(program.as_bytes())
     }
 }
 
@@ -409,7 +433,7 @@ mod sys {
     use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio};
     use std::sync::OnceLock;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::{Duration, Instant};
 
     use windows::Win32::Foundation::HANDLE;
@@ -430,7 +454,8 @@ mod sys {
 
     static DIR: OnceLock<PathBuf> = OnceLock::new();
     static NAME: OnceLock<&'static str> = OnceLock::new();
-    static ENTERED: AtomicBool = AtomicBool::new(false);
+    /// The thread that crashed first, 0 before.
+    static CRASHED: AtomicU32 = AtomicU32::new(0);
     /// See [`super::restart_with`].
     pub static RESTART: OnceLock<(PathBuf, &'static str, Instant)> = OnceLock::new();
     /// A program that crashes earlier is not started again: no endless loop.
@@ -450,8 +475,17 @@ mod sys {
     /// allocation; the dump may allocate a little.
     unsafe extern "system" fn filter(info: *const EXCEPTION_POINTERS) -> i32 {
         const EXECUTE_HANDLER: i32 = 1;
-        if ENTERED.swap(true, Ordering::SeqCst) {
-            return EXECUTE_HANDLER;
+        // SAFETY: plain thread id query.
+        let me = unsafe { GetCurrentThreadId() };
+        match CRASHED.compare_exchange(0, me, Ordering::SeqCst, Ordering::SeqCst) {
+            Ok(_) => {}
+            // This handler crashed itself.
+            Err(first) if first == me => return EXECUTE_HANDLER,
+            // Another thread crashed too: its return would end the process
+            // before the first one has written all.
+            Err(_) => loop {
+                std::thread::sleep(MIN_RUN);
+            },
         }
         // SAFETY: Windows passes valid pointers (checked for null).
         let (code, addr) = unsafe {
@@ -578,6 +612,19 @@ mod tests {
     #[test]
     fn this_process_is_alive() {
         assert!(pid_alive(std::process::id()));
+        // Another program with the pid of an old marker.
+        #[cfg(target_os = "linux")]
+        {
+            let mut other = std::process::Command::new("sleep")
+                .arg("5")
+                .spawn()
+                .unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            let alive = pid_alive(other.id());
+            let _ = other.kill();
+            let _ = other.wait();
+            assert!(!alive);
+        }
     }
 
     #[test]
