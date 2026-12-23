@@ -350,7 +350,7 @@ impl Card {
     /// The card with the monitor: one that is on, else a connected one.
     fn find(monitor: &str) -> Result<Self, String> {
         let by_name = monitor.contains('-');
-        let (mut lit, mut dark) = (None, None);
+        let (mut named, mut lit, mut dark) = (None, None, None);
         for index in 0..16 {
             let Ok(file) = ioc::open_card(index) else {
                 continue;
@@ -370,10 +370,17 @@ impl Card {
             card.planes = planes;
             let connectors = card.connectors();
             // A PC with two GPUs: the card that has the monitor of this name.
-            if connectors.iter().any(|(_, name, _)| name == monitor.trim()) {
+            // Both cards can have an HDMI-A-1, so the one that is on wins.
+            let on = card.lit()?;
+            if on.iter().any(|(name, ..)| name == monitor.trim()) {
                 return Ok(card);
             }
-            if !card.lit()?.is_empty() {
+            if connectors
+                .iter()
+                .any(|(_, n, up)| *up && n == monitor.trim())
+            {
+                named.get_or_insert(card);
+            } else if !on.is_empty() {
                 if !by_name {
                     return Ok(card);
                 }
@@ -382,7 +389,10 @@ impl Card {
                 dark.get_or_insert(card);
             }
         }
-        lit.or(dark).ok_or_else(|| "no card with a monitor".into())
+        named
+            .or(lit)
+            .or(dark)
+            .ok_or_else(|| "no card with a monitor".into())
     }
 
     fn ioctl<T>(&self, request: libc::Ioctl, arg: &mut T, what: &str) -> Result<(), String> {
@@ -1051,6 +1061,7 @@ fn capture_loop(
         let Some((l, fb)) = on else {
             // The monitor is off. The consumer repeats the last frame.
             layout = None;
+            other_size = None;
             clock.sent = 0;
             std::thread::sleep(OFF_WAIT);
             continue;

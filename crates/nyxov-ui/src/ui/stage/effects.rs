@@ -199,6 +199,8 @@ impl Stage {
         ed.selected_censor = Some(ed.effects.censors.len() - 1);
         ed.record(before);
         self.sync_censor_hex_value = true;
+        // The crop shows in the picture again.
+        self.notify_part(LivePart::Picture, cx);
         cx.notify();
     }
 

@@ -253,7 +253,9 @@ fn main() -> ExitCode {
         }
         #[cfg(not(unix))]
         {
-            let args: Vec<_> = std::env::args_os().skip(1).collect();
+            // This start is no crash: `--after-crash` would wait 30 s for it.
+            let args = std::env::args_os().skip(1);
+            let args: Vec<_> = args.filter(|a| a != "--after-crash").collect();
             if let Err(e) = std::process::Command::new(nyxov_daemon::self_exe())
                 .args(args)
                 .spawn()

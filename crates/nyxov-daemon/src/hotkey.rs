@@ -296,7 +296,7 @@ pub fn start(
         // The portal cannot bind a mouse button. Without access to the
         // devices it still binds the other keys.
         let mouse = binds[0].hotkey.is_mouse();
-        if evdev && env("WAYLAND_DISPLAY") && mouse && evdev::can_read() {
+        if evdev && env("WAYLAND_DISPLAY") && mouse && evdev::can_read(&binds[0].hotkey) {
             fallback();
         } else if env("WAYLAND_DISPLAY") {
             portal::spawn(binds, info, configure.portal, fallback);
@@ -1230,11 +1230,18 @@ mod evdev {
         }
     }
 
-    /// The user may open the devices (group `input`).
-    pub fn can_read() -> bool {
+    /// The user may open a mouse with the button of `hotkey` (group `input`).
+    /// Every user may open a gamepad, that says nothing.
+    pub fn can_read(hotkey: &super::Hotkey) -> bool {
+        let Some(code) = hotkey.evdev_code().map(usize::from) else {
+            return false;
+        };
         std::fs::read_dir("/dev/input").is_ok_and(|dir| {
             dir.flatten().any(|e| {
-                e.file_name().to_string_lossy().starts_with("event")
+                let name = e.file_name();
+                let caps = std::path::Path::new("/sys/class/input").join(&name);
+                std::fs::read_to_string(caps.join("device/capabilities/key"))
+                    .is_ok_and(|c| has_key_bit(&c, code))
                     && std::fs::File::open(e.path()).is_ok()
             })
         })

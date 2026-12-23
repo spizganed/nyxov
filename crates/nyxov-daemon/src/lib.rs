@@ -413,14 +413,14 @@ struct Retained {
 }
 
 impl Inner {
-    /// True when the state wants a running pipeline. `pause_away`: a locked
-    /// or idle session pauses (see [`Daemon::pause_away`]).
-    fn wants_pipeline(&self, pause_away: bool, recording: bool) -> bool {
+    /// True when the state wants a running pipeline. A locked or idle session
+    /// pauses with `pause_when_locked`, but not while a recording runs.
+    fn wants_pipeline(&self, pause_when_locked: bool, recording: bool) -> bool {
         !self.paused
             && !self.sleeping
             && (self.wanted || recording)
             && !self.halted
-            && !(pause_away && self.away != 0)
+            && !(pause_when_locked && !recording && self.away != 0)
     }
 
     /// No start until the user resumes. The user hears of it after
@@ -758,8 +758,9 @@ impl Daemon {
 
     /// True when the state wants a running pipeline.
     fn should_run(&self) -> bool {
-        let (pause_away, recording) = (self.pause_away(), self.recording());
-        lock(&self.inner).wants_pipeline(pause_away, recording)
+        let recording = self.recording();
+        let when_locked = lock(&self.live).pause_when_locked;
+        lock(&self.inner).wants_pipeline(when_locked, recording)
             && !self.stop.load(Ordering::Relaxed)
     }
 
@@ -806,7 +807,6 @@ impl Daemon {
     pub fn reconcile(&self) {
         let _control = lock(&self.control);
         self.check_share_dialog();
-        let (pause_away, recording) = (self.pause_away(), self.recording());
         // A long pause must not hold a buffer that no clip can use. The drop
         // frees gigabytes or deletes files, so not under the lock.
         let stale = lock(&self.inner).take_stale(Instant::now(), self.max_age());
@@ -867,8 +867,13 @@ impl Daemon {
             g = lock(&self.inner);
             g.refresh_retained(&stopped, Instant::now());
         }
+        // Read now, without `inner`: a recording can start during the stop.
+        drop(g);
+        let recording = self.recording();
+        let when_locked = lock(&self.live).pause_when_locked;
+        let mut g = lock(&self.inner);
         let should_run =
-            g.wants_pipeline(pause_away, recording) && !self.stop.load(Ordering::Relaxed);
+            g.wants_pipeline(when_locked, recording) && !self.stop.load(Ordering::Relaxed);
         match (&g.pipeline, should_run) {
             (None, true) => {
                 let spec = match &self.spec {
@@ -1129,6 +1134,9 @@ impl Daemon {
         let s = self.status();
         if s.paused || s.halted {
             self.set_paused(false);
+        } else {
+            // Without an app of the list the capture starts only now.
+            self.wake_controller();
         }
         Ok(())
     }
@@ -1143,6 +1151,7 @@ impl Daemon {
         };
         rec.stop();
         lock(&self.recording).get_or_insert(rec);
+        self.wake_controller();
     }
 
     /// True while a recording runs.
@@ -2652,6 +2661,7 @@ mod tests {
         assert!(!locked.wants_pipeline(true, false));
         // The switch is off, or a recording runs.
         assert!(locked.wants_pipeline(false, false));
+        assert!(locked.wants_pipeline(true, true));
         // Every other reason to stop stays one after the unlock.
         for g in [
             Inner {

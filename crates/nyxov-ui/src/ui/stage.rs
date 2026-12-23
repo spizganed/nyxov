@@ -466,6 +466,7 @@ impl Stage {
         }
         self.fullscreen = on;
         self.scrub_hover = None;
+        self.scrubbing = false;
         self.fullscreen_seen = false;
         window.toggle_fullscreen();
         self.note_motion(cx);
@@ -487,6 +488,8 @@ impl Stage {
         } else if self.fullscreen_seen {
             self.fullscreen = false;
             self.scrub_hover = None;
+            // The bar that waits for the mouse button to go up is gone.
+            self.scrubbing = false;
         }
     }
 
