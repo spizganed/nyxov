@@ -421,6 +421,7 @@ impl NyxovApp {
         let shown = self.shown_cache.len();
         let (this, app, look) = (cx.entity(), cx.entity(), *look);
         Popover::new("filters-popover")
+            .rounded(size::RADIUS_LG)
             .anchor(Anchor::TopRight)
             .trigger(
                 Button::new("filters")
@@ -527,7 +528,7 @@ impl NyxovApp {
             let ix = facet as usize;
             h_flex()
                 .h(size::CHIP_H)
-                .rounded_full()
+                .rounded(size::RADIUS)
                 .border_1()
                 .border_color(look.c(|p| p.border))
                 .bg(look.c(|p| p.panel))
@@ -536,7 +537,7 @@ impl NyxovApp {
                     Button::new(("chip", ix))
                         .ghost()
                         .xsmall()
-                        .rounded_full()
+                        .rounded(size::RADIUS)
                         .icon(Icon::new(icon))
                         .tooltip(format!("{name}: {}", picked.join(", ")))
                         .accessibility_label(format!("{name}: {value}"))
@@ -561,7 +562,7 @@ impl NyxovApp {
                     Button::new((id, 1000usize))
                         .ghost()
                         .xsmall()
-                        .rounded_full()
+                        .rounded(size::RADIUS)
                         .icon(IconName::Close)
                         .tooltip(tf("Remove the filter: {0}", &[&name]))
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -594,6 +595,7 @@ impl NyxovApp {
         let look = *look;
         let down = SortKey::rows().iter().any(|(_, [a, _])| *a == current);
         let menu = Popover::new("sort-popover")
+            .rounded(size::RADIUS_LG)
             .anchor(Anchor::TopRight)
             .trigger(
                 Button::new("sort")
@@ -694,7 +696,7 @@ fn facet_pill(
             .h(size::CHIP_H)
             .max_w_full()
             .px(space::SM)
-            .rounded_full()
+            .rounded(size::RADIUS)
             .border_1()
             .border_color(Look::mix(look.c(|p| p.border), look.accent(), s))
             .bg(look.accent().opacity(s))

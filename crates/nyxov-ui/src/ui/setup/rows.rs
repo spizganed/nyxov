@@ -54,6 +54,7 @@ impl Setup {
         let (dismiss_id, hide_id) = (name("-dismiss"), name("-hide"));
         let this = setup.clone();
         let sign = Popover::new(name("-popover"))
+            .rounded(size::RADIUS_LG)
             .anchor(Anchor::TopRight)
             .trigger(
                 Button::new(name(""))

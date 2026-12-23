@@ -267,7 +267,7 @@ impl Stage {
                 .items_center()
                 .justify_between()
                 .overflow_hidden()
-                .rounded(size::RADIUS)
+                .rounded(size::RADIUS_SM)
                 .bg(bg)
                 .border_1()
                 .border_color(if on { bg } else { look.c(|p| p.border) })

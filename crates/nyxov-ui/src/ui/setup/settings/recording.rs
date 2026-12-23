@@ -407,6 +407,7 @@ impl Setup {
         let entity = setup.clone();
         let look_copy = *look;
         let picker = gpui_kit::component::popover::Popover::new("encoder-popover")
+            .rounded(size::RADIUS_LG)
             .anchor(gpui_kit::Anchor::TopRight)
             .trigger(
                 Button::new("encoder-picker")

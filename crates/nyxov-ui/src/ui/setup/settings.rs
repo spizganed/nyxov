@@ -498,6 +498,8 @@ impl Setup {
             .w(size::SETTINGS_NAV)
             .h_full()
             .py(space::SM)
+            .px(space::XS)
+            .gap(space::XXS)
             .bg(look.c(|p| p.panel))
             .border_r_1()
             .border_color(look.c(|p| p.border))
@@ -522,7 +524,7 @@ impl Setup {
                         .w_full()
                         .child(
                             button
-                                .rounded_none()
+                                .rounded(size::RADIUS)
                                 .bg(Look::mix(look.c(|p| p.panel), look.c(|p| p.selected), t))
                                 .text_color(fg)
                                 // The Button centres its label. A child that
@@ -541,9 +543,10 @@ impl Setup {
                             div()
                                 .absolute()
                                 .left_0()
-                                .top_0()
-                                .bottom_0()
+                                .top(size::RADIUS)
+                                .bottom(size::RADIUS)
                                 .w(size::NAV_ACCENT)
+                                .rounded_full()
                                 .bg(look.accent())
                                 .opacity(t),
                         )

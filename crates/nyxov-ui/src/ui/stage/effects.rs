@@ -576,6 +576,7 @@ impl Stage {
         let (open, look) = (self.speed_open, *look);
         let (this, stage) = (cx.entity(), cx.entity());
         Popover::new("speed-menu")
+            .rounded(size::RADIUS_LG)
             .anchor(Anchor::BottomRight)
             .trigger(
                 Button::new("speed")
@@ -863,7 +864,8 @@ impl Stage {
             .top(relative(ry))
             .w(relative(rw))
             .h(relative(rh))
-            .rounded(size::RADIUS)
+            // Nearly square: the censored area itself has square corners.
+            .rounded(px(2.0))
             .overflow_hidden()
             // Full screen only shows the boxes.
             .when(!self.fullscreen, |el| {
@@ -1229,7 +1231,7 @@ impl Stage {
                             let name = format!("#{:06X}", sw & 0xFFFFFF);
                             control(el, Role::RadioButton, name, is_cur, look)
                                 .size(SWATCH_PX)
-                                .rounded_full()
+                                .rounded(size::RADIUS_SM)
                                 .bg(color(sw))
                                 .border_1()
                                 .border_color(if is_cur {

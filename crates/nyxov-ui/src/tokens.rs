@@ -402,10 +402,12 @@ pub mod size {
     /// The close dialog: its buttons fit the longest translated choice
     /// (Italian, 52 characters), as button labels do not wrap.
     pub const DIALOG_W: Rems = rems(32.);
+    /// Corner radius of small marks: badges, swatches, a segment in its track.
+    pub const RADIUS_SM: Pixels = px(5.);
     /// Corner radius of controls.
-    pub const RADIUS: Pixels = px(4.);
-    /// Corner radius of popups.
-    pub const RADIUS_LG: Pixels = px(6.);
+    pub const RADIUS: Pixels = px(8.);
+    /// Corner radius of cards, panels and popups.
+    pub const RADIUS_LG: Pixels = px(14.);
     /// Focus ring width.
     pub const FOCUS: Pixels = px(2.);
     /// Smallest window.

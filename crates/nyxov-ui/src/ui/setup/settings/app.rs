@@ -568,7 +568,7 @@ impl Setup {
             let el = div().id(("accent", ix));
             control(el, Role::RadioButton, *hex, rgb == current, look)
                 .size(size::PILL_H)
-                .rounded_full()
+                .rounded(size::RADIUS)
                 .cursor_pointer()
                 .bg(tokens::color(rgb))
                 .border_2()
@@ -590,7 +590,7 @@ impl Setup {
                         .id("accent-preview")
                         .flex_shrink_0()
                         .size(size::ICON)
-                        .rounded_full()
+                        .rounded(size::RADIUS_SM)
                         .bg(tokens::color(current)),
                 )
                 .when_some(self.inputs.accent.clone(), |el, input| {
@@ -725,6 +725,7 @@ impl Setup {
             lang => lang.native_name().into(),
         };
         let picker = gpui_kit::component::popover::Popover::new("language-popover")
+            .rounded(size::RADIUS_LG)
             .anchor(gpui_kit::Anchor::TopRight)
             .trigger(
                 Button::new("language-picker")

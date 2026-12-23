@@ -4,6 +4,8 @@ use super::*;
 
 /// Thickness of the edge of a picked clip, over its hairline.
 const PICK_EDGE: Pixels = px(3.);
+/// The corners of a thumbnail lie inside the hairline of its card.
+const THUMB_RADIUS: Pixels = px(13.);
 
 impl NyxovApp {
     /// Keep `set` as the multi-selection. One clip is the plain selection.
@@ -690,8 +692,10 @@ impl NyxovApp {
                         .right(space::XS)
                         .gap(space::XXS)
                         .p(space::XXS)
-                        .rounded(size::RADIUS)
-                        .bg(look.c(|p| p.stage).opacity(0.78))
+                        .rounded(size::RADIUS + px(3.))
+                        // The panel colour: the icons have the text colour
+                        // of the theme, which is dark in the light theme.
+                        .bg(look.c(|p| p.panel).opacity(0.9))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child(
                             button(
@@ -845,6 +849,7 @@ fn quick_share_menu(
     let (this, app, look) = (app.clone(), app.clone(), *look);
     let mine = path.clone();
     Popover::new(("quick-share", id))
+        .rounded(size::RADIUS_LG)
         .anchor(Anchor::TopRight)
         .trigger(
             Button::new(("card-share", id))
@@ -968,6 +973,8 @@ fn card_thumb(
         .w_full()
         .h(px(height))
         .overflow_hidden()
+        // The clip of the card is square, so the picture rounds itself.
+        .rounded_t(THUMB_RADIUS)
         .bg(look.c(|p| p.stage))
         .flex()
         .items_center()
@@ -977,6 +984,7 @@ fn card_thumb(
             img(path)
                 .image_cache(cache)
                 .size_full()
+                .rounded_t(THUMB_RADIUS)
                 .object_fit(ObjectFit::Cover)
                 .with_fallback({
                     let color = look.c(|p| p.on_stage);
@@ -1012,7 +1020,7 @@ fn card_thumb(
             .bottom(space::XS)
             .right(space::XS)
             .px(space::XS)
-            .rounded(size::RADIUS)
+            .rounded(size::RADIUS_SM)
             .bg(look.c(|p| p.stage).opacity(0.78))
             .font_features(crate::fonts::tnum())
             .text_size(text::DETAIL)

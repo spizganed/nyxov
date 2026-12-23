@@ -672,7 +672,7 @@ impl Stage {
                             div()
                                 .id("plan-badge")
                                 .px(space::SM)
-                                .rounded_full()
+                                .rounded(size::RADIUS_SM)
                                 .bg(look.c(|p| p.pressed))
                                 .text_size(text::DETAIL)
                                 .text_color(look.c(|p| p.text))

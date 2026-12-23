@@ -314,6 +314,7 @@ pub fn segmented(
             choice(Button::new((id, ix)).small(), on, disabled, &look)
                 // The thumb is the selected segment's own fill and edge, so it
                 // always matches the segment, whatever width the grid gave it.
+                .rounded(size::RADIUS_SM)
                 .border_1()
                 .border_color(thumb.opacity(t))
                 .bg(thumb.opacity(t))
@@ -914,15 +915,14 @@ impl Toast {
             )
             .test_support();
         // The accent edge: GPUI draws one border colour, so the left edge
-        // is a bar of its own over the border.
+        // is a bar of its own over the straight part of the border.
         let card = div().relative().child(card).child(
             div()
                 .absolute()
                 .left_0()
-                .top_0()
-                .bottom_0()
+                .top(size::RADIUS)
+                .bottom(size::RADIUS)
                 .w(size::ACCENT_EDGE)
-                .rounded_l(size::RADIUS)
                 .bg(edge),
         );
         let card = if self.leaving {
