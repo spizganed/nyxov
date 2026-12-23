@@ -219,7 +219,7 @@ If it has none, set `evdev = true` under `[hotkey]` in `config.toml` and join th
 
 ## Direct capture
 
-Linux with Wayland only, off by default (not tested yet). Nyxov then takes the picture straight from the screen, without the screen share of the desktop.
+Linux with Wayland only, off by default. Nyxov then takes the picture straight from the screen, without the screen share of the desktop and its dialog. The cost in games is the same. Tested with KDE Plasma on NVIDIA. Other desktops, AMD and Intel: not tested yet.
 
 > **Direct capture lets programs you run read your screen without asking. It also records windows that hide from screen sharing. Turn it on only if you accept that.**
 
@@ -233,7 +233,7 @@ Settings and `nyxov doctor` show if Nyxov records directly, or through the porta
 
 - the screen is locked, or the desktop does not say if it is
 - another user or terminal is on the screen
-- the monitor is in HDR mode or rotated
+- the monitor is in HDR mode or rotated (not tested yet)
 - KDE Night Light is on
 - the desktop uses overlay planes, or the picture does not fill the monitor
 - several monitors are on and `capture.monitor` names none

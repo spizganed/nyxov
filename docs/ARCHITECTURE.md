@@ -156,7 +156,7 @@ With a DMA-BUF format, the stream also asks for explicit sync when a DRM render 
 
 ### Direct capture
 
-`direct_capture` (Linux, Wayland, off by default, not tested yet) reads the scanout buffer of the monitor through KMS (`nyxov-capture/src/kms.rs`). The daemon finds the planes and polls the framebuffer id without any right. The helper `nyxov-kms` hands over the buffers.
+`direct_capture` (Linux, Wayland, off by default; tested on KDE with NVIDIA) reads the scanout buffer of the monitor through KMS (`nyxov-capture/src/kms.rs`). The daemon finds the planes and polls the framebuffer id without any right. The helper `nyxov-kms` hands over the buffers.
 
 **Helper.** The daemon starts `/usr/local/libexec/nyxov-kms` with one end of a socket pair as fd 0.
 
