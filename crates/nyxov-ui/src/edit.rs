@@ -117,6 +117,41 @@ pub fn apply_rect_drag(
     (x, y, w, h)
 }
 
+/// Like [`apply_rect_drag`], but `orig` stays in `room` (the crop), where it
+/// can be seen. A part of it that is outside at the start can stay there, so
+/// a press never makes the box jump.
+pub fn apply_room_drag(
+    orig: (f32, f32, f32, f32),
+    handle: RectHandle,
+    dx: f32,
+    dy: f32,
+    min_size: f32,
+    room: CropRect,
+) -> (f32, f32, f32, f32) {
+    let (left, top) = (room.x.min(orig.0), room.y.min(orig.1));
+    let w = (room.x + room.w).max(orig.0 + orig.2) - left;
+    let h = (room.y + room.h).max(orig.1 + orig.3) - top;
+    let inner = (
+        (orig.0 - left) / w,
+        (orig.1 - top) / h,
+        orig.2 / w,
+        orig.3 / h,
+    );
+    // One least size for both axes: the larger one holds for each.
+    let least = (min_size / w.min(h)).min(1.0);
+    let r = apply_rect_drag(inner, handle, dx / w, dy / h, least);
+    (left + r.0 * w, top + r.1 * h, r.2 * w, r.3 * h)
+}
+
+/// A box for the whole picture at the same place of `room` (the crop).
+pub fn into_room(rect: (f32, f32, f32, f32), room: CropRect) -> (f32, f32, f32, f32) {
+    let w = (rect.2 * room.w).max(MIN_EFFECT_SIZE).min(room.w);
+    let h = (rect.3 * room.h).max(MIN_EFFECT_SIZE).min(room.h);
+    let x = room.x + (rect.0 * room.w).min(room.w - w).max(0.0);
+    let y = room.y + (rect.1 * room.h).min(room.h - h).max(0.0);
+    (x, y, w, h)
+}
+
 /// Like [`apply_rect_drag`], and the box keeps `shape` (its normalized width
 /// divided by its height). The side or the corner across the grip stays.
 pub fn apply_shape_drag(
@@ -1465,6 +1500,29 @@ mod tests {
         assert!((tl.1 - 0.40).abs() < 1e-6);
         assert!(((tl.0 + tl.2) - (orig.0 + orig.2)).abs() < 1e-6);
         assert!(((tl.1 + tl.3) - (orig.1 + orig.3)).abs() < 1e-6);
+
+        // In a crop the box stays where it can be seen.
+        let room = CropRect {
+            x: 0.6,
+            y: 0.0,
+            w: 0.3,
+            h: 1.0,
+        };
+        let close = |a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)| {
+            let d = [a.0 - b.0, a.1 - b.1, a.2 - b.2, a.3 - b.3];
+            assert!(d.iter().all(|d| d.abs() < 1e-5), "{a:?} {b:?}");
+        };
+        let new = into_room(orig, room);
+        close(new, (0.705, 0.35, 0.09, 0.20));
+        let drag =
+            |from, dx, dy| apply_room_drag(from, RectHandle::Move, dx, dy, MIN_EFFECT_SIZE, room);
+        close(drag(new, -1.0, 1.0), (0.6, 0.80, 0.09, 0.20));
+        close(drag(new, 1.0, -1.0), (0.81, 0.0, 0.09, 0.20));
+        // Partly outside: no jump, and no further out.
+        let half = (0.55, 0.4, 0.1, 0.2);
+        close(drag(half, 0.0, 0.0), half);
+        close(drag(half, -0.3, 0.0), half);
+        close(drag(half, 0.1, 0.0), (0.65, 0.4, 0.1, 0.2));
 
         // One side moves alone.
         let right = apply_rect_drag(orig, RectHandle::Right, 0.1, 0.4, MIN_EFFECT_SIZE);

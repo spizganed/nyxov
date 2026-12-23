@@ -1380,6 +1380,75 @@ async fn x_removes_the_active_part_and_keys_rest_behind_a_dialog(cx: &mut TestAp
     assert_eq!(parts(cx), 2);
 }
 
+/// With a tall crop a new box is inside it, a drag keeps it there, and a box
+/// that a later crop hides can be brought back.
+#[gpui_kit::test]
+async fn a_censor_box_stays_in_the_crop(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    video_clip(&dir.path().join("clip.mkv"), 3);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
+    let stage = cx.update(|cx| app.read(cx).stage().clone());
+    let look = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let e = stage.read(cx).effects().unwrap().clone();
+            (e.crop.unwrap(), e.censors[0].clone())
+        })
+    };
+    let inside = |cx: &mut TestAppContext| {
+        let (crop, c) = look(cx);
+        let ok = c.x >= crop.x - 1e-4
+            && c.x + c.w <= crop.x + crop.w + 1e-4
+            && c.y >= crop.y - 1e-4
+            && c.y + c.h <= crop.y + crop.h + 1e-4;
+        assert!(ok, "{crop:?} {c:?}");
+    };
+    let drag = |id: gpui_kit::ElementId, dx: f32, cx: &mut TestAppContext| {
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let from = window.find(id).bounds().center();
+            window.drag(from, gpui_kit::point(from.x + px(dx), from.y), cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    let click = |id: gpui_kit::ElementId, cx: &mut TestAppContext| {
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            window.click(id, cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    // 9:16 at the right side of the picture.
+    click(("crop-shape", 2usize).into(), cx);
+    drag("crop-rect".into(), 2000., cx);
+    click("crop-toggle-btn".into(), cx);
+    click("censor-add".into(), cx);
+    inside(cx);
+    for dx in [-900., 900.] {
+        drag(("censor-box", 0usize).into(), dx, cx);
+        inside(cx);
+    }
+    // The crop goes to the other side: the box is not in it.
+    click("crop-toggle-btn".into(), cx);
+    drag("crop-rect".into(), -2000., cx);
+    click("crop-toggle-btn".into(), cx);
+    let (crop, c) = look(cx);
+    assert!(c.x > crop.x + crop.w);
+    click("censor-fetch".into(), cx);
+    inside(cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("censor-fetch").is_none());
+    })
+    .unwrap();
+}
+
 #[gpui_kit::test]
 async fn ctrl_z_takes_back_speed_censor_and_crop_edits(cx: &mut TestAppContext) {
     use nyxov_core::effects::{CensorStyle, VideoEffects};

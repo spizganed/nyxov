@@ -130,6 +130,26 @@ fn active_censor_rgb(style: CensorStyle) -> Option<u32> {
     }
 }
 
+/// What the clip shows: the crop, or the whole picture.
+fn room_of(crop: Option<CropRect>) -> CropRect {
+    crop.filter(|c| !c.is_full_frame()).unwrap_or(CropRect {
+        x: 0.0,
+        y: 0.0,
+        w: 1.0,
+        h: 1.0,
+    })
+}
+
+/// Put a box for the whole picture at the same place of `room`.
+fn place(c: &mut CensorRegion, room: CropRect) {
+    (c.x, c.y, c.w, c.h) = edit::into_room((c.x, c.y, c.w, c.h), room);
+}
+
+/// Nothing of the box is in the crop.
+fn is_outside(c: &CensorRegion, room: CropRect) -> bool {
+    c.x >= room.x + room.w || c.x + c.w <= room.x || c.y >= room.y + room.h || c.y + c.h <= room.y
+}
+
 impl Stage {
     /// Current playback speed multiplier (`1.0` when no editor or default).
     pub fn speed(&self) -> f32 {
@@ -153,9 +173,6 @@ impl Stage {
         let Some(ed) = &self.editor else {
             return Vec::new();
         };
-        if ed.crop_editing && !self.fullscreen {
-            return Vec::new();
-        }
         let now = duration_to_ns(self.position);
         (ed.effects.censors.iter())
             .filter(|c| c.style == CensorStyle::Blur && c.is_active(now))
@@ -215,16 +232,37 @@ impl Stage {
         };
         let before = ed.state();
         ed.crop_editing = false;
+        let room = room_of(ed.effects.crop);
         let mut region = edit::new_censor_at(pos, dur);
         // Not exactly over the last one.
         let shift = (ed.effects.censors.len() % 5) as f32 * 0.05;
         region.x += shift;
         region.y += shift;
+        place(&mut region, room);
         ed.effects.censors.push(region);
         ed.selected_censor = Some(ed.effects.censors.len() - 1);
         ed.record(before);
         self.sync_censor_hex_value = true;
         // The crop shows in the picture again.
+        self.notify_part(LivePart::Picture, cx);
+        cx.notify();
+    }
+
+    /// Bring a box that the crop hides to the middle of what shows.
+    fn fetch_censor(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(ed) = self.editable() else {
+            return;
+        };
+        let before = ed.state();
+        let room = room_of(ed.effects.crop);
+        let Some(c) = ed.effects.censors.get_mut(ix) else {
+            return;
+        };
+        let (w, h) = (c.w.min(room.w), c.h.min(room.h));
+        c.x = room.x + (room.w - w) / 2.0;
+        c.y = room.y + (room.h - h) / 2.0;
+        (c.w, c.h) = (w, h);
+        ed.record(before);
         self.notify_part(LivePart::Picture, cx);
         cx.notify();
     }
@@ -262,8 +300,16 @@ impl Stage {
             return;
         };
         let before = ed.state();
-        copy.x = (copy.x + 0.04).min(1.0 - copy.w).max(0.0);
-        copy.y = (copy.y + 0.04).min(1.0 - copy.h).max(0.0);
+        let from = (copy.x, copy.y, copy.w, copy.h);
+        let room = room_of(ed.effects.crop);
+        (copy.x, copy.y, copy.w, copy.h) = edit::apply_room_drag(
+            from,
+            RectHandle::Move,
+            0.04 * room.w,
+            0.04 * room.h,
+            MIN_EFFECT_SIZE,
+            room,
+        );
         ed.effects.censors.push(copy);
         ed.selected_censor = Some(ed.effects.censors.len() - 1);
         ed.record(before);
@@ -539,7 +585,9 @@ impl Stage {
                 let h = bounds.size.height.as_f32().max(1.0);
                 let dx = (pos.x - press.x).as_f32() / w;
                 let dy = (pos.y - press.y).as_f32() / h;
-                let (x, y, rw, rh) = edit::apply_rect_drag(orig, handle, dx, dy, MIN_EFFECT_SIZE);
+                let room = room_of(ed.effects.crop);
+                let (x, y, rw, rh) =
+                    edit::apply_room_drag(orig, handle, dx, dy, MIN_EFFECT_SIZE, room);
                 if let Some(c) = ed.effects.censors.get_mut(index) {
                     c.x = x;
                     c.y = y;
@@ -809,10 +857,12 @@ impl Stage {
             });
 
         // Censor boxes.
-        if has_censors && !crop_editing {
+        // While the crop frame is open they only show, so the crop can be
+        // placed around them.
+        if has_censors {
             let pts_ns = duration_to_ns(self.position);
             for (ix, region) in ed.effects.censors.iter().enumerate() {
-                let is_sel = ed.selected_censor == Some(ix) && !self.fullscreen;
+                let is_sel = ed.selected_censor == Some(ix) && !self.fullscreen && !crop_editing;
                 let active = region.is_active(pts_ns);
                 if !active && (!is_sel || self.playing) {
                     continue;
@@ -873,6 +923,7 @@ impl Stage {
         };
         let orig = (region.x, region.y, region.w, region.h);
         let accent = look.accent();
+        let cropping = self.editor.as_ref().is_some_and(|e| e.crop_editing);
 
         let body = div()
             .id(("censor-box", ix))
@@ -884,8 +935,8 @@ impl Stage {
             // Nearly square: the censored area itself has square corners.
             .rounded(px(2.0))
             .overflow_hidden()
-            // Full screen only shows the boxes.
-            .when(!self.fullscreen, |el| {
+            // Full screen and the crop frame only show the boxes.
+            .when(!self.fullscreen && !cropping, |el| {
                 el.cursor(CursorStyle::OpenHand).on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
@@ -1178,6 +1229,22 @@ impl Stage {
         let options = v_flex()
             .gap(space::SM)
             .child(v_flex().gap(space::XS).children(boxes))
+            .children(is_outside(region, room_of(ed.effects.crop)).then(|| {
+                let line = h_flex()
+                    .gap(space::SM)
+                    .justify_between()
+                    .child(note(t("This box is outside the crop."), look))
+                    .child(
+                        Button::new("censor-fetch")
+                            .outline()
+                            .xsmall()
+                            .label(t("Move it here"))
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.fetch_censor(sel_ix, cx)),
+                            ),
+                    );
+                enter(line, "censor-outside-in", cx.reduce_motion())
+            }))
             // Style toggle: Blur / Color / Tape
             .child(
                 h_flex()
