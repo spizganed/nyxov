@@ -14,4 +14,5 @@ credentials*.json
 /.mtty/
 /packaging/linux/.Packager-appimage.toml
 /site/faq.html
+/site/install.html
 __pycache__/

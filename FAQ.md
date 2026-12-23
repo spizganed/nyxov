@@ -22,7 +22,7 @@ Something broken? Look in [known issues](KNOWN_ISSUES.md) first.
 
 Run the installer, play, and press `Alt+F10` when something good happens.
 
-1. Download [`nyxov-windows-x64-setup.exe`](https://github.com/spizganed/nyxov/releases/latest/download/nyxov-windows-x64-setup.exe) and run it. It installs for your user only and needs no admin rights. No installer wanted? Unzip the [portable version](https://github.com/spizganed/nyxov/releases/latest/download/nyxov-windows-x64-portable.zip) and start `nyxov-ui.exe`.
+1. Download [`nyxov-windows-x64-setup.exe`](https://github.com/spizganed/nyxov/releases/latest/download/nyxov-windows-x64-setup.exe) and run it. It installs for your user only and needs no admin rights. Because the installer is not signed, Windows may show "Windows protected your PC": click **More info**, then **Run anyway**, or verify the file against [`SHA256SUMS`](https://github.com/spizganed/nyxov/releases/latest/download/SHA256SUMS). No installer wanted? Unzip the [portable version](https://github.com/spizganed/nyxov/releases/latest/download/nyxov-windows-x64-portable.zip) and start `nyxov-ui.exe`.
 2. The setup asks for language, theme, capture, audio, GPU, save key and startup. After that Nyxov sits in the tray.
 3. Your clips are in `Videos\Nyxov` and in the Nyxov window.
 
@@ -39,7 +39,7 @@ Run the AppImage, play, and press `Alt+F10` (`Alt+F9` on GNOME) when something g
 chmod +x nyxov-*.AppImage && ./nyxov-*.AppImage
 ```
 
-Prefer a `.deb`, `.rpm` or Arch `PKGBUILD`? See [Install](README.md#install).
+Prefer a `.deb`, `.rpm` or Arch `PKGBUILD`? See the [install guide](docs/INSTALL.md). For Wayland, X11 and desktop setup details, see the [Linux guide](https://spizganed.github.io/nyxov/linux.html).
 
 ### Where are my clips?
 
@@ -230,18 +230,18 @@ Yes. Trim the clip to 15 seconds or less, open **Save & Share** and pick **GIF**
 
 ### Does it slow my game?
 
-A little. In our Counter-Strike 2 test it cost about 6 to 9 % of the frames per second.
+A little. In our Counter-Strike 2 test it cost about 6 to 8 % of the frames per second.
 
 | System | Recorder | FPS cost | CPU (of one core) | Memory |
 | --- | --- | ---: | ---: | ---: |
-| Windows 11 | **Nyxov** | -8.7 % | 4-5 % | 472 MB |
-| Windows 11 | OBS Studio 33 | -9.2 % | 12 % | 544 MB |
+| Windows 11 | **Nyxov** (0.3 pre-release) | -8.0 % | 5 % | 364 MB |
+| Windows 11 | OBS Studio 33 | -8.3 % | 11 % | 488 MB |
 | Linux (KDE, Wayland) | **Nyxov** 0.3.0 | -5.6 % | 4 % | 365 MB |
 | Linux (KDE, Wayland) | GPU Screen Recorder 6.2 | -3.8 % | 8 % | 329 MB |
 | Linux (KDE, Wayland) | OBS Studio 33 | -12.6 % | 39 % | 503 MB |
 
 - All ran in the tray with the same settings. A difference under 1 % is a tie.
-- On Windows the open Nyxov window adds about 120 MB. Close it and that is gone.
+- On Windows the open Nyxov window adds about 70 MB. Close it and that is gone.
 - Saving a clip while you play costs no measurable FPS.
 - Recording at 165 fps [costs about twice as much](KNOWN_ISSUES.md#recording) as 60 fps.
 
@@ -262,7 +262,7 @@ All five on Windows, in Counter-Strike 2, in the tray, at about the same bit rat
 | Medal.tv | -13.6 % | 20 % | 1165 MB | 264 MB |
 
 - The NVIDIA App costs about 1 % less FPS than Nyxov. It records H.264 on our card, the others except GG record HEVC.
-- Settings, open windows and clips: [benchmarks](docs/BENCHMARKS.md#five-recorders-windows-11-cs2).
+- Side-by-side feature table and Linux numbers: [comparison](https://spizganed.github.io/nyxov/compare.html) and [site benchmarks](https://spizganed.github.io/nyxov/#benchmarks). Full raw data: [benchmarks](docs/BENCHMARKS.md#five-recorders-windows-11-cs2).
 
 ### What is the NVIDIA profile file Nyxov writes on Linux?
 
@@ -301,7 +301,7 @@ Most current ones should work. You need glibc 2.36 and PipeWire 0.3.65 or newer,
 - **Tested in a virtual machine:** Ubuntu 24.04 with GNOME 46 and Ubuntu 26.04 with GNOME 50.
 - **Other desktops:** not tested yet. Tell us how it goes.
 
-On Arch and CachyOS, use the AppImage or the `nyxov.PKGBUILD`. For other distros see [Install](README.md#install).
+On Arch and CachyOS, use the AppImage or the `nyxov.PKGBUILD`. For other distros see the [install guide](docs/INSTALL.md), and for Wayland/X11 setup see the [Linux guide](https://spizganed.github.io/nyxov/linux.html).
 
 ### How does Nyxov work on Windows?
 

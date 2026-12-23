@@ -36,6 +36,8 @@ It stays out of your game: no injection, no hooks.
 
 Saving the last minute is a small job. Most apps that do it want a lot in return.
 
+- **A gigabyte of memory, just waiting in the tray.** We measured SteelSeries GG at 1213 MB in 7 processes and Medal at 1165 MB in 8. Nyxov: 364 MB in one.
+- **Connections you did not ask for.** During the same game Medal talked to 81 internet addresses, SteelSeries GG to 7, the NVIDIA App to 6. Nyxov: none in that test.
 - **An account before the first clip.** [Medal](https://medal.tv/auto-clipping) records nothing until you sign in, and the [SteelSeries guide](https://steelseries.com/blog/how-to-record-your-screen-desktop-862) starts with a login too.
 - **Paying to get rid of things.** Free Medal [shows ads and adds a watermark](https://support.medal.tv/support/solutions/articles/48001218475-medal-premium-faq). To download your own clip without it, you watch an ad or pay. Recording your desktop is free, [uploading that clip is not](https://support.medal.tv/support/solutions/articles/48001157616-how-to-choose-your-recording-method).
 - **Your clips as AI training data.** Medal's [privacy policy](https://medal.tv/privacy) covers that, unless you opt out.
@@ -43,13 +45,13 @@ Saving the last minute is a small job. Most apps that do it want a lot in return
 
 So Nyxov has no account, no ads, no watermark and no paid tier. Clips are normal files on your disk, and Linux and Windows get the same care.
 
-It is also as light as we can make it. We use the newest tools and each system's own way to capture, keep the video on the graphics card, and measure what we change. What does not help goes out again, and we [write that down too](docs/OPTIMIZATIONS.md#tried-and-dropped). When we [compare with OBS](#benchmarks), it is the same PC, the same game and the same settings, and a tie is called a tie.
+It is also as light as we can make it, without leaving features out. We use the newest tools and each system's own way to capture, keep the video on the graphics card, and measure what we change. What does not help goes out again, and we [write that down too](docs/OPTIMIZATIONS.md#tried-and-dropped). When we [compare with others](#benchmarks), it is the same PC, the same game and the same settings, and a tie is called a tie.
 
 ## Install
 
 | System | Download | Then |
 | --- | --- | --- |
-| **Windows 11** | [Installer](https://github.com/spizganed/nyxov/releases/latest/download/nyxov-windows-x64-setup.exe) | Run it. No admin rights needed. |
+| **Windows 11** | [Installer](https://github.com/spizganed/nyxov/releases/latest/download/nyxov-windows-x64-setup.exe) | Run it. No admin rights needed. If Windows says "Windows protected your PC", click **More info**, then **Run anyway**: the installer is not signed. |
 | **Windows 11, portable** | [Zip](https://github.com/spizganed/nyxov/releases/latest/download/nyxov-windows-x64-portable.zip) | Unzip it, start `nyxov-ui.exe`. No installer. |
 | **Any Linux** | [AppImage](https://github.com/spizganed/nyxov/releases/latest/download/nyxov-x86_64.AppImage) | `chmod +x nyxov-*.AppImage && ./nyxov-*.AppImage` |
 | **Debian 12+, Ubuntu 24.04+, Mint 22** | [.deb](https://github.com/spizganed/nyxov/releases/latest/download/nyxov_amd64.deb) | `sudo apt install ./nyxov_amd64.deb` |
@@ -120,11 +122,6 @@ Recording is never free. This is what it costs in Counter-Strike 2, with every a
 | GPU Screen Recorder | 3.8 % | 8 % | 329 MB | 169 MB |
 | OBS Studio | 12.6 % | 39 % | 503 MB | 284 MB |
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/media/charts/recorder-cpu-dark.svg">
-  <img src="docs/media/charts/recorder-cpu-light.svg" alt="CPU use of the recorder: on Linux Nyxov 4 %, GPU Screen Recorder 8 %, OBS 39 %. On Windows 11 Nyxov 5 %, NVIDIA App 9 %, OBS 11 %, SteelSeries GG 11 %, Medal 20 %." width="720">
-</picture>
-
 One PC (Ryzen 5 5600X, RTX 2060, 1080p). Windows: a pre-release build of Nyxov 0.3, all apps at 25 Mbit/s (SteelSeries GG at 21, it has no such setting). The NVIDIA App loses about 1 % less FPS than Nyxov, OBS and Nyxov are a tie. Linux: Nyxov 0.3.0, KDE Plasma on Wayland, the same settings. GPU Screen Recorder loses about 2 % less FPS than Nyxov, partly because it reads the screen from the kernel with extra rights; Nyxov asks the desktop. The Windows apps do not run there.
 
 [All numbers and how we measure](docs/BENCHMARKS.md) · [What we optimized, and what did not work](docs/OPTIMIZATIONS.md)
@@ -184,6 +181,7 @@ Stop Nyxov, delete the AppImage, then these files:
 
 - **Found a bug?** Settings > System & About > **Copy report**, then paste it into an [issue](https://github.com/spizganed/nyxov/issues). It hides your home path and user name.
 - **Have an AMD or Intel card?** A report from you helps the most right now.
+- **Have an idea?** [Tell us](https://github.com/spizganed/nyxov/issues/new/choose). Every idea is public and gets an answer.
 - **Want to code?** Start with [contributing](CONTRIBUTING.md), [how it works](docs/TECH.md), [building](docs/BUILD.md) and the [architecture](docs/ARCHITECTURE.md). Ideas to make it faster: [help wanted](docs/OPTIMIZATIONS.md#help-wanted).
 - **Security problem?** See [SECURITY.md](SECURITY.md).
 - **Like it?** [Ko-fi](https://ko-fi.com/spizganed) keeps it going. Nyxov stays free either way.
