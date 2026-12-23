@@ -348,7 +348,13 @@ impl Setup {
         global
     }
 
-    pub(super) fn app_keys(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// `columns`: two in a wide card, one when the card has half the page.
+    pub(super) fn app_keys(
+        &self,
+        columns: u16,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         // A fixed key, never changed: the empty reset slot keeps its keycap
         // on the same right edge as the rebindable ones.
         let mute = self.with_revert(keycap("Alt+1..9", look), "mute-track", false, |_, _| {}, cx);
@@ -361,7 +367,7 @@ impl Setup {
                 .id("app-shortcuts")
                 .w_full()
                 .grid()
-                .grid_cols(2)
+                .grid_cols(columns)
                 .gap_x(space::MD)
                 .gap_y(space::SM)
                 .children(shortcuts)

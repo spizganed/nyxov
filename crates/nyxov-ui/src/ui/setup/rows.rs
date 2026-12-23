@@ -329,7 +329,7 @@ impl Setup {
             },
             cx,
         );
-        setting_row(
+        setting_block(
             crate::i18n::t("Clip folder"),
             Some(
                 crate::i18n::t("~ means your home folder. Nyxov makes the folder when it saves.")
@@ -380,7 +380,7 @@ impl Setup {
         let volume = self.draft.cue_volume;
         let control = v_flex()
             .max_w_full()
-            .items_end()
+            .items_start()
             .gap(space::SM)
             .child(
                 h_flex().max_w_full().gap(space::MD).child(picker).child(
@@ -435,7 +435,7 @@ impl Setup {
             },
             cx,
         );
-        setting_row(t("Save sound"), None, control, look).into_any_element()
+        setting_block(t("Save sound"), None, control, look).into_any_element()
     }
 
     pub(super) fn container_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {

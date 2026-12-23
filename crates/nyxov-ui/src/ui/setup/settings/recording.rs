@@ -506,6 +506,7 @@ impl Setup {
             .id("advanced")
             .w_full()
             .gap(space::MD)
+            .items_start()
             .child(
                 Button::new("advanced-toggle")
                     .ghost()
@@ -539,6 +540,7 @@ impl Setup {
             rows.push(self.nvidia_p0_row(look, cx));
         }
         rows.push(drawer.into_any_element());
+        rows.extend(self.troubleshooting_rows(look, cx));
         rows
     }
 

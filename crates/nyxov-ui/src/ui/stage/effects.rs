@@ -474,7 +474,7 @@ impl Stage {
                         .label(edit::format_speed(preset))
                         .disabled(!self.is_ready())
                         .selected(is_cur)
-                        .when(is_cur, |b| b.text_color(look.accent()))
+                        .when(is_cur, |b| b.bg(look.accent()).text_color(look.on_accent()))
                         .on_click(cx.listener(move |this, _, _, cx| this.set_speed(preset, cx)))
                 })),
         )

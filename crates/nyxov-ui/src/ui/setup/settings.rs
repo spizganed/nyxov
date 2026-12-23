@@ -120,7 +120,9 @@ impl Setup {
         Button::new(id)
             .ghost()
             .small()
+            .icon(Icon::new(Lucide::CircleQuestionMark))
             .label(t("More"))
+            .text_color(Look::global(cx).c(|p| p.text_muted))
             .tooltip(url)
             .on_click(cx.listener(move |_, _, _, cx| cx.open_url(url)))
     }
@@ -219,13 +221,19 @@ impl Setup {
     /// Which cards of `category` go to the right when there are two columns.
     fn right_cards(category: Category) -> &'static [usize] {
         match category {
-            Category::Capture => &[1, 3],
+            Category::Audio => &[1, 2],
             _ => &[1],
         }
     }
 
     /// The cards of `category`, top to bottom.
-    fn sections(&self, category: Category, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn sections(
+        &self,
+        category: Category,
+        wide: bool,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         match category {
             Category::Capture => vec![
                 card(
@@ -249,25 +257,13 @@ impl Setup {
                     self.gpu_rows(look, cx),
                     look,
                 ),
-                card(
-                    "troubleshooting-card",
-                    Lucide::Wrench,
-                    t("Troubleshooting"),
-                    self.troubleshooting_rows(look, cx),
-                    look,
-                ),
             ],
             Category::Audio => vec![
                 card(
                     "tracks-card",
                     Lucide::AudioLines,
                     t("Audio Tracks"),
-                    vec![
-                        self.audio_preset_row(look, cx),
-                        self.split_row(look, cx),
-                        self.playing_now(look, cx),
-                        self.exclude_apps_row(look, cx),
-                    ],
+                    vec![self.audio_preset_row(look, cx), self.split_row(look, cx)],
                     look,
                 ),
                 card(
@@ -279,6 +275,13 @@ impl Setup {
                         self.mic_noise_suppression_row(look, cx),
                         self.mic_row(look, cx),
                     ],
+                    look,
+                ),
+                card(
+                    "apps-card",
+                    Lucide::Headset,
+                    t("Apps"),
+                    vec![self.playing_now(look, cx), self.exclude_apps_row(look, cx)],
                     look,
                 ),
             ],
@@ -315,7 +318,7 @@ impl Setup {
                     "app-keys-card",
                     Lucide::Command,
                     t("In-App Shortcuts"),
-                    self.app_keys(look, cx),
+                    self.app_keys(if wide { 1 } else { 2 }, look, cx),
                     look,
                 ),
             ],
@@ -324,7 +327,11 @@ impl Setup {
                     "notify-card",
                     Lucide::BellRing,
                     t("Notifications"),
-                    self.notify_rows(look, cx),
+                    {
+                        let mut rows = self.notify_rows(look, cx);
+                        rows.extend(self.overlay_rows(look, cx));
+                        rows
+                    },
                     look,
                 ),
                 card(
@@ -332,13 +339,6 @@ impl Setup {
                     Icon::empty().path(VOLUME_ON),
                     t("Sound Cues"),
                     vec![self.sound_row(look, cx), self.key_cue_row(look, cx)],
-                    look,
-                ),
-                card(
-                    "overlay-card",
-                    Lucide::PictureInPicture2,
-                    t("On-screen note"),
-                    self.overlay_rows(look, cx),
                     look,
                 ),
             ],
@@ -516,7 +516,7 @@ impl Setup {
         let rem = window.rem_size();
         let room = window.viewport_size().width - size::SETTINGS_NAV.to_pixels(rem);
         let wide = room >= size::SETTINGS_TWO_W.to_pixels(rem);
-        let cards = self.sections(category, look, cx);
+        let cards = self.sections(category, wide, look, cx);
         let page = div()
             .id(("settings-page", category as usize))
             .w_full()

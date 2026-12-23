@@ -87,7 +87,6 @@ impl Setup {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .truncate()
                             .text_size(text::DETAIL)
                             .text_color(look.c(|p| p.text_muted))
                             .child(desc),

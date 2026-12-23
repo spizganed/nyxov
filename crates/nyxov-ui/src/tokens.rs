@@ -170,7 +170,7 @@ impl ThemeName {
             Self::Oled => Palette {
                 canvas: 0x000000,
                 panel: 0x101013,
-                border: 0x3A3A42,
+                border: 0x4A4A54,
                 text: 0xFAFAFA,
                 text_muted: 0xC2C2CA,
                 hover: 0x1F1F25,
@@ -188,13 +188,13 @@ impl ThemeName {
                 focus: 0xFAFAFA,
                 stage: 0x000000,
                 on_stage: ON_STAGE,
-                tick: 0x3A3A41,
+                tick: 0x4A4A54,
             },
             // Discord-style grey.
             Self::Dark => Palette {
                 canvas: 0x303237,
                 panel: 0x2B2D31,
-                border: 0x3F4147,
+                border: 0x50535B,
                 text: 0xF2F3F5,
                 text_muted: 0xB5BAC1,
                 hover: 0x393C41,
@@ -885,7 +885,7 @@ mod tests {
         let oled = ThemeName::Oled.palette();
         assert_eq!(
             (oled.canvas, oled.panel, oled.hover, oled.border),
-            (0x000000, 0x101013, 0x1F1F25, 0x3A3A42)
+            (0x000000, 0x101013, 0x1F1F25, 0x4A4A54)
         );
         assert_eq!(oled.signal, DEFAULT_ACCENT);
         assert_eq!(ThemeName::default(), ThemeName::Oled);

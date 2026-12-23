@@ -248,19 +248,22 @@ impl Setup {
                 .into_any_element(),
         );
         vec![
-            Button::new("troubleshooting-toggle")
-                .ghost()
-                .small()
-                .icon(if open {
-                    IconName::ChevronDown
-                } else {
-                    IconName::ChevronRight
-                })
-                .label(t("Troubleshooting"))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.troubleshooting = !open;
-                    cx.notify();
-                }))
+            h_flex()
+                .child(
+                    Button::new("troubleshooting-toggle")
+                        .ghost()
+                        .small()
+                        .icon(if open {
+                            IconName::ChevronDown
+                        } else {
+                            IconName::ChevronRight
+                        })
+                        .label(t("Troubleshooting"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.troubleshooting = !open;
+                            cx.notify();
+                        })),
+                )
                 .into_any_element(),
             Collapsible::new()
                 .motion_id("troubleshooting-drawer")

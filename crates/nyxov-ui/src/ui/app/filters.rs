@@ -239,7 +239,8 @@ impl NyxovApp {
                 "filter",
                 segments,
                 filters.iter().position(|&f| f == self.filter),
-                rems(4.5),
+                // Room for the long names of German and Russian.
+                rems(5.4),
                 look,
                 move |ix, _, cx| entity.update(cx, |this, cx| this.set_filter(filters[ix], cx)),
             ))
@@ -248,14 +249,7 @@ impl NyxovApp {
                     .id("filter-menus")
                     .flex_shrink_0()
                     .gap(space::XS)
-                    .children(self.render_facets(look, cx)),
-            )
-            .child(
-                h_flex()
-                    .flex_shrink_0()
-                    .ml_auto()
-                    .gap(space::MD)
-                    .children(self.review_button(cx))
+                    .children(self.render_facets(look, cx))
                     .when(has_any_filter, |el| {
                         el.child(
                             Button::new("filters-clear-bar")
@@ -266,7 +260,14 @@ impl NyxovApp {
                                     this.clear_all_filters(window, cx)
                                 })),
                         )
-                    })
+                    }),
+            )
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .ml_auto()
+                    .gap(space::MD)
+                    .children(self.review_button(cx))
                     .child(self.render_sort(look, cx))
                     .child(
                         div()

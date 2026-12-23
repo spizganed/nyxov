@@ -230,14 +230,13 @@ impl Setup {
         let on = self.draft.audio_split;
         let default = nyxov_core::Config::default().audio_split;
         setting_row(
-            t("Separate tracks"),
+            t("Split app audio into separate tracks"),
             Some(
                 t("Each app that plays sound gets its own track, plus All and Mic, so you can mute one later.")
                     .into(),
             ),
             self.with_revert(
-                switch("audio-split", t("Separate tracks"), on)
-                    .tooltip(t("Split app audio into separate tracks"))
+                switch("audio-split", t("Split app audio into separate tracks"), on)
                     .on_click(cx.listener(|this, on: &bool, _, cx| {
                         let on = *on;
                         this.edit(cx, |c| c.audio_split = on);
