@@ -34,7 +34,7 @@ pub const SUMS_SIG: &str = "SHA256SUMS.sig";
 /// The raw 32-byte Ed25519 public key that signs `SHA256SUMS`.
 pub const UPDATE_KEY: &[u8; 32] = include_bytes!("update_key.bin");
 /// The binaries of the tarball. The install replaces them as a set.
-pub const BINARIES: [&str; 3] = ["nyxov-daemon", "nyxov-ui", "nyxov"];
+pub const BINARIES: [&str; 4] = ["nyxov-daemon", "nyxov-ui", "nyxov", "nyxov-kms"];
 /// The folder of the tarball with the bundled FFmpeg libraries.
 const BUNDLE_LIBS: &str = "lib";
 /// The folder of the tarball with the licences, FFmpeg's among them.
@@ -1304,7 +1304,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn tarball_install_replaces_the_three_binaries_together() {
+    fn tarball_install_replaces_the_binaries_together() {
         let dir = tempfile::tempdir().unwrap();
         for name in BINARIES {
             fs::write(dir.path().join(name), "old").unwrap();

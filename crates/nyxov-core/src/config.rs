@@ -408,6 +408,10 @@ pub struct Config {
     /// Pause the replay buffer while the session is locked. A full
     /// recording keeps it running.
     pub pause_when_locked: bool,
+    /// Linux, Wayland: take the picture from the screen without the desktop.
+    /// Needs `nyxov setup-direct-capture` once. Off by default: programs of
+    /// the user can then read the screen too.
+    pub direct_capture: bool,
     /// Move old clips to the Trash after a save, by the limits below. Linux
     /// only. See [`crate::cleanup`].
     pub auto_delete: bool,
@@ -503,6 +507,7 @@ impl Default for Config {
             notify_warnings: true,
             overlay: OverlayConfig::default(),
             pause_when_locked: true,
+            direct_capture: false,
             auto_delete: false,
             auto_delete_days: None,
             auto_delete_gb: None,
@@ -762,6 +767,7 @@ fn known_keys(table: &str) -> &'static [&'static str] {
             "notify_warnings",
             "overlay",
             "pause_when_locked",
+            "direct_capture",
             "auto_delete",
             "auto_delete_days",
             "auto_delete_gb",
@@ -1201,6 +1207,11 @@ mod tests {
             ..old.clone()
         };
         assert!(old.restart_needed(&buffer));
+        let direct = Config {
+            direct_capture: true,
+            ..old.clone()
+        };
+        assert!(old.restart_needed(&direct));
         // The encoder choice is a pipeline setting.
         let mut gpu = old.clone();
         gpu.gpu = Some("10de:1f08".into());
@@ -1234,6 +1245,7 @@ mod tests {
         assert_eq!(c.hotkey.marker, "");
         assert!(c.save_cue && c.audio_split && !c.notify && !c.hotkey.evdev);
         assert!(!c.mic_noise_suppression && c.pause_when_locked);
+        assert!(!c.direct_capture, "only the user may turn it on");
         // An old config with only `save_cue` keeps the old sound.
         assert_eq!(c.cue_sound, CueSound::Chime);
         assert_eq!(c.container, ContainerKind::Mp4);
@@ -1283,6 +1295,7 @@ mod tests {
             cue_sound = "soft_pop"
             notify = true
             pause_when_locked = false
+            direct_capture = true
             profile = "turing"
             gpu = "1002:743F"
             buffer_seconds = 30
@@ -1308,6 +1321,7 @@ mod tests {
         assert!(Config::default().record_mic);
         assert!(c.mic_noise_suppression && !Config::default().mic_noise_suppression);
         assert!(!c.pause_when_locked && !c.live().pause_when_locked);
+        assert!(c.direct_capture);
         assert_eq!(c.profile.as_deref(), Some("turing"));
         assert_eq!(c.buffer_seconds, Some(30));
         assert_eq!(c.buffer_storage, Some(BufferStorage::Disk));
@@ -1502,6 +1516,7 @@ mod tests {
                 events: vec![OverlayEvent::Clip],
             },
             pause_when_locked: true,
+            direct_capture: true,
             auto_delete: true,
             auto_delete_days: Some(30),
             auto_delete_gb: Some(100),

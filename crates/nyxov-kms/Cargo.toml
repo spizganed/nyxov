@@ -1,0 +1,12 @@
+[package]
+name = "nyxov-kms"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Helper of Nyxov for direct capture: hands the buffers on the screen to the daemon."
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true

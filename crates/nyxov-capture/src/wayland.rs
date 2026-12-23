@@ -1082,6 +1082,7 @@ fn on_process(stream: &pw::stream::Stream, st: &mut StreamState) {
                 modifier: st.params.modifier.unwrap_or(crate::frame::drm::MOD_INVALID),
                 hold: Some(BufferHold::new(Box::new(release))),
                 acquire,
+                cursor: None,
             }
         }
     };

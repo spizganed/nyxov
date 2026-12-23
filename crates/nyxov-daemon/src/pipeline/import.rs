@@ -8,10 +8,8 @@ use super::*;
 pub(super) fn open_importer(spec: &PipelineSpec, cap: &mut CaptureSource) -> Option<Importer> {
     #[cfg(target_os = "linux")]
     {
-        // Only the Wayland stream takes DMA-BUF.
-        if spec.preference == BackendPreference::Software
-            || !matches!(cap, CaptureSource::Wayland(_))
-        {
+        // X11 has no DMA-BUF.
+        if spec.preference == BackendPreference::Software || matches!(cap, CaptureSource::X11(_)) {
             return None;
         }
         let vendor = spec.profile.architecture.vendor;
@@ -24,6 +22,13 @@ pub(super) fn open_importer(spec: &PipelineSpec, cap: &mut CaptureSource) -> Opt
             }
         };
         importer.set_max_resolution(spec.profile.recommended.max_resolution_bounds());
+        if let CaptureSource::Kms(k) = cap
+            && let Some((fourcc, modifier)) = k.format()
+            && !importer.modifiers(fourcc).contains(&modifier)
+        {
+            log::info!("DMA-BUF import: no {} {modifier:#x}", fourcc_name(fourcc));
+            return None;
+        }
         let formats = DmaBufFormats::query(|fourcc| importer.modifiers(fourcc));
         if formats.is_empty() {
             log::info!("DMA-BUF import is off: no importable modifier; capture uses SHM");
@@ -59,6 +64,23 @@ pub(super) fn open_importer(spec: &PipelineSpec, cap: &mut CaptureSource) -> Opt
         let _ = (spec, cap);
         None
     }
+}
+
+/// Direct capture with its importer, when the user wants it and it works
+/// here. It has no CPU frames, so without an importer there is none.
+#[cfg(target_os = "linux")]
+pub(super) fn open_direct(spec: &PipelineSpec, fps: u32) -> Option<(CaptureSource, Importer)> {
+    let mut cap = CaptureSource::Kms(KmsCapture::new(fps, spec.direct.as_deref()?)?);
+    let importer = open_importer(spec, &mut cap);
+    if importer.is_none() {
+        KmsCapture::give_up("the GPU cannot import the scanout buffer");
+    }
+    Some((cap, importer?))
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(super) fn open_direct(_: &PipelineSpec, _: u32) -> Option<(CaptureSource, Importer)> {
+    None
 }
 
 /// Copies a D3D11 frame into an encoder frame with the time `pts_ns`. On a

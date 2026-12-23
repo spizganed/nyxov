@@ -32,6 +32,8 @@ if [ "${1:-}" = --inside ]; then
   # shellcheck disable=SC2016 # $ORIGIN is for the dynamic loader
   export RUSTFLAGS='-C link-arg=-Wl,-rpath,$ORIGIN/../lib/nyxov:$ORIGIN/lib -C link-arg=-Wl,--enable-new-dtags'
   cargo build --release --locked -p nyxov-cli -p nyxov-daemon -p nyxov-ui
+  # The helper of direct capture runs with a special right: no RUNPATH.
+  RUSTFLAGS='' cargo build --release --locked -p nyxov-kms
 
   # Stage the bundle next to the binaries: target/release/lib holds each
   # library under its soname (no symlinks, so no format copies one twice);
@@ -48,11 +50,14 @@ if [ "${1:-}" = --inside ]; then
 
   # Symbol audit: nothing may need a glibc newer than debian:12's 2.36.
   bad=0
-  for f in "$rel"/nyxov "$rel"/nyxov-daemon "$rel"/nyxov-ui "$rel"/lib/*; do
+  for f in "$rel"/nyxov "$rel"/nyxov-daemon "$rel"/nyxov-ui "$rel"/nyxov-kms "$rel"/lib/*; do
     v=$(objdump -T "$f" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -uV | tail -1)
     echo "glibc $v $f"
     if [ "$(printf '%s\n2.36\n' "$v" | sort -V | tail -1)" != 2.36 ]; then bad=1; fi
   done
+  if readelf -d "$rel/nyxov-kms" | grep -qE 'RPATH|RUNPATH'; then
+    echo "nyxov-kms has a RUNPATH" >&2; exit 1
+  fi
   [ "$bad" = 0 ] || { echo "a file needs glibc > 2.36" >&2; exit 1; }
   # The pipewire headers are newer than bookworm's library: every pw_*
   # function the binaries call must exist in bookworm's libpipewire.
@@ -70,7 +75,7 @@ if [ "${1:-}" = --inside ]; then
   # Tarball. The in-app updater expects the binaries at the archive root.
   t=target/dist/nyxov-$ver-x86_64-linux
   mkdir -p "$t/licenses"
-  cp "$rel"/nyxov "$rel"/nyxov-daemon "$rel"/nyxov-ui packaging/linux/nyxov.desktop \
+  cp "$rel"/nyxov "$rel"/nyxov-daemon "$rel"/nyxov-ui "$rel"/nyxov-kms packaging/linux/nyxov.desktop \
     packaging/linux/nyxov-daemon.service "$t/"
   cp -r "$rel/lib" "$t/lib"
   cp -r assets/icons "$t/icons"

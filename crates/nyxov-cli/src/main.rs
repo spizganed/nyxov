@@ -5,6 +5,8 @@ use std::time::Duration;
 use clap::{Parser, Subcommand};
 use nyxov_core::ipc::{self, IpcStream, RecordAction, Request, Response};
 
+#[cfg(target_os = "linux")]
+mod direct;
 mod doctor;
 
 /// The daemon reads each request at once.
@@ -67,6 +69,13 @@ enum Cmd {
         #[arg(long, requires = "report")]
         stdout: bool,
     },
+    /// Let Nyxov read the screen without the desktop (needs sudo). Programs
+    /// you run can then read your screen without asking, too
+    #[cfg(target_os = "linux")]
+    SetupDirectCapture,
+    /// Undo setup-direct-capture (needs sudo)
+    #[cfg(target_os = "linux")]
+    RemoveDirectCapture,
     /// Run the daemon in this process (replaces `nyxov`)
     Daemon,
     /// Open the GUI
@@ -97,6 +106,10 @@ fn run(cmd: Cmd) -> Result<(), String> {
     let req = match cmd {
         Cmd::Ui => return spawn_ui(),
         Cmd::Daemon => return exec_daemon(),
+        #[cfg(target_os = "linux")]
+        Cmd::SetupDirectCapture => return direct::setup(),
+        #[cfg(target_os = "linux")]
+        Cmd::RemoveDirectCapture => return direct::remove(),
         Cmd::Doctor {
             report: true,
             stdout,
@@ -152,6 +165,13 @@ fn run(cmd: Cmd) -> Result<(), String> {
             }
             if let Some(p) = &s.recording_path {
                 println!("recording_path: {}", p.display());
+            }
+            match s.direct_capture {
+                ipc::DirectCapture::Off => {}
+                ipc::DirectCapture::Portal(why) => {
+                    println!("direct_capture: portal, {}", why.text());
+                }
+                state => println!("direct_capture: {}", format!("{state:?}").to_lowercase()),
             }
             Ok(())
         }
@@ -364,6 +384,14 @@ mod tests {
         }
         let daemon = Cli::try_parse_from(["nyxov", "daemon"]).unwrap();
         assert_eq!(daemon.command, Some(Cmd::Daemon));
+        #[cfg(target_os = "linux")]
+        for (arg, command) in [
+            ("setup-direct-capture", Cmd::SetupDirectCapture),
+            ("remove-direct-capture", Cmd::RemoveDirectCapture),
+        ] {
+            let cli = Cli::try_parse_from(["nyxov", arg]).unwrap();
+            assert_eq!(cli.command, Some(command));
+        }
         let toggle = Cli::try_parse_from(["nyxov", "toggle"]).unwrap();
         assert_eq!(toggle.command, Some(Cmd::Toggle));
         for (arg, action) in [

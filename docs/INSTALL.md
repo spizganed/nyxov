@@ -217,6 +217,33 @@ Bind `nyxov clip` in the shortcut settings of your desktop.
 
 If it has none, set `evdev = true` under `[hotkey]` in `config.toml` and join the `input` group, so Nyxov can read `/dev/input/event*`.
 
+## Direct capture
+
+Linux with Wayland only, off by default (not tested yet). Nyxov then takes the picture straight from the screen, without the screen share of the desktop.
+
+> **Direct capture lets programs you run read your screen without asking. It also records windows that hide from screen sharing. Turn it on only if you accept that.**
+
+1. Run `sudo nyxov setup-direct-capture` once. For the AppImage or the tarball, use the full path: `sudo ~/Downloads/nyxov-x86_64.AppImage setup-direct-capture`.
+2. Log out and in again, or restart the PC.
+3. Turn on **Settings > Capture > Direct capture** and save.
+
+The setup copies the small helper `nyxov-kms` to `/usr/local/libexec/`, makes the group `nyxov`, adds you to it, and gives the copy the right `cap_sys_admin`. Only root can change the copy, and only the group can start it. Packages never do this by themselves.
+
+Settings and `nyxov doctor` show if Nyxov records directly, or through the portal and why. The portal takes over while:
+
+- the screen is locked, or the desktop does not say if it is
+- another user or terminal is on the screen
+- the monitor is in HDR mode or rotated
+- KDE Night Light is on
+- the desktop uses overlay planes, or the picture does not fill the monitor
+- several monitors are on and `capture.monitor` names none
+
+The portal can ask you to pick a monitor at that moment, if you never picked one before. Screen lockers that do not tell the desktop, such as swaylock, are not seen as a lock.
+
+An update of Nyxov does not change the copy. When the new version needs another helper, the portal records until you run the setup again. Settings and `nyxov doctor` tell you.
+
+To undo everything, turn the switch off, run `sudo nyxov remove-direct-capture` and restart Nyxov. **Do this before you uninstall Nyxov:** removing the package leaves `/usr/local/libexec/nyxov-kms` and the group `nyxov` in place. The Flatpak has no direct capture.
+
 ## Configuration
 
 The **Settings** page edits this file. You can also edit it by hand:
@@ -236,6 +263,7 @@ key_cue = true             # sounds of the pause and record keys
 notify = false             # notification for each saved clip
 notify_warnings = true     # notification when recording stops, a clip fails or the disk is almost full
 pause_when_locked = true   # pause the buffer while the session is locked
+# direct_capture = false   # Linux, Wayland: see "Direct capture"
 # auto_delete = true       # optional, Linux: move old saved clips to the Trash after a save (default false)
 # auto_delete_days = 30    # clips older than this many days
 # auto_delete_gb = 100     # the oldest clips while all saved clips are over this size
@@ -244,7 +272,7 @@ pause_when_locked = true   # pause the buffer while the session is locked
 
 [capture]
 mode = "desktop"           # or "allowlist" with apps = ["game"], or "manual"
-monitor = "active"
+monitor = "active"         # or a number from 1 (not with the Wayland portal); direct capture also takes a name such as "DP-1"
 
 [hotkey]
 save_clip = "Alt+F10"

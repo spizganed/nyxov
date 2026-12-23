@@ -18,6 +18,8 @@ binaries = [
   { path = "nyxov", main = true },
   { path = "nyxov-daemon" },
   { path = "nyxov-ui" },
+  # Without any right: `nyxov setup-direct-capture` makes its own copy.
+  { path = "nyxov-kms" },
 ]
 binaries-dir = "../../target/release"
 

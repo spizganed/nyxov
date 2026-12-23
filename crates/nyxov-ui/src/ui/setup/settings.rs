@@ -20,6 +20,7 @@ use gpui_kit::{
     AnyElement, Context, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
     Role, SharedString, StatefulInteractiveElement, Styled, div,
 };
+use nyxov_core::ipc::{DirectCapture, PortalReason};
 use nyxov_core::profile::Vendor;
 use nyxov_core::{AudioPreset, BufferStorage, CaptureMode, Config};
 

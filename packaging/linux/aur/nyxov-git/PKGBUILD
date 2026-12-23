@@ -36,7 +36,7 @@ build() {
   cd "$pkgname"
   export CARGO_TARGET_DIR=target
   export NYXOV_PACKAGE=aur  # the app tells how to update
-  cargo build --release --frozen -p nyxov-cli -p nyxov-daemon -p nyxov-ui
+  cargo build --release --frozen -p nyxov-cli -p nyxov-daemon -p nyxov-ui -p nyxov-kms
 }
 
 package() {
@@ -47,6 +47,8 @@ package() {
   done
   install -Dm755 target/release/nyxov-daemon "$pkgdir/usr/bin/nyxov-daemon"
   install -Dm755 target/release/nyxov-ui "$pkgdir/usr/bin/nyxov-ui"
+  # Without any right: `nyxov setup-direct-capture` makes its own copy.
+  install -Dm755 target/release/nyxov-kms "$pkgdir/usr/bin/nyxov-kms"
   install -Dm644 packaging/linux/nyxov.desktop "$pkgdir/usr/share/applications/io.github.spizganed.Nyxov.desktop"
   install -Dm644 packaging/linux/nyxov-daemon.service "$pkgdir/usr/lib/systemd/user/nyxov-daemon.service"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"

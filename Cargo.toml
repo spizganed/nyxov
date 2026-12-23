@@ -28,6 +28,7 @@ nyxov-capture = { path = "crates/nyxov-capture" }
 nyxov-audio = { path = "crates/nyxov-audio" }
 nyxov-encode = { path = "crates/nyxov-encode" }
 nyxov-cloud = { path = "crates/nyxov-cloud" }
+nyxov-kms = { path = "crates/nyxov-kms" }
 
 # GPUI Fast 0.1.23 with two upstream fixes backported, and gpui-fast-d3d11
 # with the texture access of our Windows player. Drop each fix when a

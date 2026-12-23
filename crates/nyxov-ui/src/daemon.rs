@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use nyxov_core::ipc::{self, IpcStream, Request, Response, ShrinkEdit, StatusInfo};
+use nyxov_core::ipc::{self, DirectCapture, IpcStream, Request, Response, ShrinkEdit, StatusInfo};
 
 /// IPC read and write timeout. The daemon answers `Status` at once.
 const IPC_TIMEOUT: Duration = Duration::from_secs(2);
@@ -79,6 +79,13 @@ impl DaemonState {
         match self {
             Self::Running(s) if s.capped => Some(s.buffer_seconds),
             _ => None,
+        }
+    }
+
+    pub fn direct_capture(&self) -> DirectCapture {
+        match self {
+            Self::Running(s) => s.direct_capture,
+            _ => DirectCapture::Off,
         }
     }
 
@@ -571,6 +578,7 @@ mod tests {
             recording: false,
             recording_seconds: 0,
             recording_path: None,
+            direct_capture: Default::default(),
         })
     }
 
@@ -592,6 +600,7 @@ mod tests {
             recording: false,
             recording_seconds: 0,
             recording_path: None,
+            direct_capture: Default::default(),
         })
         .footer();
         assert_eq!(with_drops.text, "REC · 60s");
@@ -754,6 +763,7 @@ mod tests {
                 recording: false,
                 recording_seconds: 0,
                 recording_path: None,
+                direct_capture: Default::default(),
             };
             ipc::write_frame(&mut s, &Response::Status(info)).unwrap();
         });

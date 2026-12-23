@@ -39,7 +39,7 @@ podman run --rm \
       curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
     fi
     command -v cargo-packager > /dev/null || cargo install --locked --version 0.11.8 cargo-packager
-    cargo build --release --locked -p nyxov-cli -p nyxov-daemon -p nyxov-ui
+    cargo build --release --locked -p nyxov-cli -p nyxov-daemon -p nyxov-ui -p nyxov-kms
     # cargo-packager 0.11 writes its AppRun with mode 0764, and appimagetool
     # refuses it. A file that exists is kept, so seed it with mode 0755.
     d=/root/.cache/.cargo-packager/AppImage

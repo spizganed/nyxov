@@ -32,6 +32,8 @@ pub mod diagnostics;
 mod dxgi_util;
 pub mod formats;
 pub mod frame;
+#[cfg(target_os = "linux")]
+pub mod kms;
 pub mod pacer;
 mod pool;
 #[cfg(target_os = "linux")]
@@ -214,12 +216,14 @@ impl Default for CaptureConfig {
 pub enum CaptureSource {
     Wayland(wayland::WaylandCapture),
     X11(x11::X11Capture),
+    Kms(kms::KmsCapture),
 }
 
 #[cfg(target_os = "linux")]
 impl CaptureSource {
     /// Picks the backend: Wayland if `WAYLAND_DISPLAY` is set and the
     /// portal answers, else X11 if `DISPLAY` is set, else an error.
+    /// Never [`Self::Kms`]: only the user picks that.
     pub fn detect(config: CaptureConfig) -> Result<Self, CaptureError> {
         let wayland = backend::env_set("WAYLAND_DISPLAY");
         let portal = wayland && wayland::portal_available();
@@ -227,7 +231,7 @@ impl CaptureSource {
         Ok(match backend::choose_backend(wayland, portal, x11)? {
             BackendKind::Wayland => Self::Wayland(wayland::WaylandCapture::new(config.fps)),
             BackendKind::X11 => Self::X11(x11::X11Capture::new(config.fps, None)),
-            BackendKind::Dxgi | BackendKind::Wgc | BackendKind::None => {
+            BackendKind::Kms | BackendKind::Dxgi | BackendKind::Wgc | BackendKind::None => {
                 unreachable!("choose_backend returns only Wayland or X11")
             }
         })
@@ -237,6 +241,7 @@ impl CaptureSource {
         match self {
             Self::Wayland(_) => BackendKind::Wayland,
             Self::X11(_) => BackendKind::X11,
+            Self::Kms(_) => BackendKind::Kms,
         }
     }
 
@@ -251,6 +256,7 @@ impl CaptureSource {
         match self {
             Self::Wayland(c) => c.start(sender, cancel),
             Self::X11(c) => c.start(sender),
+            Self::Kms(c) => c.start(sender),
         }
     }
 
@@ -259,6 +265,7 @@ impl CaptureSource {
         match self {
             Self::Wayland(c) => c.stop(),
             Self::X11(c) => c.stop(),
+            Self::Kms(c) => c.stop(),
         }
     }
 
@@ -267,6 +274,7 @@ impl CaptureSource {
         match self {
             Self::Wayland(c) => c.is_running(),
             Self::X11(c) => c.is_running(),
+            Self::Kms(c) => c.is_running(),
         }
     }
 
@@ -275,6 +283,7 @@ impl CaptureSource {
         match self {
             Self::Wayland(c) => c.take_error(),
             Self::X11(c) => c.take_error(),
+            Self::Kms(c) => c.take_error(),
         }
     }
 
@@ -283,6 +292,7 @@ impl CaptureSource {
         match self {
             Self::Wayland(c) => c.diagnostics(),
             Self::X11(c) => c.diagnostics(),
+            Self::Kms(c) => c.diagnostics(),
         }
     }
 
@@ -291,6 +301,7 @@ impl CaptureSource {
     pub fn drm_device(&self) -> Option<u64> {
         match self {
             Self::Wayland(c) => c.drm_device(),
+            Self::Kms(c) => c.drm_device(),
             Self::X11(_) => None,
         }
     }
@@ -301,7 +312,7 @@ impl CaptureSource {
     pub fn pace_gate(&self) -> Option<PaceGate> {
         match self {
             Self::Wayland(c) => Some(c.pace_gate()),
-            Self::X11(_) => None,
+            Self::X11(_) | Self::Kms(_) => None,
         }
     }
 
@@ -309,18 +320,22 @@ impl CaptureSource {
     /// Call before `start`. Without it the Wayland stream is SHM only. X11
     /// ignores it.
     pub fn set_dmabuf_formats(&mut self, formats: DmaBufFormats) {
-        if let Self::Wayland(c) = self {
-            c.set_dmabuf_formats(formats);
+        match self {
+            Self::Wayland(c) => c.set_dmabuf_formats(formats),
+            Self::X11(_) => {}
+            Self::Kms(c) => c.set_portal_formats(formats),
         }
     }
 
     /// The consumer calls this when it cannot import a DMA-BUF frame with
     /// `modifier` (`None`: with any modifier). The Wayland stream removes
     /// the modifier and negotiates again; with no modifier left it is SHM
-    /// only. X11 ignores it.
+    /// only. X11 ignores it. Direct capture goes to the portal.
     pub fn report_dmabuf_failure(&self, modifier: Option<u64>) {
-        if let Self::Wayland(c) = self {
-            c.report_dmabuf_failure(modifier);
+        match self {
+            Self::Wayland(c) => c.report_dmabuf_failure(modifier),
+            Self::X11(_) => {}
+            Self::Kms(c) => c.report_dmabuf_failure(modifier),
         }
     }
 }

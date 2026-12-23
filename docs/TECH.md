@@ -90,6 +90,7 @@ The script is `tools/ffmpeg/build.sh`. Sources and SHA-256 sums are pinned in `t
 | `nyxov-encode` | encoders, GPU frame import, ring buffer, remux, edit, shrink |
 | `nyxov-cloud` | link upload (Litterbox, Catbox, Gofile) |
 | `nyxov-daemon` | headless recorder: pipeline, hotkeys, tray, IPC server |
+| `nyxov-kms` | helper of direct capture on Linux, `libc` only |
 | `nyxov-cli` | the `nyxov` command |
 | `nyxov-ui` | desktop app |
 

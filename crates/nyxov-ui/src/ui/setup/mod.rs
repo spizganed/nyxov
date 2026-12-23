@@ -32,7 +32,7 @@ use gpui_kit::{
 use nyxov_core::cleanup::Clip;
 use nyxov_core::gpu::PciGpu;
 use nyxov_core::hotkey::Hotkey;
-use nyxov_core::ipc::{self, DaemonInfo, HotkeyBackend};
+use nyxov_core::ipc::{self, DaemonInfo, DirectCapture, HotkeyBackend};
 use nyxov_core::{CaptureMode, Config, ContainerKind, CueSound};
 
 use super::widgets::{
@@ -431,6 +431,8 @@ pub struct Setup {
     daemon_running: bool,
     /// See [`crate::daemon::DaemonState::capped_seconds`].
     capped_seconds: Option<u32>,
+    /// What the daemon says about `direct_capture`.
+    direct_capture: DirectCapture,
     apps: Apps,
     sources: Sources,
     mic_error: Option<String>,
@@ -591,6 +593,7 @@ impl Setup {
             info,
             daemon_running,
             capped_seconds: None,
+            direct_capture: DirectCapture::Off,
             apps: if opts.background {
                 Apps::Loading
             } else {
@@ -776,6 +779,13 @@ impl Setup {
     pub fn set_capped_seconds(&mut self, seconds: Option<u32>, cx: &mut Context<Self>) {
         if self.capped_seconds != seconds {
             self.capped_seconds = seconds;
+            cx.notify();
+        }
+    }
+
+    pub fn set_direct_capture(&mut self, state: DirectCapture, cx: &mut Context<Self>) {
+        if self.direct_capture != state {
+            self.direct_capture = state;
             cx.notify();
         }
     }

@@ -11,7 +11,7 @@ use std::os::fd::AsFd;
 use nyxov_capture::frame::drm;
 use nyxov_capture::{CapturedFrame, FrameData};
 #[cfg(target_os = "linux")]
-use nyxov_encode::gpu::{DmaBuf, DmaBufPlane};
+use nyxov_encode::gpu::{DmaBuf, DmaBufCursor, DmaBufPlane};
 use nyxov_encode::{PixelFormat, Plane, VideoFrame};
 
 /// Why a frame cannot go to the encoder.
@@ -45,6 +45,7 @@ pub fn to_dmabuf(f: &CapturedFrame) -> Option<DmaBuf<'_>> {
         offsets,
         strides,
         modifier,
+        cursor,
         ..
     } = &f.data
     else {
@@ -69,6 +70,13 @@ pub fn to_dmabuf(f: &CapturedFrame) -> Option<DmaBuf<'_>> {
         fourcc: f.format,
         modifier: *modifier,
         planes,
+        cursor: cursor.as_ref().map(|c| DmaBufCursor {
+            serial: c.image.serial,
+            width: c.image.width,
+            height: c.image.height,
+            pixels: &c.image.pixels,
+            rect: c.rect,
+        }),
     })
 }
 
@@ -226,6 +234,7 @@ mod tests {
                 modifier: 5,
                 hold: None,
                 acquire: None,
+                cursor: None,
             },
         }
     }

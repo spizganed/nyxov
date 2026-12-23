@@ -19,7 +19,7 @@ pub const MAX_FRAME_SIZE: u32 = 1024 * 1024;
 /// The frame format version. `postcard` is not self-describing, so bump
 /// this when `Request` or `Response` change. A peer with another version
 /// gets a clear error, not a garbled message.
-pub const PROTOCOL_VERSION: u8 = 7;
+pub const PROTOCOL_VERSION: u8 = 8;
 
 /// A command from a client to the daemon. Add new variants at the end:
 /// `stop_outdated` relies on `Shutdown` keeping its index.
@@ -153,6 +153,71 @@ pub struct StatusInfo {
     /// pause or a capture restart), or after a stop the last file it
     /// wrote. `None` before the first keyframe of the first file.
     pub recording_path: Option<PathBuf>,
+    pub direct_capture: DirectCapture,
+}
+
+/// The state of `direct_capture` (Linux).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DirectCapture {
+    /// The setting is off.
+    #[default]
+    Off,
+    /// No picture yet, or no capture runs.
+    Waiting,
+    /// The frames come straight from the screen.
+    Active,
+    /// The portal captures instead.
+    Portal(PortalReason),
+}
+
+/// Why the portal captures instead of `direct_capture`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PortalReason {
+    /// The helper is not there, or it lost its right.
+    NotSetUp,
+    /// The helper is set up, but this login is not in its group yet.
+    NotInGroup,
+    /// The helper is older or newer than the daemon.
+    OtherVersion,
+    Locked,
+    /// D-Bus does not say if the screen is locked.
+    LockUnknown,
+    /// Another user or terminal is on the screen.
+    OtherSession,
+    Hdr,
+    Rotated,
+    /// KDE draws Night Light into the picture.
+    NightLight,
+    /// A part of the picture is on a plane of its own.
+    Overlay,
+    /// Several monitors are on, and `capture.monitor` names none.
+    SeveralMonitors,
+    /// The picture, the GPU or the desktop does not fit. The log says why.
+    Unsupported,
+}
+
+impl PortalReason {
+    /// For the log and `nyxov doctor`. The UI has its own translated text.
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::NotSetUp => "the helper is not set up (sudo nyxov setup-direct-capture)",
+            Self::NotInGroup => "log out and in again to finish the setup",
+            Self::OtherVersion => {
+                "the helper has another version (run sudo nyxov setup-direct-capture again)"
+            }
+            Self::Locked => "the screen is locked",
+            Self::LockUnknown => "the desktop does not say if the screen is locked",
+            Self::OtherSession => "another session is on the screen",
+            Self::Hdr => "the monitor is in HDR mode",
+            Self::Rotated => "the monitor is rotated",
+            Self::NightLight => "KDE Night Light colors the picture",
+            Self::Overlay => "a part of the picture is on an overlay plane",
+            Self::SeveralMonitors => {
+                "several monitors are on (set capture.monitor to a name such as DP-1)"
+            }
+            Self::Unsupported => "this picture, GPU or desktop does not fit (see the log)",
+        }
+    }
 }
 
 impl StatusInfo {
@@ -760,6 +825,7 @@ mod tests {
             recording: true,
             recording_seconds: 754,
             recording_path: Some(PathBuf::from("/tmp/Nyxov_rec.mkv")),
+            direct_capture: DirectCapture::Portal(PortalReason::Hdr),
         });
         buf.clear();
         write_frame(&mut buf, &resp).unwrap();

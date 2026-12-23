@@ -373,6 +373,7 @@ async fn daemon_states_change_the_footer(cx: &mut TestAppContext) {
         recording: false,
         recording_seconds: 0,
         recording_path: None,
+        direct_capture: Default::default(),
     };
     cx.update(|cx| {
         app.update(cx, |app, cx| app.on_daemon(DaemonState::Running(info), cx));
@@ -417,6 +418,7 @@ async fn record_button_follows_the_recording(cx: &mut TestAppContext) {
         recording,
         recording_seconds: if recording { 75 } else { 0 },
         recording_path: Some(rec.clone()),
+        direct_capture: Default::default(),
     };
     // Offline: no button; the top bar shows the daemon status.
     cx.update_window(handle, |_, window, cx| {
@@ -932,6 +934,7 @@ fn running() -> nyxov_core::ipc::StatusInfo {
         recording: false,
         recording_seconds: 0,
         recording_path: None,
+        direct_capture: Default::default(),
     }
 }
 
@@ -1799,10 +1802,22 @@ async fn settings_change_saves_config_and_reset_category_resets(cx: &mut TestApp
         window.render_frame(cx);
         window.click("reset-category", cx);
         window.render_frame(cx);
-        // The encoder drawer opens on its toggle.
+        // The encoder drawer opens on its toggle, below the fold.
+        window.scroll(
+            "settings-content",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-2000.))),
+            cx,
+        );
+        window.render_frame(cx);
         window.click("advanced-toggle", cx);
         window.render_frame(cx);
         window.find(("num-input", 0usize));
+        window.scroll(
+            "settings-content",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(2000.))),
+            cx,
+        );
+        window.render_frame(cx);
         // Clips & Hotkeys: the Hotkeys card holds the input devices switch
         // and the in-app shortcuts.
         window.click(("settings-category", 2usize), cx);
@@ -1925,6 +1940,7 @@ async fn only_pipeline_settings_restart_the_daemon(cx: &mut TestAppContext) {
         recording: false,
         recording_seconds: 0,
         recording_path: None,
+        direct_capture: Default::default(),
     };
     cx.update(|cx| {
         app.update(cx, |app, cx| app.on_daemon(DaemonState::Running(info), cx));
@@ -1964,6 +1980,21 @@ async fn only_pipeline_settings_restart_the_daemon(cx: &mut TestAppContext) {
         );
         assert!(!setup.read(cx).restarts_daemon());
     });
+    // Direct capture is off until the user turns it on, and needs a restart.
+    #[cfg(target_os = "linux")]
+    {
+        for on in [true, false] {
+            cx.update_window(handle, |_, window, cx| {
+                window.click("direct-capture", cx);
+                window.render_frame(cx);
+            })
+            .unwrap();
+            cx.update(|cx| {
+                assert_eq!(setup.read(cx).draft().direct_capture, on);
+                assert_eq!(setup.read(cx).restarts_daemon(), on);
+            });
+        }
+    }
     // The replay length needs a restart.
     cx.update_window(handle, |_, window, cx| {
         window.click(("buffer", 1usize), cx);
@@ -2380,6 +2411,12 @@ async fn cpu_encoder_notice_hides_and_persists(cx: &mut TestAppContext) {
         window.click(("encoder-option", 1usize), cx);
         window.render_frame(cx);
         window.find("notice-cpu-encoder");
+        window.scroll(
+            "settings-content",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-2000.))),
+            cx,
+        );
+        window.render_frame(cx);
         window.click("notice-cpu-encoder-hide", cx);
         window.render_frame(cx);
         assert!(window.try_find("notice-cpu-encoder").is_none());

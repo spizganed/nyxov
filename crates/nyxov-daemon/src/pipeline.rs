@@ -48,11 +48,11 @@ pub use nyxov_capture::Cancel;
 #[cfg(target_os = "linux")]
 use nyxov_capture::DmaBufFormats;
 use nyxov_capture::frame::{drm, monotonic_ns};
-#[cfg(target_os = "linux")]
-use nyxov_capture::x11::X11Capture;
 use nyxov_capture::{
     CaptureConfig, CaptureError, CaptureSource, CapturedFrame, FrameData, FramePacer, PaceGate,
 };
+#[cfg(target_os = "linux")]
+use nyxov_capture::{frame::fourcc_name, kms::KmsCapture, x11::X11Capture};
 use nyxov_core::{BufferStorage, GpuProfile};
 #[cfg(target_os = "linux")]
 use nyxov_encode::gpu::PendingRead;
@@ -96,6 +96,8 @@ pub struct PipelineSpec {
     pub source: Source,
     /// X11 monitor selection from `capture.monitor`. Ignored on Wayland.
     pub monitor: MonitorSelect,
+    /// `direct_capture` is on: `capture.monitor` as text (Linux).
+    pub direct: Option<String>,
 }
 
 /// Why a pipeline did not start.
@@ -264,18 +266,28 @@ impl Pipeline {
         let fps = match spec.source {
             Source::Capture => {
                 let fps = spec.profile.recommended.fps;
-                let mut cap = CaptureSource::detect(CaptureConfig { fps })?;
+                let mut cap = match open_direct(spec, fps) {
+                    Some((cap, i)) => {
+                        importer = Some(i);
+                        cap
+                    }
+                    None => CaptureSource::detect(CaptureConfig { fps })?,
+                };
                 #[cfg(target_os = "linux")]
                 if matches!(cap, CaptureSource::X11(_)) {
                     cap = CaptureSource::X11(X11Capture::with_monitor(fps, spec.monitor));
-                } else if matches!(spec.monitor, MonitorSelect::Index(_)) {
+                } else if matches!(cap, CaptureSource::Wayland(_))
+                    && matches!(spec.monitor, MonitorSelect::Index(_))
+                {
                     log::warn!("capture.monitor: the portal dialog picks the monitor on Wayland");
                 }
                 #[cfg(target_os = "windows")]
                 if let MonitorSelect::Index(idx) = spec.monitor {
                     cap = CaptureSource::for_monitor(fps, u32::try_from(idx).ok());
                 }
-                importer = open_importer(spec, &mut cap);
+                if importer.is_none() {
+                    importer = open_importer(spec, &mut cap);
+                }
                 cap.start(frame_tx, cancel)?;
                 log::info!("capture: {:?} backend", cap.kind());
                 nyxov_core::logger::startup_mark("capture open");
@@ -857,6 +869,7 @@ mod tests {
                         w.fetch_add(1, Ordering::Relaxed);
                         if ready { Ok(()) } else { Err(libc::ETIME) }
                     })),
+                    cursor: None,
                 },
             }
         };
