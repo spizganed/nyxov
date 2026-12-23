@@ -25,6 +25,7 @@ What does not work yet in the current version, and what you can do about it. Fou
 
 ## Recording
 
+- **A clip that you copy without shrinking can freeze or have no sound in Discord.** It is HEVC or AV1 with several sound tracks. The same goes for a link to it. Use **Fit into Discord (20 MB)** in the share menu of the clip, also for small clips: it makes a file that plays there.
 - **After a change of the screen resolution, a clip keeps the size it started with.** The part in the other resolution is scaled to it, and can look stretched. Tested on KDE with an NVIDIA card.
 - **165 fps costs about twice as much as 60 fps.** We measured -17 % game FPS against -8 %, 12 % of one CPU core against 5 %, and about 75 MB more memory (RTX 2060, Windows, Counter-Strike 2). Stay at 60 fps unless you need more.
 

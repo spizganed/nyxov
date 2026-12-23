@@ -213,10 +213,12 @@ It depends on what is on the screen. A calm menu makes a small file, an explosio
 
 ### How do I share a clip on Discord?
 
-Open the clip, shrink it with the **Discord 20 MB** preset, copy it and paste it into Discord.
+Point at the clip in the library, press the share button and pick **Fit into Discord (20 MB)**. Then paste it into Discord. In the editor, **Share** with **Shrink to Size** does the same.
+
+Do this for small clips too. It makes H.264 video with one sound track. The plain **Copy** gives you the recorded file: HEVC or AV1 with several sound tracks, which can freeze or stay silent in Discord. To record files that play in more places from the start, set **Codec** to **H.264** in Settings > Capture & Video.
 
 - **Other sizes:** 25, 50 or 500 MB (Nitro), or your own from 1 to 4000 MB.
-- **Formats:** MP4, MKV or WebM. MP4 plays in Discord, browsers and phones.
+- **Formats:** MP4, MKV or WebM. A shrunk MP4 plays in Discord, browsers and phones.
 - **Replace Original** swaps the clip for the shrunk file.
 - **Prefer a link?** Upload to Litterbox, Catbox, Gofile, Pomf, qu.ax or tmpfiles.org, no account needed.
 
