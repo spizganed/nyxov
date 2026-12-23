@@ -266,6 +266,16 @@ pub fn show_in_file_manager(path: &Path) -> Result<(), String> {
         .map_err(|e| crate::i18n::tf("Cannot open the folder: {0}.", &[&e]))
 }
 
+/// `path` without the `\\?\` of `canonicalize` (Windows). A network share is
+/// `\\?\UNC\server\share` there.
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn without_verbatim(path: &str) -> Option<PathBuf> {
+    if let Some(share) = path.strip_prefix(r"\\?\UNC\") {
+        return Some(format!(r"\\{share}").into());
+    }
+    path.strip_prefix(r"\\?\").map(PathBuf::from)
+}
+
 /// Open `dir` in the system file manager, creating it first if missing.
 pub fn open_folder(dir: &Path) -> Result<(), String> {
     let _ = std::fs::create_dir_all(dir);
@@ -457,6 +467,17 @@ pub fn copy_files_to_clipboard(_paths: &[PathBuf]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_network_share_keeps_its_two_backslashes() {
+        let plain = |p| without_verbatim(p).map(|p| p.display().to_string());
+        assert_eq!(
+            plain(r"\\?\UNC\nas\clips\a.mp4").as_deref(),
+            Some(r"\\nas\clips\a.mp4")
+        );
+        assert_eq!(plain(r"\\?\C:\a.mp4").as_deref(), Some(r"C:\a.mp4"));
+        assert_eq!(plain(r"C:\a.mp4"), None);
+    }
 
     #[test]
     fn uri_encodes_spaces_and_non_ascii() {

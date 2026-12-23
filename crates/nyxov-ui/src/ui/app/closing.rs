@@ -125,7 +125,9 @@ impl NyxovApp {
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .spawn(async move {
-                    let _ = daemon::request(&socket, &Request::Shutdown);
+                    if let Err(e) = daemon::request(&socket, &Request::Shutdown) {
+                        log::warn!("quit: the daemon did not take the request: {e}");
+                    }
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {

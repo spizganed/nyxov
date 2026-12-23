@@ -184,6 +184,8 @@ pub struct NyxovApp {
     pruned: bool,
     /// When thumbnail results last refreshed the list.
     thumb_flush: Instant,
+    /// Durations and game names came since the last flush.
+    thumb_news: (bool, bool),
     selected: Option<PathBuf>,
     /// The clips of a multi-selection (Ctrl or Shift click, Ctrl+A). Empty
     /// outside a multi-selection; never holds exactly one clip.
@@ -478,14 +480,16 @@ impl NyxovApp {
                             crate::ui::startup_mark("all thumbs done");
                         }
                         let is_selected = this.selected.as_deref() == Some(meta.path.as_path());
-                        let has_duration = meta.duration.is_some();
-                        let has_game = meta.game.is_some();
+                        // Kept until a flush: it speaks for all results since the last.
+                        this.thumb_news.0 |= meta.duration.is_some();
+                        this.thumb_news.1 |= meta.game.is_some();
                         // Drop a result for a clip that was deleted, renamed or
                         // replaced while the job ran.
                         if library::is_listed(&this.clips, &job) {
                             this.meta.insert(meta.path.clone(), meta);
                         }
                         if flush {
+                            let (has_duration, has_game) = std::mem::take(&mut this.thumb_news);
                             if has_game || all_done {
                                 this.refresh_game_counts();
                             }
@@ -589,6 +593,7 @@ impl NyxovApp {
             thumb_counts: (0, 0, 0),
             pruned: false,
             thumb_flush: Instant::now(),
+            thumb_news: (false, false),
             thumb_queue: thumbs::Queue::default(),
             selected: None,
             picked: HashSet::new(),
@@ -682,8 +687,7 @@ impl NyxovApp {
             #[cfg(windows)]
             let path = path
                 .to_str()
-                .and_then(|s| s.strip_prefix(r"\\?\"))
-                .map(PathBuf::from)
+                .and_then(files::without_verbatim)
                 .unwrap_or(path);
             if let Some(bench) = app.opts.bench {
                 app.stage.update(cx, |stage, _| stage.start_bench(bench));

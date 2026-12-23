@@ -432,9 +432,7 @@ impl NyxovApp {
         if self.selected.as_deref() == Some(old) {
             self.selected = Some(new.clone());
         }
-        self.refresh_game_counts();
-        self.refresh_shown(cx);
-        self.rescan(cx);
+        // Before `refresh_shown`, which looks up the open clip for the arrows.
         // A clip opened from outside the library is not in `clips`.
         let open = self.stage.read(cx).clip().filter(|c| c.path == old);
         if let Some(mut clip) = open.cloned() {
@@ -442,6 +440,9 @@ impl NyxovApp {
             clip.title = title.into();
             self.stage.update(cx, |s, cx| s.set_path(clip, cx));
         }
+        self.refresh_game_counts();
+        self.refresh_shown(cx);
+        self.rescan(cx);
     }
 
     /// Ask once before the picked clips, or the clip of the hover Delete
@@ -489,9 +490,12 @@ impl NyxovApp {
                 Button::new("delete-confirm")
                     .danger()
                     .label(t("Delete"))
-                    .on_click(cx.listener(|this, _, _, cx| match this.delete_ask.take() {
-                        Some(path) => this.delete_clip(path, cx),
-                        None => this.delete_picked(cx),
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        match this.delete_ask.take() {
+                            Some(path) => this.delete_clip(path, cx),
+                            None => this.delete_picked(cx),
+                        }
+                        cx.notify();
                     })),
             );
         Some(modal(
@@ -524,7 +528,12 @@ impl NyxovApp {
         let clips: Vec<Clip> = self
             .clips
             .iter()
-            .filter(|c| self.picked.contains(&c.path) && !self.deleting.contains(&c.path))
+            .filter(|c| {
+                self.picked.contains(&c.path)
+                    && !self.deleting.contains(&c.path)
+                    && !self.renaming.contains(&c.path)
+                    && self.leaving.as_ref() != Some(&c.path)
+            })
             .cloned()
             .collect();
         self.picked.clear();
@@ -555,9 +564,7 @@ impl NyxovApp {
                     this.deleting.remove(&path);
                     match result {
                         Ok(()) => {
-                            this.clips.retain(|c| c.path != path);
                             this.meta.remove(&path);
-                            this.refresh_game_counts();
                             this.requested.remove(&path);
                             if this.rename.as_ref().is_some_and(|r| r.path == path) {
                                 this.rename = None;
@@ -570,6 +577,9 @@ impl NyxovApp {
                         }
                     }
                 }
+                let gone: HashSet<&PathBuf> = deleted.iter().collect();
+                this.clips.retain(|c| !gone.contains(&c.path));
+                this.refresh_game_counts();
                 this.refresh_shown(cx);
                 let text = match (failed, deleted.len()) {
                     (0, 1) => t("Clip moved to Trash").to_string(),

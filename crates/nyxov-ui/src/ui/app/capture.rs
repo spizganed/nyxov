@@ -202,7 +202,12 @@ impl NyxovApp {
                     }
                     this.on_daemon(state, cx)
                 }
-                Err(e) => this.on_daemon(DaemonState::Failed(tf(error, &[&e])), cx),
+                Err(e) => {
+                    log::warn!("daemon: {e}");
+                    // The next status poll replaces the state in the footer.
+                    this.show_toast(true, tf(error, &[&e]), None, cx);
+                    this.on_daemon(DaemonState::Failed(tf(error, &[&e])), cx)
+                }
             });
         })
         .detach();
