@@ -42,6 +42,7 @@ pub(crate) use encoders::{
     OpenedVideo, default_gop, open_single_pass, open_video, usable, with_rate,
 };
 pub use encoders::{Pass, Rate, video_options};
+pub(crate) use plan::MAX_VIDEO_KBPS;
 use plan::*;
 pub use plan::{plan_bitrate, plan_bitrate_for, plan_resolution, video_kbps_after_audio};
 use run::*;

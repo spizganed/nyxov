@@ -36,8 +36,8 @@ use crate::mux::{
     open_output, stream_metadata, to_ns, write_remuxed,
 };
 use crate::shrink::{
-    Crop, MIN_VIDEO_KBPS, OpenedVideo, Out, Rate, Sink, VideoPipe, open_single_pass, stream_fps,
-    usable,
+    Crop, MAX_VIDEO_KBPS, MIN_VIDEO_KBPS, OpenedVideo, Out, Rate, Sink, VideoPipe,
+    open_single_pass, stream_fps, usable,
 };
 use crate::{EncodeError, init};
 pub use gif_export::GifOptions;
@@ -1158,7 +1158,8 @@ fn source_video_kbps(
     } else {
         ictx.bit_rate() / 1000 - SOURCE_AUDIO_KBPS * audio as i64
     };
-    u32::try_from(kbps).unwrap_or(0).max(MIN_VIDEO_KBPS)
+    // The value comes from the file: a broken one must not overflow.
+    kbps.clamp(MIN_VIDEO_KBPS.into(), MAX_VIDEO_KBPS.into()) as u32
 }
 
 /// The GPU profile of this machine, as the daemon picks it: the GPU of the

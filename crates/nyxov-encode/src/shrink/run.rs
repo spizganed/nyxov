@@ -476,13 +476,17 @@ pub(super) fn shrink_inner(
                         retry_video_kbps(kbps, target, output_bytes, measured, eff_dur_s)
                 {
                     let kept = tmp.0.join("first-try");
-                    std::fs::copy(output, &kept)
-                        .map_err(|e| ShrinkError::BadInput(format!("keep first try: {e}")))?;
-                    first_try = Some((kept, output_bytes));
-                    rate = Rate::Vbr {
-                        kbps: next.min(MAX_VIDEO_KBPS),
-                    };
-                    continue;
+                    match std::fs::copy(output, &kept) {
+                        Ok(_) => {
+                            first_try = Some((kept, output_bytes));
+                            rate = Rate::Vbr {
+                                kbps: next.min(MAX_VIDEO_KBPS),
+                            };
+                            continue;
+                        }
+                        // The first try is a good result.
+                        Err(e) => log::warn!("shrink: no second try: keep the first: {e}"),
+                    }
                 }
                 (prog.cb)(1.0);
                 return Ok(ShrinkReport {

@@ -472,7 +472,7 @@ fn chapter_starts(marks_ns: &[i64], first_ns: i64, len: i64) -> Vec<i64> {
 /// failing with `EINVAL` when fine-grained input timestamps collide after
 /// rescaling to a coarser container time base (e.g. MKV `1/1000`) or when
 /// a stream hiccups backwards, while preserving valid negative B-frame DTS.
-fn sanitize_packet_ts(pts: i64, dts: i64, last_dts: &mut Option<i64>) -> (i64, i64) {
+pub(crate) fn sanitize_packet_ts(pts: i64, dts: i64, last_dts: &mut Option<i64>) -> (i64, i64) {
     let mut dts = dts;
     if let Some(prev) = *last_dts
         && dts <= prev
@@ -812,7 +812,7 @@ fn remux_inner(
             if let Some(title) = audio_title
                 && ist.parameters().medium() == media::Type::Audio
             {
-                meta.set("title", title);
+                set_title(&mut meta, title);
             }
             add_copy_stream(&mut octx, ist.parameters(), meta)?;
         }

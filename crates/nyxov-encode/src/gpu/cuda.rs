@@ -485,11 +485,13 @@ impl CudaImporter {
         if self.gl.is_none() {
             let mut gl = Gl::new(Display::open(DeviceMatch::Cuda(Some(self.ordinal)))?)?;
             nyxov_core::debug::vram_step("gl-ctx");
-            self.nv12 = self.nv12
-                && gl
-                    .enable_nv12()
-                    .inspect_err(|e| log::warn!("NV12 pass not available: {e}, using RGB"))
-                    .is_ok();
+            // Also for RGB: the mouse pointer needs its shaders.
+            self.nv12 &= gl
+                .enable_nv12()
+                .inspect_err(|e| {
+                    log::warn!("NV12 pass not available: {e}, using RGB without a mouse pointer");
+                })
+                .is_ok();
             self.gl = Some(gl);
         }
         Ok(self.gl.as_mut().expect("GL is open"))
@@ -669,7 +671,6 @@ impl CudaImporter {
             log::warn!("NV12 pass failed: {e}, using RGB");
             self.nv12 = false;
             self.unregister()?;
-            self.open_gl()?.disable_nv12();
         }
         // The bytes per row and the rows of the target. NV12: the CbCr rows
         // follow the Y rows, in the target and in the CUDA frame.
@@ -1377,6 +1378,16 @@ mod tests {
             assert!(row.iter().all(|&b| b == 128));
         }
 
+        // RGB from the start, as with `NYXOV_NV12=0`.
+        let mut rgb = CudaImporter::open().unwrap();
+        (rgb.vk, rgb.nv12) = (None, false);
+        let (gpu, _) = rgb.import(&buf, 1920, 1080, false).unwrap();
+        let cpu = download(&gpu);
+        assert_eq!(cpu.format(), ffmpeg_next::format::Pixel::RGBZ);
+        let b = |x: usize, y: usize| cpu.data(0)[y * cpu.stride(0) + x * 4];
+        assert_eq!((b(960, 540), b(1023, 603)), (255, 255));
+        assert_eq!((b(959, 540), b(1024, 603)), (0, 0));
+
         // With the copy engine: GL draws the frames with a pointer, and the
         // copy takes the others, all in one kind of frames.
         for (cursor, white) in [(buf.cursor, 255), (None, 0), (buf.cursor, 255)] {
@@ -1418,7 +1429,6 @@ mod tests {
                 ..dmabuf(&b, src.0, src.1)
             };
             imp.nv12 = true;
-            imp.open_gl().unwrap().enable_nv12().unwrap();
             let (gpu, _) = imp.import(&buf, out.0, out.1, false).unwrap();
             assert_eq!((gpu.width(), gpu.height()), want, "{src:?} -> {out:?}");
             let mut cpu = frame::Video::empty();
@@ -1437,7 +1447,6 @@ mod tests {
             // The same steps as the fallback in `import`.
             imp.nv12 = false;
             imp.unregister().unwrap();
-            imp.open_gl().unwrap().disable_nv12();
             let (rgb, _) = imp.import(&buf, out.0, out.1, false).unwrap();
             assert_eq!((rgb.width(), rgb.height()), out);
         }

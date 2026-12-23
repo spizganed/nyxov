@@ -107,7 +107,7 @@ pub(super) fn step_down_resolution(width: u32, height: u32) -> Option<(u32, u32)
 /// Highest video bitrate in kbit/s (500 Mbit/s). The encoder options
 /// `maxrate` and `bufsize` (2 s of data) are in bit/s and must stay below
 /// `i32::MAX`. A very short clip makes a size budget of many Gbit/s.
-pub(super) const MAX_VIDEO_KBPS: u32 = 500_000;
+pub(crate) const MAX_VIDEO_KBPS: u32 = 500_000;
 
 /// Caps a planned video bitrate. Video above the bitrate of the input
 /// file gains no quality, and the encoder options need `MAX_VIDEO_KBPS`.

@@ -452,7 +452,7 @@ pub(super) struct Gl {
     /// Imported DMA-BUF buffers, at most `IMAGE_CACHE`.
     images: Vec<Image>,
     blits: u64,
-    /// The RGB to NV12 pass (`NYXOV_NV12=1`), when it is on.
+    /// The RGB to NV12 pass and the pointer pass.
     nv12: Option<Nv12>,
 }
 
@@ -1078,15 +1078,6 @@ impl Gl {
                 gl.free_nv12(n);
                 Err(e)
             }
-        }
-    }
-
-    /// Turns the NV12 pass off and frees it.
-    pub(super) fn disable_nv12(&mut self) {
-        if let Ok(cur) = self.current()
-            && let Some(n) = cur.0.nv12.take()
-        {
-            cur.0.free_nv12(n);
         }
     }
 

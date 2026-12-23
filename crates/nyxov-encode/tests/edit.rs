@@ -1005,5 +1005,81 @@ fn video_effects_export_censor_crop_and_slowmo() {
     .to_even_pixels(src_w, src_h)
     .unwrap();
     assert_eq!((out_w, out_h), (exp_w, exp_h));
+
+    // The crop holds only the box. 0xDC2626 has Y 82, Cb 110, Cr 208 in
+    // BT.709 (the source has no tag, players take HD as BT.709); Y is 95 in
+    // BT.601.
+    let f = first_frame(&out);
+    let mid = |plane: usize, div: usize| {
+        let (x, y) = (out_w as usize / 2 / div, out_h as usize / 2 / div);
+        i32::from(f.data(plane)[y * f.stride(plane) + x])
+    };
+    let got = [mid(0, 1), mid(1, 2), mid(2, 2)];
+    for (got, want) in got.iter().zip([82, 110, 208]) {
+        assert!((got - want).abs() <= 3, "{got} is not {want}");
+    }
     no_part_files(dir.path());
+}
+
+fn first_frame(path: &Path) -> ff::frame::Video {
+    let mut ictx = nyxov_encode::open_local(path).unwrap();
+    let st = ictx.streams().best(ff::media::Type::Video).unwrap();
+    let index = st.index();
+    let mut dec = ff::codec::context::Context::from_parameters(st.parameters())
+        .unwrap()
+        .decoder()
+        .video()
+        .unwrap();
+    let mut f = ff::frame::Video::empty();
+    for (s, pkt) in ictx.packets() {
+        if s.index() == index {
+            dec.send_packet(&pkt).unwrap();
+            if dec.receive_frame(&mut f).is_ok() {
+                return f;
+            }
+        }
+    }
+    dec.send_eof().unwrap();
+    dec.receive_frame(&mut f).unwrap();
+    f
+}
+
+/// Encoders with B-frames start at a negative DTS. Each frame keeps its
+/// time, the clip starts at 0, and MP4 keeps the even steps of the DTS.
+#[test]
+fn reencode_with_b_frames_keeps_the_times() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src.mkv");
+    make_source(&src);
+    for name in ["out.mp4", "out.mkv"] {
+        let out = dir.path().join(name);
+        let opts = ExportOptions {
+            range_ns: Some((2_500_000_000, 5_000_000_000)),
+            profile: Some(dev_profile(10)),
+            backend: BackendPreference::Software,
+            ..Default::default()
+        };
+        run(&src, &out, &opts).expect("export");
+        let mut ictx = nyxov_encode::open_local(&out).unwrap();
+        let tb = f64::from(ictx.stream(0).unwrap().time_base());
+        let (mut pts, mut dts) = (Vec::new(), Vec::new());
+        for (s, p) in ictx.packets() {
+            if s.index() == 0 {
+                pts.push(p.pts().unwrap() as f64 * tb);
+                dts.extend(p.dts().map(|d| d as f64 * tb));
+            }
+        }
+        assert!(
+            !pts.is_sorted(),
+            "{name}: no B-frames, the test shows nothing"
+        );
+        pts.sort_by(f64::total_cmp);
+        assert!(pts[0].abs() < 2e-3, "{name}: starts at {}", pts[0]);
+        let even = |t: &[f64]| {
+            t.windows(2)
+                .all(|w| (w[1] - w[0] - 1.0 / 30.0).abs() < 2e-3)
+        };
+        assert!(even(&pts), "{name}: {pts:?}");
+        assert!(name == "out.mkv" || even(&dts), "{name}: {dts:?}");
+    }
 }

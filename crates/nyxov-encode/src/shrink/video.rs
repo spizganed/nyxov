@@ -477,9 +477,16 @@ impl<'a> VideoPipe<'a> {
             .effects
             .crop
             .and_then(|c| c.to_even_pixels(f.width(), f.height()));
-        // An encoder gets YUV again with the same default matrix. A GIF stays
-        // RGB, so it needs the matrix of the source.
+        // An encoder gets YUV again, with the matrix of the source: the colour
+        // of a censor box needs it. The range stays as it is, but `yuvj*`
+        // becomes limited (see `ColorTags::of`). A GIF stays RGB.
         let to_rgb = self.sink.encoder().is_none();
+        let (space, full) = colours(f);
+        let yuvj = matches!(
+            f.format(),
+            Pixel::YUVJ420P | Pixel::YUVJ422P | Pixel::YUVJ444P
+        );
+        let source = (space, full && (to_rgb || yuvj));
         let mut fx_frame = None;
         if need_censors || crop_px.is_some() {
             let key = (f.format(), f.width(), f.height());
@@ -493,9 +500,7 @@ impl<'a> VideoPipe<'a> {
                     key.2,
                     scaling::Flags::BILINEAR,
                 )?;
-                if to_rgb {
-                    set_colours(&mut ctx, colours(f));
-                }
+                set_colours(&mut ctx, source);
                 self.fx_to_rgba = Some((key, ctx));
             }
             let mut rgba = frame::Video::empty();
@@ -575,8 +580,8 @@ impl<'a> VideoPipe<'a> {
                     self.height,
                     flags,
                 )?;
-                if to_rgb && !has_fx {
-                    set_colours(&mut ctx, colours(work_frame));
+                if to_rgb != has_fx {
+                    set_colours(&mut ctx, source);
                 }
                 self.scaler = Some((key, ctx));
             }
@@ -613,14 +618,12 @@ impl<'a> VideoPipe<'a> {
                         // one, the MP4 edit list ends at the start of the
                         // last frame and players skip it.
                         pkt.set_duration(1.rescale(frame_time, o.tb[self.out_index]));
-                        let mut dts = pkt.dts().unwrap_or(0).max(0);
-                        if let Some(prev) = self.last_dts
-                            && dts <= prev
-                        {
-                            dts = prev + 1;
-                        }
-                        let pts = pkt.pts().unwrap_or(dts).max(dts);
-                        self.last_dts = Some(dts);
+                        let dts = pkt.dts().unwrap_or(0);
+                        let (pts, dts) = crate::mux::sanitize_packet_ts(
+                            pkt.pts().unwrap_or(dts),
+                            dts,
+                            &mut self.last_dts,
+                        );
                         pkt.set_pts(Some(pts));
                         pkt.set_dts(Some(dts));
                         pkt.write_interleaved(&mut o.octx)?;

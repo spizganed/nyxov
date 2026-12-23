@@ -299,6 +299,7 @@ pub fn probe_cached(vendor: Vendor, pci: (u16, u16)) -> Option<EncoderCaps> {
 /// Delete cached encoder caps so the next start probes again. Call when the
 /// recording encoder fails permanently to open.
 pub fn forget_cached() {
+    CACHE.lock().unwrap_or_else(PoisonError::into_inner).clear();
     let dir = nyxov_core::config::state_dir();
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return;

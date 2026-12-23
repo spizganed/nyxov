@@ -308,6 +308,8 @@ impl VaapiImporter {
         out_h: u32,
     ) -> Result<frame::Video, ImportError> {
         let (w, h, f) = (buf.width, buf.height, buf.fourcc);
+        // The target is NV12.
+        let (out_w, out_h) = super::egl::nv12_size(out_w, out_h);
         let reuse = matches!(
             &self.state,
             Some(s) if (s.src_w, s.src_h, s.out_w, s.out_h, s.fourcc) == (w, h, out_w, out_h, f)

@@ -78,6 +78,8 @@ struct Limits {
     total: usize,
     /// The most that stays in RAM while the disk is slow or fails.
     ram: usize,
+    /// GOPs may go to disk (see [`may_spill`]).
+    disk: bool,
 }
 
 /// `Limits::total` for `on_disk` bytes in the files of the buffer and `free`
@@ -91,6 +93,13 @@ fn total_limit(spill_above: usize, on_disk: usize, free: u64) -> usize {
         .saturating_add(on_disk)
         .saturating_add(room)
         .max(DEFAULT_MAX_BYTES)
+}
+
+/// Whether a GOP may go to disk: there is free space above the reserve, or
+/// the files already hold more than the smallest `total`, so that a new one
+/// replaces an old one. Else the buffer stays in RAM.
+fn may_spill(total: usize, free: u64) -> bool {
+    free > DISK_RESERVE || total > DEFAULT_MAX_BYTES
 }
 
 /// Next id for `gop-<id>.bin`. One counter for the process: a kept old
@@ -254,6 +263,7 @@ impl ReplayBuffer {
                     spill_above: 0,
                     total: max_bytes,
                     ram: usize::MAX,
+                    disk: true,
                 },
                 ..Inner::default()
             })),
@@ -296,6 +306,7 @@ impl ReplayBuffer {
                     // The thread sets it before the first write.
                     total: usize::MAX,
                     ram,
+                    disk: true,
                 };
                 buf.spill = Some(spill);
             }
@@ -534,16 +545,28 @@ fn start_spill_thread(
         .name("nyxov-spill".into())
         .spawn(move || {
             let mut failing = false;
-            let set_total = |free| {
+            let mut low = false;
+            // Without a known free space the write shows the error.
+            let set_limits = |free: Option<u64>| {
                 let mut g = lock(&inner);
                 let on_disk = g.bytes - g.ram_bytes;
-                g.limits.total = total_limit(g.limits.spill_above, on_disk, free);
+                g.limits.total = total_limit(g.limits.spill_above, on_disk, free.unwrap_or(0));
+                g.limits.disk = free.is_none_or(|free| may_spill(g.limits.total, free));
+                g.limits.disk
             };
             while rx.recv().is_ok() {
                 // The free space needs a folder. An error shows at the write.
                 let _ = std::fs::create_dir_all(&dir);
                 loop {
-                    set_total(nyxov_core::config::free_space(&dir).unwrap_or(0));
+                    let disk = set_limits(nyxov_core::config::free_space(&dir));
+                    if !disk && !low {
+                        log::warn!(
+                            "buffer: less than {} GiB free for {}; new parts stay in RAM",
+                            DISK_RESERVE >> 30,
+                            dir.display()
+                        );
+                    }
+                    low = !disk;
                     match spill_next_gop(&inner, reference_stream, &dir) {
                         Ok(true) => failing = false,
                         Ok(false) => break,
@@ -558,7 +581,7 @@ fn start_spill_thread(
                             }
                             failing = true;
                             // Drop the oldest part instead of growing in RAM.
-                            set_total(0);
+                            set_limits(Some(0));
                             break;
                         }
                     }
@@ -580,10 +603,7 @@ fn spill_next_gop(
     let (retired, gop) = {
         let mut g = lock(inner);
         let retired = std::mem::take(&mut g.retired);
-        let Limits {
-            spill_above, total, ..
-        } = g.limits;
-        let gop = if g.ram_bytes > spill_above && total > spill_above {
+        let gop = if g.limits.disk && g.ram_bytes > g.limits.spill_above {
             oldest_ram_gop(&g, reference_stream)
         } else {
             Vec::new()
@@ -832,6 +852,15 @@ mod tests {
         assert_eq!(both(0, 100), 97 * GIB);
         assert_eq!(both(20, 5), 22 * GIB);
         assert_eq!(both(0, 5), 2 * GIB, "RAM only");
+        // A nearly full disk gets nothing, also when all goes to disk. Files
+        // above the smallest total are replaced one by one.
+        let spill = |total, free: u64| may_spill(total, free << 30);
+        assert!(spill(disk(0, 6), 6));
+        assert!(!spill(disk(0, 5), 5));
+        assert!(!spill(disk(1, 5), 5));
+        assert!(spill(disk(20, 5), 5));
+        assert!(!spill(both(0, 5), 5));
+        assert!(spill(both(1, 5), 5));
     }
 
     /// Wait until the spill thread has done its work and `files` are left.
@@ -909,17 +938,18 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let buf = ReplayBuffer::new(60, 0);
         fill(&buf, 30 * 4);
-        let set = |total| {
+        let set = |disk| {
             buf.lock().limits = Limits {
                 spill_above: 6000,
-                total,
+                total: usize::MAX,
                 ram: usize::MAX,
+                disk,
             }
         };
-        set(6000);
+        set(false);
         assert!(!spill_next_gop(&buf.inner, 0, tmp.path()).unwrap());
         assert_eq!(count_gop_files(tmp.path()), 0);
-        set(6001);
+        set(true);
         assert!(spill_next_gop(&buf.inner, 0, tmp.path()).unwrap());
     }
 

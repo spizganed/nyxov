@@ -491,9 +491,10 @@ pub fn software_options(rec: &Recommended, b_frames: u32) -> Result<EncoderOptio
     ];
     match rc {
         RateControl::Cqp => o.push(("qp", rec.cqp_value.unwrap_or(DEFAULT_QP).to_string())),
-        RateControl::Vbr | RateControl::Cbr => match (rec.target_quality, bitrate(rec)) {
-            (Some(q), _) => o.push(("crf", q.to_string())),
-            (None, Some(b)) => o.push(("b", b)),
+        RateControl::Vbr | RateControl::Cbr => match (bitrate(rec), rec.target_quality) {
+            // A set bit rate wins, as with NVENC.
+            (Some(b), _) => o.push(("b", b)),
+            (None, Some(q)) => o.push(("crf", q.to_string())),
             (None, None) => {}
         },
     }
@@ -860,6 +861,15 @@ mod tests {
         assert_eq!(get(o, "tune"), Some("zerolatency"));
         let threads: usize = get(o, "threads").unwrap().parse().unwrap();
         assert!((1..=4).contains(&threads), "{threads}");
+
+        let mut rec = turing().recommended;
+        rec.rate_control = "vbr".into();
+        rec.target_quality = Some(20);
+        rec.average_bitrate = Some(0);
+        assert_eq!(get(&software_options(&rec, 0).unwrap(), "crf"), Some("20"));
+        rec.average_bitrate = Some(8000);
+        let o = software_options(&rec, 0).unwrap();
+        assert_eq!((get(&o, "b"), get(&o, "crf")), (Some("8000k"), None));
     }
 
     #[test]

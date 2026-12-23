@@ -703,6 +703,8 @@ impl Drop for Commands {
 
 struct Image {
     key: ImageKey,
+    /// Keeps the inode of `key` taken.
+    _fd: OwnedFd,
     image: Bound<vk::Image>,
     /// The copy count at the last use.
     used: u64,
@@ -804,6 +806,8 @@ impl VkCopy {
             return Ok(i.image.handle);
         }
         let image = import_image(&self.vk, buf, format)?;
+        let fd = (buf.planes[0].fd.try_clone_to_owned())
+            .map_err(|e| ImportError::new(format!("dup: {e}")))?;
         if self.images.len() >= IMAGE_CACHE
             && let Some(lru) = (0..self.images.len()).min_by_key(|&i| self.images[i].used)
         {
@@ -812,6 +816,7 @@ impl VkCopy {
         let handle = image.handle;
         self.images.push(Image {
             key,
+            _fd: fd,
             image,
             used: now,
         });
