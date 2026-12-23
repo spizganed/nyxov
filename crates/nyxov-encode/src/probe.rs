@@ -16,7 +16,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use nyxov_core::Vendor;
-use nyxov_core::gpu::{EncoderCaps, PciGpu, ranked_gpus};
+use nyxov_core::gpu::{EncoderCaps, PciGpu, driver_too_old, ranked_gpus};
 
 use crate::backend::{Backend, Candidate, Codec, EncoderOptions, encoder_name, hw_backend};
 use crate::encoder::Encoder;
@@ -124,9 +124,10 @@ fn probe_subprocess(
     if let Some((v, d)) = pci {
         cmd.arg("--probe-gpu").arg(format!("{v:04x}:{d:04x}"));
     }
-    cmd.stdin(Stdio::null())
+    cmd.env("NYXOV_LOG", "error")
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stderr(Stdio::piped());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -134,6 +135,15 @@ fn probe_subprocess(
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
     let mut child = cmd.spawn().map_err(|_| ProbeFail::NoExe)?;
+    // Read while it runs: a full pipe would block a driver that says a lot.
+    let stderr = child.stderr.take();
+    let errors = std::thread::spawn(move || {
+        let mut text = Vec::new();
+        if let Some(mut pipe) = stderr {
+            let _ = pipe.read_to_end(&mut text);
+        }
+        String::from_utf8_lossy(&text).into_owned()
+    });
     let deadline = Instant::now() + PROBE_TIMEOUT;
     let status = loop {
         match child.try_wait() {
@@ -158,6 +168,9 @@ fn probe_subprocess(
     if !status.success() {
         log::warn!("encoder probe: child exited with {status}");
         return Err(ProbeFail::Child);
+    }
+    if let Some(why) = driver_too_old(&errors.join().unwrap_or_default()) {
+        log::warn!("encoder probe: {why}");
     }
     let mut out = String::new();
     if let Some(mut stdout) = child.stdout.take() {

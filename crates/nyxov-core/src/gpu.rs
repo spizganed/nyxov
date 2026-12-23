@@ -358,6 +358,21 @@ impl EncoderCaps {
     }
 }
 
+/// FFmpeg's own words on a driver that is too old for its NVENC, from the
+/// log of a `--probe-encoder` child.
+pub fn driver_too_old(log: &str) -> Option<String> {
+    let mut out: Vec<&str> = Vec::new();
+    for line in log.lines().filter(|l| l.contains(" ffmpeg: ")) {
+        // `nyxov-daemon: ERROR ffmpeg: [hevc_nvenc @ 0x55d0] text`
+        let text = line.rsplit("] ").next().unwrap_or(line).trim();
+        let about = text.contains("Required: ") || text.starts_with("The minimum required");
+        if about && !out.contains(&text) {
+            out.push(text);
+        }
+    }
+    (!out.is_empty()).then(|| out.join(" "))
+}
+
 /// Generation to try when no PCI override matches and no live probe ran.
 /// These are the reference baselines of each vendor. An AMD APU or an
 /// Intel iGPU gets a 1080p60 profile, which older ones can run.
@@ -1000,5 +1015,21 @@ mod tests {
         assert_eq!(gpus[0].vram_bytes, Some(536_870_912));
         assert_eq!(gpus[1].vram_bytes, None);
         assert_eq!(pick_gpu(&gpus), Some(&gpus[1]));
+    }
+
+    #[test]
+    fn reads_the_driver_that_nvenc_needs() {
+        let old = "nyxov-daemon: ERROR ffmpeg: [h264_nvenc @ 0x55d0] Driver does not support the required nvenc API version. Required: 13.1 Found: 13.0\n\
+                   nyxov-daemon: ERROR ffmpeg: [h264_nvenc @ 0x55d0] The minimum required Nvidia driver for nvenc is 610.00 or newer\n\
+                   nyxov-daemon: ERROR ffmpeg: [hevc_nvenc @ 0x55e0] Driver does not support the required nvenc API version. Required: 13.1 Found: 13.0\n";
+        assert_eq!(
+            driver_too_old(old).as_deref(),
+            Some(
+                "Driver does not support the required nvenc API version. Required: 13.1 Found: 13.0 \
+                 The minimum required Nvidia driver for nvenc is 610.00 or newer"
+            )
+        );
+        let other = "nyxov-daemon: ERROR ffmpeg: [av1_nvenc @ 0x1] Codec not supported\n";
+        assert_eq!(driver_too_old(other), None);
     }
 }

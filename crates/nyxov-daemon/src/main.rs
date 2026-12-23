@@ -65,6 +65,7 @@ fn main() -> ExitCode {
     unsafe { nyxov_core::appimage::restore_host_env() };
     let args = Args::parse();
     if let Some(vendor_name) = args.probe_encoder.as_deref() {
+        nyxov_core::logger::init("nyxov-daemon");
         return run_probe_child(vendor_name, args.probe_gpu.as_deref());
     }
     // Only a daemon on the default paths migrates. Shrink jobs and cue
