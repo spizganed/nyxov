@@ -134,7 +134,7 @@ impl Setup {
             ),
             Confirm::ResetAll => (
                 t("Reset all settings?"),
-                t("Every setting goes back to its default and the daemon restarts. Your clips and the clip folder stay.").into_any_element(),
+                t("Every setting goes back to its default and the recorder restarts. Your clips and the clip folder stay.").into_any_element(),
                 t("Reset all"),
             ),
             Confirm::Uninstall(image) => {
@@ -491,7 +491,10 @@ impl Setup {
         }
         let (status, color): (SharedString, _) = match &self.save_error {
             Some(e) => (e.clone().into(), look.c(|p| p.danger_text)),
-            None => (t("Unsaved daemon changes").into(), look.c(|p| p.text_muted)),
+            None => (
+                t("Unsaved recorder changes").into(),
+                look.c(|p| p.text_muted),
+            ),
         };
         Some(
             h_flex()
@@ -525,7 +528,7 @@ impl Setup {
                     Button::new("settings-save")
                         .primary()
                         .label(if self.restarts_daemon() {
-                            t("Save & Restart Daemon (Ctrl+S)")
+                            t("Save & Restart (Ctrl+S)")
                         } else {
                             t("Save (Ctrl+S)")
                         })

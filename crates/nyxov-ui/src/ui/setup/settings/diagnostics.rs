@@ -327,7 +327,7 @@ impl Setup {
                     .outline()
                     .label(t("Re-run doctor"))
                     .tooltip(t(
-                        "Run nyxov doctor to inspect GPU, capture, audio and daemon health",
+                        "Run nyxov doctor to inspect GPU, capture, audio and recorder health",
                     ))
                     .disabled(self.diagnostics == Diagnostics::Running)
                     .on_click(cx.listener(|this, _, _, cx| this.run_diagnostics(cx))),

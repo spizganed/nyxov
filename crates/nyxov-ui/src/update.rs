@@ -824,7 +824,7 @@ fn stop_daemon() -> Result<(), String> {
     use nyxov_core::ipc;
     ipc::stop_and_wait(&ipc::socket_path(), ipc::STOP_WAIT).map_err(|e| {
         log::error!("update: {e}");
-        t("The daemon did not stop. Not installing.").into()
+        t("The recorder did not stop. Quit Nyxov and try updating again.").into()
     })
 }
 

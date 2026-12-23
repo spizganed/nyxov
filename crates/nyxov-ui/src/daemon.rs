@@ -113,25 +113,25 @@ impl DaemonState {
         let mut footer = match self {
             Self::Unknown => view(
                 Tone::Busy,
-                crate::i18n::t("Connecting to the daemon"),
+                crate::i18n::t("Connecting to the recorder"),
                 None,
                 None,
             ),
             Self::NotRunning => view(
                 Tone::Error,
-                crate::i18n::t("Daemon not running"),
+                crate::i18n::t("Recorder not running"),
                 Some(crate::i18n::t("No replay buffer. Start it to record.")),
                 Some(FooterAction::StartDaemon),
             ),
             Self::Starting => view(
                 Tone::Busy,
-                crate::i18n::t("Starting the daemon"),
+                crate::i18n::t("Starting the recorder"),
                 None,
                 None,
             ),
             Self::Failed(msg) | Self::Outdated(msg) => FooterView {
                 tone: Tone::Error,
-                text: crate::i18n::t("Daemon error").into(),
+                text: crate::i18n::t("Recorder error").into(),
                 hint: Some(msg.clone()),
                 action: Some(FooterAction::StartDaemon),
             },
@@ -317,7 +317,10 @@ pub fn poll(socket: &Path) -> DaemonState {
         Err(e) if ipc::peer_version(&e).is_some_and(|v| v < ipc::PROTOCOL_VERSION) => {
             DaemonState::Outdated(e.to_string())
         }
-        Err(e) => DaemonState::Failed(crate::i18n::tf("cannot read the daemon status: {0}", &[&e])),
+        Err(e) => DaemonState::Failed(crate::i18n::tf(
+            "Cannot read recorder status: {0}. Try restarting Nyxov.",
+            &[&e],
+        )),
     }
 }
 
@@ -636,7 +639,7 @@ mod tests {
         assert_eq!(halted.text, "Capture stopped");
         assert_eq!(halted.action, Some(FooterAction::Resume));
         let down = DaemonState::NotRunning.footer();
-        assert_eq!(down.text, "Daemon not running");
+        assert_eq!(down.text, "Recorder not running");
         assert_eq!(down.action, Some(FooterAction::StartDaemon));
         assert_eq!(status(false, false, false).footer().tone, Tone::Quiet);
     }

@@ -215,7 +215,7 @@ impl Setup {
                     ),
                 )
                 .child(note(
-                    crate::i18n::t("Start the daemon to see the encoder and the profile in use."),
+                    crate::i18n::t("Start the recorder to see the encoder and the profile in use."),
                     look,
                 )),
             Gpu::Probing => details.child(

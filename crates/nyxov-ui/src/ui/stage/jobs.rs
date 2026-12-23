@@ -545,7 +545,7 @@ impl Stage {
                 tf("Shrink failed: {0}. The original clip is unchanged.", &[&e])
             }
             Ok(other) => tf(
-                "Shrink failed: the daemon gave an unexpected answer ({0}).",
+                "Shrink failed: unexpected reply ({0}). Restart Nyxov and try again.",
                 &[&format!("{other:?}")],
             ),
             Err(_) if cancelled => {
@@ -558,7 +558,7 @@ impl Stage {
                 tf("Shrink failed: {0}.", &[&e])
             }
             Err(e) => tf(
-                "Shrink failed: no answer from the daemon ({0}). Check the daemon in the top bar, then try again.",
+                "Shrink failed: no reply from the recorder ({0}). Check the recorder in the top bar, then try again.",
                 &[&e],
             ),
         };

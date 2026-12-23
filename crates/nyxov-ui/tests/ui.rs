@@ -901,7 +901,7 @@ async fn shrink_needs_the_daemon_and_runs_from_save_and_share(cx: &mut TestAppCo
         assert!(window.find("shrink-block").visible());
         let run = window.find("share-run");
         assert_eq!(run.disabled(), Some(true));
-        assert!(run.description().unwrap().contains("Start the daemon"));
+        assert!(run.description().unwrap().contains("Start the recorder"));
     })
     .unwrap();
 

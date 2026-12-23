@@ -26,7 +26,7 @@ impl Setup {
         if self.opts.session == Session::Wayland && hotkey.is_mouse() && !self.draft.hotkey.evdev {
             out.push((
                 "wayland-mouse-hotkey",
-                t("Wayland's shortcut portal does not accept mouse buttons. Pick a keyboard key, or enable Input devices (evdev).").to_string(),
+                t("Wayland does not allow mouse buttons for shortcuts. Pick a keyboard key, or enable Input devices.").to_string(),
             ));
         }
         if hotkey.types_text_bare() {
@@ -217,7 +217,7 @@ impl Setup {
                 )
                 .into(),
                 (None, _) => {
-                    crate::i18n::t("The daemon asks your desktop for this key when it starts.")
+                    crate::i18n::t("The recorder asks your desktop for this key when it starts.")
                         .into()
                 }
             };

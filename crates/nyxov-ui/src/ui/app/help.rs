@@ -136,7 +136,7 @@ impl NyxovApp {
             ],
         )
         .when(!global.is_empty(), |el| {
-            el.child(div().pt(space::SM).child(heading(t("Global (daemon)"))))
+            el.child(div().pt(space::SM).child(heading(t("Global Shortcuts"))))
                 .children(global.iter().map(|&(keys, label)| row(keys, label)))
         });
         let body = h_flex()

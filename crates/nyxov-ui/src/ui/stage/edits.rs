@@ -287,7 +287,7 @@ impl Stage {
         if self.phase != Phase::Ready {
             Some(t("The clip is still opening."))
         } else if !self.daemon_running {
-            Some(t("Start the daemon to shrink."))
+            Some(t("Start the recorder to shrink."))
         } else if self.job.is_some() {
             Some(t("Wait until the current save, shrink or upload ends."))
         } else if facts.empty_range {

@@ -349,7 +349,7 @@ impl Setup {
             .id("hotkey-columns")
             .w_full()
             .gap(space::MD)
-            .child(heading(t("Global (Daemon)")))
+            .child(heading(t("Global Shortcuts")))
             .children(global)
             .child(div().w_full().h(size::HAIRLINE).bg(look.c(|p| p.border)))
             .child(heading(t("In-App Shortcuts")))
@@ -456,7 +456,7 @@ impl Setup {
                 Segment::new(t("Ask"), t("Ask what to do when closing the window")),
                 // Short label: the long one spilled out in some languages.
                 Segment::new(t("Tray"), t("Minimize to tray and keep recording")),
-                Segment::new(t("Quit"), t("Stop the daemon and quit Nyxov completely")),
+                Segment::new(t("Quit"), t("Stop the recorder and quit Nyxov completely")),
             ],
             close_selected,
             size::SEGMENT_WIDE_W,
