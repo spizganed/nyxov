@@ -7,7 +7,7 @@
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 
-use crate::profile::{GpuProfile, ProfileSet, Vendor};
+use crate::profile::{GpuProfile, ProfileSet, Recommended, Vendor};
 
 /// One GPU from sysfs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -345,6 +345,15 @@ impl EncoderCaps {
             Vendor::Amd if self.h264 && !self.hevc => Some("gcn"),
             Vendor::Intel if self.av1 => Some("qsv"),
             _ => None,
+        }
+    }
+
+    /// Fit the profile to these caps: the B-frame limit, and AV1 when no
+    /// other codec opens (RX 7000 with a Mesa without H.264 and HEVC).
+    pub fn limit(&self, rec: &mut Recommended) {
+        rec.b_frames = rec.b_frames.min(self.max_bframes);
+        if self.av1 && !self.hevc && !self.h264 {
+            rec.codec = "av1".into();
         }
     }
 }

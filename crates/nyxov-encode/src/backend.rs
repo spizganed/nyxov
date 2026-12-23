@@ -161,7 +161,8 @@ pub fn hw_backend(vendor: Vendor) -> Backend {
 
 /// Codec order: the profile codec first, then HEVC, then H.264.
 ///
-/// AV1 is never a fallback. A card that cannot open HEVC cannot open AV1.
+/// AV1 is never a fallback: `EncoderCaps::limit` puts it into the profile
+/// of a GPU that opens nothing else.
 pub fn codec_order(preferred: Codec) -> Vec<Codec> {
     let mut out = vec![preferred];
     for c in [Codec::Hevc, Codec::H264] {

@@ -356,7 +356,7 @@ pub fn probe_gpu() -> GpuReport {
         nyxov_core::gpu::resolve_profile(&set, picked.as_slice(), None, caps.as_ref()).map(|p| {
             let mut p = p.clone();
             if let Some(c) = &caps {
-                p.recommended.b_frames = nyxov_core::effective_b_frames(&p, c.max_bframes);
+                c.limit(&mut p.recommended);
             }
             p
         });

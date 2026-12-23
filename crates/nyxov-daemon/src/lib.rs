@@ -32,6 +32,7 @@ use std::time::SystemTime;
 use std::time::{Duration, Instant};
 
 use nyxov_audio::{AudioScope, RoutingRules};
+use nyxov_core::gpu::EncoderCaps;
 use nyxov_core::i18n::{t, tf};
 use nyxov_core::ipc::{
     self, DaemonInfo, DirectCapture, HotkeyInfo, IpcListener, IpcStream, RecordAction, Request,
@@ -180,16 +181,16 @@ fn cpu_profile() -> GpuProfile {
 }
 
 /// The profile the recorder uses: the `[encode]` overrides first, then the
-/// B-frame clamp. The clamp comes last, so a user value never exceeds the
-/// probed limit. `max_bframes` is `None` when there is no probe.
+/// limits of the probe, so a user value never exceeds them. `caps` is
+/// `None` when there is no probe.
 fn finalize_profile(
     mut p: GpuProfile,
     overrides: &EncodeOverrides,
-    max_bframes: Option<u32>,
+    caps: Option<&EncoderCaps>,
 ) -> GpuProfile {
     overrides.apply(&mut p.recommended);
-    if let Some(max) = max_bframes {
-        p.recommended.b_frames = nyxov_core::effective_b_frames(&p, max);
+    if let Some(caps) = caps {
+        caps.limit(&mut p.recommended);
     }
     p
 }
@@ -245,7 +246,6 @@ pub fn pipeline_spec(opts: &Options) -> (Result<PipelineSpec, String>, DaemonInf
                 list.join(", "),
                 gpu.map_or_else(|| "none".into(), |g| g.pci_id())
             );
-            let max = caps.as_ref().map(|c| c.max_bframes);
             let chosen = gpu.map(std::slice::from_ref).unwrap_or_default();
             let forced = opts.config.profile.as_deref();
             // No profile for the GPU (a VM, an unknown vendor, no GPU) and
@@ -262,7 +262,7 @@ pub fn pipeline_spec(opts: &Options) -> (Result<PipelineSpec, String>, DaemonInf
                 }
             };
             let active = resolve(forced)
-                .map(|p| finalize_profile(p, &opts.config.encode, max))
+                .map(|p| finalize_profile(p, &opts.config.encode, caps.as_ref()))
                 .ok_or_else(|| {
                     format!(
                         "no profile {:?} (see `profile` in {})",
@@ -278,7 +278,7 @@ pub fn pipeline_spec(opts: &Options) -> (Result<PipelineSpec, String>, DaemonInf
             let info = DaemonInfo {
                 gpu: gpu.map(|g| g.pci_id()),
                 vendor: gpu.and_then(|g| g.vendor()),
-                recommended: resolve(None).map(|p| finalize_profile(p, &none, max)),
+                recommended: resolve(None).map(|p| finalize_profile(p, &none, caps.as_ref())),
                 active: active.as_ref().ok().cloned(),
                 profile_error: active.as_ref().err().cloned(),
                 hotkey: HotkeyInfo::default(),
@@ -2838,15 +2838,47 @@ mod tests {
             b_frames: Some(4),
             ..EncodeOverrides::default()
         };
-        let p = finalize_profile(dev_profile(60), &over, Some(2));
+        let caps = |max_bframes| EncoderCaps {
+            h264: true,
+            hevc: true,
+            av1: true,
+            max_bframes,
+        };
+        let p = finalize_profile(dev_profile(60), &over, Some(&caps(2)));
         assert_eq!(p.recommended.b_frames, 2);
-        let p = finalize_profile(dev_profile(60), &over, Some(8));
+        let p = finalize_profile(dev_profile(60), &over, Some(&caps(8)));
         assert_eq!(p.recommended.b_frames, 4);
         // A profile with B-frames and a limit of 0: the clamp wins.
-        let p = finalize_profile(dev_profile(60), &over, Some(0));
+        let p = finalize_profile(dev_profile(60), &over, Some(&caps(0)));
         assert_eq!(p.recommended.b_frames, 0);
         let p = finalize_profile(dev_profile(60), &over, None);
         assert_eq!(p.recommended.b_frames, 4);
+    }
+
+    #[test]
+    fn a_gpu_with_only_av1_records_av1() {
+        let set = ProfileSet::builtin();
+        let rdna4 = set.resolve(nyxov_core::Vendor::Amd, "rdna4", None).unwrap();
+        let mut caps = EncoderCaps {
+            h264: false,
+            hevc: false,
+            av1: true,
+            max_bframes: u32::MAX,
+        };
+        let codec = |over: &EncodeOverrides, caps: &EncoderCaps| {
+            finalize_profile(rdna4.clone(), over, Some(caps))
+                .recommended
+                .codec
+        };
+        let none = EncodeOverrides::default();
+        let hevc = EncodeOverrides {
+            codec: Some("hevc".into()),
+            ..EncodeOverrides::default()
+        };
+        assert_eq!(codec(&none, &caps), "av1");
+        assert_eq!(codec(&hevc, &caps), "av1");
+        caps.hevc = true;
+        assert_eq!(codec(&none, &caps), "hevc");
     }
 
     #[test]
