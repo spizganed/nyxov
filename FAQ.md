@@ -22,7 +22,7 @@ Something broken? Look in [known issues](KNOWN_ISSUES.md) first.
 
 Run the installer, play, and press `Alt+F10` when something good happens.
 
-1. Download [`nyxov-windows-x64-setup.exe`](https://github.com/spizganed/nyxov/releases/latest/download/nyxov-windows-x64-setup.exe) and run it. It installs for your user only and needs no admin rights. Because the installer is not code-signed yet, Windows may show "Windows protected your PC": click **More info**, then **Run anyway**, or verify the file against [`SHA256SUMS`](https://github.com/spizganed/nyxov/releases/latest/download/SHA256SUMS). No installer wanted? Unzip the [portable version](https://github.com/spizganed/nyxov/releases/latest/download/nyxov-windows-x64-portable.zip) and start `nyxov-ui.exe`.
+1. Download [`nyxov-windows-x64-setup.exe`](https://github.com/spizganed/nyxov/releases/latest/download/nyxov-windows-x64-setup.exe) and run it. It installs for your user only and needs no admin rights. Because the installer is not signed, Windows may show "Windows protected your PC": click **More info**, then **Run anyway**, or verify the file against [`SHA256SUMS`](https://github.com/spizganed/nyxov/releases/latest/download/SHA256SUMS). No installer wanted? Unzip the [portable version](https://github.com/spizganed/nyxov/releases/latest/download/nyxov-windows-x64-portable.zip) and start `nyxov-ui.exe`.
 2. The setup asks for language, theme, capture, audio, GPU, save key and startup. After that Nyxov sits in the tray.
 3. Your clips are in `Videos\Nyxov` and in the Nyxov window.
 
@@ -230,18 +230,18 @@ Yes. Trim the clip to 15 seconds or less, open **Save & Share** and pick **GIF**
 
 ### Does it slow my game?
 
-A little. In our Counter-Strike 2 test it cost about 6 to 9 % of the frames per second.
+A little. In our Counter-Strike 2 test it cost about 6 to 8 % of the frames per second.
 
 | System | Recorder | FPS cost | CPU (of one core) | Memory |
 | --- | --- | ---: | ---: | ---: |
-| Windows 11 | **Nyxov** | -8.7 % | 4-5 % | 472 MB |
-| Windows 11 | OBS Studio 33 | -9.2 % | 12 % | 544 MB |
+| Windows 11 | **Nyxov** (0.3 pre-release) | -8.0 % | 5 % | 364 MB |
+| Windows 11 | OBS Studio 33 | -8.3 % | 11 % | 488 MB |
 | Linux (KDE, Wayland) | **Nyxov** 0.3.0 | -5.6 % | 4 % | 365 MB |
 | Linux (KDE, Wayland) | GPU Screen Recorder 6.2 | -3.8 % | 8 % | 329 MB |
 | Linux (KDE, Wayland) | OBS Studio 33 | -12.6 % | 39 % | 503 MB |
 
 - All ran in the tray with the same settings. A difference under 1 % is a tie.
-- On Windows the open Nyxov window adds about 120 MB. Close it and that is gone.
+- On Windows the open Nyxov window adds about 70 MB. Close it and that is gone.
 - Saving a clip while you play costs no measurable FPS.
 - Recording at 165 fps [costs about twice as much](KNOWN_ISSUES.md#recording) as 60 fps.
 
@@ -262,7 +262,6 @@ All five on Windows, in Counter-Strike 2, in the tray, at about the same bit rat
 | Medal.tv | -13.6 % | 20 % | 1165 MB | 264 MB |
 
 - The NVIDIA App costs about 1 % less FPS than Nyxov. It records H.264 on our card, the others except GG record HEVC.
-- Why the two Windows tables differ: the table above is from the earlier Nyxov 0.2.0 full-map CS2 run at constant quality (CQP 22, 360.5 FPS baseline), while this five-recorder table is from the newer 0.3 pre-release round at a fixed 25 Mbit/s bit rate over a 30-second flight window (278.8 FPS baseline) so all five apps could be tested at matching bit rates.
 - Side-by-side feature table and Linux numbers: [comparison](https://spizganed.github.io/nyxov/compare.html) and [site benchmarks](https://spizganed.github.io/nyxov/#benchmarks). Full raw data: [benchmarks](docs/BENCHMARKS.md#five-recorders-windows-11-cs2).
 
 ### What is the NVIDIA profile file Nyxov writes on Linux?

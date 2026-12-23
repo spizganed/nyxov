@@ -87,6 +87,7 @@ h2{font-size:clamp(1.7rem,4vw,2.5rem);line-height:1.15;margin:0 0 12px;letter-sp
 .card h3,.panel h3{display:flex;align-items:center;gap:8px;margin:0 0 8px;font-size:1.1rem}
 .card p{margin:0 0 16px;color:var(--muted);font-size:.95rem}
 .card pre{margin:12px 0 0;background:var(--canvas)}
+.card .btn+p,.card pre+p{margin-top:14px}
 .get-grid,.panels{display:grid;gap:16px;grid-template-columns:1fr 1fr;align-items:start}
 .card,.panel{min-width:0}
 .full{grid-column:1/-1}
