@@ -16,6 +16,7 @@ path = "src/main.rs"
 nyxov-core.workspace = true
 clap.workspace = true
 jiff.workspace = true
+ratatui.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc.workspace = true

@@ -13,10 +13,9 @@ use std::time::{Duration, SystemTime};
 
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
+use nyxov_core::clips;
+pub use nyxov_core::clips::{dir_stamp, format_duration, format_size};
 use serde::{Deserialize, Serialize};
-
-/// File extensions that the library lists.
-const EXTENSIONS: [&str; 4] = ["mkv", "mp4", "webm", "mov"];
 
 /// One clip file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,73 +91,21 @@ impl std::fmt::Display for ScanError {
     }
 }
 
-/// List the clips in `dir` and in its subfolders one level down (the game
-/// folders of `organize_by_game`), newest first. Empty files (a save that
-/// is in progress) and hidden files and folders are skipped.
+/// The clips of [`clips::scan`] with their titles.
 pub fn scan(dir: &Path) -> Result<Vec<Clip>, ScanError> {
-    let entries = match std::fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Err(ScanError::Missing(dir.to_path_buf()));
-        }
-        Err(e) => return Err(ScanError::Io(dir.to_path_buf(), e)),
-    };
-    let mut clips = Vec::new();
-    for entry in entries.filter_map(Result::ok) {
-        let hidden = entry.file_name().to_string_lossy().starts_with('.');
-        if !hidden && entry.file_type().is_ok_and(|t| t.is_dir()) {
-            let sub = std::fs::read_dir(entry.path()).into_iter().flatten();
-            clips.extend(sub.filter_map(Result::ok).filter_map(|e| clip_of_entry(&e)));
-        } else if let Some(clip) = clip_of_entry(&entry) {
-            clips.push(clip);
-        }
-    }
-    // Same time: the later name first, so daemon names stay in time order.
-    clips.sort_by(|a, b| b.modified.cmp(&a.modified).then(b.path.cmp(&a.path)));
-    Ok(clips)
-}
-
-/// The newest change time of `dir` and its game subfolders. A new clip in
-/// a game folder changes only that folder, so a rescan trigger that
-/// watches `dir` alone misses it.
-pub fn dir_stamp(dir: &Path) -> Option<SystemTime> {
-    let own = std::fs::metadata(dir).and_then(|m| m.modified()).ok()?;
-    let subs = std::fs::read_dir(dir)
+    let clips = clips::scan(dir).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => ScanError::Missing(dir.to_path_buf()),
+        _ => ScanError::Io(dir.to_path_buf(), e),
+    })?;
+    Ok(clips
         .into_iter()
-        .flatten()
-        .filter_map(|e| {
-            let e = e.ok()?;
-            // The file type comes with the listing; only a folder is stat'ed.
-            if !e.file_type().ok()?.is_dir() || e.file_name().to_string_lossy().starts_with('.') {
-                return None;
-            }
-            e.metadata().ok()?.modified().ok()
-        });
-    subs.chain([own]).max()
-}
-
-/// The clip of a directory entry, if it is a clip file.
-fn clip_of_entry(entry: &std::fs::DirEntry) -> Option<Clip> {
-    let path = entry.path();
-    let name = path.file_name()?.to_str()?;
-    if name.starts_with('.') {
-        return None;
-    }
-    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-    if !EXTENSIONS.contains(&ext.as_str()) {
-        return None;
-    }
-    let meta = entry.metadata().ok()?;
-    if !meta.is_file() || meta.len() == 0 {
-        return None;
-    }
-    let stem = path.file_stem()?.to_str()?;
-    Some(Clip {
-        title: title_for(stem),
-        bytes: meta.len(),
-        modified: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
-        path,
-    })
+        .map(|c| Clip {
+            title: title_for(&c.path.file_stem().unwrap_or_default().to_string_lossy()),
+            path: c.path,
+            bytes: c.bytes,
+            modified: c.modified,
+        })
+        .collect())
 }
 
 /// Which clips the library lists.
@@ -693,17 +640,6 @@ pub fn title_for(stem: &str) -> String {
     title
 }
 
-/// `m:ss`, or `h:mm:ss` from one hour.
-pub fn format_duration(d: Duration) -> String {
-    let s = d.as_secs();
-    let (h, m, s) = (s / 3600, (s / 60) % 60, s % 60);
-    if h > 0 {
-        format!("{h}:{m:02}:{s:02}")
-    } else {
-        format!("{m}:{s:02}")
-    }
-}
-
 /// Timecode with hundredths: `mm:ss.cc`, or `h:mm:ss.cc` from one hour.
 pub fn format_timecode(d: Duration) -> String {
     let cs = d.as_millis() / 10;
@@ -712,18 +648,6 @@ pub fn format_timecode(d: Duration) -> String {
         format!("{h}:{m:02}:{s:02}.{c:02}")
     } else {
         format!("{m:02}:{s:02}.{c:02}")
-    }
-}
-
-/// Decimal size: `812 KB`, `48.2 MB`, `1.30 GB`.
-pub fn format_size(bytes: u64) -> String {
-    let b = bytes as f64;
-    if b < 1e6 {
-        format!("{:.0} KB", (b / 1e3).max(1.0))
-    } else if b < 1e9 {
-        format!("{:.1} MB", b / 1e6)
-    } else {
-        format!("{:.2} GB", b / 1e9)
     }
 }
 
