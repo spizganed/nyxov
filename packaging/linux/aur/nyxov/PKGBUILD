@@ -2,7 +2,7 @@
 # A source build of the release: Arch moves to new FFmpeg majors faster
 # than one prebuilt package could follow.
 pkgname=nyxov
-pkgver=0.3.0
+pkgver=0.3.1
 pkgrel=1
 pkgdesc='Instant replay clips with hardware encoding'
 arch=('x86_64')

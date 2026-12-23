@@ -3,7 +3,7 @@
 # target/release/lib and target/release/ffmpeg.
 name = "nyxov"
 product-name = "Nyxov"
-version = "0.3.0"
+version = "0.3.1"
 identifier = "io.github.spizganed.Nyxov"
 description = "Instant replay clips with hardware encoding."
 authors = ["Nyxov contributors"]
