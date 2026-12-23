@@ -360,7 +360,7 @@ pub fn distro(os_release: &str) -> Distro {
 }
 
 /// `s` as one POSIX shell word. The URL comes from the release JSON.
-fn sh_quote(s: &str) -> String {
+pub(crate) fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 

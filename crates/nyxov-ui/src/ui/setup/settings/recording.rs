@@ -13,7 +13,10 @@ fn with_program(text: &str) -> String {
         .or_else(|| Some(std::env::current_exe().ok()?.with_file_name("nyxov")))
         .filter(|p| !p.starts_with("/usr"));
     match program {
-        Some(p) => text.replace("sudo nyxov", &format!("sudo '{}'", p.display())),
+        Some(p) => {
+            let p = crate::update::sh_quote(&p.display().to_string());
+            text.replace("sudo nyxov", &format!("sudo {p}"))
+        }
         None => text.into(),
     }
 }
@@ -248,7 +251,10 @@ impl Setup {
             look,
             move |ix, _, cx| {
                 let v = Quality::ALL[ix].value(base_quality);
-                entity.update(cx, |this, cx| this.edit(cx, |c| c.encode.quality = v));
+                entity.update(cx, |this, cx| {
+                    this.edit(cx, |c| c.encode.quality = v);
+                    this.sync_inputs = true;
+                });
             },
         );
         let bitrate = setup::video_bitrate_kbps(self.recommended(), &self.draft.encode);

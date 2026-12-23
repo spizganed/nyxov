@@ -183,6 +183,8 @@ pub struct NyxovApp {
     /// The thumbnail cache was pruned in this run.
     pruned: bool,
     /// When thumbnail results last refreshed the list.
+    /// Restart after an update runs.
+    restarting: bool,
     thumb_flush: Instant,
     /// Durations and game names came since the last flush.
     thumb_news: (bool, bool),
@@ -592,6 +594,7 @@ impl NyxovApp {
             start_page: 0,
             thumb_counts: (0, 0, 0),
             pruned: false,
+            restarting: false,
             thumb_flush: Instant::now(),
             thumb_news: (false, false),
             thumb_queue: thumbs::Queue::default(),

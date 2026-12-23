@@ -485,7 +485,8 @@ impl Setup {
         look: &Look,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !category.in_config() || !(self.is_dirty() || self.save_error.is_some()) {
+        // An error shows on every tab: "Reset all" is on one without daemon values.
+        if self.save_error.is_none() && !(category.in_config() && self.is_dirty()) {
             return None;
         }
         let (status, color): (SharedString, _) = match &self.save_error {

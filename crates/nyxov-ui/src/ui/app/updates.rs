@@ -113,6 +113,11 @@ impl NyxovApp {
         let Some(program) = self.opts.install.restart_program() else {
             return;
         };
+        // The stop of the daemon can take a minute: a second click would
+        // start a second app.
+        if std::mem::replace(&mut self.restarting, true) {
+            return;
+        }
         // The new app must open its own window, not call this one.
         #[cfg(target_os = "linux")]
         if let Some(calls) = &self.opts.handover {
@@ -158,7 +163,10 @@ impl NyxovApp {
                     this.force_close = true;
                     cx.quit();
                 }
-                Err(e) => this.set_update(UpdateState::Failed(e), cx),
+                Err(e) => {
+                    this.restarting = false;
+                    this.set_update(UpdateState::Failed(e), cx)
+                }
             });
         }));
     }

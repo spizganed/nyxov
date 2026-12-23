@@ -11,14 +11,20 @@ impl Setup {
             prompt: Some(crate::i18n::t("Use this folder").into()),
         });
         cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = paths.await
-                && let Some(dir) = paths.into_iter().next()
-            {
-                let _ = this.update(cx, |this, cx| {
-                    this.edit(cx, |c| c.save_dir = dir);
-                    this.sync_inputs = true;
-                });
-            }
+            let picked = paths.await;
+            let _ = this.update(cx, |this, cx| match picked {
+                Ok(Ok(Some(paths))) => {
+                    if let Some(dir) = paths.into_iter().next() {
+                        this.edit(cx, |c| c.save_dir = dir);
+                        this.sync_inputs = true;
+                    }
+                }
+                Ok(Err(e)) => {
+                    this.save_error = Some(crate::i18n::tf("Cannot open the folder: {0}.", &[&e]));
+                    cx.notify();
+                }
+                _ => {}
+            });
         })
         .detach();
     }
@@ -136,7 +142,10 @@ impl Setup {
         let selected = if monitor == "active" {
             Some(0)
         } else {
-            monitor.parse::<usize>().ok().filter(|n| *n <= count)
+            monitor
+                .parse::<usize>()
+                .ok()
+                .filter(|n| (1..=count).contains(n))
         };
         let entity = cx.entity();
         let picker = segmented(

@@ -23,7 +23,7 @@ impl Setup {
             return Vec::new();
         };
         let mut out = Vec::new();
-        if self.opts.session == Session::Wayland && hotkey.is_mouse() {
+        if self.opts.session == Session::Wayland && hotkey.is_mouse() && !self.draft.hotkey.evdev {
             out.push((
                 "wayland-mouse-hotkey",
                 t("Wayland's shortcut portal does not accept mouse buttons. Pick a keyboard key, or enable Input devices (evdev).").to_string(),
@@ -182,8 +182,10 @@ impl Setup {
         // On Wayland the desktop owns the save key. Once the portal binds
         // the other keys it owns them too: a recorded key only applies
         // to a key the portal does not know yet.
-        let wayland =
-            self.opts.session == Session::Wayland && (save || (portal && !key.is_empty()));
+        // evdev reads the key of the config, so it can be recorded here.
+        let evdev = bound.is_some_and(|b| b.backend == HotkeyBackend::Evdev);
+        let wayland = self.opts.session == Session::Wayland
+            && ((save && !evdev) || (portal && !key.is_empty()));
         let trigger = bound.and_then(|b| match field {
             HotkeyField::Save => b.trigger.as_ref(),
             HotkeyField::ToggleBuffer => b.buffer_trigger.as_ref(),
