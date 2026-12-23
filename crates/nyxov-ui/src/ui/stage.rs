@@ -50,7 +50,7 @@ use jobs::Job;
 pub use jobs::QuickShare;
 
 use super::SEEK_STEP;
-use super::widgets::{ClipAction, Toast, focus_ring, message};
+use super::widgets::{ClipAction, Toast, focus_ring, message, shade_out};
 use crate::assets::{Lucide, VOLUME_ON, VOLUME_X};
 use nyxov_core::effects::CensorRegion;
 
@@ -1393,6 +1393,7 @@ impl Render for Stage {
                         .child(self.render_picture(&look, cx))
                         .child(self.render_overlay(&look, cx)),
                 )
+                .child(shade_out("stage-shade", self.dialog().is_some()))
                 .children(self.render_modal(&look, cx));
         }
         let (panel_w, wave_h) = self.shares(window);
@@ -1424,6 +1425,7 @@ impl Render for Stage {
                     .border_color(look.c(|p| p.border))
                     .child(self.render_inspector(&look, cx)),
             )
+            .child(shade_out("stage-shade", self.dialog().is_some()))
             .children(self.render_modal(&look, cx))
     }
 }

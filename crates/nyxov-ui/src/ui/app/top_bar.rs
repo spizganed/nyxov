@@ -3,8 +3,8 @@
 use super::*;
 
 impl NyxovApp {
-    /// One navigation tab of the top bar: active, it has the main text and
-    /// a 2 px accent underline.
+    /// One navigation tab of the top bar. The line under the active one is
+    /// the mark of the row.
     #[allow(clippy::too_many_arguments)]
     fn nav_tab(
         &self,
@@ -36,17 +36,6 @@ impl NyxovApp {
                 el.child(Icon::new(Lucide::ArrowLeft).small().text_color(color))
             })
             .child(label)
-            .when(active, |el| {
-                el.child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .right_0()
-                        .bottom_0()
-                        .h(size::TAB_LINE)
-                        .bg(look.accent()),
-                )
-            })
             // A press on a tab must not move the window.
             .occlude()
             .on_click(
@@ -95,16 +84,18 @@ impl NyxovApp {
                 )
             })
             .when(full, |el| {
-                el.child(self.nav_tab(
-                    "nav-clips",
-                    t("Library"),
-                    in_clip,
-                    main,
-                    look,
-                    |this, window, cx| this.show_library(window, cx),
-                    cx,
-                ))
-                .child(self.nav_tab(
+                let library = self
+                    .nav_tab(
+                        "nav-clips",
+                        t("Library"),
+                        in_clip,
+                        main,
+                        look,
+                        |this, window, cx| this.show_library(window, cx),
+                        cx,
+                    )
+                    .into_any_element();
+                let settings = self.nav_tab(
                     "nav-settings",
                     t("Settings"),
                     false,
@@ -112,6 +103,22 @@ impl NyxovApp {
                     look,
                     |this, window, cx| this.open_settings(Category::Capture, window, cx),
                     cx,
+                );
+                let line = div().child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .h(size::TAB_LINE)
+                        .bg(look.accent()),
+                );
+                el.child(marked(
+                    h_flex().h_full().gap(space::XS),
+                    "nav-tabs",
+                    Some(usize::from(!main)),
+                    line,
+                    [library, settings.into_any_element()],
                 ))
             });
         // Over the bar, not in its row: so the middle is the middle of the

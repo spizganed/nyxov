@@ -565,22 +565,23 @@ impl Setup {
         let current = tokens::parse_hex(&self.accent).unwrap_or(tokens::DEFAULT_ACCENT);
         let dots = ACCENTS.iter().enumerate().map(|(ix, hex)| {
             let rgb = tokens::parse_hex(hex).unwrap_or(tokens::DEFAULT_ACCENT);
-            let el = div().id(("accent", ix));
-            control(el, Role::RadioButton, *hex, rgb == current, look)
-                .size(size::PILL_H)
-                .rounded(size::RADIUS)
-                .cursor_pointer()
-                .bg(tokens::color(rgb))
-                .border_2()
-                .border_color(if rgb == current {
-                    look.c(|p| p.text)
-                } else {
-                    look.c(|p| p.border)
-                })
-                .on_click(
-                    cx.listener(move |this, _, _, cx| this.set_accent(hex.to_string(), true, cx)),
-                )
-                .test_support()
+            let (on, look) = (rgb == current, *look);
+            let pick = cx.listener(move |this, _: &gpui_kit::ClickEvent, _, cx| {
+                this.set_accent(hex.to_string(), true, cx)
+            });
+            Eased::new(("accent-pick", ix), on, move |t| {
+                let el = div().id(("accent", ix));
+                control(el, Role::RadioButton, *hex, on, &look)
+                    .size(size::PILL_H)
+                    .rounded(size::RADIUS)
+                    .cursor_pointer()
+                    .bg(tokens::color(rgb))
+                    .border_2()
+                    .border_color(Look::mix(look.c(|p| p.border), look.c(|p| p.text), t))
+                    .on_click(pick)
+                    .test_support()
+                    .into_any_element()
+            })
         });
         let control = h_flex().gap(space::SM).children(dots).child(
             h_flex()
@@ -741,7 +742,7 @@ impl Setup {
             })
             .content(move |_, _, cx| {
                 let selected_lang = setup.read(cx).language;
-                v_flex()
+                let list = v_flex()
                     .id("language-list")
                     .w(size::POPOVER_W)
                     .max_h(size::PICKER_H)
@@ -790,7 +791,8 @@ impl Setup {
                                 setup.update(cx, |this, cx| this.set_language_pref(lang, cx));
                             })
                     }))
-                    .test_support()
+                    .test_support();
+                enter(list, "language-list-in", cx.reduce_motion())
             });
         setting_row(
             (Lucide::Languages, t("Language")),

@@ -9,8 +9,8 @@ use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, App, Context, ElementId, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, Role, StatefulInteractiveElement, Styled, Window, div, px,
+    AnyElement, App, Context, ElementId, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, Role, StatefulInteractiveElement, Styled, Window, div, px,
 };
 
 use nyxov_core::CaptureMode;
@@ -18,9 +18,10 @@ use nyxov_core::CaptureMode;
 use super::{Apps, HotkeyField, Mode, Setup, SetupEvent};
 use crate::i18n::{t, tf};
 use crate::setup::{self, Step};
-use crate::tokens::{Look, Motion, ThemeName, size, space, text};
+use crate::tokens::{Look, ThemeName, size, space, text};
 use crate::ui::widgets::{
-    Eased, Segment, control, error_line, note, section_header, segmented, setting_row, switch,
+    Eased, Segment, control, enter_from, error_line, note, section_header, segmented, setting_row,
+    switch,
 };
 
 impl Setup {
@@ -573,16 +574,7 @@ fn step_in<E>(el: E, id: impl Into<ElementId>, back: bool, cx: &App) -> AnyEleme
 where
     E: IntoElement + Styled + 'static,
 {
-    let reduce = cx.reduce_motion();
-    let shift = match (reduce, back) {
-        (true, _) => px(0.),
-        (false, false) => size::STEP_SHIFT,
-        (false, true) => -size::STEP_SHIFT,
-    };
-    el.with_animation(
-        id,
-        Animation::new(Motion::Enter.duration(reduce)).with_easing(Motion::ease),
-        move |el, t| el.opacity(t).relative().left(shift * (1.0 - t)),
-    )
-    .into_any_element()
+    let side = if back { -1.0 } else { 1.0 };
+    let from = gpui_kit::point(size::STEP_SHIFT * side, px(0.));
+    enter_from(el, id, from, cx.reduce_motion())
 }

@@ -46,6 +46,7 @@ impl Setup {
                 t("Everything mixed into a single audio track."),
             ),
         ];
+        let picked = presets.iter().position(|(p, ..)| *p == current);
         let options = presets
             .into_iter()
             .enumerate()
@@ -58,10 +59,10 @@ impl Setup {
                     .px(space::MD)
                     .py(space::SM)
                     .cursor_pointer()
-                    .bg(look.c(|p| p.canvas))
                     .border_1()
+                    // The picked row shows the mark behind it.
                     .border_color(if on {
-                        look.accent()
+                        transparent_black()
                     } else {
                         look.c(|p| p.border)
                     })
@@ -93,7 +94,7 @@ impl Setup {
                     )
                     .hover(|s| {
                         s.bg(if on {
-                            look.c(|p| p.canvas)
+                            transparent_black()
                         } else {
                             look.c(|p| p.hover)
                         })
@@ -114,12 +115,22 @@ impl Setup {
                         });
                     }))
                     .test_support()
-            });
-        v_flex()
-            .w_full()
-            .gap(space::XS)
-            .children(options)
-            .into_any_element()
+                    .into_any_element()
+            })
+            .collect::<Vec<_>>();
+        let mark = div()
+            .rounded(size::RADIUS_LG)
+            .border_1()
+            .border_color(look.accent())
+            .bg(look.c(|p| p.canvas));
+        marked(
+            v_flex().w_full().gap(space::XS),
+            "audio-presets",
+            picked,
+            mark,
+            options,
+        )
+        .into_any_element()
     }
 
     pub(in crate::ui::setup) fn record_mic_row(

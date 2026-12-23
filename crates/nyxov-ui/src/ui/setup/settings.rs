@@ -18,7 +18,8 @@ use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_fl
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Context, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    Role, SharedString, StatefulInteractiveElement, Styled, Window, div,
+    Role, SharedString, StatefulInteractiveElement, Styled, Window, div, point, px,
+    transparent_black,
 };
 use nyxov_core::ipc::{DirectCapture, PortalReason};
 use nyxov_core::profile::Vendor;
@@ -32,8 +33,8 @@ use crate::setup::{self, BUFFER_CHOICES, Category, FPS_CHOICES, Quality};
 use crate::tokens::{self, ACCENTS, Look, ThemeName, UiScale, size, space, text};
 use crate::ui::stage::reveal;
 use crate::ui::widgets::{
-    Eased, Segment, command_box, control, dialog_first, error_line, keycap, modal, note, segmented,
-    setting_block, setting_row, setting_row_open, switch,
+    Eased, Segment, command_box, control, dialog_first, enter, enter_from, error_line, keycap,
+    marked, modal, note, segmented, setting_block, setting_row, setting_row_open, shown, switch,
 };
 use crate::ui::{FAQ, FAQ_ENCODER, SHORTCUTS, SITE};
 use crate::update::{self, UpdateMode, UpdateState};
@@ -492,8 +493,40 @@ impl Setup {
         {
             self.run_diagnostics(cx);
         }
+        let nav_items = Category::ALL.iter().enumerate().map(|(ix, c)| {
+            let (c, look) = (*c, *look);
+            let selected = c == category;
+            let button = Button::new(("settings-category", ix))
+                .ghost()
+                .w_full()
+                .h(size::TARGET)
+                .rounded(size::RADIUS)
+                .selected(selected)
+                .bg(transparent_black())
+                .on_click(
+                    cx.listener(move |this, _, _, cx| this.set_mode(super::Mode::Settings(c), cx)),
+                );
+            Eased::new(("settings-category-ease", ix), selected, move |t| {
+                let fg = Look::mix(look.c(|p| p.text_muted), look.c(|p| p.text), t);
+                button
+                    .text_color(fg)
+                    // The Button centres its label. A child that fills the
+                    // button keeps the text at the leading edge.
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .gap(space::SM)
+                            .px(space::SM)
+                            .child(Self::nav_icon(c).small().text_color(fg))
+                            .child(c.label()),
+                    )
+                    .into_any_element()
+            })
+            .into_any_element()
+        });
+        // The highlight glides to the picked tab.
+        let nav_mark = div().rounded(size::RADIUS).bg(look.c(|p| p.selected));
         let nav = v_flex()
-            .id("settings-nav")
             .flex_shrink_0()
             .w(size::SETTINGS_NAV)
             .h_full()
@@ -502,57 +535,16 @@ impl Setup {
             .gap(space::XXS)
             .bg(look.c(|p| p.panel))
             .border_r_1()
-            .border_color(look.c(|p| p.border))
-            .children(Category::ALL.iter().enumerate().map(|(ix, c)| {
-                let selected = *c == category;
-                let look = *look;
-                let c = *c;
-                let button = Button::new(("settings-category", ix))
-                    .ghost()
-                    .w_full()
-                    .h(size::TARGET)
-                    .selected(selected)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.set_mode(super::Mode::Settings(c), cx)
-                    }));
-                // The highlight, the text colour and the accent bar ease
-                // between tabs.
-                Eased::new(("settings-category-ease", ix), selected, move |t| {
-                    let fg = Look::mix(look.c(|p| p.text_muted), look.c(|p| p.text), t);
-                    div()
-                        .relative()
-                        .w_full()
-                        .child(
-                            button
-                                .rounded(size::RADIUS)
-                                .bg(Look::mix(look.c(|p| p.panel), look.c(|p| p.selected), t))
-                                .text_color(fg)
-                                // The Button centres its label. A child that
-                                // fills the button keeps the text at the
-                                // leading edge.
-                                .child(
-                                    h_flex()
-                                        .flex_1()
-                                        .gap(space::SM)
-                                        .px(space::SM)
-                                        .child(Self::nav_icon(c).small().text_color(fg))
-                                        .child(c.label()),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .top(size::RADIUS)
-                                .bottom(size::RADIUS)
-                                .w(size::NAV_ACCENT)
-                                .rounded_full()
-                                .bg(look.accent())
-                                .opacity(t),
-                        )
-                        .into_any_element()
-                })
-            }));
+            .border_color(look.c(|p| p.border));
+        let picked = Category::ALL.iter().position(|c| *c == category);
+        let nav = marked(
+            nav,
+            "settings-nav",
+            picked,
+            nav_mark,
+            nav_items.collect::<Vec<_>>(),
+        )
+        .id("settings-nav");
         let reset = (category != Category::System).then(|| {
             Button::new("reset-category")
                 .ghost()
@@ -620,7 +612,14 @@ impl Setup {
             .overflow_y_scroll()
             .px(space::XXL)
             .py(space::XL)
-            .child(reveal(page, ("settings-reveal", self.page_seq), cx))
+            .child(match self.page_seq {
+                0 => page.into_any_element(),
+                seq => {
+                    let side = if self.page_back { -1.0 } else { 1.0 };
+                    let from = point(px(0.), size::STEP_SHIFT * side);
+                    enter_from(page, ("settings-page-in", seq), from, cx.reduce_motion())
+                }
+            })
             .test_support();
         h_flex()
             .id("settings")
@@ -636,7 +635,7 @@ impl Setup {
                     .h_full()
                     .child(header)
                     .child(content)
-                    .children(self.save_bar(category, look, cx)),
+                    .child(self.save_bar(category, look, cx)),
             )
             .children(self.confirm_dialog(look, cx))
             .test_support()
@@ -649,11 +648,9 @@ impl Setup {
         category: Category,
         look: &Look,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> impl IntoElement {
         // An error shows on every tab: "Reset all" is on one without daemon values.
-        if self.save_error.is_none() && !(category.in_config() && self.is_dirty()) {
-            return None;
-        }
+        let on = self.save_error.is_some() || (category.in_config() && self.is_dirty());
         let (status, color): (SharedString, _) = match &self.save_error {
             Some(e) => (e.clone().into(), look.c(|p| p.danger_text)),
             None => (
@@ -661,48 +658,48 @@ impl Setup {
                 look.c(|p| p.text_muted),
             ),
         };
-        Some(
-            h_flex()
-                .id("settings-footer")
-                .flex_shrink_0()
-                .w_full()
-                .px(space::XL)
-                .py(space::SM)
-                .gap(space::MD)
-                .bg(look.c(|p| p.panel))
-                .border_t_1()
-                .border_color(look.c(|p| p.border))
-                .child(
-                    div()
-                        .id("settings-status")
-                        .flex_1()
-                        .min_w_0()
-                        .text_size(text::BODY)
-                        .text_color(color)
-                        .child(status)
-                        .test_support(),
-                )
-                .child(
-                    Button::new("settings-discard")
-                        .outline()
-                        .label(t("Discard"))
-                        .tooltip(t("Drop the unsaved changes"))
-                        .on_click(cx.listener(|this, _, _, cx| this.discard(cx))),
-                )
-                .child(
-                    Button::new("settings-save")
-                        .primary()
-                        .label(if self.restarts_daemon() {
-                            t("Save & Restart (Ctrl+S)")
-                        } else {
-                            t("Save (Ctrl+S)")
-                        })
-                        .tooltip(t("Save settings"))
-                        .on_click(cx.listener(|this, _, _, cx| this.save(false, cx))),
-                )
-                .test_support()
-                .into_any_element(),
-        )
+        let bar = h_flex()
+            .id("settings-footer")
+            .flex_shrink_0()
+            .w_full()
+            .px(space::XL)
+            .py(space::SM)
+            .gap(space::MD)
+            .bg(look.c(|p| p.panel))
+            .border_t_1()
+            .border_color(look.c(|p| p.border))
+            .child(
+                div()
+                    .id("settings-status")
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(text::BODY)
+                    .text_color(color)
+                    .child(status)
+                    .test_support(),
+            )
+            .child(
+                Button::new("settings-discard")
+                    .outline()
+                    .label(t("Discard"))
+                    .tooltip(t("Drop the unsaved changes"))
+                    .on_click(cx.listener(|this, _, _, cx| this.discard(cx))),
+            )
+            .child(
+                Button::new("settings-save")
+                    .primary()
+                    .label(if self.restarts_daemon() {
+                        t("Save & Restart (Ctrl+S)")
+                    } else {
+                        t("Save (Ctrl+S)")
+                    })
+                    .tooltip(t("Save settings"))
+                    .on_click(cx.listener(|this, _, _, cx| this.save(false, cx))),
+            )
+            .test_support();
+        // The room for the bar grows with it.
+        let bar = div().flex_shrink_0().w_full().child(bar);
+        shown("save-bar-shown", on, size::STEP_SHIFT, bar)
     }
 }
 

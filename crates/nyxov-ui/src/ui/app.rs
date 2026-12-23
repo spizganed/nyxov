@@ -29,7 +29,8 @@ use super::stage::{QuickShare, Stage, StageClip, StageEvent};
 use super::thumb_cache::ThumbCache;
 use super::widgets::{
     ClipAction, Eased, Toast, clip_menu, command_box, control, dialog_first, dot, enter,
-    error_line, favorite_icon, key_hint, keycap, message, modal, note,
+    enter_from, error_line, favorite_icon, key_hint, keycap, marked, message, modal, note,
+    shade_out, shown,
 };
 use super::*;
 use crate::assets::{Lucide, NYXOV_MARK, TRASH};
@@ -179,6 +180,16 @@ pub struct NyxovApp {
     /// The page of the first frame, 0 after the first page change. It shows
     /// at once, without the Enter animation.
     start_page: usize,
+    /// The page of the last frame, and if the shown one is left of the one
+    /// before it.
+    last_page: usize,
+    page_back: bool,
+    /// Bumps when a tab, a filter or the sort changes the library, and where
+    /// the new list comes from.
+    list_seq: usize,
+    list_from: gpui_kit::Point<Pixels>,
+    /// The number in the bar of a multi-selection while it fades out.
+    pick_count: usize,
     thumb_counts: (usize, usize, usize),
     /// The thumbnail cache was pruned in this run.
     pruned: bool,
@@ -581,6 +592,11 @@ impl NyxovApp {
             requested: HashSet::new(),
             first_frame: false,
             start_page: 0,
+            last_page: 0,
+            page_back: false,
+            list_seq: 0,
+            list_from: Default::default(),
+            pick_count: 0,
             thumb_counts: (0, 0, 0),
             pruned: false,
             restarting: false,
@@ -1440,11 +1456,23 @@ impl Render for NyxovApp {
             self.start_page = 0;
         }
         let still = self.start_page == key;
+        // It comes from the side where its tab is.
+        let order = |key: usize| match key {
+            3 => 0,
+            4 => 1,
+            _ => 2,
+        };
+        if self.last_page != key {
+            self.page_back = order(key) < order(self.last_page);
+            self.last_page = key;
+        }
+        let side = if self.page_back { -1.0 } else { 1.0 };
+        let from = point(size::STEP_SHIFT * side, px(0.));
         let page_in = |el: Div| {
             if still {
                 el.into_any_element()
             } else {
-                enter(el, ("page", key), reduce)
+                enter_from(el, ("page", key), from, reduce)
             }
         };
         let body = match (&self.screen, &self.setup) {
@@ -1473,6 +1501,11 @@ impl Render for NyxovApp {
             }
         };
         let dialog = self.top_dialog(cx);
+        let app_dialog = self.job_dialog.is_some()
+            || self.close_dialog
+            || self.help_open
+            || self.confirm_delete
+            || self.delete_ask.is_some();
         if dialog != self.dialog {
             if self.dialog.is_none() {
                 self.focus_before = window.focused(cx);
@@ -1751,6 +1784,7 @@ impl Render for NyxovApp {
             .on_action(cx.listener(|this, _: &PrevClip, _, cx| this.step_clip(false, cx)))
             .on_action(cx.listener(|this, _: &NextClip, _, cx| this.step_clip(true, cx)))
             .child(body)
+            .child(shade_out("app-shade", app_dialog))
             // The last one is on top, in the order of `top_dialog`.
             .children(self.render_delete_dialog(&look, cx))
             .children(self.render_help(&look, cx))

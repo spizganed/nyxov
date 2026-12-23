@@ -25,7 +25,7 @@ use crate::edit::{
 use crate::i18n::{t, tf};
 use crate::library::format_timecode;
 use crate::tokens::{Look, color, on_accent, size, space, text};
-use crate::ui::widgets::{Glide, control, enter, note};
+use crate::ui::widgets::{Glide, control, enter, note, pick_fill};
 
 /// Side of a grip of a box, and the thickness of its lines.
 const GRIP: Pixels = px(16.0);
@@ -602,18 +602,19 @@ impl Stage {
                     SPEED_PRESETS.into_iter().map(|preset| {
                         let is_cur = (preset - speed).abs() < 1e-3;
                         let stage = stage.clone();
-                        Button::new(("speed-preset", (preset * 100.0).round() as usize))
+                        let id = (preset * 100.0).round() as usize;
+                        let button = Button::new(("speed-preset", id))
                             .ghost()
                             .small()
                             .label(edit::format_speed(preset))
                             .selected(is_cur)
-                            .when(is_cur, |b| b.bg(look.accent()).text_color(look.on_accent()))
                             .on_click(move |_, _, cx| {
                                 stage.update(cx, |this, cx| {
                                     this.speed_open = false;
                                     this.set_speed(preset, cx);
                                 });
-                            })
+                            });
+                        pick_fill(("speed-pick", id), button, is_cur, &look)
                     }),
                 );
                 enter(presets, "speed-presets-in", cx.reduce_motion())
@@ -688,7 +689,7 @@ impl Stage {
                                 },
                             ),
                         };
-                        Button::new(("crop-shape", ix))
+                        let button = Button::new(("crop-shape", ix))
                             .outline()
                             .xsmall()
                             .flex_1()
@@ -705,10 +706,10 @@ impl Stage {
                             .tooltip(tip)
                             .disabled(!self.can_edit())
                             .selected(on)
-                            .when(on, |b| b.bg(look.accent()).text_color(look.on_accent()))
                             .on_click(
                                 cx.listener(move |this, _, _, cx| this.set_crop_shape(choice, cx)),
-                            )
+                            );
+                        pick_fill(("crop-shape-pick", ix), button, on, look)
                     }),
             ),
         )

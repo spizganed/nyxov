@@ -359,8 +359,6 @@ pub mod size {
     pub const TOP_BAR: Rems = rems(2.625);
     /// A pill of the top bar (capture status, Daemon stopped).
     pub const PILL_H: Rems = rems(1.75);
-    /// The accent edge of a modal (top) and of a toast (left).
-    pub const ACCENT_EDGE: Pixels = px(2.);
     /// Width of the Shortcuts & Help modal.
     pub const HELP_W: Rems = rems(60.);
     /// Key column of the help dialog: three keycaps wide.
@@ -457,6 +455,10 @@ pub mod size {
     pub const SEGMENT_H: Rems = rems(2.25);
     /// One segment when the control wraps: `SEGMENT_H` without its padding.
     pub const SEGMENT_INNER_H: Rems = rems(1.875);
+    /// A switch: its track, the knob and the gap around the knob.
+    pub const SWITCH_W: Pixels = px(36.);
+    pub const SWITCH_KNOB: Pixels = px(16.);
+    pub const SWITCH_GAP: Pixels = px(2.);
     /// Height of the underline of the selected deck tab.
     pub const TAB_LINE: Pixels = px(2.);
     /// The mark of a starred clip on its thumbnail.
@@ -505,9 +507,6 @@ pub mod size {
     /// The same with two columns of cards, and the least width for them.
     pub const SETTINGS_WIDE_W: Rems = rems(104.);
     pub const SETTINGS_TWO_W: Rems = rems(54.);
-    /// The Signal Vermilion bar at the left of the selected settings
-    /// category.
-    pub const NAV_ACCENT: Pixels = px(3.);
     /// Width of the floating unsaved-changes bar of Settings.
     pub const DIRTY_BAR_W: Rems = rems(34.);
     /// Least width of the label of a settings row. A wider control wraps

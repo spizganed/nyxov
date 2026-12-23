@@ -8,15 +8,15 @@ use gpui_kit::base::{FocusTrapElement, Spring, spring};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::live_region::LiveRegion;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
-use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{Animation, AnimationExt, AnyElement};
 use gpui_kit::{
     App, BoxShadow, ClickEvent, ClipboardItem, Div, ElementId, FocusHandle, FontWeight, Global,
-    Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement, Rems, RenderOnce, Role,
-    SharedString, Stateful, Styled, Window, div, point, px, rems, transparent_black,
+    Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Point, Rems,
+    RenderOnce, Role, SharedString, Stateful, Styled, Window, WindowId, div, point, px, rems,
+    transparent_black,
 };
 
 use crate::assets::Lucide;
@@ -24,22 +24,54 @@ use crate::assets::{PENCIL, TRASH};
 use crate::i18n::{t, tf};
 use crate::tokens::{Look, Motion, UiScale, size, space, text};
 
+/// How dark the page behind a dialog is.
+const SHADE: f32 = 0.6;
+
 /// Fade `el` in and let it rise from `Motion::Enter.shift` to its place
 /// (Enter role). A new `id` replays it. With reduced motion only the fade
-/// stays. Use it for a page, a toast or a new card.
+/// stays. Use it for a toast, a menu, a new card or a field that appears.
 pub fn enter<E>(el: E, id: impl Into<ElementId>, reduce: bool) -> AnyElement
 where
     E: IntoElement + Styled + 'static,
 {
-    let motion = Motion::Enter.duration(reduce);
-    if motion.is_zero() {
-        return el.into_any_element();
-    }
-    let shift = Motion::Enter.shift(reduce);
+    enter_at(el, id, point(px(0.), size::ENTER_SHIFT), 0.0, reduce)
+}
+
+/// A page or a list takes the place of another one: it comes from the side of
+/// the tab that was picked. `from` is where `el` starts, seen from its place.
+/// It is half visible from the start, else the change looks like a flash.
+pub fn enter_from<E>(
+    el: E,
+    id: impl Into<ElementId>,
+    from: Point<Pixels>,
+    reduce: bool,
+) -> AnyElement
+where
+    E: IntoElement + Styled + 'static,
+{
+    enter_at(el, id, from, 0.5, reduce)
+}
+
+fn enter_at<E>(
+    el: E,
+    id: impl Into<ElementId>,
+    from: Point<Pixels>,
+    seen: f32,
+    reduce: bool,
+) -> AnyElement
+where
+    E: IntoElement + Styled + 'static,
+{
+    let from = if reduce { Point::default() } else { from };
     el.with_animation(
         id,
-        Animation::new(motion).with_easing(Motion::ease),
-        move |el, t| el.opacity(t).relative().top(shift * (1.0 - t)),
+        Animation::new(Motion::Enter.duration(reduce)).with_easing(Motion::ease),
+        move |el, t| {
+            el.opacity(seen + (1.0 - seen) * t)
+                .relative()
+                .left(from.x * (1.0 - t))
+                .top(from.y * (1.0 - t))
+        },
     )
     .into_any_element()
 }
@@ -121,6 +153,121 @@ impl RenderOnce for Glide {
         }
         (self.build)(at)
     }
+}
+
+/// Show `el` while `on` is true: it fades in and out, `shift` below its
+/// place at the ends. On its way out it takes no click.
+pub fn shown(id: impl Into<ElementId>, on: bool, shift: Pixels, el: Div) -> Eased {
+    Eased::new(id, on, move |t| {
+        if !on && t == 0.0 {
+            return div().into_any_element();
+        }
+        el.relative()
+            .top(shift * (1.0 - t))
+            .opacity(t)
+            .when(!on, |el| el.child(div().absolute().inset_0().occlude()))
+            .into_any_element()
+    })
+}
+
+/// The dark behind a dialog fades out after the dialog closed. The dialog
+/// itself draws it while it is open (see [`modal`]).
+pub fn shade_out(id: &'static str, open: bool) -> Eased {
+    Eased::new(id, open, move |t| {
+        if open || t == 0.0 {
+            return div().absolute().into_any_element();
+        }
+        div()
+            .absolute()
+            .inset_0()
+            .bg(gpui_kit::black().opacity(SHADE * t))
+            .into_any_element()
+    })
+}
+
+/// Where the items of each [`marked`] row were in the last frame.
+#[derive(Default)]
+struct Places(HashMap<(WindowId, &'static str), Vec<[f32; 4]>>);
+
+impl Global for Places {}
+
+/// A row, column or grid (`el`) of `items` with one `mark` behind them, which
+/// glides to the picked item. `id` is unique in the window.
+pub fn marked(
+    el: Div,
+    id: &'static str,
+    pick: Option<usize>,
+    mark: Div,
+    items: impl IntoIterator<Item = AnyElement>,
+) -> Div {
+    el.relative()
+        .on_children_prepainted(move |bounds, window, cx| {
+            // The first child fills the box, the second one is the mark.
+            let Some((area, items)) = bounds.split_first() else {
+                return;
+            };
+            let now: Vec<[f32; 4]> = (items.iter().skip(1))
+                .map(|b| {
+                    let at = b.origin - area.origin;
+                    [at.x, at.y, b.size.width, b.size.height].map(f32::from)
+                })
+                .collect();
+            let key = (window.window_handle().window_id(), id);
+            let places = &mut cx.default_global::<Places>().0;
+            let same = places.get(&key).is_some_and(|old| {
+                old.len() == now.len()
+                    && (old.iter().flatten().zip(now.iter().flatten()))
+                        .all(|(a, b)| (a - b).abs() < 0.5)
+            });
+            if !same {
+                places.insert(key, now);
+                window.defer(cx, |window, _| window.refresh());
+            }
+        })
+        .child(div().absolute().inset_0())
+        .child(Mark { id, pick, mark })
+        .children(items)
+}
+
+/// The mark of a [`marked`] row.
+#[derive(IntoElement)]
+struct Mark {
+    id: &'static str,
+    pick: Option<usize>,
+    mark: Div,
+}
+
+impl RenderOnce for Mark {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let key = (window.window_handle().window_id(), self.id);
+        let places = cx.default_global::<Places>().0.get(&key);
+        let to = (self.pick).and_then(|ix| places?.get(ix).copied());
+        div().absolute().top_0().left_0().children(to.map(|to| {
+            let mark = self.mark;
+            Glide::new(self.id, to, false, move |[x, y, w, h]| {
+                mark.absolute()
+                    .left(px(x))
+                    .top(px(y))
+                    .w(px(w))
+                    .h(px(h))
+                    .into_any_element()
+            })
+        }))
+    }
+}
+
+/// A button of a set that fills with the accent while it is picked.
+pub fn pick_fill(id: impl Into<ElementId>, button: Button, on: bool, look: &Look) -> Eased {
+    let look = *look;
+    Eased::new(id, on, move |t| {
+        button
+            .when(t > 0.0, |b| {
+                b.bg(look.accent().opacity(t))
+                    .border_color(Look::mix(look.c(|p| p.border), look.accent(), t))
+                    .text_color(Look::mix(look.c(|p| p.text), look.on_accent(), t))
+            })
+            .into_any_element()
+    })
 }
 
 /// A key cap: a hotkey in mono type inside a hairline box.
@@ -268,10 +415,98 @@ impl Segment {
 /// The switch of a settings row. It shows On or Off; a screen reader takes
 /// the title of the row as its name, and gets the state from the switch.
 pub fn switch(id: &'static str, title: impl Into<SharedString>, on: bool) -> Switch {
-    Switch::new(id)
-        .checked(on)
-        .label(if on { t("On") } else { t("Off") })
-        .accessibility_label(title)
+    Switch {
+        id,
+        title: title.into(),
+        on,
+        tip: None,
+        on_click: None,
+    }
+}
+
+/// Our own switch: the knob, the track and the word change together. The one
+/// of the kit only moves the knob.
+#[derive(IntoElement)]
+pub struct Switch {
+    id: &'static str,
+    title: SharedString,
+    on: bool,
+    tip: Option<SharedString>,
+    on_click: Option<OnSwitch>,
+}
+
+type OnSwitch = Box<dyn Fn(&bool, &mut Window, &mut App)>;
+
+impl Switch {
+    pub fn tooltip(mut self, tip: impl Into<SharedString>) -> Self {
+        self.tip = Some(tip.into());
+        self
+    }
+
+    /// `f` gets the new state.
+    pub fn on_click(mut self, f: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Box::new(f));
+        self
+    }
+}
+
+impl RenderOnce for Switch {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let look = *Look::global(cx);
+        let on = self.on;
+        let slide = Motion::slide_spring().with_damping(1.0);
+        let target = if on { 1.0f32 } else { 0.0 };
+        let t = spring((self.id, "knob"), target, slide, window, cx).clamp(0.0, 1.0);
+        let knob = Look::mix(look.c(|p| p.text), look.on_accent(), t);
+        let track = div()
+            .flex_shrink_0()
+            .relative()
+            .w(size::SWITCH_W)
+            .h(size::SWITCH_KNOB + size::SWITCH_GAP * 2.0)
+            .rounded_full()
+            .bg(Look::mix(look.c(|p| p.tick), look.accent(), t))
+            .child(
+                div()
+                    .absolute()
+                    .top(size::SWITCH_GAP)
+                    .left(
+                        size::SWITCH_GAP
+                            + (size::SWITCH_W - size::SWITCH_KNOB - size::SWITCH_GAP * 2.0) * t,
+                    )
+                    .size(size::SWITCH_KNOB)
+                    .rounded_full()
+                    .bg(knob),
+            );
+        // The word fades out and the other one in.
+        let focus = window
+            .use_keyed_state(self.id, cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
+        let word = if t > 0.5 {
+            crate::i18n::t("On")
+        } else {
+            crate::i18n::t("Off")
+        };
+        control(h_flex().id(self.id), Role::Switch, self.title, on, &look)
+            .gap(space::SM)
+            .rounded(size::RADIUS)
+            .cursor_pointer()
+            .child(track)
+            .child(
+                div()
+                    .text_color(look.c(|p| p.text))
+                    .opacity((2.0 * t - 1.0).abs())
+                    .child(word),
+            )
+            .when_some(self.tip, |el, tip| {
+                el.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            })
+            .when_some(self.on_click, |el, f| {
+                el.on_click(move |_, window, cx| f(&!on, window, cx))
+            })
+            .test_support()
+            .track_focus(&focus.tab_stop(true))
+    }
 }
 
 /// A segmented control like the format switch of the deck: a hairline
@@ -293,6 +528,14 @@ pub fn segmented(
     let on_pick = Rc::new(on_pick);
     let count = segments.len();
     let wrap = matches!(look.scale, UiScale::Larger | UiScale::Largest);
+    // A disabled choice keeps its muted text, so its thumb is muted too:
+    // muted text on the accent fill could not be read.
+    let off = selected.is_some_and(|ix| segments.get(ix).is_some_and(|s| s.disabled.is_some()));
+    let thumb = if off {
+        look.c(|p| p.hover)
+    } else {
+        look.accent()
+    };
     let buttons = segments.into_iter().enumerate().map(|(ix, s)| {
         let on_pick = on_pick.clone();
         let disabled = s.disabled.is_some();
@@ -301,23 +544,15 @@ pub fn segmented(
             None => s.tooltip.clone(),
         };
         let on = selected == Some(ix);
-        // A disabled choice keeps its muted text, so its thumb is muted too:
-        // muted text on the accent fill could not be read.
-        let thumb = if disabled {
-            look.c(|p| p.hover)
-        } else {
-            look.accent()
-        };
         let look = *look;
-        // The fill fades from the old choice to the new one.
+        // The text fades from the old choice to the new one.
         Eased::new(("segment", ix), on, move |t| {
             choice(Button::new((id, ix)).small(), on, disabled, &look)
-                // The thumb is the selected segment's own fill and edge, so it
-                // always matches the segment, whatever width the grid gave it.
+                .when(!disabled, |b| {
+                    let (off, on) = (look.c(|p| p.text_muted), look.on_accent());
+                    b.text_color(Look::mix(off, on, t))
+                })
                 .rounded(size::RADIUS_SM)
-                .border_1()
-                .border_color(thumb.opacity(t))
-                .bg(thumb.opacity(t))
                 .map(|b| match wrap {
                     true => b.flex_grow(1.).h(size::SEGMENT_INNER_H),
                     false => b.h_full(),
@@ -328,10 +563,9 @@ pub fn segmented(
                 .on_click(move |_, window, cx| on_pick(ix, window, cx))
                 .into_any_element()
         })
+        .into_any_element()
     });
-    div()
-        .id(id)
-        .relative()
+    let row = div()
         .map(|el| match wrap {
             true => el.flex().flex_wrap().min_h(size::SEGMENT_H),
             false => el
@@ -345,8 +579,10 @@ pub fn segmented(
         .bg(look.c(|p| p.canvas))
         .border_1()
         .border_color(look.c(|p| p.border))
-        .rounded(size::RADIUS)
-        .children(buttons)
+        .rounded(size::RADIUS);
+    // The thumb glides to the new choice.
+    let thumb = div().rounded(size::RADIUS_SM).bg(thumb);
+    marked(row, id, selected, thumb, buttons).id(id)
 }
 
 /// The title of a settings row, with the icon that helps to find it.
@@ -714,7 +950,7 @@ pub fn clip_menu(
 }
 
 /// A flat dialog (the modal standard): a centered panel card with a
-/// hairline border and a solid accent top edge over a dimmed backdrop, a
+/// hairline border over a dimmed backdrop, a
 /// title row with `×`, the body and an optional footer row. The host closes
 /// it on Esc (its `Dismiss`) and on `on_close` (`×`). One button of it tracks
 /// `dialog_first`.
@@ -801,7 +1037,7 @@ pub fn modal(
         .items_center()
         .justify_center()
         .p(space::LG)
-        .bg(gpui_kit::black().opacity(0.6))
+        .bg(gpui_kit::black().opacity(SHADE))
         // The page behind takes no click, right click or scroll while the
         // dialog is open.
         .occlude()
@@ -818,7 +1054,7 @@ pub fn modal(
         .with_animation(
             SharedString::from(format!("{id}-shade")),
             Animation::new(shade),
-            |el, t| el.bg(gpui_kit::black().opacity(0.6 * t)),
+            |el, t| el.bg(gpui_kit::black().opacity(SHADE * t)),
         )
         .into_any_element()
 }
@@ -863,8 +1099,7 @@ impl Toast {
     }
 
     /// The flat card at the bottom right of the parent (which must be
-    /// `relative`): a hairline border, a solid accent left edge (danger for
-    /// an error), the text, an optional inline `action` (Undo, Open) and
+    /// `relative`): a hairline border, the text (danger for an error), an optional inline `action` (Undo, Open) and
     /// `×`. `name` prefixes the element ids (`{name}`, `{name}-text`,
     /// `{name}-close`).
     pub fn render(
@@ -875,10 +1110,10 @@ impl Toast {
         look: &Look,
         reduce: bool,
     ) -> AnyElement {
-        let (edge, color) = if self.error {
-            (look.c(|p| p.danger_text), look.c(|p| p.danger_text))
+        let color = if self.error {
+            look.c(|p| p.danger_text)
         } else {
-            (look.accent(), look.c(|p| p.text))
+            look.c(|p| p.text)
         };
         let card = h_flex()
             .id(name)
@@ -914,17 +1149,6 @@ impl Toast {
                     .on_click(on_close),
             )
             .test_support();
-        // The accent edge: GPUI draws one border colour, so the left edge
-        // is a bar of its own over the straight part of the border.
-        let card = div().relative().child(card).child(
-            div()
-                .absolute()
-                .left_0()
-                .top(size::RADIUS)
-                .bottom(size::RADIUS)
-                .w(size::ACCENT_EDGE)
-                .bg(edge),
-        );
         let card = if self.leaving {
             card.with_animation(
                 SharedString::from(format!("{name}-out-{}", self.id)),

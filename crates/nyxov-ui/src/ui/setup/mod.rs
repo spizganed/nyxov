@@ -37,7 +37,7 @@ use nyxov_core::{CaptureMode, Config, ContainerKind, CueSound};
 
 use super::widgets::{
     Notices, Segment, dialog_first, error_line, keycap, modal, note, segmented, setting_block,
-    setting_row, setting_row_open, switch,
+    setting_row, setting_row_open, shade_out, switch,
 };
 use crate::assets::Lucide;
 use crate::i18n::{Language, t, tf};
@@ -868,10 +868,11 @@ impl Setup {
     /// Show another settings category or wizard step.
     pub fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
         if self.mode != mode {
-            self.page_back = matches!(
-                (self.mode, mode),
-                (Mode::Wizard(from), Mode::Wizard(to)) if to.index() < from.index()
-            );
+            self.page_back = match (self.mode, mode) {
+                (Mode::Wizard(from), Mode::Wizard(to)) => to.index() < from.index(),
+                (Mode::Settings(from), Mode::Settings(to)) => (to as usize) < from as usize,
+                _ => false,
+            };
             self.mode = mode;
             self.page_seq += 1;
             self.recording_key = None;
@@ -1014,6 +1015,7 @@ impl Render for Setup {
             .size_full()
             .track_focus(&self.focus)
             .child(page)
+            .child(shade_out("setup-shade", self.dialog().is_some()))
             .children(self.pick_app_modal(&look, cx))
     }
 }

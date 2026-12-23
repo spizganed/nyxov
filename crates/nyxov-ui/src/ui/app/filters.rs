@@ -209,7 +209,28 @@ impl NyxovApp {
     }
 
     fn set_filter(&mut self, filter: Filter, cx: &mut Context<Self>) {
+        let place = |f| TABS.iter().position(|t| *t == f);
+        if filter != self.filter {
+            let side = if place(filter) < place(self.filter) {
+                -1.0
+            } else {
+                1.0
+            };
+            self.enter_list(point(size::STEP_SHIFT * side, px(0.)));
+        }
         self.filter = filter;
+        self.refilter(cx);
+    }
+
+    /// The next list of clips comes in from `from`.
+    fn enter_list(&mut self, from: gpui_kit::Point<Pixels>) {
+        self.list_seq += 1;
+        self.list_from = from;
+    }
+
+    /// A filter of the panel or the sort changed: the new list rises.
+    fn refilter_in(&mut self, cx: &mut Context<Self>) {
+        self.enter_list(point(px(0.), size::ENTER_SHIFT));
         self.refilter(cx);
     }
 
@@ -221,7 +242,7 @@ impl NyxovApp {
 
     pub fn set_sort(&mut self, sort: SortKey, cx: &mut Context<Self>) {
         self.prefs.sort = sort;
-        self.refilter(cx);
+        self.refilter_in(cx);
         self.save_prefs();
     }
 
@@ -322,7 +343,6 @@ impl NyxovApp {
                     .accessibility_label(name)
                     .h(size::SEGMENT_H)
                     .px(space::SM)
-                    .bg(look.c(|p| p.pressed).opacity(s))
                     .text_color(color)
                     .child(
                         h_flex()
@@ -342,13 +362,17 @@ impl NyxovApp {
                     .on_click(pick)
                     .into_any_element()
             })
+            .into_any_element()
         });
-        h_flex()
-            .id("library-tabs")
-            .flex_shrink_0()
+        marked(
             // The text of the first tab lines up with the cards.
-            .gap(space::XXS)
-            .children(tabs.collect::<Vec<_>>())
+            h_flex().flex_shrink_0().gap(space::XXS),
+            "library-tabs",
+            TABS.iter().position(|t| *t == self.filter),
+            div().rounded(size::RADIUS).bg(look.c(|p| p.pressed)),
+            tabs.collect::<Vec<_>>(),
+        )
+        .id("library-tabs")
     }
 
     /// The values of one group.
@@ -509,7 +533,7 @@ impl NyxovApp {
 
     fn clear_facets(&mut self, cx: &mut Context<Self>) {
         self.filters = LibraryFilters::default();
-        self.refilter(cx);
+        self.refilter_in(cx);
     }
 
     /// The active filters under the bar. A press on a chip opens the panel,
@@ -567,7 +591,7 @@ impl NyxovApp {
                         .tooltip(tf("Remove the filter: {0}", &[&name]))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             facet.clear(&mut this.filters);
-                            this.refilter(cx);
+                            this.refilter_in(cx);
                         })),
                 )
         });
@@ -714,7 +738,7 @@ fn facet_pill(
             .on_click(move |_, _, cx| {
                 app.update(cx, |this, cx| {
                     pick(&mut this.filters);
-                    this.refilter(cx);
+                    this.refilter_in(cx);
                 })
             })
             .test_support()

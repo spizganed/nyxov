@@ -299,7 +299,12 @@ impl Setup {
             .gap(space::SM)
             .child(buffer_control)
             .when(buffer_custom, |el| {
-                el.child(self.num_input(Num::Buffer, t("s, or m:ss"), None, look, cx))
+                let input = self.num_input(Num::Buffer, t("s, or m:ss"), None, look, cx);
+                el.child(enter(
+                    div().child(input),
+                    "buffer-custom-in",
+                    cx.reduce_motion(),
+                ))
             });
         let fps_control = v_flex()
             .max_w_full()
@@ -307,7 +312,12 @@ impl Setup {
             .gap(space::SM)
             .child(fps_control)
             .when(fps_custom, |el| {
-                el.child(self.num_input(Num::Fps, "fps", None, look, cx))
+                let input = self.num_input(Num::Fps, "fps", None, look, cx);
+                el.child(enter(
+                    div().child(input),
+                    "fps-custom-in",
+                    cx.reduce_motion(),
+                ))
             });
         let control = self.with_revert(
             buffer_control,
@@ -421,8 +431,8 @@ impl Setup {
             .on_open_change(move |open, _, cx| {
                 entity.update(cx, |this, cx| this.set_encoder_picker_open(*open, cx));
             })
-            .content(move |_, _, _| {
-                v_flex()
+            .content(move |_, _, cx| {
+                let list = v_flex()
                     .id("encoder-list")
                     .w(size::POPOVER_W)
                     .max_h(size::PICKER_H)
@@ -472,7 +482,8 @@ impl Setup {
                                 })
                         },
                     ))
-                    .test_support()
+                    .test_support();
+                enter(list, "encoder-list-in", cx.reduce_motion())
             });
         let control = self.with_revert(
             picker,

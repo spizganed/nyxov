@@ -22,7 +22,9 @@ use crate::edit::{self, DISCORD_MB, Format, SHRINK_PRESETS, SaveBlock};
 use crate::i18n::{t, tf};
 use crate::library::{format_size, format_timecode};
 use crate::tokens::{Look, size, space, text};
-use crate::ui::widgets::{ClipAction, Eased, Segment, dialog_first, enter, modal, note, segmented};
+use crate::ui::widgets::{
+    ClipAction, Eased, Segment, dialog_first, enter, modal, note, pick_fill, segmented,
+};
 
 /// The open dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -744,12 +746,10 @@ impl Stage {
                         let about = div().id("host-note").child(note(host_note(h), look));
                         enter(about, ("host-note", opts.host.unwrap_or(0)), reduce)
                     }))
-                    .children(expiry)
+                    .children(expiry.map(|el| enter(el, "share-time-in", reduce)))
                     .when(opts.host.is_some(), |el| {
-                        el.child(note(
-                            t("The link is public. Anyone who gets it can watch the clip."),
-                            look,
-                        ))
+                        let text = t("The link is public. Anyone who gets it can watch the clip.");
+                        el.child(enter(note(text, look), "share-public-in", reduce))
                     })
                     .test_support(),
             )
@@ -828,32 +828,26 @@ impl Stage {
                 .flex_1()
                 .label(label)
                 .selected(on)
-                .when(on, |b| {
-                    b.border_color(look.accent())
-                        .bg(look.accent())
-                        .text_color(look.on_accent())
-                })
         };
         let presets = SHRINK_PRESETS.map(|mb| {
             let fits = estimate.is_some_and(|e| edit::fits_under(e, mb));
-            pill(
-                ("shrink-preset", mb as usize).into(),
-                target_label(mb),
-                choice == Some(mb),
-            )
-            .tooltip(if fits {
-                t("The clip already fits under this size. Original Quality is enough.").to_string()
-            } else {
-                tf("Shrink to {0} MB", &[&mb])
-            })
-            .disabled(fits)
-            .when(mb == DISCORD_MB, |b| {
-                b.icon(Icon::empty().path(BRAND_DISCORD))
-            })
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.share.target = Some(mb);
-                cx.notify();
-            }))
+            let on = choice == Some(mb);
+            let button = pill(("shrink-preset", mb as usize).into(), target_label(mb), on)
+                .tooltip(if fits {
+                    t("The clip already fits under this size. Original Quality is enough.")
+                        .to_string()
+                } else {
+                    tf("Shrink to {0} MB", &[&mb])
+                })
+                .disabled(fits)
+                .when(mb == DISCORD_MB, |b| {
+                    b.icon(Icon::empty().path(BRAND_DISCORD))
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.share.target = Some(mb);
+                    cx.notify();
+                }));
+            pick_fill(("shrink-pick", mb as usize), button, on, look)
         });
         let custom = choice.is_none();
         let card = |id: &'static str, title: &'static str, about: &'static str, on: bool| {
@@ -889,7 +883,8 @@ impl Stage {
                     .gap(space::XS)
                     .child(label(t("Target Size"), look))
                     .child(
-                        h_flex().gap(space::XS).children(presets).child(
+                        h_flex().gap(space::XS).children(presets).child(pick_fill(
+                            "shrink-custom-pick",
                             pill("shrink-custom".into(), t("Custom").to_string(), custom)
                                 .tooltip(tf(
                                     "Type a size from {0} to {1} MB.",
@@ -899,10 +894,12 @@ impl Stage {
                                     this.share.target = None;
                                     cx.notify();
                                 })),
-                        ),
+                            custom,
+                            look,
+                        )),
                     )
                     .when(custom, |el| {
-                        el.child(
+                        el.child(enter(
                             h_flex()
                                 .gap(space::SM)
                                 .when_some(self.shrink_input.clone(), |el, input| {
@@ -919,7 +916,9 @@ impl Stage {
                                         .text_color(look.c(|p| p.text_muted))
                                         .child("MB"),
                                 ),
-                        )
+                            "shrink-custom-in",
+                            cx.reduce_motion(),
+                        ))
                     })
                     .when_some(self.shrink_error.clone(), |el, error| {
                         el.child(

@@ -246,11 +246,12 @@ impl NyxovApp {
 
     /// The bar of a multi-selection. It floats over the bottom of the
     /// library, like the bar of unsaved changes in Settings.
-    fn render_pick_bar(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let count = self.picked.len();
-        if count < 2 {
-            return None;
+    fn render_pick_bar(&mut self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
+        let on = self.picked.len() >= 2;
+        if on {
+            self.pick_count = self.picked.len();
         }
+        let count = self.pick_count;
         let bar = h_flex()
             .id("pick-bar")
             .w(size::DIRTY_BAR_W)
@@ -292,18 +293,16 @@ impl NyxovApp {
                     })),
             )
             .test_support();
-        Some(
-            div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .bottom(space::LG)
-                .px(space::XL)
-                .flex()
-                .justify_center()
-                .child(bar)
-                .into_any_element(),
-        )
+        let bar = div().max_w_full().child(bar);
+        div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom(space::LG)
+            .px(space::XL)
+            .flex()
+            .justify_center()
+            .child(shown("pick-bar-shown", on, size::STEP_SHIFT, bar))
     }
 
     /// The default clip folder is missing and no clip was ever starred: the
@@ -428,8 +427,16 @@ impl NyxovApp {
             .when(show_controls, |el| {
                 el.child(self.render_library_toolbar(look, cx))
             })
-            .child(body)
-            .children(self.render_pick_bar(look, cx))
+            .child(match self.list_seq {
+                0 => body,
+                seq => enter_from(
+                    v_flex().flex_1().min_h_0().w_full().child(body),
+                    ("library-list", seq),
+                    self.list_from,
+                    cx.reduce_motion(),
+                ),
+            })
+            .child(self.render_pick_bar(look, cx))
             .into_any_element()
     }
 
@@ -676,7 +683,8 @@ impl NyxovApp {
                         .child(card_detail_line(&clip, game.as_deref(), &look))
                         .into_any_element(),
                 };
-                let overlay = (hovered || sharing).then(|| {
+                // The buttons fade with the lift of the card.
+                let overlay = (hovered || sharing || lift > 0.0).then(|| {
                     let button = |name: &'static str, icon: Icon, tip: &'static str| {
                         Button::new((name, id)).ghost().icon(icon).tooltip(tip)
                     };
@@ -688,6 +696,7 @@ impl NyxovApp {
                     );
                     h_flex()
                         .absolute()
+                        .opacity(if sharing { 1.0 } else { lift })
                         .top(space::XS)
                         .right(space::XS)
                         .gap(space::XXS)
