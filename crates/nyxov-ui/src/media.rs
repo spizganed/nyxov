@@ -298,6 +298,67 @@ impl VideoInput {
     }
 }
 
+/// Load `scale_cuda` once, on a GPU context of its own: the compiler locks
+/// its context, and the decoder must go on.
+fn compile_cuda_scaler() -> Result<(), MediaError> {
+    let mut like = frame::Video::empty();
+    // SAFETY: plain setup of a device and a frames context. `like` is a valid
+    // frame and owns the reference to the frames context, which owns the one
+    // to the device; the local references are freed on every path.
+    unsafe {
+        let mut device = std::ptr::null_mut();
+        av_ok(
+            ffi::av_hwdevice_ctx_create(
+                &mut device,
+                ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_CUDA,
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                0,
+            ),
+            "av_hwdevice_ctx_create",
+        )?;
+        let frames = ffi::av_hwframe_ctx_alloc(device);
+        ffi::av_buffer_unref(&mut device);
+        if frames.is_null() {
+            return Err(err("av_hwframe_ctx_alloc failed"));
+        }
+        let dst = like.as_mut_ptr();
+        (*dst).hw_frames_ctx = frames;
+        (*dst).format = ffi::AVPixelFormat::AV_PIX_FMT_CUDA as c_int;
+        (*dst).width = 256;
+        (*dst).height = 256;
+        let ctx = (*frames).data.cast::<ffi::AVHWFramesContext>();
+        (*ctx).format = ffi::AVPixelFormat::AV_PIX_FMT_CUDA;
+        (*ctx).sw_format = ffi::AVPixelFormat::AV_PIX_FMT_NV12;
+        (*ctx).width = 256;
+        (*ctx).height = 256;
+        av_ok(ffi::av_hwframe_ctx_init(frames), "av_hwframe_ctx_init")?;
+    }
+    HwGraph::new(&like, "scale_cuda=format=bgra").map(drop)
+}
+
+/// True when the GPU can scale at once. The NVIDIA driver compiles
+/// `scale_cuda` at its first use on a PC (6 s on one core) and keeps it on
+/// disk. A thread does that, and the CPU scales the frames until it is done.
+fn cuda_scaler_ready() -> bool {
+    static START: Once = Once::new();
+    static READY: AtomicBool = AtomicBool::new(false);
+    START.call_once(|| {
+        let compile = || {
+            let start = std::time::Instant::now();
+            // An error shows again, and is handled, at the first real use.
+            let _ = compile_cuda_scaler();
+            log::info!("GPU scaler ready after {} ms", start.elapsed().as_millis());
+            READY.store(true, Ordering::Release);
+        };
+        let thread = std::thread::Builder::new().name("nyxov-ui-scaler".into());
+        if thread.spawn(compile).is_err() {
+            READY.store(true, Ordering::Release);
+        }
+    });
+    READY.load(Ordering::Acquire)
+}
+
 /// Scales GPU frames to the size on screen and converts them to BGRA on
 /// the GPU. On Linux a CUDA frame stays on the GPU (`video_gpu`); else only
 /// that picture is copied to memory, straight into the buffer of the image.
@@ -1089,18 +1150,21 @@ fn decode_loop(
         };
         #[cfg(not(target_os = "windows"))]
         let win_gpu: Option<(u32, u32, PictureData)> = None;
-        let scaled =
-            win_gpu.or_else(
-                || match gpu.as_mut().filter(|_| on_gpu).map(|g| g.run(&f, max)) {
-                    Some(Ok(picture)) => Some(picture),
-                    Some(Err(e)) => {
-                        log::warn!("GPU scaling failed ({}); using swscale", e.0);
-                        gpu = None;
-                        None
-                    }
-                    None => None,
-                },
-            );
+        let scaled = win_gpu.or_else(|| {
+            match gpu
+                .as_mut()
+                .filter(|g| on_gpu && (g.api != HwDecode::Cuda || cuda_scaler_ready()))
+                .map(|g| g.run(&f, max))
+            {
+                Some(Ok(picture)) => Some(picture),
+                Some(Err(e)) => {
+                    log::warn!("GPU scaling failed ({}); using swscale", e.0);
+                    gpu = None;
+                    None
+                }
+                None => None,
+            }
+        });
         let (w, h, data) = match scaled {
             Some(picture) => picture,
             None => {
