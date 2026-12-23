@@ -231,7 +231,11 @@ pub fn pipeline_spec(opts: &Options) -> (Result<PipelineSpec, String>, DaemonInf
             // import, upload and encode then open the GPU that encodes.
             let first = nyxov_core::gpu::choose_gpu(&gpus, choice);
             nyxov_core::logger::startup_mark("gpus");
-            let (gpu, caps) = nyxov_encode::select_gpu(&gpus, first, true);
+            let (gpu, caps) = if opts.config.encode.software {
+                nyxov_encode::select_gpu(&gpus, first, true)
+            } else {
+                nyxov_encode::select_gpu_patiently(&gpus, first)
+            };
             nyxov_core::logger::startup_mark("encoder probe");
             let gpu = gpu.as_ref();
             let list: Vec<String> = gpus

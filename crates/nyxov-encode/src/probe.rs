@@ -27,12 +27,16 @@ const SIZE: u32 = 512;
 /// The most B-frames that a profile asks for. The probe tests up to here.
 const MAX_PROBED_BFRAMES: u32 = 2;
 
-/// Probe results of this process, per vendor and render GPU.
+/// Probe results of this process, per vendor and render GPU. "No encoder"
+/// is not one: a cold driver can answer later.
 type ProbeKey = (Vendor, Option<(u16, u16)>);
-static CACHE: Mutex<Vec<(ProbeKey, Option<EncoderCaps>)>> = Mutex::new(Vec::new());
+static CACHE: Mutex<Vec<(ProbeKey, EncoderCaps)>> = Mutex::new(Vec::new());
 
 /// Maximum time to wait for the out-of-process encoder probe before killing it.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Time before the second try of [`select_gpu_patiently`].
+const RETRY_AFTER: Duration = Duration::from_secs(3);
 
 /// Probe the encoders of the GPU `vendor` on the GPU from
 /// [`crate::gpu::set_render_gpu`].
@@ -45,20 +49,20 @@ pub fn probe(vendor: Vendor) -> Option<EncoderCaps> {
     let key = (vendor, crate::gpu::render_gpu());
     let mut cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some((_, caps)) = cache.iter().find(|(k, _)| *k == key) {
-        return *caps;
+        return Some(*caps);
     }
     let caps = match probe_subprocess(vendor, key.1) {
         Ok(caps) => caps,
         Err(ProbeFail::NoExe) => probe_in_process(vendor),
-        // A timeout or crash (a cold driver) is not cached: the next
-        // pipeline start probes again.
         Err(ProbeFail::Child) => return None,
     };
-    match &caps {
-        Some(c) => log::info!("encoder probe: {c:?}"),
+    match caps {
+        Some(c) => {
+            log::info!("encoder probe: {c:?}");
+            cache.push((key, c));
+        }
         None => log::warn!("encoder probe: no hardware encoder opened"),
     }
-    cache.push((key, caps));
     caps
 }
 
@@ -208,6 +212,39 @@ pub fn select_gpu(
     });
     crate::gpu::set_render_gpu(gpu.map(|g| (g.vendor_id, g.device_id)));
     (gpu, caps)
+}
+
+/// [`select_gpu`] with the cache for the daemon, which keeps the answer to
+/// its end. When no encoder opens it tries once more after [`RETRY_AFTER`]:
+/// at login the driver can be cold.
+pub fn select_gpu_patiently(
+    gpus: &[PciGpu],
+    first: Option<&PciGpu>,
+) -> (Option<PciGpu>, Option<EncoderCaps>) {
+    let hopeless = !ranked_gpus(gpus).iter().any(|g| g.has_encoder());
+    select_twice(
+        hopeless,
+        || select_gpu(gpus, first, true),
+        || {
+            log::warn!("encoder probe: next try in {} s", RETRY_AFTER.as_secs());
+            std::thread::sleep(RETRY_AFTER);
+        },
+    )
+}
+
+/// `select`, and once more after `wait` when it finds no encoder. Not when
+/// it is `hopeless`: no GPU has one.
+fn select_twice<T>(
+    hopeless: bool,
+    mut select: impl FnMut() -> (T, Option<EncoderCaps>),
+    wait: impl FnOnce(),
+) -> (T, Option<EncoderCaps>) {
+    let first = select();
+    if first.1.is_some() || hopeless {
+        return first;
+    }
+    wait();
+    select()
 }
 
 /// [`select_gpu`] with the probe as a parameter. Pure: the tests give it a
@@ -505,6 +542,25 @@ mod tests {
         let (g, c) = select_from(&[nv], Some(&nv), |_| None);
         assert_eq!((g, c), (Some(nv), None));
         assert_eq!(select_from(&[], None, |_| Some(CAPS)), (None, None));
+    }
+
+    #[test]
+    fn a_cold_driver_gets_a_second_try() {
+        // The answers of the tries, then the picked caps, tries and waits.
+        let run = |hopeless, answers: [Option<EncoderCaps>; 2]| {
+            let (mut tries, mut waits) = (0, 0);
+            let select = || {
+                tries += 1;
+                ((), answers[tries - 1])
+            };
+            let ((), caps) = select_twice(hopeless, select, || waits += 1);
+            (caps, tries, waits)
+        };
+        assert_eq!(run(false, [None, Some(CAPS)]), (Some(CAPS), 2, 1));
+        assert_eq!(run(false, [None, None]), (None, 2, 1));
+        // An encoder at once, or a GPU without one: no wait.
+        assert_eq!(run(false, [Some(CAPS), None]), (Some(CAPS), 1, 0));
+        assert_eq!(run(true, [None, Some(CAPS)]), (None, 1, 0));
     }
 
     #[test]

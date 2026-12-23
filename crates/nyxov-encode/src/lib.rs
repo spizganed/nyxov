@@ -46,7 +46,7 @@ pub use mux::{
     Container, RemuxOptions, StreamWriter, merge, mute_tracks, remux, save, save_mkv, save_tagged,
     stream_title, trim,
 };
-pub use probe::{forget_cached, probe, probe_cached, select_gpu};
+pub use probe::{forget_cached, probe, probe_cached, select_gpu, select_gpu_patiently};
 
 /// Open a media file for reading. Only the `file` protocol is allowed, so a
 /// crafted playlist or container cannot make FFmpeg read other files over
