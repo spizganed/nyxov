@@ -1043,7 +1043,14 @@ impl Screen {
                     match self.paint_gpu(picture, frame, at, window) {
                         Ok(()) => return,
                         Err(e) => {
-                            crate::video_gpu::disable(&e);
+                            // A frame from before a device reset fails alone.
+                            #[cfg(target_os = "windows")]
+                            let ours = frame.on_our_device();
+                            #[cfg(target_os = "linux")]
+                            let ours = true;
+                            if ours {
+                                crate::video_gpu::disable(&e);
+                            }
                             self.retire();
                         }
                     }

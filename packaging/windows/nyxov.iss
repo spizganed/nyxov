@@ -174,7 +174,7 @@ begin
   NyxovExe := ExpandConstant('{app}\nyxov.exe');
   if FileExists(NyxovExe) then
   begin
-    { `nyxov quit` waits up to 10 s until the daemon is gone. A nyxov.exe
+    { `nyxov quit` waits up to 90 s until the daemon is gone. A nyxov.exe
       older than rc.14 has no `quit`: give a clip save time to finish
       before the forced stop below. }
     if not Exec(NyxovExe, 'quit', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then

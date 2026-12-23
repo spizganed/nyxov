@@ -389,6 +389,41 @@ pub fn peer_version(err: &io::Error) -> Option<u8> {
 /// then for track merges (30 s). The rest is for slow disks.
 pub const STOP_WAIT: Duration = Duration::from_secs(90);
 
+/// Ask the daemon to stop and wait up to `wait` until it is gone. No daemon
+/// is success. A stopping daemon answers no more while it ends its saves,
+/// so only a closed socket means that it is gone.
+pub fn stop_and_wait(socket: &Path, wait: Duration) -> io::Result<()> {
+    let timeout = Some(Duration::from_secs(2));
+    let ask = |req: &Request| -> io::Result<Option<Response>> {
+        let Ok(mut stream) = IpcStream::connect(socket) else {
+            return Ok(None);
+        };
+        stream.set_read_timeout(timeout)?;
+        stream.set_write_timeout(timeout)?;
+        write_frame(&mut stream, req)?;
+        read_frame(&mut stream).map(Some)
+    };
+    match ask(&Request::Shutdown) {
+        Ok(None) => return Ok(()),
+        Ok(Some(Response::Error(e))) => return Err(io::Error::other(e)),
+        Err(e) if peer_version(&e).is_some() => return Err(e),
+        // It may close the socket before it answers.
+        Ok(Some(_)) | Err(_) => {}
+    }
+    let end = Instant::now() + wait;
+    while Instant::now() < end {
+        // The read ends when the daemon exits, or after the timeout.
+        if matches!(ask(&Request::Status), Ok(None)) {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Err(io::Error::new(
+        io::ErrorKind::TimedOut,
+        "the daemon did not stop",
+    ))
+}
+
 /// Stop a daemon that speaks another protocol version. `Request::Shutdown`
 /// is variant 4 since protocol 1, so a frame with the peer's version byte
 /// stops it. `Ok(true)` once its socket is gone, `Ok(false)` when the
@@ -982,6 +1017,35 @@ mod tests {
         let err = stop_outdated_within(&sock, Duration::from_millis(100)).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::TimedOut);
         old.join().unwrap();
+    }
+
+    #[test]
+    fn stop_and_wait_ends_only_when_a_busy_daemon_is_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("d.sock");
+        // No daemon.
+        stop_and_wait(&sock, Duration::ZERO).unwrap();
+        // It takes the shutdown, then answers nobody while it saves. With
+        // and without an answer to the shutdown.
+        for answer in [true, false] {
+            let listener = IpcListener::bind(&sock).unwrap();
+            let busy = Duration::from_millis(2500);
+            let daemon = std::thread::spawn(move || {
+                let mut s = listener.accept().unwrap();
+                let req: Request = read_frame(&mut s).unwrap();
+                assert!(matches!(req, Request::Shutdown));
+                if answer {
+                    write_frame(&mut s, &Response::Ok).unwrap();
+                }
+                drop(s);
+                std::thread::sleep(busy);
+            });
+            let start = Instant::now();
+            stop_and_wait(&sock, Duration::from_secs(20)).unwrap();
+            assert!(start.elapsed() >= busy, "{:?}", start.elapsed());
+            daemon.join().unwrap();
+            std::fs::remove_file(&sock).unwrap();
+        }
     }
 
     #[test]

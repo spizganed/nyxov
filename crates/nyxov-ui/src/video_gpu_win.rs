@@ -90,6 +90,22 @@ pub fn protect_device() -> Option<ID3D11Device> {
     Some(dev)
 }
 
+/// Whether the D3D11VA frame `raw` is on GPUI's device. FFmpeg makes its own
+/// one when `attach_d3d11va` fails, and GPUI has a new one after a reset.
+pub fn on_our_device(raw: &ffi::AVFrame) -> bool {
+    // SAFETY: the callers pass a valid D3D11VA frame: `data[0]` is its
+    // `ID3D11Texture2D`, borrowed here without a `Release`.
+    unsafe {
+        let texture = raw.data[0] as *mut c_void;
+        if texture.is_null() {
+            return false;
+        }
+        let texture = ManuallyDrop::new(ID3D11Texture2D::from_raw(texture));
+        let ours = d3d11_device();
+        ours.is_some_and(|(ours, _)| texture.GetDevice().is_ok_and(|d| d == ours))
+    }
+}
+
 /// Attach GPUI's own `ID3D11Device` to `ctx` for D3D11VA hardware decoding, so
 /// decoded frames live on the renderer's device and can be blitted directly.
 pub fn attach_d3d11va(ctx: &mut codec::context::Context) -> Option<Pixel> {
@@ -189,6 +205,11 @@ impl D3d11Frame {
             out_w: out_w.max(2),
             out_h: out_h.max(2),
         })
+    }
+
+    pub fn on_our_device(&self) -> bool {
+        // SAFETY: `self.raw` is a valid D3D11VA frame.
+        on_our_device(unsafe { &*self.raw })
     }
 
     /// Fallback: download the D3D11 frame to CPU memory and convert to BGRA.

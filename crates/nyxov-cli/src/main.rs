@@ -241,26 +241,10 @@ fn send_to(path: &Path, req: &Request, timeout: Option<Duration>) -> Result<Resp
     }
 }
 
-/// Ask the daemon to stop and wait up to 10 s until it no longer answers.
-/// No daemon running is success.
+/// Ask the daemon to stop and wait until it is gone, also while it ends a
+/// save. No daemon running is success.
 fn quit(path: &Path) -> Result<(), String> {
-    if IpcStream::connect(path).is_err() {
-        return Ok(());
-    }
-    // The daemon may close the socket before it answers: only an error
-    // answer fails.
-    if let Ok(Response::Error(e)) = send_to(path, &Request::Shutdown, Some(Duration::from_secs(10)))
-    {
-        return Err(format!("daemon error: {e}"));
-    }
-    let until = std::time::Instant::now() + Duration::from_secs(10);
-    while IpcStream::connect(path).is_ok() {
-        if std::time::Instant::now() >= until {
-            return Err("the daemon did not stop in 10 s".into());
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    }
-    Ok(())
+    ipc::stop_and_wait(path, ipc::STOP_WAIT).map_err(|e| e.to_string())
 }
 
 /// `nyxov-daemon`: the one next to this binary, else from `PATH`.

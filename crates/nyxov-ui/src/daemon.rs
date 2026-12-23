@@ -399,9 +399,10 @@ fn add_clip_section(text: String) -> String {
         .resolved_save_dir();
     let body = match nyxov_core::report::newest_clip(&dir, 2) {
         Some(clip) => crate::media::clip_report(&clip),
-        None => format!("no clip in {}", dir.display()),
+        None => "no clip in <save_dir>".into(),
     };
-    let body = nyxov_core::redact::redact(&body, &nyxov_core::redact::Identity::detect());
+    let who = nyxov_core::redact::Identity::detect().with_save_dir(&dir);
+    let body = nyxov_core::redact::redact(&body, &who);
     let section = format!("\n## Newest clip\n```text\n{}\n```\n", body.trim_end());
     match text.find("\n## Daemon log") {
         Some(i) => format!("{}{section}{}", &text[..i], &text[i..]),
@@ -424,8 +425,10 @@ fn start_command(program: &Path, appimage: Option<&OsStr>) -> (PathBuf, Vec<&'st
 /// it can. Its output goes to the journal of the session (inherited
 /// stderr is closed on purpose: the UI has no terminal).
 pub fn start(program: &Path) -> io::Result<()> {
+    // A marker from before this start is not ours to restart.
+    let before = nyxov_core::crash::marker_pid("nyxov-daemon");
     spawn(program)?;
-    watch(program);
+    watch(program, before);
     Ok(())
 }
 
@@ -498,15 +501,14 @@ const RESTART_WINDOW: Duration = Duration::from_secs(600);
 /// exit (its `nyxov-daemon.running` marker stays behind with a dead pid).
 /// A Quit or Stop removes the marker, so it is not restarted. After
 /// [`MAX_RESTARTS`] in [`RESTART_WINDOW`] it gives up and logs it.
-fn watch(program: &Path) {
+fn watch(program: &Path, before: Option<u32>) {
     static STARTED: std::sync::Once = std::sync::Once::new();
     let program = program.to_path_buf();
     STARTED.call_once(|| {
         let _ = std::thread::Builder::new()
             .name("nyxov-ui-watchdog".into())
             .spawn(move || {
-                // A marker from before this start is not ours to restart.
-                let mut handled = nyxov_core::crash::marker_pid("nyxov-daemon");
+                let mut handled = before;
                 let mut restarts: Vec<Instant> = Vec::new();
                 loop {
                     std::thread::sleep(Duration::from_secs(5));

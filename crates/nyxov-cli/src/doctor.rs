@@ -594,6 +594,8 @@ fn vendor_name(vendor: Vendor) -> &'static str {
 fn vendor_backend(vendor: Vendor) -> &'static str {
     match vendor {
         Vendor::Nvidia => "nvenc",
+        Vendor::Amd if cfg!(windows) => "amf",
+        Vendor::Intel if cfg!(windows) => "qsv",
         Vendor::Amd | Vendor::Intel => "vaapi",
     }
 }

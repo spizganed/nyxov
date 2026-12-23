@@ -105,15 +105,8 @@ echo "clip: $CLIP" | tee -a $D/result.txt
 sleep 2
 SRC=$(ls -t $D/clips/*.mkv | head -1)
 for mb in 20 50 500; do
-  # The daemon logs "shrink: <output> (<N> bytes, ...)" when a job ends.
-  done_before=$(grep -c "shrink: .*bytes" $D/daemon.log)
   start=$(date +%s)
   "$BIN/nyxov" shrink "$SRC" --target $mb >> $D/result.txt 2>&1
-  for _ in $(seq 300); do
-    [ "$(grep -c "shrink: .*bytes" $D/daemon.log)" -gt "$done_before" ] && break
-    grep -q "ERROR" $D/daemon.log && break
-    sleep 1
-  done
   echo "shrink $mb MB: $(( $(date +%s) - start )) s" | tee -a $D/result.txt
 done
 # Leave full screen and close the test window (Ctrl+Shift+W).

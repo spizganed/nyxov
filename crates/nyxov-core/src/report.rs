@@ -10,7 +10,10 @@ pub fn newest_clip(dir: &Path, depth: u8) -> Option<PathBuf> {
     let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
     for e in std::fs::read_dir(dir).ok()?.flatten() {
         let path = e.path();
-        let meta = e.metadata().ok()?;
+        // A file can go away meanwhile.
+        let Ok(meta) = e.metadata() else {
+            continue;
+        };
         let found = if meta.is_dir() && depth > 1 {
             newest_clip(&path, depth - 1)
                 .and_then(|p| Some((p.metadata().ok()?.modified().ok()?, p)))
@@ -19,7 +22,7 @@ pub fn newest_clip(dir: &Path, depth: u8) -> Option<PathBuf> {
             .and_then(|x| x.to_str())
             .is_some_and(|x| CLIP_EXTS.contains(&x.to_ascii_lowercase().as_str()))
         {
-            Some((meta.modified().ok()?, path))
+            meta.modified().ok().map(|t| (t, path))
         } else {
             None
         };

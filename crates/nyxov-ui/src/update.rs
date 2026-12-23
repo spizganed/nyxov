@@ -759,22 +759,13 @@ fn stage_and_swap(
     Ok(())
 }
 
-/// Ask a running daemon to stop and wait until its socket stops answering.
+/// Ask a running daemon to stop and wait until it is gone.
 fn stop_daemon() -> Result<(), String> {
-    use nyxov_core::ipc::Request;
-    let socket = nyxov_core::ipc::socket_path();
-    if crate::daemon::request(&socket, &Request::Shutdown).is_err() {
-        // Not running.
-        return Ok(());
-    }
-    let until = std::time::Instant::now() + nyxov_core::ipc::STOP_WAIT;
-    while crate::daemon::request(&socket, &Request::Status).is_ok() {
-        if std::time::Instant::now() >= until {
-            return Err(t("The daemon did not stop. Not installing.").into());
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    }
-    Ok(())
+    use nyxov_core::ipc;
+    ipc::stop_and_wait(&ipc::socket_path(), ipc::STOP_WAIT).map_err(|e| {
+        log::error!("update: {e}");
+        t("The daemon did not stop. Not installing.").into()
+    })
 }
 
 fn launch_windows_installer(installer: &Path) -> Result<(), String> {

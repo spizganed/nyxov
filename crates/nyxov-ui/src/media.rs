@@ -660,12 +660,19 @@ pub fn save_frame(clip: &Path, at: Duration) -> Result<PathBuf, MediaError> {
     if !at.is_zero() {
         input.seek(at)?;
     }
-    let mut f = frame::Video::empty();
+    let (mut f, mut next) = (frame::Video::empty(), frame::Video::empty());
+    let mut found = false;
     let mut eof = false;
     loop {
-        if !input.next_frame(&mut f, &mut eof)? {
+        if !input.next_frame(&mut next, &mut eof)? {
+            // `at` can be the end of the clip, after the last frame.
+            if found {
+                break;
+            }
             return Err(err(t("the file has no video frames")));
         }
+        std::mem::swap(&mut f, &mut next);
+        found = true;
         if input.pts(&f) + Duration::from_millis(1) >= at {
             break;
         }
@@ -1062,6 +1069,8 @@ fn decode_loop(
         let win_gpu = if on_gpu
             && input.hw == Some((HwDecode::D3d11va, Pixel::D3D11))
             && crate::video_gpu::enabled()
+            // SAFETY: `f` holds a decoded D3D11VA frame.
+            && crate::video_gpu::on_our_device(unsafe { &*f.as_ptr() })
         {
             let (out_w, out_h) = fit((f.width(), f.height()), max);
             match crate::video_gpu::D3d11Frame::take(&f, out_w, out_h) {
@@ -1182,7 +1191,9 @@ pub fn clip_facts(path: &Path) -> Result<ClipFacts, MediaError> {
 /// it works where no `ffprobe` is installed.
 pub fn clip_report(path: &Path) -> String {
     init();
-    let mut out = path.display().to_string();
+    // The folder and the name can tell the game or a title of the user.
+    let ext = path.extension().unwrap_or("clip".as_ref());
+    let mut out = format!("<save_dir>/<clip>.{}", ext.display());
     let ictx = match nyxov_encode::open_local(path) {
         Ok(i) => i,
         Err(e) => return format!("{out}\ncannot open: {e}"),
@@ -1596,6 +1607,8 @@ mod tests {
                 (200, format!("{name}.png"), [0, 0, 255]),
                 // The name is taken now.
                 (300, format!("{name}_2.png"), [200, 40, 40]),
+                // The end of the clip is after the last frame.
+                (60_000, format!("{name}_3.png"), [200, 40, 40]),
             ] {
                 let out = save_frame(&clip, Duration::from_millis(ms)).unwrap();
                 assert_eq!(out, dir.path().join(file));
