@@ -767,6 +767,8 @@
 "Full GPU speed (NVIDIA)" = "Volle GPU-snelheid (NVIDIA)"
 "Keeps your NVIDIA card at full memory speed while recording, for a few more FPS in games." = "Houdt je NVIDIA-kaart tijdens het opnemen op volle geheugensnelheid, voor een paar FPS extra in games."
 "A save, shrink or upload is still running. Closing stops it, and its result is lost." = "Er is nog een opslag, verkleining of upload bezig. Sluiten stopt dit en het resultaat gaat verloren."
+"Nothing is being recorded" = "Er wordt niets opgenomen"
+"Your desktop asks which screen Nyxov may record. Pick one in that window. It can be behind others." = "Je bureaublad vraagt welk scherm Nyxov mag opnemen. Kies het in dat venster. Het kan achter andere vensters staan."
 "Nothing is being recorded. Nyxov keeps trying. Run nyxov doctor to find the cause." = "Er wordt niets opgenomen. Nyxov blijft het proberen. Voer nyxov doctor uit om de oorzaak te vinden."
 "Nothing is being recorded until this is fixed: {0}" = "Er wordt niets opgenomen tot dit is opgelost: {0}"
 "Recording did not start" = "Opname niet gestart"

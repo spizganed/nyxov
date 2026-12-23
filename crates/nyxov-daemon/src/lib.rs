@@ -55,6 +55,10 @@ const RECENT: Duration = Duration::from_secs(24 * 3600);
 pub const ALLOWLIST_POLL: Duration = Duration::from_secs(2);
 /// How often a blocked pipeline start looks at the stop flag and the state.
 const START_POLL: Duration = Duration::from_millis(100);
+/// After this time without an answer to the dialog of the screen share, the
+/// user hears about it.
+#[cfg(target_os = "linux")]
+const SHARE_DIALOG_WAIT: Duration = Duration::from_secs(10);
 /// How long the controller sleeps between two reconciles, unless woken.
 const CONTROL_PERIOD: Duration = Duration::from_millis(500);
 /// A client must send its next request within this time, else the
@@ -529,6 +533,8 @@ pub struct Daemon {
     /// Serializes pipeline starts and stops. A start can take long (the
     /// portal dialog), so `inner` is not held for it.
     control: Mutex<()>,
+    /// The user knows that the dialog of the screen share waits.
+    share_told: AtomicBool,
     stop: Arc<AtomicBool>,
     /// Set to wake the controller before its next period.
     wake: Mutex<bool>,
@@ -623,6 +629,7 @@ impl Daemon {
             restart: AtomicBool::new(false),
             inner: Mutex::new(inner),
             control: Mutex::new(()),
+            share_told: AtomicBool::new(false),
             stop,
             wake: Mutex::new(false),
             woken: Condvar::new(),
@@ -765,13 +772,30 @@ impl Daemon {
         let spec = spec.clone();
         run_start(
             move |cancel| Pipeline::start(&spec, cancel),
-            || self.should_run(),
+            || {
+                self.check_share_dialog();
+                self.should_run()
+            },
         )
+    }
+
+    /// Tell the user once when the desktop waits for a screen to share: its
+    /// dialog can be behind a game, and nothing is recorded meanwhile.
+    fn check_share_dialog(&self) {
+        if !share_dialog_waits() {
+            self.share_told.store(false, Ordering::Relaxed);
+        } else if !self.share_told.swap(true, Ordering::Relaxed) {
+            let recorded = lock(&self.inner).recorded;
+            self.warn(recorded, || {
+                (t("Nothing is being recorded"), share_dialog_text().into())
+            });
+        }
     }
 
     /// Start or stop the pipeline to match the state.
     pub fn reconcile(&self) {
         let _control = lock(&self.control);
+        self.check_share_dialog();
         let pause_away = self.pause_away();
         // A long pause must not hold a buffer that no clip can use. The drop
         // frees gigabytes or deletes files, so not under the lock.
@@ -1180,6 +1204,9 @@ impl Daemon {
     /// `StatusInfo::hotkey_hint`: the hotkey hint, after a warning when
     /// no GPU encoder opened and the capture encodes on the CPU.
     fn status_hint(&self) -> Option<String> {
+        if share_dialog_waits() {
+            return Some(share_dialog_text().into());
+        }
         let hotkey = lock(&self.hotkey).hint.clone();
         let cpu = matches!(&self.spec, Ok(s) if s.preference == BackendPreference::Software
             && matches!(s.source, Source::Capture));
@@ -1832,6 +1859,21 @@ fn spawn_sleep_watcher(daemon: &Arc<Daemon>) {
                 daemon.set_sleeping(false);
             }
         });
+}
+
+fn share_dialog_text() -> &'static str {
+    t(
+        "Your desktop asks which screen Nyxov may record. Pick one in that window. It can be behind others.",
+    )
+}
+
+/// The desktop shows its dialog for the screen share, for so long that the
+/// user may not have seen it.
+fn share_dialog_waits() -> bool {
+    #[cfg(target_os = "linux")]
+    return nyxov_capture::wayland::asking_for().is_some_and(|d| d >= SHARE_DIALOG_WAIT);
+    #[cfg(not(target_os = "linux"))]
+    false
 }
 
 /// Run `start` on a helper thread and wait for it. When `keep` turns

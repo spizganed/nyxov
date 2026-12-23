@@ -159,8 +159,12 @@ impl DaemonState {
                 hint: None,
                 action: Some(FooterAction::Pause),
             },
-            Self::Running(_) => view(
-                Tone::Quiet,
+            Self::Running(s) => view(
+                if s.hotkey_hint.is_some() {
+                    Tone::Warn
+                } else {
+                    Tone::Quiet
+                },
                 crate::i18n::t("Waiting for capture"),
                 Some(crate::i18n::t("The buffer starts when capture starts.")),
                 None,
@@ -636,6 +640,9 @@ mod tests {
             rec.hint.as_deref(),
             Some("Save key not bound. Bind nyxov clip in your desktop's shortcut settings")
         );
+        let waiting = status_with(false, false, false, hint).footer();
+        assert_eq!(waiting.tone, Tone::Warn);
+        assert!(waiting.hint.unwrap().contains("Save key not bound"));
         let paused = status_with(false, true, false, hint).footer();
         assert!(
             paused

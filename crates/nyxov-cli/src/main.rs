@@ -149,7 +149,9 @@ fn run(cmd: Cmd) -> Result<(), String> {
             edit: Default::default(),
         },
     };
-    match send(&req)? {
+    let answer = send(&req)?;
+    end_on_closed_pipe();
+    match answer {
         Response::Ok => Ok(()),
         Response::Status(s) => {
             println!("buffering: {}", s.buffering);
@@ -173,6 +175,9 @@ fn run(cmd: Cmd) -> Result<(), String> {
                 }
                 state => println!("direct_capture: {}", format!("{state:?}").to_lowercase()),
             }
+            if let Some(hint) = &s.hotkey_hint {
+                println!("note: {hint}");
+            }
             Ok(())
         }
         Response::Clip(path) | Response::Shrunk(path) => {
@@ -184,6 +189,17 @@ fn run(cmd: Cmd) -> Result<(), String> {
             Err("unexpected answer from the daemon".into())
         }
     }
+}
+
+/// From here on, output into a closed pipe (`nyxov status | head -1`) ends
+/// the program without a panic. Not before: a write to a socket of a daemon
+/// that is gone must stay an error.
+fn end_on_closed_pipe() {
+    // SAFETY: the default action of a signal, no handler.
+    #[cfg(target_os = "linux")]
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL)
+    };
 }
 
 /// True for a file of at most `target` MB (10^6 bytes). A missing file is

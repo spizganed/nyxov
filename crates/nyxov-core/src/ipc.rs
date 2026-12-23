@@ -140,7 +140,8 @@ pub struct StatusInfo {
     pub retained_seconds: u32,
     /// Video frames dropped because the encoder was late, since start.
     pub drops: u64,
-    /// A full sentence for the user: how to bind the save key by hand
+    /// A full sentence for the user: that the desktop waits for a screen to
+    /// share, how to bind the save key by hand
     /// when no backend could bind it, or a warning that GNOME also uses
     /// the bound key. `None` while a backend still binds and when the
     /// key is bound with no clash.

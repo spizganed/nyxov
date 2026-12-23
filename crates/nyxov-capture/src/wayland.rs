@@ -6,8 +6,9 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, mpsc};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, mpsc};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use ashpd::desktop::PersistMode;
 use ashpd::desktop::Session;
@@ -159,6 +160,32 @@ enum Cmd {
     SessionClosed,
 }
 
+/// Since when the portal waits for the user to pick a screen. With a valid
+/// restore token there is no dialog, and the answer comes at once.
+static ASKING: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// How long the portal has been waiting for an answer, if it is.
+pub fn asking_for() -> Option<Duration> {
+    let since = *ASKING.lock().unwrap_or_else(PoisonError::into_inner);
+    since.map(|s| s.elapsed())
+}
+
+/// Sets [`ASKING`] while it lives: a cancel drops the wait at its await.
+struct Asking;
+
+impl Asking {
+    fn new() -> Self {
+        *ASKING.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+        Self
+    }
+}
+
+impl Drop for Asking {
+    fn drop(&mut self) {
+        *ASKING.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+}
+
 /// A running portal session. The proxy and the session stay alive until
 /// the capture stops.
 struct Portal {
@@ -230,10 +257,12 @@ async fn select_and_start(
     // accepts only brings back the source dialog, which then stores a new
     // one; a cancelled or interrupted request (a restart, logout, or a
     // dialog closed) must not throw away a token that still works.
+    let asking = Asking::new();
     let streams = proxy
         .start(session, None, Default::default())
         .await?
         .response()?;
+    drop(asking);
     // One monitor is requested. KDE can return more, and the right one is
     // the last.
     if streams.streams().len() > 1 {
@@ -1135,6 +1164,15 @@ fn pick_pts(header_pts: u64, now: u64) -> (u64, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_wait_for_the_dialog_ends_with_its_guard() {
+        assert_eq!(asking_for(), None);
+        let asking = Asking::new();
+        assert!(asking_for().is_some());
+        drop(asking);
+        assert_eq!(asking_for(), None);
+    }
 
     #[test]
     fn pts_falls_back_outside_one_second_of_the_local_clock() {

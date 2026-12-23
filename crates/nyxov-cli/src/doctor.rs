@@ -249,6 +249,7 @@ impl DoctorReport {
 
 pub fn run() -> Result<(), String> {
     let report = collect();
+    crate::end_on_closed_pipe();
     print!("{}", redact(&report.format_human(), &doctor_identity()));
     Ok(())
 }
@@ -1448,6 +1449,7 @@ const FILE_LOG_LINES: usize = 5000;
 pub fn run_full(stdout: bool) -> Result<(), String> {
     let text = redact(&full_report(), &doctor_identity());
     if stdout {
+        crate::end_on_closed_pipe();
         print!("{text}");
         return Ok(());
     }
