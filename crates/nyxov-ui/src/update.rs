@@ -2,7 +2,7 @@
 //!
 //! The check reads the latest GitHub release. It sends no data about the
 //! user: the request has only the app name and version in the User-Agent.
-//! A self-managed install (AppImage, tarball or Windows installer) can
+//! A self-managed install (AppImage, tarball, Windows installer or zip) can
 //! download the release, verify the Ed25519 signature of `SHA256SUMS` with
 //! the key built into the app, verify the file against `SHA256SUMS` and
 //! update itself. Every other install only gets a note on how to update.
@@ -42,6 +42,12 @@ const BUNDLE_LICENSES: &str = "licenses";
 /// A file of the tarball that no package or build tree has next to the
 /// binaries.
 const TARBALL_MARK: &str = "nyxov-daemon.service";
+/// The files that the Windows zip must have.
+const WINDOWS_BINARIES: [&str; 3] = ["nyxov-daemon.exe", "nyxov-ui.exe", "nyxov.exe"];
+/// Only the Windows zip has this file.
+const PORTABLE_MARK: &str = "nyxov-portable.txt";
+/// Set for the app that an update starts: "1" asks it to start the daemon.
+pub const RESTART_ENV: &str = "NYXOV_START_DAEMON";
 /// Inno Setup writes this uninstaller next to the installed binaries on Windows.
 pub const WINDOWS_UNINSTALLER: &str = "unins000.exe";
 /// No release file is bigger than this.
@@ -89,6 +95,8 @@ pub enum InstallKind {
     Tarball(PathBuf),
     /// Installed via the Windows Inno Setup installer (`unins000.exe` next to the exe).
     WindowsInstaller(PathBuf),
+    /// The Windows zip, unpacked in a folder that the user owns.
+    Portable(PathBuf),
     /// Anything else: a build tree, `cargo install`.
     Other,
 }
@@ -107,6 +115,8 @@ pub struct Probe {
     pub tarball_mark: bool,
     /// Inno Setup's `unins000.exe` is next to the executable (Windows).
     pub windows_uninstaller: bool,
+    /// `PORTABLE_MARK` is next to the executable.
+    pub portable_mark: bool,
 }
 
 /// True inside a Flatpak sandbox.
@@ -137,6 +147,7 @@ impl Probe {
                 .map(PathBuf::from),
             flatpak: in_flatpak(),
             tarball_mark: exe_dir.join(TARBALL_MARK).is_file(),
+            portable_mark: exe_dir.join(PORTABLE_MARK).is_file(),
             windows_uninstaller,
             exe_dir,
             dir_writable,
@@ -155,6 +166,9 @@ impl InstallKind {
         if p.windows_uninstaller {
             return Self::WindowsInstaller(p.exe_dir.clone());
         }
+        if p.portable_mark && p.dir_writable {
+            return Self::Portable(p.exe_dir.clone());
+        }
         match (p.dir_writable, p.tarball_mark) {
             (true, true) => Self::Tarball(p.exe_dir.clone()),
             (true, false) => Self::Other,
@@ -170,14 +184,17 @@ impl InstallKind {
     pub fn can_self_update(&self) -> bool {
         matches!(
             self,
-            Self::AppImage(_) | Self::Tarball(_) | Self::WindowsInstaller(_)
+            Self::AppImage(_) | Self::Tarball(_) | Self::WindowsInstaller(_) | Self::Portable(_)
         )
     }
 
     /// What to tell the user when the app cannot replace itself.
     pub fn how_to_update(&self) -> Option<&'static str> {
         match self {
-            Self::AppImage(_) | Self::Tarball(_) | Self::WindowsInstaller(_) => None,
+            Self::AppImage(_)
+            | Self::Tarball(_)
+            | Self::WindowsInstaller(_)
+            | Self::Portable(_) => None,
             Self::Flatpak => Some(t("Update with Flathub or your software center.")),
             Self::Package if from_aur() => Some(t("To update, use your AUR helper.")),
             // Our deb, rpm and PKGBUILD are not in a distro repository, so
@@ -207,7 +224,7 @@ impl InstallKind {
         match self {
             Self::AppImage(path) => Some(path.clone()),
             Self::Tarball(dir) => Some(dir.join("nyxov-ui")),
-            Self::WindowsInstaller(dir) => Some(dir.join("nyxov-ui.exe")),
+            Self::WindowsInstaller(dir) | Self::Portable(dir) => Some(dir.join("nyxov-ui.exe")),
             _ => None,
         }
     }
@@ -218,6 +235,7 @@ impl InstallKind {
             Self::AppImage(_) => Some(format!("Nyxov-{version}-x86_64.AppImage")),
             Self::Tarball(_) => Some(format!("nyxov-{version}-x86_64-linux.tar.gz")),
             Self::WindowsInstaller(_) => Some(format!("Nyxov-{version}-windows-x64-setup.exe")),
+            Self::Portable(_) => Some(format!("Nyxov-{version}-windows-x64-portable.zip")),
             _ => None,
         }
     }
@@ -635,7 +653,7 @@ pub fn install(kind: &InstallKind, release: &Release, key: &[u8]) -> Result<(), 
     })?;
     let dir = match kind {
         InstallKind::AppImage(path) => path.parent().map(Path::to_path_buf),
-        InstallKind::Tarball(dir) => Some(dir.clone()),
+        InstallKind::Tarball(dir) | InstallKind::Portable(dir) => Some(dir.clone()),
         InstallKind::WindowsInstaller(_) => Some(std::env::temp_dir()),
         _ => None,
     }
@@ -651,8 +669,9 @@ pub fn install(kind: &InstallKind, release: &Release, key: &[u8]) -> Result<(), 
     result
 }
 
-/// Drop the staging dirs (with a full installer) earlier updates left.
-fn remove_old_stages(dir: &Path) {
+/// Drop the staging dirs that earlier updates left: a full installer, or the
+/// old files of a Windows zip, which cannot go while they run.
+pub fn remove_old_stages(dir: &Path) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -717,34 +736,46 @@ fn stage_and_swap(
             fs::rename(&part, target)
                 .map_err(|e| tf("Cannot replace {0}: {1}", &[&target.display(), &e]))?;
         }
-        InstallKind::Tarball(_) => {
+        InstallKind::Tarball(_) | InstallKind::Portable(_) => {
             let out = stage.join("new");
             fs::create_dir(&out).map_err(|e| tf("Cannot unpack: {0}", &[&e]))?;
-            let status = Command::new("tar")
-                .args(["-xzf"])
-                .arg(&part)
-                .arg("-C")
-                .arg(&out)
-                .arg("--no-same-owner")
-                .status()
-                .map_err(|e| tf("Cannot run tar: {0}", &[&e]))?;
+            let zip = matches!(kind, InstallKind::Portable(_));
+            let mut tar = Command::new(tar_program());
+            #[cfg(windows)]
+            std::os::windows::process::CommandExt::creation_flags(&mut tar, CREATE_NO_WINDOW);
+            tar.arg("-xf").arg(&part).arg("-C").arg(&out);
+            if !zip {
+                tar.arg("--no-same-owner");
+            }
+            let status = tar.status().map_err(|e| tf("Cannot run tar: {0}", &[&e]))?;
             if !status.success() {
                 return Err(t("The archive is damaged. Not installing.").into());
             }
-            for name in BINARIES {
+            let binaries: &[&str] = if zip { &WINDOWS_BINARIES } else { &BINARIES };
+            for name in binaries {
                 let path = out.join(name);
                 let is_file = fs::symlink_metadata(&path).is_ok_and(|m| m.is_file());
                 if !is_file {
                     return Err(tf("The archive has no {0}. Not installing.", &[&name]));
                 }
                 make_executable(&path)?;
-                File::open(&path)
+                // Windows syncs only a file that is open for writing.
+                File::options()
+                    .read(true)
+                    .write(cfg!(windows))
+                    .open(&path)
                     .and_then(|f| f.sync_all())
                     .map_err(|e| tf("Cannot write {0}: {1}", &[&name, &e]))?;
             }
             // Back up existing binaries first and roll back on any failure so
             // a partial rename never leaves mixed versions on disk.
-            swap_binaries_with(&out, dir, stage, |src, dst| fs::rename(src, dst))?;
+            // Windows can rename a program that runs, but not delete it.
+            let names = if zip {
+                all_names(&out)?
+            } else {
+                tarball_names(&out)
+            };
+            swap_with(&names, &out, dir, stage, |src, dst| fs::rename(src, dst))?;
         }
         InstallKind::WindowsInstaller(_) => {
             // The installer kills a running daemon. Stop it first, so it ends
@@ -791,21 +822,55 @@ fn launch_windows_installer(installer: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn swap_binaries_with<F>(out: &Path, dir: &Path, stage: &Path, mut rename: F) -> Result<(), String>
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Windows has a `tar` that also reads zip files. A full path: another `tar`
+/// can come first in `PATH`.
+fn tar_program() -> PathBuf {
+    match std::env::var_os("SystemRoot") {
+        Some(root) if cfg!(windows) => Path::new(&root).join("System32").join("tar.exe"),
+        _ => "tar".into(),
+    }
+}
+
+/// What the tarball in `out` replaces. Since 0.2.0 the binaries load the
+/// bundled FFmpeg from `lib/` next to them (RUNPATH), and `licenses/` holds
+/// its GPL licences: both belong to the set. Older archives have neither.
+fn tarball_names(out: &Path) -> Vec<String> {
+    let dirs = [BUNDLE_LIBS, BUNDLE_LICENSES]
+        .into_iter()
+        .filter(|d| out.join(d).is_dir());
+    BINARIES
+        .into_iter()
+        .chain(dirs)
+        .map(str::to_string)
+        .collect()
+}
+
+/// The files and folders in `out`.
+fn all_names(out: &Path) -> Result<Vec<String>, String> {
+    fs::read_dir(out)
+        .and_then(|entries| {
+            entries
+                .map(|e| Ok(e?.file_name().to_string_lossy().into_owned()))
+                .collect()
+        })
+        .map_err(|e| tf("Cannot unpack: {0}", &[&e]))
+}
+
+/// Move `names` from `out` to `dir`, all or nothing. The old ones go to
+/// `old` in `stage`.
+fn swap_with<F>(
+    names: &[String],
+    out: &Path,
+    dir: &Path,
+    stage: &Path,
+    mut rename: F,
+) -> Result<(), String>
 where
     F: FnMut(&Path, &Path) -> std::io::Result<()>,
 {
-    // Since 0.2.0 the binaries load the bundled FFmpeg from `lib/` next to
-    // them (RUNPATH), and `licenses/` holds its GPL licences: both belong to
-    // the set. Older archives have neither.
-    let names: Vec<&str> = BINARIES
-        .into_iter()
-        .chain(
-            [BUNDLE_LIBS, BUNDLE_LICENSES]
-                .into_iter()
-                .filter(|d| out.join(d).is_dir()),
-        )
-        .collect();
     let remove = |path: &Path| {
         let _ = if path.is_dir() {
             fs::remove_dir_all(path)
@@ -816,7 +881,7 @@ where
     let backup = stage.join("old");
     fs::create_dir(&backup).map_err(|e| tf("Cannot prepare backup: {0}", &[&e]))?;
     let mut backed_up = Vec::new();
-    for &name in &names {
+    for name in names {
         let dst = dir.join(name);
         match fs::rename(&dst, backup.join(name)) {
             Ok(()) => backed_up.push(name),
@@ -830,7 +895,7 @@ where
         }
     }
     let mut installed = Vec::new();
-    for &name in &names {
+    for name in names {
         if let Err(e) = rename(&out.join(name), &dir.join(name)) {
             for prev in installed.into_iter().rev() {
                 remove(&dir.join(prev));
@@ -969,6 +1034,27 @@ mod tests {
             kind.restart_program(),
             Some(PathBuf::from(r"C:\Program Files\Nyxov").join("nyxov-ui.exe"))
         );
+        // The Windows zip. The uninstaller of an install wins.
+        let zip = Probe {
+            dir_writable: true,
+            portable_mark: true,
+            ..probe()
+        };
+        let kind = InstallKind::detect(&zip);
+        assert_eq!(kind, InstallKind::Portable("/opt/nyxov".into()));
+        assert!(kind.can_self_update() && kind.how_to_update().is_none());
+        assert_eq!(
+            kind.restart_program(),
+            Some(PathBuf::from("/opt/nyxov").join("nyxov-ui.exe"))
+        );
+        let both = Probe {
+            windows_uninstaller: true,
+            ..zip
+        };
+        assert!(matches!(
+            InstallKind::detect(&both),
+            InstallKind::WindowsInstaller(_)
+        ));
         // A build tree is writable but not a tarball.
         let build = Probe {
             dir_writable: true,
@@ -1397,6 +1483,69 @@ mod tests {
         assert_eq!(fs::read_to_string(&target).unwrap(), "old");
     }
 
+    /// The whole update of the zip version, while its programs run.
+    #[cfg(windows)]
+    #[test]
+    fn a_zip_install_replaces_programs_that_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        fs::create_dir(&app).unwrap();
+        let ping = Path::new(&std::env::var_os("SystemRoot").unwrap()).join("System32/ping.exe");
+        for name in WINDOWS_BINARIES {
+            fs::copy(&ping, app.join(name)).unwrap();
+        }
+        fs::write(app.join("mine.txt"), "keep").unwrap();
+        let mut running = Command::new(app.join("nyxov-daemon.exe"))
+            .args(["-n", "60", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+
+        let new = dir.path().join("new");
+        fs::create_dir_all(new.join("licenses")).unwrap();
+        for name in WINDOWS_BINARIES
+            .into_iter()
+            .chain(["licenses/a.txt", "avcodec-63.dll"])
+        {
+            fs::write(new.join(name), "new").unwrap();
+        }
+        let zip = dir.path().join("t.zip");
+        let made = Command::new(tar_program())
+            .arg("-a")
+            .arg("-cf")
+            .arg(&zip)
+            .arg("-C")
+            .arg(&new)
+            .arg(".")
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let zip = fs::read(zip).unwrap();
+        const NAME: &str = "Nyxov-0.2.0-windows-x64-portable.zip";
+        let sums = format!("{}  {NAME}\n", sha(&zip)).into_bytes();
+        let sig = test_key().sign(&sums).as_ref().to_vec();
+        let base = serve(vec![("/tar", zip), ("/sums", sums), ("/sig", sig)]);
+        let r = release("0.2.0", &[NAME, SUMS, SUMS_SIG]).with_base(&base);
+
+        let done = install(&InstallKind::Portable(app.clone()), &r);
+        let alive = running.try_wait().unwrap().is_none();
+        let _ = running.kill();
+        let _ = running.wait();
+        done.unwrap();
+        assert!(alive);
+        for name in WINDOWS_BINARIES
+            .into_iter()
+            .chain(["licenses/a.txt", "avcodec-63.dll"])
+        {
+            assert_eq!(fs::read_to_string(app.join(name)).unwrap(), "new", "{name}");
+        }
+        assert_eq!(fs::read_to_string(app.join("mine.txt")).unwrap(), "keep");
+        // The program that ran is still in the staging folder until now.
+        std::thread::sleep(Duration::from_millis(500));
+        remove_old_stages(&app);
+        assert_eq!(all_names(&app).unwrap().len(), 6);
+    }
+
     #[test]
     fn create_stage_dir_is_unique() {
         let dir = tempfile::tempdir().unwrap();
@@ -1417,15 +1566,21 @@ mod tests {
             fs::write(dir.path().join(name), format!("{name} old")).unwrap();
             fs::write(out.join(name), format!("{name} new")).unwrap();
         }
-        let err = swap_binaries_with(&out, dir.path(), &stage, |src, dst| {
-            if dst.file_name().and_then(|s| s.to_str()) == Some("nyxov-ui") {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::PermissionDenied,
-                    "blocked",
-                ));
-            }
-            fs::rename(src, dst)
-        })
+        let err = swap_with(
+            &tarball_names(&out),
+            &out,
+            dir.path(),
+            &stage,
+            |src, dst| {
+                if dst.file_name().and_then(|s| s.to_str()) == Some("nyxov-ui") {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        "blocked",
+                    ));
+                }
+                fs::rename(src, dst)
+            },
+        )
         .unwrap_err();
         assert!(err.contains("nyxov-ui"), "{err}");
         for name in BINARIES {
@@ -1451,12 +1606,18 @@ mod tests {
                 fs::write(dir.path().join(name), "old").unwrap();
                 fs::write(out.join(name), "new").unwrap();
             }
-            let r = swap_binaries_with(&out, dir.path(), &stage, |src, dst| {
-                if fail && dst.ends_with(BUNDLE_LIBS) {
-                    return Err(std::io::Error::other("blocked"));
-                }
-                fs::rename(src, dst)
-            });
+            let r = swap_with(
+                &tarball_names(&out),
+                &out,
+                dir.path(),
+                &stage,
+                |src, dst| {
+                    if fail && dst.ends_with(BUNDLE_LIBS) {
+                        return Err(std::io::Error::other("blocked"));
+                    }
+                    fs::rename(src, dst)
+                },
+            );
             assert_eq!(r.is_err(), fail);
             let want = if fail { "old" } else { "new" };
             assert_eq!(fs::read_to_string(lib(dir.path())).unwrap(), want);

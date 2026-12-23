@@ -1,0 +1,12 @@
+Nyxov, portable version for Windows
+
+- Start: nyxov-ui.exe. No installation and no admin rights.
+- Put the folder where you can write, for example in Documents. Not in Program Files.
+- Updates: from inside the app, as with the installer. Keep this file: Nyxov
+  knows by it that this is the portable version.
+- Settings and logs are in %APPDATA%\nyxov and %LOCALAPPDATA%\nyxov, the same
+  places as with the installer. So you can change between the two.
+- Before you move or delete the folder: turn off "Start with system" in the
+  settings and quit Nyxov from the tray.
+
+https://github.com/spizganed/nyxov

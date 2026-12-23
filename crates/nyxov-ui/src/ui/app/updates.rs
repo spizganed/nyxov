@@ -120,35 +120,32 @@ impl NyxovApp {
         }
         let socket = self.opts.socket.clone();
         let daemon_up = matches!(self.daemon, DaemonState::Running(_));
-        let appimage = matches!(self.opts.install, update::InstallKind::AppImage(_));
+        // The daemon of an AppImage runs from the mount of the old one, so a
+        // Restart runs the old version again. A zip holds the old files as long
+        // as they run. So stop it; the new app starts the new one.
+        let stop = matches!(
+            self.opts.install,
+            update::InstallKind::AppImage(_) | update::InstallKind::Portable(_)
+        );
         self.update_task = Some(cx.spawn(async move |this, cx| {
             let started = cx
                 .background_executor()
                 .spawn(async move {
                     let mut new_app = std::process::Command::new(&program);
-                    if daemon_up && appimage {
-                        // The daemon runs from the mount of the old AppImage, so a
-                        // Restart runs the old version again. Stop it; the new
-                        // app starts the daemon of the new AppImage.
-                        if let Err(e) = daemon::request(&socket, &Request::Shutdown) {
+                    if stop {
+                        if daemon_up
+                            && let Err(e) =
+                                nyxov_core::ipc::stop_and_wait(&socket, nyxov_core::ipc::STOP_WAIT)
+                        {
                             log::warn!("daemon shutdown: {e}");
                         }
-                        // The reply comes before the daemon exits: it ends its
-                        // saves first. Wait until the socket is gone, so the new
-                        // daemon can bind it.
-                        let until = Instant::now() + nyxov_core::ipc::STOP_WAIT;
-                        while Instant::now() < until
-                            && nyxov_core::ipc::IpcStream::connect(&socket).is_ok()
-                        {
-                            std::thread::sleep(std::time::Duration::from_millis(100));
-                        }
-                        new_app.env(START_DAEMON_ENV, "1");
+                        new_app.env(update::RESTART_ENV, if daemon_up { "1" } else { "0" });
                     }
                     new_app
                         .spawn()
                         .map_err(|e| tf("Cannot start {0}: {1}", &[&program.display(), &e]))?;
                     if daemon_up
-                        && !appimage
+                        && !stop
                         && let Err(e) = daemon::request(&socket, &Request::Restart)
                     {
                         log::warn!("daemon restart: {e}");

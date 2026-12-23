@@ -267,6 +267,8 @@ fn system_line() -> String {
         "Flatpak"
     } else if exe.with_file_name("unins000.exe").is_file() {
         "installer"
+    } else if exe.with_file_name("nyxov-portable.txt").is_file() {
+        "portable"
     } else if cfg!(debug_assertions) || exe.components().any(|c| c.as_os_str() == "target") {
         "dev"
     } else {

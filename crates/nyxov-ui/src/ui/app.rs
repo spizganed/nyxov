@@ -63,10 +63,6 @@ mod setup_page;
 mod top_bar;
 mod updates;
 
-/// Set by the old app after an AppImage update: the new app starts the
-/// daemon of its own AppImage.
-const START_DAEMON_ENV: &str = "NYXOV_START_DAEMON";
-
 /// What fills the window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
@@ -659,12 +655,19 @@ impl NyxovApp {
             opts,
         };
         app.rescan(cx);
-        // An AppImage update stops the old daemon and asks the new app
-        // to start its own one (see `restart`).
-        if std::env::var_os(START_DAEMON_ENV).is_some() {
+        // An update can stop the old daemon and ask the new app to start its
+        // own one (see `restart`).
+        if let Some(start) = std::env::var_os(update::RESTART_ENV) {
             // SAFETY: the UI starts no thread that reads the environment yet.
-            unsafe { std::env::remove_var(START_DAEMON_ENV) };
-            app.run_footer_action(FooterAction::StartDaemon, cx);
+            unsafe { std::env::remove_var(update::RESTART_ENV) };
+            if start == "1" {
+                app.run_footer_action(FooterAction::StartDaemon, cx);
+            }
+        }
+        if let update::InstallKind::Portable(dir) = app.opts.install.clone() {
+            cx.background_executor()
+                .spawn(async move { update::remove_old_stages(&dir) })
+                .detach();
         }
         if app.prefs.updates != UpdateMode::Off
             && update::due(app.prefs.last_update_check, update::unix_now())

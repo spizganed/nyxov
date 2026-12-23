@@ -134,6 +134,8 @@ fn focus_running_instance() -> bool {
     unsafe {
         if CreateMutexW(None, false, w!("Local\\io.github.spizganed.Nyxov.ui")).is_err()
             || GetLastError() != ERROR_ALREADY_EXISTS
+            // An update started this app; the old one is about to close.
+            || std::env::var_os(nyxov_ui::update::RESTART_ENV).is_some()
         {
             return false;
         }

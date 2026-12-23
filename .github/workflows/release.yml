@@ -222,10 +222,18 @@ jobs:
           if (-not (Test-Path $installer)) {
             throw "Expected installer not found: $installer"
           }
+      - name: Package portable zip
+        shell: pwsh
+        run: |
+          $ver = $env:REF -replace '^v', ''
+          Copy-Item packaging\windows\nyxov-portable.txt dist\windows
+          Compress-Archive -Path dist\windows\* -DestinationPath "out\Nyxov-$ver-windows-x64-portable.zip" -CompressionLevel Optimal
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-windows
-          path: out/Nyxov-*-windows-x64-setup.exe
+          path: |
+            out/Nyxov-*-windows-x64-setup.exe
+            out/Nyxov-*-windows-x64-portable.zip
           if-no-files-found: error
 
   publish:
@@ -269,6 +277,7 @@ jobs:
           # (the updater uses those); the copies are the same bytes.
           cd out
           for pair in "Nyxov-*-windows-x64-setup.exe:nyxov-windows-x64-setup.exe" \
+                      "Nyxov-*-windows-x64-portable.zip:nyxov-windows-x64-portable.zip" \
                       "Nyxov-*-x86_64.AppImage:nyxov-x86_64.AppImage" \
                       "nyxov-*-x86_64-linux.tar.gz:nyxov-x86_64-linux.tar.gz" \
                       "nyxov_*_amd64.deb:nyxov_amd64.deb" \
