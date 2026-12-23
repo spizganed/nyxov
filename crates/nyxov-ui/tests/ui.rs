@@ -325,7 +325,7 @@ async fn cards_are_one_flat_grid_with_a_toolbar(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn game_chip_narrows_the_grid_and_all_clears(cx: &mut TestAppContext) {
+async fn the_filter_menus_narrow_the_grid_and_clear_undoes_it(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     let cs2 = dir.path().join("CS2");
@@ -339,20 +339,37 @@ async fn game_chip_narrows_the_grid_and_all_clears(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(app.read(cx).shown().len(), 3);
-        assert!(window.find("game-chips").visible());
-        assert!(window.try_find("filters-panel").is_none());
-        // CS2 has 2 clips, Elden Ring has 1, so CS2 is chip 0.
-        window.click(("game-chip", 0usize), cx);
+        // The menu stays open, so more than one value can be picked. CS2 has
+        // 2 clips and comes first.
+        window.click("facet-game", cx);
+        window.render_frame(cx);
+        window.click(("facet-option", 0usize), cx);
         window.render_frame(cx);
         assert_eq!(app.read(cx).shown().len(), 2);
-        // Clicking All clears the game filter.
-        window.click("game-chip-all", cx);
+        window.click(("facet-option", 1usize), cx);
         window.render_frame(cx);
         assert_eq!(app.read(cx).shown().len(), 3);
-        // Filters button opens the collapsed panel.
-        window.click("filters-toggle", cx);
+        window.click(("facet-option", 0usize), cx);
         window.render_frame(cx);
-        assert!(window.find("filters-panel").visible());
+        assert_eq!(app.read(cx).shown().len(), 1);
+        window.click("facet-clear", cx);
+        window.render_frame(cx);
+        assert_eq!(app.read(cx).shown().len(), 3);
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("facet-list").is_none());
+        // A second menu works together with the first.
+        window.click("facet-format", cx);
+        window.render_frame(cx);
+        window.click(("facet-option", 0usize), cx);
+        window.render_frame(cx);
+        assert_eq!(app.read(cx).shown().len(), 1, "one MP4");
+        window.press("escape", cx);
+        window.render_frame(cx);
+        // Clear in the bar undoes all of them.
+        window.click("filters-clear-bar", cx);
+        window.render_frame(cx);
+        assert_eq!(app.read(cx).shown().len(), 3);
     })
     .unwrap();
 }
@@ -2624,8 +2641,11 @@ async fn sort_and_search_change_the_list(cx: &mut TestAppContext) {
     .unwrap();
     assert_eq!(shown_titles(&app, cx), ["Charlie", "alpha", "bravo"]);
     cx.update_window(handle, |_, window, cx| {
-        app.update(cx, |a, cx| a.set_sort(SortKey::Size, cx));
+        window.click("sort", cx);
         window.render_frame(cx);
+        window.click(("sort-size", 0usize), cx);
+        window.render_frame(cx);
+        assert!(window.try_find("sort-list").is_none(), "a pick closes it");
     })
     .unwrap();
     assert_eq!(shown_titles(&app, cx), ["bravo", "Charlie", "alpha"]);
@@ -3446,7 +3466,7 @@ async fn a_dialog_holds_the_keyboard_and_gives_the_focus_back(cx: &mut TestAppCo
     let c01 = card(dir.path(), "c01.mkv");
     // The delete question: Enter runs Cancel, and Tab goes round.
     cx.update_window(handle, |_, window, cx| {
-        tab_to(window, "filters-toggle", cx);
+        tab_to(window, ("filter", 0usize), cx);
         window.hover(c01, cx);
         window.render_frame(cx);
         window.click(("card-delete", c01.1), cx);
@@ -3466,7 +3486,7 @@ async fn a_dialog_holds_the_keyboard_and_gives_the_focus_back(cx: &mut TestAppCo
     cx.run_until_parked();
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert!(focused(window, "filters-toggle"), "the focus is back");
+        assert!(focused(window, ("filter", 0usize)), "the focus is back");
         // Help: Tab stays inside, Escape closes it.
         window.press("?", cx);
         window.render_frame(cx);
@@ -3564,26 +3584,27 @@ async fn space_and_enter_press_the_focused_control(cx: &mut TestAppContext) {
     let (handle, app) = open(options(dir.path(), cache.path()), cx).await;
     cx.update_window(handle, |_, window, cx| {
         window.press("right", cx);
-        tab_to(window, "filters-toggle", cx);
+        tab_to(window, "facet-game", cx);
         window.press("enter", cx);
         window.render_frame(cx);
         assert_eq!(app.read(cx).page(), ui::Page::Library, "no clip opens");
-        assert!(window.find("filters-panel").visible());
+        assert!(window.find("facet-list").visible());
+        // The first game is CS2.
+        window.press("tab", cx);
         window.press("space", cx);
         window.render_frame(cx);
-        assert!(window.try_find("filters-panel").is_none());
-        // Behind Sort: the chips All and CS2.
-        tab_to(window, "sort", cx);
-        window.press("tab", cx);
-        window.press("tab", cx);
-        window.press("space", cx);
         assert_eq!(app.read(cx).shown().len(), 2);
         window.press("enter", cx);
+        window.render_frame(cx);
         assert_eq!(app.read(cx).shown().len(), 3);
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("facet-list").is_none());
         // After a click the arrows and Enter belong to the grid again.
         let before = app.read(cx).selected().map(Path::to_path_buf);
-        window.click(("game-chip", 0usize), cx);
-        window.click("game-chip-all", cx);
+        window.click(("filter", 1usize), cx);
+        window.click(("filter", 0usize), cx);
+        window.render_frame(cx);
         window.press("right", cx);
         assert_ne!(app.read(cx).selected(), before.as_deref());
         window.press("enter", cx);
@@ -3644,15 +3665,15 @@ async fn mouse_controls_are_named_controls(cx: &mut TestAppContext) {
         window.press("enter", cx);
         window.render_frame(cx);
         assert_control(window, ("filter", 0usize), RadioButton, "All", true);
-        // The chips All and CS2 are behind Sort.
-        let chip = ("game-chip", 0usize);
-        assert_control(window, chip, gpui_kit::Role::Button, "CS2 \u{b7} 1", false);
-        tab_to(window, "sort", cx);
-        window.press("tab", cx);
-        window.press("tab", cx);
-        window.press("space", cx);
+        let row = ("facet-option", 0usize);
+        window.click("facet-game", cx);
         window.render_frame(cx);
-        assert_control(window, chip, gpui_kit::Role::Button, "CS2 \u{b7} 1", true);
+        assert_control(window, row, gpui_kit::Role::CheckBox, "CS2", false);
+        window.click(row, cx);
+        window.render_frame(cx);
+        assert_control(window, row, gpui_kit::Role::CheckBox, "CS2", true);
+        window.press("escape", cx);
+        window.render_frame(cx);
 
         window.press("ctrl-,", cx);
         click_category(window, Category::App, cx);
@@ -5069,7 +5090,13 @@ async fn the_smallest_window_keeps_every_control_in_reach(cx: &mut TestAppContex
             );
             inside(
                 window,
-                &["search-input", "filters-toggle", "sort", "clip-count"],
+                &[
+                    "search-input",
+                    "facet-date",
+                    "facet-format",
+                    "sort",
+                    "clip-count",
+                ],
                 WINDOW_MIN_W,
             );
             window.press("right", cx);

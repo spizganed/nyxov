@@ -152,23 +152,29 @@ pub enum SortKey {
     Shortest,
     /// Title A to Z (case-insensitive).
     Name,
+    /// Title Z to A.
+    NameDesc,
     /// Game label A to Z (clips with no game go last).
     Game,
+    /// Game label Z to A (clips with no game go last).
+    GameDesc,
 }
 
 impl SortKey {
-    pub const ALL: [Self; 8] = [
-        Self::Date,
-        Self::Oldest,
-        Self::Size,
-        Self::Smallest,
-        Self::Length,
-        Self::Shortest,
-        Self::Name,
-        Self::Game,
-    ];
+    /// The rows of the sort menu: what is sorted, and its two orders.
+    pub fn rows() -> [(&'static str, [Self; 2]); 5] {
+        use crate::i18n::t;
+        [
+            (t("Date"), [Self::Date, Self::Oldest]),
+            (t("Size"), [Self::Size, Self::Smallest]),
+            (t("Length"), [Self::Length, Self::Shortest]),
+            (t("Name"), [Self::Name, Self::NameDesc]),
+            (t("Game"), [Self::Game, Self::GameDesc]),
+        ]
+    }
 
-    pub fn label(self) -> &'static str {
+    /// The order alone, for the menu.
+    pub fn order(self) -> &'static str {
         match self {
             Self::Date => crate::i18n::t("Newest"),
             Self::Oldest => crate::i18n::t("Oldest"),
@@ -176,9 +182,19 @@ impl SortKey {
             Self::Smallest => crate::i18n::t("Smallest"),
             Self::Length => crate::i18n::t("Longest"),
             Self::Shortest => crate::i18n::t("Shortest"),
-            Self::Name => crate::i18n::t("Name"),
-            Self::Game => crate::i18n::t("Game"),
+            Self::Name | Self::Game => "A\u{2013}Z",
+            Self::NameDesc | Self::GameDesc => "Z\u{2013}A",
         }
+    }
+
+    /// The order with what is sorted, where "A–Z" alone says too little.
+    pub fn label(self) -> String {
+        let what = match self {
+            Self::Name | Self::NameDesc => crate::i18n::t("Name"),
+            Self::Game | Self::GameDesc => crate::i18n::t("Game"),
+            _ => return self.order().into(),
+        };
+        format!("{what} {}", self.order())
     }
 }
 
@@ -321,34 +337,9 @@ pub struct LibraryFilters {
 }
 
 impl LibraryFilters {
-    /// Active selections inside the collapsed Filters panel (excludes game chips).
-    pub fn advanced_count(&self) -> usize {
-        self.dates.len()
-            + usize::from(self.date_from.is_some() || self.date_to.is_some())
-            + self.lengths.len()
-            + self.sizes.len()
-            + self.formats.len()
-    }
-
-    /// True when no game chip or advanced filter is active.
+    /// True when no filter is active.
     pub fn is_empty(&self) -> bool {
-        self.games.is_empty() && self.advanced_count() == 0
-    }
-
-    /// Clear everything inside the collapsed Filters panel, keeping game chips.
-    pub fn clear_advanced(&mut self) {
-        self.dates.clear();
-        self.date_from = None;
-        self.date_to = None;
-        self.lengths.clear();
-        self.sizes.clear();
-        self.formats.clear();
-    }
-
-    /// Clear all game and advanced filters.
-    pub fn clear_all(&mut self) {
-        self.games.clear();
-        self.clear_advanced();
+        *self == Self::default()
     }
 
     fn matches_date(
@@ -509,7 +500,8 @@ pub fn arrange_with(
     let today = (!filters.dates.is_empty())
         .then(|| local_date_in(now, &tz))
         .flatten();
-    let games: Vec<Option<String>> = if !filters.games.is_empty() || key == SortKey::Game {
+    let by_game = matches!(key, SortKey::Game | SortKey::GameDesc);
+    let games: Vec<Option<String>> = if !filters.games.is_empty() || by_game {
         clips.iter().map(&game).collect()
     } else {
         Vec::new()
@@ -546,12 +538,20 @@ pub fn arrange_with(
             });
         }
         SortKey::Name => shown.sort_by_cached_key(|&ix| clips[ix].title.to_lowercase()),
+        SortKey::NameDesc => {
+            shown.sort_by_cached_key(|&ix| std::cmp::Reverse(clips[ix].title.to_lowercase()));
+        }
         SortKey::Game => {
             shown.sort_by_cached_key(|&ix| {
                 let g = games.get(ix).and_then(Option::as_deref);
-                (g.is_none(), g.map(str::to_lowercase).unwrap_or_default())
+                (g.is_none(), g.map(str::to_lowercase))
             });
         }
+        // No game is the smallest value, so it goes last.
+        SortKey::GameDesc => shown.sort_by_cached_key(|&ix| {
+            let g = games.get(ix).and_then(Option::as_deref);
+            std::cmp::Reverse(g.map(str::to_lowercase))
+        }),
     }
     shown
 }
@@ -923,6 +923,15 @@ mod tests {
             [2, 0, 1]
         );
         assert_eq!(
+            arrange(&clips, SortKey::NameDesc, "", &no_f, now, len, none),
+            [0, 2, 1]
+        );
+        // Clip 1 has no game: last in both directions.
+        assert_eq!(
+            arrange(&clips, SortKey::GameDesc, "", &no_f, now, len, game),
+            [0, 2, 1]
+        );
+        assert_eq!(
             arrange(&clips, SortKey::Date, " FIGHT ", &no_f, now, len, none),
             [2]
         );
@@ -1021,13 +1030,11 @@ mod tests {
             arrange(&clips, SortKey::Date, "", &f, now, len, game),
             [0, 2, 3]
         );
-        assert_eq!(f.advanced_count(), 0);
 
         // AND across groups: game CS2 AND format mp4 AND length over 2 min.
         f.formats.insert(Format::Mp4);
         f.lengths.insert(LengthRange::Over2m);
         assert_eq!(arrange(&clips, SortKey::Date, "", &f, now, len, game), [2]);
-        assert_eq!(f.advanced_count(), 2);
 
         // OR within size group.
         let mut fs = LibraryFilters::default();
@@ -1059,12 +1066,8 @@ mod tests {
         assert_eq!(parse_date("2026-12-20").unwrap().year(), 2026);
         assert!(parse_date("not-a-date").is_none());
 
-        // Clear advanced keeps games; clear all clears everything.
-        f.clear_advanced();
-        assert_eq!(f.advanced_count(), 0);
-        assert_eq!(f.games.len(), 2);
-        f.clear_all();
-        assert!(f.is_empty());
+        assert!(!f.is_empty());
+        assert!(LibraryFilters::default().is_empty());
     }
 
     #[test]

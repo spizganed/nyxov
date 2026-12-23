@@ -422,8 +422,6 @@ impl NyxovApp {
             .size_full()
             .when(show_controls, |el| {
                 el.child(self.render_library_toolbar(look, cx))
-                    .children(self.render_game_chips(look, cx))
-                    .children(self.render_filters_panel(look, cx))
             })
             .child(body)
             .children(self.render_pick_bar(look, cx))
@@ -660,11 +658,7 @@ impl NyxovApp {
                 };
                 let overlay = hovered.then(|| {
                     let button = |name: &'static str, icon: Icon, tip: &'static str| {
-                        Button::new((name, id))
-                            .ghost()
-                            .small()
-                            .icon(icon)
-                            .tooltip(tip)
+                        Button::new((name, id)).ghost().icon(icon).tooltip(tip)
                     };
                     let (star, copy, folder, delete) = (
                         star_path.clone(),
@@ -863,7 +857,7 @@ fn card_thumb(
                 .p(space::XXS)
                 .rounded(size::RADIUS)
                 .bg(look.c(|p| p.stage).opacity(0.78))
-                .child(favorite_icon(true, look).small()),
+                .child(favorite_icon(true, look).size(size::STAR)),
         )
     });
     slot.children(duration.map(|d| {

@@ -9,9 +9,9 @@ use std::time::{Duration, Instant, SystemTime};
 use gpui_kit::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
-use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu};
+use gpui_kit::component::menu::ContextMenuExt;
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{Disableable, Icon, IconName, Sizable, h_flex, v_flex};
+use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, Animation, AnimationExt, AnyElement, AppContext, BoxShadow, ClipboardItem, Context,
@@ -28,7 +28,7 @@ use super::stage::{Stage, StageClip, StageEvent};
 use super::thumb_cache::ThumbCache;
 use super::widgets::{
     ClipAction, Eased, Segment, Toast, clip_menu, command_box, control, dialog_first, dot, enter,
-    error_line, favorite_icon, key_hint, keycap, message, modal, note, segmented, sort_menu,
+    error_line, favorite_icon, key_hint, keycap, message, modal, note, segmented,
 };
 use super::*;
 use crate::assets::{ARROW_UP_DOWN, Lucide, NYXOV_MARK, TRASH};
@@ -204,7 +204,9 @@ pub struct NyxovApp {
     query: String,
     filter: Filter,
     filters: LibraryFilters,
-    filters_open: bool,
+    /// The open filter menu of the library bar.
+    facet_open: Option<filters::Facet>,
+    sort_open: bool,
     date_from_input: Entity<InputState>,
     date_to_input: Entity<InputState>,
     /// Distinct game labels from clips in the library, sorted by count desc.
@@ -607,7 +609,8 @@ impl NyxovApp {
             query: String::new(),
             filter: Filter::All,
             filters: LibraryFilters::default(),
-            filters_open: false,
+            facet_open: None,
+            sort_open: false,
             date_from_input,
             date_to_input,
             game_counts: Vec::new(),
@@ -1476,8 +1479,14 @@ impl Render for NyxovApp {
             .bg(look.c(|p| p.canvas))
             .text_color(look.c(|p| p.text))
             .font_family(crate::fonts::FAMILY)
-            .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+            .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
                 if std::mem::take(&mut this.focus_by_key) {
+                    // A menu button keeps Enter for itself while it has the
+                    // focus, so the page takes the focus back.
+                    let on = |name| window.context_stack().iter().any(|c| c.contains(name));
+                    if this.screen == Screen::Main && on("Popover") && !on("PopoverContent") {
+                        window.focus(&this.focus, cx);
+                    }
                     cx.notify();
                 }
             }))

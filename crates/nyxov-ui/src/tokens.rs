@@ -455,11 +455,18 @@ pub mod size {
     pub const SEGMENT_INNER_H: Rems = rems(1.875);
     /// Height of the underline of the selected deck tab.
     pub const TAB_LINE: Pixels = px(2.);
+    /// The mark of a starred clip on its thumbnail.
+    pub const STAR: Rems = rems(1.5);
     /// Icon in an icon button.
     pub const ICON: Rems = rems(1.25);
     /// Save progress bar.
     pub const PROGRESS_W: Rems = rems(7.5);
     pub const PROGRESS_H: Rems = rems(0.3125);
+    /// Width of a filter menu of the library.
+    pub const FACET_W: Rems = rems(17.);
+    /// Width of the sort menu, and of one order in it.
+    pub const SORT_W: Rems = rems(24.);
+    pub const SORT_ORDER_W: Rems = rems(8.);
     /// Popover width.
     pub const POPOVER_W: Rems = rems(23.);
     /// The list of running apps scrolls above this height.

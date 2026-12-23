@@ -57,3 +57,11 @@ debug = false
 [profile.release]
 lto = "fat"
 codegen-units = 1
+
+# To look at the app or test it by hand: `cargo build --profile quick`.
+# Optimized, but without the slow last steps of a release.
+[profile.quick]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
