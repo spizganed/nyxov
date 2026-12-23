@@ -136,7 +136,8 @@ pub(super) fn scan(input: &Path) -> Result<Probe, ShrinkError> {
     })
 }
 
-fn again(e: &ff::Error) -> bool {
+/// The decoder wants more packets, or it is at its end.
+pub(crate) fn again(e: &ff::Error) -> bool {
     matches!(e, ff::Error::Other { errno } if *errno == ff::util::error::EAGAIN)
         || matches!(e, ff::Error::Eof)
 }

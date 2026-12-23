@@ -54,6 +54,12 @@ struct Args {
     /// Test the GPU encoders and exit (internal; `nyxov doctor --test`).
     #[arg(long = "self-test", hide = true)]
     self_test: bool,
+    /// Decode a clip, print what is wrong and exit (internal; `nyxov doctor
+    /// --test`). It must be at least `--check-seconds` long.
+    #[arg(long = "check-file", hide = true)]
+    check_file: Option<PathBuf>,
+    #[arg(long = "check-seconds", hide = true, default_value_t = 0)]
+    check_seconds: u32,
     /// Started by the daemon that just crashed (internal, Windows).
     #[arg(long = "after-crash", hide = true)]
     after_crash: bool,
@@ -67,6 +73,15 @@ fn main() -> ExitCode {
     if let Some(vendor_name) = args.probe_encoder.as_deref() {
         nyxov_core::logger::init("nyxov-daemon");
         return run_probe_child(vendor_name, args.probe_gpu.as_deref());
+    }
+    if let Some(file) = &args.check_file {
+        nyxov_core::logger::init("nyxov-daemon");
+        let result = nyxov_encode::filecheck::check(file, args.check_seconds);
+        print!("{result}");
+        return match result.failed.is_empty() {
+            true => ExitCode::SUCCESS,
+            false => ExitCode::FAILURE,
+        };
     }
     // Only a daemon on the default paths migrates. Shrink jobs and cue
     // players are its children; --config or --socket is a test or dev run.

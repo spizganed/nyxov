@@ -8,6 +8,7 @@ use nyxov_core::ipc::{self, IpcStream, RecordAction, Request, Response};
 #[cfg(target_os = "linux")]
 mod direct;
 mod doctor;
+mod selfcheck;
 
 /// The daemon reads each request at once.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -62,7 +63,8 @@ enum Cmd {
         /// Add logs, config, GPU load and the newest clip for a bug report
         #[arg(long)]
         report: bool,
-        /// Test the video encoders of the GPU (about a minute)
+        /// Test each part: picture, clip, recording, Shrink, keys and the video
+        /// encoders of the GPU (about a minute). Makes test files and removes them
         #[arg(long, conflicts_with_all = ["report", "stdout"])]
         test: bool,
         /// With --report: print to the terminal instead of writing a file

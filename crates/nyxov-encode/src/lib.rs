@@ -9,6 +9,7 @@ pub mod buffer;
 pub mod edit;
 pub mod effects;
 pub mod encoder;
+pub mod filecheck;
 pub mod frame;
 pub mod gpu;
 pub mod hwdec;

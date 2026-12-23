@@ -7,7 +7,7 @@ body:
     attributes:
       value: |
         Thank you. We own one RTX 2060, so every other card counts: AMD, Intel, other NVIDIA cards, laptops.
-        Save a clip in a game first, then run `nyxov doctor --test` (about a minute).
+        Save a clip in a game first. Then, with Nyxov still running, run `nyxov doctor --test` (about a minute). It makes a short test clip and a recording and removes them again.
   - type: input
     id: hardware
     attributes:

@@ -336,7 +336,7 @@ Open Settings > System & About, press **Copy report** and paste it into a [GitHu
 
 If the app does not open, run `nyxov doctor --report` in a terminal. It gives you the same report.
 
-If your clips are too large, look wrong or do not play, run `nyxov doctor --test` too and add its output (not tested yet on AMD and Intel). It records a short test picture with each video codec of your graphics card, checks the files and deletes them. It takes about a minute. It does not record your screen.
+If your clips are too large, look wrong or do not play, run `nyxov doctor --test` too and add its output (not tested yet on AMD and Intel). Start Nyxov first. The test saves a short clip and a short recording of your screen, shrinks one, checks the files and deletes them. Then it records a test picture with each video codec of your graphics card. It takes about a minute. Nothing leaves your PC. You may hear the save sound. While "Delete old clips" is on, the test saves no clip, because each new clip can move old ones to the Trash.
 
 If we ask for more detail (not tested yet on every system):
 
