@@ -129,7 +129,7 @@ A good report has:
 - OS and version (distro and version on Linux).
 - Desktop environment and session type (Wayland or X11).
 - GPU and driver version.
-- The output of `nyxov doctor --report` (it hides your home path and user name).
+- The output of `nyxov doctor report` (it hides your home path and user name).
 - The numbers: FPS with and without Nyxov, CPU, memory, and how you measured.
 
 Nyxov targets the newest versions: the latest Rust, gpui, FFmpeg, drivers and desktops, and the native path of each OS. Older setups are best effort.

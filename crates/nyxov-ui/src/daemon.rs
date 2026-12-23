@@ -352,16 +352,16 @@ pub fn cli_program() -> PathBuf {
         .unwrap_or_else(|| bin.into())
 }
 
-/// Run `nyxov doctor` (`--report` when `full`) and return its combined
+/// Run `nyxov doctor env` (`report` when `full`) and return its combined
 /// diagnostic output.
 pub fn run_doctor(full: bool) -> Result<String, String> {
     let program = cli_program();
     let mut cmd = Command::new(&program);
-    cmd.arg("doctor").stdin(Stdio::null());
+    cmd.args(["doctor", if full { "report" } else { "env" }])
+        .stdin(Stdio::null());
     if full {
         // The UI adds the newest-clip section with its own FFmpeg libs.
-        cmd.args(["--report", "--stdout"])
-            .env("NYXOV_REPORT_NO_CLIP", "1");
+        cmd.arg("--stdout").env("NYXOV_REPORT_NO_CLIP", "1");
     }
     #[cfg(windows)]
     {

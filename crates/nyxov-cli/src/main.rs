@@ -8,6 +8,7 @@ use nyxov_core::ipc::{self, IpcStream, RecordAction, Request, Response};
 #[cfg(target_os = "linux")]
 mod direct;
 mod doctor;
+mod selfcheck;
 mod tui;
 
 /// The daemon reads each request at once.
@@ -58,16 +59,17 @@ enum Cmd {
     },
     /// Stop the daemon and wait until it is gone
     Quit,
-    /// Print a paste-ready system and environment report
+    /// Check Nyxov: system report, then each part (about a minute)
     Doctor {
-        /// Add logs, config, GPU load and the newest clip for a bug report
-        #[arg(long)]
-        report: bool,
-        /// Test the video encoders of the GPU (about a minute)
-        #[arg(long, conflicts_with_all = ["report", "stdout"])]
+        #[arg(value_enum, default_value = "full")]
+        mode: DoctorMode,
+        // The names of 0.3.2 and older, in guides and issues.
+        #[arg(long, hide = true, conflicts_with = "report")]
         test: bool,
-        /// With --report: print to the terminal instead of writing a file
-        #[arg(long, requires = "report")]
+        #[arg(long, hide = true)]
+        report: bool,
+        /// With report: print to the terminal instead of writing a file
+        #[arg(long)]
         stdout: bool,
     },
     /// Let Nyxov read the screen without the desktop (needs sudo). Programs
@@ -83,6 +85,19 @@ enum Cmd {
     Ui,
     /// Control Nyxov in the terminal: state, clips and keys on one screen
     Tui,
+}
+
+/// What `nyxov doctor` does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum DoctorMode {
+    /// The system report and every check. Makes test files and removes them
+    Full,
+    /// Only the quick checks: picture, clip, recording, Shrink and keys
+    Fast,
+    /// Only the system report. Makes no files
+    Env,
+    /// Write a file for a bug report, with logs and config
+    Report,
 }
 
 /// What `nyxov record` does.
@@ -115,12 +130,20 @@ fn run(cmd: Cmd) -> Result<(), String> {
         #[cfg(target_os = "linux")]
         Cmd::RemoveDirectCapture => return direct::remove(),
         Cmd::Doctor {
-            report: true,
+            mode,
+            test,
+            report,
             stdout,
-            ..
-        } => return doctor::run_full(stdout),
-        Cmd::Doctor { test: true, .. } => return doctor::run_test(&daemon_program()),
-        Cmd::Doctor { .. } => return doctor::run(),
+        } => {
+            return match mode {
+                _ if report => doctor::run_full(stdout),
+                DoctorMode::Report => doctor::run_full(stdout),
+                _ if stdout => Err("--stdout works only with `nyxov doctor report`".into()),
+                DoctorMode::Fast => doctor::run_test(&daemon_program(), false),
+                DoctorMode::Env if !test => doctor::run(),
+                DoctorMode::Env | DoctorMode::Full => doctor::run_test(&daemon_program(), true),
+            };
+        }
         Cmd::Quit => return quit(&ipc::socket_path()),
         Cmd::Clip { last } => last.map_or(Request::Clip, Request::ClipLast),
         Cmd::Status => Request::Status,
@@ -346,46 +369,38 @@ mod tests {
         assert_eq!(cli.command, None);
         assert_eq!(cli.command.unwrap_or(Cmd::Ui), Cmd::Ui);
 
-        let doctor = Cli::try_parse_from(["nyxov", "doctor"]).unwrap();
-        assert_eq!(
-            doctor.command,
-            Some(Cmd::Doctor {
-                report: false,
-                test: false,
-                stdout: false
-            })
-        );
-        let full = Cli::try_parse_from(["nyxov", "doctor", "--report"]).unwrap();
-        assert_eq!(
-            full.command,
-            Some(Cmd::Doctor {
-                report: true,
-                test: false,
-                stdout: false
-            })
-        );
-        let out = Cli::try_parse_from(["nyxov", "doctor", "--report", "--stdout"]).unwrap();
-        assert_eq!(
-            out.command,
-            Some(Cmd::Doctor {
-                report: true,
-                test: false,
-                stdout: true
-            })
-        );
-        assert!(Cli::try_parse_from(["nyxov", "doctor", "--stdout"]).is_err());
-        let test = Cli::try_parse_from(["nyxov", "doctor", "--test"]).unwrap();
-        assert_eq!(
-            test.command,
-            Some(Cmd::Doctor {
-                report: false,
-                test: true,
-                stdout: false
-            })
-        );
-        for bad in ["--report", "--stdout"] {
-            assert!(Cli::try_parse_from(["nyxov", "doctor", "--test", bad]).is_err());
+        for (args, mode, test, report, stdout) in [
+            (&[][..], DoctorMode::Full, false, false, false),
+            (&["full"], DoctorMode::Full, false, false, false),
+            (&["fast"], DoctorMode::Fast, false, false, false),
+            (&["env"], DoctorMode::Env, false, false, false),
+            (
+                &["report", "--stdout"],
+                DoctorMode::Report,
+                false,
+                false,
+                true,
+            ),
+            // As in 0.3.2.
+            (&["--test"], DoctorMode::Full, true, false, false),
+            (
+                &["--report", "--stdout"],
+                DoctorMode::Full,
+                false,
+                true,
+                true,
+            ),
+        ] {
+            let cli = Cli::try_parse_from([&["nyxov", "doctor"], args].concat()).unwrap();
+            let want = Cmd::Doctor {
+                mode,
+                test,
+                report,
+                stdout,
+            };
+            assert_eq!(cli.command, Some(want), "{args:?}");
         }
+        assert!(Cli::try_parse_from(["nyxov", "doctor", "--test", "--report"]).is_err());
         let daemon = Cli::try_parse_from(["nyxov", "daemon"]).unwrap();
         assert_eq!(daemon.command, Some(Cmd::Daemon));
         #[cfg(target_os = "linux")]

@@ -153,7 +153,9 @@ nyxov resume                        # start it again
 nyxov shrink clip.mkv --target 25   # shrink a clip to 25 MB or less
 nyxov ui                            # open the window
 nyxov tui                           # state, clips and keys in the terminal
-nyxov doctor --report               # everything we need for a bug report
+nyxov doctor                        # check everything, about a minute
+nyxov doctor fast                   # only the quick checks
+nyxov doctor report                 # everything we need for a bug report
 ```
 
 ## Uninstall
@@ -181,7 +183,7 @@ Stop Nyxov, delete the AppImage, then these files:
 ## Help out
 
 - **Found a bug?** Settings > System & About > **Copy report**, then paste it into an [issue](https://github.com/spizganed/nyxov/issues). It hides your home path and user name.
-- **Have an AMD or Intel card, another NVIDIA card or a laptop?** We own one RTX 2060. Save a clip, run `nyxov doctor --test` and tell us how it went, also when it just works.
+- **Have an AMD or Intel card, another NVIDIA card or a laptop?** We own one RTX 2060. Start Nyxov, run `nyxov doctor` (it tests each part, from the picture to the keys) and tell us how it went, also when it just works.
 - **Have an idea?** [Tell us](https://github.com/spizganed/nyxov/issues/new/choose). Every idea is public and gets an answer.
 - **Want to code?** Start with [contributing](CONTRIBUTING.md), [how it works](docs/TECH.md), [building](docs/BUILD.md) and the [architecture](docs/ARCHITECTURE.md). Ideas to make it faster: [help wanted](docs/OPTIMIZATIONS.md#help-wanted).
 - **Security problem?** See [SECURITY.md](SECURITY.md).

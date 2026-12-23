@@ -1,4 +1,4 @@
-//! Bug-report helpers shared by `nyxov doctor --report` and the app: find
+//! Bug-report helpers shared by `nyxov doctor report` and the app: find
 //! the newest clip.
 
 use std::path::{Path, PathBuf};

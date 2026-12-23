@@ -540,9 +540,11 @@ Why: a use-after-free in libnvcuvid (NVIDIA driver 620). Freeing a young NVENC s
 
 On an error, the daemon also removes the output file that `reserve_shrunk_path` made. `shutdown` waits up to 30 s for the active jobs, and a new job after stop is refused.
 
-### Encoder test
+### Self test
 
-`nyxov doctor --test` starts `nyxov-daemon --self-test` (hidden) with a limit of 120 s and prints its lines. A driver crash ends only the child, and the CLI says so. The child reads the config, picks the GPU and the profile like the recorder (`pipeline_spec`) and runs `nyxov_encode::selftest::run`. It opens no socket and no capture.
+`nyxov doctor` first tests the running daemon over the socket (`nyxov-cli/src/selfcheck.rs`): the buffer grows, the save folder is writable, `ClipLast`, a 3 s recording, a Shrink to 2 MB, and the bound keys. It never starts the daemon, and it leaves a recording of the user alone. For each file it starts `nyxov-daemon --check-file` (hidden, `nyxov_encode::filecheck`), which decodes the whole file on the CPU and checks the tracks, their names, the length and that sound and picture end together. The `nyxov_version` tag of the clip shows if an older daemon still runs. The test deletes only the files that the daemon named in its answers, and the `.track<N>.mka` files of its recording. With `auto_delete` on (Linux) it saves no clip, because each save starts the cleanup. Each line has a mark (`OK`, `NOTE`, `SKIP`, `FAIL`), and the exit code is 1 after a `FAIL`.
+
+Then it starts `nyxov-daemon --self-test` (hidden) with a limit of 120 s and prints its lines. A driver crash ends only the child, and the CLI says so. The child reads the config, picks the GPU and the profile like the recorder (`pipeline_spec`) and runs `nyxov_encode::selftest::run`. It opens no socket and no capture.
 
 For H.264, HEVC and AV1 it encodes 3 s of a generated 1080p60 picture on the GPU, saves it as MKV and MP4 in a temporary folder and decodes both files on the CPU. It checks the codec, size, frame count, first keyframe, colours, PSNR and MP4 tag. It also reads back what the options asked for: colour tags, profile, level, keyframe distance, B-frames in a row (not for AV1), the bit rate of VBR and CBR, and the QP of the H.264 P-frames. It warns when HEVC or AV1 has more than 1.5 times the bit rate of H.264, or a PSNR more than 4 dB away. The capture and its import into the encoder are not part of the test.
 

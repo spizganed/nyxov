@@ -294,7 +294,7 @@ impl Setup {
             }
             Diagnostics::Ready(output) => v_flex()
                 .w_full()
-                .child("$ nyxov doctor")
+                .child("$ nyxov doctor env")
                 .children(strip_markdown_fences(output).lines().map(|line| {
                     div().child(if line.is_empty() {
                         " ".to_string()

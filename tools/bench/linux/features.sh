@@ -56,8 +56,8 @@ key 56:1 66:1 66:0 56:0; sleep 2; h1=$(st paused); key 56:1 66:1 66:0 56:0; slee
 check "hotkey Alt+F8 toggles buffer" "$([ "$h1" = true ] && [ "$h2" = false ] && echo 1 || echo 0)" "$h1 -> $h2"
 key 56:1 65:1 65:0 56:0; sleep 5; k1=$(st recording); key 56:1 65:1 65:0 56:0; sleep 3; k2=$(st recording)
 check "hotkey Alt+F7 toggles recording" "$([ "$k1" = true ] && [ "$k2" = false ] && echo 1 || echo 0)" "$k1 -> $k2"
-rv doctor > "$R/doctor.txt"; check "doctor" "$([ $? = 0 ] && [ "$(wc -c < "$R/doctor.txt")" -gt 200 ] && echo 1 || echo 0)" "$(wc -c < "$R/doctor.txt") chars"
-rp=$(rv doctor --report | tail -1 | sed 's/^Report written to //'); leak=$(grep -c -iwF -e "$(whoami)" -e "$(hostname)" "$rp" 2>/dev/null); cp -f "$rp" "$R/" 2>/dev/null
+rv doctor env > "$R/doctor.txt"; check "doctor" "$([ $? = 0 ] && [ "$(wc -c < "$R/doctor.txt")" -gt 200 ] && echo 1 || echo 0)" "$(wc -c < "$R/doctor.txt") chars"
+rp=$(rv doctor report | tail -1 | sed 's/^Report written to //'); leak=$(grep -c -iwF -e "$(whoami)" -e "$(hostname)" "$rp" 2>/dev/null); cp -f "$rp" "$R/" 2>/dev/null
 check "doctor --report file (no user or host name inside)" "$([ -f "$rp" ] && [ "$(wc -c < "$rp")" -gt "$(wc -c < "$R/doctor.txt")" ] && [ "${leak:-1}" = 0 ] && echo 1 || echo 0)" "$rp $(wc -c < "$rp" 2>/dev/null) bytes, name hits=${leak:-?}"; rm -f "$rp"
 XDG_RUNTIME_DIR=$R/rt XDG_CONFIG_HOME=$R/cfg XDG_STATE_HOME=$R/state "$BENCH/bin/nyxov-ui" >"$R/ui.log" 2>&1 & U=$!
 sleep 8; spectacle -b -n -f -o "$R/ui.png" >/dev/null 2>&1

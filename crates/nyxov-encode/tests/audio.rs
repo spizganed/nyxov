@@ -7,9 +7,11 @@ use std::path::Path;
 use std::process::Command;
 
 use common::*;
+use nyxov_encode::filecheck::check;
 use nyxov_encode::{
     AUDIO_CHANNELS, AUDIO_FRAME, AUDIO_RATE, AudioEncoder, Container, DEFAULT_AUDIO_BITRATE,
     PixelFormat, Plane, ReplayBuffer, StreamParams, VideoFrame, mute_tracks, save, save_mkv,
+    save_tagged,
 };
 
 const TITLES: [&str; 4] = ["Game", "Comms", "Mic", "Background"];
@@ -224,4 +226,102 @@ fn audio_block_size_is_checked() {
     }
     n += e.finish().unwrap().len();
     assert!(n >= 50, "{n} packets");
+}
+
+/// A clip of video and one sound track, `seconds` long, that is black and
+/// silent, or neither.
+fn plain_clip(seconds: u32, empty: bool) -> (ReplayBuffer, Vec<StreamParams>) {
+    let mut venc = open_encoder(10);
+    let mut aenc = AudioEncoder::open(DEFAULT_AUDIO_BITRATE, 1, "All").unwrap();
+    let buf = ReplayBuffer::new(10, 0);
+    for i in 0..seconds * FPS {
+        let (mut y, mut uv) = nv12_frame(i);
+        if empty {
+            y.fill(16);
+            uv.fill(128);
+        }
+        let plane = |data| Plane {
+            data,
+            stride: WIDTH as usize,
+        };
+        let f = VideoFrame {
+            width: WIDTH,
+            height: HEIGHT,
+            format: PixelFormat::Nv12,
+            pts_ns: i64::from(i) * 1_000_000_000 / i64::from(FPS),
+            planes: vec![plane(&y), plane(&uv)],
+        };
+        venc.encode(&f)
+            .unwrap()
+            .into_iter()
+            .for_each(|p| buf.push(p));
+    }
+    venc.finish().unwrap().into_iter().for_each(|p| buf.push(p));
+    for k in 0..i64::from(seconds) * 50 {
+        let mut block = sine_block(0, k);
+        if empty {
+            block.fill(0.0);
+        }
+        let packets = aenc.encode(k * BLOCK_NS, &block).unwrap();
+        packets.into_iter().for_each(|p| buf.push(p));
+    }
+    aenc.finish().unwrap().into_iter().for_each(|p| buf.push(p));
+    let params = vec![venc.stream_params().clone(), aenc.stream_params().clone()];
+    (buf, params)
+}
+
+#[test]
+fn the_file_check_passes_good_clips_and_finds_cut_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let clips = [
+        (record_av(3, 10), "4 sound tracks"),
+        (plain_clip(3, false), "1 sound track"),
+    ];
+    for ((buf, params), sounds) in clips {
+        for (name, container) in [("a.mp4", Container::Mp4), ("a.mkv", Container::Mkv)] {
+            let path = dir.path().join(name);
+            save(&buf.snapshot(), &params, &path, container).unwrap();
+            let r = check(&path, 2);
+            assert!(r.failed.is_empty() && r.notes.is_empty(), "{name}: {r}");
+            assert_eq!(r.summary, format!("3.0 s, 1280x720 30 fps, {sounds}"));
+
+            let bytes = std::fs::read(&path).unwrap();
+            std::fs::write(&path, &bytes[..bytes.len() / 2]).unwrap();
+            let r = check(&path, 0);
+            assert!(!r.failed.is_empty(), "{name}: {r}");
+        }
+    }
+    let r = check(&dir.path().join("missing.mp4"), 0);
+    assert!(r.to_string().starts_with("fail it does not open: "), "{r}");
+}
+
+#[test]
+fn the_file_check_wants_a_picture() {
+    let mut enc = AudioEncoder::open(DEFAULT_AUDIO_BITRATE, 0, "Mic").unwrap();
+    let buf = ReplayBuffer::new(5, 0);
+    for k in 0..50 {
+        let packets = enc.encode(k * BLOCK_NS, &sine_block(0, k)).unwrap();
+        packets.into_iter().for_each(|p| buf.push(p));
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sound.mkv");
+    save_mkv(&buf.snapshot(), &[enc.stream_params().clone()], &path).unwrap();
+    assert_eq!(check(&path, 0).to_string(), "fail it has no picture\n");
+}
+
+#[test]
+fn the_file_check_tells_black_silent_short_and_old() {
+    let (buf, mut params) = plain_clip(2, true);
+    params[1].title = None;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.mp4");
+    let tags = [("nyxov_version", "0.0.1")];
+    save_tagged(&buf.snapshot(), &params, &path, Container::Mp4, &tags).unwrap();
+    let r = check(&path, 3);
+    assert_eq!(r.notes.len(), 2, "{r}");
+    assert!(r.notes[0].contains("black") && r.notes[1].contains("no sound"));
+    assert_eq!(r.failed.len(), 3, "{r}");
+    assert!(r.failed[0].contains("version 0.0.1"), "{r}");
+    assert_eq!(r.failed[1], "sound track 1 has no name");
+    assert_eq!(r.failed[2], "it is 2.0 s long, not at least 3 s");
 }

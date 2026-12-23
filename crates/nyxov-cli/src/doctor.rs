@@ -21,6 +21,8 @@ use nyxov_core::report::newest_clip;
 #[cfg(target_os = "linux")]
 use nyxov_kms::client::Failure;
 
+use crate::selfcheck::{Checks, Mark};
+
 const IPC_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -182,7 +184,7 @@ impl DoctorReport {
         let _ = writeln!(out);
         let _ = writeln!(
             out,
-            "Need help? Copy the block below into a bug report, or run `nyxov doctor --report` for a full redacted bundle:"
+            "Need help? Copy the block below into a bug report, or run `nyxov doctor report` for a full redacted bundle:"
         );
         out.push_str(&self.format_paste_ready());
         out
@@ -1427,17 +1429,17 @@ fn output_timeout(cmd: Command) -> Option<String> {
 }
 
 /// What a finished or killed child left.
-struct ChildOutput {
+pub(crate) struct ChildOutput {
     pid: u32,
     /// `None`: killed after the timeout.
-    status: Option<ExitStatus>,
-    stdout: String,
+    pub(crate) status: Option<ExitStatus>,
+    pub(crate) stdout: String,
     stderr: String,
 }
 
 /// Run `cmd` to its end. A hung driver tool is killed after `timeout`
 /// instead of hanging the report.
-fn run_child(mut cmd: Command, timeout: Duration) -> std::io::Result<ChildOutput> {
+pub(crate) fn run_child(mut cmd: Command, timeout: Duration) -> std::io::Result<ChildOutput> {
     fn read_all(pipe: Option<impl Read + Send + 'static>) -> JoinHandle<String> {
         std::thread::spawn(move || {
             let mut buf = Vec::new();
@@ -1492,7 +1494,7 @@ const LOG_TAIL_LINES: usize = 300;
 
 const FILE_LOG_LINES: usize = 5000;
 
-/// `nyxov doctor --report`: the paste-ready block plus everything a bug
+/// `nyxov doctor report`: the paste-ready block plus everything a bug
 /// report needs, with names, paths and addresses redacted once at the end.
 /// Writes `nyxov-report-<time>.txt` (Desktop, else here) unless `stdout`.
 pub fn run_full(stdout: bool) -> Result<(), String> {
@@ -1524,28 +1526,58 @@ pub fn run_full(stdout: bool) -> Result<(), String> {
 /// The encoder test takes about a minute on a slow PC.
 const TEST_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// `nyxov doctor --test`: the system lines that a report about an encoder
-/// needs, then the result of `nyxov-daemon --self-test`. The test runs in
-/// a process of its own, so a driver that crashes is a result too.
-pub fn run_test(daemon: &Path) -> Result<(), String> {
+/// `nyxov doctor` and `nyxov doctor fast`: the system lines that a report about an encoder
+/// needs, the checks of the running daemon, then the result of
+/// `nyxov-daemon --self-test`. That runs in a process of its own, so a
+/// driver that crashes is a result too.
+pub fn run_test(daemon: &Path, full: bool) -> Result<(), String> {
     let identity = doctor_identity();
-    print!("{}", redact(&test_header(), &identity));
-    println!("Testing the video encoders. This can take a minute.");
+    let head = if full {
+        collect().format_human()
+    } else {
+        test_header()
+    };
+    crate::selfcheck::show(redact(&head, &identity).trim_end());
+    let mut checks = Checks::new(identity.clone());
+    crate::selfcheck::live(&mut checks, &ipc::socket_path(), daemon);
+
+    if full {
+        encoders(&mut checks, daemon, &identity);
+    }
+    let (text, ok) = checks.result();
+    crate::selfcheck::show(&format!("\n{text}"));
+    if !ok {
+        // The line above is the last one.
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+/// Test the video encoders in a process of the daemon program.
+fn encoders(checks: &mut Checks, daemon: &Path, identity: &Identity) {
+    crate::selfcheck::show("\nTesting the video encoders. This can take a minute.");
     let mut cmd = Command::new(daemon);
     cmd.arg("--self-test").env("NYXOV_LOG", "warn");
-    let out = run_child(cmd, TEST_TIMEOUT)
-        .map_err(|e| format!("cannot start {}: {e}", daemon.display()))?;
-    let end = test_end(out.status);
-    let mut text = out.stdout;
-    if let Err(why) = &end {
-        let _ = writeln!(text, "{why}");
-        if !out.stderr.trim().is_empty() {
-            let _ = writeln!(text, "Log:\n{}", tail_lines(&out.stderr, 40));
+    match run_child(cmd, TEST_TIMEOUT) {
+        Ok(out) => {
+            checks.encoder_lines(&out.stdout);
+            if let Err(why) = test_end(out.status) {
+                // The lines of the test have its own failures.
+                if out.status.and_then(|s| s.code()) != Some(1) {
+                    checks.add(Mark::Fail, "Encoders", &why);
+                }
+                if !out.stderr.trim().is_empty() {
+                    let log = format!("Log:\n{}", tail_lines(&out.stderr, 40));
+                    crate::selfcheck::show(&redact(&log, identity));
+                }
+            }
+            remove_test_files(out.pid);
+        }
+        Err(e) => {
+            let why = format!("cannot start {}: {e}", daemon.display());
+            checks.add(Mark::Fail, "Encoders", &why);
         }
     }
-    print!("{}", redact(&text, &identity));
-    remove_test_files(out.pid);
-    end.map_err(|_| "the encoder test failed".into())
 }
 
 /// How the test process ended. 0 and 1 are its own results.
@@ -1583,7 +1615,7 @@ fn remove_test_files(pid: u32) {
 fn test_header() -> String {
     let report = collect();
     let mut out = format!(
-        "Nyxov encoder test\nNyxov: {}\nOS: {}, kernel {}\n",
+        "Nyxov test\nNyxov: {}\nOS: {}, kernel {}\n",
         report.nyxov_version, report.distro, report.kernel
     );
     for g in gpu::probe_system() {
