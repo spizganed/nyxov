@@ -44,7 +44,7 @@ All of them go through FFmpeg, with one code path (`nyxov-encode`). Only NVENC i
 | VA-API | AMD and Intel, Linux | H.264, HEVC, AV1 |
 | AMF | AMD, Windows | H.264, HEVC, AV1 |
 | Quick Sync (libvpl) | Intel, Windows | H.264, HEVC, AV1 |
-| libx264 (CPU) | any, fallback or chosen in Settings > Encoder | H.264 |
+| libx264 (CPU) | any, fallback or chosen in Settings > Capture & Video | H.264 |
 
 A GPU profile (`profiles/gpus/*.toml`) sets codec, rate control, B-frames, resolution, fps and buffer length. A live probe opens a small encoder per codec to see what the card really does.
 

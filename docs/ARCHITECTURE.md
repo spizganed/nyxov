@@ -660,7 +660,7 @@ Delete moves the clip and selects the next one, or the one before it. The Clip p
 - It owns the decoder, the play clock, the transport, the editor (trim, audio mix, format), the running Save or Shrink job and the message.
 - It sends `StageEvent::Created` when a job made a clip and `StageEvent::Clip(ClipAction)` for the clip buttons of the inspector (star, copy, rename, show, delete).
 - It lists only the separate tracks of a clip: it drops a track titled "All" when separate app tracks exist (`playback::derived_all_tracks`).
-- The Audio Tracks list is a mixer: one line per track (name, mute, Always mute, 0 to 200 % slider). Censor, Crop and Playback speed follow below it. The panel scrolls in a low window; Save & Share stays in view.
+- The Audio Tracks list is a mixer: one line per track (name, mute, Always mute, 0 to 200 % slider). Censor and Crop follow below it, each in its own card. Playback speed is in the player bar. The panel scrolls in a low window; Save & Share stays in view.
 - The layout follows the shape of the clip (`share_room` in `stage.rs`). A window that is too wide for it widens the right panel (22 to 34 rem), one that is too high gives the waveform more height (up to 4 rem). What still stays free has the page colour. The shape comes from the library thumbnail first, then from the decoder.
 - The timeline is the seek bar: a click or a drag seeks, its ruler shows the time at the pointer, and it is a slider for the keyboard and screen readers. Only full screen has a thin seek bar.
 - Shift+F switches the output format.
@@ -680,7 +680,7 @@ Delete moves the clip and selects the next one, or the one before it. The Clip p
 
 ### Play a clip
 
-Enter or a click on a card shows the Clip page and opens a `Decoder` (one thread). The arrow keys move the selection in the grid; they do not open a clip. Escape first closes a dialog, leaves full screen, cancels a running job or hides the message. Then it, or the Clips tab, returns to the grid with the same selection and scroll position.
+Enter or a click on a card shows the Clip page and opens a `Decoder` (one thread). The arrow keys move the selection in the grid; they do not open a clip. Escape first closes a dialog, leaves full screen, cancels a running job or hides the message. Then it, or the Library tab, returns to the grid with the same selection and scroll position.
 
 **Picture.**
 

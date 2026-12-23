@@ -218,7 +218,7 @@ Open the clip, shrink it with the **Discord 20 MB** preset, copy it and paste it
 - **Other sizes:** 25, 50 or 500 MB (Nitro), or your own from 1 to 4000 MB.
 - **Formats:** MP4, MKV or WebM. MP4 plays in Discord, browsers and phones.
 - **Replace Original** swaps the clip for the shrunk file.
-- **Prefer a link?** Upload to Litterbox, Catbox or Gofile, no account needed.
+- **Prefer a link?** Upload to Litterbox, Catbox, Gofile, Pomf, qu.ax or tmpfiles.org, no account needed.
 
 From a terminal: `nyxov shrink clip.mkv --target 25`.
 
@@ -319,7 +319,7 @@ Your clips stay on your PC unless you upload one yourself. Nyxov has no account,
 
 It goes online for two things only:
 
-- **Uploads you start,** to Litterbox, Catbox or Gofile. These are public link hosts that we do not run.
+- **Uploads you start,** to Litterbox, Catbox, Gofile, Pomf, qu.ax or tmpfiles.org. These are public link hosts that we do not run.
 - **The update check,** which asks GitHub for the latest release. Set it to **Off** in Settings > System & About > Updates if you do not want it.
 
 ### What is the license?
