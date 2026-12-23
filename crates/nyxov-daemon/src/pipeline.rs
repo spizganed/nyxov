@@ -590,7 +590,7 @@ mod tests {
         // Only quiet noise: no app counts as playing.
         lock(&h.levels).copy_from_slice(&[0.0, 1e-8, 1e-9]);
         assert_eq!(h.loudest_app(), None);
-        lock(&h.levels).copy_from_slice(&[0.0, 0.001, 0.02]);
+        lock(&h.levels).copy_from_slice(&[0.0, 0.02, 0.001]);
         assert_eq!(h.loudest_app().as_deref(), Some("Eldenring"));
     }
 

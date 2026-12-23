@@ -23,7 +23,7 @@ body:
     id: logs
     attributes:
       label: Log files
-      description: In Nyxov, open Settings > About > Open logs folder and attach `nyxov-daemon.log` and `nyxov-ui.log`. They show your home folder as `~`.
+      description: In Nyxov, open Settings > Troubleshooting > Open logs folder and attach `nyxov-daemon.log` and `nyxov-ui.log`. They show your home folder as `~`.
   - type: textarea
     id: description
     attributes:

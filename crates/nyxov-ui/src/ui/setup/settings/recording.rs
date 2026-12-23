@@ -30,26 +30,26 @@ fn direct_text(state: DirectCapture) -> Option<&'static str> {
         DirectCapture::Active => t("Now: direct capture."),
         DirectCapture::Portal(reason) => match reason {
             NotSetUp => {
-                t("Now: portal. Run this once in a terminal: sudo nyxov setup-direct-capture")
+                t("Now: screen share. Run this once in a terminal: sudo nyxov setup-direct-capture")
             }
-            NotInGroup => t("Now: portal. Log out and in again to finish the setup."),
+            NotInGroup => t("Now: screen share. Log out and in again to finish the setup."),
             OtherVersion => t(
-                "Now: portal. Nyxov was updated. Run this again in a terminal: sudo nyxov setup-direct-capture",
+                "Now: screen share. Nyxov was updated. Run this again in a terminal: sudo nyxov setup-direct-capture",
             ),
-            Locked => t("Now: portal, because the screen is locked."),
+            Locked => t("Now: screen share, because the screen is locked."),
             LockUnknown => {
-                t("Now: portal, because the desktop does not say if the screen is locked.")
+                t("Now: screen share, because the desktop does not report if the screen is locked.")
             }
-            OtherSession => t("Now: portal, because another session is on the screen."),
-            Hdr => t("Now: portal, because the monitor is in HDR mode."),
-            Rotated => t("Now: portal, because the monitor is rotated."),
-            NightLight => t("Now: portal, because Night Light is on."),
-            Overlay => t("Now: portal, because the desktop draws in several layers."),
+            OtherSession => t("Now: screen share, because another session is on the screen."),
+            Hdr => t("Now: screen share, because the monitor is in HDR mode."),
+            Rotated => t("Now: screen share, because the monitor is rotated."),
+            NightLight => t("Now: screen share, because Night Light is on."),
+            Overlay => t("Now: screen share, because the desktop draws in several layers."),
             SeveralMonitors => t(
-                "Now: portal, because several monitors are on. Set capture.monitor in config.toml to a name such as DP-1.",
+                "Now: screen share, because several monitors are on. Set capture.monitor in config.toml to a name such as DP-1.",
             ),
             Unsupported => t(
-                "Now: portal, because this picture, GPU or desktop does not fit. The log says why.",
+                "Now: screen share, because this display, GPU or desktop is not supported. The log says why.",
             ),
         },
     })
@@ -104,8 +104,15 @@ impl Setup {
             |this, cx| this.edit(cx, |c| c.capture = CaptureMode::default()),
             cx,
         );
-        let mut rows =
-            vec![setting_row(t("Mode"), Some(hint.into()), mode, look).into_any_element()];
+        let mut rows = vec![
+            setting_row(
+                (Lucide::AppWindow, t("Mode")),
+                Some(hint.into()),
+                mode,
+                look,
+            )
+            .into_any_element(),
+        ];
         match &self.draft.capture {
             CaptureMode::Desktop { monitor } => {
                 rows.push(self.monitor_row(monitor, look, cx).into_any_element())
@@ -126,7 +133,7 @@ impl Setup {
             };
             rows.push(self.clip_switch(
                 "direct-capture",
-                t("Direct capture"),
+                (Lucide::Zap, t("Direct capture")),
                 Some(hint.into()),
                 |c| &mut c.direct_capture,
                 self.draft.direct_capture,
@@ -219,7 +226,10 @@ impl Setup {
                     t("RAM (recommended)"),
                     t("Keep the replay buffer in memory"),
                 ),
-                Segment::new(t("Disk"), t("Spill completed GOPs to cache dir")),
+                Segment::new(
+                    t("Disk"),
+                    t("Keep the replay buffer on disk instead of RAM"),
+                ),
             ],
             Some(match buffer_storage {
                 BufferStorage::Ram => 0,
@@ -242,9 +252,11 @@ impl Setup {
         let quality_control = segmented(
             "quality",
             vec![
-                Segment::new(t("High"), t("Better picture, bigger files")),
-                Segment::new(t("Balanced"), t("Best fit for your GPU")),
+                Segment::new(t("Tiny"), t("The smallest files, a soft picture")),
                 Segment::new(t("Small"), t("Smaller files, softer picture")),
+                Segment::new(t("Balanced"), t("Best fit for your GPU")),
+                Segment::new(t("High"), t("Better picture, bigger files")),
+                Segment::new(t("Best"), t("The best picture, very big files")),
             ],
             quality.map(|q| q as usize),
             size::SEGMENT_MID_W,
@@ -263,13 +275,14 @@ impl Setup {
                 "Not enough room for the full length. The replay now holds {0}.",
                 &[&format_duration(Duration::from_secs(s.into()))],
             ),
+            (None, Some(kbps)) if buffer_storage == BufferStorage::Disk => {
+                setup::buffer_ram_text(kbps, buffer)
+            }
             (None, Some(kbps)) => tf(
-                "Kept in memory (RAM), above 2 GB on your drive. {0}",
+                "Stored in RAM; over 2 GB uses disk. {0}",
                 &[&setup::buffer_ram_text(kbps, buffer)],
             ),
-            (None, None) => {
-                t("Kept in memory (RAM), above 2 GB on your drive. Longer uses more.").to_string()
-            }
+            (None, None) => t("Stored in RAM; over 2 GB uses disk. Longer needs more.").to_string(),
         }
         .into();
         let quality_hint: SharedString = match (quality, self.draft.encode.quality) {
@@ -286,7 +299,12 @@ impl Setup {
             .gap(space::SM)
             .child(buffer_control)
             .when(buffer_custom, |el| {
-                el.child(self.num_input(Num::Buffer, t("s, or m:ss"), None, look))
+                let input = self.num_input(Num::Buffer, t("s, or m:ss"), None, look, cx);
+                el.child(enter(
+                    div().child(input),
+                    "buffer-custom-in",
+                    cx.reduce_motion(),
+                ))
             });
         let fps_control = v_flex()
             .max_w_full()
@@ -294,27 +312,35 @@ impl Setup {
             .gap(space::SM)
             .child(fps_control)
             .when(fps_custom, |el| {
-                el.child(self.num_input(Num::Fps, "fps", None, look))
+                let input = self.num_input(Num::Fps, "fps", None, look, cx);
+                el.child(enter(
+                    div().child(input),
+                    "fps-custom-in",
+                    cx.reduce_motion(),
+                ))
             });
+        let control = self.with_revert(
+            buffer_control,
+            "buffer",
+            self.draft.buffer_seconds.is_some(),
+            |this, cx| {
+                this.leave_custom(Num::Buffer);
+                this.edit(cx, |c| c.buffer_seconds = None);
+            },
+            cx,
+        );
+        let title = t("Replay length");
+        // A replay that is shorter than asked shows as text.
+        let replay_row = if self.capped_seconds.is_some() {
+            setting_row_open((Lucide::Rewind, title), buffer_hint, control, look)
+        } else {
+            setting_row((Lucide::Rewind, title), Some(buffer_hint), control, look)
+        }
+        .into_any_element();
         vec![
+            replay_row,
             setting_row(
-                t("Replay length"),
-                Some(buffer_hint),
-                self.with_revert(
-                    buffer_control,
-                    "buffer",
-                    self.draft.buffer_seconds.is_some(),
-                    |this, cx| {
-                        this.leave_custom(Num::Buffer);
-                        this.edit(cx, |c| c.buffer_seconds = None);
-                    },
-                    cx,
-                ),
-                look,
-            )
-            .into_any_element(),
-            setting_row(
-                t("Replay buffer storage"),
+                (Lucide::HardDrive, t("Replay buffer storage")),
                 Some(
                     t("RAM avoids drive wear. Use Disk only for long replays with low memory.")
                         .into(),
@@ -333,7 +359,7 @@ impl Setup {
             .into_any_element(),
             self.clip_switch(
                 "pause-when-locked",
-                t("Pause when locked"),
+                (Lucide::Lock, t("Pause when locked")),
                 Some(t("Pauses the replay buffer while the PC is locked. A full recording keeps running.").into()),
                 |c| &mut c.pause_when_locked,
                 self.draft.pause_when_locked,
@@ -342,7 +368,7 @@ impl Setup {
                 cx,
             ),
             setting_row(
-                t("Frame rate (FPS)"),
+                (Lucide::Gauge, t("Frame rate (FPS)")),
                 Some(t("Match your game or monitor.").into()),
                 self.with_revert(
                     fps_control,
@@ -358,7 +384,7 @@ impl Setup {
             )
             .into_any_element(),
             setting_row(
-                t("Quality"),
+                (Lucide::Sparkles, t("Quality")),
                 Some(quality_hint),
                 self.with_revert(
                     quality_control,
@@ -391,6 +417,7 @@ impl Setup {
         let entity = setup.clone();
         let look_copy = *look;
         let picker = gpui_kit::component::popover::Popover::new("encoder-popover")
+            .rounded(size::RADIUS_LG)
             .anchor(gpui_kit::Anchor::TopRight)
             .trigger(
                 Button::new("encoder-picker")
@@ -404,8 +431,8 @@ impl Setup {
             .on_open_change(move |open, _, cx| {
                 entity.update(cx, |this, cx| this.set_encoder_picker_open(*open, cx));
             })
-            .content(move |_, _, _| {
-                v_flex()
+            .content(move |_, _, cx| {
+                let list = v_flex()
                     .id("encoder-list")
                     .w(size::POPOVER_W)
                     .max_h(size::PICKER_H)
@@ -455,7 +482,8 @@ impl Setup {
                                 })
                         },
                     ))
-                    .test_support()
+                    .test_support();
+                enter(list, "encoder-list-in", cx.reduce_motion())
             });
         let control = self.with_revert(
             picker,
@@ -464,74 +492,33 @@ impl Setup {
             |this, cx| this.edit(cx, |c| setup::set_encoder(c, None, false)),
             cx,
         );
-        let row = setting_row(
-            t("Encoder"),
+        let sign = software
+            .then(|| {
+                let text = t(
+                    "CPU encoding (libx264) can lower game FPS. Switch to Auto or a GPU encoder if games slow down.",
+                );
+                self.notice_el("cpu-encoder", text, look, cx)
+            })
+            .flatten();
+        setting_row(
+            (Lucide::Cpu, t("Encoder")),
             Some(hint.into()),
             h_flex()
                 .gap(space::SM)
+                .children(sign)
                 .child(self.more_link("encoder-more", FAQ_ENCODER, cx))
                 .child(control),
             look,
-        );
-        if software
-            && let Some(n) = self.notice_el(
-                "cpu-encoder",
-                t("CPU encoding (libx264) can lower game FPS. Switch to Auto or a GPU encoder if games slow down."),
-                look,
-                cx,
-            )
-        {
-            return v_flex()
-                .w_full()
-                .gap(space::XS)
-                .child(row)
-                .child(n)
-                .into_any_element();
-        }
-        row.into_any_element()
+        )
+        .into_any_element()
     }
 
-    /// The GPU summary, the Encoder dropdown and the Advanced Encoder
-    /// drawer.
+    /// The GPU summary and the Encoder dropdown.
     pub(super) fn gpu_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let open = self.advanced;
-        let drawer = v_flex()
-            .id("advanced")
-            .w_full()
-            .gap(space::MD)
-            .child(
-                Button::new("advanced-toggle")
-                    .ghost()
-                    .small()
-                    .icon(if open {
-                        IconName::ChevronDown
-                    } else {
-                        IconName::ChevronRight
-                    })
-                    .label(t("Advanced video settings"))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.advanced = !open;
-                        cx.notify();
-                    })),
-            )
-            .child(
-                Collapsible::new()
-                    .motion_id("advanced-drawer")
-                    .open(open)
-                    .content(
-                        v_flex()
-                            .id("advanced-body")
-                            .w_full()
-                            .gap(space::MD)
-                            .children(self.recording_advanced(look, cx))
-                            .test_support(),
-                    ),
-            );
         let mut rows = vec![self.gpu_summary(look), self.encoder_row(look, cx)];
         if cfg!(target_os = "linux") && self.gpus.iter().any(|g| g.vendor_id == 0x10de) {
             rows.push(self.nvidia_p0_row(look, cx));
         }
-        rows.push(drawer.into_any_element());
         rows
     }
 
@@ -541,7 +528,7 @@ impl Setup {
         let on = self.draft.encode.nvidia_keep_p0;
         let default = Config::default().encode.nvidia_keep_p0;
         setting_row(
-            t("Full GPU speed (NVIDIA)"),
+            (Lucide::Rocket, t("Full GPU speed (NVIDIA)")),
             Some(
                 t("Keeps your NVIDIA card at full memory speed while recording, for a few more FPS in games.")
                     .into(),
@@ -569,6 +556,7 @@ impl Setup {
         unit: &'static str,
         disabled: Option<&'static str>,
         look: &Look,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some((_, field)) = self.inputs.nums.iter().find(|(n, _)| *n == num) else {
             return div().into_any_element();
@@ -578,7 +566,8 @@ impl Setup {
             .gap(space::XS)
             .child(
                 h_flex()
-                    .gap(space::SM)
+                    .gap(space::XS)
+                    .child(self.step_button(num, false, disabled.is_some(), cx))
                     .child(
                         div().w(size::NUMBER_W).child(
                             Input::new(&field.input)
@@ -586,7 +575,8 @@ impl Setup {
                                 .disabled(disabled.is_some()),
                         ),
                     )
-                    .child(note(unit, look)),
+                    .child(self.step_button(num, true, disabled.is_some(), cx))
+                    .when(!unit.is_empty(), |el| el.child(note(unit, look))),
             )
             .when(field.shown, |el| {
                 el.children(
@@ -599,11 +589,56 @@ impl Setup {
             .into_any_element()
     }
 
+    /// The small minus or plus of a number field.
+    fn step_button(
+        &self,
+        num: Num,
+        up: bool,
+        disabled: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let (id, icon, sign) = if up {
+            ("num-more", IconName::Plus, "+")
+        } else {
+            ("num-less", IconName::Minus, "\u{2212}")
+        };
+        Button::new((id, num as usize))
+            .outline()
+            .small()
+            .icon(icon)
+            .tooltip(format!("{sign}{}", num.step()))
+            .disabled(disabled)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let now = num.get(&this.draft).or_else(|| this.profile_num(num));
+                let next = match now {
+                    Some(v) => num.stepped(v, up),
+                    None => num.range().0,
+                };
+                this.edit(cx, |c| num.set(c, Some(next)));
+                this.reset_fields(cx);
+            }))
+    }
+
+    /// What an empty number field stands for.
+    fn profile_num(&self, num: Num) -> Option<u32> {
+        let r = self.recommended().map(|p| &p.recommended);
+        match num {
+            Num::Quality => r.and_then(|r| r.cqp_value.or(r.target_quality)),
+            Num::Bitrate => r.and_then(|r| r.average_bitrate).filter(|b| *b > 0),
+            Num::BFrames => r.map(|r| r.b_frames).or(Some(2)),
+            Num::Gop => r.map(|r| r.keyframe_interval_sec).or(Some(2)),
+            Num::Buffer | Num::Fps => Some(60),
+            Num::DeleteDays => Some(30),
+            Num::DeleteGb => Some(50),
+            Num::SaveLast => None,
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn num_row(
         &self,
         num: Num,
-        title: &'static str,
+        title: (Lucide, &'static str),
         unit: &'static str,
         hint: String,
         disabled: Option<&'static str>,
@@ -615,7 +650,7 @@ impl Setup {
             None => hint,
         };
         let control = self.with_revert(
-            self.num_input(num, unit, disabled, look),
+            self.num_input(num, unit, disabled, look, cx),
             match num {
                 Num::Quality => "num-quality",
                 Num::Bitrate => "num-bitrate",
@@ -629,10 +664,19 @@ impl Setup {
             },
             cx,
         );
-        setting_row(title, Some(hint.into()), control, look).into_any_element()
+        // Why the field is off shows as text.
+        if disabled.is_some() {
+            setting_row_open(title, hint, control, look).into_any_element()
+        } else {
+            setting_row(title, Some(hint.into()), control, look).into_any_element()
+        }
     }
 
-    fn recording_advanced(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn recording_advanced(
+        &self,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let profile = self.recommended().map(|p| p.recommended.clone());
         let generation = self
             .recommended()
@@ -766,14 +810,14 @@ impl Setup {
         let r = profile.as_ref();
         vec![
             setting_row(
-                t("Video format (codec)"),
+                (Lucide::FilePlay, t("Video format (codec)")),
                 Some(t("H.264 plays everywhere. HEVC makes smaller files.").into()),
                 codec_control,
                 look,
             )
             .into_any_element(),
             setting_row(
-                t("Quality mode (rate control)"),
+                (Lucide::SlidersHorizontal, t("Quality mode (rate control)")),
                 Some(t("CQP keeps quality steady. VBR and CBR keep size steady.").into()),
                 rc_control,
                 look,
@@ -781,7 +825,7 @@ impl Setup {
             .into_any_element(),
             self.num_row(
                 Num::Quality,
-                t("Quality number (QP)"),
+                (Lucide::Hash, t("Quality number (QP)")),
                 "QP",
                 tf(
                     "Lower is better quality. Profile: {0}.",
@@ -795,7 +839,7 @@ impl Setup {
             ),
             self.num_row(
                 Num::Bitrate,
-                t("Data rate (bitrate)"),
+                (Lucide::Activity, t("Data rate (bitrate)")),
                 "kbit/s",
                 tf(
                     "VBR and CBR only. Profile: {0}.",
@@ -809,7 +853,7 @@ impl Setup {
                 cx,
             ),
             setting_row(
-                t("Speed preset (NVENC)"),
+                (Lucide::Timer, t("Speed preset (NVENC)")),
                 Some(if nvenc {
                     t("p1 is fastest. p7 looks best.").into()
                 } else {
@@ -821,7 +865,7 @@ impl Setup {
             .into_any_element(),
             self.num_row(
                 Num::BFrames,
-                t("B-frames (smaller files)"),
+                (Lucide::Layers, t("B-frames (smaller files)")),
                 t("frames"),
                 tf(
                     "Smaller files, a little more load. Profile: {0}.",
@@ -833,7 +877,7 @@ impl Setup {
             ),
             self.num_row(
                 Num::Gop,
-                t("Keyframes (jump points)"),
+                (Lucide::KeyRound, t("Keyframes (jump points)")),
                 "s",
                 tf(
                     "Shorter: exact trims, bigger files. Profile: {0} s.",

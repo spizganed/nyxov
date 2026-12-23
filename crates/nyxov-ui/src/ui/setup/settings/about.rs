@@ -137,9 +137,9 @@ impl Setup {
                 .unwrap_or(t("This install cannot update itself."))
         });
         let tips = [
-            t("Download and install new releases. A restart uses them."),
+            t("Download and install new releases automatically. Restart to apply."),
             t("Check once a day and show a note when a release is out."),
-            t("Make no request to GitHub. You can still use Check for updates."),
+            t("Do not check automatically. You can still use Check for updates."),
         ];
         let entity = cx.entity();
         let control = segmented(
@@ -164,7 +164,13 @@ impl Setup {
                 });
             },
         );
-        setting_row(t("Update mode"), None, control.test_support(), look).into_any_element()
+        setting_row(
+            (Lucide::RefreshCw, t("Update mode")),
+            None,
+            control.test_support(),
+            look,
+        )
+        .into_any_element()
     }
 
     pub(super) fn about_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -200,12 +206,19 @@ impl Setup {
         vec![
             identity.into_any_element(),
             h_flex()
+                .flex_wrap()
                 .gap(space::SM)
                 .child(link(
-                    "about-releases",
+                    "about-source",
                     Icon::empty().path(BRAND_GITHUB),
-                    t("GitHub Releases"),
-                    RELEASES,
+                    t("Source code"),
+                    SOURCE,
+                ))
+                .child(link(
+                    "about-releases",
+                    Icon::new(Lucide::Download),
+                    t("Latest release"),
+                    LATEST,
                 ))
                 .child(link(
                     "about-kofi",

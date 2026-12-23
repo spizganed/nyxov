@@ -27,8 +27,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::ui::button::Button;
 use gpui_kit::TestSupportExt;
-use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::spinner::Spinner;
@@ -44,12 +45,18 @@ use gpui_kit::{
 };
 
 use dialogs::{Modal, ShareOpts};
+pub use dialogs::{host_logo, host_note, hosts};
 use edits::EditState;
 use jobs::Job;
+pub use jobs::QuickShare;
 
 use super::SEEK_STEP;
-use super::widgets::{ClipAction, Toast, focus_ring, message};
+use super::widgets::{
+    ClipAction, Eased, Toast, enter_from, focus_ring, glide, message, pick_text, shade_out,
+};
 use crate::assets::{Lucide, VOLUME_ON, VOLUME_X};
+use nyxov_core::effects::{CensorRegion, CropRect};
+
 use crate::edit::{self, DragMode, Format, MAX_GAIN, SaveBlock, SaveFacts, TrackMix, Trim};
 use crate::i18n::{t, tf};
 use crate::library::{Clip, format_timecode};
@@ -193,6 +200,8 @@ struct Editor {
     selected_censor: Option<usize>,
     /// True while dragging/resizing the crop rectangle.
     crop_editing: bool,
+    /// The shape the crop keeps, as width and height. `None` is free.
+    crop_shape: Option<(u32, u32)>,
     /// Active drag inside the video effects overlay.
     effects_drag: Option<effects::EffectsDrag>,
     /// Hex color text input for Color/Tape censor styles.
@@ -246,6 +255,14 @@ pub struct Stage {
     starred: bool,
     /// Star toggles on this clip: a new count replays the star pop.
     star_pops: usize,
+    /// 1 after a step to the next clip, -1 after one back, else 0: the new
+    /// title comes from that side.
+    step: f32,
+    /// The crop the picture shows now, on its way to `preview_crop`.
+    crop_now: Option<CropRect>,
+    /// The height of the row of the censor boxes now, on its way to
+    /// `censor_lane_h`.
+    lane_now: Pixels,
     has_prev: bool,
     has_next: bool,
     default_muted: Vec<String>,
@@ -295,6 +312,8 @@ pub struct Stage {
     /// row, as last drawn. Neither depends on the shape of the clip.
     chrome: Rc<Cell<Option<Size<Pixels>>>>,
     transport_h: Rc<Cell<Option<Pixels>>>,
+    /// The speed menu in the player bar shows.
+    speed_open: bool,
     bench: Option<Bench>,
     cache_dir: PathBuf,
     socket: PathBuf,
@@ -370,6 +389,9 @@ impl Stage {
             clip: None,
             starred: false,
             star_pops: 0,
+            step: 0.0,
+            crop_now: None,
+            lane_now: Pixels::ZERO,
             has_prev: false,
             has_next: false,
             default_muted: Vec::new(),
@@ -403,11 +425,12 @@ impl Stage {
             sound: true,
             chrome: Rc::default(),
             transport_h: Rc::default(),
+            speed_open: false,
             bench: None,
             cache_dir,
             socket,
             editor: None,
-            two_pass: false,
+            two_pass: true,
             strip_bounds: Rc::default(),
             handle_hover: None,
             segment_hover: None,
@@ -577,6 +600,14 @@ impl Stage {
             .map_or(1.0, |p| (f32::from(*p) / 100.0).clamp(0.0, MAX_GAIN))
     }
 
+    /// The mix of the track `title` in a newly opened clip.
+    fn default_mix(&self, title: &str) -> TrackMix {
+        TrackMix {
+            muted: self.is_default_muted(title),
+            gain: self.default_gain(title),
+        }
+    }
+
     pub(super) fn is_default_muted(&self, title: &str) -> bool {
         let lower = title.trim().to_lowercase();
         !lower.is_empty()
@@ -676,7 +707,7 @@ impl Stage {
             self.hide_snack(cx);
             true
         } else {
-            false
+            self.end_crop_editing(cx)
         };
         cx.notify();
         done
@@ -720,8 +751,55 @@ impl Stage {
             width: Pixels::ZERO,
             height: size::TOP_BAR.to_pixels(rem) + size::HAIRLINE,
         });
-        let transport = (self.transport_h.get()).unwrap_or(size::BAR.to_pixels(rem));
+        let transport =
+            (self.transport_h.get()).unwrap_or(size::BAR.to_pixels(rem)) + self.lane_now;
         share_room(window.viewport_size() - chrome, transport, self.aspect, rem)
+    }
+
+    /// The crop of the picture and the room for the censor boxes glide to a
+    /// new value. While the pointer drags, the crop follows at once.
+    fn glide_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let seq = self.editor_seq as usize;
+        let held = (self.editor.as_ref()).is_some_and(|e| e.effects_drag.is_some());
+        let to = self.preview_crop().unwrap_or(CropRect {
+            x: 0.0,
+            y: 0.0,
+            w: 1.0,
+            h: 1.0,
+        });
+        let at = glide(
+            ("crop-now", seq),
+            &[to.x, to.y, to.w, to.h],
+            held,
+            window,
+            cx,
+        );
+        self.crop_now = Some(CropRect {
+            x: at[0],
+            y: at[1],
+            w: at[2],
+            h: at[3],
+        })
+        .filter(|c| !c.is_full_frame());
+        let lane = f32::from(self.censor_lane_h(window.rem_size()));
+        self.lane_now = gpui_kit::px(glide(("lane-now", seq), &[lane], false, window, cx)[0]);
+    }
+
+    /// The app stepped to the clip next to the last one.
+    pub fn stepped(&mut self, next: bool) {
+        self.step = if next { 1.0 } else { -1.0 };
+    }
+
+    /// Text of the new clip comes from the side of the step.
+    fn step_in<E>(&self, el: E, id: &'static str, cx: &App) -> AnyElement
+    where
+        E: IntoElement + Styled + 'static,
+    {
+        if self.step == 0.0 {
+            return el.into_any_element();
+        }
+        let from = gpui_kit::point(size::STEP_SHIFT * self.step, gpui_kit::px(0.));
+        enter_from(el, (id, self.editor_seq as usize), from, cx.reduce_motion())
     }
 
     /// Keep what `read` measures in `cell`, and draw again when it changed.
@@ -780,9 +858,20 @@ impl Stage {
                     .size_full(),
             )
             .child(self.live_view(LivePart::Picture))
-            .when(!self.fullscreen, |el| {
-                el.child(self.render_picture_effects(look, cx))
-            })
+            // The first picture fades in: a cover over it fades out.
+            .child(Eased::new(
+                "picture-cover",
+                self.current.is_none(),
+                move |t| match t {
+                    0.0 => div().absolute().into_any_element(),
+                    t => div()
+                        .absolute()
+                        .inset_0()
+                        .bg(free.opacity(t))
+                        .into_any_element(),
+                },
+            ))
+            .child(self.render_picture_effects(look, cx))
             .when(opening_long, |el| {
                 el.child(reveal(
                     div()
@@ -994,6 +1083,9 @@ struct Screen {
     /// Old textures and their age in ticks, removed after they left the
     /// screen.
     retired: Vec<(Retired, u8)>,
+    /// The blurred pixels of each blur box on screen, and what they show.
+    blurs: Vec<(DynamicTexture, Size<DevicePixels>)>,
+    blurred: Option<(Arc<Picture>, Vec<CensorRegion>)>,
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     gpu: Option<crate::video_gpu::Target>,
 }
@@ -1069,6 +1161,95 @@ impl Screen {
                 }
             }
         }
+    }
+
+    /// Paint the blur boxes over the picture, as an export makes them. They
+    /// are made again only for a new picture or a moved box.
+    fn paint_blurs(
+        &mut self,
+        picture: &Arc<Picture>,
+        boxes: Vec<CensorRegion>,
+        (shown, whole): (Bounds<Pixels>, Bounds<Pixels>),
+        window: &mut Window,
+    ) {
+        if boxes.is_empty() {
+            self.blurred = None;
+            let old = self.blurs.drain(..);
+            self.retired.extend(old.map(|(t, _)| (Retired::Bgra(t), 0)));
+            return;
+        }
+        let same =
+            (self.blurred.as_ref()).is_some_and(|(p, b)| Arc::ptr_eq(p, picture) && *b == boxes);
+        if !same {
+            let copy;
+            let pixels: &[u8] = match &picture.data {
+                PictureData::Bgra(bgra) => bgra,
+                #[cfg(any(target_os = "linux", target_os = "windows"))]
+                PictureData::Gpu(frame) => match frame.download() {
+                    Ok(bgra) => {
+                        copy = bgra;
+                        &copy
+                    }
+                    Err(e) => {
+                        log::warn!("blur preview: {}", e.0);
+                        return;
+                    }
+                },
+            };
+            let frame = (picture.width, picture.height);
+            let row = picture.width as usize * 4;
+            let mut old = std::mem::take(&mut self.blurs).into_iter();
+            for region in &boxes {
+                let Some((small, w, h)) = nyxov_encode::blurred_small(pixels, row, frame, region)
+                else {
+                    continue;
+                };
+                let size = Size {
+                    width: DevicePixels(w as i32),
+                    height: DevicePixels(h as i32),
+                };
+                let all = Bounds {
+                    origin: Point::default(),
+                    size,
+                };
+                let texture = match old.next() {
+                    Some((t, s)) if s == size => window
+                        .update_dynamic_texture(t, all, &small, w * 4)
+                        .map(|()| t),
+                    other => {
+                        self.retired
+                            .extend(other.map(|(t, _)| (Retired::Bgra(t), 0)));
+                        window.create_dynamic_texture(size, &small, w * 4)
+                    }
+                };
+                match texture {
+                    Ok(t) => self.blurs.push((t, size)),
+                    Err(e) => log::warn!("blur preview: {e:#}"),
+                }
+            }
+            self.retired.extend(old.map(|(t, _)| (Retired::Bgra(t), 0)));
+            self.blurred = Some((picture.clone(), boxes));
+        }
+        let Some((_, boxes)) = &self.blurred else {
+            return;
+        };
+        window.with_content_mask(Some(gpui_kit::ContentMask { bounds: shown }), |window| {
+            for (region, (texture, _)) in boxes.iter().zip(&self.blurs) {
+                let at = Bounds {
+                    origin: Point {
+                        x: whole.origin.x + whole.size.width * region.x,
+                        y: whole.origin.y + whole.size.height * region.y,
+                    },
+                    size: Size {
+                        width: whole.size.width * region.w,
+                        height: whole.size.height * region.h,
+                    },
+                };
+                if let Err(e) = window.paint_dynamic_texture(at, *texture) {
+                    log::warn!("blur preview paint: {e:#}");
+                }
+            }
+        });
     }
 
     /// Show a GPU picture without a copy through memory.
@@ -1148,6 +1329,9 @@ impl Screen {
 impl Drop for Screen {
     fn drop(&mut self) {
         self.retire();
+        let blurs = self.blurs.drain(..);
+        self.retired
+            .extend(blurs.map(|(t, _)| (Retired::Bgra(t), 0)));
         for (texture, _) in self.retired.drain(..) {
             match texture {
                 Retired::Bgra(texture) => texture.remove(),
@@ -1201,14 +1385,17 @@ impl Stage {
                     }
                     let picture = frame.picture.clone();
                     let screen = self.screen.clone();
-                    let crop = self.preview_crop();
+                    let crop = self.crop_now;
+                    let blurs = self.shown_blurs();
                     let shape = (self.info)
                         .map_or((picture.width, picture.height), |i| (i.width, i.height));
                     canvas(
                         |_, _, _| (),
                         move |bounds, (), window, _| {
                             let at = effects::placed(bounds, shape, crop);
-                            screen.borrow_mut().paint(&picture, at, window);
+                            let mut screen = screen.borrow_mut();
+                            screen.paint(&picture, at, window);
+                            screen.paint_blurs(&picture, blurs, at, window);
                         },
                     )
                     .absolute()
@@ -1253,6 +1440,7 @@ impl Render for Stage {
             self.snap_to_unity(ix, window, cx);
         }
         self.sync_track_sliders(window, cx);
+        self.glide_layout(window, cx);
         let look = *Look::global(cx);
         let has_clip = self.clip.is_some();
         let failed = match &self.phase {
@@ -1279,6 +1467,7 @@ impl Render for Stage {
                         .child(self.render_picture(&look, cx))
                         .child(self.render_overlay(&look, cx)),
                 )
+                .child(shade_out("stage-shade", self.dialog().is_some()))
                 .children(self.render_modal(&look, cx));
         }
         let (panel_w, wave_h) = self.shares(window);
@@ -1310,6 +1499,7 @@ impl Render for Stage {
                     .border_color(look.c(|p| p.border))
                     .child(self.render_inspector(&look, cx)),
             )
+            .child(shade_out("stage-shade", self.dialog().is_some()))
             .children(self.render_modal(&look, cx))
     }
 }

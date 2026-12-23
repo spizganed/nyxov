@@ -24,6 +24,26 @@ impl Setup {
         cx.notify();
     }
 
+    /// Run `nyxov doctor fast` for the self-check card.
+    pub(super) fn run_selfcheck(&mut self, cx: &mut Context<Self>) {
+        self.selfcheck = Diagnostics::Running;
+        self.selfcheck_task = Some(cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async { crate::daemon::run_selfcheck() })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.selfcheck = match result {
+                    Ok(out) => Diagnostics::Ready(out),
+                    Err(e) => Diagnostics::Failed(e),
+                };
+                this.selfcheck_task = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
     /// Run the full report in the background, then copy it (`save` false)
     /// or write it to `nyxov-report-<date>.txt` next to the clips (or in
     /// Downloads when that folder is missing).

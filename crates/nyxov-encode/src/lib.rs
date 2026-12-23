@@ -9,6 +9,7 @@ pub mod buffer;
 pub mod edit;
 pub mod effects;
 pub mod encoder;
+pub mod filecheck;
 pub mod frame;
 pub mod gpu;
 pub mod hwdec;
@@ -34,7 +35,7 @@ pub use edit::{
 };
 pub use effects::{
     CensorRegion, CensorStyle, CropRect, DEFAULT_TAPE_RGB, MAX_SPEED, MIN_SPEED, VideoEffects,
-    apply_censors_rgba, crop_rgba,
+    apply_censors_rgba, blurred_small, crop_rgba,
 };
 pub use encoder::{Encoder, apply_nvenc_overrides};
 pub use frame::{
@@ -46,7 +47,7 @@ pub use mux::{
     Container, RemuxOptions, StreamWriter, merge, mute_tracks, remux, save, save_mkv, save_tagged,
     stream_title, trim,
 };
-pub use probe::{forget_cached, probe, probe_cached, select_gpu};
+pub use probe::{forget_cached, probe, probe_cached, select_gpu, select_gpu_patiently};
 
 /// Open a media file for reading. Only the `file` protocol is allowed, so a
 /// crafted playlist or container cannot make FFmpeg read other files over

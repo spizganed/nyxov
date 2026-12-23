@@ -1,5 +1,5 @@
-//! The settings page (spec section 5): a sidebar of five tabs, a header
-//! with Reset category, the cards of the tab and, on the three daemon
+//! The settings page (spec section 5): a sidebar of seven tabs, a header
+//! with Reset category, the cards of the tab and, on the daemon
 //! tabs, the bar of unsaved `config.toml` changes. App & Appearance writes
 //! `ui.toml` at once; System & About holds actions.
 
@@ -9,36 +9,39 @@ mod audio;
 mod diagnostics;
 mod recording;
 
+use crate::ui::button::Button;
 use gpui_kit::TestSupportExt;
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::collapsible::Collapsible;
+use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Context, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    Role, SharedString, StatefulInteractiveElement, Styled, div,
+    Role, SharedString, StatefulInteractiveElement, Styled, Window, div, point, px,
+    transparent_black,
 };
 use nyxov_core::ipc::{DirectCapture, PortalReason};
 use nyxov_core::profile::Vendor;
 use nyxov_core::{AudioPreset, BufferStorage, CaptureMode, Config};
 
 use super::{Confirm, Diagnostics, HotkeyField, KeyTarget, Num, Setup, SetupEvent, Sources};
-use crate::assets::{BRAND_GITHUB, BRAND_KOFI, Lucide, VOLUME_ON};
+use crate::assets::{BRAND_GITHUB, BRAND_KOFI, Lucide, TRASH, VOLUME_ON};
 use crate::i18n::{Language, t, tf};
 use crate::prefs::{CloseAction, Prefs};
 use crate::setup::{self, BUFFER_CHOICES, Category, FPS_CHOICES, Quality};
 use crate::tokens::{self, ACCENTS, Look, ThemeName, UiScale, size, space, text};
 use crate::ui::stage::reveal;
 use crate::ui::widgets::{
-    Eased, Segment, command_box, control, dialog_first, error_line, keycap, modal, note, segmented,
-    setting_block, setting_row, switch,
+    Eased, Segment, command_box, control, dialog_first, enter, enter_from, error_line, keycap,
+    marked, modal, note, segmented, setting_block, setting_row, setting_row_open, shown, switch,
 };
 use crate::ui::{FAQ, FAQ_ENCODER, SHORTCUTS, SITE};
 use crate::update::{self, UpdateMode, UpdateState};
 
-const RELEASES: &str = "https://github.com/spizganed/nyxov/releases";
+const SOURCE: &str = "https://github.com/spizganed/nyxov";
+const LATEST: &str = "https://github.com/spizganed/nyxov/releases/latest";
 const KOFI: &str = "https://ko-fi.com/spizganed";
 
 /// How many characters of the release notes the page shows.
@@ -72,25 +75,64 @@ fn strip_markdown_fences(raw: &str) -> &str {
     inner.trim_end_matches(['\r', '\n'])
 }
 
-/// A settings card: a panel with its title inside, then the rows.
-fn card(id: &'static str, title: &'static str, rows: Vec<AnyElement>, look: &Look) -> AnyElement {
+/// A settings card: a panel with its icon and title inside, then the rows.
+fn card(
+    id: &'static str,
+    icon: impl Into<Icon>,
+    title: &'static str,
+    rows: Vec<AnyElement>,
+    look: &Look,
+) -> AnyElement {
+    card_with_sign(id, icon, title, None, rows, look)
+}
+
+/// A card with a warning sign at the right of its title.
+fn card_with_sign(
+    id: &'static str,
+    icon: impl Into<Icon>,
+    title: &'static str,
+    sign: Option<AnyElement>,
+    rows: Vec<AnyElement>,
+    look: &Look,
+) -> AnyElement {
     v_flex()
         .id(id)
         .w_full()
-        .gap(space::MD)
+        .gap(space::SM)
         .p(space::LG)
         .bg(look.c(|p| p.panel))
         .border_1()
         .border_color(look.c(|p| p.border))
         .rounded(size::RADIUS_LG)
         .child(
-            div()
-                .text_size(text::TITLE)
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(look.c(|p| p.text))
-                .child(title),
+            h_flex()
+                .gap(space::SM)
+                .pb(space::XS)
+                .child(
+                    h_flex()
+                        .size(size::CARD_ICON)
+                        .flex_shrink_0()
+                        .justify_center()
+                        .rounded(size::RADIUS)
+                        .bg(look.accent().opacity(0.14))
+                        .child(icon.into().text_color(look.accent())),
+                )
+                .child(
+                    div()
+                        .text_size(text::TITLE)
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(look.c(|p| p.text))
+                        .child(title),
+                )
+                .children(sign.map(|sign| div().ml_auto().child(sign))),
         )
-        .children(rows)
+        .children(rows.into_iter().flat_map(|row| {
+            let line = div()
+                .w_full()
+                .h(size::HAIRLINE)
+                .bg(look.c(|p| p.border).opacity(0.45));
+            [line.into_any_element(), row]
+        }))
         .test_support()
         .into_any_element()
 }
@@ -108,14 +150,14 @@ impl Setup {
         Button::new(id)
             .ghost()
             .small()
+            .icon(Icon::new(Lucide::CircleQuestionMark))
             .label(t("More"))
+            .text_color(Look::global(cx).c(|p| p.text_muted))
             .tooltip(url)
             .on_click(cx.listener(move |_, _, _, cx| cx.open_url(url)))
     }
 
     // Audio.
-
-    // Clips & Hotkeys.
 
     // App & Appearance. These write `ui.toml` at once.
 
@@ -134,7 +176,7 @@ impl Setup {
             ),
             Confirm::ResetAll => (
                 t("Reset all settings?"),
-                t("Every setting goes back to its default and the daemon restarts. Your clips and the clip folder stay.").into_any_element(),
+                t("Every setting goes back to its default and the recorder restarts. Your clips and the clip folder stay.").into_any_element(),
                 t("Reset all"),
             ),
             Confirm::Uninstall(image) => {
@@ -206,49 +248,65 @@ impl Setup {
 
     // The page.
 
+    /// Which cards of `category` go to the right when there are two columns.
+    fn right_cards(category: Category) -> &'static [usize] {
+        match category {
+            Category::Audio => &[1, 2],
+            Category::Capture => &[1, 3],
+            _ => &[1],
+        }
+    }
+
     /// The cards of `category`, top to bottom.
-    fn sections(&self, category: Category, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn sections(
+        &self,
+        category: Category,
+        wide: bool,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         match category {
             Category::Capture => vec![
                 card(
                     "source-card",
+                    Lucide::Monitor,
                     t("Capture Source"),
                     self.capture_rows(look, cx),
                     look,
                 ),
                 card(
                     "replay-card",
+                    Lucide::Rewind,
                     t("Replay & Quality"),
                     self.recording_rows(look, cx),
                     look,
                 ),
                 card(
                     "gpu-card",
-                    t("Graphics card (GPU)"),
+                    Lucide::Cpu,
+                    t("Graphics Card (GPU)"),
                     self.gpu_rows(look, cx),
                     look,
                 ),
                 card(
-                    "troubleshooting-card",
-                    t("Troubleshooting"),
-                    self.troubleshooting_rows(look, cx),
+                    "advanced-card",
+                    Lucide::SlidersHorizontal,
+                    t("Advanced video settings"),
+                    self.recording_advanced(look, cx),
                     look,
                 ),
             ],
             Category::Audio => vec![
                 card(
                     "tracks-card",
+                    Lucide::AudioLines,
                     t("Audio Tracks"),
-                    vec![
-                        self.audio_preset_row(look, cx),
-                        self.split_row(look, cx),
-                        self.playing_now(look, cx),
-                        self.exclude_apps_row(look, cx),
-                    ],
+                    vec![self.audio_preset_row(look, cx), self.split_row(look, cx)],
                     look,
                 ),
                 card(
                     "input-card",
+                    Lucide::Mic,
                     t("Microphone"),
                     vec![
                         self.record_mic_row(look, cx),
@@ -257,22 +315,66 @@ impl Setup {
                     ],
                     look,
                 ),
-            ],
-            Category::Clips => vec![
                 card(
+                    "apps-card",
+                    Lucide::Headset,
+                    t("Apps"),
+                    vec![self.playing_now(look, cx), self.exclude_apps_row(look, cx)],
+                    look,
+                ),
+            ],
+            Category::Clips => {
+                let mut cards = vec![card(
                     "clips-card",
+                    Lucide::HardDrive,
                     t("Clips & Storage"),
                     self.clips_rows(look, cx),
                     look,
-                ),
+                )];
+                if self.can_auto_delete() {
+                    let rows = self.auto_delete_rows(look, cx).into();
+                    let icon = Icon::empty().path(TRASH);
+                    cards.push(card(
+                        "cleanup-card",
+                        icon,
+                        t("Delete old clips"),
+                        rows,
+                        look,
+                    ));
+                }
+                cards
+            }
+            Category::Hotkeys => vec![
                 card(
                     "hotkeys-card",
-                    t("Global Hotkeys & App Shortcuts"),
-                    vec![self.hotkey_columns(look, cx)],
+                    Lucide::Keyboard,
+                    t("Global Shortcuts"),
+                    self.global_keys(look, cx),
+                    look,
+                ),
+                card(
+                    "app-keys-card",
+                    Lucide::Command,
+                    t("In-App Shortcuts"),
+                    self.app_keys(if wide { 1 } else { 2 }, look, cx),
+                    look,
+                ),
+            ],
+            Category::Notify => vec![
+                card(
+                    "notify-card",
+                    Lucide::BellRing,
+                    t("Notifications"),
+                    {
+                        let mut rows = self.notify_rows(look, cx);
+                        rows.extend(self.overlay_rows(look, cx));
+                        rows
+                    },
                     look,
                 ),
                 card(
                     "sounds-card",
+                    Icon::empty().path(VOLUME_ON),
                     t("Sound Cues"),
                     vec![self.sound_row(look, cx), self.key_cue_row(look, cx)],
                     look,
@@ -281,36 +383,72 @@ impl Setup {
             Category::App => vec![
                 card(
                     "look-card",
+                    Lucide::Palette,
                     t("Theme & Accent"),
                     self.app_rows(look, cx),
                     look,
                 ),
                 card(
                     "startup-card",
+                    Lucide::Power,
                     t("Startup & Window"),
                     self.startup_rows(look, cx),
+                    look,
+                ),
+            ],
+            Category::Troubleshooting => vec![
+                card(
+                    "selfcheck-card",
+                    Lucide::HeartPulse,
+                    t("Self-check"),
+                    self.selfcheck_rows(look, cx),
+                    look,
+                ),
+                card(
+                    "diagnostics-card",
+                    Lucide::ClipboardList,
+                    t("System report"),
+                    self.diagnostics_rows(look, cx),
+                    look,
+                ),
+                card_with_sign(
+                    "debug-card",
+                    Lucide::Bug,
+                    t("Debug options"),
+                    self.notice_el(
+                        "debug-troubleshooting",
+                        t("For bug reports. Can make recording slower or fail."),
+                        look,
+                        cx,
+                    ),
+                    self.debug_rows(look, cx),
                     look,
                 ),
             ],
             Category::System => {
                 let mut cards = vec![
                     card(
-                        "diagnostics-card",
-                        t("Diagnostics & Maintenance"),
-                        self.diagnostics_rows(look, cx),
+                        "about-card",
+                        Lucide::Info,
+                        t("About Nyxov"),
+                        self.about_rows(look, cx),
                         look,
                     ),
                     card(
-                        "about-card",
-                        t("About Nyxov"),
-                        self.about_rows(look, cx),
+                        "maintenance-card",
+                        Lucide::Wrench,
+                        t("Maintenance"),
+                        self.maintenance_rows(look, cx),
                         look,
                     ),
                 ];
                 // Flatpak updates the app: no update check there.
                 if self.opts.install != update::InstallKind::Flatpak {
                     let rows = vec![self.update_status(look, cx), self.update_mode_row(look, cx)];
-                    cards.insert(0, card("updates-card", t("Updates"), rows, look));
+                    cards.insert(
+                        1,
+                        card("updates-card", Lucide::RefreshCw, t("Updates"), rows, look),
+                    );
                 }
                 cards
             }
@@ -321,8 +459,11 @@ impl Setup {
         match category {
             Category::Capture => Icon::new(Lucide::Video),
             Category::Audio => Icon::empty().path(VOLUME_ON),
-            Category::Clips => Icon::new(Lucide::Scissors),
+            Category::Clips => Icon::new(Lucide::HardDrive),
+            Category::Hotkeys => Icon::new(Lucide::Keyboard),
+            Category::Notify => Icon::new(Lucide::BellRing),
             Category::App => Icon::new(IconName::Palette),
+            Category::Troubleshooting => Icon::new(Lucide::HeartPulse),
             Category::System => Icon::new(IconName::Info),
         }
     }
@@ -331,10 +472,9 @@ impl Setup {
     fn category_is_default(&self, category: Category, look: &Look) -> bool {
         match category {
             Category::App => self.app_is_default(look),
-            Category::Clips => {
-                self.shortcuts.is_empty()
-                    && !self.review_clips
-                    && setup::is_recommended(category, &self.draft)
+            Category::Clips => !self.review_clips && setup::is_recommended(category, &self.draft),
+            Category::Hotkeys => {
+                self.shortcuts.is_empty() && setup::is_recommended(category, &self.draft)
             }
             c => setup::is_recommended(c, &self.draft),
         }
@@ -344,73 +484,68 @@ impl Setup {
         &mut self,
         category: Category,
         look: &Look,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        // The doctor box runs on the first open of System & About.
-        if category == Category::System
+        // The doctor box runs on the first open of its page.
+        if category == Category::Troubleshooting
             && self.opts.background
             && self.diagnostics == Diagnostics::Idle
         {
             self.run_diagnostics(cx);
         }
+        let nav_items = Category::ALL.iter().enumerate().map(|(ix, c)| {
+            let (c, look) = (*c, *look);
+            let selected = c == category;
+            let button = Button::new(("settings-category", ix))
+                .ghost()
+                .w_full()
+                .h(size::TARGET)
+                .rounded(size::RADIUS)
+                .selected(selected)
+                .bg(transparent_black())
+                .on_click(
+                    cx.listener(move |this, _, _, cx| this.set_mode(super::Mode::Settings(c), cx)),
+                );
+            Eased::new(("settings-category-ease", ix), selected, move |t| {
+                let fg = Look::mix(look.c(|p| p.text_muted), look.c(|p| p.text), t);
+                button
+                    .text_color(fg)
+                    // The Button centres its label. A child that fills the
+                    // button keeps the text at the leading edge.
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .gap(space::SM)
+                            .px(space::SM)
+                            .child(Self::nav_icon(c).small().text_color(fg))
+                            .child(c.label()),
+                    )
+                    .into_any_element()
+            })
+            .into_any_element()
+        });
+        // The highlight glides to the picked tab.
+        let nav_mark = div().rounded(size::RADIUS).bg(look.c(|p| p.selected));
         let nav = v_flex()
-            .id("settings-nav")
             .flex_shrink_0()
             .w(size::SETTINGS_NAV)
             .h_full()
             .py(space::SM)
+            .px(space::XS)
+            .gap(space::XXS)
             .bg(look.c(|p| p.panel))
             .border_r_1()
-            .border_color(look.c(|p| p.border))
-            .children(Category::ALL.iter().enumerate().map(|(ix, c)| {
-                let selected = *c == category;
-                let look = *look;
-                let c = *c;
-                let button = Button::new(("settings-category", ix))
-                    .ghost()
-                    .w_full()
-                    .h(size::TARGET)
-                    .selected(selected)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.set_mode(super::Mode::Settings(c), cx)
-                    }));
-                // The highlight, the text colour and the accent bar ease
-                // between tabs.
-                Eased::new(("settings-category-ease", ix), selected, move |t| {
-                    let fg = Look::mix(look.c(|p| p.text_muted), look.c(|p| p.text), t);
-                    div()
-                        .relative()
-                        .w_full()
-                        .child(
-                            button
-                                .rounded_none()
-                                .bg(Look::mix(look.c(|p| p.panel), look.c(|p| p.selected), t))
-                                .text_color(fg)
-                                // The Button centres its label. A child that
-                                // fills the button keeps the text at the
-                                // leading edge.
-                                .child(
-                                    h_flex()
-                                        .flex_1()
-                                        .gap(space::SM)
-                                        .px(space::SM)
-                                        .child(Self::nav_icon(c).small().text_color(fg))
-                                        .child(c.label()),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .top_0()
-                                .bottom_0()
-                                .w(size::NAV_ACCENT)
-                                .bg(look.accent())
-                                .opacity(t),
-                        )
-                        .into_any_element()
-                })
-            }));
+            .border_color(look.c(|p| p.border));
+        let picked = Category::ALL.iter().position(|c| *c == category);
+        let nav = marked(
+            nav,
+            "settings-nav",
+            picked,
+            nav_mark,
+            nav_items.collect::<Vec<_>>(),
+        )
+        .id("settings-nav");
         let reset = (category != Category::System).then(|| {
             Button::new("reset-category")
                 .ghost()
@@ -440,13 +575,36 @@ impl Setup {
                     .child(category.label()),
             )
             .children(reset);
-        let page = v_flex()
+        let rem = window.rem_size();
+        let room = window.viewport_size().width - size::SETTINGS_NAV.to_pixels(rem);
+        let wide = room >= size::SETTINGS_TWO_W.to_pixels(rem);
+        let cards = self.sections(category, wide, look, cx);
+        let page = div()
             .id(("settings-page", category as usize))
             .w_full()
-            .max_w(size::SETTINGS_W)
             .mx_auto()
-            .gap(space::LG)
-            .children(self.sections(category, look, cx))
+            .map(|el| {
+                if !wide {
+                    let column = v_flex().gap(space::LG).children(cards);
+                    return el.max_w(size::SETTINGS_W).child(column);
+                }
+                let (mut left, mut right) = (Vec::new(), Vec::new());
+                for (ix, card) in cards.into_iter().enumerate() {
+                    if Self::right_cards(category).contains(&ix) {
+                        right.push(card);
+                    } else {
+                        left.push(card);
+                    }
+                }
+                let column = |cards| v_flex().flex_1().min_w_0().gap(space::LG).children(cards);
+                el.max_w(size::SETTINGS_WIDE_W).child(
+                    h_flex()
+                        .items_start()
+                        .gap(space::LG)
+                        .child(column(left))
+                        .child(column(right)),
+                )
+            })
             .test_support();
         let content = div()
             .id("settings-content")
@@ -455,7 +613,14 @@ impl Setup {
             .overflow_y_scroll()
             .px(space::XXL)
             .py(space::XL)
-            .child(reveal(page, ("settings-reveal", self.page_seq), cx))
+            .child(match self.page_seq {
+                0 => page.into_any_element(),
+                seq => {
+                    let side = if self.page_back { -1.0 } else { 1.0 };
+                    let from = point(px(0.), size::STEP_SHIFT * side);
+                    enter_from(page, ("settings-page-in", seq), from, cx.reduce_motion())
+                }
+            })
             .test_support();
         h_flex()
             .id("settings")
@@ -471,7 +636,7 @@ impl Setup {
                     .h_full()
                     .child(header)
                     .child(content)
-                    .children(self.save_bar(category, look, cx)),
+                    .child(self.save_bar(category, look, cx)),
             )
             .children(self.confirm_dialog(look, cx))
             .test_support()
@@ -484,57 +649,58 @@ impl Setup {
         category: Category,
         look: &Look,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> impl IntoElement {
         // An error shows on every tab: "Reset all" is on one without daemon values.
-        if self.save_error.is_none() && !(category.in_config() && self.is_dirty()) {
-            return None;
-        }
+        let on = self.save_error.is_some() || (category.in_config() && self.is_dirty());
         let (status, color): (SharedString, _) = match &self.save_error {
             Some(e) => (e.clone().into(), look.c(|p| p.danger_text)),
-            None => (t("Unsaved daemon changes").into(), look.c(|p| p.text_muted)),
+            None => (
+                t("Unsaved recorder changes").into(),
+                look.c(|p| p.text_muted),
+            ),
         };
-        Some(
-            h_flex()
-                .id("settings-footer")
-                .flex_shrink_0()
-                .w_full()
-                .px(space::XL)
-                .py(space::SM)
-                .gap(space::MD)
-                .bg(look.c(|p| p.panel))
-                .border_t_1()
-                .border_color(look.c(|p| p.border))
-                .child(
-                    div()
-                        .id("settings-status")
-                        .flex_1()
-                        .min_w_0()
-                        .text_size(text::BODY)
-                        .text_color(color)
-                        .child(status)
-                        .test_support(),
-                )
-                .child(
-                    Button::new("settings-discard")
-                        .outline()
-                        .label(t("Discard"))
-                        .tooltip(t("Drop the unsaved changes"))
-                        .on_click(cx.listener(|this, _, _, cx| this.discard(cx))),
-                )
-                .child(
-                    Button::new("settings-save")
-                        .primary()
-                        .label(if self.restarts_daemon() {
-                            t("Save & Restart Daemon (Ctrl+S)")
-                        } else {
-                            t("Save (Ctrl+S)")
-                        })
-                        .tooltip(t("Write config.toml"))
-                        .on_click(cx.listener(|this, _, _, cx| this.save(false, cx))),
-                )
-                .test_support()
-                .into_any_element(),
-        )
+        let bar = h_flex()
+            .id("settings-footer")
+            .flex_shrink_0()
+            .w_full()
+            .px(space::XL)
+            .py(space::SM)
+            .gap(space::MD)
+            .bg(look.c(|p| p.panel))
+            .border_t_1()
+            .border_color(look.c(|p| p.border))
+            .child(
+                div()
+                    .id("settings-status")
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(text::BODY)
+                    .text_color(color)
+                    .child(status)
+                    .test_support(),
+            )
+            .child(
+                Button::new("settings-discard")
+                    .outline()
+                    .label(t("Discard"))
+                    .tooltip(t("Drop the unsaved changes"))
+                    .on_click(cx.listener(|this, _, _, cx| this.discard(cx))),
+            )
+            .child(
+                Button::new("settings-save")
+                    .primary()
+                    .label(if self.restarts_daemon() {
+                        t("Save & Restart (Ctrl+S)")
+                    } else {
+                        t("Save (Ctrl+S)")
+                    })
+                    .tooltip(t("Save settings"))
+                    .on_click(cx.listener(|this, _, _, cx| this.save(false, cx))),
+            )
+            .test_support();
+        // The room for the bar grows with it.
+        let bar = div().flex_shrink_0().w_full().child(bar);
+        shown("save-bar-shown", on, size::STEP_SHIFT, bar)
     }
 }
 

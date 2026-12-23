@@ -9,6 +9,16 @@ impl Setup {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let current = self.draft.audio_preset;
+        // What each preset records, as icons.
+        let icons = |preset| -> &'static [Lucide] {
+            match preset {
+                AudioPreset::Separate => &[Lucide::AudioLines, Lucide::Mic],
+                AudioPreset::GameDiscordMic => &[Lucide::Gamepad2, Lucide::Headset, Lucide::Mic],
+                AudioPreset::GameMic => &[Lucide::Gamepad2, Lucide::Mic],
+                AudioPreset::GameOnly => &[Lucide::Gamepad2],
+                AudioPreset::SingleTrack => &[Lucide::AudioWaveform],
+            }
+        };
         let presets = [
             (
                 AudioPreset::Separate,
@@ -36,28 +46,39 @@ impl Setup {
                 t("Everything mixed into a single audio track."),
             ),
         ];
+        let picked = presets.iter().position(|(p, ..)| *p == current);
         let options = presets
             .into_iter()
             .enumerate()
             .map(|(ix, (preset, title, desc))| {
                 let on = current == preset;
-                let el = v_flex().id(("audio-preset", ix));
+                let el = h_flex().id(("audio-preset", ix));
                 control(el, Role::RadioButton, title, on, look)
                     .w_full()
-                    .gap(space::XXS)
+                    .gap(space::MD)
                     .px(space::MD)
                     .py(space::SM)
                     .cursor_pointer()
-                    .bg(look.c(|p| p.canvas))
                     .border_1()
+                    // The picked row shows the mark behind it.
                     .border_color(if on {
-                        look.accent()
+                        transparent_black()
                     } else {
                         look.c(|p| p.border)
                     })
                     .rounded(size::RADIUS_LG)
+                    .child(h_flex().w(size::PRESET_ICONS_W).gap(space::XS).children(
+                        icons(preset).iter().map(|i| {
+                            Icon::new(*i).small().text_color(if on {
+                                look.accent()
+                            } else {
+                                look.c(|p| p.text_muted)
+                            })
+                        }),
+                    ))
                     .child(
                         div()
+                            .flex_shrink_0()
                             .text_size(text::BODY)
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(look.c(|p| p.text))
@@ -65,17 +86,20 @@ impl Setup {
                     )
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .text_size(text::DETAIL)
                             .text_color(look.c(|p| p.text_muted))
                             .child(desc),
                     )
                     .hover(|s| {
                         s.bg(if on {
-                            look.c(|p| p.canvas)
+                            transparent_black()
                         } else {
                             look.c(|p| p.hover)
                         })
                     })
+                    .tooltip(move |window, cx| Tooltip::new(desc).build(window, cx))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.edit(cx, |c| {
                             c.audio_preset = preset;
@@ -91,19 +115,22 @@ impl Setup {
                         });
                     }))
                     .test_support()
-            });
-        v_flex()
-            .w_full()
-            .gap(space::SM)
-            .child(
-                div()
-                    .text_size(text::DETAIL)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(look.c(|p| p.text))
-                    .child(t("Audio tracks")),
-            )
-            .child(v_flex().w_full().gap(space::XS).children(options))
-            .into_any_element()
+                    .into_any_element()
+            })
+            .collect::<Vec<_>>();
+        let mark = div()
+            .rounded(size::RADIUS_LG)
+            .border_1()
+            .border_color(look.accent())
+            .bg(look.c(|p| p.canvas));
+        marked(
+            v_flex().w_full().gap(space::XS),
+            "audio-presets",
+            picked,
+            mark,
+            options,
+        )
+        .into_any_element()
     }
 
     pub(in crate::ui::setup) fn record_mic_row(
@@ -114,7 +141,7 @@ impl Setup {
         let on = self.draft.record_mic;
         let default = Config::default().record_mic;
         setting_row(
-            t("Record microphone"),
+            (Lucide::Mic, t("Record microphone")),
             Some(t("Off: no Mic track and the microphone is not opened.").into()),
             self.with_revert(
                 switch("record-mic", t("Record microphone"), on)
@@ -141,7 +168,7 @@ impl Setup {
         let on = self.draft.mic_noise_suppression;
         let default = Config::default().mic_noise_suppression;
         setting_row(
-            t("Mic noise suppression"),
+            (Lucide::AudioWaveform, t("Mic noise suppression")),
             Some(t("Reduce background noise on the microphone (RNNoise).").into()),
             self.with_revert(
                 switch("mic-noise-suppression", t("Mic noise suppression"), on)
@@ -231,7 +258,7 @@ impl Setup {
                 .into_any_element(),
         };
         setting_block(
-            t("Microphone"),
+            (Lucide::Headset, t("Microphone")),
             // Windows has no public way to switch the default microphone.
             Some(if cfg!(windows) {
                 t("The Mic track records the Windows default microphone. Change it in the Windows sound settings.").into()

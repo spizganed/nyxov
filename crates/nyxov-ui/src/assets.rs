@@ -14,20 +14,19 @@ pub const VOLUME_ON: &str = "icons/volume-2.svg";
 pub const VOLUME_X: &str = "icons/volume-x.svg";
 /// Pencil: rename.
 pub const PENCIL: &str = "icons/pencil.svg";
-/// Up and down arrows: the sort of the library.
-pub const ARROW_UP_DOWN: &str = "icons/arrow-up-down.svg";
 /// Bin: move to the Trash.
 pub const TRASH: &str = "icons/trash.svg";
 
 gpui_kit::assets::icon_assets!(
     Extra,
     [
-        ArrowUpDown,
         Volume2,
         VolumeX,
         Pencil,
         Trash,
         Scissors,
+        Download,
+        Gauge,
         CircleStop,
         CircleDot,
         Power,
@@ -44,7 +43,72 @@ gpui_kit::assets::icon_assets!(
         Pin,
         Clipboard,
         Save,
-        Camera
+        Camera,
+        Rewind,
+        Wrench,
+        AudioLines,
+        AudioWaveform,
+        Keyboard,
+        Command,
+        BellRing,
+        HeartPulse,
+        Gamepad2,
+        Headset,
+        Mic,
+        HardDrive,
+        PictureInPicture2,
+        AppWindow,
+        Zap,
+        FastForward,
+        Lock,
+        Gauge,
+        Sparkles,
+        Rocket,
+        FilePlay,
+        SlidersHorizontal,
+        Hash,
+        Activity,
+        Timer,
+        Layers,
+        KeyRound,
+        Split,
+        FolderTree,
+        CalendarDays,
+        Database,
+        Clock,
+        Bookmark,
+        ArrowLeftToLine,
+        ArrowRightToLine,
+        ChevronsLeft,
+        ChevronsRight,
+        Move,
+        Music,
+        SunMoon,
+        Paintbrush,
+        ZoomIn,
+        Languages,
+        PanelTop,
+        ScrollText,
+        ListOrdered,
+        LayoutGrid,
+        Film,
+        CircleMinus,
+        ClipboardList,
+        Bug,
+        EyeOff,
+        Crop,
+        Droplets,
+        PaintBucket,
+        RectangleHorizontal,
+        CopyPlus,
+        Crosshair,
+        UnfoldHorizontal,
+        Scan,
+        Replace,
+        FilePlus,
+        ListFilter,
+        ArrowDownWideNarrow,
+        ArrowUpNarrowWide
     ]
 );
 
@@ -61,6 +125,23 @@ pub const BRAND_DISCORD: &str = "icons/brand-discord.svg";
 pub const BRAND_GITHUB: &str = "icons/brand-github.svg";
 pub const BRAND_KOFI: &str = "icons/brand-kofi.svg";
 
+/// The icon of an upload host: the favicon of its website, by its name.
+pub fn host_icon(name: &str) -> SharedString {
+    format!("icons/hosts/{}.png", name.replace('.', "").to_lowercase()).into()
+}
+
+fn host_png(path: &str) -> Option<&'static [u8]> {
+    Some(match path.strip_prefix("icons/hosts/")? {
+        "catbox.png" => include_bytes!("../assets/icons/hosts/catbox.png"),
+        "gofile.png" => include_bytes!("../assets/icons/hosts/gofile.png"),
+        "litterbox.png" => include_bytes!("../assets/icons/hosts/litterbox.png"),
+        "pomf.png" => include_bytes!("../assets/icons/hosts/pomf.png"),
+        "quax.png" => include_bytes!("../assets/icons/hosts/quax.png"),
+        "tmpfiles.png" => include_bytes!("../assets/icons/hosts/tmpfiles.png"),
+        _ => return None,
+    })
+}
+
 /// The asset source of the app: the `R` mark, the extra icons, then the
 /// gpui-kit icons.
 pub struct Assets;
@@ -76,7 +157,7 @@ impl AssetSource for Assets {
             BRAND_DISCORD => Some(include_bytes!("../assets/icons/brand-discord.svg")),
             BRAND_GITHUB => Some(include_bytes!("../assets/icons/brand-github.svg")),
             BRAND_KOFI => Some(include_bytes!("../assets/icons/brand-kofi.svg")),
-            _ => None,
+            _ => host_png(path),
         };
         if let Some(bytes) = brand {
             return Ok(Some(Cow::Borrowed(bytes)));
@@ -105,7 +186,6 @@ mod tests {
             VOLUME_X,
             PENCIL,
             TRASH,
-            ARROW_UP_DOWN,
             MONITOR,
             NYXOV_MARK,
             BRAND_DISCORD,
@@ -114,6 +194,10 @@ mod tests {
         ] {
             let bytes = Assets.load(path).unwrap().unwrap();
             assert!(bytes.starts_with(b"<svg"), "{path}");
+        }
+        for host in crate::ui::hosts(nyxov_cloud::Expiry::Hour1) {
+            let bytes = Assets.load(&host_icon(host.name())).unwrap().unwrap();
+            assert!(bytes.starts_with(b"\x89PNG"), "{host:?}");
         }
         for icon in [Lucide::Scissors, Lucide::CircleStop, Lucide::Power] {
             assert!(Assets.load(&icon.path()).unwrap().is_some(), "{icon:?}");

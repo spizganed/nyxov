@@ -45,13 +45,13 @@ Prefer a `.deb`, `.rpm` or Arch `PKGBUILD`? See the [install guide](docs/INSTALL
 
 In the `Nyxov` folder inside your Videos folder, named by date and time. The Nyxov window shows them all, and you can trim, shrink and share them there.
 
-To use another folder, change **Clip folder** in Settings > Clips & Hotkeys. On Windows the default follows your Videos folder, which OneDrive may move.
+To use another folder, change **Clip folder** in Settings > Clips & Storage. On Windows the default follows your Videos folder, which OneDrive may move.
 
 Each clip is also tagged with its game: the app that had the focus for most of the clip. The search box finds clips by it. On KDE and GNOME, Nyxov cannot see the focus of native Wayland windows. It goes by the sound there, and some clips get no game.
 
 ### Can Nyxov delete old clips for me?
 
-Yes, on Linux, if you turn it on: Settings > Clips & Hotkeys > **Delete old clips**. It is off by default, and not available on Windows or in the Flatpak.
+Yes, on Linux, if you turn it on: Settings > Clips & Storage > **Delete old clips**. It is off by default, and not available on Windows or in the Flatpak.
 
 Set an age, a total size, or both. Nyxov first shows how many clips would go. From then on it moves old clips to the Trash after each save, oldest first, at most 50 at a time.
 
@@ -71,7 +71,7 @@ Nyxov keeps up to 2 GB of the replay in RAM and moves the older part to your dri
 
 ### How do I change the keys?
 
-In Settings > Clips & Hotkeys. On Wayland your desktop owns the keys, so [the steps depend on your desktop](#how-do-i-set-the-save-key-on-my-desktop).
+In Settings > Hotkeys. On Wayland your desktop owns the keys, so [the steps depend on your desktop](#how-do-i-set-the-save-key-on-my-desktop).
 
 | Action | Default | On GNOME |
 | --- | --- | --- |
@@ -131,19 +131,19 @@ A clip is what just happened. A full recording is what happens from now on, unti
 
 - **Clip** (`Alt+F10`): saves the last minute, or whatever length you set.
 - **Full recording** (`Alt+F7`): press once to start, again to stop.
-- **Short clip**: set a **Short save key** and **Short clip length** in Settings > Clips & Hotkeys to save only the last seconds. The clip can come out a little longer. Tested on KDE, Windows and X11. KDE asks before it gives Nyxov a new key, and no Nyxov key works until you answer.
+- **Short clip**: set a **Short save key** and **Short clip length** in Settings > Hotkeys to save only the last seconds. The clip can come out a little longer. Tested on KDE, Windows and X11. KDE asks before it gives Nyxov a new key, and no Nyxov key works until you answer.
 
 In a terminal: `nyxov clip --last 30`.
 
 ### Can I mark a moment in a long recording?
 
-Yes. Set a **Marker key** in Settings > Clips & Hotkeys and press it during a full recording, or run `nyxov marker`. The editor shows a tick for each marker, and `N` and `Shift+N` jump to the next and the previous one. A saved edit has no markers. On Windows the NVIDIA App already uses `Alt+F9`, so pick another key.
+Yes. Set a **Marker key** in Settings > Hotkeys and press it during a full recording, or run `nyxov marker`. The editor shows a tick for each marker, and `N` and `Shift+N` jump to the next and the previous one. A saved edit has no markers. On Windows the NVIDIA App already uses `Alt+F9`, so pick another key.
 
 ### Why are clips MP4 and recordings MKV?
 
 MP4 plays almost everywhere, so it is good for sharing. MKV still plays if the PC crashes in the middle of a long recording.
 
-If you want clips as MKV too, change **File type (MP4 or MKV)** in Settings > Clips & Hotkeys. Full recordings are always MKV. Both keep your separate audio tracks.
+If you want clips as MKV too, change **File type** in Settings > Clips & Storage. Full recordings are always MKV. Both keep your separate audio tracks.
 
 ### Can I record only one game?
 
@@ -161,17 +161,17 @@ Because Wayland does not let apps read the screen without your permission. It is
 
 Nothing goes into your game: no injection, no hooks. You hear a short sound when a clip is saved.
 
-There is also a small note in a screen corner, off by default: **On-screen note** in Settings > Clips & Hotkeys. It says for about 2 seconds that a clip is saved, a recording starts or stops, or something failed. It is a window of Nyxov, not of the game, and takes no clicks and no focus.
+There is also a small note in a screen corner, off by default: **On-screen note** in Settings > Notifications. It says for about 2 seconds that a clip is saved, a recording starts or stops, or something failed. It is a window of Nyxov, not of the game, and takes no clicks and no focus.
 
 - **Windows 11:** the note is not in your clips. In CS2 it cost no measurable FPS ([numbers](docs/BENCHMARKS.md)).
 - **Linux:** the note is also in your clips. It works on KDE Plasma. Hyprland, Sway, COSMIC and X11 are not tested yet. GNOME on Wayland does not allow such windows.
 - **Exclusive full screen on Windows:** a game in this mode can cover the note. The sound still plays.
 
-There is also a notification for each saved clip, off by default: **Desktop notification on save** in Settings > Clips & Hotkeys (on Windows not tested yet). KDE [hides it while Nyxov records](KNOWN_ISSUES.md#linux). You can turn the sounds and the warnings off on the same page.
+There is also a notification for each saved clip, off by default: **Desktop notification on save** in Settings > Notifications (on Windows not tested yet). KDE [hides it while Nyxov records](KNOWN_ISSUES.md#linux). You can turn the sounds and the warnings off on the same page.
 
 ### Can I go through my new clips quickly?
 
-Yes. Turn on **Review new clips** in Settings > Clips & Hotkeys. The library then shows **Review** when there are new clips. It plays them one by one: Enter keeps a clip, B stars it, Del moves it to the Trash (Ctrl+Z brings it back).
+Yes. Turn on **Review new clips** in Settings > Clips & Storage. The library then shows **Review** when there are new clips. It plays them one by one: Enter keeps a clip, B stars it, Del moves it to the Trash (Ctrl+Z brings it back).
 
 ### Can Nyxov save clips on kills, or name clips after the game event?
 
@@ -213,12 +213,14 @@ It depends on what is on the screen. A calm menu makes a small file, an explosio
 
 ### How do I share a clip on Discord?
 
-Open the clip, shrink it with the **Discord 20 MB** preset, copy it and paste it into Discord.
+Point at the clip in the library, press the share button and pick **Fit into Discord (20 MB)**. Then paste it into Discord. In the editor, **Share** with **Shrink to Size** does the same.
+
+Do this for small clips too. It makes H.264 video with one sound track. The plain **Copy** gives you the recorded file: HEVC or AV1 with several sound tracks, which can freeze or stay silent in Discord. To record files that play in more places from the start, set **Video format (codec)** to **H.264** in Settings > Capture & Video.
 
 - **Other sizes:** 25, 50 or 500 MB (Nitro), or your own from 1 to 4000 MB.
-- **Formats:** MP4, MKV or WebM. MP4 plays in Discord, browsers and phones.
+- **Formats:** MP4, MKV or WebM. A shrunk MP4 plays in Discord, browsers and phones.
 - **Replace Original** swaps the clip for the shrunk file.
-- **Prefer a link?** Upload to Litterbox, Catbox or Gofile, no account needed.
+- **Prefer a link?** Upload to Litterbox, Catbox, Gofile, Pomf, qu.ax or tmpfiles.org, no account needed.
 
 From a terminal: `nyxov shrink clip.mkv --target 25`.
 
@@ -281,6 +283,7 @@ NVIDIA GTX 16 and RTX 20 or newer, AMD RX 5000 or newer, and Intel. We have test
 | Your card | What happens |
 | --- | --- |
 | **NVIDIA** GTX 16, RTX 20 and newer | Records on the GPU. RTX 2060 tested, the others should work (not tested yet) |
+| **NVIDIA** GTX 750, 900 and 10 | Should record on the GPU, at up to 1080p (not tested yet). The GT 1030 has no video encoder |
 | **AMD** RX 5000 and newer | Should record on the GPU (not tested yet). The RX 6400 and RX 6500 XT have no video encoder |
 | **Intel** with Quick Sync | Should record on the GPU (not tested yet) |
 | **Too old:** NVIDIA GTX 400 and 500, most GTX 600 and 700, AMD HD 6000 and older | Records on another GPU in your PC, or on the CPU |
@@ -288,7 +291,7 @@ NVIDIA GTX 16 and RTX 20 or newer, AMD RX 5000 or newer, and Intel. We have test
 
 Recording on the CPU can lower your FPS, and Nyxov shows a warning when it does that by itself.
 
-To choose yourself, use **Encoder** in Settings > Capture & Video: Auto, one of your GPUs, or the CPU. With two GPUs, Auto takes the one that drives your display (not tested yet).
+To choose yourself, use **Encoder** in Settings > Capture & Video: Auto, one of your GPUs, or the CPU. With two GPUs, Auto on Linux takes the one that drives your display. On Windows it takes the graphics card before the graphics chip of the processor (both not tested yet).
 
 Got an AMD or Intel card? [Your report](#how-do-i-report-a-bug) helps a lot.
 
@@ -318,7 +321,7 @@ Your clips stay on your PC unless you upload one yourself. Nyxov has no account,
 
 It goes online for two things only:
 
-- **Uploads you start,** to Litterbox, Catbox or Gofile. These are public link hosts that we do not run.
+- **Uploads you start,** to Litterbox, Catbox, Gofile, Pomf, qu.ax or tmpfiles.org. These are public link hosts that we do not run.
 - **The update check,** which asks GitHub for the latest release. Set it to **Off** in Settings > System & About > Updates if you do not want it.
 
 ### What is the license?
@@ -331,15 +334,15 @@ The downloads include our own build of FFmpeg, which is under the GPL. Its licen
 
 ### How do I report a bug?
 
-Open Settings > System & About, press **Copy report** and paste it into a [GitHub issue](https://github.com/spizganed/nyxov/issues). The report hides your home path and user name.
+Open Settings > Troubleshooting, press **Copy report** and paste it into a [GitHub issue](https://github.com/spizganed/nyxov/issues). The report hides your home path and user name.
 
-If the app does not open, run `nyxov doctor --report` in a terminal. It gives you the same report.
+If the app does not open, run `nyxov doctor report` in a terminal. It gives you the same report.
 
-If your clips are too large, look wrong or do not play, run `nyxov doctor --test` too and add its output (not tested yet on AMD and Intel). It records a short test picture with each video codec of your graphics card, checks the files and deletes them. It takes about a minute. It does not record your screen.
+If your clips are too large, look wrong or do not play, run `nyxov doctor` too and add its output (not tested yet on AMD and Intel). Start Nyxov first. The test saves a short clip and a short recording of your screen, shrinks one, checks the files and deletes them. Then it records a test picture with each video codec of your graphics card. It takes about a minute. Nothing leaves your PC. You may hear the save sound. While "Delete old clips" is on, the test saves no clip, because each new clip can move old ones to the Trash.
 
 If we ask for more detail (not tested yet on every system):
 
-1. Open Settings > Capture & Video > **Troubleshooting** and raise **Log detail**.
+1. Open Settings > **Troubleshooting** and raise **Log detail**.
 2. Make the problem happen again.
 3. Press **Copy debug report**.
 4. Reset the switches with the arrow next to each one. They can make recording slower or fail.

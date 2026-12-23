@@ -219,6 +219,13 @@ sway has no `GlobalShortcuts` portal. Add this to your sway config:
 bindsym Alt+F10 exec nyxov clip
 ```
 
+The portal of sway asks for the monitor at each start, unless `XDPW_PERSIST_MODE` is set for it (read from its source, not tested yet). Run `systemctl --user edit xdg-desktop-portal-wlr`, add these lines, then log out and in again:
+
+```ini
+[Service]
+Environment=XDPW_PERSIST_MODE=permanent
+```
+
 ### Other desktops
 
 Bind `nyxov clip` in the shortcut settings of your desktop.
@@ -233,7 +240,7 @@ Linux with Wayland only, off by default. Nyxov then takes the picture straight f
 
 1. Run `sudo nyxov setup-direct-capture` once. For the AppImage or the tarball, use the full path: `sudo ~/Downloads/nyxov-x86_64.AppImage setup-direct-capture`.
 2. Log out and in again, or restart the PC.
-3. Turn on **Settings > Capture > Direct capture** and save.
+3. Turn on **Settings > Capture & Video > Direct capture** and save.
 
 The setup copies the small helper `nyxov-kms` to `/usr/local/libexec/`, makes the group `nyxov`, adds you to it, and gives the copy the right `cap_sys_admin`. Only root can change the copy, and only the group can start it. Packages never do this by themselves.
 

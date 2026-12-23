@@ -9,8 +9,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::ui::button::Button;
 use gpui_kit::TestSupportExt;
-use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{IconName, Sizable, h_flex, v_flex};
 use gpui_kit::{
@@ -21,19 +22,31 @@ use nyxov_cloud::{CloudError, ShareHost};
 use nyxov_core::ipc::{Response, ShrinkEdit};
 use nyxov_encode::ExportOptions;
 
-use super::dialogs::Then;
+use super::dialogs::{How, Then};
 use super::{Load, Stage, StageEvent};
 use crate::daemon::{self, ShrinkCancel};
 use crate::edit::{self, DISCORD_MB, Format, SHRINK_MAX_MB, SHRINK_MIN_MB};
 use crate::i18n::{t, tf};
 use crate::library::format_size;
-use crate::tokens::{Look, Motion, PROGRESS_TICK, SNACK_HIDE, space, text};
-use crate::ui::widgets::Toast;
+use crate::tokens::{Look, Motion, PROGRESS_TICK, SNACK_HIDE, size, space, text};
+use crate::ui::widgets::{Glide, Toast};
 
 /// Height of the job progress bar.
 const JOB_BAR: gpui_kit::Pixels = gpui_kit::px(6.);
 /// How long the copy button shows a check.
 pub(super) const COPIED_FOR: Duration = Duration::from_millis(1500);
+
+/// Width of the job card on the other pages.
+const LOOSE_W: gpui_kit::Rems = gpui_kit::rems(20.);
+
+/// What the quick share menu of a clip in the library does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuickShare {
+    /// Shrink to the Discord limit and copy the file.
+    Discord,
+    /// Upload to this one of `hosts` and copy the link.
+    Link(usize),
+}
 
 /// The running job. Only one runs at a time. It outlives the editor: the
 /// user may leave the clip or open another one.
@@ -282,7 +295,19 @@ impl Stage {
         let (Some(clip), Some(opts)) = (&self.clip, self.export_options()) else {
             return;
         };
-        let source = clip.path.clone();
+        self.export_file(clip.path.clone(), opts, format, replace, then, cx);
+    }
+
+    /// Write `source` with `opts`, see `start_export`.
+    fn export_file(
+        &mut self,
+        source: PathBuf,
+        opts: ExportOptions,
+        format: Format,
+        replace: bool,
+        then: Then,
+        cx: &mut Context<Self>,
+    ) {
         let output = if replace {
             source.clone()
         } else {
@@ -375,10 +400,13 @@ impl Stage {
                 cx.emit(StageEvent::Created {
                     path: output.to_path_buf(),
                 });
-                if replace {
-                    self.show_snack(false, t("Original replaced").into(), cx);
-                } else {
-                    self.after(&job.source, output, then, cx);
+                match then.how {
+                    // The mix of the edit is in the file now.
+                    Some(how) if replace => self.share_file(output, how, false, then, cx),
+                    _ if replace => {
+                        self.show_snack(false, t("Original replaced").into(), cx);
+                    }
+                    _ => self.after(&job.source, output, then, cx),
                 }
             }
             SaveMsg::Cancelled => {
@@ -391,6 +419,109 @@ impl Stage {
             }
         }
         cx.notify();
+    }
+
+    /// Share a clip that needs no editor: shrink or convert it as `how` says,
+    /// then copy or upload it. With `defaults` the tracks take the levels of a
+    /// newly opened clip, so a track that is always muted stays out.
+    pub(super) fn share_file(
+        &mut self,
+        path: &Path,
+        how: How,
+        defaults: bool,
+        then: Then,
+        cx: &mut Context<Self>,
+    ) {
+        let then = Then { how: None, ..then };
+        let source = path.to_path_buf();
+        cx.spawn(async move |this, cx| {
+            let read = source.clone();
+            let facts = cx
+                .background_executor()
+                .spawn(async move {
+                    let bytes = std::fs::metadata(&read).map_or(0, |m| m.len());
+                    crate::media::clip_facts(&read).map(|f| (f.audio, bytes))
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let (audio, bytes) = match facts {
+                    Ok(facts) => facts,
+                    Err(e) => return this.show_snack(true, tf("Share failed. {0}", &[&e.0]), cx),
+                };
+                if this.job.is_some() {
+                    let busy = t("Wait until the current save, shrink or upload ends.");
+                    return this.show_snack(true, busy.into(), cx);
+                }
+                let titles: Vec<&str> = audio.iter().map(|t| t.title.as_str()).collect();
+                let derived = crate::playback::derived_all_tracks(&titles);
+                let tracks: Vec<(usize, edit::TrackMix)> = (audio.iter().zip(derived))
+                    .filter(|(_, derived)| defaults && !derived)
+                    .map(|(t, _)| (t.stream, this.default_mix(&t.title)))
+                    .collect();
+                let opts = edit::export_options_with_effects(
+                    &edit::Trim::new(Duration::ZERO),
+                    &tracks,
+                    Default::default(),
+                );
+                match how.shrink {
+                    Some(mb) if !edit::fits_under(bytes, mb) => {
+                        if !this.daemon_running {
+                            let why = t("Start the recorder to shrink.");
+                            return this.show_snack(true, why.into(), cx);
+                        }
+                        let mut edit = edit::shrink_edit(&opts, this.two_pass);
+                        edit.format = how.format.shrink();
+                        this.shrink_file(source, mb, edit, then, cx);
+                    }
+                    _ if !opts.audio.is_empty() || how.format != Format::from_path(&source) => {
+                        this.export_file(source, opts, how.format, false, then, cx);
+                    }
+                    _ => this.after(&source, &source, then, cx),
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The menu of a clip in the library: share it without the editor.
+    pub fn quick_share(&mut self, path: &Path, what: QuickShare, cx: &mut Context<Self>) {
+        let (shrink, copy, host) = match what {
+            QuickShare::Discord => (Some(DISCORD_MB), true, None),
+            QuickShare::Link(ix) => (None, false, Some(super::hosts(self.share_expiry())[ix])),
+        };
+        let bytes = std::fs::metadata(path).map_or(0, |m| m.len());
+        if let Some(why) = host.and_then(|h| h.block(bytes)) {
+            return self.show_snack(true, why, cx);
+        }
+        let how = How {
+            shrink,
+            format: Format::Mp4,
+        };
+        let then = Then {
+            copy,
+            host,
+            how: None,
+        };
+        self.share_file(path, how, true, then, cx);
+    }
+
+    /// The card of a job whose clip is not open, for the other pages.
+    pub fn render_loose_job(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.clip_job().is_some() {
+            return None;
+        }
+        let job = self.job.as_ref()?;
+        Some(
+            div()
+                .w(LOOSE_W)
+                .p(space::MD)
+                .rounded(size::RADIUS_LG)
+                .border_1()
+                .border_color(look.c(|p| p.border))
+                .bg(look.c(|p| p.panel))
+                .child(self.render_job(job, look, cx))
+                .into_any_element(),
+        )
     }
 
     /// Open the clip again from its file, with a new editor.
@@ -481,9 +612,18 @@ impl Stage {
         let Some(clip) = &self.clip else {
             return;
         };
-        let source = clip.path.clone();
+        self.shrink_file(clip.path.clone(), target_mb, self.shrink_edit(), then, cx);
+    }
+
+    fn shrink_file(
+        &mut self,
+        source: PathBuf,
+        target_mb: u32,
+        edit: ShrinkEdit,
+        then: Then,
+        cx: &mut Context<Self>,
+    ) {
         let input = source.clone();
-        let edit = self.shrink_edit();
         let cancel = ShrinkCancel::default();
         let progress = Arc::new(AtomicU32::new(0.0_f32.to_bits()));
         // The call blocks for the whole job on the background executor.
@@ -545,7 +685,7 @@ impl Stage {
                 tf("Shrink failed: {0}. The original clip is unchanged.", &[&e])
             }
             Ok(other) => tf(
-                "Shrink failed: the daemon gave an unexpected answer ({0}).",
+                "Shrink failed: unexpected reply ({0}). Restart Nyxov and try again.",
                 &[&format!("{other:?}")],
             ),
             Err(_) if cancelled => {
@@ -558,7 +698,7 @@ impl Stage {
                 tf("Shrink failed: {0}.", &[&e])
             }
             Err(e) => tf(
-                "Shrink failed: no answer from the daemon ({0}). Check the daemon in the top bar, then try again.",
+                "Shrink failed: no reply from the recorder ({0}). Check the recorder in the top bar, then try again.",
                 &[&e],
             ),
         };
@@ -630,9 +770,11 @@ impl Stage {
                 cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
                 self.show_snack(false, tf("Link copied: {0}", &[&url]), cx);
             }
-            Err(CloudError::Cancelled) => {
-                self.show_snack(false, t("Upload cancelled. No link was made.").into(), cx)
-            }
+            Err(CloudError::Cancelled) => self.show_snack(
+                false,
+                t("Upload cancelled. No link was created.").into(),
+                cx,
+            ),
             Err(e) => self.show_snack(
                 true,
                 tf(
@@ -725,7 +867,18 @@ impl Stage {
                     .rounded_full()
                     .overflow_hidden()
                     .bg(look.c(|p| p.border))
-                    .child(div().w(relative(frac)).h_full().bg(look.accent())),
+                    .child({
+                        let accent = look.accent();
+                        // Glides from one report to the next.
+                        Glide::new("job-bar", [frac], false, move |at| {
+                            let frac = at[0];
+                            div()
+                                .w(relative(frac))
+                                .h_full()
+                                .bg(accent)
+                                .into_any_element()
+                        })
+                    }),
             )
             .child(
                 div()

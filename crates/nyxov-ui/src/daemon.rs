@@ -113,25 +113,25 @@ impl DaemonState {
         let mut footer = match self {
             Self::Unknown => view(
                 Tone::Busy,
-                crate::i18n::t("Connecting to the daemon"),
+                crate::i18n::t("Connecting to the recorder"),
                 None,
                 None,
             ),
             Self::NotRunning => view(
                 Tone::Error,
-                crate::i18n::t("Daemon not running"),
+                crate::i18n::t("Recorder not running"),
                 Some(crate::i18n::t("No replay buffer. Start it to record.")),
                 Some(FooterAction::StartDaemon),
             ),
             Self::Starting => view(
                 Tone::Busy,
-                crate::i18n::t("Starting the daemon"),
+                crate::i18n::t("Starting the recorder"),
                 None,
                 None,
             ),
             Self::Failed(msg) | Self::Outdated(msg) => FooterView {
                 tone: Tone::Error,
-                text: crate::i18n::t("Daemon error").into(),
+                text: crate::i18n::t("Recorder error").into(),
                 hint: Some(msg.clone()),
                 action: Some(FooterAction::StartDaemon),
             },
@@ -317,7 +317,10 @@ pub fn poll(socket: &Path) -> DaemonState {
         Err(e) if ipc::peer_version(&e).is_some_and(|v| v < ipc::PROTOCOL_VERSION) => {
             DaemonState::Outdated(e.to_string())
         }
-        Err(e) => DaemonState::Failed(crate::i18n::tf("cannot read the daemon status: {0}", &[&e])),
+        Err(e) => DaemonState::Failed(crate::i18n::tf(
+            "Cannot read recorder status: {0}. Try restarting Nyxov.",
+            &[&e],
+        )),
     }
 }
 
@@ -349,16 +352,76 @@ pub fn cli_program() -> PathBuf {
         .unwrap_or_else(|| bin.into())
 }
 
-/// Run `nyxov doctor` (`--report` when `full`) and return its combined
+/// The result of one check of `nyxov doctor`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckMark {
+    Ok,
+    Note,
+    Skip,
+    Fail,
+}
+
+/// The lines of `nyxov doctor fast`: `OK    Picture     buffer 7 s`.
+pub fn check_lines(out: &str) -> Vec<(CheckMark, String, String)> {
+    out.lines()
+        .filter_map(|line| {
+            let mark = match line.get(..5)?.trim_end() {
+                "OK" => CheckMark::Ok,
+                "NOTE" => CheckMark::Note,
+                "SKIP" => CheckMark::Skip,
+                "FAIL" => CheckMark::Fail,
+                _ => return None,
+            };
+            let name = line.get(6..17)?.trim().to_string();
+            Some((mark, name, line.get(17..)?.trim().to_string()))
+        })
+        .collect()
+}
+
+/// `nyxov doctor env`: its checks (`[OK] text`) and its facts
+/// (`Kernel: 7.3`).
+#[allow(clippy::type_complexity)]
+pub fn env_lines(out: &str) -> (Vec<(CheckMark, String)>, Vec<(String, String)>) {
+    let (mut checks, mut facts) = (Vec::new(), Vec::new());
+    let mut block = false;
+    for line in out.lines().map(str::trim) {
+        if line.starts_with("```") {
+            block = !block;
+        } else if block {
+            if let Some((name, value)) = line.split_once(": ") {
+                facts.push((name.to_string(), value.to_string()));
+            }
+        } else if let Some((tag, text)) = line.strip_prefix('[').and_then(|l| l.split_once("] ")) {
+            let mark = match tag {
+                "OK" => CheckMark::Ok,
+                "FIX" | "FAIL" => CheckMark::Fail,
+                _ => CheckMark::Note,
+            };
+            checks.push((mark, text.to_string()));
+        }
+    }
+    (checks, facts)
+}
+
+/// Run `nyxov doctor env` (`report` when `full`) and return its combined
 /// diagnostic output.
 pub fn run_doctor(full: bool) -> Result<String, String> {
+    doctor(if full { "report" } else { "env" })
+}
+
+/// Run `nyxov doctor fast`: test the running recorder.
+pub fn run_selfcheck() -> Result<String, String> {
+    doctor("fast")
+}
+
+fn doctor(mode: &str) -> Result<String, String> {
+    let full = mode == "report";
     let program = cli_program();
     let mut cmd = Command::new(&program);
-    cmd.arg("doctor").stdin(Stdio::null());
+    cmd.args(["doctor", mode]).stdin(Stdio::null());
     if full {
         // The UI adds the newest-clip section with its own FFmpeg libs.
-        cmd.args(["--report", "--stdout"])
-            .env("NYXOV_REPORT_NO_CLIP", "1");
+        cmd.arg("--stdout").env("NYXOV_REPORT_NO_CLIP", "1");
     }
     #[cfg(windows)]
     {
@@ -454,7 +517,7 @@ fn spawn(program: &Path) -> io::Result<()> {
     let mut child = cmd.spawn().map_err(|e| {
         io::Error::new(
             e.kind(),
-            crate::i18n::tf("cannot start {0}: {1}", &[&program.display(), &e]),
+            crate::i18n::tf("Cannot start {0}: {1}", &[&program.display(), &e]),
         )
     })?;
     let _ = std::thread::Builder::new()
@@ -553,6 +616,33 @@ fn watch(program: &Path, before: Option<u32>) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn reads_the_lines_of_the_doctor() {
+        let out = "Testing the recorder.\n\nOK    Picture     buffer 7 s\nOK    Save folder writable, 3 GB free\nFAIL  Clip        no file\n\n1 of 3 checks failed";
+        assert_eq!(
+            check_lines(out),
+            [
+                (CheckMark::Ok, "Picture".into(), "buffer 7 s".into()),
+                (
+                    CheckMark::Ok,
+                    "Save folder".into(),
+                    "writable, 3 GB free".into()
+                ),
+                (CheckMark::Fail, "Clip".into(), "no file".into()),
+            ]
+        );
+        let env = "Status: ok\n  [OK] Encoder ready: nvenc.\n  [WARN] Not running.\n```text\nKernel: 7.3\n```\n";
+        let (checks, facts) = env_lines(env);
+        assert_eq!(
+            checks,
+            [
+                (CheckMark::Ok, "Encoder ready: nvenc.".to_string()),
+                (CheckMark::Note, "Not running.".to_string()),
+            ]
+        );
+        assert_eq!(facts, [("Kernel".to_string(), "7.3".to_string())]);
+    }
+
     #[cfg(unix)]
     #[test]
     fn systemd_gets_only_names_that_it_takes() {
@@ -636,7 +726,7 @@ mod tests {
         assert_eq!(halted.text, "Capture stopped");
         assert_eq!(halted.action, Some(FooterAction::Resume));
         let down = DaemonState::NotRunning.footer();
-        assert_eq!(down.text, "Daemon not running");
+        assert_eq!(down.text, "Recorder not running");
         assert_eq!(down.action, Some(FooterAction::StartDaemon));
         assert_eq!(status(false, false, false).footer().tone, Tone::Quiet);
     }

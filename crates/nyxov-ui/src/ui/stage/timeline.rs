@@ -6,23 +6,25 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use crate::ui::button::Button;
 use ffmpeg_next as ff;
 use gpui_kit::TestSupportExt;
-use gpui_kit::component::button::Button;
 use gpui_kit::component::{IconName, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, CursorStyle, InteractiveElement, IntoElement, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement, Pixels,
-    StatefulInteractiveElement, Styled, StyledImage, canvas, div, fill, img, point, px, relative,
+    AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, InteractiveElement, IntoElement,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement, Pixels,
+    StatefulInteractiveElement, Styled, StyledImage, Window, canvas, div, fill, img, point, px,
+    relative,
 };
 
+use super::effects::{duration_to_ns, ns_to_duration};
 use super::{LivePart, Stage, reveal, tick_steps};
 use crate::edit::{self, DragMode, Handle};
-use crate::i18n::t;
+use crate::i18n::tf;
 use crate::library::format_duration;
 use crate::tokens::{DIM_OUTSIDE, HANDLE_HOVER, Look, size, space, text};
-use crate::ui::widgets::Eased;
+use crate::ui::widgets::{Eased, Glide};
 
 /// Pointer travel in pixels before a press on a kept part slides it.
 const MOVE_SLOP: f32 = 3.0;
@@ -124,6 +126,34 @@ impl Stage {
                     None => return,
                 }
             }
+            (Some(DragMode::Censor(ix, edge)), _) => {
+                let Some(c) = ed.effects.censors.get_mut(ix) else {
+                    return;
+                };
+                if (at - ed.press).abs() * width < MOVE_SLOP {
+                    return;
+                }
+                match edge {
+                    Some(edge) => {
+                        // An end stops at the other one here.
+                        let least = edit::MIN_CENSOR_LEN;
+                        let (from, to) = (ns_to_duration(c.start_ns), ns_to_duration(c.end_ns));
+                        let target = match edge {
+                            Handle::In => target.min(to.saturating_sub(least)),
+                            Handle::Out => target.max(from + least),
+                        };
+                        edit::set_censor_end(c, edge == Handle::In, target, duration);
+                        target.min(duration)
+                    }
+                    None => {
+                        let len = c.end_ns - c.start_ns;
+                        let last = duration_to_ns(duration) - len;
+                        c.start_ns = duration_to_ns(target).clamp(0, last.max(0));
+                        c.end_ns = c.start_ns + len;
+                        ns_to_duration(c.start_ns)
+                    }
+                }
+            }
             _ => duration.mul_f32(at.clamp(0.0, 1.0)),
         };
         // The picture follows the handle. Skip seeks under one frame at
@@ -133,6 +163,171 @@ impl Stage {
         } else {
             cx.notify();
         }
+    }
+
+    /// A press on the bar of a censor box: `edge` is the end it takes.
+    fn censor_press(&mut self, ix: usize, edge: Option<Handle>, x: Pixels, cx: &mut Context<Self>) {
+        let at = self.strip_fraction(x);
+        let duration = self.duration();
+        self.select_censor(ix, cx);
+        let Some(ed) = self.editable() else {
+            return;
+        };
+        let Some(c) = ed.effects.censors.get(ix) else {
+            return;
+        };
+        let from = match edge {
+            Some(Handle::Out) => c.end_ns,
+            _ => c.start_ns,
+        };
+        ed.grab = edit::fraction(ns_to_duration(from), duration) - at;
+        ed.press = at;
+        ed.drag = Some(DragMode::Censor(ix, edge));
+        ed.begin_gesture();
+        cx.notify();
+    }
+
+    fn on_censor_press(
+        ix: usize,
+        edge: Option<Handle>,
+        cx: &Context<Self>,
+    ) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static + use<> {
+        let this = cx.entity();
+        move |ev: &MouseDownEvent, _: &mut Window, cx: &mut App| {
+            cx.stop_propagation();
+            this.update(cx, |this, cx| {
+                this.censor_press(ix, edge, ev.position.x, cx)
+            });
+        }
+    }
+
+    /// The height of the row of the censor boxes: none without a box.
+    pub(super) fn censor_lane_h(&self, rem: Pixels) -> Pixels {
+        match &self.editor {
+            Some(ed) if !ed.effects.censors.is_empty() => {
+                let rows = edit::censor_rows(&ed.effects.censors).1;
+                (size::CENSOR_LANE + space::XXS).to_pixels(rem) * rows as f32
+            }
+            _ => Pixels::ZERO,
+        }
+    }
+
+    /// When each censor box shows: a bar over the strip. Drag it to move the
+    /// time, drag an end to change it.
+    fn render_censor_lane(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.lane_now <= Pixels::ZERO {
+            return None;
+        }
+        // The row opens and closes with `lane_now`. It takes back the gap
+        // above it, so its height is all that it needs.
+        let room = div()
+            .mt(space::XXS * -1.0)
+            .h(self.lane_now)
+            .pt(space::XXS)
+            .overflow_hidden();
+        let ed = self.editor.as_ref()?;
+        if ed.effects.censors.is_empty() || !self.is_ready() {
+            return Some(room.into_any_element());
+        }
+        let duration = self.duration();
+        let selected = ed.selected_censor;
+        let (rows, count) = edit::censor_rows(&ed.effects.censors);
+        let held = ed.drag.is_some();
+        let seq = self.editor_seq as usize;
+        let boxes = ed.effects.censors.len();
+        let look = *look;
+        let bar = |ix: usize, cx: &mut Context<Self>| {
+            let c = &ed.effects.censors[ix];
+            let from = edit::fraction(ns_to_duration(c.start_ns), duration);
+            let to = edit::fraction(ns_to_duration(c.end_ns), duration);
+            let row = rows[ix] as f32;
+            let on = selected == Some(ix);
+            let press = Self::on_censor_press(ix, None, cx);
+            let press_in = Self::on_censor_press(ix, Some(Handle::In), cx);
+            let press_out = Self::on_censor_press(ix, Some(Handle::Out), cx);
+            let bar = Eased::new(("censor-bar-on", ix), on, move |t| {
+                // Not the accent: that is the trim under it.
+                let bg = Look::mix(look.c(|p| p.hover), look.c(|p| p.text), t);
+                let fg = Look::mix(look.c(|p| p.text), look.c(|p| p.canvas), t);
+                let grip = |id: &'static str| {
+                    div()
+                        .id((id, ix))
+                        .flex_shrink_0()
+                        .w(px(8.))
+                        .h_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor(CursorStyle::ResizeLeftRight)
+                        .child(div().w(size::HAIRLINE).h(px(8.)).bg(fg))
+                };
+                div()
+                    .id(("censor-bar", ix))
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .overflow_hidden()
+                    .rounded(size::RADIUS_SM)
+                    .bg(bg)
+                    .border_1()
+                    .border_color(Look::mix(look.c(|p| p.border), bg, t))
+                    .text_size(text::DETAIL)
+                    .text_color(fg)
+                    .cursor(CursorStyle::OpenHand)
+                    .on_mouse_down(MouseButton::Left, press)
+                    .tooltip(move |window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(crate::i18n::t(
+                            "Censor box: drag to move its time, drag an end to change it",
+                        ))
+                        .build(window, cx)
+                    })
+                    .child(
+                        grip("censor-bar-in")
+                            .on_mouse_down(MouseButton::Left, press_in)
+                            .test_support(),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .line_height(relative(1.))
+                            .child(tf("Box {0}", &[&(ix + 1)])),
+                    )
+                    .child(
+                        grip("censor-bar-out")
+                            .on_mouse_down(MouseButton::Left, press_out)
+                            .test_support(),
+                    )
+                    .test_support()
+                    .into_any_element()
+            });
+            // Another number of boxes gives other places: no way between them.
+            let id = ("censor-bar-at", (seq * 64 + boxes) * 64 + ix);
+            Glide::new(id, [from, to, row], held, move |at| {
+                div()
+                    .absolute()
+                    .top((size::CENSOR_LANE + space::XXS) * at[2])
+                    .h(size::CENSOR_LANE)
+                    .left(relative(at[0]))
+                    .w(relative((at[1] - at[0]).max(0.0)))
+                    // A short time still has both ends to take.
+                    .min_w(px(20.))
+                    .child(bar)
+                    .into_any_element()
+            })
+        };
+        // The selected box lies on top of the others.
+        let mut order: Vec<usize> = (0..ed.effects.censors.len()).collect();
+        order.sort_by_key(|ix| selected == Some(*ix));
+        let bars: Vec<_> = order.into_iter().map(|ix| bar(ix, cx)).collect();
+        let lane = div()
+            .id("censor-lane")
+            .relative()
+            .h((size::CENSOR_LANE + space::XXS) * count as f32 - space::XXS)
+            .mx(size::HANDLE_W)
+            .children(bars);
+        Some(room.child(lane).into_any_element())
     }
 
     /// The drag ends. A changed trim goes on the Undo list.
@@ -174,17 +369,6 @@ impl Stage {
                 .collect()
         });
         let removable = seg_fracs.len() >= 2 && !busy;
-        let mut gaps: Vec<(f32, f32)> = Vec::new();
-        let mut cursor = 0.0_f32;
-        for &(sa, sb, _, _) in &seg_fracs {
-            if sa > cursor {
-                gaps.push((cursor, sa));
-            }
-            cursor = cursor.max(sb);
-        }
-        if cursor < 1.0 {
-            gaps.push((cursor, 1.0));
-        }
         let bounds = self.strip_bounds.clone();
         let dragging = ed.drag.is_some();
         let moving = match ed.drag {
@@ -262,16 +446,17 @@ impl Stage {
                 .absolute()
                 .top_0()
                 .bottom_0()
-                .left(relative(if left { a } else { b }))
                 .w(Pixels::ZERO)
                 .child(block)
         };
         // A kept part: its four accent edges (every part shows where it
         // starts and ends), the grab cursor when it can slide, and a
         // delete button on hover when 2+ parts exist.
-        let part = |ix: usize, (sa, sb, active, movable): (f32, f32, bool, bool)| {
+        let part = |ix: usize, active: bool, movable: bool| {
             let edge = if active { accent } else { accent.opacity(0.7) };
             let hovered = self.segment_hover == Some(ix);
+            let remove =
+                cx.listener(move |this, _: &ClickEvent, _, cx| this.remove_trim_segment(ix, cx));
             let line = || div().absolute().bg(edge);
             let across = || line().left_0().right_0().h(size::RANGE_EDGE);
             let down = || line().top_0().bottom_0().w(size::RANGE_EDGE);
@@ -280,8 +465,6 @@ impl Stage {
                 .absolute()
                 .top_0()
                 .bottom_0()
-                .left(relative(sa))
-                .w(relative((sb - sa).max(0.0)))
                 .when(movable && !busy, |el| {
                     el.cursor(if moving == Some(ix) {
                         CursorStyle::ClosedHand
@@ -299,25 +482,30 @@ impl Stage {
                 .child(across().bottom_0())
                 .child(down().left_0())
                 .child(down().right_0())
-                .when(hovered && removable, |el| {
-                    el.child(
+                .child(Eased::new(
+                    ("remove-segment-shown", ix),
+                    hovered && removable,
+                    move |t| {
+                        if t == 0.0 && !(hovered && removable) {
+                            return div().absolute().into_any_element();
+                        }
                         div()
                             .absolute()
                             .top(space::XS)
                             .right(space::XS)
+                            .opacity(t)
                             // The press must not grab the part under it.
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .child(
                                 Button::new(("remove-segment", ix))
                                     .xsmall()
                                     .icon(IconName::Close)
-                                    .tooltip(t("Remove this part from the export"))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.remove_trim_segment(ix, cx)
-                                    })),
-                            ),
-                    )
-                })
+                                    .tooltip(crate::i18n::t("Remove this part"))
+                                    .on_click(remove),
+                            )
+                            .into_any_element()
+                    },
+                ))
                 .test_support()
         };
         let track = div()
@@ -373,19 +561,52 @@ impl Stage {
             ))
             .children(sound.then(|| self.render_wave(wave_h, look, cx)))
             .when(ready, |el| {
-                el.children(gaps.into_iter().map(|(ga, gb)| {
+                // In, Out, Undo and Reset move the parts and the handles; a
+                // drag has them under the pointer. A split or a removed part
+                // makes other parts: no way between them.
+                let id = ("trim-at", self.editor_seq as usize * 1000 + seg_fracs.len());
+                let mut to = vec![a, b];
+                to.extend(seg_fracs.iter().flat_map(|s| [s.0, s.1]));
+                let parts: Vec<_> = (seg_fracs.iter().enumerate())
+                    .map(|(ix, s)| part(ix, s.2, s.3))
+                    .collect();
+                let playhead = self.live_view(LivePart::StripPlayhead);
+                let (left, right) = (handle("handle-in", true), handle("handle-out", false));
+                el.child(Glide::new(id, to, dragging, move |at| {
+                    let (ends, segments) = at.split_at(2);
+                    let segments = segments.as_chunks::<2>().0;
+                    let mut gaps: Vec<(f32, f32)> = Vec::new();
+                    let mut cursor = 0.0_f32;
+                    for s in segments {
+                        if s[0] > cursor {
+                            gaps.push((cursor, s[0]));
+                        }
+                        cursor = cursor.max(s[1]);
+                    }
+                    if cursor < 1.0 {
+                        gaps.push((cursor, 1.0));
+                    }
                     div()
                         .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .left(relative(ga))
-                        .w(relative((gb - ga).max(0.0)))
-                        .bg(dim)
+                        .inset_0()
+                        .children(gaps.into_iter().map(|(ga, gb)| {
+                            div()
+                                .absolute()
+                                .top_0()
+                                .bottom_0()
+                                .left(relative(ga))
+                                .w(relative((gb - ga).max(0.0)))
+                                .bg(dim)
+                        }))
+                        .children(parts.into_iter().zip(segments).map(|(part, s)| {
+                            part.left(relative(s[0]))
+                                .w(relative((s[1] - s[0]).max(0.0)))
+                        }))
+                        .child(playhead)
+                        .child(left.left(relative(ends[0])))
+                        .child(right.left(relative(ends[1])))
+                        .into_any_element()
                 }))
-                .children(seg_fracs.iter().enumerate().map(|(ix, &f)| part(ix, f)))
-                .child(self.live_view(LivePart::StripPlayhead))
-                .child(handle("handle-in", true))
-                .child(handle("handle-out", false))
             });
         let strip = self
             .seek_control(div().id("strip"), look, cx)
@@ -436,6 +657,7 @@ impl Stage {
                 }))
             })
             .child(self.render_ruler(ready, look, cx))
+            .children(self.render_censor_lane(look, cx))
             .child(strip)
             .into_any_element()
     }

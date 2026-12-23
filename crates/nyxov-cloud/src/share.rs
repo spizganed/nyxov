@@ -1,7 +1,6 @@
-//! Anonymous link upload to Litterbox (temporary), Catbox (permanent) or
-//! Gofile (web player, no size limit). One blocking HTTPS POST with a
-//! streamed multipart body. Litterbox and Catbox answer with the link as
-//! plain text, Gofile with JSON (`data.downloadPage`).
+//! Anonymous link upload to a free host (see [`ShareHost`]). One blocking
+//! HTTPS POST with a streamed multipart body. Litterbox and Catbox answer
+//! with the link as plain text, the others with JSON.
 //!
 //! The upload takes any file path: to share an edited clip, export or
 //! shrink it to a file first, then pass that file.
@@ -76,8 +75,14 @@ pub enum ShareHost {
     Litterbox(Expiry),
     Catbox,
     /// Anonymous upload into a new guest account and public folder. The
-    /// link is the folder page, which plays the video.
+    /// link is a download page.
     Gofile,
+    /// Permanent, a direct link to the file.
+    Pomf,
+    /// The link is a page with the video, for 30 days.
+    Quax,
+    /// The link is a download page, for two days.
+    Tmpfiles,
 }
 
 impl ShareHost {
@@ -86,25 +91,38 @@ impl ShareHost {
             Self::Litterbox(_) => "Litterbox",
             Self::Catbox => "Catbox",
             Self::Gofile => "Gofile",
+            Self::Pomf => "Pomf",
+            Self::Quax => "qu.ax",
+            Self::Tmpfiles => "tmpfiles",
         }
     }
 
     /// Biggest file the host takes, in bytes.
     pub fn limit(self) -> u64 {
         match self {
-            Self::Litterbox(_) => 1024 * MIB,
+            Self::Litterbox(_) | Self::Pomf => 1024 * MIB,
             Self::Catbox => 200 * MIB,
+            Self::Quax => 256 * MIB,
+            Self::Tmpfiles => 100 * MIB,
             // The API documents no file size limit.
             Self::Gofile => u64::MAX,
         }
     }
 
-    fn limit_label(self) -> &'static str {
-        match self {
-            Self::Litterbox(_) => "1 GB",
+    /// The limit as text; `None` when the host has none.
+    pub fn limit_label(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Litterbox(_) | Self::Pomf => "1 GB",
             Self::Catbox => "200 MB",
-            Self::Gofile => "any size",
-        }
+            Self::Quax => "256 MB",
+            Self::Tmpfiles => "100 MB",
+            Self::Gofile => return None,
+        })
+    }
+
+    /// Whether the host takes a file with this extension.
+    pub fn takes(self, ext: &str) -> bool {
+        self != Self::Quax || ["mp4", "webm", "gif"].contains(&ext)
     }
 
     /// Form fields before the file.
@@ -112,14 +130,19 @@ impl ShareHost {
         match self {
             Self::Litterbox(t) => vec![("reqtype", "fileupload"), ("time", t.api())],
             Self::Catbox => vec![("reqtype", "fileupload")],
-            Self::Gofile => Vec::new(),
+            Self::Gofile | Self::Pomf => Vec::new(),
+            // Days.
+            Self::Quax => vec![("expiry", "30")],
+            // Seconds: the longest it takes.
+            Self::Tmpfiles => vec![("expire", "172800")],
         }
     }
 
     /// Form field name of the file part.
     fn file_field(self) -> &'static str {
         match self {
-            Self::Gofile => "file",
+            Self::Gofile | Self::Tmpfiles => "file",
+            Self::Pomf | Self::Quax => "files[]",
             Self::Litterbox(_) | Self::Catbox => "fileToUpload",
         }
     }
@@ -127,7 +150,9 @@ impl ShareHost {
     /// The link in the answer of the host.
     fn parse_answer(self, body: &str) -> Result<String, CloudError> {
         match self {
-            Self::Gofile => parse_gofile(body),
+            Self::Gofile => parse_json(body, "/data/downloadPage"),
+            Self::Tmpfiles => parse_json(body, "/data/url"),
+            Self::Pomf | Self::Quax => parse_json(body, "/files/0/url"),
             Self::Litterbox(_) | Self::Catbox => parse_url(body),
         }
     }
@@ -139,7 +164,7 @@ impl ShareHost {
                 "The clip is {}. {} takes up to {}.",
                 size_text(bytes),
                 self.name(),
-                self.limit_label()
+                self.limit_label().unwrap_or_default()
             )
         })
     }
@@ -151,6 +176,9 @@ pub struct ShareHosts {
     pub litterbox: String,
     pub catbox: String,
     pub gofile: String,
+    pub pomf: String,
+    pub quax: String,
+    pub tmpfiles: String,
 }
 
 impl Default for ShareHosts {
@@ -160,6 +188,9 @@ impl Default for ShareHosts {
             catbox: "https://catbox.moe/user/api.php".into(),
             // The upload fleet picks the closest region.
             gofile: "https://upload.gofile.io/uploadfile".into(),
+            pomf: "https://pomf.lain.la/upload.php".into(),
+            quax: "https://qu.ax/upload".into(),
+            tmpfiles: "https://tmpfiles.org/api/v1/upload".into(),
         }
     }
 }
@@ -218,24 +249,30 @@ fn parse_url(body: &str) -> Result<String, CloudError> {
     }))
 }
 
-/// The link in a Gofile answer: `{"status":"ok","data":{"downloadPage":..}}`.
-/// An error answer is `{"status":"error-<reason>"}`.
-fn parse_gofile(body: &str) -> Result<String, CloudError> {
+/// The link at `at` of a JSON answer. An answer without it gives its
+/// `message` or `status` as the error.
+fn parse_json(body: &str, at: &str) -> Result<String, CloudError> {
     let v: serde_json::Value = serde_json::from_str(body.trim()).map_err(|_| {
         CloudError::Share(match short_answer(body) {
             Some(answer) => format!("the host answered: {answer}"),
             None => "the host sent no link".into(),
         })
     })?;
-    let status = v["status"].as_str().unwrap_or("");
-    if status != "ok" {
-        return Err(CloudError::Share(format!("the host answered: {status}")));
-    }
-    match v["data"]["downloadPage"].as_str() {
+    match v.pointer(at).and_then(|l| l.as_str()) {
         Some(link) if link.starts_with("https://") && !link.contains(char::is_whitespace) => {
             Ok(link.to_string())
         }
-        _ => Err(CloudError::Share("the host sent no link".into())),
+        _ => {
+            let why = ["message", "description", "status"]
+                .into_iter()
+                .filter_map(|key| v[key].as_str())
+                .find(|text| !["ok", "success"].contains(text))
+                .and_then(short_answer);
+            Err(CloudError::Share(match why {
+                Some(why) => format!("the host answered: {why}"),
+                None => "the host sent no link".into(),
+            }))
+        }
     }
 }
 
@@ -332,6 +369,13 @@ pub fn share(
         .file_name()
         .and_then(|n| n.to_str())
         .ok_or_else(|| CloudError::Parse("local file has no name".into()))?;
+    let ext = file.extension().and_then(|e| e.to_str()).unwrap_or("");
+    if !host.takes(&ext.to_ascii_lowercase()) {
+        return Err(CloudError::Share(format!(
+            "{} takes no {ext} files",
+            host.name()
+        )));
+    }
     let b = boundary();
     let (head, tail) = multipart(&b, &host.fields(), host.file_field(), name);
     let total = (head.len() as u64) + bytes + (tail.len() as u64);
@@ -339,6 +383,9 @@ pub fn share(
         ShareHost::Litterbox(_) => &hosts.litterbox,
         ShareHost::Catbox => &hosts.catbox,
         ShareHost::Gofile => &hosts.gofile,
+        ShareHost::Pomf => &hosts.pomf,
+        ShareHost::Quax => &hosts.quax,
+        ShareHost::Tmpfiles => &hosts.tmpfiles,
     };
     // Stalled writes end the call; the budget grows with the file (assumes at least 100 KB/s).
     let send_budget = Duration::from_secs(120 + total / 100_000);
@@ -499,7 +546,8 @@ mod tests {
             ShareHost::Gofile.parse_answer(ok).unwrap(),
             "https://gofile.io/d/x7k2p9Qm"
         );
-        let Err(CloudError::Share(msg)) = parse_gofile(r#"{"status":"error-limits"}"#) else {
+        let gofile = |body| ShareHost::Gofile.parse_answer(body);
+        let Err(CloudError::Share(msg)) = gofile(r#"{"status":"error-limits"}"#) else {
             panic!("an error status is no link");
         };
         assert_eq!(msg, "the host answered: error-limits");
@@ -509,11 +557,36 @@ mod tests {
             r#"{"status":"ok","data":{}}"#,
             r#"{"status":"ok","data":{"downloadPage":"http://gofile.io/d/x"}}"#,
         ] {
-            assert!(
-                matches!(parse_gofile(bad), Err(CloudError::Share(_))),
-                "{bad}"
-            );
+            assert!(matches!(gofile(bad), Err(CloudError::Share(_))), "{bad}");
         }
+    }
+
+    /// The answers are real ones of 2026-12-23.
+    #[test]
+    fn json_hosts_give_their_link_or_their_reason() {
+        let pomf = r#"{"success": true, "files": [{"hash": "87", "name": "t.mp4",
+            "url": "https:\/\/pomf2.lain.la\/f\/968huvfc.mp4", "size": 7099}]}"#;
+        let quax = r#"{"files":[{"duplicate":false,"expires":1800645741,
+            "url":"https://qu.ax/rT89l"}],"success":true}"#;
+        let tmp = r#"{"status":"success","data":{"url":"https://tmpfiles.org/wu/c.mp4"}}"#;
+        for (host, body, link) in [
+            (
+                ShareHost::Pomf,
+                pomf,
+                "https://pomf2.lain.la/f/968huvfc.mp4",
+            ),
+            (ShareHost::Quax, quax, "https://qu.ax/rT89l"),
+            (ShareHost::Tmpfiles, tmp, "https://tmpfiles.org/wu/c.mp4"),
+        ] {
+            assert_eq!(host.parse_answer(body).unwrap(), link);
+        }
+        let bad = r#"{"status":"error","message":"Invalid file name."}"#;
+        let Err(CloudError::Share(msg)) = ShareHost::Tmpfiles.parse_answer(bad) else {
+            panic!("an error is no link");
+        };
+        assert_eq!(msg, "the host answered: Invalid file name.");
+        assert!(ShareHost::Quax.takes("mp4") && !ShareHost::Quax.takes("mkv"));
+        assert!(ShareHost::Pomf.takes("mkv"));
     }
 
     #[test]

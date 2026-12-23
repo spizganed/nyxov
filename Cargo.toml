@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.3.2"
+version = "0.3.3"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT"
@@ -23,6 +23,7 @@ jiff = "1"
 crossbeam-channel = "0.5"
 log = "0.4"
 trash = "5"
+ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
 nyxov-core = { path = "crates/nyxov-core" }
 nyxov-capture = { path = "crates/nyxov-capture" }
 nyxov-audio = { path = "crates/nyxov-audio" }
@@ -56,3 +57,11 @@ debug = false
 [profile.release]
 lto = "fat"
 codegen-units = 1
+
+# To look at the app or test it by hand: `cargo build --profile quick`.
+# Optimized, but without the slow last steps of a release.
+[profile.quick]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true

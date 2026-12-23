@@ -21,6 +21,8 @@ use nyxov_core::report::newest_clip;
 #[cfg(target_os = "linux")]
 use nyxov_kms::client::Failure;
 
+use crate::selfcheck::{Checks, Mark};
+
 const IPC_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -182,7 +184,7 @@ impl DoctorReport {
         let _ = writeln!(out);
         let _ = writeln!(
             out,
-            "Need help? Copy the block below into a bug report, or run `nyxov doctor --report` for a full redacted bundle:"
+            "Need help? Copy the block below into a bug report, or run `nyxov doctor report` for a full redacted bundle:"
         );
         out.push_str(&self.format_paste_ready());
         out
@@ -307,25 +309,26 @@ fn collect() -> DoctorReport {
         None
     };
 
+    let on_cpu = daemon_status_res.as_ref().map(StatusInfo::cpu_encode);
+    // NVENC may refuse a second session while the daemon records with it.
+    let probes = probe_encoders(&gpu_entries, |vendor| {
+        on_cpu != Ok(false) || (cfg!(not(windows)) && vendor != Vendor::Nvidia)
+    });
+
     let (profile, mut encoder_backend) = summarize_profile(&gpu_entries, daemon_info_res.as_ref());
     // The status hint carries the daemon warning: no GPU encoder opened.
-    let cpu_encode = match &daemon_status_res {
-        Ok(status) => status.cpu_encode(),
-        Err(_) => no_encoder_opens(&gpu_entries),
-    };
+    let cpu_encode = on_cpu.unwrap_or_else(|_| no_encoder_opens(&probes));
     if cpu_encode {
         encoder_backend = "software (libx264)".into();
     }
-    let encoder_warning = cpu_encode.then(|| {
-        "No GPU encoder opened, so Nyxov records on the CPU (libx264). This costs game FPS. Install the driver of your graphics card. If it is installed, report your GPU with this output.".to_string()
-    });
+    let encoder_warning = cpu_encode.then(|| cpu_warning(&probes));
 
     let ffmpeg = probe_ffmpeg();
 
     #[cfg(target_os = "windows")]
     let vaapi_driver = None;
     #[cfg(not(target_os = "windows"))]
-    let vaapi_driver = check_vaapi_driver(&gpu_entries, &vaapi_driver_dirs(&env_nonempty));
+    let vaapi_driver = check_vaapi_driver(&gpu_entries, &vaapi_driver_dirs(&env_nonempty), &probes);
 
     #[cfg(target_os = "windows")]
     let nvidia = Vec::new();
@@ -434,23 +437,10 @@ fn direct_line(
     }
 }
 
-/// Minimum Linux driver for the bundled NVENC API 12.1.
-#[cfg(any(not(target_os = "windows"), test))]
-const NVIDIA_MIN_DRIVER: (u32, u32, u32) = (530, 41, 3);
-
 #[cfg(any(not(target_os = "windows"), test))]
 fn read_trimmed(path: &str) -> Option<String> {
     let s = std::fs::read_to_string(path).ok()?;
     Some(s.trim().to_string()).filter(|s| !s.is_empty())
-}
-
-/// "580.95.05" -> (580, 95, 5). Missing minor/patch count as 0; junk is None.
-#[cfg(any(not(target_os = "windows"), test))]
-fn parse_driver_version(v: &str) -> Option<(u32, u32, u32)> {
-    let mut parts = v.trim().split('.');
-    let mut next = || parts.next().map_or(Some(0), |p| p.parse().ok());
-    let t = (next()?, next()?, next()?);
-    (parts.next().is_none() && !v.trim().is_empty()).then_some(t)
 }
 
 /// Report lines for the NVIDIA kernel module. Absent files give no lines.
@@ -459,11 +449,6 @@ fn nvidia_lines(version: Option<&str>, modeset: Option<&str>, session: &str) -> 
     let mut out = Vec::new();
     if let Some(v) = version {
         out.push(format!("NVIDIA driver: {v}"));
-        if parse_driver_version(v).is_some_and(|p| p < NVIDIA_MIN_DRIVER) {
-            out.push(format!(
-                "Warning: NVIDIA driver {v} is older than 530.41.03, the minimum for NVENC API 12.1. Update the driver."
-            ));
-        }
     }
     if let Some(m) = modeset {
         out.push(format!("NVIDIA DRM modeset: {m}"));
@@ -509,26 +494,69 @@ fn global_shortcuts_line(exported: bool, desktop: &str) -> String {
     }
 }
 
-/// Tries the encoders of each GPU, as the daemon does at its start. `true`
-/// when none opens, for example without the driver of the GPU. A probe that
-/// hangs or crashes says nothing.
-fn no_encoder_opens(gpus: &[GpuEntry]) -> bool {
-    let mut tried = false;
+/// What the encoder probe of the daemon says about one GPU.
+struct EncoderProbe {
+    vendor: Vendor,
+    /// The codecs that open. `None`: the probe hung or crashed.
+    codecs: Option<Vec<&'static str>>,
+    /// See [`gpu::driver_too_old`].
+    too_old: Option<String>,
+}
+
+/// Tries the encoders of the GPUs of a `wanted` vendor, as the daemon does
+/// at its start.
+fn probe_encoders(gpus: &[GpuEntry], wanted: impl Fn(Vendor) -> bool) -> Vec<EncoderProbe> {
+    let mut probes = Vec::new();
     for gpu in gpus.iter().map(|e| e.gpu).filter(PciGpu::has_encoder) {
-        let Some(vendor) = gpu.vendor() else { continue };
+        let Some(vendor) = gpu.vendor().filter(|&v| wanted(v)) else {
+            continue;
+        };
         let mut cmd = Command::new(crate::daemon_program());
         cmd.args(["--probe-encoder", vendor_name(vendor)])
-            .args(["--probe-gpu", &gpu.pci_id()]);
+            .args(["--probe-gpu", &gpu.pci_id()])
+            .env("NYXOV_LOG", "error");
         let out = run_child(cmd, Duration::from_secs(10)).ok();
-        let Some(out) = out.filter(|o| o.status.is_some_and(|st| st.success())) else {
-            return false;
-        };
-        if !out.stdout.trim().is_empty() {
-            return false;
-        }
-        tried = true;
+        probes.push(EncoderProbe {
+            vendor,
+            too_old: out.as_ref().and_then(|o| gpu::driver_too_old(&o.stderr)),
+            codecs: out
+                .filter(|o| o.status.is_some_and(|st| st.success()))
+                .map(|o| probed_codecs(&o.stdout)),
+        });
     }
-    tried
+    probes
+}
+
+/// The codecs in the answer of `--probe-encoder`.
+fn probed_codecs(answer: &str) -> Vec<&'static str> {
+    [
+        ("h264", "h264=true"),
+        ("hevc", "hevc=true"),
+        ("av1", "av1=true"),
+    ]
+    .into_iter()
+    .filter(|(_, yes)| answer.lines().any(|l| l == *yes))
+    .map(|(codec, _)| codec)
+    .collect()
+}
+
+/// `true` when no GPU opens an encoder, for example without its driver. A
+/// probe that hangs or crashes says nothing.
+fn no_encoder_opens(probes: &[EncoderProbe]) -> bool {
+    !probes.is_empty()
+        && probes
+            .iter()
+            .all(|p| p.codecs.as_ref().is_some_and(Vec::is_empty))
+}
+
+fn cpu_warning(probes: &[EncoderProbe]) -> String {
+    let fix = match probes.iter().find_map(|p| p.too_old.as_deref()) {
+        Some(why) => format!("Update the driver of your graphics card. FFmpeg says: {why}"),
+        None => "Install the driver of your graphics card. If it is installed, report your GPU with this output.".into(),
+    };
+    format!(
+        "No GPU encoder opened, so Nyxov records on the CPU (libx264). This costs game FPS. {fix}"
+    )
 }
 
 fn summarize_profile(gpu_entries: &[GpuEntry], info: Option<&DaemonInfo>) -> (String, String) {
@@ -1285,6 +1313,8 @@ fn vaapi_driver_dirs(env: &dyn Fn(&str) -> Option<String>) -> Vec<PathBuf> {
     dirs.extend(
         [
             "/usr/lib/dri",
+            "/usr/lib64/dri-nonfree",
+            "/usr/lib64/dri-freeworld",
             "/usr/lib64/dri",
             "/usr/lib/x86_64-linux-gnu/dri",
         ]
@@ -1293,9 +1323,14 @@ fn vaapi_driver_dirs(env: &dyn Fn(&str) -> Option<String>) -> Vec<PathBuf> {
     dirs
 }
 
-/// None when no Intel/AMD GPU is present, else a found/missing line with a fix hint.
+/// None when no Intel/AMD GPU is present, else a found/missing line with a
+/// fix hint. A driver without H.264 or HEVC encoding is not "ok".
 #[cfg(any(not(target_os = "windows"), test))]
-fn check_vaapi_driver(gpus: &[GpuEntry], dirs: &[PathBuf]) -> Option<String> {
+fn check_vaapi_driver(
+    gpus: &[GpuEntry],
+    dirs: &[PathBuf],
+    probes: &[EncoderProbe],
+) -> Option<String> {
     let has = |files: &[&str]| {
         files
             .iter()
@@ -1306,20 +1341,34 @@ fn check_vaapi_driver(gpus: &[GpuEntry], dirs: &[PathBuf]) -> Option<String> {
         (
             Vendor::Intel,
             &["iHD_drv_video.so", "i965_drv_video.so"][..],
-            "install intel-media-driver (Arch/Fedora) or intel-media-va-driver (Debian/Ubuntu); older GPUs: i965-va-driver",
+            "install intel-media-driver (Arch; Fedora: from RPM Fusion nonfree) or intel-media-va-driver-non-free (Debian/Ubuntu); older GPUs: i965-va-driver",
         ),
         (
             Vendor::Amd,
             &["radeonsi_drv_video.so"][..],
-            "install mesa-va-drivers (Debian/Ubuntu), mesa-va-drivers/mesa-va-drivers-freeworld (Fedora) or libva-mesa-driver (Arch)",
+            "install mesa-va-drivers (Debian/Ubuntu), mesa-va-drivers-freeworld from RPM Fusion (Fedora) or libva-mesa-driver (Arch)",
         ),
     ] {
         if !gpus.iter().any(|g| g.gpu.vendor() == Some(vendor)) {
             continue;
         }
         let name = vendor_name(vendor);
-        lines.push(if has(files) {
+        let answers: Vec<_> = probes
+            .iter()
+            .filter(|p| p.vendor == vendor)
+            .filter_map(|p| p.codecs.as_ref())
+            .collect();
+        let missing: Vec<&str> = ["h264", "hevc"]
+            .into_iter()
+            .filter(|c| !answers.is_empty() && !answers.iter().any(|a| a.contains(c)))
+            .collect();
+        lines.push(if has(files) && missing.is_empty() {
             format!("{name} ok ({})", files.join(" / "))
+        } else if has(files) {
+            format!(
+                "{name} INCOMPLETE (no {} encoder opens); if your GPU has one, fix: {fix}",
+                missing.join(" and no ")
+            )
         } else {
             format!(
                 "{name} MISSING ({} not in the dri dirs; set LIBVA_DRIVERS_PATH if installed elsewhere); fix: {fix}",
@@ -1380,17 +1429,17 @@ fn output_timeout(cmd: Command) -> Option<String> {
 }
 
 /// What a finished or killed child left.
-struct ChildOutput {
+pub(crate) struct ChildOutput {
     pid: u32,
     /// `None`: killed after the timeout.
-    status: Option<ExitStatus>,
-    stdout: String,
+    pub(crate) status: Option<ExitStatus>,
+    pub(crate) stdout: String,
     stderr: String,
 }
 
 /// Run `cmd` to its end. A hung driver tool is killed after `timeout`
 /// instead of hanging the report.
-fn run_child(mut cmd: Command, timeout: Duration) -> std::io::Result<ChildOutput> {
+pub(crate) fn run_child(mut cmd: Command, timeout: Duration) -> std::io::Result<ChildOutput> {
     fn read_all(pipe: Option<impl Read + Send + 'static>) -> JoinHandle<String> {
         std::thread::spawn(move || {
             let mut buf = Vec::new();
@@ -1445,7 +1494,7 @@ const LOG_TAIL_LINES: usize = 300;
 
 const FILE_LOG_LINES: usize = 5000;
 
-/// `nyxov doctor --report`: the paste-ready block plus everything a bug
+/// `nyxov doctor report`: the paste-ready block plus everything a bug
 /// report needs, with names, paths and addresses redacted once at the end.
 /// Writes `nyxov-report-<time>.txt` (Desktop, else here) unless `stdout`.
 pub fn run_full(stdout: bool) -> Result<(), String> {
@@ -1477,28 +1526,58 @@ pub fn run_full(stdout: bool) -> Result<(), String> {
 /// The encoder test takes about a minute on a slow PC.
 const TEST_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// `nyxov doctor --test`: the system lines that a report about an encoder
-/// needs, then the result of `nyxov-daemon --self-test`. The test runs in
-/// a process of its own, so a driver that crashes is a result too.
-pub fn run_test(daemon: &Path) -> Result<(), String> {
+/// `nyxov doctor` and `nyxov doctor fast`: the system lines that a report about an encoder
+/// needs, the checks of the running daemon, then the result of
+/// `nyxov-daemon --self-test`. That runs in a process of its own, so a
+/// driver that crashes is a result too.
+pub fn run_test(daemon: &Path, full: bool) -> Result<(), String> {
     let identity = doctor_identity();
-    print!("{}", redact(&test_header(), &identity));
-    println!("Testing the video encoders. This can take a minute.");
+    let head = if full {
+        collect().format_human()
+    } else {
+        test_header()
+    };
+    crate::selfcheck::show(redact(&head, &identity).trim_end());
+    let mut checks = Checks::new(identity.clone());
+    crate::selfcheck::live(&mut checks, &ipc::socket_path(), daemon);
+
+    if full {
+        encoders(&mut checks, daemon, &identity);
+    }
+    let (text, ok) = checks.result();
+    crate::selfcheck::show(&format!("\n{text}"));
+    if !ok {
+        // The line above is the last one.
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+/// Test the video encoders in a process of the daemon program.
+fn encoders(checks: &mut Checks, daemon: &Path, identity: &Identity) {
+    crate::selfcheck::show("\nTesting the video encoders. This can take a minute.");
     let mut cmd = Command::new(daemon);
     cmd.arg("--self-test").env("NYXOV_LOG", "warn");
-    let out = run_child(cmd, TEST_TIMEOUT)
-        .map_err(|e| format!("cannot start {}: {e}", daemon.display()))?;
-    let end = test_end(out.status);
-    let mut text = out.stdout;
-    if let Err(why) = &end {
-        let _ = writeln!(text, "{why}");
-        if !out.stderr.trim().is_empty() {
-            let _ = writeln!(text, "Log:\n{}", tail_lines(&out.stderr, 40));
+    match run_child(cmd, TEST_TIMEOUT) {
+        Ok(out) => {
+            checks.encoder_lines(&out.stdout);
+            if let Err(why) = test_end(out.status) {
+                // The lines of the test have its own failures.
+                if out.status.and_then(|s| s.code()) != Some(1) {
+                    checks.add(Mark::Fail, "Encoders", &why);
+                }
+                if !out.stderr.trim().is_empty() {
+                    let log = format!("Log:\n{}", tail_lines(&out.stderr, 40));
+                    crate::selfcheck::show(&redact(&log, identity));
+                }
+            }
+            remove_test_files(out.pid);
+        }
+        Err(e) => {
+            let why = format!("cannot start {}: {e}", daemon.display());
+            checks.add(Mark::Fail, "Encoders", &why);
         }
     }
-    print!("{}", redact(&text, &identity));
-    remove_test_files(out.pid);
-    end.map_err(|_| "the encoder test failed".into())
 }
 
 /// How the test process ended. 0 and 1 are its own results.
@@ -1536,7 +1615,7 @@ fn remove_test_files(pid: u32) {
 fn test_header() -> String {
     let report = collect();
     let mut out = format!(
-        "Nyxov encoder test\nNyxov: {}\nOS: {}, kernel {}\n",
+        "Nyxov test\nNyxov: {}\nOS: {}, kernel {}\n",
         report.nyxov_version, report.distro, report.kernel
     );
     for g in gpu::probe_system() {
@@ -1892,27 +1971,13 @@ mod tests {
     }
 
     #[test]
-    fn parses_and_compares_driver_versions() {
-        assert_eq!(parse_driver_version("580.95.05"), Some((580, 95, 5)));
-        assert_eq!(parse_driver_version("620.73.04\n"), Some((620, 73, 4)));
-        assert_eq!(parse_driver_version("535"), Some((535, 0, 0)));
-        assert_eq!(parse_driver_version("junk"), None);
-        assert_eq!(parse_driver_version("580.95.05.1"), None);
-        assert_eq!(parse_driver_version(""), None);
-        assert!(parse_driver_version("525.147.05").unwrap() < NVIDIA_MIN_DRIVER);
-        assert!(parse_driver_version("530.30.02").unwrap() < NVIDIA_MIN_DRIVER);
-        assert!(parse_driver_version("530.41.03").unwrap() >= NVIDIA_MIN_DRIVER);
-    }
-
-    #[test]
     fn nvidia_lines_report_and_warn() {
         assert!(nvidia_lines(None, None, "wayland").is_empty());
         let ok = nvidia_lines(Some("580.95.05"), Some("Y"), "wayland");
         assert_eq!(ok.len(), 2);
         let bad = nvidia_lines(Some("525.1.0"), Some("N"), "wayland");
-        assert_eq!(bad.len(), 4);
+        assert_eq!(bad.len(), 3);
         assert_eq!(nvidia_lines(None, Some("N"), "x11").len(), 1);
-        assert_eq!(nvidia_lines(Some("junk"), None, "x11").len(), 1);
     }
 
     #[test]
@@ -1922,16 +1987,66 @@ mod tests {
         let intel = [gpu_entry(0x8086)];
         let amd = [gpu_entry(0x1002)];
 
-        assert_eq!(check_vaapi_driver(&[gpu_entry(0x10de)], &dirs), None);
-        let missing = check_vaapi_driver(&intel, &dirs).unwrap();
-        assert!(missing.contains("MISSING") && missing.contains("intel-media-driver"));
-        assert!(check_vaapi_driver(&amd, &dirs).unwrap().contains("MISSING"));
+        assert_eq!(check_vaapi_driver(&[gpu_entry(0x10de)], &dirs, &[]), None);
+        let missing = check_vaapi_driver(&intel, &dirs, &[]).unwrap();
+        assert!(missing.contains("MISSING") && missing.contains("intel-media-va-driver-non-free"));
+        assert!(
+            check_vaapi_driver(&amd, &dirs, &[])
+                .unwrap()
+                .contains("MISSING")
+        );
 
         std::fs::write(dir.path().join("i965_drv_video.so"), b"").unwrap();
-        assert!(check_vaapi_driver(&intel, &dirs).unwrap().contains("ok"));
-        assert!(check_vaapi_driver(&amd, &dirs).unwrap().contains("MISSING"));
+        assert!(
+            check_vaapi_driver(&intel, &dirs, &[])
+                .unwrap()
+                .contains("ok")
+        );
+        assert!(
+            check_vaapi_driver(&amd, &dirs, &[])
+                .unwrap()
+                .contains("MISSING")
+        );
         std::fs::write(dir.path().join("radeonsi_drv_video.so"), b"").unwrap();
-        assert!(check_vaapi_driver(&amd, &dirs).unwrap().contains("ok"));
+        assert!(check_vaapi_driver(&amd, &dirs, &[]).unwrap().contains("ok"));
+
+        // The Mesa of Fedora has the file, but only AV1.
+        let probe = |answer| EncoderProbe {
+            vendor: Vendor::Amd,
+            codecs: Some(probed_codecs(answer)),
+            too_old: None,
+        };
+        let av1 = [probe(
+            "probe\nh264=false\nhevc=false\nav1=true\nmax_bframes=0\n",
+        )];
+        let line = check_vaapi_driver(&amd, &dirs, &av1).unwrap();
+        assert!(
+            line.contains("INCOMPLETE") && line.contains("mesa-va-drivers-freeworld"),
+            "{line}"
+        );
+        let all = [probe(
+            "probe\nh264=true\nhevc=true\nav1=false\nmax_bframes=0\n",
+        )];
+        assert!(
+            check_vaapi_driver(&amd, &dirs, &all)
+                .unwrap()
+                .contains("ok")
+        );
+    }
+
+    #[test]
+    fn the_cpu_warning_names_the_driver_that_ffmpeg_needs() {
+        let mut probe = EncoderProbe {
+            vendor: Vendor::Nvidia,
+            codecs: Some(probed_codecs("")),
+            too_old: Some("Required: 13.1 Found: 13.0".into()),
+        };
+        assert!(no_encoder_opens(std::slice::from_ref(&probe)));
+        assert!(cpu_warning(std::slice::from_ref(&probe)).contains("Required: 13.1 Found: 13.0"));
+        // A crashed probe says nothing.
+        probe.codecs = None;
+        assert!(!no_encoder_opens(&[probe]));
+        assert!(!no_encoder_opens(&[]));
     }
 
     #[test]
@@ -1940,6 +2055,7 @@ mod tests {
         let dirs = vaapi_driver_dirs(&env);
         assert_eq!(dirs[0], PathBuf::from("/opt/dri"));
         assert!(dirs.contains(&PathBuf::from("/usr/lib64/dri")));
+        assert!(dirs.contains(&PathBuf::from("/usr/lib64/dri-nonfree")));
     }
 
     const LDCONFIG: &str = "1234 libs found in cache `/etc/ld.so.cache'

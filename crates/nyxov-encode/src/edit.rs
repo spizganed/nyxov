@@ -1198,9 +1198,12 @@ fn detect_profile() -> Option<(GpuProfile, BackendPreference)> {
     let (gpu, caps) = crate::select_gpu(&gpus, first, false);
     let set = nyxov_core::ProfileSet::builtin();
     let chosen = gpu.as_slice();
-    let profile =
+    let mut profile =
         nyxov_core::gpu::resolve_profile(&set, chosen, config.profile.as_deref(), caps.as_ref())
             .cloned()?;
+    if let Some(caps) = &caps {
+        caps.limit(&mut profile.recommended);
+    }
     // No GPU encoder opened: software, as in the daemon.
     let backend = if config.encode.software || caps.is_none() {
         BackendPreference::Software

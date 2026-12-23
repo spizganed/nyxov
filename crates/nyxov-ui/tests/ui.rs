@@ -204,9 +204,9 @@ async fn arrow_keys_select_enter_opens_and_escape_goes_back(cx: &mut TestAppCont
     cx.update(|cx| {
         let app = app.read(cx);
         assert_eq!(app.clips().len(), 3);
-        // 1280 px minus the padding (54 px) hold 5 cards of 16 rem with
-        // 14 px gaps (14.4 px rem).
-        assert_eq!(app.columns(), 5);
+        // 1280 px minus the padding (60 px) hold 4 cards of 16 rem with
+        // 16 px gaps (16 px rem).
+        assert_eq!(app.columns(), 4);
         let second = &app.clips()[1];
         assert_eq!(second.title, "14:03:22");
         assert_eq!(app.selected(), Some(second.path.as_path()));
@@ -325,7 +325,7 @@ async fn cards_are_one_flat_grid_with_a_toolbar(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn game_chip_narrows_the_grid_and_all_clears(cx: &mut TestAppContext) {
+async fn the_filter_menus_narrow_the_grid_and_clear_undoes_it(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     let cs2 = dir.path().join("CS2");
@@ -339,20 +339,39 @@ async fn game_chip_narrows_the_grid_and_all_clears(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(app.read(cx).shown().len(), 3);
-        assert!(window.find("game-chips").visible());
-        assert!(window.try_find("filters-panel").is_none());
-        // CS2 has 2 clips, Elden Ring has 1, so CS2 is chip 0.
-        window.click(("game-chip", 0usize), cx);
+        assert!(window.try_find("filter-chips").is_none());
+        // The panel stays open, so more than one value can be picked. CS2 has
+        // 2 clips and comes first.
+        let press = |window: &mut gpui_kit::Window, id: (&'static str, usize), cx: &mut App| {
+            window.click(id, cx);
+            window.render_frame(cx);
+        };
+        window.click("filters", cx);
         window.render_frame(cx);
+        press(window, ("facet-game", 0), cx);
         assert_eq!(app.read(cx).shown().len(), 2);
-        // Clicking All clears the game filter.
-        window.click("game-chip-all", cx);
+        press(window, ("facet-game", 1), cx);
+        assert_eq!(app.read(cx).shown().len(), 3);
+        press(window, ("facet-game", 0), cx);
+        assert_eq!(app.read(cx).shown().len(), 1);
+        // A second press takes the value back.
+        press(window, ("facet-game", 1), cx);
+        assert_eq!(app.read(cx).shown().len(), 3);
+        // Two groups work together, and each has a chip.
+        press(window, ("facet-format", 0), cx);
+        assert_eq!(app.read(cx).shown().len(), 1, "one MP4");
+        press(window, ("facet-game", 0), cx);
+        assert_eq!(app.read(cx).shown().len(), 0, "no MP4 in CS2");
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("filter-panel").is_none());
+        // The × of the format chip leaves the game.
+        press(window, ("facet-format", 1000), cx);
+        assert_eq!(app.read(cx).shown().len(), 2);
+        // Clear all undoes the rest.
+        window.click("filters-clear-bar", cx);
         window.render_frame(cx);
         assert_eq!(app.read(cx).shown().len(), 3);
-        // Filters button opens the collapsed panel.
-        window.click("filters-toggle", cx);
-        window.render_frame(cx);
-        assert!(window.find("filters-panel").visible());
     })
     .unwrap();
 }
@@ -725,8 +744,9 @@ async fn the_editor_bar_shows_every_clip_action(cx: &mut TestAppContext) {
             "show-clip",
             "delete-clip",
             "save",
-            "save-menu",
+            "save-replace",
             "share",
+            "share-replace",
         ] {
             assert!(window.find(id).visible(), "{id}");
         }
@@ -901,7 +921,7 @@ async fn shrink_needs_the_daemon_and_runs_from_save_and_share(cx: &mut TestAppCo
         assert!(window.find("shrink-block").visible());
         let run = window.find("share-run");
         assert_eq!(run.disabled(), Some(true));
-        assert!(run.description().unwrap().contains("Start the daemon"));
+        assert!(run.description().unwrap().contains("Start the recorder"));
     })
     .unwrap();
 
@@ -1112,7 +1132,7 @@ async fn the_timeline_shows_a_waveform_only_with_sound(cx: &mut TestAppContext) 
         .unwrap();
     }
     // This window has height to spare: it goes to the waveform, if any.
-    let base = f32::from(nyxov_ui::tokens::size::STRIP.to_pixels(px(14.4)));
+    let base = f32::from(nyxov_ui::tokens::size::STRIP.to_pixels(px(nyxov_ui::tokens::REM_PX)));
     assert!((f32::from(heights[1]) - base).abs() < 1.0, "{heights:?}");
     assert!(heights[0] > heights[1], "{heights:?}");
 }
@@ -1213,8 +1233,8 @@ async fn twelve_tracks_scroll_and_the_wheel_leaves_the_volume(cx: &mut TestAppCo
             // Down to the last control, above Save & Share.
             window.scroll("inspector-scroll", wheel(-5000.), cx);
             window.render_frame(cx);
-            let speed = window.find(("speed-preset", 200usize)).bounds();
-            assert!(speed.bottom() <= window.find("save").bounds().top());
+            let last = window.find(("crop-shape", 4usize)).bounds();
+            assert!(last.bottom() <= window.find("save").bounds().top());
         })
         .unwrap();
         cx.update(|cx| {
@@ -1360,6 +1380,75 @@ async fn x_removes_the_active_part_and_keys_rest_behind_a_dialog(cx: &mut TestAp
     assert_eq!(parts(cx), 2);
 }
 
+/// With a tall crop a new box is inside it, a drag keeps it there, and a box
+/// that a later crop hides can be brought back.
+#[gpui_kit::test]
+async fn a_censor_box_stays_in_the_crop(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    video_clip(&dir.path().join("clip.mkv"), 3);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (handle, app) = open_clip(dir.path(), cache.path(), cx).await;
+    let stage = cx.update(|cx| app.read(cx).stage().clone());
+    let look = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let e = stage.read(cx).effects().unwrap().clone();
+            (e.crop.unwrap(), e.censors[0].clone())
+        })
+    };
+    let inside = |cx: &mut TestAppContext| {
+        let (crop, c) = look(cx);
+        let ok = c.x >= crop.x - 1e-4
+            && c.x + c.w <= crop.x + crop.w + 1e-4
+            && c.y >= crop.y - 1e-4
+            && c.y + c.h <= crop.y + crop.h + 1e-4;
+        assert!(ok, "{crop:?} {c:?}");
+    };
+    let drag = |id: gpui_kit::ElementId, dx: f32, cx: &mut TestAppContext| {
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let from = window.find(id).bounds().center();
+            window.drag(from, gpui_kit::point(from.x + px(dx), from.y), cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    let click = |id: gpui_kit::ElementId, cx: &mut TestAppContext| {
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            window.click(id, cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    // 9:16 at the right side of the picture.
+    click(("crop-shape", 2usize).into(), cx);
+    drag("crop-rect".into(), 2000., cx);
+    click("crop-toggle-btn".into(), cx);
+    click("censor-add".into(), cx);
+    inside(cx);
+    for dx in [-900., 900.] {
+        drag(("censor-box", 0usize).into(), dx, cx);
+        inside(cx);
+    }
+    // The crop goes to the other side: the box is not in it.
+    click("crop-toggle-btn".into(), cx);
+    drag("crop-rect".into(), -2000., cx);
+    click("crop-toggle-btn".into(), cx);
+    let (crop, c) = look(cx);
+    assert!(c.x > crop.x + crop.w);
+    click("censor-fetch".into(), cx);
+    inside(cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("censor-fetch").is_none());
+    })
+    .unwrap();
+}
+
 #[gpui_kit::test]
 async fn ctrl_z_takes_back_speed_censor_and_crop_edits(cx: &mut TestAppContext) {
     use nyxov_core::effects::{CensorStyle, VideoEffects};
@@ -1393,7 +1482,8 @@ async fn ctrl_z_takes_back_speed_censor_and_crop_edits(cx: &mut TestAppContext) 
         cx.run_until_parked();
     };
 
-    // Speed.
+    // Speed: the menu in the player bar.
+    click("speed", cx);
     cx.update_window(handle, |_, window, cx| {
         window.click(("speed-preset", 50usize), cx);
     })
@@ -1430,12 +1520,75 @@ async fn ctrl_z_takes_back_speed_censor_and_crop_edits(cx: &mut TestAppContext) 
     assert_eq!((back.x, back.y), (added.x, added.y));
     press_all(handle, &["ctrl-shift-z"], cx);
     assert_eq!(effects(cx).censors[0].x, moved.x);
-    click("censor-remove", cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(("censor-remove", 0usize), cx);
+    })
+    .unwrap();
     assert!(effects(cx).censors.is_empty());
     press_all(handle, &["ctrl-z"], cx);
     assert_eq!(effects(cx).censors.len(), 1);
     press_all(handle, &["ctrl-z", "ctrl-z"], cx);
     assert!(effects(cx).censors.is_empty());
+
+    // A copy of a box, then the middle of the picture for a crop.
+    click("censor-add", cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(("censor-copy", 0usize), cx);
+    })
+    .unwrap();
+    let both = effects(cx).censors;
+    assert!(both.len() == 2 && both[1].x > both[0].x && both[1].end_ns == both[0].end_ns);
+    press_all(handle, &["ctrl-z", "ctrl-z"], cx);
+    click("crop-toggle-btn", cx);
+    drag("crop-rect".into(), cx);
+    click("crop-center", cx);
+    let crop = effects(cx).crop.unwrap();
+    assert!((crop.x * 2.0 + crop.w - 1.0).abs() < 1e-4, "{crop:?}");
+    click("crop-reset", cx);
+
+    // The bar over the timeline: an end changes the time, the bar moves it.
+    click("censor-add", cx);
+    cx.update(|cx| stage.update(cx, |s, cx| s.seek(secs(1.0), cx)));
+    click("censor-snap-end", cx);
+    let added = effects(cx).censors[0].clone();
+    drag(("censor-bar-out", 0usize).into(), cx);
+    let longer = effects(cx).censors[0].clone();
+    assert!(longer.end_ns > added.end_ns && longer.start_ns == added.start_ns);
+    press_all(handle, &["ctrl-z"], cx);
+    drag(("censor-bar", 0usize).into(), cx);
+    let moved = effects(cx).censors[0].clone();
+    assert!(moved.start_ns > added.start_ns, "{moved:?}");
+    assert_eq!(
+        moved.end_ns - moved.start_ns,
+        added.end_ns - added.start_ns,
+        "{moved:?}"
+    );
+    press_all(handle, &["ctrl-z", "ctrl-z", "ctrl-z"], cx);
+    assert!(effects(cx).censors.is_empty());
+
+    // A crop shape: it opens the frame, a side grip keeps it, Escape ends it.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(("crop-shape", 3usize), cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    let square = effects(cx).crop.unwrap();
+    drag(("crop-handle", 0usize).into(), cx);
+    let smaller = effects(cx).crop.unwrap();
+    assert!(smaller.w < square.w, "{smaller:?}");
+    assert!((smaller.w / smaller.h - square.w / square.h).abs() < 0.01);
+    press_all(handle, &["escape"], cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("crop-rect").is_none());
+        assert!(window.find("crop-size").visible());
+    })
+    .unwrap();
+    click("crop-reset", cx);
+    assert!(effects(cx).crop.is_none());
 
     // Crop: turn on, drag, then undo both.
     click("crop-toggle-btn", cx);
@@ -1622,6 +1775,34 @@ async fn wizard_first_card_detects_language_and_theme(cx: &mut TestAppContext) {
     .unwrap();
 }
 
+/// Animations are on until the user turns them off in the app; the choice
+/// works at once and stays in `ui.toml`.
+#[gpui_kit::test]
+async fn reduce_animations_is_a_setting_of_the_app(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let (handle, app) = open(options(dir.path(), cache.path()), cx).await;
+    cx.update(|cx| assert!(!cx.reduce_motion()));
+    for on in [true, false] {
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            if on {
+                window.press("ctrl-,", cx);
+                window.render_frame(cx);
+                click_category(window, nyxov_ui::setup::Category::App, cx);
+            }
+            scroll_settings_to(window, "reduce-motion", cx);
+            window.click("reduce-motion", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert_eq!(cx.reduce_motion(), on);
+            assert_eq!(app.read(cx).prefs().reduce_motion, on);
+        });
+    }
+}
+
 #[gpui_kit::test]
 async fn wizard_opens_on_first_launch_and_walks_the_steps(cx: &mut TestAppContext) {
     use nyxov_ui::setup::Step;
@@ -1703,6 +1884,7 @@ async fn wizard_opens_on_first_launch_and_walks_the_steps(cx: &mut TestAppContex
         window.click("wizard-next", cx);
         window.render_frame(cx);
         assert!(window.find("update-mode").visible());
+        assert!(window.try_find("reduce-motion").is_some());
         // This install cannot update itself: Install automatically is off.
         assert_eq!(window.find(("update-mode", 0usize)).disabled(), Some(true));
         assert_ne!(window.find(("update-mode", 1usize)).disabled(), Some(true));
@@ -1735,9 +1917,7 @@ async fn wizard_opens_on_first_launch_and_walks_the_steps(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
-async fn troubleshooting_is_closed_until_opened_and_a_switch_writes_its_key(
-    cx: &mut TestAppContext,
-) {
+async fn a_debug_switch_writes_its_key(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
     cx.update(|cx| cx.set_reduce_motion(true));
@@ -1749,26 +1929,10 @@ async fn troubleshooting_is_closed_until_opened_and_a_switch_writes_its_key(
         window.render_frame(cx);
         window.press("ctrl-,", cx);
         window.render_frame(cx);
-        // The card sits below the fold.
-        window.scroll(
-            "settings-content",
-            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-4000.))),
-            cx,
-        );
-        window.render_frame(cx);
-        // Closed by default: the toggle shows, the options do not.
-        assert!(window.find("troubleshooting-toggle").visible());
-        assert!(!window.find("debug-nv12").visible());
-        assert!(!window.find("copy-debug-report").visible());
-        window.click("troubleshooting-toggle", cx);
-        window.render_frame(cx);
-        window.scroll(
-            "settings-content",
-            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-4000.))),
-            cx,
-        );
-        window.render_frame(cx);
-        assert!(window.find("copy-debug-report").visible());
+        click_category(window, nyxov_ui::setup::Category::Troubleshooting, cx);
+        assert!(window.find("run-selfcheck").visible());
+        assert!(window.find("copy-diagnostics").visible());
+        scroll_settings_to(window, "debug-nv12", cx);
         window.click("debug-nv12", cx);
         window.render_frame(cx);
         window.click("settings-save", cx);
@@ -1837,14 +2001,12 @@ async fn settings_change_saves_config_and_reset_category_resets(cx: &mut TestApp
         window.render_frame(cx);
         window.click("reset-category", cx);
         window.render_frame(cx);
-        // The encoder drawer opens on its toggle, below the fold.
+        // The advanced card is below the fold in a small window.
         window.scroll(
             "settings-content",
             gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-2000.))),
             cx,
         );
-        window.render_frame(cx);
-        window.click("advanced-toggle", cx);
         window.render_frame(cx);
         window.find(("num-input", 0usize));
         window.scroll(
@@ -1853,11 +2015,12 @@ async fn settings_change_saves_config_and_reset_category_resets(cx: &mut TestApp
             cx,
         );
         window.render_frame(cx);
-        // Clips & Hotkeys: the Hotkeys card holds the input devices switch
-        // and the in-app shortcuts.
         window.click(("settings-category", 2usize), cx);
         window.render_frame(cx);
         assert!(window.find("folder-input").visible());
+        // Hotkeys: the input devices switch and the in-app shortcuts.
+        window.click(("settings-category", 3usize), cx);
+        window.render_frame(cx);
         window.find("hotkeys-card");
         window.find("app-shortcuts");
         if !cfg!(windows) {
@@ -1917,7 +2080,7 @@ async fn wayland_portal_owns_the_keys_it_bound(cx: &mut TestAppContext) {
         window.render_frame(cx);
         window.press("ctrl-,", cx);
         window.render_frame(cx);
-        window.click(("settings-category", 2usize), cx);
+        window.click(("settings-category", 3usize), cx);
         window.render_frame(cx);
         // No daemon facts yet: the save key waits for the desktop, the
         // other keys record a preferred key.
@@ -1984,7 +2147,7 @@ async fn only_pipeline_settings_restart_the_daemon(cx: &mut TestAppContext) {
     cx.update(|cx| assert!(!setup.read(cx).restarts_daemon(), "no change"));
     // The save sound applies live.
     cx.update_window(handle, |_, window, cx| {
-        window.click(("settings-category", 2usize), cx);
+        window.click(("settings-category", 4usize), cx);
         window.render_frame(cx);
         window.scroll(
             "settings-content",
@@ -2046,12 +2209,14 @@ async fn saving_card_phase_3_3_keys_round_trip(cx: &mut TestAppContext) {
     let (handle, app) = recording_settings(dir.path(), cache.path(), cx).await;
     let config_path = cache.path().join("config/nyxov/config.toml");
     cx.update_window(handle, |_, window, cx| {
-        window.click(("settings-category", 2usize), cx);
+        window.click(("settings-category", 3usize), cx);
         window.render_frame(cx);
         window.find("change-key-buffer");
         window.find("change-key-record");
         window.find("change-key-last");
         window.find("change-key-marker");
+        window.click(("settings-category", 4usize), cx);
+        window.render_frame(cx);
         // No daemon behind the socket: Preview is off.
         assert_eq!(window.find("play-cue").disabled(), Some(true));
         assert!(window.try_find("settings-footer").is_none());
@@ -2065,6 +2230,14 @@ async fn saving_card_phase_3_3_keys_round_trip(cx: &mut TestAppContext) {
         );
         window.render_frame(cx);
         window.click(("cue-sound", 1usize), cx);
+        window.render_frame(cx);
+        window.scroll(
+            "settings-content",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(200.))),
+            cx,
+        );
+        window.render_frame(cx);
+        window.click(("settings-category", 3usize), cx);
         window.render_frame(cx);
         // Esc cancels the recorder and keeps Settings open.
         window.click("change-key-record", cx);
@@ -2137,13 +2310,7 @@ async fn delete_old_clips_shows_the_list_before_it_turns_on(cx: &mut TestAppCont
         window.render_frame(cx);
         window.click(("settings-category", 2usize), cx);
         window.render_frame(cx);
-        assert_eq!(window.find("auto-delete").disabled(), Some(true));
-        retype(window, field, "30", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
+        // No limit yet: the switch starts with 30 days.
         window.click("auto-delete", cx);
         window.render_frame(cx);
         assert_eq!(window.find("confirm-yes").disabled(), Some(true));
@@ -2207,7 +2374,7 @@ async fn a_bare_key_warns_and_the_notice_can_be_dismissed_or_hidden(cx: &mut Tes
         window.render_frame(cx);
         window.press("ctrl-,", cx);
         window.render_frame(cx);
-        window.click(("settings-category", 2usize), cx);
+        window.click(("settings-category", 3usize), cx);
         window.render_frame(cx);
         // A combo has no warning.
         assert!(window.try_find("notice-bare-key").is_none());
@@ -2216,7 +2383,9 @@ async fn a_bare_key_warns_and_the_notice_can_be_dismissed_or_hidden(cx: &mut Tes
     record("home", cx);
     cx.update_window(handle, |_, window, cx| {
         window.find("notice-bare-key");
-        scroll_settings_to(window, "notice-bare-key-dismiss", cx);
+        scroll_settings_to(window, "notice-bare-key", cx);
+        window.click("notice-bare-key", cx);
+        window.render_frame(cx);
         window.click("notice-bare-key-dismiss", cx);
         window.render_frame(cx);
         assert!(window.try_find("notice-bare-key").is_none());
@@ -2227,7 +2396,9 @@ async fn a_bare_key_warns_and_the_notice_can_be_dismissed_or_hidden(cx: &mut Tes
     record("k", cx);
     cx.update_window(handle, |_, window, cx| {
         window.find("notice-bare-key");
-        scroll_settings_to(window, "notice-bare-key-hide", cx);
+        scroll_settings_to(window, "notice-bare-key", cx);
+        window.click("notice-bare-key", cx);
+        window.render_frame(cx);
         window.click("notice-bare-key-hide", cx);
         window.render_frame(cx);
         assert!(window.try_find("notice-bare-key").is_none());
@@ -2248,7 +2419,7 @@ async fn a_bare_key_warns_and_the_notice_can_be_dismissed_or_hidden(cx: &mut Tes
         window.render_frame(cx);
         window.press("ctrl-,", cx);
         window.render_frame(cx);
-        window.click(("settings-category", 2usize), cx);
+        window.click(("settings-category", 3usize), cx);
         window.render_frame(cx);
         window.click("change-key-buffer", cx);
         window.render_frame(cx);
@@ -2445,12 +2616,7 @@ async fn cpu_encoder_notice_hides_and_persists(cx: &mut TestAppContext) {
         // Auto (0), CPU (1) when no GPUs are listed.
         window.click(("encoder-option", 1usize), cx);
         window.render_frame(cx);
-        window.find("notice-cpu-encoder");
-        window.scroll(
-            "settings-content",
-            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-2000.))),
-            cx,
-        );
+        window.click("notice-cpu-encoder", cx);
         window.render_frame(cx);
         window.click("notice-cpu-encoder-hide", cx);
         window.render_frame(cx);
@@ -2613,8 +2779,15 @@ async fn sort_and_search_change_the_list(cx: &mut TestAppContext) {
     .unwrap();
     assert_eq!(shown_titles(&app, cx), ["Charlie", "alpha", "bravo"]);
     cx.update_window(handle, |_, window, cx| {
-        app.update(cx, |a, cx| a.set_sort(SortKey::Size, cx));
+        window.click("sort", cx);
         window.render_frame(cx);
+        window.click(("sort-by", 1usize), cx);
+        window.render_frame(cx);
+        assert!(window.try_find("sort-list").is_none(), "a pick closes it");
+        // The arrow turns the order around, and back.
+        window.click("sort-flip", cx);
+        assert_eq!(Prefs::load(&prefs_path).sort, SortKey::Smallest);
+        window.click("sort-flip", cx);
     })
     .unwrap();
     assert_eq!(shown_titles(&app, cx), ["bravo", "Charlie", "alpha"]);
@@ -2691,8 +2864,10 @@ async fn the_edits_filter_lists_saved_edits(cx: &mut TestAppContext) {
         .unwrap();
     };
     assert_eq!(shown_titles(&app, cx), ["b", "Edit of a", "a"]);
-    pick(2, cx);
+    pick(3, cx);
     assert_eq!(shown_titles(&app, cx), ["Edit of a"]);
+    pick(2, cx);
+    assert_eq!(shown_titles(&app, cx), ["b", "a"]);
     pick(1, cx);
     assert!(shown_titles(&app, cx).is_empty());
     pick(0, cx);
@@ -3433,7 +3608,7 @@ async fn a_dialog_holds_the_keyboard_and_gives_the_focus_back(cx: &mut TestAppCo
     let c01 = card(dir.path(), "c01.mkv");
     // The delete question: Enter runs Cancel, and Tab goes round.
     cx.update_window(handle, |_, window, cx| {
-        tab_to(window, "filters-toggle", cx);
+        tab_to(window, ("filter", 0usize), cx);
         window.hover(c01, cx);
         window.render_frame(cx);
         window.click(("card-delete", c01.1), cx);
@@ -3453,7 +3628,7 @@ async fn a_dialog_holds_the_keyboard_and_gives_the_focus_back(cx: &mut TestAppCo
     cx.run_until_parked();
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert!(focused(window, "filters-toggle"), "the focus is back");
+        assert!(focused(window, ("filter", 0usize)), "the focus is back");
         // Help: Tab stays inside, Escape closes it.
         window.press("?", cx);
         window.render_frame(cx);
@@ -3551,26 +3726,27 @@ async fn space_and_enter_press_the_focused_control(cx: &mut TestAppContext) {
     let (handle, app) = open(options(dir.path(), cache.path()), cx).await;
     cx.update_window(handle, |_, window, cx| {
         window.press("right", cx);
-        tab_to(window, "filters-toggle", cx);
+        tab_to(window, "filters", cx);
         window.press("enter", cx);
         window.render_frame(cx);
         assert_eq!(app.read(cx).page(), ui::Page::Library, "no clip opens");
-        assert!(window.find("filters-panel").visible());
+        assert!(window.find("filter-panel").visible());
+        // CS2.
+        window.press("tab", cx);
         window.press("space", cx);
         window.render_frame(cx);
-        assert!(window.try_find("filters-panel").is_none());
-        // Behind Sort: the chips All and CS2.
-        tab_to(window, "sort", cx);
-        window.press("tab", cx);
-        window.press("tab", cx);
-        window.press("space", cx);
         assert_eq!(app.read(cx).shown().len(), 2);
         window.press("enter", cx);
+        window.render_frame(cx);
         assert_eq!(app.read(cx).shown().len(), 3);
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("filter-panel").is_none());
         // After a click the arrows and Enter belong to the grid again.
         let before = app.read(cx).selected().map(Path::to_path_buf);
-        window.click(("game-chip", 0usize), cx);
-        window.click("game-chip-all", cx);
+        window.click(("filter", 1usize), cx);
+        window.click(("filter", 0usize), cx);
+        window.render_frame(cx);
         window.press("right", cx);
         assert_ne!(app.read(cx).selected(), before.as_deref());
         window.press("enter", cx);
@@ -3620,7 +3796,7 @@ async fn mouse_controls_are_named_controls(cx: &mut TestAppContext) {
     let (handle, _app) = open(options(dir.path(), cache.path()), cx).await;
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert_control(window, "nav-clips", Tab, "Clips", true);
+        assert_control(window, "nav-clips", Tab, "Library", true);
         assert_control(window, "nav-settings", Tab, "Settings", false);
         assert_control(window, ("filter", 1usize), RadioButton, "Starred", false);
         tab_to(window, ("filter", 1usize), cx);
@@ -3631,15 +3807,15 @@ async fn mouse_controls_are_named_controls(cx: &mut TestAppContext) {
         window.press("enter", cx);
         window.render_frame(cx);
         assert_control(window, ("filter", 0usize), RadioButton, "All", true);
-        // The chips All and CS2 are behind Sort.
-        let chip = ("game-chip", 0usize);
-        assert_control(window, chip, gpui_kit::Role::Button, "CS2 \u{b7} 1", false);
-        tab_to(window, "sort", cx);
-        window.press("tab", cx);
-        window.press("tab", cx);
-        window.press("space", cx);
+        let row = ("facet-game", 0usize);
+        window.click("filters", cx);
         window.render_frame(cx);
-        assert_control(window, chip, gpui_kit::Role::Button, "CS2 \u{b7} 1", true);
+        assert_control(window, row, gpui_kit::Role::CheckBox, "CS2", false);
+        window.click(row, cx);
+        window.render_frame(cx);
+        assert_control(window, row, gpui_kit::Role::CheckBox, "CS2", true);
+        window.press("escape", cx);
+        window.render_frame(cx);
 
         window.press("ctrl-,", cx);
         click_category(window, Category::App, cx);
@@ -3657,7 +3833,7 @@ async fn mouse_controls_are_named_controls(cx: &mut TestAppContext) {
         window.render_frame(cx);
         let preset = ("audio-preset", 1usize);
         assert_control(window, preset, RadioButton, "Game + Discord + Mic", false);
-        // The five cards are right before the "Split tracks" switch.
+        // The five cards are right before the "Separate tracks" switch.
         tab_to(window, "audio-split", cx);
         for _ in 0..4 {
             window.press("shift-tab", cx);
@@ -3971,8 +4147,8 @@ async fn the_edits_are_locked_while_replace_original_runs(cx: &mut TestAppContex
             s.replace_original(cx);
             assert!(s.job_source().is_some());
             s.add_censor(cx);
-            s.remove_selected_censor(cx);
-            s.snap_censor_end(cx);
+            s.remove_censor(0, cx);
+            s.snap_censor(false, cx);
             s.set_speed(2.0, cx);
             s.toggle_crop_editing(cx);
             s.toggle_mute(0, cx);
@@ -4140,6 +4316,8 @@ fn fake_host(status: u16, reply: &'static str) -> (String, std::thread::JoinHand
 
 #[gpui_kit::test]
 async fn save_and_share_uploads_to_a_host_and_copies_the_link(cx: &mut TestAppContext) {
+    // The dialog grows for the times of the link; reduced motion does it at once.
+    cx.update(|cx| cx.set_reduce_motion(true));
     use nyxov_cloud::Expiry;
     let dir = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
@@ -4165,6 +4343,7 @@ async fn save_and_share_uploads_to_a_host_and_copies_the_link(cx: &mut TestAppCo
         // No clipboard tool in the test run: copy off.
         window.click("share-copy", cx);
         window.click(("share-host", 1usize), cx);
+        window.render_frame(cx);
         window.render_frame(cx);
         // 24 h is the default; 72 h is the fourth choice.
         assert_eq!(stage.read(cx).share_expiry(), Expiry::Hours24);
@@ -4194,6 +4373,111 @@ async fn save_and_share_uploads_to_a_host_and_copies_the_link(cx: &mut TestAppCo
         assert!(window.find("snack-text").visible());
     })
     .unwrap();
+}
+
+/// The menu on a card shares without the editor. A track that is always muted
+/// stays out of the file.
+#[gpui_kit::test]
+async fn quick_share_uploads_from_the_library_without_the_muted_track(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    many_tracks(dir.path(), 2);
+    let (url, server) = fake_host(
+        200,
+        r#"{"success":true,"files":[{"url":"https://pomf2.lain.la/f/quick1.mp4"}]}"#,
+    );
+    let mut opts = options(dir.path(), cache.path());
+    opts.share_hosts.pomf = url;
+    opts.prefs.muted_tracks = vec!["App 1".into(), "App 2".into()];
+    let (handle, app) = open(opts, cx).await;
+    let card = cx
+        .update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let id = app.read(cx).clips()[0].id();
+            window.hover(("clip", id), cx);
+            window.render_frame(cx);
+            window.click(("card-share", id), cx);
+            id
+        })
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("quick-share-menu").visible());
+        assert!(window.find("quick-discord").visible());
+        // The menu keeps the buttons of its card.
+        assert!(window.find(("card-share", card)).visible());
+        window.click(("quick-link", 3usize), cx);
+    })
+    .unwrap();
+    wait_for(cx, handle, &app, "the link", |_, cx| {
+        cx.read_from_clipboard()
+            .and_then(|c| c.text())
+            .is_some_and(|t| t == "https://pomf2.lain.la/f/quick1.mp4")
+    });
+    let req = String::from_utf8_lossy(&server.join().unwrap()).to_string();
+    assert!(req.contains("name=\"files[]\"") && req.contains("Edit of clip.mp4"));
+    cx.update(|cx| {
+        assert_eq!(app.read(cx).page(), ui::Page::Library);
+        assert!(app.read(cx).stage().read(cx).clip().is_none());
+    });
+    let made = nyxov_ui::media::clip_facts(&dir.path().join("Edit of clip.mp4")).unwrap();
+    assert!(made.audio.is_empty(), "{:?}", made.audio.len());
+}
+
+/// Replace & Share: the edit goes over the clip, then the new file goes up.
+#[gpui_kit::test]
+async fn replace_and_share_writes_over_the_clip_first(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let clip = dir.path().join("clip.mkv");
+    video_clip(&clip, 3);
+    let (url, server) = fake_host(200, "https://files.catbox.moe/fake3.mp4\n");
+    let mut opts = options(dir.path(), cache.path());
+    opts.share_hosts.catbox = url;
+    let (handle, app) = open_clip_with(opts, cx).await;
+    let stage = cx.update(|cx| app.read(cx).stage().clone());
+    let click = |id: &'static str, cx: &mut TestAppContext| {
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(id, cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        // Without an edit there is nothing to replace.
+        assert_eq!(window.find("share-replace").disabled(), Some(true));
+    })
+    .unwrap();
+    cx.update(|cx| {
+        stage.update(cx, |s, cx| {
+            s.seek(secs(1.0), cx);
+            s.mark_in(cx);
+        })
+    });
+    click("share-replace", cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("share-replace-note").visible());
+        window.click("share-copy", cx);
+        window.click(("share-host", 2usize), cx);
+        window.render_frame(cx);
+        window.click("share-run", cx);
+    })
+    .unwrap();
+    wait_for(cx, handle, &app, "the link", |_, cx| {
+        cx.read_from_clipboard()
+            .and_then(|c| c.text())
+            .is_some_and(|t| t == "https://files.catbox.moe/fake3.mp4")
+    });
+    server.join().unwrap();
+    let length = nyxov_ui::media::clip_facts(&clip).unwrap().duration;
+    assert!(length < secs(2.5), "{length:?}");
 }
 
 #[gpui_kit::test]
@@ -4445,11 +4729,13 @@ async fn system_tab_holds_updates_diagnostics_and_about(cx: &mut TestAppContext)
         window.click("check-update", cx);
         window.render_frame(cx);
         assert!(window.find("update-status").visible());
-        assert!(window.find("diagnostics-output").visible());
-        assert!(window.find("open-logs-folder").visible());
         assert!(window.find("about-version").visible());
+        assert!(window.find("about-source").visible());
         assert!(window.find("about-releases").visible());
         assert!(window.find("about-kofi").visible());
+        click_category(window, Category::Troubleshooting, cx);
+        assert!(window.find("diagnostics-output").visible());
+        assert!(window.find("open-logs-folder").visible());
     })
     .unwrap();
 }
@@ -4547,7 +4833,7 @@ async fn in_app_shortcuts_rebind_and_revert(cx: &mut TestAppContext) {
     let cache = tempfile::tempdir().unwrap();
     let (handle, app) = recording_settings(dir.path(), cache.path(), cx).await;
     cx.update_window(handle, |_, window, cx| {
-        click_category(window, Category::Clips, cx);
+        click_category(window, Category::Hotkeys, cx);
         // The second shortcut shows: so does the first one, Play / Pause.
         scroll_settings_to(window, ("shortcut", 1usize), cx);
         window.click(("shortcut", 0usize), cx);
@@ -4570,6 +4856,15 @@ async fn in_app_shortcuts_rebind_and_revert(cx: &mut TestAppContext) {
         window.click(("shortcut", 1usize), cx);
         window.render_frame(cx);
         window.press("ctrl-p", cx);
+        window.render_frame(cx);
+        scroll_settings_to(window, "shortcut-error", cx);
+        window.press("escape", cx);
+        window.render_frame(cx);
+        // So is a key that is not in the list, as M for mute.
+        scroll_settings_to(window, ("shortcut", 1usize), cx);
+        window.click(("shortcut", 1usize), cx);
+        window.render_frame(cx);
+        window.press("m", cx);
         window.render_frame(cx);
         scroll_settings_to(window, "shortcut-error", cx);
         window.press("escape", cx);
@@ -5047,7 +5342,7 @@ async fn the_smallest_window_keeps_every_control_in_reach(cx: &mut TestAppContex
             );
             inside(
                 window,
-                &["search-input", "filters-toggle", "sort", "clip-count"],
+                &["search-input", "filters", "sort", "sort-flip", "clip-count"],
                 WINDOW_MIN_W,
             );
             window.press("right", cx);
@@ -5080,7 +5375,11 @@ async fn the_smallest_window_keeps_every_control_in_reach(cx: &mut TestAppContex
                 inspector,
             );
             // Save & Share stays in view; the tools scroll into it.
-            inside(window, &["save", "save-menu", "share"], WINDOW_MIN_W);
+            inside(
+                window,
+                &["save", "save-replace", "share", "share-replace"],
+                WINDOW_MIN_W,
+            );
             window.scroll(
                 "inspector-scroll",
                 gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-2000.))),
@@ -5088,10 +5387,10 @@ async fn the_smallest_window_keeps_every_control_in_reach(cx: &mut TestAppContex
             );
             window.render_frame(cx);
             let save = window.find("save").bounds().top();
-            let speed = window.find(("speed-preset", 200usize)).bounds();
+            let last = window.find(("crop-shape", 4usize)).bounds();
             assert!(
-                speed.bottom() <= save && speed.right() <= WINDOW_MIN_W,
-                "{speed:?}"
+                last.bottom() <= save && last.right() <= WINDOW_MIN_W,
+                "{last:?}"
             );
             inside(window, &["save", "crop-toggle-btn"], WINDOW_MIN_W);
             window.press("ctrl-u", cx);
@@ -5192,7 +5491,7 @@ async fn segments_stay_in_their_card_at_the_largest_size(cx: &mut TestAppContext
                     let b = segment.bounds();
                     // The inner edges of the card.
                     assert!(
-                        b.left() >= px(448.) && b.right() <= px(956.),
+                        b.left() >= px(425.) && b.right() <= px(947.),
                         "{id} {ix}: {b:?}"
                     );
                     seen += 1;
@@ -5200,6 +5499,45 @@ async fn segments_stay_in_their_card_at_the_largest_size(cx: &mut TestAppContext
             }
         }
         assert!(seen > 15, "{seen}");
+    })
+    .unwrap();
+}
+
+/// Esc, the cross and a click elsewhere end the recording of an in-app shortcut and
+/// keep its key.
+#[gpui_kit::test]
+async fn escape_cancels_a_new_in_app_shortcut(cx: &mut TestAppContext) {
+    use nyxov_ui::setup::Category;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let (handle, app) = recording_settings(dir.path(), cache.path(), cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        click_category(window, Category::Hotkeys, cx);
+        window.render_frame(cx);
+        for ix in [0usize, 13] {
+            window.click(("shortcut", ix), cx);
+            window.render_frame(cx);
+            assert!(window.find("shortcut-recorder").visible());
+            window.press("escape", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("shortcut-recorder").is_none(), "{ix}");
+        }
+        window.click(("shortcut", 0usize), cx);
+        window.render_frame(cx);
+        window.click("cancel-key", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("shortcut-recorder").is_none());
+        // The short clip length has a minus and a plus: 30, 35, 30, 25.
+        for (button, want) in [("num-more", 35), ("num-less", 30), ("num-less", 25)] {
+            window.click((button, 6usize), cx);
+            window.render_frame(cx);
+            let setup = app.read(cx).setup().expect("Settings").read(cx);
+            assert_eq!(setup.draft().hotkey.save_last_seconds, want);
+        }
+        assert!(
+            window.find("app-keys-card").visible(),
+            "Settings stays open"
+        );
     })
     .unwrap();
 }

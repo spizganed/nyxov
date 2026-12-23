@@ -82,7 +82,7 @@ if [ "${1:-}" = --inside ]; then
   [ -f "$small" ] || { tail /tmp/daemon.log; fail "shrink: $small"; }
   size=$(stat -c %s "$small")
   [ "$size" -le 3000000 ] || fail "shrink size $size"
-  timeout 60 "${CLI[@]}" doctor > /tmp/doctor.txt 2>&1
+  timeout 60 "${CLI[@]}" doctor env > /tmp/doctor.txt 2>&1
   drc=$?
   if [ $drc -ge 124 ] || grep -q 'error while loading shared libraries' /tmp/doctor.txt; then
     tail /tmp/doctor.txt

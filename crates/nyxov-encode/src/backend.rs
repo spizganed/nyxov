@@ -161,7 +161,8 @@ pub fn hw_backend(vendor: Vendor) -> Backend {
 
 /// Codec order: the profile codec first, then HEVC, then H.264.
 ///
-/// AV1 is never a fallback. A card that cannot open HEVC cannot open AV1.
+/// AV1 is never a fallback: `EncoderCaps::limit` puts it into the profile
+/// of a GPU that opens nothing else.
 pub fn codec_order(preferred: Codec) -> Vec<Codec> {
     let mut out = vec![preferred];
     for c in [Codec::Hevc, Codec::H264] {
@@ -267,6 +268,26 @@ pub fn nvenc_options(
     o.push(("delay", "0".into()));
     o.push(("g", gop_frames(rec).to_string()));
     Ok(o)
+}
+
+/// NVENC option sets: the profile, then without adaptive quantization and
+/// B-frames for a driver that refuses one of them.
+fn nvenc_option_sets(
+    rec: &Recommended,
+    codec: Codec,
+    b_frames: u32,
+) -> Result<Vec<EncoderOptions>, EncodeError> {
+    let plain = Recommended {
+        spatial_aq: Some(false),
+        temporal_aq: Some(false),
+        ..rec.clone()
+    };
+    let mut sets = vec![
+        nvenc_options(rec, codec, b_frames)?,
+        nvenc_options(&plain, codec, 0)?,
+    ];
+    sets.dedup();
+    Ok(sets)
 }
 
 /// VA-API rate control and quality options. Every set includes these.
@@ -459,19 +480,18 @@ fn qsv_core(rec: &Recommended) -> Result<EncoderOptions, EncodeError> {
     Ok(o)
 }
 
-/// Intel QSV option sets: `low_power=1` + `bf` first (needed on Intel Arc /
-/// DG2+ and AV1 QSV), then `low_power=1` without `bf`, then a minimal set
-/// without `low_power` for older iGPUs lacking HuC firmware.
+/// Intel QSV option sets: `low_power=1` first (needed on Intel Arc / DG2+
+/// and AV1 QSV), then without it for older iGPUs lacking HuC firmware.
+/// `bf` is always there, because without it the driver picks B-frames.
 pub fn qsv_option_sets(
     rec: &Recommended,
     b_frames: u32,
 ) -> Result<Vec<EncoderOptions>, EncodeError> {
-    let minimal = qsv_core(rec)?;
-    let mut low_power = minimal.clone();
-    low_power.push(("low_power", "1".into()));
-    let mut full = low_power.clone();
-    full.push(("bf", b_frames.to_string()));
-    Ok(vec![full, low_power, minimal])
+    let mut minimal = qsv_core(rec)?;
+    minimal.push(("bf", b_frames.to_string()));
+    let mut full = minimal.clone();
+    full.push(("low_power", "1".into()));
+    Ok(vec![full, minimal])
 }
 
 /// Most encoder threads for live software capture: the game keeps the
@@ -537,7 +557,7 @@ pub(crate) fn candidates_for_platform(
                 continue;
             };
             let option_sets = match backend {
-                Backend::Nvenc => vec![nvenc_options(rec, codec, bf)?],
+                Backend::Nvenc => nvenc_option_sets(rec, codec, bf)?,
                 Backend::Vaapi => vaapi_option_sets(rec, codec, bf)?,
                 Backend::Amf => amf_option_sets(rec, codec, bf)?,
                 Backend::Qsv => qsv_option_sets(rec, bf)?,
@@ -640,6 +660,28 @@ mod tests {
         assert_eq!(get(&o, "delay"), Some("0"));
         assert_eq!(get(&o, "g"), Some("120"));
         assert_eq!(get(&o, "multipass"), None);
+    }
+
+    #[test]
+    fn nvenc_tries_without_aq_and_b_frames_second() {
+        let nvenc_sets = |p: &GpuProfile| {
+            let c = candidates_for_platform(p, 2, BackendPreference::Auto, false).unwrap();
+            c[0].option_sets.clone()
+        };
+        let mut p = turing();
+        let sets = nvenc_sets(&p);
+        assert_eq!(sets.len(), 2);
+        assert_eq!(get(&sets[0], "spatial-aq"), Some("1"));
+        assert_eq!(get(&sets[0], "bf"), Some("2"));
+        assert_eq!(get(&sets[1], "spatial-aq"), Some("0"));
+        assert_eq!(get(&sets[1], "temporal-aq"), Some("0"));
+        assert_eq!(get(&sets[1], "bf"), Some("0"));
+        assert_eq!(get(&sets[1], "qp"), Some("22"));
+        // Nothing to leave out: one set.
+        p.recommended.spatial_aq = Some(false);
+        p.recommended.temporal_aq = Some(false);
+        p.recommended.b_frames = 0;
+        assert_eq!(nvenc_sets(&p).len(), 1);
     }
 
     #[test]
@@ -826,16 +868,14 @@ mod tests {
     #[test]
     fn qsv_cqp_vbr_and_cbr_mapping() {
         let sets = qsv_option_sets(&rdna4().recommended, 1).unwrap();
-        assert_eq!(sets.len(), 3);
+        assert_eq!(sets.len(), 2);
         assert_eq!(get(&sets[0], "preset"), Some("medium"));
         assert_eq!(get(&sets[0], "global_quality"), Some("24"));
         assert_eq!(get(&sets[0], "low_power"), Some("1"));
         assert_eq!(get(&sets[0], "bf"), Some("1"));
         assert_eq!(get(&sets[0], "g"), Some("120"));
-        assert_eq!(get(&sets[1], "low_power"), Some("1"));
-        assert_eq!(get(&sets[1], "bf"), None);
-        assert_eq!(get(&sets[2], "low_power"), None);
-        assert_eq!(get(&sets[2], "bf"), None);
+        assert_eq!(get(&sets[1], "low_power"), None);
+        assert_eq!(get(&sets[1], "bf"), Some("1"));
 
         let mut vbr = rdna4();
         vbr.recommended.rate_control = "vbr".into();

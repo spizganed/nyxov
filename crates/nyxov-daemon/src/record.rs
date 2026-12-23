@@ -2,8 +2,8 @@
 //! also stream to an MKV file on disk. No second encode runs.
 //!
 //! A recording taps the buffer of the live pipeline (see
-//! [`nyxov_encode::ReplayBuffer::set_tap`]) and writes from the next video
-//! keyframe on. The header of the file lists the streams that exist when
+//! [`nyxov_encode::ReplayBuffer::set_tap`]) and writes from the last video
+//! keyframe before the start on, so nothing after the key press is missing. The header of the file lists the streams that exist when
 //! it opens: video, the fixed audio tracks (`All` and `Mic`, or `Desktop`
 //! and `Mic`) and the app tracks that played so far. MKV cannot add a
 //! stream after the header, so an app that starts to play later goes to a
@@ -240,7 +240,7 @@ fn run(
     }
 }
 
-/// Write the tapped packets into a new file from the next video keyframe
+/// Write the tapped packets into a new file from their first video keyframe
 /// on, until the tap closes, the buffer is no longer live, or the stop.
 /// No keyframe in that time: no file. `params` gives the parameters of a
 /// stream that starts after the file opened (an app that starts to play).

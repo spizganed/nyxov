@@ -168,14 +168,14 @@ impl ThemeName {
     pub fn palette(self) -> Palette {
         let base = match self {
             Self::Oled => Palette {
-                canvas: 0x0B0B0D,
-                panel: 0x131317,
-                border: 0x242429,
-                text: 0xF4F4F5,
-                text_muted: 0x9D9DA6,
-                hover: 0x18181D,
-                lift: 0x18181D,
-                pressed: 0x1E1E24,
+                canvas: 0x000000,
+                panel: 0x101013,
+                border: 0x4A4A54,
+                text: 0xFAFAFA,
+                text_muted: 0xC2C2CA,
+                hover: 0x1F1F25,
+                lift: 0x1F1F25,
+                pressed: 0x2A2A31,
                 selected: 0,
                 signal: 0,
                 signal_text: 0,
@@ -185,16 +185,16 @@ impl ThemeName {
                 recommended_text: EMERALD_TEXT,
                 danger_text: 0xFF6B61,
                 warning: 0xE5A00D,
-                focus: 0xF4F4F5,
+                focus: 0xFAFAFA,
                 stage: 0x000000,
                 on_stage: ON_STAGE,
-                tick: 0x3A3A41,
+                tick: 0x4A4A54,
             },
             // Discord-style grey.
             Self::Dark => Palette {
                 canvas: 0x303237,
                 panel: 0x2B2D31,
-                border: 0x3F4147,
+                border: 0x50535B,
                 text: 0xF2F3F5,
                 text_muted: 0xB5BAC1,
                 hover: 0x393C41,
@@ -318,7 +318,7 @@ pub fn color(value: u32) -> Hsla {
 /// One rem in pixels at the default interface size (`UiScale`). Every size below is in
 /// rems, so this one value scales the whole UI; only hairlines, focus rings
 /// and other marks stay in pixels.
-pub const REM_PX: f32 = 14.4;
+pub const REM_PX: f32 = 16.0;
 
 /// Spacing scale (3, 5, 9, 14, 18, 27, 36 px at the 14.4 px rem).
 pub mod space {
@@ -337,6 +337,8 @@ pub mod text {
     use super::{Rems, rems};
     /// Detail lines, hints, footer.
     pub const DETAIL: Rems = rems(0.8125);
+    /// The number in a badge.
+    pub const BADGE: Rems = rems(0.6875);
     /// Row titles, body text, buttons.
     pub const BODY: Rems = rems(0.9375);
     /// Panel titles and empty-state headings.
@@ -357,8 +359,6 @@ pub mod size {
     pub const TOP_BAR: Rems = rems(2.625);
     /// A pill of the top bar (capture status, Daemon stopped).
     pub const PILL_H: Rems = rems(1.75);
-    /// The accent edge of a modal (top) and of a toast (left).
-    pub const ACCENT_EDGE: Pixels = px(2.);
     /// Width of the Shortcuts & Help modal.
     pub const HELP_W: Rems = rems(60.);
     /// Key column of the help dialog: three keycaps wide.
@@ -371,7 +371,7 @@ pub mod size {
     /// Width of the search field in the library header.
     pub const SEARCH_W: Rems = rems(18.);
     /// The search field shrinks to this before the header wraps.
-    pub const SEARCH_MIN_W: Rems = rems(9.);
+    pub const SEARCH_MIN_W: Rems = rems(8.);
     /// A page, toast or new card rises from this far below its place.
     pub const ENTER_SHIFT: Pixels = px(8.);
     /// How far a wizard step slides in from the side.
@@ -400,18 +400,20 @@ pub mod size {
     /// The close dialog: its buttons fit the longest translated choice
     /// (Italian, 52 characters), as button labels do not wrap.
     pub const DIALOG_W: Rems = rems(32.);
+    /// Corner radius of small marks: badges, swatches, a segment in its track.
+    pub const RADIUS_SM: Pixels = px(5.);
     /// Corner radius of controls.
-    pub const RADIUS: Pixels = px(4.);
-    /// Corner radius of popups.
-    pub const RADIUS_LG: Pixels = px(6.);
+    pub const RADIUS: Pixels = px(8.);
+    /// Corner radius of cards, panels and popups.
+    pub const RADIUS_LG: Pixels = px(14.);
     /// Focus ring width.
     pub const FOCUS: Pixels = px(2.);
     /// Smallest window.
     pub const WINDOW_MIN_W: Pixels = px(1040.);
     pub const WINDOW_MIN_H: Pixels = px(680.);
     /// Default window: a 16:9 preview beside the 300 px inspector.
-    pub const WINDOW_W: Pixels = px(1260.);
-    pub const WINDOW_H: Pixels = px(725.);
+    pub const WINDOW_W: Pixels = px(1400.);
+    pub const WINDOW_H: Pixels = px(805.);
     /// Thumbnail file size in pixels: 16:9, sharp on a card of up to 21 rem
     /// at 1x.
     pub const THUMB_PX: (u32, u32) = (384, 216);
@@ -419,6 +421,8 @@ pub mod size {
     pub const DECK_BODY: Rems = rems(10.5);
     /// Time ruler above the timeline strip.
     pub const RULER: Rems = rems(1.5);
+    /// The row of the censor boxes between the ruler and the strip.
+    pub const CENSOR_LANE: Rems = rems(1.);
     /// Timeline: the small pictures and the waveform under them.
     pub const STRIP: Rems = rems(5.25);
     pub const WAVE: Rems = rems(1.75);
@@ -451,36 +455,63 @@ pub mod size {
     pub const SEGMENT_H: Rems = rems(2.25);
     /// One segment when the control wraps: `SEGMENT_H` without its padding.
     pub const SEGMENT_INNER_H: Rems = rems(1.875);
+    /// A switch: its track, the knob and the gap around the knob.
+    pub const SWITCH_W: Pixels = px(36.);
+    pub const SWITCH_KNOB: Pixels = px(16.);
+    pub const SWITCH_GAP: Pixels = px(2.);
     /// Height of the underline of the selected deck tab.
     pub const TAB_LINE: Pixels = px(2.);
+    /// The mark of a starred clip on its thumbnail.
+    pub const STAR: Rems = rems(1.5);
+    /// The website icon of an upload host.
+    pub const HOST_ICON: Rems = rems(1.);
+    /// The quick share menu of a clip.
+    pub const QUICK_W: Rems = rems(17.);
     /// Icon in an icon button.
     pub const ICON: Rems = rems(1.25);
     /// Save progress bar.
     pub const PROGRESS_W: Rems = rems(7.5);
     pub const PROGRESS_H: Rems = rems(0.3125);
+    /// The tile of the icon in the title of a settings card.
+    pub const CARD_ICON: Rems = rems(2.);
+    /// The name column of the self-check and of the system report.
+    pub const CHECK_NAME_W: Rems = rems(6.);
+    pub const FACT_NAME_W: Rems = rems(11.);
+    /// The filter panel of the library; it scrolls above its height.
+    pub const FILTER_W: Rems = rems(26.);
+    pub const FILTER_H: Rems = rems(28.);
+    /// Height of a filter pill, and the room for the value in a chip.
+    pub const CHIP_H: Rems = rems(1.625);
+    pub const CHIP_VALUE_W: Rems = rems(12.);
+    /// Width of the sort menu.
+    pub const SORT_W: Rems = rems(12.);
     /// Popover width.
     pub const POPOVER_W: Rems = rems(23.);
     /// The list of running apps scrolls above this height.
     pub const PICKER_H: Rems = rems(22.);
     /// Number field of the custom Shrink size.
-    pub const NUMBER_W: Rems = rems(6.25);
+    pub const NUMBER_W: Rems = rems(5.);
+    /// A key=value list of the debug options.
+    pub const DEBUG_TEXT_W: Rems = rems(14.);
     /// Width of the wizard card.
     pub const SETUP_W: Rems = rems(52.);
     /// Least height of the wizard card body, so Back and Next move little
     /// between steps. A longer page makes the card taller.
     pub const SETUP_BODY_H: Rems = rems(32.);
+    /// The icons of an audio preset: up to three.
+    pub const PRESET_ICONS_W: Rems = rems(4.25);
     /// Category list of the settings page.
-    pub const SETTINGS_NAV: Rems = rems(17.);
+    pub const SETTINGS_NAV: Rems = rems(14.);
     /// Widest settings content column.
     pub const SETTINGS_W: Rems = rems(56.);
-    /// The Signal Vermilion bar at the left of the selected settings
-    /// category.
-    pub const NAV_ACCENT: Pixels = px(3.);
+    /// The same with two columns of cards, and the least width for them.
+    pub const SETTINGS_WIDE_W: Rems = rems(104.);
+    pub const SETTINGS_TWO_W: Rems = rems(54.);
     /// Width of the floating unsaved-changes bar of Settings.
     pub const DIRTY_BAR_W: Rems = rems(34.);
     /// Least width of the label of a settings row. A wider control wraps
     /// under the label.
-    pub const LABEL_MIN_W: Rems = rems(12.);
+    pub const LABEL_MIN_W: Rems = rems(10.);
     /// Text field of a settings row (folder, host, app name).
     pub const FIELD_W: Rems = rems(24.);
     /// A segment with a longer label (durations, quality).
@@ -871,7 +902,7 @@ mod tests {
         let oled = ThemeName::Oled.palette();
         assert_eq!(
             (oled.canvas, oled.panel, oled.hover, oled.border),
-            (0x0B0B0D, 0x131317, 0x18181D, 0x242429)
+            (0x000000, 0x101013, 0x1F1F25, 0x4A4A54)
         );
         assert_eq!(oled.signal, DEFAULT_ACCENT);
         assert_eq!(ThemeName::default(), ThemeName::Oled);

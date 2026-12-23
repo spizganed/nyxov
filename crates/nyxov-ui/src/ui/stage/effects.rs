@@ -3,20 +3,23 @@
 
 use std::time::{Duration, Instant};
 
+use crate::ui::button::Button;
 use gpui_kit::TestSupportExt;
-use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Bounds, Context, FontWeight, InteractiveElement, IntoElement, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement, Pixels, Point, Role,
-    Size, StatefulInteractiveElement, Styled, Window, canvas, div, px, relative, rems,
+    Anchor, AnyElement, Bounds, Context, CursorStyle, ElementId, FontWeight, InteractiveElement,
+    IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
+    ParentElement, Pixels, Point, Role, SharedString, Size, StatefulInteractiveElement, Styled,
+    Window, canvas, div, px, relative, rems,
 };
 use nyxov_core::effects::{CensorRegion, CensorStyle, CropRect, DEFAULT_TAPE_RGB};
 
 use super::inspector::section;
-use super::{LivePart, Stage};
+use super::{LivePart, Stage, reveal};
 use crate::assets::{Lucide, TRASH};
 use crate::edit::{
     self, CENSOR_SWATCHES, DEFAULT_CROP, MIN_EFFECT_SIZE, RectHandle, SPEED_PRESETS,
@@ -24,11 +27,17 @@ use crate::edit::{
 use crate::i18n::{t, tf};
 use crate::library::format_timecode;
 use crate::tokens::{Look, color, on_accent, size, space, text};
-use crate::ui::widgets::control;
+use crate::ui::widgets::{Glide, control, enter, note, pick_fill};
 
-const HANDLE_PX: Pixels = px(10.0);
-const HANDLE_HALF: Pixels = px(-5.0);
-const SWATCH_PX: Pixels = px(18.0);
+/// Side of a grip of a box, and the thickness of its lines.
+const GRIP: Pixels = px(16.0);
+const GRIP_LINE: Pixels = px(3.0);
+const SWATCH_PX: Pixels = px(24.0);
+/// Height of a crop shape button, and the longer side of its mark.
+const SHAPE_H: gpui_kit::Rems = rems(2.75);
+const SHAPE_MARK: f32 = 16.0;
+/// Height of the row of a censor box.
+const ROW_H: gpui_kit::Rems = rems(2.0);
 const HEX_W: gpui_kit::Rems = rems(5.5);
 
 /// Active drag interaction inside the video preview overlay.
@@ -109,11 +118,11 @@ pub(super) fn placed(
     (fit, whole)
 }
 
-fn ns_to_duration(ns: i64) -> Duration {
+pub(super) fn ns_to_duration(ns: i64) -> Duration {
     Duration::from_nanos(ns.max(0) as u64)
 }
 
-fn duration_to_ns(d: Duration) -> i64 {
+pub(super) fn duration_to_ns(d: Duration) -> i64 {
     i64::try_from(d.as_nanos()).unwrap_or(i64::MAX)
 }
 
@@ -122,6 +131,26 @@ fn active_censor_rgb(style: CensorStyle) -> Option<u32> {
         CensorStyle::Blur => None,
         CensorStyle::Solid { rgb } | CensorStyle::Tape { rgb } => Some(rgb),
     }
+}
+
+/// What the clip shows: the crop, or the whole picture.
+fn room_of(crop: Option<CropRect>) -> CropRect {
+    crop.filter(|c| !c.is_full_frame()).unwrap_or(CropRect {
+        x: 0.0,
+        y: 0.0,
+        w: 1.0,
+        h: 1.0,
+    })
+}
+
+/// Put a box for the whole picture at the same place of `room`.
+fn place(c: &mut CensorRegion, room: CropRect) {
+    (c.x, c.y, c.w, c.h) = edit::into_room((c.x, c.y, c.w, c.h), room);
+}
+
+/// Nothing of the box is in the crop.
+fn is_outside(c: &CensorRegion, room: CropRect) -> bool {
+    c.x >= room.x + room.w || c.x + c.w <= room.x || c.y >= room.y + room.h || c.y + c.h <= room.y
 }
 
 impl Stage {
@@ -136,10 +165,22 @@ impl Stage {
     /// currently editing the crop box).
     pub(super) fn preview_crop(&self) -> Option<CropRect> {
         let ed = self.editor.as_ref()?;
-        if ed.crop_editing {
+        if ed.crop_editing && !self.fullscreen {
             return None;
         }
         ed.effects.crop.filter(|c| !c.is_full_frame())
+    }
+
+    /// The blur boxes at the playhead.
+    pub(super) fn shown_blurs(&self) -> Vec<CensorRegion> {
+        let Some(ed) = &self.editor else {
+            return Vec::new();
+        };
+        let now = duration_to_ns(self.position);
+        (ed.effects.censors.iter())
+            .filter(|c| c.style == CensorStyle::Blur && c.is_active(now))
+            .cloned()
+            .collect()
     }
 
     /// Bitmask/hash of which censor boxes are active at the current playhead.
@@ -194,12 +235,37 @@ impl Stage {
         };
         let before = ed.state();
         ed.crop_editing = false;
-        let region = edit::new_censor_at(pos, dur);
+        let room = room_of(ed.effects.crop);
+        let mut region = edit::new_censor_at(pos, dur);
+        // Not exactly over the last one.
+        let shift = (ed.effects.censors.len() % 5) as f32 * 0.05;
+        region.x += shift;
+        region.y += shift;
+        place(&mut region, room);
         ed.effects.censors.push(region);
         ed.selected_censor = Some(ed.effects.censors.len() - 1);
         ed.record(before);
         self.sync_censor_hex_value = true;
         // The crop shows in the picture again.
+        self.notify_part(LivePart::Picture, cx);
+        cx.notify();
+    }
+
+    /// Bring a box that the crop hides to the middle of what shows.
+    fn fetch_censor(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(ed) = self.editable() else {
+            return;
+        };
+        let before = ed.state();
+        let room = room_of(ed.effects.crop);
+        let Some(c) = ed.effects.censors.get_mut(ix) else {
+            return;
+        };
+        let (w, h) = (c.w.min(room.w), c.h.min(room.h));
+        c.x = room.x + (room.w - w) / 2.0;
+        c.y = room.y + (room.h - h) / 2.0;
+        (c.w, c.h) = (w, h);
+        ed.record(before);
         self.notify_part(LivePart::Picture, cx);
         cx.notify();
     }
@@ -215,11 +281,63 @@ impl Stage {
         }
     }
 
-    pub fn remove_selected_censor(&mut self, cx: &mut Context<Self>) {
+    /// Pick the box in the inspector: the playhead goes to its time.
+    fn show_censor(&mut self, ix: usize, cx: &mut Context<Self>) {
+        self.select_censor(ix, cx);
+        let now = duration_to_ns(self.position);
+        let start = (self.editor.as_ref())
+            .and_then(|e| e.effects.censors.get(ix))
+            .filter(|c| !c.is_active(now))
+            .map(|c| ns_to_duration(c.start_ns));
+        if let Some(start) = start {
+            self.seek(start, cx);
+        }
+    }
+
+    /// Put a copy of the box `ix` a little lower, for the same time.
+    pub fn duplicate_censor(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some(ed) = self.editable() else {
             return;
         };
-        let Some(ix) = ed.selected_censor else {
+        let Some(mut copy) = ed.effects.censors.get(ix).cloned() else {
+            return;
+        };
+        let before = ed.state();
+        let from = (copy.x, copy.y, copy.w, copy.h);
+        let room = room_of(ed.effects.crop);
+        (copy.x, copy.y, copy.w, copy.h) = edit::apply_room_drag(
+            from,
+            RectHandle::Move,
+            0.04 * room.w,
+            0.04 * room.h,
+            MIN_EFFECT_SIZE,
+            room,
+        );
+        ed.effects.censors.push(copy);
+        ed.selected_censor = Some(ed.effects.censors.len() - 1);
+        ed.record(before);
+        self.sync_censor_hex_value = true;
+        self.notify_part(LivePart::Picture, cx);
+        cx.notify();
+    }
+
+    /// Move the crop to the middle of the picture.
+    pub fn center_crop(&mut self, cx: &mut Context<Self>) {
+        let Some(ed) = self.editable() else {
+            return;
+        };
+        let before = ed.state();
+        if let Some(c) = ed.effects.crop.as_mut() {
+            c.x = (1.0 - c.w) / 2.0;
+            c.y = (1.0 - c.h) / 2.0;
+        }
+        ed.record(before);
+        self.notify_part(LivePart::Picture, cx);
+        cx.notify();
+    }
+
+    pub fn remove_censor(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(ed) = self.editable() else {
             return;
         };
         if ix < ed.effects.censors.len() {
@@ -232,6 +350,7 @@ impl Stage {
             };
             ed.record(before);
             self.sync_censor_hex_value = true;
+            self.notify_part(LivePart::Picture, cx);
             cx.notify();
         }
     }
@@ -248,6 +367,7 @@ impl Stage {
             c.style = style;
             ed.record(before);
             self.sync_censor_hex_value = true;
+            self.notify_part(LivePart::Picture, cx);
             cx.notify();
         }
     }
@@ -268,12 +388,14 @@ impl Stage {
             };
             ed.record(before);
             self.sync_censor_hex_value = true;
+            self.notify_part(LivePart::Picture, cx);
             cx.notify();
         }
     }
 
-    pub fn snap_censor_start(&mut self, cx: &mut Context<Self>) {
-        let ns = duration_to_ns(self.position.min(self.duration()));
+    /// The picked box starts (or ends) at the playhead.
+    pub fn snap_censor(&mut self, start: bool, cx: &mut Context<Self>) {
+        let (now, duration) = (self.position, self.duration());
         let Some(ed) = self.editable() else {
             return;
         };
@@ -282,24 +404,9 @@ impl Stage {
         };
         let before = ed.state();
         if let Some(c) = ed.effects.censors.get_mut(ix) {
-            c.start_ns = ns.min(c.end_ns);
+            edit::set_censor_end(c, start, now, duration);
             ed.record(before);
-            cx.notify();
-        }
-    }
-
-    pub fn snap_censor_end(&mut self, cx: &mut Context<Self>) {
-        let ns = duration_to_ns(self.position.min(self.duration()));
-        let Some(ed) = self.editable() else {
-            return;
-        };
-        let Some(ix) = ed.selected_censor else {
-            return;
-        };
-        let before = ed.state();
-        if let Some(c) = ed.effects.censors.get_mut(ix) {
-            c.end_ns = ns.max(c.start_ns);
-            ed.record(before);
+            self.notify_part(LivePart::Picture, cx);
             cx.notify();
         }
     }
@@ -317,6 +424,7 @@ impl Stage {
             c.start_ns = 0;
             c.end_ns = end;
             ed.record(before);
+            self.notify_part(LivePart::Picture, cx);
             cx.notify();
         }
     }
@@ -335,10 +443,61 @@ impl Stage {
         ed.crop_editing = !ed.crop_editing;
         if ed.crop_editing && ed.effects.crop.is_none() {
             ed.effects.crop = Some(DEFAULT_CROP);
+            ed.crop_shape = None;
         }
         ed.record(before);
         self.notify_part(LivePart::Picture, cx);
         cx.notify();
+    }
+
+    /// End the crop frame. False when it was not open.
+    pub(super) fn end_crop_editing(&mut self, cx: &mut Context<Self>) -> bool {
+        let open = self.editor.as_ref().is_some_and(|e| e.crop_editing);
+        if open {
+            self.toggle_crop_editing(cx);
+        }
+        open
+    }
+
+    fn video_size(&self) -> (u32, u32) {
+        self.info.map_or((16, 9), |i| (i.width, i.height))
+    }
+
+    /// The shape the crop has and keeps. Undo can bring back another crop.
+    fn crop_shape(&self) -> Option<(u32, u32)> {
+        let ed = self.editor.as_ref()?;
+        let (shape, crop) = (ed.crop_shape?, ed.effects.crop?);
+        let want = edit::crop_shape_ratio(shape, self.video_size());
+        ((crop.w / crop.h.max(0.01) / want - 1.0).abs() < 0.02).then_some(shape)
+    }
+
+    /// Open the crop frame with `shape`, as large as it fits. `None` keeps
+    /// the frame and lets every side move alone.
+    pub fn set_crop_shape(&mut self, shape: Option<(u32, u32)>, cx: &mut Context<Self>) {
+        let video = self.video_size();
+        let Some(ed) = self.editable() else {
+            return;
+        };
+        let before = ed.state();
+        ed.crop_editing = true;
+        ed.crop_shape = shape;
+        ed.effects.crop = Some(match shape {
+            Some(shape) => {
+                edit::largest_crop(edit::crop_shape_ratio(shape, video), ed.effects.crop)
+            }
+            None => ed.effects.crop.unwrap_or(DEFAULT_CROP),
+        });
+        ed.record(before);
+        self.notify_part(LivePart::Picture, cx);
+        cx.notify();
+    }
+
+    /// The size in pixels that the crop saves.
+    fn crop_pixels(&self) -> Option<String> {
+        let crop = self.editor.as_ref()?.effects.crop?;
+        let (vw, vh) = self.info.map(|i| (i.width, i.height))?;
+        let (_, _, w, h) = crop.to_even_pixels(vw, vh).unwrap_or((0, 0, vw, vh));
+        Some(format!("{w} × {h}"))
     }
 
     pub fn reset_crop(&mut self, cx: &mut Context<Self>) {
@@ -348,6 +507,7 @@ impl Stage {
         let before = ed.state();
         ed.effects.crop = None;
         ed.crop_editing = false;
+        ed.crop_shape = None;
         ed.record(before);
         self.notify_part(LivePart::Picture, cx);
         cx.notify();
@@ -408,6 +568,8 @@ impl Stage {
     }
 
     fn apply_effects_drag(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
+        let video = self.video_size();
+        let shape = self.crop_shape().map(|s| edit::crop_shape_ratio(s, video));
         let Some(ed) = self.editable() else {
             return;
         };
@@ -426,12 +588,15 @@ impl Stage {
                 let h = bounds.size.height.as_f32().max(1.0);
                 let dx = (pos.x - press.x).as_f32() / w;
                 let dy = (pos.y - press.y).as_f32() / h;
-                let (x, y, rw, rh) = edit::apply_rect_drag(orig, handle, dx, dy, MIN_EFFECT_SIZE);
+                let room = room_of(ed.effects.crop);
+                let (x, y, rw, rh) =
+                    edit::apply_room_drag(orig, handle, dx, dy, MIN_EFFECT_SIZE, room);
                 if let Some(c) = ed.effects.censors.get_mut(index) {
                     c.x = x;
                     c.y = y;
                     c.w = rw;
                     c.h = rh;
+                    self.notify_part(LivePart::Picture, cx);
                     cx.notify();
                 }
             }
@@ -445,49 +610,82 @@ impl Stage {
                 let h = bounds.size.height.as_f32().max(1.0);
                 let dx = (pos.x - press.x).as_f32() / w;
                 let dy = (pos.y - press.y).as_f32() / h;
-                let (x, y, rw, rh) = edit::apply_rect_drag(
-                    (orig.x, orig.y, orig.w, orig.h),
-                    handle,
-                    dx,
-                    dy,
-                    MIN_EFFECT_SIZE,
-                );
+                let from = (orig.x, orig.y, orig.w, orig.h);
+                let (x, y, rw, rh) = match shape {
+                    Some(k) => edit::apply_shape_drag(from, handle, dx, dy, MIN_EFFECT_SIZE, k),
+                    None => edit::apply_rect_drag(from, handle, dx, dy, MIN_EFFECT_SIZE),
+                };
                 ed.effects.crop = Some(CropRect { x, y, w: rw, h: rh });
                 cx.notify();
             }
         }
     }
 
-    /// The speed presets, one row in the inspector.
+    /// The playback speed in the player bar: a button with the speed now, and
+    /// a menu with the presets.
     pub(super) fn render_speed(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
         let speed = self.speed();
-        section("speed-section", t("Playback speed"), None, look).child(
-            h_flex()
-                .gap(space::XS)
-                .children(SPEED_PRESETS.into_iter().map(|preset| {
-                    let is_cur = (preset - speed).abs() < 1e-3;
-                    Button::new(("speed-preset", (preset * 100.0).round() as usize))
-                        .outline()
-                        .xsmall()
-                        .flex_1()
-                        .px_0()
-                        .label(edit::format_speed(preset))
-                        .disabled(!self.is_ready())
-                        .selected(is_cur)
-                        .when(is_cur, |b| b.text_color(look.accent()))
-                        .on_click(cx.listener(move |this, _, _, cx| this.set_speed(preset, cx)))
-                })),
-        )
+        let (open, look) = (self.speed_open, *look);
+        let (this, stage) = (cx.entity(), cx.entity());
+        Popover::new("speed-menu")
+            .rounded(size::RADIUS_LG)
+            .anchor(Anchor::BottomRight)
+            .trigger(
+                Button::new("speed")
+                    .ghost()
+                    .small()
+                    .icon(Icon::new(Lucide::Gauge))
+                    .label(edit::format_speed(speed))
+                    .tooltip(t("Playback speed"))
+                    .disabled(!self.is_ready())
+                    .selected(open)
+                    // A saved clip gets this speed too, so it stands out.
+                    .when(speed != 1.0, |b| b.text_color(look.accent())),
+            )
+            .open(open)
+            .on_open_change(move |open, _, cx| {
+                this.update(cx, |this, cx| {
+                    this.speed_open = *open;
+                    cx.notify();
+                });
+            })
+            .content(move |_, _, cx| {
+                let presets = h_flex().id("speed-presets").gap(space::XS).children(
+                    SPEED_PRESETS.into_iter().map(|preset| {
+                        let is_cur = (preset - speed).abs() < 1e-3;
+                        let stage = stage.clone();
+                        let id = (preset * 100.0).round() as usize;
+                        let button = Button::new(("speed-preset", id))
+                            .ghost()
+                            .small()
+                            .label(edit::format_speed(preset))
+                            .selected(is_cur)
+                            .on_click(move |_, _, cx| {
+                                stage.update(cx, |this, cx| {
+                                    this.speed_open = false;
+                                    this.set_speed(preset, cx);
+                                });
+                            });
+                        pick_fill(("speed-pick", id), button, is_cur, &look)
+                    }),
+                );
+                enter(presets, "speed-presets-in", cx.reduce_motion())
+            })
     }
 
-    /// Crop: the button opens the frame over the picture, and while it is
-    /// open ends it.
+    /// Crop: a shape opens the frame over the picture with that shape. The
+    /// button opens the frame as it is, and while it is open ends it.
     pub(super) fn render_crop(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
         let ed = self.editor.as_ref();
         let editing = ed.is_some_and(|e| e.crop_editing);
         let cropped = ed.is_some_and(|e| e.effects.crop.is_some_and(|c| !c.is_full_frame()));
         let toggle = Button::new("crop-toggle-btn")
-            .xsmall()
+            .small()
+            .icon(Icon::new(if editing {
+                Lucide::Check
+            } else {
+                Lucide::Crop
+            }))
             .tooltip(t("Crop or zoom the video"))
             .disabled(!editing && !self.can_edit())
             .on_click(cx.listener(|this, _, _, cx| this.toggle_crop_editing(cx)));
@@ -495,24 +693,89 @@ impl Stage {
             .flex_shrink_0()
             .gap(space::XS)
             .when(editing || cropped, |el| {
-                el.child(
-                    Button::new("crop-reset")
-                        .ghost()
-                        .xsmall()
-                        .icon(Icon::new(Lucide::RotateCcw))
-                        .tooltip(t("Reset crop"))
-                        .on_click(cx.listener(|this, _, _, cx| this.reset_crop(cx))),
-                )
+                let buttons = h_flex()
+                    .gap(space::XS)
+                    .child(
+                        Button::new("crop-center")
+                            .ghost()
+                            .small()
+                            .icon(Icon::new(Lucide::Crosshair))
+                            .tooltip(t("Move the crop to the middle"))
+                            .on_click(cx.listener(|this, _, _, cx| this.center_crop(cx))),
+                    )
+                    .child(
+                        Button::new("crop-reset")
+                            .ghost()
+                            .small()
+                            .icon(Icon::new(Lucide::RotateCcw))
+                            .tooltip(t("Reset crop"))
+                            .on_click(cx.listener(|this, _, _, cx| this.reset_crop(cx))),
+                    );
+                el.child(reveal(buttons, "crop-buttons-in", cx))
             })
             .child(if editing {
                 toggle.primary().label(t("Done"))
             } else {
                 toggle.outline().label(t("Adjust"))
             });
+        let body = v_flex()
+            .gap(space::SM)
+            .child(
+                h_flex().gap(space::XS).children(
+                    std::iter::once(None)
+                        .chain(edit::CROP_SHAPES.map(Some))
+                        .enumerate()
+                        .map(|(ix, choice)| {
+                            let on = (editing || cropped) && self.crop_shape() == choice;
+                            let (label, tip) = match choice {
+                                None => (t("Free").to_string(), t("Any shape")),
+                                Some((w, h)) => (
+                                    format!("{w}:{h}"),
+                                    match (w, h) {
+                                        (16, 9) => t("Wide: YouTube, a screen"),
+                                        (9, 16) => t("Tall: Shorts, TikTok, Reels"),
+                                        (1, 1) => t("Square"),
+                                        _ => t("Portrait: a post in a feed"),
+                                    },
+                                ),
+                            };
+                            let mark = shape_mark(choice, on, look);
+                            let button = tile(("crop-shape", ix), mark, label)
+                                .tooltip(tip)
+                                .disabled(!self.can_edit())
+                                .selected(on)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.set_crop_shape(choice, cx)
+                                }));
+                            pick_fill(("crop-shape-pick", ix), button, on, look)
+                        }),
+                ),
+            )
+            .children(editing.then(|| {
+                let hint = t("Drag the frame to move it, its edges to resize it. Esc closes it.");
+                enter(note(hint, look), "crop-hint", cx.reduce_motion())
+            }))
+            .children(
+                (editing || cropped)
+                    .then(|| self.crop_pixels())
+                    .flatten()
+                    .map(|size| {
+                        let line = div()
+                            .id("crop-size")
+                            .font_features(crate::fonts::tnum())
+                            .text_size(text::DETAIL)
+                            .text_color(look.c(|p| p.text_muted))
+                            .child(tf("Saved picture: {0}", &[&size]))
+                            .test_support();
+                        reveal(line, "crop-size-in", cx)
+                    }),
+            );
         section(
             "crop-section",
+            Lucide::Crop,
             t("Crop"),
             Some(actions.into_any_element()),
+            body,
             look,
         )
     }
@@ -524,13 +787,13 @@ impl Stage {
             return div().into_any_element();
         };
         let has_censors = !ed.effects.censors.is_empty();
-        let crop_editing = ed.crop_editing;
+        let crop_editing = ed.crop_editing && !self.fullscreen;
         if !has_censors && !crop_editing {
             return div().into_any_element();
         }
         let container = self.picture_bounds.get();
         let (vw, vh) = self.info.map_or((16, 9), |i| (i.width, i.height));
-        let preview_crop = self.preview_crop();
+        let preview_crop = self.crop_now;
         let (fit, whole) = placed(container, (vw, vh), preview_crop);
         let dragging = ed.effects_drag.is_some();
         let this = cx.entity().downgrade();
@@ -585,18 +848,21 @@ impl Stage {
             });
 
         // Censor boxes.
-        if has_censors && !crop_editing {
+        // While the crop frame is open they only show, so the crop can be
+        // placed around them.
+        if has_censors {
             let pts_ns = duration_to_ns(self.position);
             for (ix, region) in ed.effects.censors.iter().enumerate() {
-                let is_sel = ed.selected_censor == Some(ix);
-                let visible = region.is_active(pts_ns) || (is_sel && !self.playing);
-                if !visible {
+                let is_sel = ed.selected_censor == Some(ix) && !self.fullscreen && !crop_editing;
+                let active = region.is_active(pts_ns);
+                if !active && (!is_sel || self.playing) {
                     continue;
                 }
                 overlay = overlay.child(self.render_censor_box(
                     ix,
                     region,
                     is_sel,
+                    active,
                     preview_crop,
                     whole,
                     look,
@@ -606,9 +872,17 @@ impl Stage {
         }
 
         // Crop editing rectangle.
-        if crop_editing {
+        // First the picture goes back to its whole size.
+        if crop_editing && preview_crop.is_none() {
             let crop = ed.effects.crop.unwrap_or(DEFAULT_CROP);
-            overlay = overlay.child(self.render_crop_overlay(crop, fit, look, cx));
+            overlay = overlay.child(reveal(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .child(self.render_crop_overlay(crop, fit, cx)),
+                "crop-overlay-in",
+                cx,
+            ));
         }
 
         overlay.into_any_element()
@@ -616,12 +890,14 @@ impl Stage {
 
     #[allow(clippy::too_many_arguments)]
     /// `whole`: the screen area of the picture without the crop. The box has
-    /// its place in that.
+    /// its place in that. Not `active`: the playhead is outside its time, so
+    /// only its outline shows.
     fn render_censor_box(
         &self,
         ix: usize,
         region: &CensorRegion,
         selected: bool,
+        active: bool,
         crop: Option<CropRect>,
         whole: Bounds<Pixels>,
         look: &Look,
@@ -638,6 +914,7 @@ impl Stage {
         };
         let orig = (region.x, region.y, region.w, region.h);
         let accent = look.accent();
+        let cropping = self.editor.as_ref().is_some_and(|e| e.crop_editing);
 
         let body = div()
             .id(("censor-box", ix))
@@ -646,51 +923,37 @@ impl Stage {
             .top(relative(ry))
             .w(relative(rw))
             .h(relative(rh))
-            .rounded(size::RADIUS)
+            // Nearly square: the censored area itself has square corners.
+            .rounded(px(2.0))
             .overflow_hidden()
-            .cursor_pointer()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                    cx.stop_propagation();
-                    if let Some(ed) = this.editor.as_mut() {
-                        ed.selected_censor = Some(ix);
-                        ed.begin_gesture();
-                        ed.effects_drag = Some(EffectsDrag::Censor {
-                            index: ix,
-                            handle: RectHandle::Move,
-                            orig,
-                            press: ev.position,
-                            bounds: whole,
-                        });
-                        this.sync_censor_hex_value = true;
-                        cx.notify();
-                    }
-                }),
-            )
+            // Full screen and the crop frame only show the boxes.
+            .when(!self.fullscreen && !cropping, |el| {
+                el.cursor(CursorStyle::OpenHand).on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        if let Some(ed) = this.editor.as_mut() {
+                            ed.selected_censor = Some(ix);
+                            ed.begin_gesture();
+                            ed.effects_drag = Some(EffectsDrag::Censor {
+                                index: ix,
+                                handle: RectHandle::Move,
+                                orig,
+                                press: ev.position,
+                                bounds: whole,
+                            });
+                            this.sync_censor_hex_value = true;
+                            cx.notify();
+                        }
+                    }),
+                )
+            })
             .when(selected, |el| el.border_2().border_color(accent));
 
         let styled = match region.style {
-            CensorStyle::Blur => body
-                .bg(color(0xFFFFFF).opacity(0.28))
-                .border_1()
-                .border_color(if selected {
-                    accent
-                } else {
-                    color(0xFFFFFF).opacity(0.45)
-                })
-                .child(
-                    div()
-                        .size_full()
-                        .bg(color(0x111111).opacity(0.22))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_size(text::DETAIL)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(color(0xFFFFFF).opacity(0.72))
-                        .child(t("Blur")),
-                ),
+            _ if !active => body.border_dashed(),
+            // The picture view paints the blur (`Screen::paint_blurs`).
+            CensorStyle::Blur => body,
             CensorStyle::Solid { rgb } => body.bg(color(rgb)),
             CensorStyle::Tape { rgb } => {
                 let fg = color(on_accent(rgb));
@@ -724,51 +987,25 @@ impl Stage {
         // Re-anchor inner styled box to fill wrap.
         let inner = styled.left(px(0.0)).top(px(0.0)).w_full().h_full();
         wrap = wrap.child(inner.test_support());
-        for (hi, handle) in [
-            RectHandle::TopLeft,
-            RectHandle::TopRight,
-            RectHandle::BottomLeft,
-            RectHandle::BottomRight,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let h_el = div()
-                .id(("censor-handle", ix * 4 + hi))
-                .absolute()
-                .size(HANDLE_PX)
-                .rounded_full()
-                .bg(accent)
-                .border_1()
-                .border_color(color(0xFFFFFF))
-                .cursor_pointer()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                        cx.stop_propagation();
-                        if let Some(ed) = this.editor.as_mut() {
-                            ed.selected_censor = Some(ix);
-                            ed.begin_gesture();
-                            ed.effects_drag = Some(EffectsDrag::Censor {
-                                index: ix,
-                                handle,
-                                orig,
-                                press: ev.position,
-                                bounds: whole,
-                            });
-                            cx.notify();
-                        }
-                    }),
-                );
-            let h_el = match handle {
-                RectHandle::TopLeft => h_el.left(HANDLE_HALF).top(HANDLE_HALF),
-                RectHandle::TopRight => h_el.right(HANDLE_HALF).top(HANDLE_HALF),
-                RectHandle::BottomLeft => h_el.left(HANDLE_HALF).bottom(HANDLE_HALF),
-                RectHandle::BottomRight => h_el.right(HANDLE_HALF).bottom(HANDLE_HALF),
-                RectHandle::Move => h_el,
-            };
-            wrap = wrap.child(h_el);
-        }
+        wrap = wrap.children(grips(
+            "censor-handle",
+            ix,
+            cx,
+            move |this, handle, press| {
+                let Some(ed) = this.editor.as_mut() else {
+                    return;
+                };
+                ed.selected_censor = Some(ix);
+                ed.begin_gesture();
+                ed.effects_drag = Some(EffectsDrag::Censor {
+                    index: ix,
+                    handle,
+                    orig,
+                    press,
+                    bounds: whole,
+                });
+            },
+        ));
         wrap.into_any_element()
     }
 
@@ -776,70 +1013,15 @@ impl Stage {
         &self,
         crop: CropRect,
         fit: Bounds<Pixels>,
-        look: &Look,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let dim = color(0x000000).opacity(0.55);
-        let accent = look.accent();
-        let right_x = (crop.x + crop.w).clamp(0.0, 1.0);
-        let bottom_y = (crop.y + crop.h).clamp(0.0, 1.0);
-
-        let layer = div()
-            .id("crop-overlay")
-            .absolute()
-            .inset_0()
-            // Top dimmed band.
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
-                    .h(relative(crop.y))
-                    .bg(dim),
-            )
-            // Bottom dimmed band.
-            .child(
-                div()
-                    .absolute()
-                    .top(relative(bottom_y))
-                    .bottom_0()
-                    .left_0()
-                    .right_0()
-                    .bg(dim),
-            )
-            // Left dimmed band.
-            .child(
-                div()
-                    .absolute()
-                    .top(relative(crop.y))
-                    .h(relative(crop.h))
-                    .left_0()
-                    .w(relative(crop.x))
-                    .bg(dim),
-            )
-            // Right dimmed band.
-            .child(
-                div()
-                    .absolute()
-                    .top(relative(crop.y))
-                    .h(relative(crop.h))
-                    .left(relative(right_x))
-                    .right_0()
-                    .bg(dim),
-            );
-
         // Draggable crop rectangle.
         let mut rect = div()
             .id("crop-rect")
             .absolute()
-            .left(relative(crop.x))
-            .top(relative(crop.y))
-            .w(relative(crop.w))
-            .h(relative(crop.h))
-            .border_2()
-            .border_color(accent)
-            .cursor_pointer()
+            .border_1()
+            .border_color(color(0xFFFFFF).opacity(0.8))
+            .cursor(CursorStyle::OpenHand)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
@@ -856,89 +1038,105 @@ impl Stage {
                     }
                 }),
             );
-        for (hi, handle) in [
-            RectHandle::TopLeft,
-            RectHandle::TopRight,
-            RectHandle::BottomLeft,
-            RectHandle::BottomRight,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let h_el = div()
-                .id(("crop-handle", hi))
-                .absolute()
-                .size(HANDLE_PX)
-                .rounded_full()
-                .bg(accent)
-                .border_1()
-                .border_color(color(0xFFFFFF))
-                .cursor_pointer()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                        cx.stop_propagation();
-                        if let Some(ed) = this.editor.as_mut() {
-                            ed.begin_gesture();
-                            ed.effects_drag = Some(EffectsDrag::Crop {
-                                handle,
-                                orig: crop,
-                                press: ev.position,
-                                bounds: fit,
-                            });
-                            cx.notify();
-                        }
-                    }),
+        // Thirds, to place what matters.
+        let line = || div().absolute().bg(color(0xFFFFFF).opacity(0.35));
+        for third in [1.0 / 3.0, 2.0 / 3.0] {
+            rect = rect
+                .child(
+                    line()
+                        .top_0()
+                        .bottom_0()
+                        .left(relative(third))
+                        .w(size::HAIRLINE),
+                )
+                .child(
+                    line()
+                        .left_0()
+                        .right_0()
+                        .top(relative(third))
+                        .h(size::HAIRLINE),
                 );
-            let h_el = match handle {
-                RectHandle::TopLeft => h_el.left(HANDLE_HALF).top(HANDLE_HALF),
-                RectHandle::TopRight => h_el.right(HANDLE_HALF).top(HANDLE_HALF),
-                RectHandle::BottomLeft => h_el.left(HANDLE_HALF).bottom(HANDLE_HALF),
-                RectHandle::BottomRight => h_el.right(HANDLE_HALF).bottom(HANDLE_HALF),
-                RectHandle::Move => h_el,
-            };
-            rect = rect.child(h_el);
         }
-        layer.child(rect.test_support()).into_any_element()
+        rect = rect.children(grips("crop-handle", 0, cx, move |this, handle, press| {
+            let Some(ed) = this.editor.as_mut() else {
+                return;
+            };
+            ed.begin_gesture();
+            ed.effects_drag = Some(EffectsDrag::Crop {
+                handle,
+                orig: crop,
+                press,
+                bounds: fit,
+            });
+        }));
+        let held = (self.editor.as_ref()).is_some_and(|e| e.effects_drag.is_some());
+        let to = [crop.x, crop.y, crop.w, crop.h];
+        // A new shape glides there from the old one.
+        Glide::new("crop-glide", to, held, move |at| {
+            let [x, y, w, h] = [at[0], at[1], at[2], at[3]];
+            let dim = color(0x000000).opacity(0.6);
+            let band = || div().absolute().bg(dim);
+            div()
+                .id("crop-overlay")
+                .absolute()
+                .inset_0()
+                .child(band().top_0().left_0().right_0().h(relative(y)))
+                .child(band().top(relative(y + h)).bottom_0().left_0().right_0())
+                .child(
+                    band()
+                        .top(relative(y))
+                        .h(relative(h))
+                        .left_0()
+                        .w(relative(x)),
+                )
+                .child(
+                    band()
+                        .top(relative(y))
+                        .h(relative(h))
+                        .left(relative(x + w))
+                        .right_0(),
+                )
+                .child(
+                    rect.left(relative(x))
+                        .top(relative(y))
+                        .w(relative(w))
+                        .h(relative(h))
+                        .test_support(),
+                )
+                .into_any_element()
+        })
+        .into_any_element()
     }
 
     /// Censor: Add puts a box at the playhead; with a box its options show
     /// below.
     pub(super) fn render_censor(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
-        let boxes = self
-            .editor
-            .as_ref()
-            .is_some_and(|e| !e.effects.censors.is_empty());
-        let actions = h_flex()
-            .flex_shrink_0()
-            .gap(space::XS)
-            .when(boxes, |el| {
-                el.child(
-                    Button::new("censor-remove")
-                        .ghost()
-                        .xsmall()
-                        .child(Icon::empty().path(TRASH).small())
-                        .tooltip(t("Remove censor box"))
-                        .on_click(cx.listener(|this, _, _, cx| this.remove_selected_censor(cx))),
-                )
-            })
-            .child(
-                Button::new("censor-add")
-                    .outline()
-                    .xsmall()
-                    .icon(IconName::Plus)
-                    .label(t("Add"))
-                    .tooltip(t("Add a censor box at the playhead"))
-                    .disabled(!self.can_edit())
-                    .on_click(cx.listener(|this, _, _, cx| this.add_censor(cx))),
-            );
+        let actions = h_flex().flex_shrink_0().child(
+            Button::new("censor-add")
+                .outline()
+                .small()
+                .icon(IconName::Plus)
+                .label(t("Add"))
+                .tooltip(t("Add a censor box at the playhead"))
+                .disabled(!self.can_edit())
+                .on_click(cx.listener(|this, _, _, cx| this.add_censor(cx))),
+        );
+        let body = match self.render_censor_options(look, cx) {
+            Some(options) => enter(
+                div().child(options),
+                "censor-options-in",
+                cx.reduce_motion(),
+            ),
+            None => note(t("Hide a name, a chat or a face."), look).into_any_element(),
+        };
         section(
             "censor-section",
+            Lucide::EyeOff,
             t("Censor"),
             Some(actions.into_any_element()),
+            body,
             look,
         )
-        .children(self.render_censor_options(look, cx))
     }
 
     /// The options of the picked censor box.
@@ -957,81 +1155,149 @@ impl Stage {
         let is_tape = matches!(region.style, CensorStyle::Tape { .. });
         let cur_rgb = active_censor_rgb(region.style);
 
-        let count = ed.effects.censors.len();
-        let boxes = (0..count).map(|ix| {
-            let selected = ix == sel_ix;
-            Button::new(("censor-tab", ix))
-                .outline()
-                .xsmall()
-                .label(tf("Box {0}", &[&(ix + 1)]))
-                .selected(selected)
-                .when(selected, |b| b.text_color(look.accent()))
-                .on_click(cx.listener(move |this, _, _, cx| this.select_censor(ix, cx)))
+        let boxes = ed.effects.censors.iter().enumerate().map(|(ix, c)| {
+            let on = ix == sel_ix;
+            let hover = look.c(|p| p.hover);
+            let name = tf("Box {0}", &[&(ix + 1)]);
+            let time = format!(
+                "{} – {}",
+                format_timecode(ns_to_duration(c.start_ns)),
+                format_timecode(ns_to_duration(c.end_ns))
+            );
+            h_flex()
+                .gap(space::XS)
+                .child(
+                    control(
+                        h_flex().id(("censor-tab", ix)),
+                        Role::RadioButton,
+                        name.clone(),
+                        on,
+                        look,
+                    )
+                    .flex_1()
+                    .min_w_0()
+                    .justify_between()
+                    .gap(space::SM)
+                    .h(ROW_H)
+                    .px(space::SM)
+                    .rounded(size::RADIUS)
+                    .border_1()
+                    .border_color(if on {
+                        look.accent()
+                    } else {
+                        look.c(|p| p.border)
+                    })
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .text_size(text::DETAIL)
+                    .child(name)
+                    .child(
+                        div()
+                            .font_features(crate::fonts::tnum())
+                            .text_color(look.c(|p| p.text_muted))
+                            .child(time),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| this.show_censor(ix, cx)))
+                    .test_support(),
+                )
+                .child(
+                    Button::new(("censor-copy", ix))
+                        .ghost()
+                        .small()
+                        .icon(Icon::new(Lucide::CopyPlus))
+                        .tooltip(t("Duplicate this box"))
+                        .on_click(cx.listener(move |this, _, _, cx| this.duplicate_censor(ix, cx))),
+                )
+                .child(
+                    Button::new(("censor-remove", ix))
+                        .ghost()
+                        .small()
+                        .child(Icon::empty().path(TRASH).small())
+                        .tooltip(t("Remove censor box"))
+                        .on_click(cx.listener(move |this, _, _, cx| this.remove_censor(ix, cx))),
+                )
         });
         let options = v_flex()
             .gap(space::SM)
-            // One box needs no switcher.
-            .children((count > 1).then(|| h_flex().flex_wrap().gap(space::XS).children(boxes)))
+            .child(v_flex().gap(space::XS).children(boxes))
+            .children(is_outside(region, room_of(ed.effects.crop)).then(|| {
+                let line = h_flex()
+                    .gap(space::SM)
+                    .justify_between()
+                    .child(note(t("This box is outside the crop."), look))
+                    .child(
+                        Button::new("censor-fetch")
+                            .outline()
+                            .small()
+                            .label(t("Move it here"))
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.fetch_censor(sel_ix, cx)),
+                            ),
+                    );
+                enter(line, "censor-outside-in", cx.reduce_motion())
+            }))
             // Style toggle: Blur / Color / Tape
             .child(
                 h_flex()
                     .gap(space::XS)
-                    .child(
-                        Button::new("censor-style-blur")
-                            .outline()
-                            .xsmall()
-                            .flex_1()
-                            .label(t("Blur"))
+                    .child(pick_fill(
+                        "censor-blur-on",
+                        tile("censor-style-blur", tile_icon(Lucide::Droplets), t("Blur"))
                             .selected(is_blur)
-                            .when(is_blur, |b| b.text_color(look.accent()))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.set_censor_style(CensorStyle::Blur, cx);
                             })),
-                    )
-                    .child(
-                        Button::new("censor-style-solid")
-                            .outline()
-                            .xsmall()
-                            .flex_1()
-                            .label(t("Color"))
-                            .selected(is_solid)
-                            .when(is_solid, |b| b.text_color(look.accent()))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let rgb = this
-                                    .editor
-                                    .as_ref()
-                                    .and_then(|e| {
-                                        e.selected_censor.and_then(|i| e.effects.censors.get(i))
-                                    })
-                                    .and_then(|c| active_censor_rgb(c.style))
-                                    .unwrap_or(0x000000);
-                                this.set_censor_style(CensorStyle::Solid { rgb }, cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("censor-style-tape")
-                            .outline()
-                            .xsmall()
-                            .flex_1()
-                            .label(t("Tape"))
-                            .selected(is_tape)
-                            .when(is_tape, |b| b.text_color(look.accent()))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let rgb = this
-                                    .editor
-                                    .as_ref()
-                                    .and_then(|e| {
-                                        e.selected_censor.and_then(|i| e.effects.censors.get(i))
-                                    })
-                                    .and_then(|c| active_censor_rgb(c.style))
-                                    .unwrap_or(DEFAULT_TAPE_RGB);
-                                this.set_censor_style(CensorStyle::Tape { rgb }, cx);
-                            })),
-                    ),
+                        is_blur,
+                        look,
+                    ))
+                    .child(pick_fill(
+                        "censor-solid-on",
+                        tile(
+                            "censor-style-solid",
+                            tile_icon(Lucide::PaintBucket),
+                            t("Color"),
+                        )
+                        .selected(is_solid)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let rgb = this
+                                .editor
+                                .as_ref()
+                                .and_then(|e| {
+                                    e.selected_censor.and_then(|i| e.effects.censors.get(i))
+                                })
+                                .and_then(|c| active_censor_rgb(c.style))
+                                .unwrap_or(0x000000);
+                            this.set_censor_style(CensorStyle::Solid { rgb }, cx);
+                        })),
+                        is_solid,
+                        look,
+                    ))
+                    .child(pick_fill(
+                        "censor-tape-on",
+                        tile(
+                            "censor-style-tape",
+                            tile_icon(Lucide::RectangleHorizontal),
+                            t("Tape"),
+                        )
+                        .selected(is_tape)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let rgb = this
+                                .editor
+                                .as_ref()
+                                .and_then(|e| {
+                                    e.selected_censor.and_then(|i| e.effects.censors.get(i))
+                                })
+                                .and_then(|c| active_censor_rgb(c.style))
+                                .unwrap_or(DEFAULT_TAPE_RGB);
+                            this.set_censor_style(CensorStyle::Tape { rgb }, cx);
+                        })),
+                        is_tape,
+                        look,
+                    )),
             )
             // Color row (for Color & Tape)
             .when_some(cur_rgb, |el, rgb| {
-                el.child(
+                el.child(reveal(
                     h_flex()
                         .gap(space::XS)
                         .items_center()
@@ -1041,7 +1307,7 @@ impl Stage {
                             let name = format!("#{:06X}", sw & 0xFFFFFF);
                             control(el, Role::RadioButton, name, is_cur, look)
                                 .size(SWATCH_PX)
-                                .rounded_full()
+                                .rounded(size::RADIUS_SM)
                                 .bg(color(sw))
                                 .border_1()
                                 .border_color(if is_cur {
@@ -1060,64 +1326,155 @@ impl Stage {
                                 div()
                                     .w(HEX_W)
                                     .ml(space::XS)
-                                    .child(Input::new(input).id("censor-hex-input").xsmall()),
+                                    .child(Input::new(input).id("censor-hex-input").small()),
                             )
                         }),
-                )
+                    "censor-colors-in",
+                    cx,
+                ))
             })
-            // Time range row
+            // Its time. The bar over the timeline changes it too.
             .child(
-                v_flex()
+                h_flex()
                     .gap(space::XS)
-                    .child(
-                        h_flex()
-                            .justify_between()
-                            .font_features(crate::fonts::tnum())
-                            .text_size(text::DETAIL)
-                            .text_color(look.c(|p| p.text_muted))
-                            .child(format_timecode(ns_to_duration(region.start_ns)))
-                            .child("–")
-                            .child(format_timecode(ns_to_duration(region.end_ns))),
+                    .children(
+                        [(true, "censor-snap-start"), (false, "censor-snap-end")].map(
+                            |(start, id)| {
+                                let (icon, label) = if start {
+                                    (Lucide::ArrowRightToLine, t("Start here"))
+                                } else {
+                                    (Lucide::ArrowLeftToLine, t("End here"))
+                                };
+                                tile(id, tile_icon(icon), label)
+                                    .tooltip(if start {
+                                        t("Set censor start to playhead")
+                                    } else {
+                                        t("Set censor end to playhead")
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.snap_censor(start, cx)
+                                    }))
+                            },
+                        ),
                     )
                     .child(
-                        h_flex()
-                            .gap(space::XS)
-                            .child(
-                                Button::new("censor-snap-start")
-                                    .outline()
-                                    .xsmall()
-                                    .flex_1()
-                                    .label(t("Snap start"))
-                                    .tooltip(t("Set censor start to playhead"))
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.snap_censor_start(cx)),
-                                    ),
-                            )
-                            .child(
-                                Button::new("censor-snap-end")
-                                    .outline()
-                                    .xsmall()
-                                    .flex_1()
-                                    .label(t("Snap end"))
-                                    .tooltip(t("Set censor end to playhead"))
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.snap_censor_end(cx)),
-                                    ),
-                            )
-                            .child(
-                                Button::new("censor-whole-clip")
-                                    .outline()
-                                    .xsmall()
-                                    .label(t("Whole clip"))
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| {
-                                            this.set_censor_whole_clip(cx)
-                                        }),
-                                    ),
-                            ),
+                        tile(
+                            "censor-whole-clip",
+                            tile_icon(Lucide::UnfoldHorizontal),
+                            t("Whole clip"),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.set_censor_whole_clip(cx))),
                     ),
             );
 
         Some(options.into_any_element())
     }
+}
+
+/// A button of the Censor and Crop cards: the mark over its label.
+fn tile(
+    id: impl Into<ElementId>,
+    mark: impl IntoElement,
+    label: impl Into<SharedString>,
+) -> Button {
+    let label = label.into();
+    Button::new(id)
+        .outline()
+        .xsmall()
+        .flex_1()
+        .min_w_0()
+        .px_0()
+        .h(SHAPE_H)
+        .accessibility_label(label.clone())
+        .child(
+            v_flex()
+                .min_w_0()
+                .items_center()
+                .gap(space::XXS)
+                .child(mark)
+                .child(div().max_w_full().truncate().child(label)),
+        )
+}
+
+/// The icon of a [`tile`], as high as the marks of the crop shapes.
+fn tile_icon(icon: Lucide) -> Icon {
+    Icon::new(icon).size(px(SHAPE_MARK))
+}
+
+/// A small frame with the shape of a crop; free is a dashed one.
+fn shape_mark(shape: Option<(u32, u32)>, on: bool, look: &Look) -> impl IntoElement {
+    let (w, h) = shape.map_or((1.3, 1.0), |(w, h)| (w as f32, h as f32));
+    let scale = SHAPE_MARK / w.max(h);
+    let color = if on {
+        look.on_accent()
+    } else {
+        look.c(|p| p.text_muted)
+    };
+    // The same height for all, so the labels line up.
+    div().h(px(SHAPE_MARK)).flex().items_center().child(
+        div()
+            .w(px(w * scale))
+            .h(px(h * scale))
+            .rounded(px(2.0))
+            .border_1()
+            .border_color(color)
+            .when(shape.is_none(), |el| el.border_dashed()),
+    )
+}
+
+/// The grips around a box: a white bracket at each corner and a bar at each
+/// side, inside its edge, so a box that fills the picture has them too.
+/// `start` begins the drag.
+fn grips(
+    id: &'static str,
+    base: usize,
+    cx: &mut Context<Stage>,
+    start: impl Fn(&mut Stage, RectHandle, Point<Pixels>) + Copy + 'static,
+) -> Vec<AnyElement> {
+    let white = color(0xFFFFFF);
+    let grip = |(ix, handle): (usize, RectHandle)| {
+        let (left, top, right, bottom) = handle.sides();
+        let corner = (left || right) && (top || bottom);
+        let el = div()
+            .id((id, base * RectHandle::GRIPS.len() + ix))
+            .absolute()
+            .size(GRIP)
+            .border_color(white)
+            .cursor(match handle {
+                RectHandle::TopLeft | RectHandle::BottomRight => CursorStyle::ResizeUpLeftDownRight,
+                RectHandle::TopRight | RectHandle::BottomLeft => CursorStyle::ResizeUpRightDownLeft,
+                RectHandle::Left | RectHandle::Right => CursorStyle::ResizeLeftRight,
+                _ => CursorStyle::ResizeUpDown,
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    start(this, handle, ev.position);
+                    cx.notify();
+                }),
+            );
+        // Each side at its edge, or in the middle of it.
+        let el = if left {
+            el.left_0().border_l(GRIP_LINE)
+        } else if right {
+            el.right_0().border_r(GRIP_LINE)
+        } else {
+            el.left(relative(0.5)).ml(-GRIP / 2.0)
+        };
+        let el = if top {
+            el.top_0().border_t(GRIP_LINE)
+        } else if bottom {
+            el.bottom_0().border_b(GRIP_LINE)
+        } else {
+            el.top(relative(0.5)).mt(-GRIP / 2.0)
+        };
+        // The corners are drawn last, so they win in a small box.
+        (corner, el.test_support().into_any_element())
+    };
+    let mut all: Vec<_> = (RectHandle::GRIPS.into_iter().enumerate())
+        .map(grip)
+        .collect();
+    all.sort_by_key(|(corner, _)| *corner);
+    all.into_iter().map(|(_, el)| el).collect()
 }

@@ -1,6 +1,7 @@
 //! The buffer handle, the drop report and the rate-limited log.
 
 use super::*;
+use nyxov_audio::rules::clip_subjects;
 
 /// Logs at most once in each period and counts the rest.
 pub struct RateLog {
@@ -183,12 +184,14 @@ impl BufferHandle {
         const AUDIBLE: f32 = 1e-6;
         let levels = lock(&self.levels).clone();
         let streams = lock(&self.streams);
-        levels
-            .iter()
-            .enumerate()
+        let heard: Vec<(&str, f32)> = (levels.iter().enumerate())
             .filter(|(_, l)| **l > AUDIBLE)
-            .max_by(|a, b| a.1.total_cmp(b.1))
-            .and_then(|(i, _)| streams.get(i)?.as_ref()?.title.clone())
+            .filter_map(|(i, l)| Some((streams.get(i)?.as_ref()?.title.as_deref()?, *l)))
+            .collect();
+        let subjects = clip_subjects(heard.iter().map(|(t, _)| *t).collect());
+        (heard.iter().filter(|(t, _)| subjects.contains(t)))
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(t, _)| t.to_string())
     }
 
     /// The stream list (index 0 video, then audio) once the video encoder

@@ -11,6 +11,12 @@ impl Setup {
     ) {
         self.recording_key = Some(target);
         self.key_error = None;
+        // A click elsewhere takes the focus: without it no key would arrive.
+        self.key_blur = Some(cx.on_focus_out(&self.key_focus, window, |this, _, _, cx| {
+            this.recording_key = None;
+            this.key_error = None;
+            cx.notify();
+        }));
         window.focus(&self.key_focus, cx);
         cx.notify();
     }
@@ -26,7 +32,7 @@ impl Setup {
         if self.opts.session == Session::Wayland && hotkey.is_mouse() && !self.draft.hotkey.evdev {
             out.push((
                 "wayland-mouse-hotkey",
-                t("Wayland's shortcut portal does not accept mouse buttons. Pick a keyboard key, or enable Input devices (evdev).").to_string(),
+                t("Wayland does not allow mouse buttons for shortcuts. Pick a keyboard key, or enable Input devices.").to_string(),
             ));
         }
         if hotkey.types_text_bare() {
@@ -46,7 +52,7 @@ impl Setup {
             out.push((
                 "busy-key",
                 tf(
-                    "Another app uses {0} (maybe NVIDIA Instant Replay).",
+                    "Another app uses {0} (maybe NVIDIA Instant Replay). Pick another key or turn it off there.",
                     &[&hotkey.label()],
                 ),
             ));
@@ -55,9 +61,24 @@ impl Setup {
         out
     }
 
-    pub(super) fn stop_key_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// The mouse way out of a key recorder.
+    pub(super) fn cancel_key_button(&self, cx: &mut Context<Self>) -> Button {
+        Button::new("cancel-key")
+            .ghost()
+            .xsmall()
+            .icon(IconName::Close)
+            .tooltip(t("Cancel"))
+            .on_click(cx.listener(|this, _, window, cx| this.stop_key_recording(window, cx)))
+    }
+
+    pub(in crate::ui) fn stop_key_recording(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.recording_key = None;
         self.key_error = None;
+        self.key_blur = None;
         window.focus(&self.focus, cx);
         cx.notify();
     }
@@ -155,7 +176,8 @@ impl Setup {
         let taken = crate::ui::SHORTCUTS
             .iter()
             .enumerate()
-            .any(|(i, s)| i != ix && s.key_in(&self.shortcuts) == key);
+            .any(|(i, s)| i != ix && s.key_in(&self.shortcuts) == key)
+            || key != shortcut.key && crate::ui::key_in_use(&key, &*(shortcut.action)(), cx);
         if taken {
             return Err(crate::i18n::t("Another shortcut uses this key."));
         }
@@ -213,14 +235,26 @@ impl Setup {
                     crate::i18n::t("Your desktop has no key for it yet.").into()
                 }
                 (Some(_), _) => crate::i18n::t(
-                    "No backend bound the key. Bind `nyxov clip` in your compositor.",
+                    "Could not bind the key. Bind `nyxov clip` in your desktop's shortcut settings.",
                 )
                 .into(),
                 (None, _) => {
-                    crate::i18n::t("The daemon asks your desktop for this key when it starts.")
+                    crate::i18n::t("The recorder asks your desktop for this key when it starts.")
                         .into()
                 }
             };
+            let portal_note = save.then(|| {
+                let text = if portal {
+                    crate::i18n::t(
+                        "Click Change shortcut to pick a new key in your desktop's shortcut dialog.",
+                    )
+                } else {
+                    crate::i18n::t(
+                        "On Wayland your desktop owns global keys, so Nyxov cannot record one. Change it in the shortcut settings of your desktop (Nyxov, Save a Nyxov clip), or bind `nyxov clip` in Sway, Hyprland or COSMIC.",
+                    )
+                };
+                self.notice_el("wayland-portal-shortcuts", text, look, cx)
+            }).flatten();
             let caps_row = h_flex()
                 .gap(space::SM)
                 .items_center()
@@ -234,19 +268,8 @@ impl Setup {
                                 cx.emit(SetupEvent::ConfigureShortcuts);
                             })),
                     )
-                });
-            let portal_note = save.then(|| {
-                let text = if portal {
-                    crate::i18n::t(
-                        "Click Change shortcut to pick a new key in your desktop's shortcut dialog.",
-                    )
-                } else {
-                    crate::i18n::t(
-                        "On Wayland your desktop owns global keys, so Nyxov cannot record one. Change it in the shortcut settings of your desktop (Nyxov, Save a Nyxov clip), or bind `nyxov clip` in Sway, Hyprland or COSMIC.",
-                    )
-                };
-                self.notice_el("wayland-portal-shortcuts", text, look, cx)
-            }).flatten();
+                })
+                .children(portal_note);
             v_flex()
                 .id(("hotkey-wayland", field as usize))
                 // The long note wraps instead of leaving the card.
@@ -254,7 +277,6 @@ impl Setup {
                 .gap(space::SM)
                 .child(caps_row)
                 .child(note(status, look))
-                .when_some(portal_note, |el, n| el.child(n))
                 .test_support()
                 .into_any_element()
         } else if self.recording_key == Some(KeyTarget::Daemon(field)) {
@@ -312,6 +334,7 @@ impl Setup {
                                 .child(crate::i18n::t("Press the new key")),
                         )
                         .child(note(crate::i18n::t("Esc cancels"), look))
+                        .child(self.cancel_key_button(cx))
                         .test_support(),
                 )
                 .when_some(self.key_error, |el, e| {
@@ -355,24 +378,29 @@ impl Setup {
                 })
                 .into_any_element()
         };
-        let (title, desc) = match field {
+        let (icon, title, desc) = match field {
             HotkeyField::Save => (
+                Lucide::Save,
                 t("Save key"),
                 t("Press it in a game to save the last moments."),
             ),
             HotkeyField::ToggleBuffer => (
+                Lucide::Pause,
                 t("Pause key"),
                 t("Pauses or resumes the replay buffer. Empty: no key."),
             ),
             HotkeyField::ToggleRecording => (
+                Lucide::CircleDot,
                 t("Recording key"),
                 t("Starts or stops a full recording. Empty: no key."),
             ),
             HotkeyField::SaveLast => (
+                Lucide::Timer,
                 t("Short save key"),
                 t("Saves only the last seconds of the replay. Empty: no key."),
             ),
             HotkeyField::Marker => (
+                Lucide::Bookmark,
                 t("Marker key"),
                 t("Marks a moment in a full recording, to find it in the editor. Empty: no key."),
             ),
@@ -381,14 +409,15 @@ impl Setup {
         let control = if warnings.is_empty() {
             control
         } else {
-            v_flex()
-                .gap(space::SM)
-                .child(control)
+            h_flex()
+                .max_w_full()
+                .gap(space::XS)
                 .children(
                     warnings
                         .into_iter()
                         .filter_map(|(id, text)| self.notice_el(id, text, look, cx)),
                 )
+                .child(control)
                 .into_any_element()
         };
         let default = field
@@ -402,47 +431,40 @@ impl Setup {
             cx,
         );
         if wayland {
-            setting_block(title, Some(desc.into()), control, look).into_any_element()
+            setting_block((icon, title), Some(desc.into()), control, look).into_any_element()
         } else {
-            setting_row(title, Some(desc.into()), control, look).into_any_element()
+            setting_row((icon, title), Some(desc.into()), control, look).into_any_element()
         }
     }
 
     /// Read the save key from `/dev/input`. Linux only.
     pub(super) fn evdev_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let evdev = self.draft.hotkey.evdev;
-        let row = setting_row(
-            t("Input devices"),
-            Some(t("For desktops without shortcut support. Not for anti-cheat games.").into()),
-            self.with_revert(
-                switch("evdev", t("Input devices"), evdev)
-                    .tooltip(t("Read the save key from the input devices"))
-                    .on_click(cx.listener(|this, on: &bool, _, cx| {
-                        let on = *on;
-                        this.edit(cx, |c| c.hotkey.evdev = on);
-                    })),
-                "evdev",
-                evdev != Config::default().hotkey.evdev,
-                |this, cx| this.edit(cx, |c| c.hotkey.evdev = Config::default().hotkey.evdev),
-                cx,
+        let sign = evdev
+            .then(|| {
+                let text = t("Reading input devices may conflict with some anti-cheat software.");
+                self.notice_el("evdev-anticheat", text, look, cx)
+            })
+            .flatten();
+        setting_row_open(
+            (Lucide::Keyboard, t("Input devices")),
+            t("For desktops without shortcut support. Not for anti-cheat games."),
+            h_flex().gap(space::SM).children(sign).child(
+                self.with_revert(
+                    switch("evdev", t("Input devices"), evdev)
+                        .tooltip(t("Read the save key from the input devices"))
+                        .on_click(cx.listener(|this, on: &bool, _, cx| {
+                            let on = *on;
+                            this.edit(cx, |c| c.hotkey.evdev = on);
+                        })),
+                    "evdev",
+                    evdev != Config::default().hotkey.evdev,
+                    |this, cx| this.edit(cx, |c| c.hotkey.evdev = Config::default().hotkey.evdev),
+                    cx,
+                ),
             ),
             look,
-        );
-        if evdev
-            && let Some(n) = self.notice_el(
-                "evdev-anticheat",
-                t("Reading input devices may conflict with some anti-cheat software."),
-                look,
-                cx,
-            )
-        {
-            return v_flex()
-                .w_full()
-                .gap(space::XS)
-                .child(row)
-                .child(n)
-                .into_any_element();
-        }
-        row.into_any_element()
+        )
+        .into_any_element()
     }
 }

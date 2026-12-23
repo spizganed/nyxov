@@ -16,8 +16,9 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use crate::ui::button::Button;
 use gpui_kit::TestSupportExt;
-use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::spinner::Spinner;
@@ -36,8 +37,8 @@ use nyxov_core::ipc::{self, DaemonInfo, DirectCapture, HotkeyBackend};
 use nyxov_core::{CaptureMode, Config, ContainerKind, CueSound};
 
 use super::widgets::{
-    Notices, Segment, dialog_first, error_line, keycap, modal, note, notice, segmented,
-    setting_block, setting_row, switch,
+    Notices, Segment, dialog_first, error_line, keycap, modal, note, segmented, setting_block,
+    setting_row, setting_row_open, shade_out, switch,
 };
 use crate::assets::Lucide;
 use crate::i18n::{Language, t, tf};
@@ -77,6 +78,8 @@ pub enum SetupEvent {
     Accent(String),
     /// Tint the app and tray icons with the accent. `ui.toml` keeps it.
     TintIcons(bool),
+    /// Short fades only, no movement. `ui.toml` keeps it.
+    ReduceMotion(bool),
     /// Linux: draw the title bar in the window. `ui.toml` keeps it.
     CustomTitlebar(bool),
     /// The rebound in-app shortcuts (`Prefs::shortcuts`). `ui.toml` keeps them.
@@ -138,6 +141,7 @@ pub struct SetupOptions {
     pub language: Language,
     pub accent: String,
     pub tint_icons: bool,
+    pub reduce_motion: bool,
     pub custom_titlebar: bool,
     pub shortcuts: BTreeMap<String, String>,
     /// Ids of the notices the user hid for good.
@@ -242,7 +246,7 @@ enum Running {
     Ready(Vec<RunningApp>),
 }
 
-/// Output of `nyxov doctor` in Settings › System & About.
+/// Output of `nyxov doctor` in Settings › Troubleshooting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Diagnostics {
     Idle,
@@ -251,7 +255,7 @@ pub(super) enum Diagnostics {
     Failed(String),
 }
 
-/// The number fields of the Advanced drawer of Recording.
+/// The number fields of Settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Num {
     Quality,
@@ -282,14 +286,6 @@ impl Num {
         Self::DeleteGb,
     ];
 
-    /// True for the fields in the Advanced drawer.
-    fn advanced(self) -> bool {
-        !matches!(
-            self,
-            Self::Buffer | Self::Fps | Self::SaveLast | Self::DeleteDays | Self::DeleteGb
-        )
-    }
-
     /// Read the field text. Empty means "use the profile value".
     fn parse(self, text: &str) -> Result<Option<u32>, String> {
         if self != Self::Buffer {
@@ -305,6 +301,28 @@ impl Num {
             _ => Err(crate::i18n::t("Enter 5 s to 60 min as seconds (90) or minutes and seconds (1:30), or leave it empty.").into()),
         }
     }
+
+    /// What one press of the minus or plus button changes.
+    fn step(self) -> u32 {
+        match self {
+            Self::Bitrate => 1000,
+            Self::DeleteGb | Self::Fps => 10,
+            Self::Buffer | Self::SaveLast => 5,
+            _ => 1,
+        }
+    }
+
+    /// The next value from `v`, on a multiple of the step.
+    fn stepped(self, v: u32, up: bool) -> u32 {
+        let (step, (lo, hi)) = (self.step(), self.range());
+        let next = if up {
+            (v / step + 1) * step
+        } else {
+            (v.div_ceil(step).saturating_sub(1)) * step
+        };
+        next.clamp(lo, hi)
+    }
+
     fn range(self) -> (u32, u32) {
         match self {
             Self::Quality => setup::QUALITY_RANGE,
@@ -420,6 +438,7 @@ pub struct Setup {
     mic_device: Option<String>,
     accent: String,
     tint_icons: bool,
+    reduce_motion: bool,
     custom_titlebar: bool,
     shortcuts: BTreeMap<String, String>,
     review_clips: bool,
@@ -455,8 +474,14 @@ pub struct Setup {
     recording_key: Option<KeyTarget>,
     key_error: Option<&'static str>,
     key_focus: FocusHandle,
+    key_blur: Option<gpui_kit::Subscription>,
+    /// The warning sign whose question is open.
+    open_notice: Option<&'static str>,
     cue_error: Option<String>,
     diagnostics: Diagnostics,
+    /// The self-check of the Troubleshooting page.
+    selfcheck: Diagnostics,
+    selfcheck_task: Option<gpui_kit::Task<()>>,
     diagnostics_copied: bool,
     diagnostics_saved: Option<String>,
     diagnostics_busy: bool,
@@ -470,10 +495,6 @@ pub struct Setup {
     #[cfg_attr(windows, allow(dead_code))]
     uninstall_error: Option<String>,
     save_error: Option<String>,
-    /// The Advanced Encoder drawer is open.
-    advanced: bool,
-    /// The Troubleshooting group is open.
-    troubleshooting: bool,
     /// Counter that keys the reveal of the step or category body.
     page_seq: usize,
     /// The wizard went to an earlier step: its card slides in from the left.
@@ -554,6 +575,7 @@ impl Setup {
             mic_device: opts.mic_device.clone(),
             accent: opts.accent.clone(),
             tint_icons: opts.tint_icons,
+            reduce_motion: opts.reduce_motion,
             custom_titlebar: opts.custom_titlebar,
             shortcuts: opts.shortcuts.clone(),
             review_clips: opts.review_clips,
@@ -587,8 +609,12 @@ impl Setup {
             recording_key: None,
             key_error: None,
             key_focus: cx.focus_handle(),
+            key_blur: None,
+            open_notice: None,
             cue_error: None,
             diagnostics: Diagnostics::Idle,
+            selfcheck: Diagnostics::Idle,
+            selfcheck_task: None,
             diagnostics_copied: false,
             diagnostics_saved: None,
             diagnostics_busy: false,
@@ -599,8 +625,6 @@ impl Setup {
             cleanup_task: None,
             uninstall_error: None,
             save_error: None,
-            advanced: false,
-            troubleshooting: false,
             page_seq: 0,
             page_back: false,
             detect_look,
@@ -703,6 +727,7 @@ impl Setup {
         self.close_action = prefs.close_action;
         self.accent = prefs.accent.clone();
         self.tint_icons = prefs.tint_icons;
+        self.reduce_motion = prefs.reduce_motion;
         self.custom_titlebar = prefs.custom_titlebar;
         self.shortcuts = prefs.shortcuts.clone();
         self.review_clips = prefs.reviewed.is_some();
@@ -850,10 +875,11 @@ impl Setup {
     /// Show another settings category or wizard step.
     pub fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
         if self.mode != mode {
-            self.page_back = matches!(
-                (self.mode, mode),
-                (Mode::Wizard(from), Mode::Wizard(to)) if to.index() < from.index()
-            );
+            self.page_back = match (self.mode, mode) {
+                (Mode::Wizard(from), Mode::Wizard(to)) => to.index() < from.index(),
+                (Mode::Settings(from), Mode::Settings(to)) => (to as usize) < from as usize,
+                _ => false,
+            };
             self.mode = mode;
             self.page_seq += 1;
             self.recording_key = None;
@@ -882,20 +908,16 @@ impl Setup {
     }
 
     /// Reset category: the draft values of a daemon tab (the in-app
-    /// shortcuts and the review of Clips & Hotkeys apply at once), or the `ui.toml` values
+    /// shortcuts and the review of new clips apply at once), or the `ui.toml` values
     /// of App & Appearance.
     pub(super) fn reset_recommended(&mut self, category: Category, cx: &mut Context<Self>) {
         match category {
             Category::App => return cx.emit(SetupEvent::ResetApp),
-            Category::Clips => {
-                if !self.shortcuts.is_empty() {
-                    self.shortcuts.clear();
-                    cx.emit(SetupEvent::Shortcuts(BTreeMap::new()));
-                }
-                if self.review_clips {
-                    self.set_review_clips(false, cx);
-                }
+            Category::Hotkeys if !self.shortcuts.is_empty() => {
+                self.shortcuts.clear();
+                cx.emit(SetupEvent::Shortcuts(BTreeMap::new()));
             }
+            Category::Clips if self.review_clips => self.set_review_clips(false, cx),
             _ => {}
         }
         setup::reset_recommended(category, &mut self.draft);
@@ -916,24 +938,18 @@ impl Setup {
     /// is bad.
     fn validate(&mut self, cx: &mut Context<Self>) -> bool {
         let mut ok = true;
-        let mut hidden = false;
-        for (num, f) in &mut self.inputs.nums {
+        for (_, f) in &mut self.inputs.nums {
             if f.error.is_some() {
                 f.shown = true;
                 ok = false;
-                hidden |= num.advanced();
             }
         }
         for key in DEBUG_TEXT {
             if self.debug_text_error(key).is_some() {
                 ok = false;
-                self.troubleshooting = true;
             }
         }
         if !ok {
-            if hidden {
-                self.advanced = true;
-            }
             self.save_error =
                 Some(crate::i18n::t("A field has a bad value. Fix it, then save again.").into());
             cx.notify();
@@ -948,7 +964,7 @@ impl Setup {
         }
         if let Err(e) = self.draft.save(&self.opts.config_path) {
             self.save_error = Some(crate::i18n::tf(
-                "{0}. Nothing was saved. Fix the file, then save again.",
+                "{0}. Nothing was saved. Fix config.toml, then save again.",
                 &[&e],
             ));
             cx.notify();
@@ -995,9 +1011,9 @@ impl Render for Setup {
             Mode::Wizard(step) => self
                 .render_wizard(step, &look, window, cx)
                 .into_any_element(),
-            Mode::Settings(category) => {
-                self.render_settings(category, &look, cx).into_any_element()
-            }
+            Mode::Settings(category) => self
+                .render_settings(category, &look, window, cx)
+                .into_any_element(),
         };
         // The page holds the focus, so the window keys (Escape, Ctrl+S)
         // reach the app while no field has the focus.
@@ -1006,6 +1022,7 @@ impl Render for Setup {
             .size_full()
             .track_focus(&self.focus)
             .child(page)
+            .child(shade_out("setup-shade", self.dialog().is_some()))
             .children(self.pick_app_modal(&look, cx))
     }
 }
@@ -1045,6 +1062,15 @@ mod tests {
     #[test]
     fn an_empty_short_clip_length_is_the_default() {
         let mut c = Config::default();
+        assert_eq!(Num::SaveLast.stepped(30, true), 35);
+        assert_eq!(Num::SaveLast.stepped(33, true), 35);
+        assert_eq!(Num::SaveLast.stepped(33, false), 30);
+        assert_eq!(
+            Num::SaveLast.stepped(1, false),
+            5.min(Num::SaveLast.range().0)
+        );
+        assert_eq!(Num::DeleteDays.stepped(1, false), 1);
+        assert_eq!(Num::Fps.stepped(240, true), Num::Fps.range().1);
         assert!(Num::SaveLast.parse("0").is_err());
         Num::SaveLast.set(&mut c, Num::SaveLast.parse("12").unwrap());
         assert_eq!(c.hotkey.save_last_seconds, 12);

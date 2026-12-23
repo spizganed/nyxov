@@ -102,16 +102,22 @@ pub enum Category {
     Capture,
     Audio,
     Clips,
+    Hotkeys,
+    Notify,
     App,
+    Troubleshooting,
     System,
 }
 
 impl Category {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 8] = [
         Self::Capture,
         Self::Audio,
         Self::Clips,
+        Self::Hotkeys,
+        Self::Notify,
         Self::App,
+        Self::Troubleshooting,
         Self::System,
     ];
 
@@ -119,8 +125,11 @@ impl Category {
         match self {
             Self::Capture => crate::i18n::t("Capture & Video"),
             Self::Audio => crate::i18n::t("Audio"),
-            Self::Clips => crate::i18n::t("Clips & Hotkeys"),
+            Self::Clips => crate::i18n::t("Clips & Storage"),
+            Self::Hotkeys => crate::i18n::t("Hotkeys"),
+            Self::Notify => crate::i18n::t("Notifications"),
             Self::App => crate::i18n::t("App & Appearance"),
+            Self::Troubleshooting => crate::i18n::t("Troubleshooting"),
             Self::System => crate::i18n::t("System & About"),
         }
     }
@@ -128,7 +137,7 @@ impl Category {
     /// True when the tab edits the `config.toml` draft (and so shows the
     /// save bar). App & Appearance lives in `ui.toml`; System holds actions.
     pub fn in_config(self) -> bool {
-        matches!(self, Self::Capture | Self::Audio | Self::Clips)
+        !matches!(self, Self::App | Self::System)
     }
 }
 
@@ -147,7 +156,6 @@ pub fn reset_recommended(category: Category, config: &mut Config) {
             config.pause_when_locked = d.pause_when_locked;
             config.direct_capture = d.direct_capture;
             config.encode = Default::default();
-            config.debug = Default::default();
         }
         Category::Audio => {
             config.audio_preset = d.audio_preset;
@@ -158,6 +166,13 @@ pub fn reset_recommended(category: Category, config: &mut Config) {
         }
         Category::Clips => {
             config.container = d.container;
+            config.organize_by_game = d.organize_by_game;
+            config.auto_delete = d.auto_delete;
+            config.auto_delete_days = d.auto_delete_days;
+            config.auto_delete_gb = d.auto_delete_gb;
+        }
+        Category::Hotkeys => config.hotkey = HotkeyConfig::default(),
+        Category::Notify => {
             config.save_cue = d.save_cue;
             config.cue_sound = d.cue_sound;
             config.cue_volume = d.cue_volume;
@@ -165,12 +180,8 @@ pub fn reset_recommended(category: Category, config: &mut Config) {
             config.notify = d.notify;
             config.notify_warnings = d.notify_warnings;
             config.overlay = d.overlay;
-            config.organize_by_game = d.organize_by_game;
-            config.auto_delete = d.auto_delete;
-            config.auto_delete_days = d.auto_delete_days;
-            config.auto_delete_gb = d.auto_delete_gb;
-            config.hotkey = HotkeyConfig::default();
         }
+        Category::Troubleshooting => config.debug = Default::default(),
         Category::App | Category::System => {}
     }
 }
@@ -200,19 +211,29 @@ pub const FPS_CHOICES: [u32; 3] = [30, 60, 120];
 /// target quality: lower is better and bigger.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Quality {
-    High,
-    Balanced,
+    Smallest,
     Small,
+    Balanced,
+    High,
+    Best,
 }
 
 impl Quality {
-    pub const ALL: [Self; 3] = [Self::High, Self::Balanced, Self::Small];
+    pub const ALL: [Self; 5] = [
+        Self::Smallest,
+        Self::Small,
+        Self::Balanced,
+        Self::High,
+        Self::Best,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::High => crate::i18n::t("High"),
-            Self::Balanced => crate::i18n::t("Balanced"),
+            Self::Smallest => crate::i18n::t("Tiny"),
             Self::Small => crate::i18n::t("Small"),
+            Self::Balanced => crate::i18n::t("Balanced"),
+            Self::High => crate::i18n::t("High"),
+            Self::Best => crate::i18n::t("Best"),
         }
     }
 
@@ -220,9 +241,11 @@ impl Quality {
     /// it writes no override.
     pub fn value(self, base: u32) -> Option<u32> {
         match self {
-            Self::High => Some(base.saturating_sub(QUALITY_HIGH)),
-            Self::Balanced => None,
+            Self::Smallest => Some(base + QUALITY_SMALLEST),
             Self::Small => Some(base + QUALITY_SMALL),
+            Self::Balanced => None,
+            Self::High => Some(base.saturating_sub(QUALITY_HIGH)),
+            Self::Best => Some(base.saturating_sub(QUALITY_BEST)),
         }
     }
 
@@ -237,10 +260,12 @@ impl Quality {
     }
 }
 
-/// High quality is this much below the profile value.
+/// High and Best are this much below the profile value.
 const QUALITY_HIGH: u32 = 4;
-/// Small files are this much above the profile value.
+const QUALITY_BEST: u32 = 8;
+/// Small and Smallest are this much above the profile value.
 const QUALITY_SMALL: u32 = 6;
+const QUALITY_SMALLEST: u32 = 10;
 /// The quality value when no profile is known (the encoder default QP).
 pub const DEFAULT_QUALITY: u32 = 22;
 
@@ -356,7 +381,7 @@ pub fn probe_gpu() -> GpuReport {
         nyxov_core::gpu::resolve_profile(&set, picked.as_slice(), None, caps.as_ref()).map(|p| {
             let mut p = p.clone();
             if let Some(c) = &caps {
-                p.recommended.b_frames = nyxov_core::effective_b_frames(&p, c.max_bframes);
+                c.limit(&mut p.recommended);
             }
             p
         });
@@ -757,14 +782,17 @@ mod tests {
         assert!(!is_recommended(Category::Clips, &c));
         reset_recommended(Category::Clips, &mut c);
         assert!(is_recommended(Category::Clips, &c));
-        assert!(!c.organize_by_game && c.save_cue);
+        assert!(!c.organize_by_game && !c.save_cue);
+        assert!(!is_recommended(Category::Notify, &c));
+        reset_recommended(Category::Notify, &mut c);
+        assert!(is_recommended(Category::Notify, &c) && c.save_cue);
         assert_eq!(c.save_dir, std::path::Path::new("/clips"));
         // Reset all keeps only the folder.
         c.audio_split = false;
         let all = reset_all(&c);
         assert_eq!(all.save_dir, std::path::Path::new("/clips"));
         assert!(all.audio_split);
-        assert_eq!(Category::ALL.iter().filter(|c| c.in_config()).count(), 3);
+        assert_eq!(Category::ALL.iter().filter(|c| c.in_config()).count(), 6);
     }
 
     #[test]
@@ -836,6 +864,10 @@ mod tests {
         assert_eq!(Quality::Balanced.value(22), None);
         assert_eq!(Quality::High.value(22), Some(18));
         assert_eq!(Quality::Small.value(22), Some(28));
+        assert_eq!(Quality::Best.value(22), Some(14));
+        for q in Quality::ALL {
+            assert_eq!(Quality::of(q.value(22), 22), Some(q));
+        }
         assert_eq!(Quality::of(None, 22), Some(Quality::Balanced));
         assert_eq!(Quality::of(Some(22), 22), Some(Quality::Balanced));
         assert_eq!(Quality::of(Some(18), 22), Some(Quality::High));

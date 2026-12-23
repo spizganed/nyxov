@@ -167,7 +167,7 @@ impl Setup {
                 .icon(IconName::Plus)
                 .label(crate::i18n::t("Pick running app"))
                 .tooltip(crate::i18n::t(
-                    "Choose from the games and apps that run now",
+                    "Choose from currently running games and apps",
                 ))
                 .on_click(cx.listener(move |this, _, _, cx| this.open_picker(target, cx))),
         )
@@ -185,12 +185,12 @@ impl Setup {
             .child(self.app_chips(apps, PickTarget::Capture, look, cx))
             .when(apps.is_empty(), |el| {
                 el.child(note(
-                    crate::i18n::t("No apps yet. Pick a running app, or type the process name as `ps` or the task manager shows it."),
+                    crate::i18n::t("No apps yet. Pick a running app, or type its process name from Task Manager or System Monitor."),
                     look,
                 ))
             });
         setting_block(
-            crate::i18n::t("Apps"),
+            (Lucide::AppWindow, crate::i18n::t("Apps")),
             Some(crate::i18n::t("Case does not matter; .exe is ignored.").into()),
             body,
             look,
@@ -208,7 +208,7 @@ impl Setup {
             cx,
         );
         setting_block(
-            crate::i18n::t("Excluded apps"),
+            (Lucide::VolumeX, crate::i18n::t("Excluded apps")),
             Some(crate::i18n::t("Apps whose audio is never recorded.").into()),
             div().w_full().child(body),
             look,
@@ -339,7 +339,7 @@ impl Setup {
             "pick-app-dialog",
             Some(Icon::empty().path(crate::assets::MONITOR)),
             match target {
-                PickTarget::Capture => crate::i18n::t("Pick Running App"),
+                PickTarget::Capture => crate::i18n::t("Pick running app"),
                 PickTarget::Exclude => crate::i18n::t("Exclude a running app"),
             },
             size::DIALOG_W,

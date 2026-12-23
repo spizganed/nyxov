@@ -44,7 +44,7 @@ impl NyxovApp {
             if std::mem::take(&mut self.toast_when_up) {
                 self.show_toast(
                     false,
-                    t("Restarted the Nyxov daemon after the update"),
+                    t("Restarted the Nyxov recorder after the update"),
                     None,
                     cx,
                 );
@@ -70,7 +70,7 @@ impl NyxovApp {
             (DaemonState::NotRunning, Some(_)) => {
                 self.start_at = None;
                 let e = tf(
-                    "The daemon did not start. Run {0} in a terminal to see why.",
+                    "The recorder did not start. Run {0} in a terminal to see why.",
                     &[&self.opts.daemon_program.display()],
                 );
                 self.start_error = Some(e.clone());
@@ -146,7 +146,7 @@ impl NyxovApp {
                 };
                 if let Some(e) = failed {
                     this.start_at = None;
-                    let msg = tf("Cannot restart the outdated daemon: {0}", &[&e]);
+                    let msg = tf("Cannot restart the outdated recorder: {0}", &[&e]);
                     this.start_error = Some(msg.clone());
                     this.on_daemon(DaemonState::Failed(msg), cx);
                 }
@@ -284,7 +284,7 @@ impl NyxovApp {
                 _ => dot(look.c(|p| p.danger_text)).into_any_element(),
             };
             let (label, color): (SharedString, _) = match &self.daemon {
-                DaemonState::NotRunning => (t("Daemon stopped").into(), muted),
+                DaemonState::NotRunning => (t("Recorder stopped").into(), muted),
                 _ if view.tone == Tone::Error => {
                     (view.text.clone().into(), look.c(|p| p.danger_text))
                 }
@@ -295,7 +295,7 @@ impl NyxovApp {
                     .ghost()
                     .xsmall()
                     .label(FooterAction::StartDaemon.label())
-                    .tooltip(t("Start the replay buffer daemon"))
+                    .tooltip(t("Start the recorder"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.run_footer_action(FooterAction::StartDaemon, cx)
                     }))

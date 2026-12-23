@@ -129,14 +129,14 @@ impl NyxovApp {
             t("Library"),
             &[
                 ("Ctrl + C", t("Copy clip")),
-                ("B", t("Favorite")),
+                ("B", t("Star")),
                 ("Shift + Arrows", t("Extend selection")),
                 ("Home / End", t("First / last clip")),
                 ("PgUp / PgDn", t("Page up / down")),
             ],
         )
         .when(!global.is_empty(), |el| {
-            el.child(div().pt(space::SM).child(heading(t("Global (daemon)"))))
+            el.child(div().pt(space::SM).child(heading(t("Global Shortcuts"))))
                 .children(global.iter().map(|&(keys, label)| row(keys, label)))
         });
         let body = h_flex()
@@ -154,7 +154,7 @@ impl NyxovApp {
                     .icon(Icon::new(Lucide::ArrowRight))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.help_open = false;
-                        this.open_settings(Category::Clips, window, cx);
+                        this.open_settings(Category::Hotkeys, window, cx);
                     })),
             )
             .child(

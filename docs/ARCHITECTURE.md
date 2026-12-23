@@ -21,9 +21,9 @@ How Nyxov works inside, for contributors. The short version is [TECH.md](TECH.md
 - `nyxov-capture`: capture traits and the sources per OS. Linux uses the Wayland portal with PipeWire, and an X11 path. Windows uses Windows.Graphics.Capture or DXGI.
 - `nyxov-audio`: per-app audio capture, track routing and the track mixer.
 - `nyxov-encode`: hardware encoders (NVENC, VA-API, AMF, Quick Sync), the ring buffer, and the MKV and MP4 remuxer.
-- `nyxov-cloud`: opt-in link upload to Litterbox, Catbox or Gofile.
+- `nyxov-cloud`: opt-in link upload to a free host (Litterbox, Catbox, Gofile, Pomf, qu.ax, tmpfiles.org).
 - `nyxov-daemon`: headless process. It owns capture, the buffer, hotkeys, the tray and the IPC server.
-- `nyxov-cli`: the `nyxov` command. It sends commands to the daemon over IPC.
+- `nyxov-cli`: the `nyxov` command. It sends commands to the daemon over IPC. `nyxov tui` (`src/tui.rs`) is a small terminal screen on `ratatui`.
 - `nyxov-ui`: GUI on `gpui-kit` 1.0.0 (GPUI Fast). It starts on demand and exits when the window closes.
 
 ## Flows
@@ -540,9 +540,11 @@ Why: a use-after-free in libnvcuvid (NVIDIA driver 620). Freeing a young NVENC s
 
 On an error, the daemon also removes the output file that `reserve_shrunk_path` made. `shutdown` waits up to 30 s for the active jobs, and a new job after stop is refused.
 
-### Encoder test
+### Self test
 
-`nyxov doctor --test` starts `nyxov-daemon --self-test` (hidden) with a limit of 120 s and prints its lines. A driver crash ends only the child, and the CLI says so. The child reads the config, picks the GPU and the profile like the recorder (`pipeline_spec`) and runs `nyxov_encode::selftest::run`. It opens no socket and no capture.
+`nyxov doctor` first tests the running daemon over the socket (`nyxov-cli/src/selfcheck.rs`): the buffer grows, the save folder is writable, `ClipLast`, a 3 s recording, a Shrink to 2 MB, and the bound keys. It never starts the daemon, and it leaves a recording of the user alone. For each file it starts `nyxov-daemon --check-file` (hidden, `nyxov_encode::filecheck`), which decodes the whole file on the CPU and checks the tracks, their names, the length and that sound and picture end together. The `nyxov_version` tag of the clip shows if an older daemon still runs. The test deletes only the files that the daemon named in its answers, and the `.track<N>.mka` files of its recording. With `auto_delete` on (Linux) it saves no clip, because each save starts the cleanup. Each line has a mark (`OK`, `NOTE`, `SKIP`, `FAIL`), and the exit code is 1 after a `FAIL`.
+
+Then it starts `nyxov-daemon --self-test` (hidden) with a limit of 120 s and prints its lines. A driver crash ends only the child, and the CLI says so. The child reads the config, picks the GPU and the profile like the recorder (`pipeline_spec`) and runs `nyxov_encode::selftest::run`. It opens no socket and no capture.
 
 For H.264, HEVC and AV1 it encodes 3 s of a generated 1080p60 picture on the GPU, saves it as MKV and MP4 in a temporary folder and decodes both files on the CPU. It checks the codec, size, frame count, first keyframe, colours, PSNR and MP4 tag. It also reads back what the options asked for: colour tags, profile, level, keyframe distance, B-frames in a row (not for AV1), the bit rate of VBR and CBR, and the QP of the H.264 P-frames. It warns when HEVC or AV1 has more than 1.5 times the bit rate of H.264, or a PSNR more than 4 dB away. The capture and its import into the encoder are not part of the test.
 
@@ -574,7 +576,7 @@ The default save key is `Alt+F10`, and `Alt+F9` on GNOME, where `Alt+F10` is "To
 
 - **Save cue** (`cue.rs`): a sound that the code synthesizes (`cue_sound`; the default chime is two sine tones, 0.2 s), played with `rodio`. `nyxov-daemon --play-cue` (hidden) plays it once and exits.
 - **Clip notification** (`notify = true`): `notify-rust` on Linux, a balloon of the tray icon on Windows (`tray::balloon`, not tested yet).
-- **Key cues** (`Daemon::pause_key`, `Daemon::record_key`, `Daemon::marker_key`): a quiet synthesized sound on pause, resume, recording start, recording stop and a marker, after the action, at `cue_volume`. Only the global keys give it, not the tray, the UI or the CLI. `key_cue = false` turns it off.
+- **Key cues** (`Daemon::pause_key`, `Daemon::record_key`, `Daemon::marker_key`): a quiet synthesized sound on pause, resume, recording start, recording stop and a marker, after the action, at `cue_level` (50 is the normal loudness, 100 is twice that; `cue_volume` of 0.3.2 and older is read as half). Only the global keys give it, not the tray, the UI or the CLI. `key_cue = false` turns it off.
 - **Warnings** (`Daemon::warn`): a desktop notification (on Windows not tested yet). A sound plays before its notification. While the notification server hangs (5 s), further ones are only log lines. `notify_warnings = false` leaves the log line and the sound; `notify` is for saved clips only.
 - **On-screen note** (`overlay.rs`, `[overlay]`, off by default): a small text in a screen corner, drawn once on the CPU into a window of the daemon. No focus, no mouse input. The window and its thread exist only while a note shows; a new note replaces the text. A failure is one log line.
   - Windows: a topmost layered window with `WDA_EXCLUDEFROMCAPTURE`, so no capture has it. CS2 keeps independent flip while a note shows.
@@ -617,7 +619,8 @@ When a warning shows:
 - The UI is flat: solid surfaces, 1 px borders, no gradients or shadows. A card is `palette.panel`, one step above the page (`canvas`).
 - The accent (`ui.toml` `accent`) fills `palette.signal`. `signal_text` and `on_signal` keep it readable.
 - Geist (`fonts.rs`) is the one UI font. Numbers use `fonts::tnum()`.
-- `Motion` has one role for each kind of change: `Press` (hover spring), `Panel` (a deleted card collapses), `Enter` (page, toast and new card: fade and 8 px rise), `Reveal`, `Slide`, `Pulse`, `Pop` (a new star). With reduced motion `Enter` keeps its fade and loses its rise, and the other movement roles take no time.
+- `Motion` has one role for each kind of change: `Press` (hover spring), `Panel` (a deleted card collapses), `Enter` (page, toast and new card: fade and 8 px rise), `Reveal`, `Slide`, `Pulse`, `Pop` (a new star). With reduced motion `Enter` keeps its fade and loses its rise, and the other movement roles take no time. "Reduce animations" (`reduce_motion` in `ui.toml`, off by default) turns that on; the system setting is not read.
+- Shared motion lives in `ui/widgets.rs`: `marked` (one mark that glides to the picked item of a row), `Glide` (values on their way), `Grow` (a block whose height follows its content), `enter_from` (a page or list from the side of its tab). `ui/button.rs` wraps the button of the kit and fades its colours: use it, not the one of the kit.
 
 ### The window
 
@@ -657,7 +660,7 @@ Delete moves the clip and selects the next one, or the one before it. The Clip p
 - It owns the decoder, the play clock, the transport, the editor (trim, audio mix, format), the running Save or Shrink job and the message.
 - It sends `StageEvent::Created` when a job made a clip and `StageEvent::Clip(ClipAction)` for the clip buttons of the inspector (star, copy, rename, show, delete).
 - It lists only the separate tracks of a clip: it drops a track titled "All" when separate app tracks exist (`playback::derived_all_tracks`).
-- The Audio Tracks list is a mixer: one line per track (name, mute, Always mute, 0 to 200 % slider). Censor, Crop and Playback speed follow below it. The panel scrolls in a low window; Save & Share stays in view.
+- The Audio Tracks list is a mixer: one line per track (name, mute, Always mute, 0 to 200 % slider). Censor and Crop follow below it, each in its own card. Playback speed is in the player bar. The panel scrolls in a low window; Save & Share stays in view.
 - The layout follows the shape of the clip (`share_room` in `stage.rs`). A window that is too wide for it widens the right panel (22 to 34 rem), one that is too high gives the waveform more height (up to 4 rem). What still stays free has the page colour. The shape comes from the library thumbnail first, then from the decoder.
 - The timeline is the seek bar: a click or a drag seeks, its ruler shows the time at the pointer, and it is a slider for the keyboard and screen readers. Only full screen has a thin seek bar.
 - Shift+F switches the output format.
@@ -677,7 +680,7 @@ Delete moves the clip and selects the next one, or the one before it. The Clip p
 
 ### Play a clip
 
-Enter or a click on a card shows the Clip page and opens a `Decoder` (one thread). The arrow keys move the selection in the grid; they do not open a clip. Escape first closes a dialog, leaves full screen, cancels a running job or hides the message. Then it, or the Clips tab, returns to the grid with the same selection and scroll position.
+Enter or a click on a card shows the Clip page and opens a `Decoder` (one thread). The arrow keys move the selection in the grid; they do not open a clip. Escape first closes a dialog, leaves full screen, cancels a running job or hides the message. Then it, or the Library tab, returns to the grid with the same selection and scroll position.
 
 **Picture.**
 
@@ -724,6 +727,9 @@ The `share` module of `nyxov-cloud` sends a clip with one blocking HTTPS POST (`
 | Litterbox | temporary | 1 GB | link as plain text |
 | Catbox | permanent | 200 MB | link as plain text |
 | Gofile | | any size | JSON |
+| Pomf | permanent | 1 GB | JSON |
+| qu.ax | 30 days, no MKV | 256 MB | JSON |
+| tmpfiles.org | 48 h | 100 MB | JSON |
 
 - The body is multipart, built by a pure function and streamed from the file. A reader wrapper counts the bytes for progress and stops on cancel.
 - The parser accepts only one `https://` link. A file over the host limit is refused before the request.

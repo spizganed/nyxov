@@ -20,6 +20,7 @@ impl NyxovApp {
             language: self.prefs.language,
             accent: self.prefs.accent.clone(),
             tint_icons: self.prefs.tint_icons,
+            reduce_motion: self.prefs.reduce_motion,
             custom_titlebar: self.prefs.custom_titlebar,
             shortcuts: self.prefs.shortcuts.clone(),
             hidden_notices: self.prefs.hidden_notices.clone(),
@@ -105,7 +106,7 @@ impl NyxovApp {
                 self.apply_config(*config, finish, cx);
                 if finish {
                     if self.opts.background {
-                        autostart::apply(self.prefs.start_with_system);
+                        let _ = autostart::apply(self.prefs.start_with_system);
                     }
                     self.setup = None;
                     self._setup_events = None;
@@ -131,7 +132,10 @@ impl NyxovApp {
             SetupEvent::StartWithSystem(on) => {
                 self.prefs.start_with_system = on;
                 self.save_prefs();
-                autostart::apply(on);
+                if let Err(e) = autostart::apply(on) {
+                    let text = format!("{}: {e}", crate::i18n::t("Start with system"));
+                    self.show_toast(true, text, None, cx);
+                }
             }
             SetupEvent::CloseAction(action) => {
                 self.prefs.close_action = action;
@@ -186,6 +190,11 @@ impl NyxovApp {
                 self.prefs.tint_icons = on;
                 self.apply_look(window, cx);
             }
+            SetupEvent::ReduceMotion(on) => {
+                self.prefs.reduce_motion = on;
+                cx.set_reduce_motion(on);
+                self.save_prefs();
+            }
             SetupEvent::CustomTitlebar(on) => {
                 self.prefs.custom_titlebar = on;
                 self.save_prefs();
@@ -220,7 +229,7 @@ impl NyxovApp {
             super::rebind_keys(&self.prefs.shortcuts, cx);
         }
         if self.opts.background {
-            autostart::apply(self.prefs.start_with_system);
+            let _ = autostart::apply(self.prefs.start_with_system);
         }
         if titlebar != self.prefs.custom_titlebar && cfg!(target_os = "linux") {
             window.request_decorations(gpui_kit::WindowDecorations::Client);
@@ -285,7 +294,10 @@ impl NyxovApp {
 
     fn change_refused(&mut self, why: &dyn std::fmt::Display, cx: &mut Context<Self>) {
         log::warn!("daemon config: {why}");
-        let text = tf("The daemon did not take the change: {0}", &[&why]);
+        let text = tf(
+            "Could not apply the change: {0}. Try restarting Nyxov.",
+            &[&why],
+        );
         self.show_toast(true, text, None, cx);
     }
 

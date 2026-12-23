@@ -3,6 +3,7 @@
 //! clip as the tie-break), for the clip folder (`organize_by_game`) and
 //! the `game` tag.
 
+use nyxov_audio::rules::clip_subjects;
 use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::Arc;
@@ -195,8 +196,8 @@ fn app_key(name: &str) -> String {
 /// The app of a clip. `focus` is the focus samples per app in the clip's
 /// time range, `audio` the audio per app track (any unit, bigger is
 /// louder). The app with the most focus samples wins. With no samples,
-/// or a tie at the top, the tied apps (all audio apps if no samples)
-/// compete on audio, and a tie there is no winner. Nyxov itself never
+/// or a tie at the top, the tied apps (without samples the ones of
+/// [`clip_subjects`]) compete on audio, and a tie there is no winner. Nyxov itself never
 /// wins.
 pub fn clip_winner(focus: &[(String, u64)], audio: &[(String, u64)]) -> Option<String> {
     let ok = |a: &str| !a.is_empty() && !app_key(a).starts_with("nyxov");
@@ -218,11 +219,8 @@ pub fn clip_winner(focus: &[(String, u64)], audio: &[(String, u64)]) -> Option<S
             .sum()
     };
     let pool: Vec<&str> = if tied.is_empty() {
-        audio
-            .iter()
-            .map(|(a, _)| a.as_str())
-            .filter(|a| ok(a))
-            .collect()
+        let heard = audio.iter().filter(|(a, n)| ok(a) && *n > 0);
+        clip_subjects(heard.map(|(a, _)| a.as_str()).collect())
     } else {
         tied
     };
@@ -526,6 +524,10 @@ mod tests {
     fn no_focus_uses_audio_and_a_tie_is_none() {
         let audio = c(&[("Eldenring", 40), ("Spotify", 10)]);
         assert_eq!(clip_winner(&[], &audio).as_deref(), Some("Eldenring"));
+        // Music in the background is louder than the game, or alone.
+        let audio = c(&[("Eldenring", 4), ("Spotify", 90)]);
+        assert_eq!(clip_winner(&[], &audio).as_deref(), Some("Eldenring"));
+        assert_eq!(clip_winner(&[], &c(&[("Spotifast", 90)])), None);
         assert_eq!(clip_winner(&[], &c(&[("A", 5), ("B", 5)])), None);
         assert_eq!(clip_winner(&[], &[]), None);
         assert_eq!(clip_winner(&c(&[("A", 3), ("B", 3)]), &[]), None);

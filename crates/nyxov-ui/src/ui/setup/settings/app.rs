@@ -16,7 +16,7 @@ impl Setup {
     pub(super) fn clip_switch(
         &self,
         id: &'static str,
-        title: &'static str,
+        (icon, title): (Lucide, &'static str),
         desc: Option<SharedString>,
         get: fn(&mut Config) -> &mut bool,
         on: bool,
@@ -28,18 +28,18 @@ impl Setup {
             let on = *on;
             this.edit(cx, |c| *get(c) = on);
         }));
-        setting_row(
-            title,
-            desc,
-            self.with_revert(
-                switch,
-                id,
-                on != default,
-                move |this, cx| this.edit(cx, |c| *get(c) = default),
-                cx,
-            ),
-            look,
-        )
+        let revert = self.with_revert(
+            switch,
+            id,
+            on != default,
+            move |this, cx| this.edit(cx, |c| *get(c) = default),
+            cx,
+        );
+        match desc {
+            // What the user accepts with it, and its state.
+            Some(d) if id == "direct-capture" => setting_row_open((icon, title), d, revert, look),
+            d => setting_row((icon, title), d, revert, look),
+        }
         .into_any_element()
     }
 
@@ -51,7 +51,7 @@ impl Setup {
         if self.saved.organize_by_game {
             rows.push(self.clip_switch(
                 "organize-by-game",
-                t("Sort clips into game folders"),
+                (Lucide::FolderTree, t("Sort clips into game folders")),
                 Some(t("Each clip goes into a subfolder named after the game.").into()),
                 |c| &mut c.organize_by_game,
                 self.draft.organize_by_game,
@@ -61,23 +61,21 @@ impl Setup {
             ));
         }
         rows.push(self.review_row(look, cx));
-        // Windows can delete for good on a drive without a Recycle Bin, and
-        // the daemon cannot use the Trash from a Flatpak.
-        if cfg!(target_os = "linux") && self.opts.install != InstallKind::Flatpak {
-            rows.extend(self.auto_delete_rows(look, cx));
-        }
-        let mut note = t(
-            "A small note over the game when a clip is saved, a recording starts or stops, or something fails.",
-        )
-        .to_string();
-        // Windows keeps the note out of every capture.
-        if cfg!(target_os = "linux") {
-            note = format!("{note} {}", t("On Linux it also shows in the clip."));
-        }
-        rows.extend([
+        rows
+    }
+
+    /// Windows can delete for good on a drive without a Recycle Bin, and the
+    /// daemon cannot use the Trash from a Flatpak.
+    pub(super) fn can_auto_delete(&self) -> bool {
+        cfg!(target_os = "linux") && self.opts.install != InstallKind::Flatpak
+    }
+
+    pub(super) fn notify_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let d = Config::default();
+        vec![
             self.clip_switch(
                 "notify",
-                t("Desktop notification on save"),
+                (Lucide::BellRing, t("Desktop notification on save")),
                 None,
                 |c| &mut c.notify,
                 self.draft.notify,
@@ -87,7 +85,10 @@ impl Setup {
             ),
             self.clip_switch(
                 "notify-warnings",
-                t("Desktop notification for warnings"),
+                (
+                    Lucide::TriangleAlert,
+                    t("Desktop notification for warnings"),
+                ),
                 Some(
                     t("When recording stops by itself, a clip fails or the disk is almost full.")
                         .into(),
@@ -98,17 +99,29 @@ impl Setup {
                 look,
                 cx,
             ),
-            self.clip_switch(
-                "overlay",
-                t("On-screen note"),
-                Some(note.into()),
-                |c| &mut c.overlay.enabled,
-                self.draft.overlay.enabled,
-                d.overlay.enabled,
-                look,
-                cx,
-            ),
-        ]);
+        ]
+    }
+
+    pub(super) fn overlay_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let d = Config::default();
+        let mut note = t(
+            "A small note over the game when a clip is saved, a recording starts or stops, or something fails.",
+        )
+        .to_string();
+        // Windows keeps the note out of every capture.
+        if cfg!(target_os = "linux") {
+            note = format!("{note} {}", t("On Linux it also shows in the clip."));
+        }
+        let mut rows = vec![self.clip_switch(
+            "overlay",
+            (Lucide::PictureInPicture2, t("On-screen note")),
+            Some(note.into()),
+            |c| &mut c.overlay.enabled,
+            self.draft.overlay.enabled,
+            d.overlay.enabled,
+            look,
+            cx,
+        )];
         if self.draft.overlay.enabled {
             rows.push(self.overlay_corner_row(look, cx));
         }
@@ -136,7 +149,7 @@ impl Setup {
             },
         );
         setting_row(
-            t("Corner of the note"),
+            (Lucide::Move, t("Corner of the note")),
             None,
             self.with_revert(
                 picker,
@@ -156,7 +169,7 @@ impl Setup {
         let toggle = switch("review-clips", title, self.review_clips)
             .on_click(cx.listener(|this, on: &bool, _, cx| this.set_review_clips(*on, cx)));
         setting_row(
-            title,
+            (Lucide::Eye, title),
             Some(t("Go through the clips saved from now on, one by one: keep, star or delete each with one key.").into()),
             self.with_revert(
                 toggle,
@@ -176,14 +189,17 @@ impl Setup {
         cx.notify();
     }
 
-    fn auto_delete_rows(&self, look: &Look, cx: &mut Context<Self>) -> [AnyElement; 3] {
+    pub(super) fn auto_delete_rows(&self, look: &Look, cx: &mut Context<Self>) -> [AnyElement; 3] {
         let title = t("Delete old clips");
         let on = self.draft.auto_delete;
-        let no_limit = self.draft.cleanup_limits() == Default::default();
-        let toggle = switch("auto-delete", title, on)
-            .disabled(!on && no_limit)
-            .on_click(cx.listener(|this, on: &bool, _, cx| {
+        let toggle =
+            switch("auto-delete", title, on).on_click(cx.listener(|this, on: &bool, _, cx| {
                 if *on {
+                    // A start value: the question shows what it would delete.
+                    if this.draft.cleanup_limits() == Default::default() {
+                        this.edit(cx, |c| c.auto_delete_days = Some(30));
+                        this.reset_fields(cx);
+                    }
                     this.ask_auto_delete(cx);
                 } else {
                     this.edit(cx, |c| c.auto_delete = false);
@@ -196,15 +212,15 @@ impl Setup {
                 this.edit(cx, |c| num.set(c, None));
                 this.reset_fields(cx);
             };
-            let input = self.num_input(num, unit, None, look);
+            let input = self.num_input(num, unit, None, look, cx);
             let changed = num.get(&self.draft).is_some();
             let control = self.with_revert(input, id, changed, clear, cx);
             setting_row(title, Some(SharedString::from(desc)), control, look).into_any_element()
         };
         [
             setting_row(
-                title,
-                Some(t("After each saved clip, old ones move to the Trash. The Trash still uses disk space until you empty it. Clips with a star, edited or renamed clips, full recordings and clips of the last 24 hours always stay.").into()),
+                (Lucide::Trash, title),
+                Some(t("After each saved clip, old ones move to the Trash. The Trash still uses disk space until you empty it. Clips with a star, edited or renamed clips, full recordings and clips from the last 24 hours always stay.").into()),
                 self.with_revert(toggle, "auto-delete", on, off, cx),
                 look,
             )
@@ -212,15 +228,15 @@ impl Setup {
             limit(
                 Num::DeleteDays,
                 "delete-days",
-                t("Older than"),
-                t("Set an age, a total size or both, then turn it on. A change of the limits or the clip folder turns it off."),
+                (Lucide::CalendarDays, t("Older than")),
+                t("Set an age, a total size or both, then turn it on. Changing the limits or the clip folder turns it off."),
                 t("days"),
                 cx,
             ),
             limit(
                 Num::DeleteGb,
                 "delete-gb",
-                t("Total size over"),
+                (Lucide::Database, t("Total size over")),
                 t("The oldest clips go first. Clips with a star and full recordings do not count."),
                 "GB",
                 cx,
@@ -309,7 +325,7 @@ impl Setup {
     pub(super) fn key_cue_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         self.clip_switch(
             "key-cue",
-            t("Pause and record key sounds"),
+            (Lucide::Keyboard, t("Pause and record key sounds")),
             Some(
                 t("A quiet sound when a key pauses, resumes, or starts or stops a recording.")
                     .into(),
@@ -323,8 +339,7 @@ impl Setup {
     }
 
     /// The two columns: global daemon keys and the in-app shortcuts.
-    pub(super) fn hotkey_columns(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
-        let heading = |label: &'static str| note(label, look).pb(space::XS);
+    pub(super) fn global_keys(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut global = vec![
             self.key_row(HotkeyField::Save, look, cx),
             self.key_row(HotkeyField::ToggleBuffer, look, cx),
@@ -336,45 +351,48 @@ impl Setup {
         if !cfg!(windows) {
             global.push(self.evdev_row(look, cx));
         }
+        global
+    }
+
+    /// `columns`: two in a wide card, one when the card has half the page.
+    pub(super) fn app_keys(
+        &self,
+        columns: u16,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         // A fixed key, never changed: the empty reset slot keeps its keycap
         // on the same right edge as the rebindable ones.
         let mute = self.with_revert(keycap("Alt+1..9", look), "mute-track", false, |_, _| {}, cx);
         let shortcuts: Vec<AnyElement> = (0..SHORTCUTS.len())
             .map(|ix| self.shortcut_row(ix, look, cx))
-            .chain([setting_row(t("Mute track"), None, mute, look).into_any_element()])
+            .chain([
+                setting_row((Lucide::VolumeX, t("Mute track")), None, mute, look)
+                    .into_any_element(),
+            ])
             .collect();
-        // Stacked, not side by side: the global rows get the full width (one
-        // line each), and the short in-app rows sit in a two-column grid.
-        v_flex()
-            .id("hotkey-columns")
-            .w_full()
-            .gap(space::MD)
-            .child(heading(t("Global (Daemon)")))
-            .children(global)
-            .child(div().w_full().h(size::HAIRLINE).bg(look.c(|p| p.border)))
-            .child(heading(t("In-App Shortcuts")))
-            .child(
-                div()
-                    .id("app-shortcuts")
-                    .w_full()
-                    .grid()
-                    .grid_cols(2)
-                    .gap_x(space::XL)
-                    .gap_y(space::MD)
-                    .children(shortcuts)
-                    .test_support(),
-            )
-            .into_any_element()
+        vec![
+            div()
+                .id("app-shortcuts")
+                .w_full()
+                .grid()
+                .grid_cols(columns)
+                .gap_x(space::MD)
+                .gap_y(space::SM)
+                .children(shortcuts)
+                .test_support()
+                .into_any_element(),
+        ]
     }
 
     /// The clip length of the short save key.
     fn save_last_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let default = Config::default().hotkey.save_last_seconds;
         setting_row(
-            t("Short clip length"),
+            (Lucide::Clock, t("Short clip length")),
             Some(t("For the short save key. A clip can be a little longer.").into()),
             self.with_revert(
-                self.num_input(Num::SaveLast, "s", None, look),
+                self.num_input(Num::SaveLast, "", None, look, cx),
                 "num-save-last",
                 self.draft.hotkey.save_last_seconds != default,
                 |this, cx| {
@@ -399,6 +417,7 @@ impl Setup {
                 .child(
                     h_flex()
                         .id("shortcut-recorder")
+                        .gap(space::SM)
                         .track_focus(&self.key_focus)
                         .key_context("KeyRecorder")
                         .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
@@ -410,6 +429,7 @@ impl Setup {
                         .border_color(look.c(|p| p.focus))
                         .rounded(size::RADIUS)
                         .child(note(t("Press the new key"), look))
+                        .child(self.cancel_key_button(cx))
                         .test_support(),
                 )
                 .when_some(self.key_error, |el, e| {
@@ -436,7 +456,7 @@ impl Setup {
             },
             cx,
         );
-        setting_row((shortcut.label)(), None, control, look).into_any_element()
+        setting_row((shortcut.icon, (shortcut.label)()), None, control, look).into_any_element()
     }
 
     pub(in crate::ui::setup) fn close_action_row(
@@ -456,7 +476,7 @@ impl Setup {
                 Segment::new(t("Ask"), t("Ask what to do when closing the window")),
                 // Short label: the long one spilled out in some languages.
                 Segment::new(t("Tray"), t("Minimize to tray and keep recording")),
-                Segment::new(t("Quit"), t("Stop the daemon and quit Nyxov completely")),
+                Segment::new(t("Quit"), t("Stop the recorder and quit Nyxov completely")),
             ],
             close_selected,
             size::SEGMENT_WIDE_W,
@@ -471,7 +491,7 @@ impl Setup {
             },
         );
         setting_row(
-            t("When closing window"),
+            (Lucide::CircleX, t("When closing window")),
             Some(t("Choose whether clicking X keeps recording in the tray or quits Nyxov.").into()),
             self.with_revert(
                 close_control,
@@ -506,7 +526,7 @@ impl Setup {
         let on = self.start_with_system;
         let default = Prefs::default().start_with_system;
         setting_row(
-            title,
+            (Lucide::Power, title),
             Some(t("Record from login, with no window open.").into()),
             self.with_revert(
                 switch("start-with-system", title, on)
@@ -541,26 +561,55 @@ impl Setup {
         cx.notify();
     }
 
+    /// The same row in Settings and in the setup guide.
+    pub(in crate::ui::setup) fn motion_row(
+        &self,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let set = |this: &mut Self, on: bool, cx: &mut Context<Self>| {
+            this.reduce_motion = on;
+            cx.emit(SetupEvent::ReduceMotion(on));
+            cx.notify();
+        };
+        let title = t("Reduce animations");
+        setting_row(
+            (Lucide::Sparkles, title),
+            Some(t("Pages, menus and switches change at once or with a short fade.").into()),
+            self.with_revert(
+                switch("reduce-motion", title, self.reduce_motion)
+                    .on_click(cx.listener(move |this, on: &bool, _, cx| set(this, *on, cx))),
+                "reduce-motion",
+                self.reduce_motion,
+                move |this, cx| set(this, false, cx),
+                cx,
+            ),
+            look,
+        )
+        .into_any_element()
+    }
+
     fn accent_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let current = tokens::parse_hex(&self.accent).unwrap_or(tokens::DEFAULT_ACCENT);
         let dots = ACCENTS.iter().enumerate().map(|(ix, hex)| {
             let rgb = tokens::parse_hex(hex).unwrap_or(tokens::DEFAULT_ACCENT);
-            let el = div().id(("accent", ix));
-            control(el, Role::RadioButton, *hex, rgb == current, look)
-                .size(size::PILL_H)
-                .rounded_full()
-                .cursor_pointer()
-                .bg(tokens::color(rgb))
-                .border_2()
-                .border_color(if rgb == current {
-                    look.c(|p| p.text)
-                } else {
-                    look.c(|p| p.border)
-                })
-                .on_click(
-                    cx.listener(move |this, _, _, cx| this.set_accent(hex.to_string(), true, cx)),
-                )
-                .test_support()
+            let (on, look) = (rgb == current, *look);
+            let pick = cx.listener(move |this, _: &gpui_kit::ClickEvent, _, cx| {
+                this.set_accent(hex.to_string(), true, cx)
+            });
+            Eased::new(("accent-pick", ix), on, move |t| {
+                let el = div().id(("accent", ix));
+                control(el, Role::RadioButton, *hex, on, &look)
+                    .size(size::PILL_H)
+                    .rounded(size::RADIUS)
+                    .cursor_pointer()
+                    .bg(tokens::color(rgb))
+                    .border_2()
+                    .border_color(Look::mix(look.c(|p| p.border), look.c(|p| p.text), t))
+                    .on_click(pick)
+                    .test_support()
+                    .into_any_element()
+            })
         });
         let control = h_flex().gap(space::SM).children(dots).child(
             h_flex()
@@ -570,7 +619,7 @@ impl Setup {
                         .id("accent-preview")
                         .flex_shrink_0()
                         .size(size::ICON)
-                        .rounded_full()
+                        .rounded(size::RADIUS_SM)
                         .bg(tokens::color(current)),
                 )
                 .when_some(self.inputs.accent.clone(), |el, input| {
@@ -584,7 +633,7 @@ impl Setup {
         let default = Prefs::default().accent;
         let changed = current != tokens::DEFAULT_ACCENT;
         setting_row(
-            t("Accent Color"),
+            (Lucide::Palette, t("Accent color")),
             None,
             self.with_revert(
                 control,
@@ -634,7 +683,7 @@ impl Setup {
         let tint = self.tint_icons;
         vec![
             setting_row(
-                t("Theme"),
+                (Lucide::SunMoon, t("Theme")),
                 None,
                 self.with_revert(
                     themes,
@@ -648,7 +697,7 @@ impl Setup {
             .into_any_element(),
             self.accent_row(look, cx),
             setting_row(
-                t("Tint app & tray icons with accent"),
+                (Lucide::Paintbrush, t("Tint app & tray icons with accent")),
                 None,
                 self.with_revert(
                     switch("tint-icons", t("Tint app & tray icons with accent"), tint).on_click(
@@ -670,8 +719,9 @@ impl Setup {
                 look,
             )
             .into_any_element(),
+            self.motion_row(look, cx),
             setting_row(
-                t("Interface size"),
+                (Lucide::ZoomIn, t("Interface size")),
                 None,
                 self.with_revert(
                     scales,
@@ -705,6 +755,7 @@ impl Setup {
             lang => lang.native_name().into(),
         };
         let picker = gpui_kit::component::popover::Popover::new("language-popover")
+            .rounded(size::RADIUS_LG)
             .anchor(gpui_kit::Anchor::TopRight)
             .trigger(
                 Button::new("language-picker")
@@ -720,7 +771,7 @@ impl Setup {
             })
             .content(move |_, _, cx| {
                 let selected_lang = setup.read(cx).language;
-                v_flex()
+                let list = v_flex()
                     .id("language-list")
                     .w(size::POPOVER_W)
                     .max_h(size::PICKER_H)
@@ -769,10 +820,11 @@ impl Setup {
                                 setup.update(cx, |this, cx| this.set_language_pref(lang, cx));
                             })
                     }))
-                    .test_support()
+                    .test_support();
+                enter(list, "language-list-in", cx.reduce_motion())
             });
         setting_row(
-            t("Language"),
+            (Lucide::Languages, t("Language")),
             None,
             self.with_revert(
                 picker,
@@ -800,11 +852,8 @@ impl Setup {
             };
             rows.push(
                 setting_row(
-                    t("Custom title bar (Linux)"),
-                    Some(
-                        t("Use client-side window decorations with integrated capture controls")
-                            .into(),
-                    ),
+                    (Lucide::PanelTop, t("Custom title bar (Linux)")),
+                    Some(t("Use a custom title bar with built-in recording controls").into()),
                     self.with_revert(
                         switch("custom-titlebar", t("Custom title bar (Linux)"), on).on_click(
                             cx.listener(move |this, on: &bool, _, cx| set(this, *on, cx)),
@@ -829,6 +878,7 @@ impl Setup {
             && look.scale == d.ui_scale
             && self.accent.eq_ignore_ascii_case(&d.accent)
             && self.tint_icons == d.tint_icons
+            && self.reduce_motion == d.reduce_motion
             && self.language == d.language
             && self.start_with_system == d.start_with_system
             && self.close_action == d.close_action

@@ -2,6 +2,11 @@
 
 use super::*;
 
+/// Thickness of the edge of a picked clip, over its hairline.
+const PICK_EDGE: Pixels = px(3.);
+/// The corners of a thumbnail lie inside the hairline of its card.
+const THUMB_RADIUS: Pixels = px(13.);
+
 impl NyxovApp {
     /// Keep `set` as the multi-selection. One clip is the plain selection.
     pub(super) fn set_picked(&mut self, set: HashSet<PathBuf>) {
@@ -241,11 +246,12 @@ impl NyxovApp {
 
     /// The bar of a multi-selection. It floats over the bottom of the
     /// library, like the bar of unsaved changes in Settings.
-    fn render_pick_bar(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let count = self.picked.len();
-        if count < 2 {
-            return None;
+    fn render_pick_bar(&mut self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
+        let on = self.picked.len() >= 2;
+        if on {
+            self.pick_count = self.picked.len();
         }
+        let count = self.pick_count;
         let bar = h_flex()
             .id("pick-bar")
             .w(size::DIRTY_BAR_W)
@@ -287,18 +293,16 @@ impl NyxovApp {
                     })),
             )
             .test_support();
-        Some(
-            div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .bottom(space::LG)
-                .px(space::XL)
-                .flex()
-                .justify_center()
-                .child(bar)
-                .into_any_element(),
-        )
+        let bar = div().max_w_full().child(bar);
+        div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom(space::LG)
+            .px(space::XL)
+            .flex()
+            .justify_center()
+            .child(shown("pick-bar-shown", on, size::STEP_SHIFT, bar))
     }
 
     /// The default clip folder is missing and no clip was ever starred: the
@@ -330,7 +334,7 @@ impl NyxovApp {
                 .child(message(
                     t("Cannot read the clip folder"),
                     tf(
-                        "{0}. Check the folder permissions or set save_dir in config.toml.",
+                        "{0}. Check folder permissions or pick another folder in Settings.",
                         &[&msg],
                     ),
                     look,
@@ -422,11 +426,17 @@ impl NyxovApp {
             .size_full()
             .when(show_controls, |el| {
                 el.child(self.render_library_toolbar(look, cx))
-                    .children(self.render_game_chips(look, cx))
-                    .children(self.render_filters_panel(look, cx))
             })
-            .child(body)
-            .children(self.render_pick_bar(look, cx))
+            .child(match self.list_seq {
+                0 => body,
+                seq => enter_from(
+                    v_flex().flex_1().min_h_0().w_full().child(body),
+                    ("library-list", seq),
+                    self.list_from,
+                    cx.reduce_motion(),
+                ),
+            })
+            .child(self.render_pick_bar(look, cx))
             .into_any_element()
     }
 
@@ -564,6 +574,7 @@ impl NyxovApp {
         } else {
             self.picked.contains(&clip.path)
         };
+        let multi = !self.picked.is_empty();
         let hovered = self.hover == Some(Hover::Card(id));
         let renaming = self
             .rename
@@ -613,6 +624,9 @@ impl NyxovApp {
             this.set_hover(Hover::Card(id), *hovered, cx)
         });
         let app = cx.entity();
+        // The buttons stay while the menu of one of them is open.
+        let sharing = self.share_menu.as_ref() == Some(&clip.path);
+        let share_path = clip.path.clone();
         let game = self.game_of(clip);
         let clip = clip.clone();
         // `pick` eases the selected look in and out.
@@ -621,13 +635,24 @@ impl NyxovApp {
                 // Flat: the accent edge marks the pick and the hover.
                 let ring = Look::mix(look.c(|p| p.border), look.accent(), pick.max(lift));
                 let mut shadow: Vec<BoxShadow> = Vec::new();
+                // A picked clip has a thick edge outside its hairline.
+                let edge = if multi { PICK_EDGE * pick } else { px(0.) };
                 if keyed && focused {
                     // The keyboard focus ring sits outside the selection ring.
                     shadow.push(BoxShadow {
                         color: look.c(|p| p.focus),
                         offset: point(px(0.), px(0.)),
                         blur_radius: px(0.),
-                        spread_radius: size::FOCUS,
+                        spread_radius: size::FOCUS + edge,
+                        inset: false,
+                    });
+                }
+                if edge > px(0.) {
+                    shadow.push(BoxShadow {
+                        color: look.accent(),
+                        offset: point(px(0.), px(0.)),
+                        blur_radius: px(0.),
+                        spread_radius: edge,
                         inset: false,
                     });
                 }
@@ -658,13 +683,10 @@ impl NyxovApp {
                         .child(card_detail_line(&clip, game.as_deref(), &look))
                         .into_any_element(),
                 };
-                let overlay = hovered.then(|| {
+                // The buttons fade with the lift of the card.
+                let overlay = (hovered || sharing || lift > 0.0).then(|| {
                     let button = |name: &'static str, icon: Icon, tip: &'static str| {
-                        Button::new((name, id))
-                            .ghost()
-                            .small()
-                            .icon(icon)
-                            .tooltip(tip)
+                        Button::new((name, id)).ghost().icon(icon).tooltip(tip)
                     };
                     let (star, copy, folder, delete) = (
                         star_path.clone(),
@@ -674,12 +696,15 @@ impl NyxovApp {
                     );
                     h_flex()
                         .absolute()
+                        .opacity(if sharing { 1.0 } else { lift })
                         .top(space::XS)
                         .right(space::XS)
                         .gap(space::XXS)
                         .p(space::XXS)
-                        .rounded(size::RADIUS)
-                        .bg(look.c(|p| p.stage).opacity(0.78))
+                        .rounded(size::RADIUS + px(3.))
+                        // The panel colour: the icons have the text colour
+                        // of the theme, which is dark in the light theme.
+                        .bg(look.c(|p| p.panel).opacity(0.9))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child(
                             button(
@@ -690,9 +715,9 @@ impl NyxovApp {
                                     IconName::Star.into()
                                 },
                                 if favorited {
-                                    t("Remove favorite")
+                                    t("Remove star")
                                 } else {
-                                    t("Favorite")
+                                    t("Star")
                                 },
                             )
                             .on_click({
@@ -721,6 +746,13 @@ impl NyxovApp {
                                 }
                             }),
                         )
+                        .child(quick_share_menu(
+                            id,
+                            share_path.clone(),
+                            sharing,
+                            &app,
+                            &look,
+                        ))
                         .child(
                             button(
                                 "card-folder",
@@ -813,6 +845,128 @@ impl NyxovApp {
     }
 }
 
+/// The share button of a card and its menu: ready for Discord, a link, or
+/// the dialog of the editor.
+fn quick_share_menu(
+    id: u64,
+    path: PathBuf,
+    open: bool,
+    app: &Entity<NyxovApp>,
+    look: &Look,
+) -> impl IntoElement {
+    use crate::edit::DISCORD_MB;
+    let (this, app, look) = (app.clone(), app.clone(), *look);
+    let mine = path.clone();
+    Popover::new(("quick-share", id))
+        .rounded(size::RADIUS_LG)
+        .anchor(Anchor::TopRight)
+        .trigger(
+            Button::new(("card-share", id))
+                .ghost()
+                .icon(Icon::new(Lucide::Share2))
+                .selected(open)
+                .tooltip(t("Quick share")),
+        )
+        .open(open)
+        .on_open_change(move |open, _, cx| {
+            this.update(cx, |this, cx| {
+                if *open {
+                    this.share_menu = Some(mine.clone());
+                } else if this.share_menu.as_ref() == Some(&mine) {
+                    this.share_menu = None;
+                }
+                cx.notify();
+            });
+        })
+        .content(move |_, _, cx| {
+            let run = |what: Option<QuickShare>| {
+                let (app, path) = (app.clone(), path.clone());
+                move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut gpui_kit::App| {
+                    app.update(cx, |this, cx| this.quick_share(&path, what, cx))
+                }
+            };
+            let row = |id: &'static str, icon: Icon, label: String, about: &'static str| {
+                Button::new(id)
+                    .ghost()
+                    .w_full()
+                    .h_auto()
+                    .px(space::SM)
+                    .py(space::XS)
+                    .justify_start()
+                    .accessibility_label(label.clone())
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .gap(space::MD)
+                            .child(icon.size(size::ICON).flex_shrink_0())
+                            .child(
+                                v_flex()
+                                    .min_w_0()
+                                    .items_start()
+                                    .child(div().text_size(text::BODY).child(label))
+                                    .child(note(about, &look)),
+                            ),
+                    )
+            };
+            let links = crate::ui::hosts(nyxov_cloud::Expiry::Hours24)
+                .into_iter()
+                .enumerate()
+                .map(|(ix, host)| {
+                    let tip = format!("{} · {}", host.name(), crate::ui::host_note(host));
+                    Button::new(("quick-link", ix))
+                        .outline()
+                        .small()
+                        .flex_1()
+                        .px_0()
+                        .accessibility_label(host.name())
+                        .child(crate::ui::host_logo(host))
+                        .tooltip(tip)
+                        .on_click(run(Some(QuickShare::Link(ix))))
+                });
+            let menu = v_flex()
+                .id("quick-share-menu")
+                .w(size::QUICK_W)
+                .gap(space::XS)
+                .child(
+                    row(
+                        "quick-discord",
+                        Icon::empty().path(crate::assets::BRAND_DISCORD),
+                        tf("Fit into Discord ({0} MB)", &[&DISCORD_MB]),
+                        t("Copies the file, ready to paste."),
+                    )
+                    .on_click(run(Some(QuickShare::Discord))),
+                )
+                .child(
+                    v_flex()
+                        .px(space::SM)
+                        .py(space::XS)
+                        .gap(space::XS)
+                        .child(
+                            div()
+                                .text_size(text::BODY)
+                                .text_color(look.c(|p| p.text))
+                                .child(t("Upload and copy a link")),
+                        )
+                        .child(h_flex().gap(space::XS).children(links))
+                        .child(note(
+                            t("The link is public. Anyone who gets it can watch the clip."),
+                            &look,
+                        )),
+                )
+                .child(
+                    row(
+                        "quick-more",
+                        Icon::new(Lucide::SlidersHorizontal),
+                        t("More options").to_string(),
+                        t("Size, format and cuts, in the editor."),
+                    )
+                    .on_click(run(None)),
+                )
+                .test_support();
+            enter(menu, "quick-share-in", cx.reduce_motion())
+        })
+}
+
 /// The thumbnail of a card: 16:9, with the length in a badge. The slot
 /// keeps its height while the image loads, so cards do not move.
 fn card_thumb(
@@ -828,6 +982,8 @@ fn card_thumb(
         .w_full()
         .h(px(height))
         .overflow_hidden()
+        // The clip of the card is square, so the picture rounds itself.
+        .rounded_t(THUMB_RADIUS)
         .bg(look.c(|p| p.stage))
         .flex()
         .items_center()
@@ -837,6 +993,7 @@ fn card_thumb(
             img(path)
                 .image_cache(cache)
                 .size_full()
+                .rounded_t(THUMB_RADIUS)
                 .object_fit(ObjectFit::Cover)
                 .with_fallback({
                     let color = look.c(|p| p.on_stage);
@@ -863,7 +1020,7 @@ fn card_thumb(
                 .p(space::XXS)
                 .rounded(size::RADIUS)
                 .bg(look.c(|p| p.stage).opacity(0.78))
-                .child(favorite_icon(true, look).small()),
+                .child(favorite_icon(true, look).size(size::STAR)),
         )
     });
     slot.children(duration.map(|d| {
@@ -872,7 +1029,7 @@ fn card_thumb(
             .bottom(space::XS)
             .right(space::XS)
             .px(space::XS)
-            .rounded(size::RADIUS)
+            .rounded(size::RADIUS_SM)
             .bg(look.c(|p| p.stage).opacity(0.78))
             .font_features(crate::fonts::tnum())
             .text_size(text::DETAIL)

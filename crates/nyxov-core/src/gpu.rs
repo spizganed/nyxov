@@ -7,7 +7,7 @@
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 
-use crate::profile::{GpuProfile, ProfileSet, Vendor};
+use crate::profile::{GpuProfile, ProfileSet, Recommended, Vendor};
 
 /// One GPU from sysfs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -347,6 +347,30 @@ impl EncoderCaps {
             _ => None,
         }
     }
+
+    /// Fit the profile to these caps: the B-frame limit, and AV1 when no
+    /// other codec opens (RX 7000 with a Mesa without H.264 and HEVC).
+    pub fn limit(&self, rec: &mut Recommended) {
+        rec.b_frames = rec.b_frames.min(self.max_bframes);
+        if self.av1 && !self.hevc && !self.h264 {
+            rec.codec = "av1".into();
+        }
+    }
+}
+
+/// FFmpeg's own words on a driver that is too old for its NVENC, from the
+/// log of a `--probe-encoder` child.
+pub fn driver_too_old(log: &str) -> Option<String> {
+    let mut out: Vec<&str> = Vec::new();
+    for line in log.lines().filter(|l| l.contains(" ffmpeg: ")) {
+        // `nyxov-daemon: ERROR ffmpeg: [hevc_nvenc @ 0x55d0] text`
+        let text = line.rsplit("] ").next().unwrap_or(line).trim();
+        let about = text.contains("Required: ") || text.starts_with("The minimum required");
+        if about && !out.contains(&text) {
+            out.push(text);
+        }
+    }
+    (!out.is_empty()).then(|| out.join(" "))
 }
 
 /// Generation to try when no PCI override matches and no live probe ran.
@@ -991,5 +1015,21 @@ mod tests {
         assert_eq!(gpus[0].vram_bytes, Some(536_870_912));
         assert_eq!(gpus[1].vram_bytes, None);
         assert_eq!(pick_gpu(&gpus), Some(&gpus[1]));
+    }
+
+    #[test]
+    fn reads_the_driver_that_nvenc_needs() {
+        let old = "nyxov-daemon: ERROR ffmpeg: [h264_nvenc @ 0x55d0] Driver does not support the required nvenc API version. Required: 13.1 Found: 13.0\n\
+                   nyxov-daemon: ERROR ffmpeg: [h264_nvenc @ 0x55d0] The minimum required Nvidia driver for nvenc is 610.00 or newer\n\
+                   nyxov-daemon: ERROR ffmpeg: [hevc_nvenc @ 0x55e0] Driver does not support the required nvenc API version. Required: 13.1 Found: 13.0\n";
+        assert_eq!(
+            driver_too_old(old).as_deref(),
+            Some(
+                "Driver does not support the required nvenc API version. Required: 13.1 Found: 13.0 \
+                 The minimum required Nvidia driver for nvenc is 610.00 or newer"
+            )
+        );
+        let other = "nyxov-daemon: ERROR ffmpeg: [av1_nvenc @ 0x1] Codec not supported\n";
+        assert_eq!(driver_too_old(other), None);
     }
 }

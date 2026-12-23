@@ -36,6 +36,7 @@ impl Stage {
         self.panel_scroll.set_offset(Point::default());
         self.copied = None;
         self.star_pops = 0;
+        self.step = 0.0;
         // A dialog belongs to the clip it was opened for.
         self.modal = None;
         let max = if self.picture_px.0 > 0 {
@@ -259,6 +260,7 @@ impl Stage {
             effects: nyxov_core::effects::VideoEffects::default(),
             selected_censor: None,
             crop_editing: false,
+            crop_shape: None,
             effects_drag: None,
             censor_hex_input: None,
             censor_hex_sub: None,
@@ -321,10 +323,7 @@ impl Stage {
                 let mix: Vec<TrackMix> = facts
                     .audio
                     .iter()
-                    .map(|t| TrackMix {
-                        muted: self.is_default_muted(&t.title),
-                        gain: self.default_gain(&t.title),
-                    })
+                    .map(|t| self.default_mix(&t.title))
                     .collect();
                 let ed = self.editor.as_mut().expect("checked above");
                 ed.mix = mix;

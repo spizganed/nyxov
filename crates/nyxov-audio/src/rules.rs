@@ -74,6 +74,22 @@ const MEDIA_APPS: &[&str] = &[
     "strawberry",
     "deadbeef",
     "ytmdesktop",
+    "youtube music",
+    "youtube-music",
+    "deezer",
+    "qobuz",
+    "cider",
+    "apple music",
+    "applemusic",
+    "itunes",
+    "amazon music",
+    "plexamp",
+    "feishin",
+    "musicbee",
+    "aimp",
+    "winamp",
+    "haruna",
+    "celluloid",
 ];
 
 const VOICE_APPS: &[&str] = &[
@@ -186,6 +202,18 @@ fn any_match(list: &[String], node: &NodeInfo) -> bool {
     let names = [node.binary.as_deref(), node.app_name.as_deref()];
     list.iter()
         .any(|p| names.iter().flatten().any(|n| matches(p, n)))
+}
+
+/// The apps that a clip can be about when only their sound is known: no
+/// music player and no voice chat, and a browser only when nothing else
+/// plays.
+pub fn clip_subjects(apps: Vec<&str>) -> Vec<&str> {
+    let is = |list: &[&str], app: &str| list.iter().any(|p| matches(p, app));
+    let (browsers, others): (Vec<&str>, Vec<&str>) = apps
+        .into_iter()
+        .filter(|a| !is(MEDIA_APPS, a) && !is(VOICE_APPS, a))
+        .partition(|a| is(BROWSER_APPS, a));
+    if others.is_empty() { browsers } else { others }
 }
 
 fn any_match_static(list: &[&str], node: &NodeInfo) -> bool {
@@ -537,6 +565,14 @@ mod tests {
         assert!(c.routing.split);
         assert_eq!(c.routing.scope, AudioScope::All);
         assert!(!c.routing.single_track);
+    }
+
+    #[test]
+    fn a_clip_is_about_no_music_player() {
+        let of = clip_subjects;
+        assert_eq!(of(vec!["Spotifast", "Firefox"]), ["Firefox"]);
+        assert_eq!(of(vec!["Firefox", "Cs2", "Discord"]), ["Cs2"]);
+        assert!(of(vec!["Spotify", "Discord"]).is_empty());
     }
 
     #[test]

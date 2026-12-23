@@ -119,6 +119,10 @@ impl Drop for DiskFile {
     }
 }
 
+/// The most a tap gets from before its start. Keyframes can be 60 s apart,
+/// and a recording must not begin that long before the key press.
+const TAP_LEAD_MAX: i64 = 10 * crate::TIME_BASE_DEN as i64;
+
 #[derive(Debug, Clone)]
 enum Payload {
     Ram(Arc<[u8]>),
@@ -502,13 +506,26 @@ impl ReplayBuffer {
         self.wake_spill();
     }
 
-    /// Send a copy of each packet that `push` gets from now on to `tap`
-    /// (the payload is shared), in push order. `None` closes the tap. The
+    /// Send the packets since the last reference keyframe, then a copy of
+    /// each packet that `push` gets from now on, to `tap`, in push order: a
+    /// reader does not wait for the next keyframe, unless the last one is
+    /// older than [`TAP_LEAD_MAX`]. `None` closes the tap. The
     /// buffer closes it itself when the receiver is gone, when the channel
     /// is full (the reader cannot keep up), and on `clear`. The packet data
     /// is shared, so a tap costs no copy.
     pub fn set_tap(&self, tap: Option<SyncSender<EncodedPacket>>) {
-        self.lock().tap = tap;
+        let mut g = self.lock();
+        let last_key = g
+            .packets
+            .iter()
+            .rposition(|p| self.is_stored_ref_key(p))
+            .filter(|&i| g.newest_end - g.packets[i].pts <= TAP_LEAD_MAX);
+        g.tap = tap.filter(|tap| {
+            // The GOP that is still growing is never on disk.
+            g.packets
+                .range(last_key.unwrap_or(g.packets.len())..)
+                .all(|p| p.load(&mut None).is_ok_and(|p| tap.try_send(p).is_ok()))
+        });
     }
 
     /// `true` while a tap is open.
@@ -1032,6 +1049,27 @@ mod tests {
         buf.clear();
         assert_eq!(loaded(&s), before);
         assert!(s.duration() > 0);
+    }
+
+    #[test]
+    fn tap_starts_at_the_last_keyframe() {
+        let buf = ReplayBuffer::new(10, 0);
+        buf.push(pkt(0, 0, true, 100));
+        buf.push(pkt(0, 1, false, 100));
+        buf.push(pkt(0, 2, true, 100));
+        buf.push(pkt(1, 2, true, 10));
+        buf.push(pkt(0, 3, false, 100));
+        let (tx, rx) = std::sync::mpsc::sync_channel(8);
+        buf.set_tap(Some(tx));
+        buf.push(pkt(0, 4, false, 100));
+        let got: Vec<_> = rx
+            .try_iter()
+            .map(|p| (p.stream_index, p.pts, p.keyframe))
+            .collect();
+        let want: Vec<_> = [(0, 2, true), (1, 2, true), (0, 3, false), (0, 4, false)]
+            .map(|(s, i, k)| (s, pkt(s, i, k, 1).pts, k))
+            .to_vec();
+        assert_eq!(got, want);
     }
 
     #[test]

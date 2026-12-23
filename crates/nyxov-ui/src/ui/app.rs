@@ -6,40 +6,42 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::ui::button::Button;
 use gpui_kit::TestSupportExt;
-use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
-use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu};
+use gpui_kit::component::menu::ContextMenuExt;
+use gpui_kit::component::popover::Popover;
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{Disableable, Icon, IconName, Sizable, h_flex, v_flex};
+use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, Animation, AnimationExt, AnyElement, AppContext, BoxShadow, ClipboardItem, Context,
     Div, Entity, FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement, KeyContext,
     KeyDownEvent, KeyUpEvent, ListAlignment, ListOffset, ListState, MouseButton, ObjectFit,
     ParentElement, Pixels, Render, Role, SharedString, StatefulInteractiveElement, Styled,
-    StyledImage, Task, Window, div, img, list, point, px, rems,
+    StyledImage, Task, Window, div, img, list, point, px,
 };
 use nyxov_core::Config;
 use nyxov_core::ipc::{DaemonInfo, RecordAction, Request, Response};
 
 use super::setup::{Mode, Setup, SetupEvent, SetupOptions};
-use super::stage::{Stage, StageClip, StageEvent};
+use super::stage::{QuickShare, Stage, StageClip, StageEvent};
 use super::thumb_cache::ThumbCache;
 use super::widgets::{
-    ClipAction, Eased, Segment, Toast, clip_menu, command_box, control, dialog_first, dot, enter,
-    error_line, favorite_icon, key_hint, keycap, message, modal, note, segmented, sort_menu,
+    ClipAction, Eased, Toast, clip_menu, command_box, control, dialog_first, dot, enter,
+    enter_from, error_line, favorite_icon, key_hint, keycap, marked, message, modal, note,
+    shade_out, shown,
 };
 use super::*;
-use crate::assets::{ARROW_UP_DOWN, Lucide, NYXOV_MARK, TRASH};
+use crate::assets::{Lucide, NYXOV_MARK, TRASH};
 use crate::autostart;
 use crate::daemon::{self, DaemonState, FooterAction, Tone};
 use crate::files;
 use crate::i18n::{self, Language, t, tf};
 use crate::library::{
-    self, Arrow, Clip, DatePreset, Filter, Format, LengthRange, LibraryFilters, ScanError,
-    SizeRange, SortKey, card_detail, card_width, detail_line, format_duration, grid_columns,
-    grid_rows, grid_step,
+    self, Arrow, Clip, DatePreset, Filter, Format, LibraryFilters, Limit, ScanError, SortKey,
+    card_detail, card_width, detail_line, format_duration, grid_columns, grid_rows, grid_step,
 };
 use crate::prefs::{CloseAction, Prefs};
 use crate::setup::{Category, Step};
@@ -179,6 +181,16 @@ pub struct NyxovApp {
     /// The page of the first frame, 0 after the first page change. It shows
     /// at once, without the Enter animation.
     start_page: usize,
+    /// The page of the last frame, and if the shown one is left of the one
+    /// before it.
+    last_page: usize,
+    page_back: bool,
+    /// Bumps when a tab, a filter or the sort changes the library, and where
+    /// the new list comes from.
+    list_seq: usize,
+    list_from: gpui_kit::Point<Pixels>,
+    /// The number in the bar of a multi-selection while it fades out.
+    pick_count: usize,
     thumb_counts: (usize, usize, usize),
     /// The thumbnail cache was pruned in this run.
     pruned: bool,
@@ -204,9 +216,12 @@ pub struct NyxovApp {
     query: String,
     filter: Filter,
     filters: LibraryFilters,
+    /// The open filter menu of the library bar.
+    /// The filter panel is open.
     filters_open: bool,
-    date_from_input: Entity<InputState>,
-    date_to_input: Entity<InputState>,
+    /// Clips in each of `filters::TABS`.
+    tab_counts: [usize; filters::TABS.len()],
+    sort_open: bool,
     /// Distinct game labels from clips in the library, sorted by count desc.
     /// Rebuilt when clips or game tags change (never per keystroke or frame).
     game_counts: Vec<(String, usize)>,
@@ -244,6 +259,10 @@ pub struct NyxovApp {
     close_remember: bool,
     /// Ask before a close or a restart that stops the running job.
     job_dialog: Option<JobStop>,
+    /// The clip whose quick share menu is open.
+    share_menu: Option<PathBuf>,
+    /// The card of a job without its clip was drawn last time.
+    job_card: bool,
     /// Show the Shortcuts & Help dialog.
     help_open: bool,
     /// The work of the key that is being dispatched (see `press_once`), and
@@ -286,7 +305,7 @@ pub struct NyxovApp {
     _setup_events: Option<gpui_kit::Subscription>,
     _tasks: Vec<Task<()>>,
     _stage_events: gpui_kit::Subscription,
-    _field_events: [gpui_kit::Subscription; 4],
+    _field_events: [gpui_kit::Subscription; 2],
     _focus_lost: gpui_kit::Subscription,
 }
 
@@ -309,6 +328,16 @@ impl NyxovApp {
             stage.init_volume(opts.prefs.volume, opts.prefs.muted, cx);
             stage
         });
+        // The progress of a job shows on the other pages too.
+        cx.observe(&stage, |this, stage, cx| {
+            let job = stage.read(cx).job_source().is_some();
+            let clip = this.screen == Screen::Main && this.page == Page::Clip;
+            if !clip && (job || this.job_card) {
+                cx.notify();
+            }
+            this.job_card = job;
+        })
+        .detach();
         let stage_events = cx.subscribe_in(
             &stage,
             window,
@@ -373,34 +402,6 @@ impl NyxovApp {
                 }
                 InputEvent::PressEnter { .. } => this.open_first_match(window, cx),
                 _ => {}
-            },
-        );
-        let date_from_input = cx.new(|cx| InputState::new(window, cx).placeholder("YYYY-MM-DD"));
-        let date_from_events = cx.subscribe_in(
-            &date_from_input,
-            window,
-            |this, input, ev: &InputEvent, _, cx| {
-                if matches!(ev, InputEvent::Change) {
-                    let parsed = library::parse_date(&input.read(cx).value());
-                    if this.filters.date_from != parsed {
-                        this.filters.date_from = parsed;
-                        this.refilter(cx);
-                    }
-                }
-            },
-        );
-        let date_to_input = cx.new(|cx| InputState::new(window, cx).placeholder("YYYY-MM-DD"));
-        let date_to_events = cx.subscribe_in(
-            &date_to_input,
-            window,
-            |this, input, ev: &InputEvent, _, cx| {
-                if matches!(ev, InputEvent::Change) {
-                    let parsed = library::parse_date(&input.read(cx).value());
-                    if this.filters.date_to != parsed {
-                        this.filters.date_to = parsed;
-                        this.refilter(cx);
-                    }
-                }
             },
         );
         let rename_input = cx.new(|cx| InputState::new(window, cx));
@@ -592,6 +593,11 @@ impl NyxovApp {
             requested: HashSet::new(),
             first_frame: false,
             start_page: 0,
+            last_page: 0,
+            page_back: false,
+            list_seq: 0,
+            list_from: Default::default(),
+            pick_count: 0,
             thumb_counts: (0, 0, 0),
             pruned: false,
             restarting: false,
@@ -608,8 +614,8 @@ impl NyxovApp {
             filter: Filter::All,
             filters: LibraryFilters::default(),
             filters_open: false,
-            date_from_input,
-            date_to_input,
+            tab_counts: [0; filters::TABS.len()],
+            sort_open: false,
             game_counts: Vec::new(),
             search_keys: Vec::new(),
             rename_input,
@@ -633,6 +639,8 @@ impl NyxovApp {
             close_dialog: false,
             close_remember: false,
             job_dialog: None,
+            share_menu: None,
+            job_card: false,
             help_open: false,
             once: None,
             once_down: None,
@@ -656,12 +664,7 @@ impl NyxovApp {
             _setup_events: None,
             _tasks: tasks,
             _stage_events: stage_events,
-            _field_events: [
-                search_events,
-                rename_events,
-                date_from_events,
-                date_to_events,
-            ],
+            _field_events: [search_events, rename_events],
             _focus_lost: focus_lost,
             opts,
         };
@@ -964,6 +967,25 @@ impl NyxovApp {
         cx.notify();
     }
 
+    /// The quick share menu of a clip: run `what`, or open the clip with the
+    /// Save & Share dialog.
+    fn quick_share(&mut self, path: &Path, what: Option<QuickShare>, cx: &mut Context<Self>) {
+        self.share_menu = None;
+        let Some(what) = what else {
+            self.open_path(path, cx);
+            self.stage.update(cx, |stage, cx| stage.open_upload(cx));
+            return;
+        };
+        let muted_tracks = self.prefs.muted_tracks.clone();
+        let track_gains = self.prefs.track_gains.clone();
+        self.stage.update(cx, |stage, cx| {
+            stage.set_default_muted(muted_tracks, cx);
+            stage.set_default_gains(track_gains, cx);
+            stage.quick_share(path, what, cx);
+        });
+        cx.notify();
+    }
+
     /// Update the stage's Previous / Next clip availability for the current clip.
     fn sync_stage_nav(&self, cx: &mut Context<Self>) {
         let current = self.stage.read(cx).clip().map(|c| c.path.clone());
@@ -1004,6 +1026,7 @@ impl NyxovApp {
         if let Some(p) = target_pos {
             let path = self.clips[self.shown_cache[p]].path.clone();
             self.open_path(&path, cx);
+            self.stage.update(cx, |s, _| s.stepped(next));
         }
     }
 
@@ -1112,6 +1135,28 @@ impl NyxovApp {
             });
         })
         .detach();
+    }
+
+    /// The job of a clip that is not open: on every page but the clip page.
+    fn render_loose_job(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.screen == Screen::Main && self.page == Page::Clip {
+            return None;
+        }
+        let look = *look;
+        let card = self
+            .stage
+            .update(cx, |stage, cx| stage.render_loose_job(&look, cx))?;
+        let card = div().shadow_lg().child(card);
+        Some(
+            div()
+                .id("loose-job")
+                .absolute()
+                .bottom(space::LG)
+                .right(space::LG)
+                .occlude()
+                .child(enter(card, "loose-job-in", cx.reduce_motion()))
+                .into_any_element(),
+        )
     }
 
     fn render_toast(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1250,6 +1295,13 @@ impl NyxovApp {
     /// Escape: close the top dialog, leave full screen, else close the rename field, else the popover or message of the
     /// stage, else leave the clip. On the Library page it does nothing.
     fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The recorder of a key can wait without the focus.
+        if let Some(setup) = self.setup.clone()
+            && setup.read(cx).is_recording_key()
+        {
+            setup.update(cx, |s, cx| s.stop_key_recording(window, cx));
+            return;
+        }
         if self.job_dialog.is_some() {
             self.hide_job_dialog(cx);
             return;
@@ -1330,6 +1382,7 @@ impl NyxovApp {
             )
             .children(self.render_crash(look, cx))
             .children(self.render_update(look, cx))
+            .children(self.render_loose_job(look, cx))
             .children(self.render_toast(look, cx))
             .when_some(self.opts.config_error.clone(), |el, err| {
                 el.child(
@@ -1348,7 +1401,7 @@ impl NyxovApp {
                         .text_size(text::DETAIL)
                         .text_color(look.c(|p| p.danger_text))
                         .child(tf(
-                            "{0}. Using the default settings; fix the file and restart.",
+                            "{0}. Using default settings. Fix config.toml and restart.",
                             &[&err],
                         )),
                 )
@@ -1382,7 +1435,7 @@ impl Render for NyxovApp {
                 .spawn(async move {
                     // On the first launch the wizard asks first (see `on_setup`).
                     if background {
-                        autostart::apply(on);
+                        let _ = autostart::apply(on);
                     }
                     #[cfg(not(target_os = "windows"))]
                     autostart::apply_cli_link();
@@ -1405,11 +1458,23 @@ impl Render for NyxovApp {
             self.start_page = 0;
         }
         let still = self.start_page == key;
+        // It comes from the side where its tab is.
+        let order = |key: usize| match key {
+            3 => 0,
+            4 => 1,
+            _ => 2,
+        };
+        if self.last_page != key {
+            self.page_back = order(key) < order(self.last_page);
+            self.last_page = key;
+        }
+        let side = if self.page_back { -1.0 } else { 1.0 };
+        let from = point(size::STEP_SHIFT * side, px(0.));
         let page_in = |el: Div| {
             if still {
                 el.into_any_element()
             } else {
-                enter(el, ("page", key), reduce)
+                enter_from(el, ("page", key), from, reduce)
             }
         };
         let body = match (&self.screen, &self.setup) {
@@ -1438,6 +1503,11 @@ impl Render for NyxovApp {
             }
         };
         let dialog = self.top_dialog(cx);
+        let app_dialog = self.job_dialog.is_some()
+            || self.close_dialog
+            || self.help_open
+            || self.confirm_delete
+            || self.delete_ask.is_some();
         if dialog != self.dialog {
             if self.dialog.is_none() {
                 self.focus_before = window.focused(cx);
@@ -1476,8 +1546,14 @@ impl Render for NyxovApp {
             .bg(look.c(|p| p.canvas))
             .text_color(look.c(|p| p.text))
             .font_family(crate::fonts::FAMILY)
-            .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+            .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
                 if std::mem::take(&mut this.focus_by_key) {
+                    // A menu button keeps Enter for itself while it has the
+                    // focus, so the page takes the focus back.
+                    let on = |name| window.context_stack().iter().any(|c| c.contains(name));
+                    if this.screen == Screen::Main && on("Popover") && !on("PopoverContent") {
+                        window.focus(&this.focus, cx);
+                    }
                     cx.notify();
                 }
             }))
@@ -1710,6 +1786,7 @@ impl Render for NyxovApp {
             .on_action(cx.listener(|this, _: &PrevClip, _, cx| this.step_clip(false, cx)))
             .on_action(cx.listener(|this, _: &NextClip, _, cx| this.step_clip(true, cx)))
             .child(body)
+            .child(shade_out("app-shade", app_dialog))
             // The last one is on top, in the order of `top_dialog`.
             .children(self.render_delete_dialog(&look, cx))
             .children(self.render_help(&look, cx))

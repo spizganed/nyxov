@@ -310,7 +310,12 @@ impl Stage {
             .child(
                 Button::new("play")
                     .ghost()
-                    .icon(icon)
+                    .child(reveal(
+                        Icon::new(icon),
+                        ("play-icon", usize::from(self.playing)),
+                        cx,
+                    ))
+                    .accessibility_label(label)
                     .tooltip(label)
                     .disabled(!ready)
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_play(cx))),
@@ -390,14 +395,17 @@ impl Stage {
                         .disabled(!editable || !modified)
                         .on_click(cx.listener(|this, _, _, cx| this.reset_trim(cx))),
                 )
-                .child(
+                .child(pick_text(
+                    "loop-on",
                     tool("loop")
                         .icon(Icon::new(Lucide::Repeat))
                         .tooltip(t("Loop inside the kept parts"))
                         .selected(self.looping)
-                        .when(self.looping, |b| b.text_color(look.accent()))
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_loop(cx))),
-                )
+                    self.looping,
+                    look.c(|p| p.text),
+                    look,
+                ))
             })
             .child(
                 h_flex()
@@ -413,6 +421,7 @@ impl Stage {
                                 .on_click(cx.listener(|this, _, _, cx| this.save_frame(cx))),
                         )
                     })
+                    .child(self.render_speed(look, cx))
                     .child(self.render_volume(look, cx))
                     .child(self.render_fullscreen_button(cx)),
             )

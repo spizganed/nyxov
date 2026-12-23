@@ -65,8 +65,10 @@ pub fn samples(sound: CueSound) -> Vec<f32> {
             .collect(),
         // A short falling blip, like a bubble.
         CueSound::SoftPop => tone(900.0, 280.0, 90, 0.002, 40.0, 0.35, sine).collect(),
-        // A crisp tick.
-        CueSound::Click => tone(2400.0, 1800.0, 30, 0.0005, 220.0, 0.3, sine).collect(),
+        // A crisp double tick, like a mouse button: down, then up.
+        CueSound::Click => tone(1900.0, 1300.0, 45, 0.001, 70.0, 0.35, bell)
+            .chain(tone(2500.0, 1900.0, 55, 0.001, 70.0, 0.35, bell))
+            .collect(),
         // Three rising bell tones: C6, E6, G6.
         CueSound::Broadcast => tone(1046.5, 1046.5, 90, 0.003, 18.0, 0.33, bell)
             .chain(tone(1318.5, 1318.5, 90, 0.003, 18.0, 0.33, bell))
@@ -122,6 +124,11 @@ pub fn key_samples(cue: KeyCue) -> Vec<f32> {
     }
 }
 
+/// Silence before a sound.
+const LEAD_MS: usize = 60;
+/// The stream stays open this long after a sound.
+const TAIL: Duration = Duration::from_millis(250);
+
 fn play_samples(samples: Vec<f32>) {
     if samples.is_empty() {
         return;
@@ -133,20 +140,23 @@ fn play_samples(samples: Vec<f32>) {
             return;
         }
     };
-    let len = Duration::from_secs_f32(samples.len() as f32 / CHIME_RATE as f32);
     sink.log_on_drop(false);
     let player = rodio::Player::connect_new(sink.mixer());
     let (Some(channels), Some(rate)) = (NonZeroU16::new(1), NonZeroU32::new(CHIME_RATE)) else {
         return;
     };
-    player.append(rodio::buffer::SamplesBuffer::new(channels, rate, samples));
+    // A device that wakes up swallows the first moments, so silence goes first.
+    let mut padded = vec![0.0; CHIME_RATE as usize * LEAD_MS / 1000];
+    padded.extend(samples);
+    player.append(rodio::buffer::SamplesBuffer::new(channels, rate, padded));
     player.sleep_until_end();
-    // Let the device play the last period before the stream closes.
-    std::thread::sleep(len.min(Duration::from_millis(50)));
+    // Let the device play what it still holds before the stream closes.
+    std::thread::sleep(TAIL);
 }
 
+/// 50 percent is the sound as made, 100 is twice that.
 fn play_at(samples: Vec<f32>, volume: u8) {
-    let gain = f32::from(volume.min(100)) / 100.0;
+    let gain = f32::from(volume.min(100)) / 50.0;
     play_samples(samples.into_iter().map(|s| s * gain).collect());
 }
 
@@ -164,7 +174,7 @@ pub fn play_key(cue: KeyCue, volume: u8) {
 
 /// Play the save chime and block until it ends. Errors are logged.
 pub fn play_chime() {
-    play(CueSound::Chime, 100);
+    play(CueSound::Chime, 50);
 }
 
 /// Play the error chime and block until it ends. Errors are logged.

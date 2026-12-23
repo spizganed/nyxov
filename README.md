@@ -89,7 +89,7 @@ Clips land in `Videos/Nyxov` as MP4, full recordings as MKV.
 - **Every app on its own audio track.** Change the mix after the clip is saved, or leave an app out for good. Optional noise suppression for the mic.
 - **A real editor.** Trim, split, crop, slow motion, blur or censor boxes, with undo.
 - **Shrink to size.** One click fits a clip into Discord's 20 MB, or any size you set.
-- **Share without an account.** Copy and paste the clip, or get a link from Litterbox, Catbox or Gofile.
+- **Share without an account.** Copy and paste the clip, or get a link from Litterbox, Catbox, Gofile, Pomf, qu.ax or tmpfiles.org. Quick share does it right from the library.
 - **A library that stays tidy.** Clips know their game. Search, filter, sort and star them.
 - **Your look.** OLED, dark or light, your accent colour, 18 languages.
 
@@ -152,7 +152,10 @@ nyxov pause                         # stop the replay
 nyxov resume                        # start it again
 nyxov shrink clip.mkv --target 25   # shrink a clip to 25 MB or less
 nyxov ui                            # open the window
-nyxov doctor --report               # everything we need for a bug report
+nyxov tui                           # state, clips and keys in the terminal
+nyxov doctor                        # check everything, about a minute
+nyxov doctor fast                   # only the quick checks
+nyxov doctor report                 # everything we need for a bug report
 ```
 
 ## Uninstall
@@ -179,12 +182,18 @@ Stop Nyxov, delete the AppImage, then these files:
 
 ## Help out
 
-- **Found a bug?** Settings > System & About > **Copy report**, then paste it into an [issue](https://github.com/spizganed/nyxov/issues). It hides your home path and user name.
-- **Have an AMD or Intel card?** A report from you helps the most right now.
+- **Found a bug?** Settings > Troubleshooting > **Copy report**, then paste it into an [issue](https://github.com/spizganed/nyxov/issues). It hides your home path and user name.
+- **Have an AMD or Intel card, another NVIDIA card or a laptop?** We own one RTX 2060. Start Nyxov, run `nyxov doctor` (it tests each part, from the picture to the keys) and tell us how it went, also when it just works.
 - **Have an idea?** [Tell us](https://github.com/spizganed/nyxov/issues/new/choose). Every idea is public and gets an answer.
 - **Want to code?** Start with [contributing](CONTRIBUTING.md), [how it works](docs/TECH.md), [building](docs/BUILD.md) and the [architecture](docs/ARCHITECTURE.md). Ideas to make it faster: [help wanted](docs/OPTIMIZATIONS.md#help-wanted).
 - **Security problem?** See [SECURITY.md](SECURITY.md).
-- **Like it?** [Ko-fi](https://ko-fi.com/spizganed) keeps it going. Nyxov stays free either way.
+- **Like it?** [Ko-fi](https://ko-fi.com/spizganed) pays for renting graphics cards to test on and a faster PC for builds and benchmarks. Nyxov stays free either way.
+
+## How it is made
+
+One person makes Nyxov in their free time, with a lot of help from AI, and plans to keep at it for a long time. AI writes code, tests decide: on a real PC, on Linux and Windows, with repeatable tests and [benchmarks](docs/BENCHMARKS.md) under the same conditions.
+
+For hardware we do not own, we read how OBS, FFmpeg and GPU Screen Recorder deal with driver problems. We learn from them and do not copy their code.
 
 ## License
 

@@ -1,4 +1,4 @@
-//! The encoder test of `nyxov doctor --test`.
+//! The encoder test of `nyxov doctor`.
 //!
 //! For each codec it encodes a generated picture with the settings of the
 //! profile, saves it like a clip, decodes the file on the CPU and compares

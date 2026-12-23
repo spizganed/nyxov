@@ -55,10 +55,12 @@ pub fn warning(status: MicStatus) -> &'static str {
             "Windows blocks the microphone. Allow microphone access for desktop apps in the Windows privacy settings.",
         ),
         MicStatus::Failed(MicFault::InUse) => {
-            t("Another app uses the microphone and does not share it.")
+            t("Another app is using the microphone exclusively. Close that app to record it.")
         }
-        MicStatus::Missing => t("The microphone is no longer connected."),
-        _ => t("The microphone does not start. Check it in the sound settings of your system."),
+        MicStatus::Missing => t(
+            "The microphone was disconnected. Connect it again or pick another one in your system sound settings.",
+        ),
+        _ => t("The microphone could not start. Check your system sound settings."),
     }
 }
 

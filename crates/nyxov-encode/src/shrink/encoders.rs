@@ -200,7 +200,8 @@ pub(crate) fn open_video(
         tags.apply(&mut enc);
         enc.set_time_base(ENC_TB);
         enc.set_frame_rate(Some(fps));
-        enc.set_flags(codec::Flags::GLOBAL_HEADER);
+        // LOOP_FILTER: AMF turns the deblocking filter off without it.
+        enc.set_flags(codec::Flags::GLOBAL_HEADER | codec::Flags::LOOP_FILTER);
         let mut dict = Dictionary::new();
         let level = level_option(c.encoder, options, width, height, f64::from(fps));
         for (k, v) in options.iter().chain(&level) {

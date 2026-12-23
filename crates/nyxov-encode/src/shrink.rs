@@ -31,7 +31,7 @@
 //! VA-API uses a hardware frames context (`gpu::vaapi_upload_frames`) and
 //! uploads decoded CPU frames in NV12 format.
 
-mod encoders;
+pub(crate) mod encoders;
 mod plan;
 mod run;
 mod temp;
@@ -49,7 +49,7 @@ use run::*;
 pub(crate) use temp::TempDir;
 use temp::*;
 use video::*;
-pub(crate) use video::{Crop, Out, Sink, VideoPipe, stream_fps};
+pub(crate) use video::{Crop, Out, Sink, VideoPipe, again, stream_fps};
 
 use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};

@@ -306,13 +306,13 @@ impl Importer {
         })
     }
 
-    /// A first texture above this size is rejected: the CPU path scales it.
+    /// The video processor scales larger textures down to this size.
     pub fn set_max_resolution(&mut self, max: Option<(u32, u32)>) {
         self.max_resolution = max;
     }
 
     /// The next texture sets the size of the frames again. Without this call
-    /// a texture of another size is scaled to the size of the first one.
+    /// a texture of another size is scaled to the size of the first frame.
     pub fn follow_size(&mut self) {
         self.frames = None;
     }
@@ -346,15 +346,6 @@ impl Importer {
         if self.frames.as_ref().is_some_and(|f| f.device != device) {
             self.frames = None;
         }
-        if self.frames.is_none()
-            && let Some((mw, mh)) = self.max_resolution
-            && nyxov_core::cap_resolution(size.0, size.1, mw, mh) != size
-        {
-            return Err(ImportError::rejected(format!(
-                "{}x{} is above the resolution cap {mw}x{mh}",
-                size.0, size.1
-            )));
-        }
         if self.adapter.as_ref().is_none_or(|(d, _)| *d != device) {
             let same = on_render_gpu(&device);
             self.adapter = Some((device.clone(), same));
@@ -366,7 +357,12 @@ impl Importer {
         }
         let f = match &mut self.frames {
             Some(f) => f,
-            slot => slot.insert(Frames::open(device, size)?),
+            slot => {
+                let out = self.max_resolution.map_or(size, |(w, h)| {
+                    nyxov_core::cap_resolution(size.0, size.1, w, h)
+                });
+                slot.insert(Frames::open(device, out)?)
+            }
         };
         // Without a scaler the CPU path takes over, which can scale.
         let no_scaler = |e| ImportError::rejected(format!("D3D11 video processor: {e}"));

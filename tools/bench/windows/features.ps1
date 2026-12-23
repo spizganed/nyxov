@@ -60,9 +60,9 @@ try {
     Check "hotkey Alt+F8 toggles buffer" ($h1 -eq "true" -and $h2 -eq "false") "$h1 -> $h2"
     [Kb]::Press(0x12, 0x76); Start-Sleep 5; $k1 = (St).recording; [Kb]::Press(0x12, 0x76); Start-Sleep 3; $k2 = (St).recording
     Check "hotkey Alt+F7 toggles recording" ($k1 -eq "true" -and $k2 -eq "false") "$k1 -> $k2"
-    $doc = InRun { & "$B\bin\nyxov.exe" doctor 2>&1 | Out-String }; $doc | Set-Content "$R\doctor.txt"
+    $doc = InRun { & "$B\bin\nyxov.exe" doctor env 2>&1 | Out-String }; $doc | Set-Content "$R\doctor.txt"
     Check "doctor" ($LASTEXITCODE -eq 0 -and $doc.Length -gt 200) "$($doc.Length) chars"
-    $rp = (InRun { & "$B\bin\nyxov.exe" doctor --report 2>&1 | Out-String }).Trim().Split("`n")[-1].Trim() -replace '^Report written to ', ''
+    $rp = (InRun { & "$B\bin\nyxov.exe" doctor report 2>&1 | Out-String }).Trim().Split("`n")[-1].Trim() -replace '^Report written to ', ''
     $leak = if (Test-Path $rp) { @(Select-String -Path $rp -Pattern ([regex]::Escape($env:USERNAME)), ([regex]::Escape($env:COMPUTERNAME))).Count } else { -1 }
     if (Test-Path $rp) { Copy-Item $rp $R }
     Check "doctor --report file (no user or host name inside)" ((Test-Path $rp) -and (Get-Item $rp).Length -gt $doc.Length -and $leak -eq 0) "$rp $(if (Test-Path $rp) { (Get-Item $rp).Length }) bytes, name hits=$leak"
