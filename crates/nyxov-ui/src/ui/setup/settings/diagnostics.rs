@@ -393,8 +393,8 @@ impl Setup {
                     .danger()
                     .label(t("Remove Nyxov from this PC"))
                     .tooltip(t(
-                        "Deletes the Nyxov app file, its app menu entry and its start at login. \
-                         Your clips and settings stay.",
+                        "Deletes the Nyxov app, menu shortcut and login startup entry. Your clips and \
+                         settings stay.",
                     ))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.confirm = Some(Confirm::Uninstall(image.clone()));

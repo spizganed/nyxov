@@ -156,7 +156,7 @@ impl Setup {
                 .into_any_element(),
             Apps::Failed(e) => error_line("apps-error", tf("{0}.", &[e]), look).into_any_element(),
             Apps::Ready(apps) if apps.is_empty() => note(
-                t("No app plays sound now. Start a game, a call or a video and it shows here."),
+                t("No app is playing sound. Start a game, call or video to see it here."),
                 look,
             )
             .id("apps-empty")
@@ -230,13 +230,13 @@ impl Setup {
         let on = self.draft.audio_split;
         let default = nyxov_core::Config::default().audio_split;
         setting_row(
-            t("Split tracks"),
+            t("Separate tracks"),
             Some(
                 t("Each app that plays sound gets its own track, plus All and Mic, so you can mute one later.")
                     .into(),
             ),
             self.with_revert(
-                switch("audio-split", t("Split tracks"), on)
+                switch("audio-split", t("Separate tracks"), on)
                     .tooltip(t("Split app audio into separate tracks"))
                     .on_click(cx.listener(|this, on: &bool, _, cx| {
                         let on = *on;

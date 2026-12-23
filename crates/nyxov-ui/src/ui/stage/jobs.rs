@@ -630,9 +630,11 @@ impl Stage {
                 cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
                 self.show_snack(false, tf("Link copied: {0}", &[&url]), cx);
             }
-            Err(CloudError::Cancelled) => {
-                self.show_snack(false, t("Upload cancelled. No link was made.").into(), cx)
-            }
+            Err(CloudError::Cancelled) => self.show_snack(
+                false,
+                t("Upload cancelled. No link was created.").into(),
+                cx,
+            ),
             Err(e) => self.show_snack(
                 true,
                 tf(

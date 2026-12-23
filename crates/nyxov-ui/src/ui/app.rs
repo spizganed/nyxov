@@ -1348,7 +1348,7 @@ impl NyxovApp {
                         .text_size(text::DETAIL)
                         .text_color(look.c(|p| p.danger_text))
                         .child(tf(
-                            "{0}. Using the default settings; fix the file and restart.",
+                            "{0}. Using default settings. Fix config.toml and restart.",
                             &[&err],
                         )),
                 )

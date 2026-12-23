@@ -337,7 +337,7 @@ impl Stage {
                 modal(
                     "delete-clip-dialog",
                     None,
-                    t("Delete Clip?"),
+                    t("Delete clip?"),
                     size::DIALOG_W,
                     body,
                     Some(footer),
@@ -532,12 +532,12 @@ impl Stage {
         } else {
             let (badge, tip) = match opts.plan {
                 Some(VideoPlan::Copy) => (
-                    t("Stream copy"),
+                    t("Direct copy (lossless)"),
                     t("The video is copied as it is: no quality loss."),
                 ),
                 Some(VideoPlan::Reencode) => (
                     t("Re-encode"),
-                    t("The cut or the format needs the video encoded again."),
+                    t("This cut or format requires re-encoding."),
                 ),
                 None => ("…", ""),
             };

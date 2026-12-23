@@ -204,7 +204,7 @@ impl Setup {
         [
             setting_row(
                 title,
-                Some(t("After each saved clip, old ones move to the Trash. The Trash still uses disk space until you empty it. Clips with a star, edited or renamed clips, full recordings and clips of the last 24 hours always stay.").into()),
+                Some(t("After each saved clip, old ones move to the Trash. The Trash still uses disk space until you empty it. Clips with a star, edited or renamed clips, full recordings and clips from the last 24 hours always stay.").into()),
                 self.with_revert(toggle, "auto-delete", on, off, cx),
                 look,
             )
@@ -213,7 +213,7 @@ impl Setup {
                 Num::DeleteDays,
                 "delete-days",
                 t("Older than"),
-                t("Set an age, a total size or both, then turn it on. A change of the limits or the clip folder turns it off."),
+                t("Set an age, a total size or both, then turn it on. Changing the limits or the clip folder turns it off."),
                 t("days"),
                 cx,
             ),
@@ -584,7 +584,7 @@ impl Setup {
         let default = Prefs::default().accent;
         let changed = current != tokens::DEFAULT_ACCENT;
         setting_row(
-            t("Accent Color"),
+            t("Accent color"),
             None,
             self.with_revert(
                 control,
@@ -801,10 +801,7 @@ impl Setup {
             rows.push(
                 setting_row(
                     t("Custom title bar (Linux)"),
-                    Some(
-                        t("Use client-side window decorations with integrated capture controls")
-                            .into(),
-                    ),
+                    Some(t("Use a custom title bar with built-in recording controls").into()),
                     self.with_revert(
                         switch("custom-titlebar", t("Custom title bar (Linux)"), on).on_click(
                             cx.listener(move |this, on: &bool, _, cx| set(this, *on, cx)),

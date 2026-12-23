@@ -620,8 +620,12 @@ fn download(url: &str, dest: &Path) -> Result<String, String> {
 
 #[cfg(unix)]
 fn make_executable(path: &Path) -> Result<(), String> {
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755))
-        .map_err(|e| tf("Cannot set the mode of {0}: {1}", &[&path.display(), &e]))
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).map_err(|e| {
+        tf(
+            "Cannot set permissions on {0}: {1}. Try updating manually.",
+            &[&path.display(), &e],
+        )
+    })
 }
 
 #[cfg(not(unix))]
@@ -728,7 +732,7 @@ fn create_stage_dir(dir: &Path) -> Result<PathBuf, String> {
         }
     }
     Err(tf(
-        "Cannot create update staging dir in {0}",
+        "Cannot create temporary update folder in {0}. Check disk space and permissions.",
         &[&dir.display()],
     ))
 }
@@ -755,7 +759,7 @@ fn stage_and_swap(
     let got = download(&file.url, &part)?;
     if got != expected {
         return Err(tf(
-            "The download of {0} does not match {1}. Not installing.",
+            "The download of {0} does not match {1}. Not installing. Try again later.",
             &[&file.name, &SUMS],
         ));
     }
@@ -778,7 +782,7 @@ fn stage_and_swap(
             }
             let status = tar.status().map_err(|e| tf("Cannot run tar: {0}", &[&e]))?;
             if !status.success() {
-                return Err(t("The archive is damaged. Not installing.").into());
+                return Err(t("The update file is damaged. Try downloading again.").into());
             }
             let binaries: &[&str] = if zip { &WINDOWS_BINARIES } else { &BINARIES };
             for name in binaries {

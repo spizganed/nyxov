@@ -621,7 +621,9 @@ impl SaveBlock {
     pub fn reason(self) -> &'static str {
         match self {
             Self::Loading => t("The clip is still opening."),
-            Self::Failed => t("The clip cannot be read."),
+            Self::Failed => {
+                t("Cannot read this clip. Check that the file was not moved or damaged.")
+            }
             Self::Busy => t("Wait until the current save, shrink or upload ends."),
             Self::EmptyRange => t("In and Out are at the same time. Move Out to the right of In."),
             Self::NoChange => {

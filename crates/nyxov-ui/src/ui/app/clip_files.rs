@@ -61,9 +61,9 @@ impl NyxovApp {
         self.show_toast(
             false,
             if starred {
-                t("Added to favorites")
+                t("Clip starred")
             } else {
-                t("Removed from favorites")
+                t("Star removed")
             },
             None,
             cx,
@@ -294,7 +294,10 @@ impl NyxovApp {
                     0 => {}
                     1 => this.show_toast(true, errors.remove(0), None, cx),
                     n => {
-                        let text = tf("{0} clips could not be restored", &[&n]);
+                        let text = tf(
+                            "Could not restore {0} clips. Check the Trash and folder permissions.",
+                            &[&n],
+                        );
                         this.show_toast(true, text, None, cx)
                     }
                 }
@@ -584,8 +587,14 @@ impl NyxovApp {
                 let text = match (failed, deleted.len()) {
                     (0, 1) => t("Clip moved to Trash").to_string(),
                     (0, n) => tf("{0} clips moved to Trash", &[&n]),
-                    (1, _) => tf("{0} clip could not be deleted", &[&failed]),
-                    _ => tf("{0} clips could not be deleted", &[&failed]),
+                    (1, _) => tf(
+                        "Could not delete {0} clip. Check folder permissions or close other apps.",
+                        &[&failed],
+                    ),
+                    _ => tf(
+                        "Could not delete {0} clips. Check folder permissions or close other apps.",
+                        &[&failed],
+                    ),
                 };
                 let any = !deleted.is_empty();
                 let undo = (any && !crate::update::in_flatpak()).then_some(deleted);

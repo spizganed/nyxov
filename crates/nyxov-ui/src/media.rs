@@ -111,7 +111,7 @@ impl VideoInput {
         let stream = ictx
             .streams()
             .best(media::Type::Video)
-            .ok_or_else(|| err(t("the file has no video stream")))?;
+            .ok_or_else(|| err(t("This file has no video")))?;
         let index = stream.index();
         let time_base = stream.time_base();
         let start = stream.start_time().max(0);
@@ -640,7 +640,7 @@ pub fn thumbnail(path: &Path, out: &Path, max: (u32, u32)) -> Thumbnail {
     let mut eof = false;
     let saved = (|| {
         if !input.next_frame(&mut f, &mut eof)? {
-            return Err(err(t("the file has no video frames")));
+            return Err(err(t("This file has no video frames")));
         }
         let mut conv = None;
         save_png(Converter::run(&mut conv, &f, Pixel::RGB24, max)?, out)
@@ -670,7 +670,7 @@ pub fn save_frame(clip: &Path, at: Duration) -> Result<PathBuf, MediaError> {
             if found {
                 break;
             }
-            return Err(err(t("the file has no video frames")));
+            return Err(err(t("This file has no video frames")));
         }
         std::mem::swap(&mut f, &mut next);
         found = true;
@@ -682,7 +682,9 @@ pub fn save_frame(clip: &Path, at: Duration) -> Result<PathBuf, MediaError> {
         f.color_transfer_characteristic(),
         Trc::SMPTE2084 | Trc::ARIB_STD_B67
     ) {
-        return Err(err(t("A picture of an HDR clip would have wrong colors.")));
+        return Err(err(t(
+            "Saving a frame from an HDR clip would have wrong colors.",
+        )));
     }
     let rgb = to_rgb(&f)?;
     // Reserve the name, so two saves at once never write one file.
@@ -1325,7 +1327,7 @@ pub fn keyframes(path: &Path, cancel: &AtomicBool) -> Result<Vec<Duration>, Medi
         let s = ictx
             .streams()
             .best(media::Type::Video)
-            .ok_or_else(|| err(t("the file has no video stream")))?;
+            .ok_or_else(|| err(t("This file has no video")))?;
         (s.index(), s.time_base(), s.start_time().max(0))
     };
     let to_time = |ts: i64| ts_to_duration(ts, start, tb);

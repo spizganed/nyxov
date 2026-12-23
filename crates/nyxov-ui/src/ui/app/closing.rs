@@ -84,7 +84,7 @@ impl NyxovApp {
                 .text_size(text::BODY)
                 .text_color(look.c(|p| p.text_muted))
                 .child(t(
-                    "A save, shrink or upload is still running. Closing stops it, and its result is lost.",
+                    "A save, shrink or upload is still running. Closing cancels it and discards the result.",
                 )),
             Some(footer),
             cx.listener(|this, _, _, cx| this.hide_job_dialog(cx)),
@@ -189,7 +189,7 @@ impl NyxovApp {
             .child(
                 Button::new("close-choice-tray")
                     .primary()
-                    .label(t("Minimize to Tray"))
+                    .label(t("Minimize to tray"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.choose_close_action(CloseAction::Tray, cx)
                     })),

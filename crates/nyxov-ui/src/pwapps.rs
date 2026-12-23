@@ -190,7 +190,7 @@ pub fn detect_all(split: bool) -> Result<(Vec<AudioApp>, Vec<AudioSource>), Stri
             )
         })?;
     if !out.status.success() {
-        return Err(t("pw-dump cannot reach PipeWire. Check that PipeWire runs").into());
+        return Err(t("Cannot reach PipeWire. Check that PipeWire is running").into());
     }
     let json = String::from_utf8_lossy(&out.stdout);
     let apps = parse(&json, split)?;
@@ -241,7 +241,7 @@ pub fn set_default_source(source: &AudioSource) -> Result<(), String> {
     if status.success() {
         Ok(())
     } else {
-        Err(t("Failed to set default microphone.").into())
+        Err(t("Cannot switch microphone. Change it in your system sound settings.").into())
     }
 }
 

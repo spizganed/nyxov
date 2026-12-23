@@ -457,7 +457,7 @@ fn spawn(program: &Path) -> io::Result<()> {
     let mut child = cmd.spawn().map_err(|e| {
         io::Error::new(
             e.kind(),
-            crate::i18n::tf("cannot start {0}: {1}", &[&program.display(), &e]),
+            crate::i18n::tf("Cannot start {0}: {1}", &[&program.display(), &e]),
         )
     })?;
     let _ = std::thread::Builder::new()

@@ -219,7 +219,10 @@ impl Setup {
                     t("RAM (recommended)"),
                     t("Keep the replay buffer in memory"),
                 ),
-                Segment::new(t("Disk"), t("Spill completed GOPs to cache dir")),
+                Segment::new(
+                    t("Disk"),
+                    t("Keep the replay buffer on disk instead of RAM"),
+                ),
             ],
             Some(match buffer_storage {
                 BufferStorage::Ram => 0,
@@ -264,12 +267,10 @@ impl Setup {
                 &[&format_duration(Duration::from_secs(s.into()))],
             ),
             (None, Some(kbps)) => tf(
-                "Kept in memory (RAM), above 2 GB on your drive. {0}",
+                "Stored in RAM; over 2 GB uses disk. {0}",
                 &[&setup::buffer_ram_text(kbps, buffer)],
             ),
-            (None, None) => {
-                t("Kept in memory (RAM), above 2 GB on your drive. Longer uses more.").to_string()
-            }
+            (None, None) => t("Stored in RAM; over 2 GB uses disk. Longer needs more.").to_string(),
         }
         .into();
         let quality_hint: SharedString = match (quality, self.draft.encode.quality) {

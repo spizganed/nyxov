@@ -622,9 +622,9 @@ pub fn clip_menu(
         };
     menu.item(item(
         if favorited {
-            t("Remove favorite")
+            t("Remove star")
         } else {
-            t("Favorite")
+            t("Star")
         },
         if favorited {
             IconName::StarFill.into()
@@ -650,7 +650,7 @@ pub fn clip_menu(
         false,
     ))
     .item(item(
-        t("Show in file manager"),
+        t("Show in folder"),
         IconName::FolderOpen.into(),
         ClipAction::ShowInFileManager,
         false,

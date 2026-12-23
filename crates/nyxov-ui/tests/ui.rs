@@ -3657,7 +3657,7 @@ async fn mouse_controls_are_named_controls(cx: &mut TestAppContext) {
         window.render_frame(cx);
         let preset = ("audio-preset", 1usize);
         assert_control(window, preset, RadioButton, "Game + Discord + Mic", false);
-        // The five cards are right before the "Split tracks" switch.
+        // The five cards are right before the "Separate tracks" switch.
         tab_to(window, "audio-split", cx);
         for _ in 0..4 {
             window.press("shift-tab", cx);

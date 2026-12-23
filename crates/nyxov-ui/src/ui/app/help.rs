@@ -129,7 +129,7 @@ impl NyxovApp {
             t("Library"),
             &[
                 ("Ctrl + C", t("Copy clip")),
-                ("B", t("Favorite")),
+                ("B", t("Star")),
                 ("Shift + Arrows", t("Extend selection")),
                 ("Home / End", t("First / last clip")),
                 ("PgUp / PgDn", t("Page up / down")),

@@ -224,7 +224,7 @@ impl Setup {
                 ),
                 card(
                     "gpu-card",
-                    t("Graphics card (GPU)"),
+                    t("Graphics Card (GPU)"),
                     self.gpu_rows(look, cx),
                     look,
                 ),
@@ -532,7 +532,7 @@ impl Setup {
                         } else {
                             t("Save (Ctrl+S)")
                         })
-                        .tooltip(t("Write config.toml"))
+                        .tooltip(t("Save settings"))
                         .on_click(cx.listener(|this, _, _, cx| this.save(false, cx))),
                 )
                 .test_support()

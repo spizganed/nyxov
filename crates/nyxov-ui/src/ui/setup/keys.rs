@@ -46,7 +46,7 @@ impl Setup {
             out.push((
                 "busy-key",
                 tf(
-                    "Another app uses {0} (maybe NVIDIA Instant Replay).",
+                    "Another app uses {0} (maybe NVIDIA Instant Replay). Pick another key or turn it off there.",
                     &[&hotkey.label()],
                 ),
             ));
@@ -213,7 +213,7 @@ impl Setup {
                     crate::i18n::t("Your desktop has no key for it yet.").into()
                 }
                 (Some(_), _) => crate::i18n::t(
-                    "No backend bound the key. Bind `nyxov clip` in your compositor.",
+                    "Could not bind the key. Bind `nyxov clip` in your desktop's shortcut settings.",
                 )
                 .into(),
                 (None, _) => {
