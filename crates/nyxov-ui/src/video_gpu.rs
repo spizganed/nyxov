@@ -465,7 +465,7 @@ impl Target {
     /// Copy `frame` into the texture (all on the GPU). Call during paint.
     pub fn show(&mut self, frame: &CudaFrame, window: &mut Window) -> Result<(), String> {
         // CUDA must not overwrite the buffer while the last copy reads it.
-        if let Some(index) = self.pending.take() {
+        if let Some(index) = self.pending.clone() {
             self.context
                 .device
                 .poll(wgpu::PollType::Wait {
@@ -473,6 +473,7 @@ impl Target {
                     timeout: Some(Duration::from_secs(1)),
                 })
                 .map_err(|e| format!("wait for the GPU: {e}"))?;
+            self.pending = None;
         }
         let (w, h) = (frame.width(), frame.height());
         // SAFETY: `frame` holds a finished CUDA frame of this size; the

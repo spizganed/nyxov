@@ -124,6 +124,18 @@ pub fn in_flatpak() -> bool {
     std::env::var_os("FLATPAK_ID").is_some() || Path::new("/.flatpak-info").exists()
 }
 
+/// The read-only mark of a Windows folder says nothing: Explorer sets it on
+/// folders with an own icon, and Program Files has none. So try a file.
+#[cfg(any(not(unix), test))]
+fn can_write(dir: &Path) -> bool {
+    let file = dir.join(format!(".nyxov-write-{}", std::process::id()));
+    let made = fs::File::create_new(&file).is_ok();
+    if made {
+        let _ = fs::remove_file(&file);
+    }
+    made
+}
+
 impl Probe {
     pub fn here() -> Self {
         let exe_dir = std::env::current_exe()
@@ -135,8 +147,7 @@ impl Probe {
             // SAFETY: `access` reads the NUL-terminated path only.
             .is_ok_and(|c| unsafe { libc::access(c.as_ptr(), libc::W_OK) } == 0);
         #[cfg(not(unix))]
-        let dir_writable = !exe_dir.as_os_str().is_empty()
-            && fs::metadata(&exe_dir).is_ok_and(|m| !m.permissions().readonly());
+        let dir_writable = !exe_dir.as_os_str().is_empty() && can_write(&exe_dir);
         #[cfg(windows)]
         let windows_uninstaller = exe_dir.join(WINDOWS_UNINSTALLER).is_file();
         #[cfg(not(windows))]
@@ -1006,6 +1017,20 @@ mod tests {
             exe_dir: "/opt/nyxov".into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_folder_with_the_read_only_mark_of_explorer_is_writable() {
+        let dir = tempfile::tempdir().unwrap();
+        #[cfg(windows)]
+        {
+            let mut p = fs::metadata(dir.path()).unwrap().permissions();
+            p.set_readonly(true);
+            fs::set_permissions(dir.path(), p).unwrap();
+        }
+        assert!(can_write(dir.path()));
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+        assert!(!can_write(&dir.path().join("missing")));
     }
 
     #[test]
