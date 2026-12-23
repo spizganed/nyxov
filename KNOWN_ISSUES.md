@@ -7,6 +7,7 @@ What does not work yet in the current version, and what you can do about it. Fou
 - **AMD and Intel GPUs are not tested yet.** We only have an NVIDIA RTX 2060. PCs with two GPUs, such as many laptops, are not tested yet either. If Nyxov records on the wrong GPU, pick the right one under **Encoder** in Settings > Capture & Video.
 - **AV1 hardware encoding is not tested yet.** It needs an RTX 40, RX 7000 or Intel Arc GPU.
 - **AMD on Linux, HEVC at 1080p with Mesa older than 26.2:** some players may show 8 extra lines at the bottom of a clip (read from the driver source, not seen on hardware). Pick H.264 or update Mesa.
+- **Intel on Windows: each frame goes through the CPU** before Quick Sync encodes it (read from our source, not tested yet). It works, but costs more CPU than on NVIDIA.
 - **Only some desktops are tested.** Those are KDE Plasma, GNOME, Hyprland, sway and Cinnamon (X11) on CachyOS with NVIDIA, and GNOME on Ubuntu 24.04 and 26.04 in a virtual machine.
 - **Windows 10 has no separate track for each app** (not tested yet). It records Desktop + Mic. Separate tracks need Windows 11 (build 20348 or newer).
 
@@ -17,6 +18,9 @@ What does not work yet in the current version, and what you can do about it. Fou
 - **GNOME: locking the screen ends the screen share.** The replay starts again after you unlock, but empty. A full recording ends at the lock, so start a new one.
 - **KDE: no "Clip saved" notification while Nyxov records.** Plasma turns on Do Not Disturb while the screen is shared. You still hear the save sound, and warnings still show. To see the notification, turn that option off in System Settings > Notifications.
 - **Ubuntu 22.04 and Linux Mint 21 are too old** for the Linux packages. You need glibc 2.36 and PipeWire 0.3.65 or newer.
+- **Arch package with an NVIDIA driver older than 610: Nyxov records on the CPU.** The FFmpeg of Arch needs 610 (read from the source, not seen on hardware). GTX 750, 900 and 10 cards stop at driver 580. Use the AppImage or the tarball, which bring their own FFmpeg.
+- **sway, Hyprland and COSMIC: a rotated monitor is recorded sideways** (read from the source, not tested yet).
+- **Steam game mode (SteamOS, Bazzite) is not supported.** It has no screen share that Nyxov can use. Record in desktop mode.
 - **There is no AUR or Flathub package yet.** Use the `nyxov.PKGBUILD` from the release, or [build the Flatpak yourself](docs/INSTALL.md#flatpak) (not tested yet).
 
 ## Recording
@@ -26,5 +30,7 @@ What does not work yet in the current version, and what you can do about it. Fou
 
 ## Windows
 
+- **Monitors above 1440p record through the CPU.** Nyxov scales 4K to 1440p, and an ultrawide picture to fit 2560x1440: 3440x1440 becomes 2560x1072. On GTX 750, 900, 10 and GTX 1650 cards the limit is 1080p. This costs more CPU (read from our source, not measured). A lower screen resolution avoids it.
+- **HDR games can look too bright in a clip** (read from the source, not tested yet). Turn HDR off in Windows to avoid it.
 - **No notification after a save?** Windows hides them when they are off in Settings > System > Notifications, and can hide them while a game runs in full screen (Do not disturb). The save sound plays either way. How the notifications look is not tested yet.
 - **The microphone drifted out of sync by about 3.6 s in one test run.** We could not repeat it yet and are looking into it. If it happens to you, [send a report](FAQ.md#how-do-i-report-a-bug).

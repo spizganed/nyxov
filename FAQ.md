@@ -281,6 +281,7 @@ NVIDIA GTX 16 and RTX 20 or newer, AMD RX 5000 or newer, and Intel. We have test
 | Your card | What happens |
 | --- | --- |
 | **NVIDIA** GTX 16, RTX 20 and newer | Records on the GPU. RTX 2060 tested, the others should work (not tested yet) |
+| **NVIDIA** GTX 750, 900 and 10 | Should record on the GPU, at up to 1080p (not tested yet). The GT 1030 has no video encoder |
 | **AMD** RX 5000 and newer | Should record on the GPU (not tested yet). The RX 6400 and RX 6500 XT have no video encoder |
 | **Intel** with Quick Sync | Should record on the GPU (not tested yet) |
 | **Too old:** NVIDIA GTX 400 and 500, most GTX 600 and 700, AMD HD 6000 and older | Records on another GPU in your PC, or on the CPU |
@@ -288,7 +289,7 @@ NVIDIA GTX 16 and RTX 20 or newer, AMD RX 5000 or newer, and Intel. We have test
 
 Recording on the CPU can lower your FPS, and Nyxov shows a warning when it does that by itself.
 
-To choose yourself, use **Encoder** in Settings > Capture & Video: Auto, one of your GPUs, or the CPU. With two GPUs, Auto takes the one that drives your display (not tested yet).
+To choose yourself, use **Encoder** in Settings > Capture & Video: Auto, one of your GPUs, or the CPU. With two GPUs, Auto on Linux takes the one that drives your display. On Windows it takes the graphics card before the graphics chip of the processor (both not tested yet).
 
 Got an AMD or Intel card? [Your report](#how-do-i-report-a-bug) helps a lot.
 

@@ -219,6 +219,13 @@ sway has no `GlobalShortcuts` portal. Add this to your sway config:
 bindsym Alt+F10 exec nyxov clip
 ```
 
+The portal of sway asks for the monitor at each start, unless `XDPW_PERSIST_MODE` is set for it (read from its source, not tested yet). Run `systemctl --user edit xdg-desktop-portal-wlr`, add these lines, then log out and in again:
+
+```ini
+[Service]
+Environment=XDPW_PERSIST_MODE=permanent
+```
+
 ### Other desktops
 
 Bind `nyxov clip` in the shortcut settings of your desktop.
