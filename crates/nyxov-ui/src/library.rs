@@ -116,6 +116,8 @@ pub enum Filter {
     Starred,
     /// Files that the editor saved: `Edit of X`, `Edit N of X`, `X_edit`.
     Edits,
+    /// Clips that are no saved edit.
+    Originals,
 }
 
 /// Whether `path` is a saved edit (`Edit of X`, `Edit N of X`, or the

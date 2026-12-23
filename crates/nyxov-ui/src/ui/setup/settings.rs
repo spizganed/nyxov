@@ -1,5 +1,5 @@
-//! The settings page (spec section 5): a sidebar of five tabs, a header
-//! with Reset category, the cards of the tab and, on the three daemon
+//! The settings page (spec section 5): a sidebar of seven tabs, a header
+//! with Reset category, the cards of the tab and, on the daemon
 //! tabs, the bar of unsaved `config.toml` changes. App & Appearance writes
 //! `ui.toml` at once; System & About holds actions.
 
@@ -14,18 +14,19 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::collapsible::Collapsible;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Context, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    Role, SharedString, StatefulInteractiveElement, Styled, div,
+    Role, SharedString, StatefulInteractiveElement, Styled, Window, div,
 };
 use nyxov_core::ipc::{DirectCapture, PortalReason};
 use nyxov_core::profile::Vendor;
 use nyxov_core::{AudioPreset, BufferStorage, CaptureMode, Config};
 
 use super::{Confirm, Diagnostics, HotkeyField, KeyTarget, Num, Setup, SetupEvent, Sources};
-use crate::assets::{BRAND_GITHUB, BRAND_KOFI, Lucide, VOLUME_ON};
+use crate::assets::{BRAND_GITHUB, BRAND_KOFI, Lucide, TRASH, VOLUME_ON};
 use crate::i18n::{Language, t, tf};
 use crate::prefs::{CloseAction, Prefs};
 use crate::setup::{self, BUFFER_CHOICES, Category, FPS_CHOICES, Quality};
@@ -33,7 +34,7 @@ use crate::tokens::{self, ACCENTS, Look, ThemeName, UiScale, size, space, text};
 use crate::ui::stage::reveal;
 use crate::ui::widgets::{
     Eased, Segment, command_box, control, dialog_first, error_line, keycap, modal, note, segmented,
-    setting_block, setting_row, switch,
+    setting_block, setting_row, setting_row_open, switch,
 };
 use crate::ui::{FAQ, FAQ_ENCODER, SHORTCUTS, SITE};
 use crate::update::{self, UpdateMode, UpdateState};
@@ -72,8 +73,14 @@ fn strip_markdown_fences(raw: &str) -> &str {
     inner.trim_end_matches(['\r', '\n'])
 }
 
-/// A settings card: a panel with its title inside, then the rows.
-fn card(id: &'static str, title: &'static str, rows: Vec<AnyElement>, look: &Look) -> AnyElement {
+/// A settings card: a panel with its icon and title inside, then the rows.
+fn card(
+    id: &'static str,
+    icon: impl Into<Icon>,
+    title: &'static str,
+    rows: Vec<AnyElement>,
+    look: &Look,
+) -> AnyElement {
     v_flex()
         .id(id)
         .w_full()
@@ -84,11 +91,16 @@ fn card(id: &'static str, title: &'static str, rows: Vec<AnyElement>, look: &Loo
         .border_color(look.c(|p| p.border))
         .rounded(size::RADIUS_LG)
         .child(
-            div()
-                .text_size(text::TITLE)
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(look.c(|p| p.text))
-                .child(title),
+            h_flex()
+                .gap(space::SM)
+                .child(icon.into().text_color(look.accent()))
+                .child(
+                    div()
+                        .text_size(text::TITLE)
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(look.c(|p| p.text))
+                        .child(title),
+                ),
         )
         .children(rows)
         .test_support()
@@ -114,8 +126,6 @@ impl Setup {
     }
 
     // Audio.
-
-    // Clips & Hotkeys.
 
     // App & Appearance. These write `ui.toml` at once.
 
@@ -206,30 +216,42 @@ impl Setup {
 
     // The page.
 
+    /// Which cards of `category` go to the right when there are two columns.
+    fn right_cards(category: Category) -> &'static [usize] {
+        match category {
+            Category::Capture => &[1, 3],
+            _ => &[1],
+        }
+    }
+
     /// The cards of `category`, top to bottom.
     fn sections(&self, category: Category, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
         match category {
             Category::Capture => vec![
                 card(
                     "source-card",
+                    Lucide::Monitor,
                     t("Capture Source"),
                     self.capture_rows(look, cx),
                     look,
                 ),
                 card(
                     "replay-card",
+                    Lucide::Rewind,
                     t("Replay & Quality"),
                     self.recording_rows(look, cx),
                     look,
                 ),
                 card(
                     "gpu-card",
+                    Lucide::Cpu,
                     t("Graphics Card (GPU)"),
                     self.gpu_rows(look, cx),
                     look,
                 ),
                 card(
                     "troubleshooting-card",
+                    Lucide::Wrench,
                     t("Troubleshooting"),
                     self.troubleshooting_rows(look, cx),
                     look,
@@ -238,6 +260,7 @@ impl Setup {
             Category::Audio => vec![
                 card(
                     "tracks-card",
+                    Lucide::AudioLines,
                     t("Audio Tracks"),
                     vec![
                         self.audio_preset_row(look, cx),
@@ -249,6 +272,7 @@ impl Setup {
                 ),
                 card(
                     "input-card",
+                    Lucide::Mic,
                     t("Microphone"),
                     vec![
                         self.record_mic_row(look, cx),
@@ -258,35 +282,77 @@ impl Setup {
                     look,
                 ),
             ],
-            Category::Clips => vec![
-                card(
+            Category::Clips => {
+                let mut cards = vec![card(
                     "clips-card",
+                    Lucide::HardDrive,
                     t("Clips & Storage"),
                     self.clips_rows(look, cx),
                     look,
-                ),
+                )];
+                if self.can_auto_delete() {
+                    let rows = self.auto_delete_rows(look, cx).into();
+                    let icon = Icon::empty().path(TRASH);
+                    cards.push(card(
+                        "cleanup-card",
+                        icon,
+                        t("Delete old clips"),
+                        rows,
+                        look,
+                    ));
+                }
+                cards
+            }
+            Category::Hotkeys => vec![
                 card(
                     "hotkeys-card",
-                    t("Global Hotkeys & App Shortcuts"),
-                    vec![self.hotkey_columns(look, cx)],
+                    Lucide::Keyboard,
+                    t("Global Shortcuts"),
+                    self.global_keys(look, cx),
+                    look,
+                ),
+                card(
+                    "app-keys-card",
+                    Lucide::Command,
+                    t("In-App Shortcuts"),
+                    self.app_keys(look, cx),
+                    look,
+                ),
+            ],
+            Category::Notify => vec![
+                card(
+                    "notify-card",
+                    Lucide::BellRing,
+                    t("Notifications"),
+                    self.notify_rows(look, cx),
                     look,
                 ),
                 card(
                     "sounds-card",
+                    Icon::empty().path(VOLUME_ON),
                     t("Sound Cues"),
                     vec![self.sound_row(look, cx), self.key_cue_row(look, cx)],
+                    look,
+                ),
+                card(
+                    "overlay-card",
+                    Lucide::PictureInPicture2,
+                    t("On-screen note"),
+                    self.overlay_rows(look, cx),
                     look,
                 ),
             ],
             Category::App => vec![
                 card(
                     "look-card",
+                    Lucide::Palette,
                     t("Theme & Accent"),
                     self.app_rows(look, cx),
                     look,
                 ),
                 card(
                     "startup-card",
+                    Lucide::Power,
                     t("Startup & Window"),
                     self.startup_rows(look, cx),
                     look,
@@ -296,12 +362,14 @@ impl Setup {
                 let mut cards = vec![
                     card(
                         "diagnostics-card",
+                        Lucide::HeartPulse,
                         t("Diagnostics & Maintenance"),
                         self.diagnostics_rows(look, cx),
                         look,
                     ),
                     card(
                         "about-card",
+                        Lucide::Info,
                         t("About Nyxov"),
                         self.about_rows(look, cx),
                         look,
@@ -310,7 +378,10 @@ impl Setup {
                 // Flatpak updates the app: no update check there.
                 if self.opts.install != update::InstallKind::Flatpak {
                     let rows = vec![self.update_status(look, cx), self.update_mode_row(look, cx)];
-                    cards.insert(0, card("updates-card", t("Updates"), rows, look));
+                    cards.insert(
+                        0,
+                        card("updates-card", Lucide::RefreshCw, t("Updates"), rows, look),
+                    );
                 }
                 cards
             }
@@ -321,7 +392,9 @@ impl Setup {
         match category {
             Category::Capture => Icon::new(Lucide::Video),
             Category::Audio => Icon::empty().path(VOLUME_ON),
-            Category::Clips => Icon::new(Lucide::Scissors),
+            Category::Clips => Icon::new(Lucide::HardDrive),
+            Category::Hotkeys => Icon::new(Lucide::Keyboard),
+            Category::Notify => Icon::new(Lucide::BellRing),
             Category::App => Icon::new(IconName::Palette),
             Category::System => Icon::new(IconName::Info),
         }
@@ -331,10 +404,9 @@ impl Setup {
     fn category_is_default(&self, category: Category, look: &Look) -> bool {
         match category {
             Category::App => self.app_is_default(look),
-            Category::Clips => {
-                self.shortcuts.is_empty()
-                    && !self.review_clips
-                    && setup::is_recommended(category, &self.draft)
+            Category::Clips => !self.review_clips && setup::is_recommended(category, &self.draft),
+            Category::Hotkeys => {
+                self.shortcuts.is_empty() && setup::is_recommended(category, &self.draft)
             }
             c => setup::is_recommended(c, &self.draft),
         }
@@ -344,6 +416,7 @@ impl Setup {
         &mut self,
         category: Category,
         look: &Look,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         // The doctor box runs on the first open of System & About.
@@ -440,13 +513,36 @@ impl Setup {
                     .child(category.label()),
             )
             .children(reset);
-        let page = v_flex()
+        let rem = window.rem_size();
+        let room = window.viewport_size().width - size::SETTINGS_NAV.to_pixels(rem);
+        let wide = room >= size::SETTINGS_TWO_W.to_pixels(rem);
+        let cards = self.sections(category, look, cx);
+        let page = div()
             .id(("settings-page", category as usize))
             .w_full()
-            .max_w(size::SETTINGS_W)
             .mx_auto()
-            .gap(space::LG)
-            .children(self.sections(category, look, cx))
+            .map(|el| {
+                if !wide {
+                    let column = v_flex().gap(space::LG).children(cards);
+                    return el.max_w(size::SETTINGS_W).child(column);
+                }
+                let (mut left, mut right) = (Vec::new(), Vec::new());
+                for (ix, card) in cards.into_iter().enumerate() {
+                    if Self::right_cards(category).contains(&ix) {
+                        right.push(card);
+                    } else {
+                        left.push(card);
+                    }
+                }
+                let column = |cards| v_flex().flex_1().min_w_0().gap(space::LG).children(cards);
+                el.max_w(size::SETTINGS_WIDE_W).child(
+                    h_flex()
+                        .items_start()
+                        .gap(space::LG)
+                        .child(column(left))
+                        .child(column(right)),
+                )
+            })
             .test_support();
         let content = div()
             .id("settings-content")

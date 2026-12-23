@@ -204,9 +204,9 @@ async fn arrow_keys_select_enter_opens_and_escape_goes_back(cx: &mut TestAppCont
     cx.update(|cx| {
         let app = app.read(cx);
         assert_eq!(app.clips().len(), 3);
-        // 1280 px minus the padding (54 px) hold 5 cards of 16 rem with
-        // 14 px gaps (14.4 px rem).
-        assert_eq!(app.columns(), 5);
+        // 1280 px minus the padding (60 px) hold 4 cards of 16 rem with
+        // 16 px gaps (16 px rem).
+        assert_eq!(app.columns(), 4);
         let second = &app.clips()[1];
         assert_eq!(second.title, "14:03:22");
         assert_eq!(app.selected(), Some(second.path.as_path()));
@@ -1112,7 +1112,7 @@ async fn the_timeline_shows_a_waveform_only_with_sound(cx: &mut TestAppContext) 
         .unwrap();
     }
     // This window has height to spare: it goes to the waveform, if any.
-    let base = f32::from(nyxov_ui::tokens::size::STRIP.to_pixels(px(14.4)));
+    let base = f32::from(nyxov_ui::tokens::size::STRIP.to_pixels(px(nyxov_ui::tokens::REM_PX)));
     assert!((f32::from(heights[1]) - base).abs() < 1.0, "{heights:?}");
     assert!(heights[0] > heights[1], "{heights:?}");
 }
@@ -1853,11 +1853,12 @@ async fn settings_change_saves_config_and_reset_category_resets(cx: &mut TestApp
             cx,
         );
         window.render_frame(cx);
-        // Clips & Hotkeys: the Hotkeys card holds the input devices switch
-        // and the in-app shortcuts.
         window.click(("settings-category", 2usize), cx);
         window.render_frame(cx);
         assert!(window.find("folder-input").visible());
+        // Hotkeys: the input devices switch and the in-app shortcuts.
+        window.click(("settings-category", 3usize), cx);
+        window.render_frame(cx);
         window.find("hotkeys-card");
         window.find("app-shortcuts");
         if !cfg!(windows) {
@@ -1917,7 +1918,7 @@ async fn wayland_portal_owns_the_keys_it_bound(cx: &mut TestAppContext) {
         window.render_frame(cx);
         window.press("ctrl-,", cx);
         window.render_frame(cx);
-        window.click(("settings-category", 2usize), cx);
+        window.click(("settings-category", 3usize), cx);
         window.render_frame(cx);
         // No daemon facts yet: the save key waits for the desktop, the
         // other keys record a preferred key.
@@ -1984,7 +1985,7 @@ async fn only_pipeline_settings_restart_the_daemon(cx: &mut TestAppContext) {
     cx.update(|cx| assert!(!setup.read(cx).restarts_daemon(), "no change"));
     // The save sound applies live.
     cx.update_window(handle, |_, window, cx| {
-        window.click(("settings-category", 2usize), cx);
+        window.click(("settings-category", 4usize), cx);
         window.render_frame(cx);
         window.scroll(
             "settings-content",
@@ -2046,12 +2047,14 @@ async fn saving_card_phase_3_3_keys_round_trip(cx: &mut TestAppContext) {
     let (handle, app) = recording_settings(dir.path(), cache.path(), cx).await;
     let config_path = cache.path().join("config/nyxov/config.toml");
     cx.update_window(handle, |_, window, cx| {
-        window.click(("settings-category", 2usize), cx);
+        window.click(("settings-category", 3usize), cx);
         window.render_frame(cx);
         window.find("change-key-buffer");
         window.find("change-key-record");
         window.find("change-key-last");
         window.find("change-key-marker");
+        window.click(("settings-category", 4usize), cx);
+        window.render_frame(cx);
         // No daemon behind the socket: Preview is off.
         assert_eq!(window.find("play-cue").disabled(), Some(true));
         assert!(window.try_find("settings-footer").is_none());
@@ -2071,6 +2074,8 @@ async fn saving_card_phase_3_3_keys_round_trip(cx: &mut TestAppContext) {
             gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(200.))),
             cx,
         );
+        window.render_frame(cx);
+        window.click(("settings-category", 3usize), cx);
         window.render_frame(cx);
         // Esc cancels the recorder and keeps Settings open.
         window.click("change-key-record", cx);
@@ -2213,7 +2218,7 @@ async fn a_bare_key_warns_and_the_notice_can_be_dismissed_or_hidden(cx: &mut Tes
         window.render_frame(cx);
         window.press("ctrl-,", cx);
         window.render_frame(cx);
-        window.click(("settings-category", 2usize), cx);
+        window.click(("settings-category", 3usize), cx);
         window.render_frame(cx);
         // A combo has no warning.
         assert!(window.try_find("notice-bare-key").is_none());
@@ -2254,7 +2259,7 @@ async fn a_bare_key_warns_and_the_notice_can_be_dismissed_or_hidden(cx: &mut Tes
         window.render_frame(cx);
         window.press("ctrl-,", cx);
         window.render_frame(cx);
-        window.click(("settings-category", 2usize), cx);
+        window.click(("settings-category", 3usize), cx);
         window.render_frame(cx);
         window.click("change-key-buffer", cx);
         window.render_frame(cx);
@@ -2697,8 +2702,10 @@ async fn the_edits_filter_lists_saved_edits(cx: &mut TestAppContext) {
         .unwrap();
     };
     assert_eq!(shown_titles(&app, cx), ["b", "Edit of a", "a"]);
-    pick(2, cx);
+    pick(3, cx);
     assert_eq!(shown_titles(&app, cx), ["Edit of a"]);
+    pick(2, cx);
+    assert_eq!(shown_titles(&app, cx), ["b", "a"]);
     pick(1, cx);
     assert!(shown_titles(&app, cx).is_empty());
     pick(0, cx);
@@ -4553,7 +4560,7 @@ async fn in_app_shortcuts_rebind_and_revert(cx: &mut TestAppContext) {
     let cache = tempfile::tempdir().unwrap();
     let (handle, app) = recording_settings(dir.path(), cache.path(), cx).await;
     cx.update_window(handle, |_, window, cx| {
-        click_category(window, Category::Clips, cx);
+        click_category(window, Category::Hotkeys, cx);
         // The second shortcut shows: so does the first one, Play / Pause.
         scroll_settings_to(window, ("shortcut", 1usize), cx);
         window.click(("shortcut", 0usize), cx);
@@ -5207,7 +5214,7 @@ async fn segments_stay_in_their_card_at_the_largest_size(cx: &mut TestAppContext
                     let b = segment.bounds();
                     // The inner edges of the card.
                     assert!(
-                        b.left() >= px(448.) && b.right() <= px(956.),
+                        b.left() >= px(425.) && b.right() <= px(947.),
                         "{id} {ix}: {b:?}"
                     );
                     seen += 1;

@@ -28,18 +28,18 @@ impl Setup {
             let on = *on;
             this.edit(cx, |c| *get(c) = on);
         }));
-        setting_row(
-            title,
-            desc,
-            self.with_revert(
-                switch,
-                id,
-                on != default,
-                move |this, cx| this.edit(cx, |c| *get(c) = default),
-                cx,
-            ),
-            look,
-        )
+        let revert = self.with_revert(
+            switch,
+            id,
+            on != default,
+            move |this, cx| this.edit(cx, |c| *get(c) = default),
+            cx,
+        );
+        match desc {
+            // What the user accepts with it, and its state.
+            Some(d) if id == "direct-capture" => setting_row_open(title, d, revert, look),
+            d => setting_row(title, d, revert, look),
+        }
         .into_any_element()
     }
 
@@ -61,20 +61,18 @@ impl Setup {
             ));
         }
         rows.push(self.review_row(look, cx));
-        // Windows can delete for good on a drive without a Recycle Bin, and
-        // the daemon cannot use the Trash from a Flatpak.
-        if cfg!(target_os = "linux") && self.opts.install != InstallKind::Flatpak {
-            rows.extend(self.auto_delete_rows(look, cx));
-        }
-        let mut note = t(
-            "A small note over the game when a clip is saved, a recording starts or stops, or something fails.",
-        )
-        .to_string();
-        // Windows keeps the note out of every capture.
-        if cfg!(target_os = "linux") {
-            note = format!("{note} {}", t("On Linux it also shows in the clip."));
-        }
-        rows.extend([
+        rows
+    }
+
+    /// Windows can delete for good on a drive without a Recycle Bin, and the
+    /// daemon cannot use the Trash from a Flatpak.
+    pub(super) fn can_auto_delete(&self) -> bool {
+        cfg!(target_os = "linux") && self.opts.install != InstallKind::Flatpak
+    }
+
+    pub(super) fn notify_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let d = Config::default();
+        vec![
             self.clip_switch(
                 "notify",
                 t("Desktop notification on save"),
@@ -98,17 +96,29 @@ impl Setup {
                 look,
                 cx,
             ),
-            self.clip_switch(
-                "overlay",
-                t("On-screen note"),
-                Some(note.into()),
-                |c| &mut c.overlay.enabled,
-                self.draft.overlay.enabled,
-                d.overlay.enabled,
-                look,
-                cx,
-            ),
-        ]);
+        ]
+    }
+
+    pub(super) fn overlay_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let d = Config::default();
+        let mut note = t(
+            "A small note over the game when a clip is saved, a recording starts or stops, or something fails.",
+        )
+        .to_string();
+        // Windows keeps the note out of every capture.
+        if cfg!(target_os = "linux") {
+            note = format!("{note} {}", t("On Linux it also shows in the clip."));
+        }
+        let mut rows = vec![self.clip_switch(
+            "overlay",
+            t("On-screen note"),
+            Some(note.into()),
+            |c| &mut c.overlay.enabled,
+            self.draft.overlay.enabled,
+            d.overlay.enabled,
+            look,
+            cx,
+        )];
         if self.draft.overlay.enabled {
             rows.push(self.overlay_corner_row(look, cx));
         }
@@ -176,7 +186,7 @@ impl Setup {
         cx.notify();
     }
 
-    fn auto_delete_rows(&self, look: &Look, cx: &mut Context<Self>) -> [AnyElement; 3] {
+    pub(super) fn auto_delete_rows(&self, look: &Look, cx: &mut Context<Self>) -> [AnyElement; 3] {
         let title = t("Delete old clips");
         let on = self.draft.auto_delete;
         let no_limit = self.draft.cleanup_limits() == Default::default();
@@ -323,8 +333,7 @@ impl Setup {
     }
 
     /// The two columns: global daemon keys and the in-app shortcuts.
-    pub(super) fn hotkey_columns(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
-        let heading = |label: &'static str| note(label, look).pb(space::XS);
+    pub(super) fn global_keys(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut global = vec![
             self.key_row(HotkeyField::Save, look, cx),
             self.key_row(HotkeyField::ToggleBuffer, look, cx),
@@ -336,6 +345,10 @@ impl Setup {
         if !cfg!(windows) {
             global.push(self.evdev_row(look, cx));
         }
+        global
+    }
+
+    pub(super) fn app_keys(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {
         // A fixed key, never changed: the empty reset slot keeps its keycap
         // on the same right edge as the rebindable ones.
         let mute = self.with_revert(keycap("Alt+1..9", look), "mute-track", false, |_, _| {}, cx);
@@ -343,28 +356,18 @@ impl Setup {
             .map(|ix| self.shortcut_row(ix, look, cx))
             .chain([setting_row(t("Mute track"), None, mute, look).into_any_element()])
             .collect();
-        // Stacked, not side by side: the global rows get the full width (one
-        // line each), and the short in-app rows sit in a two-column grid.
-        v_flex()
-            .id("hotkey-columns")
-            .w_full()
-            .gap(space::MD)
-            .child(heading(t("Global Shortcuts")))
-            .children(global)
-            .child(div().w_full().h(size::HAIRLINE).bg(look.c(|p| p.border)))
-            .child(heading(t("In-App Shortcuts")))
-            .child(
-                div()
-                    .id("app-shortcuts")
-                    .w_full()
-                    .grid()
-                    .grid_cols(2)
-                    .gap_x(space::XL)
-                    .gap_y(space::MD)
-                    .children(shortcuts)
-                    .test_support(),
-            )
-            .into_any_element()
+        vec![
+            div()
+                .id("app-shortcuts")
+                .w_full()
+                .grid()
+                .grid_cols(2)
+                .gap_x(space::MD)
+                .gap_y(space::SM)
+                .children(shortcuts)
+                .test_support()
+                .into_any_element(),
+        ]
     }
 
     /// The clip length of the short save key.

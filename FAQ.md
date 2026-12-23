@@ -45,13 +45,13 @@ Prefer a `.deb`, `.rpm` or Arch `PKGBUILD`? See the [install guide](docs/INSTALL
 
 In the `Nyxov` folder inside your Videos folder, named by date and time. The Nyxov window shows them all, and you can trim, shrink and share them there.
 
-To use another folder, change **Clip folder** in Settings > Clips & Hotkeys. On Windows the default follows your Videos folder, which OneDrive may move.
+To use another folder, change **Clip folder** in Settings > Clips & Storage. On Windows the default follows your Videos folder, which OneDrive may move.
 
 Each clip is also tagged with its game: the app that had the focus for most of the clip. The search box finds clips by it. On KDE and GNOME, Nyxov cannot see the focus of native Wayland windows. It goes by the sound there, and some clips get no game.
 
 ### Can Nyxov delete old clips for me?
 
-Yes, on Linux, if you turn it on: Settings > Clips & Hotkeys > **Delete old clips**. It is off by default, and not available on Windows or in the Flatpak.
+Yes, on Linux, if you turn it on: Settings > Clips & Storage > **Delete old clips**. It is off by default, and not available on Windows or in the Flatpak.
 
 Set an age, a total size, or both. Nyxov first shows how many clips would go. From then on it moves old clips to the Trash after each save, oldest first, at most 50 at a time.
 
@@ -71,7 +71,7 @@ Nyxov keeps up to 2 GB of the replay in RAM and moves the older part to your dri
 
 ### How do I change the keys?
 
-In Settings > Clips & Hotkeys. On Wayland your desktop owns the keys, so [the steps depend on your desktop](#how-do-i-set-the-save-key-on-my-desktop).
+In Settings > Hotkeys. On Wayland your desktop owns the keys, so [the steps depend on your desktop](#how-do-i-set-the-save-key-on-my-desktop).
 
 | Action | Default | On GNOME |
 | --- | --- | --- |
@@ -131,19 +131,19 @@ A clip is what just happened. A full recording is what happens from now on, unti
 
 - **Clip** (`Alt+F10`): saves the last minute, or whatever length you set.
 - **Full recording** (`Alt+F7`): press once to start, again to stop.
-- **Short clip**: set a **Short save key** and **Short clip length** in Settings > Clips & Hotkeys to save only the last seconds. The clip can come out a little longer. Tested on KDE, Windows and X11. KDE asks before it gives Nyxov a new key, and no Nyxov key works until you answer.
+- **Short clip**: set a **Short save key** and **Short clip length** in Settings > Hotkeys to save only the last seconds. The clip can come out a little longer. Tested on KDE, Windows and X11. KDE asks before it gives Nyxov a new key, and no Nyxov key works until you answer.
 
 In a terminal: `nyxov clip --last 30`.
 
 ### Can I mark a moment in a long recording?
 
-Yes. Set a **Marker key** in Settings > Clips & Hotkeys and press it during a full recording, or run `nyxov marker`. The editor shows a tick for each marker, and `N` and `Shift+N` jump to the next and the previous one. A saved edit has no markers. On Windows the NVIDIA App already uses `Alt+F9`, so pick another key.
+Yes. Set a **Marker key** in Settings > Hotkeys and press it during a full recording, or run `nyxov marker`. The editor shows a tick for each marker, and `N` and `Shift+N` jump to the next and the previous one. A saved edit has no markers. On Windows the NVIDIA App already uses `Alt+F9`, so pick another key.
 
 ### Why are clips MP4 and recordings MKV?
 
 MP4 plays almost everywhere, so it is good for sharing. MKV still plays if the PC crashes in the middle of a long recording.
 
-If you want clips as MKV too, change **File type (MP4 or MKV)** in Settings > Clips & Hotkeys. Full recordings are always MKV. Both keep your separate audio tracks.
+If you want clips as MKV too, change **File type (MP4 or MKV)** in Settings > Clips & Storage. Full recordings are always MKV. Both keep your separate audio tracks.
 
 ### Can I record only one game?
 
@@ -161,17 +161,17 @@ Because Wayland does not let apps read the screen without your permission. It is
 
 Nothing goes into your game: no injection, no hooks. You hear a short sound when a clip is saved.
 
-There is also a small note in a screen corner, off by default: **On-screen note** in Settings > Clips & Hotkeys. It says for about 2 seconds that a clip is saved, a recording starts or stops, or something failed. It is a window of Nyxov, not of the game, and takes no clicks and no focus.
+There is also a small note in a screen corner, off by default: **On-screen note** in Settings > Notifications. It says for about 2 seconds that a clip is saved, a recording starts or stops, or something failed. It is a window of Nyxov, not of the game, and takes no clicks and no focus.
 
 - **Windows 11:** the note is not in your clips. In CS2 it cost no measurable FPS ([numbers](docs/BENCHMARKS.md)).
 - **Linux:** the note is also in your clips. It works on KDE Plasma. Hyprland, Sway, COSMIC and X11 are not tested yet. GNOME on Wayland does not allow such windows.
 - **Exclusive full screen on Windows:** a game in this mode can cover the note. The sound still plays.
 
-There is also a notification for each saved clip, off by default: **Desktop notification on save** in Settings > Clips & Hotkeys (on Windows not tested yet). KDE [hides it while Nyxov records](KNOWN_ISSUES.md#linux). You can turn the sounds and the warnings off on the same page.
+There is also a notification for each saved clip, off by default: **Desktop notification on save** in Settings > Notifications (on Windows not tested yet). KDE [hides it while Nyxov records](KNOWN_ISSUES.md#linux). You can turn the sounds and the warnings off on the same page.
 
 ### Can I go through my new clips quickly?
 
-Yes. Turn on **Review new clips** in Settings > Clips & Hotkeys. The library then shows **Review** when there are new clips. It plays them one by one: Enter keeps a clip, B stars it, Del moves it to the Trash (Ctrl+Z brings it back).
+Yes. Turn on **Review new clips** in Settings > Clips & Storage. The library then shows **Review** when there are new clips. It plays them one by one: Enter keeps a clip, B stars it, Del moves it to the Trash (Ctrl+Z brings it back).
 
 ### Can Nyxov save clips on kills, or name clips after the game event?
 

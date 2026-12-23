@@ -9,6 +9,7 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::live_region::LiveRegion;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::switch::Switch;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Disableable, Icon, IconName, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{Animation, AnimationExt, AnyElement};
@@ -297,25 +298,39 @@ pub fn segmented(
         .children(buttons)
 }
 
-/// A settings row: a medium title and a muted description on the left,
-/// the control at the right edge.
+/// A settings row: a medium title on the left,
+/// the control at the right edge. The description is the tooltip of the
+/// title, with an info icon.
 pub fn setting_row(
     title: impl Into<SharedString>,
     desc: Option<SharedString>,
     control: impl IntoElement,
     look: &Look,
 ) -> Div {
+    row(setting_label(title, desc, true, look), control)
+}
+
+/// A `setting_row` whose description shows as text: a warning or a state.
+pub fn setting_row_open(
+    title: impl Into<SharedString>,
+    desc: impl Into<SharedString>,
+    control: impl IntoElement,
+    look: &Look,
+) -> Div {
+    row(
+        setting_label(title, Some(desc.into()), false, look),
+        control,
+    )
+}
+
+fn row(label: Div, control: impl IntoElement) -> Div {
     // A control too wide for the row (a large interface size, a long
     // translation) wraps under the label instead of covering it.
     h_flex()
         .w_full()
         .flex_wrap()
         .gap(space::LG)
-        .child(
-            setting_label(title, desc, look)
-                .flex_1()
-                .min_w(size::LABEL_MIN_W),
-        )
+        .child(label.flex_1().min_w(size::LABEL_MIN_W))
         .child(
             // Shrinks on a line of its own, so a segmented control
             // inside fits the row.
@@ -339,7 +354,7 @@ pub fn setting_block(
     gpui_kit::component::v_flex()
         .w_full()
         .gap(space::SM)
-        .child(setting_label(title, desc, look))
+        .child(setting_label(title, desc, true, look))
         .child(
             gpui_kit::component::v_flex()
                 .w_full()
@@ -348,16 +363,34 @@ pub fn setting_block(
         )
 }
 
-fn setting_label(title: impl Into<SharedString>, desc: Option<SharedString>, look: &Look) -> Div {
+fn setting_label(
+    title: impl Into<SharedString>,
+    desc: Option<SharedString>,
+    fold: bool,
+    look: &Look,
+) -> Div {
+    let title = title.into();
+    let (info, desc) = if fold { (desc, None) } else { (None, desc) };
     gpui_kit::component::v_flex()
         .min_w_0()
+        .items_start()
         .gap(space::XXS)
         .child(
-            div()
+            h_flex()
+                .id(title.clone())
+                .gap(space::XS)
                 .text_size(text::BODY)
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(look.c(|p| p.text))
-                .child(title.into()),
+                .child(title)
+                .when_some(info, |el, info| {
+                    el.child(
+                        Icon::new(IconName::Info)
+                            .xsmall()
+                            .text_color(look.c(|p| p.text_muted)),
+                    )
+                    .tooltip(move |window, cx| Tooltip::new(info.clone()).build(window, cx))
+                }),
         )
         .when_some(desc, |el, desc| {
             el.child(

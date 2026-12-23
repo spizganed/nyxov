@@ -9,6 +9,16 @@ impl Setup {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let current = self.draft.audio_preset;
+        // What each preset records, as icons.
+        let icons = |preset| -> &'static [Lucide] {
+            match preset {
+                AudioPreset::Separate => &[Lucide::AudioLines, Lucide::Mic],
+                AudioPreset::GameDiscordMic => &[Lucide::Gamepad2, Lucide::Headset, Lucide::Mic],
+                AudioPreset::GameMic => &[Lucide::Gamepad2, Lucide::Mic],
+                AudioPreset::GameOnly => &[Lucide::Gamepad2],
+                AudioPreset::SingleTrack => &[Lucide::AudioWaveform],
+            }
+        };
         let presets = [
             (
                 AudioPreset::Separate,
@@ -41,10 +51,10 @@ impl Setup {
             .enumerate()
             .map(|(ix, (preset, title, desc))| {
                 let on = current == preset;
-                let el = v_flex().id(("audio-preset", ix));
+                let el = h_flex().id(("audio-preset", ix));
                 control(el, Role::RadioButton, title, on, look)
                     .w_full()
-                    .gap(space::XXS)
+                    .gap(space::MD)
                     .px(space::MD)
                     .py(space::SM)
                     .cursor_pointer()
@@ -56,8 +66,18 @@ impl Setup {
                         look.c(|p| p.border)
                     })
                     .rounded(size::RADIUS_LG)
+                    .child(h_flex().w(size::PRESET_ICONS_W).gap(space::XS).children(
+                        icons(preset).iter().map(|i| {
+                            Icon::new(*i).small().text_color(if on {
+                                look.accent()
+                            } else {
+                                look.c(|p| p.text_muted)
+                            })
+                        }),
+                    ))
                     .child(
                         div()
+                            .flex_shrink_0()
                             .text_size(text::BODY)
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(look.c(|p| p.text))
@@ -65,6 +85,9 @@ impl Setup {
                     )
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
                             .text_size(text::DETAIL)
                             .text_color(look.c(|p| p.text_muted))
                             .child(desc),
@@ -76,6 +99,7 @@ impl Setup {
                             look.c(|p| p.hover)
                         })
                     })
+                    .tooltip(move |window, cx| Tooltip::new(desc).build(window, cx))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.edit(cx, |c| {
                             c.audio_preset = preset;
@@ -94,15 +118,8 @@ impl Setup {
             });
         v_flex()
             .w_full()
-            .gap(space::SM)
-            .child(
-                div()
-                    .text_size(text::DETAIL)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(look.c(|p| p.text))
-                    .child(t("Audio tracks")),
-            )
-            .child(v_flex().w_full().gap(space::XS).children(options))
+            .gap(space::XS)
+            .children(options)
             .into_any_element()
     }
 

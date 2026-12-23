@@ -154,7 +154,7 @@ impl NyxovApp {
                     .icon(Icon::new(Lucide::ArrowRight))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.help_open = false;
-                        this.open_settings(Category::Clips, window, cx);
+                        this.open_settings(Category::Hotkeys, window, cx);
                     })),
             )
             .child(

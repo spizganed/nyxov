@@ -42,6 +42,7 @@ impl NyxovApp {
             Filter::All => {}
             Filter::Starred => shown.retain(|&ix| self.prefs.is_starred(&self.clips[ix].path)),
             Filter::Edits => shown.retain(|&ix| library::is_edit(&self.clips[ix].path)),
+            Filter::Originals => shown.retain(|&ix| !library::is_edit(&self.clips[ix].path)),
         }
         if let Some(file) = self.recording_file() {
             shown.retain(|&ix| self.clips[ix].path != file);
@@ -175,10 +176,16 @@ impl NyxovApp {
                     })
                 }
             });
-        let filters = [Filter::All, Filter::Starred, Filter::Edits];
+        let filters = [
+            Filter::All,
+            Filter::Starred,
+            Filter::Originals,
+            Filter::Edits,
+        ];
         let segments = vec![
             Segment::new(t("All"), t("Show all clips")),
             Segment::new(t("Starred"), t("Show starred clips only")),
+            Segment::new(t("Originals"), t("Show clips that are no saved edits")),
             Segment::new(t("Edits"), t("Show saved edits only")),
         ];
         let adv_count = self.filters.advanced_count();
@@ -343,7 +350,12 @@ impl NyxovApp {
                                             el.child(Icon::new(IconName::Check).small())
                                         }),
                                     )
-                                    .child(format!("{name} \u{b7} {count}"))
+                                    .child(name.clone())
+                                    .child(count_badge(
+                                        count,
+                                        look.c(|p| p.pressed),
+                                        look.c(|p| p.text_muted),
+                                    ))
                             })
                             .on_click(move |_, _, cx| {
                                 let n = toggle_name.clone();
@@ -387,16 +399,11 @@ impl NyxovApp {
             let active = self.filters.games.contains(name);
             let toggle_name = name.clone();
             row = row.child(
-                filter_chip(
-                    ("game-chip", ix),
-                    format!("{name} \u{b7} {count}"),
-                    active,
-                    look,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.toggle_game_filter(toggle_name.clone(), cx);
-                }))
-                .test_support(),
+                count_chip(("game-chip", ix), name, *count, active, look)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.toggle_game_filter(toggle_name.clone(), cx);
+                    }))
+                    .test_support(),
             );
         }
         Some(row.test_support().into_any_element())
@@ -552,6 +559,49 @@ fn filter_chip(
     active: bool,
     look: &Look,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
+    chip_body(id, label.clone(), active, look).child(label)
+}
+
+/// A filter chip of a game: its name and the number of clips in a badge.
+fn count_chip(
+    id: impl Into<gpui_kit::ElementId>,
+    name: &str,
+    count: usize,
+    active: bool,
+    look: &Look,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let (bg, fg) = if active {
+        (look.on_accent().opacity(0.2), look.on_accent())
+    } else {
+        (look.c(|p| p.pressed), look.c(|p| p.text_muted))
+    };
+    chip_body(id, format!("{name} \u{b7} {count}"), active, look)
+        .flex()
+        .items_center()
+        .gap(space::XS)
+        .child(name.to_string())
+        .child(count_badge(count, bg, fg))
+}
+
+/// A number in a small pill.
+fn count_badge(count: usize, bg: gpui_kit::Hsla, fg: gpui_kit::Hsla) -> gpui_kit::Div {
+    div()
+        .px(space::XS)
+        .rounded_full()
+        .bg(bg)
+        .text_color(fg)
+        .text_size(text::BADGE)
+        .font_features(crate::fonts::tnum())
+        .child(count.to_string())
+}
+
+/// The frame of a chip. `label` is its name for a screen reader.
+fn chip_body(
+    id: impl Into<gpui_kit::ElementId>,
+    label: String,
+    active: bool,
+    look: &Look,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
     let accent = look.c(|p| p.signal);
     let bg = if active { accent } else { look.c(|p| p.panel) };
     let border = if active { accent } else { look.c(|p| p.tick) };
@@ -560,7 +610,7 @@ fn filter_chip(
     } else {
         look.c(|p| p.text)
     };
-    control(div().id(id), Role::Button, label.clone(), active, look)
+    control(div().id(id), Role::Button, label, active, look)
         .px(space::SM)
         .py(space::XXS)
         .rounded(size::RADIUS)
@@ -570,5 +620,4 @@ fn filter_chip(
         .text_size(text::DETAIL)
         .text_color(fg)
         .cursor_pointer()
-        .child(label)
 }

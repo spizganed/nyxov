@@ -44,7 +44,20 @@ gpui_kit::assets::icon_assets!(
         Pin,
         Clipboard,
         Save,
-        Camera
+        Camera,
+        Rewind,
+        Wrench,
+        AudioLines,
+        AudioWaveform,
+        Keyboard,
+        Command,
+        BellRing,
+        HeartPulse,
+        Gamepad2,
+        Headset,
+        Mic,
+        HardDrive,
+        PictureInPicture2
     ]
 );
 

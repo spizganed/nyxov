@@ -168,14 +168,14 @@ impl ThemeName {
     pub fn palette(self) -> Palette {
         let base = match self {
             Self::Oled => Palette {
-                canvas: 0x0B0B0D,
-                panel: 0x131317,
-                border: 0x242429,
-                text: 0xF4F4F5,
-                text_muted: 0x9D9DA6,
-                hover: 0x18181D,
-                lift: 0x18181D,
-                pressed: 0x1E1E24,
+                canvas: 0x000000,
+                panel: 0x101013,
+                border: 0x3A3A42,
+                text: 0xFAFAFA,
+                text_muted: 0xC2C2CA,
+                hover: 0x1F1F25,
+                lift: 0x1F1F25,
+                pressed: 0x2A2A31,
                 selected: 0,
                 signal: 0,
                 signal_text: 0,
@@ -185,7 +185,7 @@ impl ThemeName {
                 recommended_text: EMERALD_TEXT,
                 danger_text: 0xFF6B61,
                 warning: 0xE5A00D,
-                focus: 0xF4F4F5,
+                focus: 0xFAFAFA,
                 stage: 0x000000,
                 on_stage: ON_STAGE,
                 tick: 0x3A3A41,
@@ -318,7 +318,7 @@ pub fn color(value: u32) -> Hsla {
 /// One rem in pixels at the default interface size (`UiScale`). Every size below is in
 /// rems, so this one value scales the whole UI; only hairlines, focus rings
 /// and other marks stay in pixels.
-pub const REM_PX: f32 = 14.4;
+pub const REM_PX: f32 = 16.0;
 
 /// Spacing scale (3, 5, 9, 14, 18, 27, 36 px at the 14.4 px rem).
 pub mod space {
@@ -337,6 +337,8 @@ pub mod text {
     use super::{Rems, rems};
     /// Detail lines, hints, footer.
     pub const DETAIL: Rems = rems(0.8125);
+    /// The number in a badge.
+    pub const BADGE: Rems = rems(0.6875);
     /// Row titles, body text, buttons.
     pub const BODY: Rems = rems(0.9375);
     /// Panel titles and empty-state headings.
@@ -410,8 +412,8 @@ pub mod size {
     pub const WINDOW_MIN_W: Pixels = px(1040.);
     pub const WINDOW_MIN_H: Pixels = px(680.);
     /// Default window: a 16:9 preview beside the 300 px inspector.
-    pub const WINDOW_W: Pixels = px(1260.);
-    pub const WINDOW_H: Pixels = px(725.);
+    pub const WINDOW_W: Pixels = px(1400.);
+    pub const WINDOW_H: Pixels = px(805.);
     /// Thumbnail file size in pixels: 16:9, sharp on a card of up to 21 rem
     /// at 1x.
     pub const THUMB_PX: (u32, u32) = (384, 216);
@@ -469,10 +471,15 @@ pub mod size {
     /// Least height of the wizard card body, so Back and Next move little
     /// between steps. A longer page makes the card taller.
     pub const SETUP_BODY_H: Rems = rems(32.);
+    /// The icons of an audio preset: up to three.
+    pub const PRESET_ICONS_W: Rems = rems(4.25);
     /// Category list of the settings page.
-    pub const SETTINGS_NAV: Rems = rems(17.);
+    pub const SETTINGS_NAV: Rems = rems(14.);
     /// Widest settings content column.
     pub const SETTINGS_W: Rems = rems(56.);
+    /// The same with two columns of cards, and the least width for them.
+    pub const SETTINGS_WIDE_W: Rems = rems(104.);
+    pub const SETTINGS_TWO_W: Rems = rems(54.);
     /// The Signal Vermilion bar at the left of the selected settings
     /// category.
     pub const NAV_ACCENT: Pixels = px(3.);
@@ -480,7 +487,7 @@ pub mod size {
     pub const DIRTY_BAR_W: Rems = rems(34.);
     /// Least width of the label of a settings row. A wider control wraps
     /// under the label.
-    pub const LABEL_MIN_W: Rems = rems(12.);
+    pub const LABEL_MIN_W: Rems = rems(10.);
     /// Text field of a settings row (folder, host, app name).
     pub const FIELD_W: Rems = rems(24.);
     /// A segment with a longer label (durations, quality).
@@ -871,7 +878,7 @@ mod tests {
         let oled = ThemeName::Oled.palette();
         assert_eq!(
             (oled.canvas, oled.panel, oled.hover, oled.border),
-            (0x0B0B0D, 0x131317, 0x18181D, 0x242429)
+            (0x000000, 0x101013, 0x1F1F25, 0x3A3A42)
         );
         assert_eq!(oled.signal, DEFAULT_ACCENT);
         assert_eq!(ThemeName::default(), ThemeName::Oled);

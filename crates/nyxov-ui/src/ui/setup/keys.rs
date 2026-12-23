@@ -412,9 +412,9 @@ impl Setup {
     /// Read the save key from `/dev/input`. Linux only.
     pub(super) fn evdev_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let evdev = self.draft.hotkey.evdev;
-        let row = setting_row(
+        let row = setting_row_open(
             t("Input devices"),
-            Some(t("For desktops without shortcut support. Not for anti-cheat games.").into()),
+            t("For desktops without shortcut support. Not for anti-cheat games."),
             self.with_revert(
                 switch("evdev", t("Input devices"), evdev)
                     .tooltip(t("Read the save key from the input devices"))

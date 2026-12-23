@@ -37,7 +37,7 @@ use nyxov_core::{CaptureMode, Config, ContainerKind, CueSound};
 
 use super::widgets::{
     Notices, Segment, dialog_first, error_line, keycap, modal, note, notice, segmented,
-    setting_block, setting_row, switch,
+    setting_block, setting_row, setting_row_open, switch,
 };
 use crate::assets::Lucide;
 use crate::i18n::{Language, t, tf};
@@ -882,20 +882,16 @@ impl Setup {
     }
 
     /// Reset category: the draft values of a daemon tab (the in-app
-    /// shortcuts and the review of Clips & Hotkeys apply at once), or the `ui.toml` values
+    /// shortcuts and the review of new clips apply at once), or the `ui.toml` values
     /// of App & Appearance.
     pub(super) fn reset_recommended(&mut self, category: Category, cx: &mut Context<Self>) {
         match category {
             Category::App => return cx.emit(SetupEvent::ResetApp),
-            Category::Clips => {
-                if !self.shortcuts.is_empty() {
-                    self.shortcuts.clear();
-                    cx.emit(SetupEvent::Shortcuts(BTreeMap::new()));
-                }
-                if self.review_clips {
-                    self.set_review_clips(false, cx);
-                }
+            Category::Hotkeys if !self.shortcuts.is_empty() => {
+                self.shortcuts.clear();
+                cx.emit(SetupEvent::Shortcuts(BTreeMap::new()));
             }
+            Category::Clips if self.review_clips => self.set_review_clips(false, cx),
             _ => {}
         }
         setup::reset_recommended(category, &mut self.draft);
@@ -995,9 +991,9 @@ impl Render for Setup {
             Mode::Wizard(step) => self
                 .render_wizard(step, &look, window, cx)
                 .into_any_element(),
-            Mode::Settings(category) => {
-                self.render_settings(category, &look, cx).into_any_element()
-            }
+            Mode::Settings(category) => self
+                .render_settings(category, &look, window, cx)
+                .into_any_element(),
         };
         // The page holds the focus, so the window keys (Escape, Ctrl+S)
         // reach the app while no field has the focus.

@@ -102,15 +102,19 @@ pub enum Category {
     Capture,
     Audio,
     Clips,
+    Hotkeys,
+    Notify,
     App,
     System,
 }
 
 impl Category {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::Capture,
         Self::Audio,
         Self::Clips,
+        Self::Hotkeys,
+        Self::Notify,
         Self::App,
         Self::System,
     ];
@@ -119,7 +123,9 @@ impl Category {
         match self {
             Self::Capture => crate::i18n::t("Capture & Video"),
             Self::Audio => crate::i18n::t("Audio"),
-            Self::Clips => crate::i18n::t("Clips & Hotkeys"),
+            Self::Clips => crate::i18n::t("Clips & Storage"),
+            Self::Hotkeys => crate::i18n::t("Hotkeys"),
+            Self::Notify => crate::i18n::t("Notifications"),
             Self::App => crate::i18n::t("App & Appearance"),
             Self::System => crate::i18n::t("System & About"),
         }
@@ -128,7 +134,7 @@ impl Category {
     /// True when the tab edits the `config.toml` draft (and so shows the
     /// save bar). App & Appearance lives in `ui.toml`; System holds actions.
     pub fn in_config(self) -> bool {
-        matches!(self, Self::Capture | Self::Audio | Self::Clips)
+        !matches!(self, Self::App | Self::System)
     }
 }
 
@@ -158,6 +164,13 @@ pub fn reset_recommended(category: Category, config: &mut Config) {
         }
         Category::Clips => {
             config.container = d.container;
+            config.organize_by_game = d.organize_by_game;
+            config.auto_delete = d.auto_delete;
+            config.auto_delete_days = d.auto_delete_days;
+            config.auto_delete_gb = d.auto_delete_gb;
+        }
+        Category::Hotkeys => config.hotkey = HotkeyConfig::default(),
+        Category::Notify => {
             config.save_cue = d.save_cue;
             config.cue_sound = d.cue_sound;
             config.cue_volume = d.cue_volume;
@@ -165,11 +178,6 @@ pub fn reset_recommended(category: Category, config: &mut Config) {
             config.notify = d.notify;
             config.notify_warnings = d.notify_warnings;
             config.overlay = d.overlay;
-            config.organize_by_game = d.organize_by_game;
-            config.auto_delete = d.auto_delete;
-            config.auto_delete_days = d.auto_delete_days;
-            config.auto_delete_gb = d.auto_delete_gb;
-            config.hotkey = HotkeyConfig::default();
         }
         Category::App | Category::System => {}
     }
@@ -757,14 +765,17 @@ mod tests {
         assert!(!is_recommended(Category::Clips, &c));
         reset_recommended(Category::Clips, &mut c);
         assert!(is_recommended(Category::Clips, &c));
-        assert!(!c.organize_by_game && c.save_cue);
+        assert!(!c.organize_by_game && !c.save_cue);
+        assert!(!is_recommended(Category::Notify, &c));
+        reset_recommended(Category::Notify, &mut c);
+        assert!(is_recommended(Category::Notify, &c) && c.save_cue);
         assert_eq!(c.save_dir, std::path::Path::new("/clips"));
         // Reset all keeps only the folder.
         c.audio_split = false;
         let all = reset_all(&c);
         assert_eq!(all.save_dir, std::path::Path::new("/clips"));
         assert!(all.audio_split);
-        assert_eq!(Category::ALL.iter().filter(|c| c.in_config()).count(), 3);
+        assert_eq!(Category::ALL.iter().filter(|c| c.in_config()).count(), 5);
     }
 
     #[test]

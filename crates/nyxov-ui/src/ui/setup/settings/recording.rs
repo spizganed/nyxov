@@ -300,23 +300,26 @@ impl Setup {
             .when(fps_custom, |el| {
                 el.child(self.num_input(Num::Fps, "fps", None, look))
             });
+        let control = self.with_revert(
+            buffer_control,
+            "buffer",
+            self.draft.buffer_seconds.is_some(),
+            |this, cx| {
+                this.leave_custom(Num::Buffer);
+                this.edit(cx, |c| c.buffer_seconds = None);
+            },
+            cx,
+        );
+        let title = t("Replay length");
+        // A replay that is shorter than asked shows as text.
+        let replay_row = if self.capped_seconds.is_some() {
+            setting_row_open(title, buffer_hint, control, look)
+        } else {
+            setting_row(title, Some(buffer_hint), control, look)
+        }
+        .into_any_element();
         vec![
-            setting_row(
-                t("Replay length"),
-                Some(buffer_hint),
-                self.with_revert(
-                    buffer_control,
-                    "buffer",
-                    self.draft.buffer_seconds.is_some(),
-                    |this, cx| {
-                        this.leave_custom(Num::Buffer);
-                        this.edit(cx, |c| c.buffer_seconds = None);
-                    },
-                    cx,
-                ),
-                look,
-            )
-            .into_any_element(),
+            replay_row,
             setting_row(
                 t("Replay buffer storage"),
                 Some(
@@ -633,7 +636,12 @@ impl Setup {
             },
             cx,
         );
-        setting_row(title, Some(hint.into()), control, look).into_any_element()
+        // Why the field is off shows as text.
+        if disabled.is_some() {
+            setting_row_open(title, hint, control, look).into_any_element()
+        } else {
+            setting_row(title, Some(hint.into()), control, look).into_any_element()
+        }
     }
 
     fn recording_advanced(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {

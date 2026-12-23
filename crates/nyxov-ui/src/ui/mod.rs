@@ -257,7 +257,7 @@ impl AppOptions {
     }
 }
 
-/// An in-app shortcut that Settings › Clips & Hotkeys rebinds. `ui.toml`
+/// An in-app shortcut that Settings › Hotkeys rebinds. `ui.toml`
 /// (`Prefs::shortcuts`) keeps the keys that differ from `key`.
 pub struct Shortcut {
     /// The `ui.toml` id.
