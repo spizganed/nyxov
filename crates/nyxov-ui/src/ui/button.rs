@@ -237,8 +237,8 @@ impl RenderOnce for Button {
         // the pointer is still there. The hover style of the kit asks for a
         // new frame when the pointer leaves.
         let seen = window.use_keyed_state((self.id.clone(), "pointer"), cx, |_, _| None);
-        let over = *seen.read(cx) == Some(window.mouse_position());
-        let over = over && !picked && !self.disabled;
+        let here = *seen.read(cx) == Some(window.mouse_position());
+        let over = here && !picked && !self.disabled;
         let mut ease = |name: &'static str, on: bool| {
             let to = if on { 1.0f32 } else { 0.0 };
             spring(
@@ -269,7 +269,7 @@ impl RenderOnce for Button {
             .on_mouse_move(move |ev, _, cx| {
                 seen.update(cx, |at, cx| {
                     *at = Some(ev.position);
-                    if !over {
+                    if !here {
                         cx.notify();
                     }
                 })
