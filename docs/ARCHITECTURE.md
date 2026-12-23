@@ -619,7 +619,8 @@ When a warning shows:
 - The UI is flat: solid surfaces, 1 px borders, no gradients or shadows. A card is `palette.panel`, one step above the page (`canvas`).
 - The accent (`ui.toml` `accent`) fills `palette.signal`. `signal_text` and `on_signal` keep it readable.
 - Geist (`fonts.rs`) is the one UI font. Numbers use `fonts::tnum()`.
-- `Motion` has one role for each kind of change: `Press` (hover spring), `Panel` (a deleted card collapses), `Enter` (page, toast and new card: fade and 8 px rise), `Reveal`, `Slide`, `Pulse`, `Pop` (a new star). With reduced motion `Enter` keeps its fade and loses its rise, and the other movement roles take no time.
+- `Motion` has one role for each kind of change: `Press` (hover spring), `Panel` (a deleted card collapses), `Enter` (page, toast and new card: fade and 8 px rise), `Reveal`, `Slide`, `Pulse`, `Pop` (a new star). With reduced motion `Enter` keeps its fade and loses its rise, and the other movement roles take no time. "Reduce animations" (`reduce_motion` in `ui.toml`, off by default) turns that on; the system setting is not read.
+- Shared motion lives in `ui/widgets.rs`: `marked` (one mark that glides to the picked item of a row), `Glide` (values on their way), `Grow` (a block whose height follows its content), `enter_from` (a page or list from the side of its tab). `ui/button.rs` wraps the button of the kit and fades its colours: use it, not the one of the kit.
 
 ### The window
 

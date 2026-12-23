@@ -29,6 +29,8 @@ use crate::ui::widgets::{ClipAction, Grow, enter, error_line, favorite_icon, pic
 
 /// Tracks with a mute key (Alt+1 to Alt+9).
 const MUTE_KEYS: usize = 9;
+/// Room around the cards.
+const CARD_GAP: gpui_kit::Rems = space::SM;
 /// Side of an action button in the header.
 const ACTION: gpui_kit::Rems = rems(1.75);
 /// Least width of the name of a track, and the width of its percent readout.
@@ -38,41 +40,46 @@ const PERCENT_W: gpui_kit::Rems = rems(2.5);
 /// Least width of the Share half of a save row, so both rows line up.
 const SHARE_W: gpui_kit::Rems = rems(6.);
 
-/// A section of the inspector: a line above it, its title and the buttons at
-/// the right of the title.
+/// A card of the inspector. All cards have one look, and a card gets taller
+/// or lower together with its content.
+fn card(id: &'static str, content: impl IntoElement, look: &Look) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_shrink_0()
+        .p(space::MD)
+        .rounded(size::RADIUS_LG)
+        .border_1()
+        .border_color(look.c(|p| p.border))
+        .bg(look.c(|p| p.canvas))
+        .child(Grow::new((id, 0usize), content))
+}
+
+/// A card with a title, the buttons at the right of the title, and `body`.
 pub(super) fn section(
     id: &'static str,
     icon: Lucide,
     title: &'static str,
     actions: Option<AnyElement>,
+    body: impl IntoElement,
     look: &Look,
 ) -> Stateful<Div> {
-    v_flex()
-        .id(id)
-        .flex_shrink_0()
-        .mx(space::LG)
-        .py(space::MD)
+    let head = h_flex()
+        .justify_between()
         .gap(space::SM)
-        .border_t_1()
-        .border_color(look.c(|p| p.border))
         .child(
             h_flex()
-                .justify_between()
+                .min_w_0()
                 .gap(space::SM)
                 .child(
-                    h_flex()
-                        .min_w_0()
-                        .gap(space::SM)
-                        .child(
-                            Icon::new(icon)
-                                .small()
-                                .flex_shrink_0()
-                                .text_color(look.c(|p| p.text_muted)),
-                        )
-                        .child(section_title(title, look).min_w_0().truncate()),
+                    Icon::new(icon)
+                        .small()
+                        .flex_shrink_0()
+                        .text_color(look.c(|p| p.text_muted)),
                 )
-                .children(actions),
+                .child(section_title(title, look).min_w_0().truncate()),
         )
+        .children(actions);
+    card(id, v_flex().gap(space::SM).child(head).child(body), look)
 }
 
 fn section_title(title: &'static str, look: &Look) -> Div {
@@ -99,10 +106,13 @@ impl Stage {
                             .size_full()
                             .overflow_y_scroll()
                             .track_scroll(&self.panel_scroll)
-                            .child(Grow::new("header-grow", self.render_header(look, cx)))
-                            .child(Grow::new("tracks-grow", self.render_tracks(look, cx)))
-                            .child(Grow::new("censor-grow", self.render_censor(look, cx)))
-                            .child(Grow::new("crop-grow", self.render_crop(look, cx)))
+                            .p(CARD_GAP)
+                            .pb_0()
+                            .gap(CARD_GAP)
+                            .child(self.render_header(look, cx))
+                            .child(self.render_tracks(look, cx))
+                            .child(self.render_censor(look, cx))
+                            .child(self.render_crop(look, cx))
                             .test_support(),
                     )
                     // Always there when the panel has more than it shows.
@@ -140,101 +150,96 @@ impl Stage {
                     })
                 }))
         };
-        v_flex()
-            .id("stage-title")
-            .flex_shrink_0()
-            .px(space::LG)
-            .pt(space::LG)
-            .pb(space::MD)
-            .gap(space::XS)
-            .child(
-                h_flex()
-                    .gap(space::SM)
-                    .child(match &self.rename {
-                        Some((input, _)) => {
-                            div()
+        let head =
+            v_flex()
+                .gap(space::XS)
+                .child(
+                    h_flex()
+                        .gap(space::SM)
+                        .child(match &self.rename {
+                            Some((input, _)) => div()
                                 .flex_1()
                                 .min_w_0()
                                 .on_action(cx.listener(|_, _: &Escape, _, cx| {
                                     cx.emit(StageEvent::CancelRename)
                                 }))
                                 .child(Input::new(input).id("rename-input").small())
-                                .into_any_element()
-                        }
-                        None => h_flex()
-                            .id("rename-title")
-                            .flex_1()
-                            .min_w_0()
-                            .gap(space::XS)
-                            .child(
-                                self.step_in(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_size(text::TITLE)
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(look.c(|p| p.text))
-                                        .child(title),
-                                    "title-in",
-                                    cx,
-                                ),
-                            )
-                            .child(
-                                Button::new("rename-clip")
-                                    .ghost()
-                                    .xsmall()
-                                    .child(Icon::empty().path(PENCIL).small())
-                                    .tooltip(t("Rename"))
-                                    .on_click(cx.listener(|_, _, _, cx| {
-                                        cx.emit(StageEvent::Clip(ClipAction::Rename))
-                                    })),
-                            )
-                            .into_any_element(),
-                    })
-                    .child(nav(
-                        "prev-clip",
-                        IconName::ChevronLeft,
-                        self.has_prev,
-                        t("Previous clip ([ or Alt+Left)"),
-                        false,
-                    ))
-                    .child(nav(
-                        "next-clip",
-                        IconName::ChevronRight,
-                        self.has_next,
-                        t("Next clip (] or Alt+Right)"),
-                        true,
-                    )),
-            )
-            .children(
-                self.rename
-                    .as_ref()
-                    .and_then(|(_, e)| e.clone())
-                    .map(|e| error_line("rename-error", e, look).test_support()),
-            )
-            .child(
-                h_flex()
-                    .gap(space::XS)
-                    .child(
-                        self.step_in(
-                            div()
-                                .id("clip-detail")
+                                .into_any_element(),
+                            None => h_flex()
+                                .id("rename-title")
                                 .flex_1()
                                 .min_w_0()
-                                .truncate()
-                                .font_features(crate::fonts::tnum())
-                                .text_size(text::DETAIL)
-                                .text_color(look.c(|p| p.text_muted))
-                                .child(detail.clone())
-                                .tooltip(move |window, cx| {
-                                    Tooltip::new(detail.clone()).build(window, cx)
-                                }),
-                            "detail-in",
-                            cx,
-                        ),
-                    )
-                    .child(self.render_actions(look, cx)),
-            )
+                                .gap(space::XS)
+                                .child(
+                                    self.step_in(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_size(text::TITLE)
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(look.c(|p| p.text))
+                                            .child(title),
+                                        "title-in",
+                                        cx,
+                                    ),
+                                )
+                                .child(
+                                    Button::new("rename-clip")
+                                        .ghost()
+                                        .xsmall()
+                                        .child(Icon::empty().path(PENCIL).small())
+                                        .tooltip(t("Rename"))
+                                        .on_click(cx.listener(|_, _, _, cx| {
+                                            cx.emit(StageEvent::Clip(ClipAction::Rename))
+                                        })),
+                                )
+                                .into_any_element(),
+                        })
+                        .child(nav(
+                            "prev-clip",
+                            IconName::ChevronLeft,
+                            self.has_prev,
+                            t("Previous clip ([ or Alt+Left)"),
+                            false,
+                        ))
+                        .child(nav(
+                            "next-clip",
+                            IconName::ChevronRight,
+                            self.has_next,
+                            t("Next clip (] or Alt+Right)"),
+                            true,
+                        )),
+                )
+                .children(
+                    self.rename
+                        .as_ref()
+                        .and_then(|(_, e)| e.clone())
+                        .map(|e| error_line("rename-error", e, look).test_support()),
+                )
+                .child(
+                    h_flex()
+                        .gap(space::XS)
+                        .child(
+                            self.step_in(
+                                div()
+                                    .id("clip-detail")
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_features(crate::fonts::tnum())
+                                    .text_size(text::DETAIL)
+                                    .text_color(look.c(|p| p.text_muted))
+                                    .child(detail.clone())
+                                    .tooltip(move |window, cx| {
+                                        Tooltip::new(detail.clone()).build(window, cx)
+                                    }),
+                                "detail-in",
+                                cx,
+                            ),
+                        )
+                        .child(self.render_actions(look, cx)),
+                );
+        card("stage-title", head, look)
     }
 
     /// Star, copy, show in folder and, a bit apart, delete.
@@ -342,13 +347,16 @@ impl Stage {
     /// "Audio Tracks": one line per track, one "All Audio" line for a
     /// single mixed track, or a note when the clip has none.
     fn render_tracks(&self, look: &Look, cx: &mut Context<Self>) -> impl IntoElement {
-        let section = section(
-            "audio-tracks",
-            Lucide::AudioLines,
-            t("Audio Tracks"),
-            None,
-            look,
-        );
+        let section = |body: AnyElement| {
+            section(
+                "audio-tracks",
+                Lucide::AudioLines,
+                t("Audio Tracks"),
+                None,
+                body,
+                look,
+            )
+        };
         let center = |id: &'static str| {
             div()
                 .id(id)
@@ -360,27 +368,34 @@ impl Stage {
                 .text_color(look.c(|p| p.text_muted))
         };
         let Some(ed) = &self.editor else {
-            return section;
+            return section(div().into_any_element());
         };
         let facts = match &ed.facts {
             Load::Loading => {
-                return section.child(
-                    center("audio-loading").child(Spinner::new().color(look.c(|p| p.text_muted))),
+                return section(
+                    center("audio-loading")
+                        .child(Spinner::new().color(look.c(|p| p.text_muted)))
+                        .into_any_element(),
                 );
             }
             Load::Failed(e) => {
-                return section.child(center("audio-error").child(tf(
-                    "Cannot read the audio tracks: {0}. Save cannot mix them.",
-                    &[&e],
-                )));
+                return section(
+                    center("audio-error")
+                        .child(tf(
+                            "Cannot read the audio tracks: {0}. Save cannot mix them.",
+                            &[&e],
+                        ))
+                        .into_any_element(),
+                );
             }
             Load::Ready(facts) => facts,
         };
         if facts.audio.is_empty() {
-            return section.child(
+            return section(
                 center("audio-empty")
                     .child(t("No audio tracks"))
-                    .test_support(),
+                    .test_support()
+                    .into_any_element(),
             );
         }
         let single = facts.audio.len() == 1;
@@ -393,7 +408,7 @@ impl Stage {
             };
             self.render_track(ix, &track.title, name, mix, single, look, cx)
         });
-        section.child(reveal(
+        section(reveal(
             v_flex().id("audio-lanes").gap(space::XS).children(lines),
             ("audio-lanes", self.editor_seq as usize),
             cx,
@@ -581,18 +596,14 @@ impl Stage {
                 reduce,
             ),
         };
-        div().flex_shrink_0().p(space::LG).child(
-            v_flex()
-                .id("export-box")
-                .gap(space::SM)
-                .p(space::MD)
-                .rounded(size::RADIUS_LG)
-                .border_1()
-                .border_color(look.c(|p| p.border))
-                .bg(look.c(|p| p.canvas))
-                .child(section_title(t("Save & Share"), look))
-                .child(Grow::new("export-grow", body)),
-        )
+        div().flex_shrink_0().p(CARD_GAP).child(section(
+            "export-box",
+            Lucide::Upload,
+            t("Save & Share"),
+            None,
+            body,
+            look,
+        ))
     }
 
     fn render_save_buttons(&self, look: &Look, cx: &mut Context<Self>) -> Div {

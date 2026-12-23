@@ -667,74 +667,77 @@ impl Stage {
             } else {
                 toggle.outline().label(t("Adjust"))
             });
+        let body = v_flex()
+            .gap(space::SM)
+            .child(
+                h_flex().gap(space::XS).children(
+                    std::iter::once(None)
+                        .chain(edit::CROP_SHAPES.map(Some))
+                        .enumerate()
+                        .map(|(ix, choice)| {
+                            let on = (editing || cropped) && self.crop_shape() == choice;
+                            let (label, tip) = match choice {
+                                None => (t("Free").to_string(), t("Any shape")),
+                                Some((w, h)) => (
+                                    format!("{w}:{h}"),
+                                    match (w, h) {
+                                        (16, 9) => t("Wide: YouTube, a screen"),
+                                        (9, 16) => t("Tall: Shorts, TikTok, Reels"),
+                                        (1, 1) => t("Square"),
+                                        _ => t("Portrait: a post in a feed"),
+                                    },
+                                ),
+                            };
+                            let button = Button::new(("crop-shape", ix))
+                                .outline()
+                                .xsmall()
+                                .flex_1()
+                                .px_0()
+                                .h(SHAPE_H)
+                                .accessibility_label(label.clone())
+                                .child(
+                                    v_flex()
+                                        .items_center()
+                                        .gap(space::XXS)
+                                        .child(shape_mark(choice, on, look))
+                                        .child(label),
+                                )
+                                .tooltip(tip)
+                                .disabled(!self.can_edit())
+                                .selected(on)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.set_crop_shape(choice, cx)
+                                }));
+                            pick_fill(("crop-shape-pick", ix), button, on, look)
+                        }),
+                ),
+            )
+            .children(editing.then(|| {
+                let hint = t("Drag the frame to move it, its edges to resize it. Esc closes it.");
+                enter(note(hint, look), "crop-hint", cx.reduce_motion())
+            }))
+            .children(
+                (editing || cropped)
+                    .then(|| self.crop_pixels())
+                    .flatten()
+                    .map(|size| {
+                        let line = div()
+                            .id("crop-size")
+                            .font_features(crate::fonts::tnum())
+                            .text_size(text::DETAIL)
+                            .text_color(look.c(|p| p.text_muted))
+                            .child(tf("Saved picture: {0}", &[&size]))
+                            .test_support();
+                        reveal(line, "crop-size-in", cx)
+                    }),
+            );
         section(
             "crop-section",
             Lucide::Crop,
             t("Crop"),
             Some(actions.into_any_element()),
+            body,
             look,
-        )
-        .child(
-            h_flex().gap(space::XS).children(
-                std::iter::once(None)
-                    .chain(edit::CROP_SHAPES.map(Some))
-                    .enumerate()
-                    .map(|(ix, choice)| {
-                        let on = (editing || cropped) && self.crop_shape() == choice;
-                        let (label, tip) = match choice {
-                            None => (t("Free").to_string(), t("Any shape")),
-                            Some((w, h)) => (
-                                format!("{w}:{h}"),
-                                match (w, h) {
-                                    (16, 9) => t("Wide: YouTube, a screen"),
-                                    (9, 16) => t("Tall: Shorts, TikTok, Reels"),
-                                    (1, 1) => t("Square"),
-                                    _ => t("Portrait: a post in a feed"),
-                                },
-                            ),
-                        };
-                        let button = Button::new(("crop-shape", ix))
-                            .outline()
-                            .xsmall()
-                            .flex_1()
-                            .px_0()
-                            .h(SHAPE_H)
-                            .accessibility_label(label.clone())
-                            .child(
-                                v_flex()
-                                    .items_center()
-                                    .gap(space::XXS)
-                                    .child(shape_mark(choice, on, look))
-                                    .child(label),
-                            )
-                            .tooltip(tip)
-                            .disabled(!self.can_edit())
-                            .selected(on)
-                            .on_click(
-                                cx.listener(move |this, _, _, cx| this.set_crop_shape(choice, cx)),
-                            );
-                        pick_fill(("crop-shape-pick", ix), button, on, look)
-                    }),
-            ),
-        )
-        .children(editing.then(|| {
-            let hint = t("Drag the frame to move it, its edges to resize it. Esc closes it.");
-            enter(note(hint, look), "crop-hint", cx.reduce_motion())
-        }))
-        .children(
-            (editing || cropped)
-                .then(|| self.crop_pixels())
-                .flatten()
-                .map(|size| {
-                    let line = div()
-                        .id("crop-size")
-                        .font_features(crate::fonts::tnum())
-                        .text_size(text::DETAIL)
-                        .text_color(look.c(|p| p.text_muted))
-                        .child(tf("Saved picture: {0}", &[&size]))
-                        .test_support();
-                    reveal(line, "crop-size-in", cx)
-                }),
         )
     }
 
@@ -1076,21 +1079,22 @@ impl Stage {
                 .disabled(!self.can_edit())
                 .on_click(cx.listener(|this, _, _, cx| this.add_censor(cx))),
         );
-        section(
-            "censor-section",
-            Lucide::EyeOff,
-            t("Censor"),
-            Some(actions.into_any_element()),
-            look,
-        )
-        .child(match self.render_censor_options(look, cx) {
+        let body = match self.render_censor_options(look, cx) {
             Some(options) => enter(
                 div().child(options),
                 "censor-options-in",
                 cx.reduce_motion(),
             ),
             None => note(t("Hide a name, a chat or a face."), look).into_any_element(),
-        })
+        };
+        section(
+            "censor-section",
+            Lucide::EyeOff,
+            t("Censor"),
+            Some(actions.into_any_element()),
+            body,
+            look,
+        )
     }
 
     /// The options of the picked censor box.
