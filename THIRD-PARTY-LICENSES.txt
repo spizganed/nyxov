@@ -10698,15 +10698,15 @@ SOFTWARE.
 MIT License (MIT)
 
 Used by:
-- nyxov-audio 0.3.3
-- nyxov-capture 0.3.3
-- nyxov-cli 0.3.3
-- nyxov-cloud 0.3.3
-- nyxov-core 0.3.3
-- nyxov-daemon 0.3.3
-- nyxov-encode 0.3.3
-- nyxov-kms 0.3.3
-- nyxov-ui 0.3.3
+- nyxov-audio 0.3.4
+- nyxov-capture 0.3.4
+- nyxov-cli 0.3.4
+- nyxov-cloud 0.3.4
+- nyxov-core 0.3.4
+- nyxov-daemon 0.3.4
+- nyxov-encode 0.3.4
+- nyxov-kms 0.3.4
+- nyxov-ui 0.3.4
 - accesskit 0.25.2
 - accesskit_atspi_common 0.21.2
 - accesskit_consumer 0.39.3
