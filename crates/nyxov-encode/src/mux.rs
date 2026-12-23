@@ -424,8 +424,10 @@ impl StreamWriter {
     /// Push the written bytes to the file, so a crash loses little. The
     /// muxer still holds the packets that wait for interleaving.
     pub fn flush(&mut self) {
-        // SAFETY: `pb` is the open output of this context, or null.
+        // SAFETY: `pb` is the open output of this context, or null. The null
+        // packet makes the Matroska muxer write its open cluster (up to 5 s).
         unsafe {
+            ff::ffi::av_write_frame(self.octx.as_mut_ptr(), std::ptr::null_mut());
             let pb = (*self.octx.as_mut_ptr()).pb;
             if !pb.is_null() {
                 ff::ffi::avio_flush(pb);

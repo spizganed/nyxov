@@ -45,8 +45,8 @@ const TAP_QUEUE: usize = 16_384;
 const POLL: Duration = Duration::from_millis(200);
 /// How often the writer checks that its buffer is still the live one.
 const ALIVE_CHECK: Duration = Duration::from_secs(1);
-/// How often written bytes go to disk.
-const FLUSH: Duration = Duration::from_secs(5);
+/// How often all packets go to the file. A crash loses about this much.
+const FLUSH: Duration = Duration::from_secs(1);
 
 /// The live pipeline buffer, `None` while no pipeline runs.
 pub type Live = Box<dyn Fn() -> Option<BufferHandle> + Send>;
@@ -865,6 +865,32 @@ mod tests {
         let mut params = vec![venc.stream_params().clone()];
         params.extend(aenc.iter().map(|e| e.stream_params().clone()));
         (out, params)
+    }
+
+    #[test]
+    fn a_crash_loses_only_what_came_after_the_last_flush() {
+        let dir = tempfile::tempdir().unwrap();
+        let (file, crashed) = (dir.path().join("a.mkv"), dir.path().join("b.mkv"));
+        let (packets, params) = live_packets();
+        let packets: Vec<_> = packets
+            .into_iter()
+            .filter(|p| p.1.stream_index < 3)
+            .collect();
+        let first = &packets.iter().find(|p| p.1.keyframe).unwrap().1;
+        let mut w =
+            StreamWriter::create_tagged(&file, &params[..3], Container::Mkv, first, &[]).unwrap();
+        for (_, p) in &packets {
+            w.write(p).unwrap();
+        }
+        w.flush();
+        std::fs::copy(&file, &crashed).unwrap();
+        for s in probe(&crashed) {
+            assert!(s.end > 2.7, "{:?} ends at {} of 3 s", s.title, s.end);
+        }
+        w.finish().unwrap();
+        for s in probe(&file) {
+            assert!(s.end > 2.9, "{:?} ends at {} of 3 s", s.title, s.end);
+        }
     }
 
     #[test]
