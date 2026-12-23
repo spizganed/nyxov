@@ -71,7 +71,7 @@
 <a class="btn" id="dl-win" href="#install-win"><svg class="ico" width="18" height="18" aria-hidden="true"><use href="#i-windows"/></svg><span>Download for Windows 11</span></a>
 </div>
 <p class="note"><a href="https://github.com/spizganed/nyxov/releases/latest" id="rel">Latest release</a> · AppImage, .deb, .rpm, Arch, Windows installer &amp; portable · <a href="https://ko-fi.com/spizganed">Support on Ko-fi</a></p>
-<div class="shot"><img src="library-oled.webp" width="1600" height="667" fetchpriority="high" decoding="async" alt="Nyxov game clip library showing saved clips sorted by game with search, filters and stars"></div>
+<div class="shot"><img src="library-oled.webp" width="1920" height="1080" fetchpriority="high" decoding="async" alt="Nyxov game clip library showing saved clips sorted by game with search, filters and stars"></div>
 <ul class="facts">
 <li><strong>Nothing in your game</strong>No DLL injection, no game hooks, no reading game memory. Uses PipeWire and Windows Graphics Capture.</li>
 <li><strong>4 to 5 % of one CPU core</strong>Hardware encoding on your graphics card. <a href="#benchmarks">See the numbers</a>.</li>
@@ -85,7 +85,7 @@
 <div class="row wide">
 <div class="txt"><h3>Cut it down to the good part</h3>
 <p>Trim the ends, split out the boring middle, crop in, slow it down. Blur a name or put a CENSORED tape over it. Undo takes back any edit or deleted clip.</p><p>If you only trim, the video is copied as it is wherever possible, so it does not lose quality. You can also save a frame as PNG or export a GIF.</p></div>
-<div class="pic"><img src="editor-oled.webp" width="1920" height="1200" loading="lazy" decoding="async" alt="Nyxov clip editor with video preview, timeline trim controls and separate volume sliders for game, voice, music and mic"></div>
+<div class="pic"><img src="editor-oled.webp" width="1920" height="1080" loading="lazy" decoding="async" alt="Nyxov clip editor with video preview, timeline trim controls and separate volume sliders for game, voice, music and mic"></div>
 </div>
 <div class="row">
 <div class="txt"><h3>Game down, friends up</h3>
@@ -100,7 +100,7 @@
 <div class="row wide">
 <div class="txt"><h3>Looks the way you like it</h3>
 <p>OLED black, dark or light, with your own accent colour. In 18 languages, with a short setup that picks good defaults for your graphics card.</p></div>
-<div class="pic"><img src="library-light.webp" width="1600" height="667" loading="lazy" decoding="async" alt="Nyxov game clip library in the light theme"></div>
+<div class="pic"><img src="library-light.webp" width="1920" height="1080" loading="lazy" decoding="async" alt="Nyxov game clip library in the light theme"></div>
 </div>
 <div class="more">
 <h3>Also in there</h3>
@@ -251,10 +251,12 @@ makepkg -si</code></pre></div>
 
 <section id="why"><div class="wrap">
 <h2>Why Nyxov exists</h2>
-<p class="sub">Saving the last minute is a small job. Nyxov keeps it local, offline and free on both Linux and Windows 11.</p>
+<p class="sub">Saving the last minute is a small job. It should not take a gigabyte of memory, eight processes and an account.</p>
 <div class="why">
-<div class="them"><h3>Common trade-offs</h3>
+<div class="them"><h3>What others take for it</h3>
 <ul>
+<li><strong>A gigabyte of memory, just waiting</strong>In the tray, SteelSeries GG held 1213 MB in 7 processes and Medal 1165 MB in 8. With its window open, GG went to 1790 MB, and Medal used half a CPU core.</li>
+<li><strong>Connections you did not ask for</strong>Medal talked to 81 internet addresses while we played, SteelSeries GG to 7, the NVIDIA App to 6. The NVIDIA App also wrote about 190 MB to the drive every minute.</li>
 <li><strong>An account before the first clip</strong><a href="https://medal.tv/auto-clipping">Medal</a> requires sign-in before recording. The <a href="https://steelseries.com/blog/how-to-record-your-screen-desktop-862">SteelSeries guide</a> starts with a login too.</li>
 <li><strong>Ads, watermarks and paid tiers</strong>Free Medal <a href="https://support.medal.tv/support/solutions/articles/48001218475-medal-premium-faq">shows ads and adds a watermark</a>. Downloading without it requires watching an ad or paying, and <a href="https://support.medal.tv/support/solutions/articles/48001157616-how-to-choose-your-recording-method">uploading desktop clips is paid</a>.</li>
 <li><strong>Clips in AI training policies</strong>Medal’s <a href="https://medal.tv/privacy">privacy policy</a> covers training AI models with clips, unless you opt out in the settings.</li>
@@ -262,12 +264,15 @@ makepkg -si</code></pre></div>
 </ul></div>
 <div class="us"><h3>What Nyxov does instead</h3>
 <ul>
+<li><strong>One small process</strong>364 MB, 5 % of one CPU core and no internet address in the same test. Close the window and only the recorder stays.</li>
 <li><strong>Everything is free</strong>No account, ads, watermark or paid tier. The code is open under MIT, so you can check.</li>
 <li><strong>Your clips stay on disk</strong>They are normal MP4 or MKV files. Nothing is uploaded until you press the button.</li>
 <li><strong>Linux and Windows, equally</strong>Wayland and X11, five tested desktops, 18 languages. AMD and Intel support is built in and waits for testers.</li>
-<li><strong>Measured changes</strong>If a change does not measure better, it goes out again. We also <a href="https://github.com/spizganed/nyxov/blob/main/docs/OPTIMIZATIONS.md#tried-and-dropped">list what failed</a>.</li>
+<li><strong>Light without cutting features</strong>Editor, audio tracks, censor, Shrink and sharing are all in. Each part is measured, and what does not help goes out again: <a href="https://github.com/spizganed/nyxov/blob/main/docs/OPTIMIZATIONS.md#tried-and-dropped">the list</a>.</li>
+<li><strong>Built in the open</strong>Every idea and bug report is <a href="https://github.com/spizganed/nyxov/issues">public</a>, and gets a public answer.</li>
 </ul></div>
 </div>
+<p class="fine">Measured on 2026-12-22 in Counter-Strike 2 on Windows 11 (RTX 2060), 3 passes each, Nyxov as a pre-release of 0.3. <a href="compare.html#windows-bench">All numbers</a>, also those where others win.</p>
 </div></section>
 </main>
 

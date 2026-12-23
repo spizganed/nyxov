@@ -36,6 +36,8 @@ It stays out of your game: no injection, no hooks.
 
 Saving the last minute is a small job. Most apps that do it want a lot in return.
 
+- **A gigabyte of memory, just waiting in the tray.** We measured SteelSeries GG at 1213 MB in 7 processes and Medal at 1165 MB in 8. Nyxov: 364 MB in one.
+- **Connections you did not ask for.** During the same game Medal talked to 81 internet addresses, SteelSeries GG to 7, the NVIDIA App to 6. Nyxov: none.
 - **An account before the first clip.** [Medal](https://medal.tv/auto-clipping) records nothing until you sign in, and the [SteelSeries guide](https://steelseries.com/blog/how-to-record-your-screen-desktop-862) starts with a login too.
 - **Paying to get rid of things.** Free Medal [shows ads and adds a watermark](https://support.medal.tv/support/solutions/articles/48001218475-medal-premium-faq). To download your own clip without it, you watch an ad or pay. Recording your desktop is free, [uploading that clip is not](https://support.medal.tv/support/solutions/articles/48001157616-how-to-choose-your-recording-method).
 - **Your clips as AI training data.** Medal's [privacy policy](https://medal.tv/privacy) covers that, unless you opt out.
@@ -43,7 +45,7 @@ Saving the last minute is a small job. Most apps that do it want a lot in return
 
 So Nyxov has no account, no ads, no watermark and no paid tier. Clips are normal files on your disk, and Linux and Windows get the same care.
 
-It is also as light as we can make it. We use the newest tools and each system's own way to capture, keep the video on the graphics card, and measure what we change. What does not help goes out again, and we [write that down too](docs/OPTIMIZATIONS.md#tried-and-dropped). When we [compare with OBS](#benchmarks), it is the same PC, the same game and the same settings, and a tie is called a tie.
+It is also as light as we can make it, without leaving features out. We use the newest tools and each system's own way to capture, keep the video on the graphics card, and measure what we change. What does not help goes out again, and we [write that down too](docs/OPTIMIZATIONS.md#tried-and-dropped). When we [compare with OBS](#benchmarks), it is the same PC, the same game and the same settings, and a tie is called a tie.
 
 ## Install
 
@@ -184,6 +186,7 @@ Stop Nyxov, delete the AppImage, then these files:
 
 - **Found a bug?** Settings > System & About > **Copy report**, then paste it into an [issue](https://github.com/spizganed/nyxov/issues). It hides your home path and user name.
 - **Have an AMD or Intel card?** A report from you helps the most right now.
+- **Have an idea?** [Tell us](https://github.com/spizganed/nyxov/issues/new/choose). Every idea is public and gets an answer.
 - **Want to code?** Start with [contributing](CONTRIBUTING.md), [how it works](docs/TECH.md), [building](docs/BUILD.md) and the [architecture](docs/ARCHITECTURE.md). Ideas to make it faster: [help wanted](docs/OPTIMIZATIONS.md#help-wanted).
 - **Security problem?** See [SECURITY.md](SECURITY.md).
 - **Like it?** [Ko-fi](https://ko-fi.com/spizganed) keeps it going. Nyxov stays free either way.
