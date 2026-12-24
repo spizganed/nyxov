@@ -58,12 +58,12 @@ Type: files; Name: "{autoprograms}\Revry.lnk"
 Type: files; Name: "{autodesktop}\Revry.lnk"
 
 [Files]
-; Windows can start the recorder at login while the setup copies: stop it
-; again right before each program file, or the file is in use.
-Source: "{#StageDir}\nyxov-ui.exe"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: KillNyxov
-Source: "{#StageDir}\nyxov-daemon.exe"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: KillNyxov
-Source: "{#StageDir}\nyxov.exe"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: KillNyxov
-Source: "{#StageDir}\*.dll"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: KillNyxov
+; The recorder goes last: Windows can start it at login while the setup
+; copies, and it would hold the DLLs (see MoveAside).
+Source: "{#StageDir}\*.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StageDir}\nyxov.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StageDir}\nyxov-ui.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StageDir}\nyxov-daemon.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\FFmpeg-LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\FFmpeg-SOURCE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion recursesubdirs
@@ -168,6 +168,45 @@ begin
     RegWriteExpandStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', NewPath);
 end;
 
+var
+  MovedAside: Boolean;
+
+// Rename the old programs, which also works while they run. So nothing can
+// start them again (Windows at login, a click) while the setup copies.
+procedure MoveAside(const Name: String);
+var
+  Path: String;
+begin
+  Path := ExpandConstant('{app}\') + Name;
+  if FileExists(Path) then
+  begin
+    DeleteFile(Path + '.old');
+    RenameFile(Path, Path + '.old');
+    MovedAside := True;
+  end;
+end;
+
+// Delete a renamed program, or put it back when the setup did not finish.
+procedure ClearAside(const Name: String);
+var
+  Path: String;
+begin
+  Path := ExpandConstant('{app}\') + Name;
+  if FileExists(Path) then
+    DeleteFile(Path + '.old')
+  else
+    RenameFile(Path + '.old', Path);
+end;
+
+procedure DeinitializeSetup;
+begin
+  if MovedAside then
+  begin
+    ClearAside('nyxov-daemon.exe');
+    ClearAside('nyxov-ui.exe');
+  end;
+end;
+
 procedure KillNyxov;
 var
   ResultCode: Integer;
@@ -176,7 +215,7 @@ begin
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM nyxov-ui.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
 
-procedure StopNyxovProcesses;
+procedure StopNyxovProcesses(const Installing: Boolean);
 var
   ResultCode: Integer;
   NyxovExe: String;
@@ -190,6 +229,11 @@ begin
     if not Exec(NyxovExe, 'quit', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
       Sleep(1500);
   end;
+  if Installing then
+  begin
+    MoveAside('nyxov-daemon.exe');
+    MoveAside('nyxov-ui.exe');
+  end;
   KillNyxov;
   Sleep(200);
 end;
@@ -201,7 +245,7 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
-  StopNyxovProcesses;
+  StopNyxovProcesses(True);
   Result := '';
 end;
 
@@ -342,7 +386,7 @@ var
   Clips: String;
 begin
   if CurUninstallStep = usUninstall then
-    StopNyxovProcesses;
+    StopNyxovProcesses(False);
 
   if CurUninstallStep = usPostUninstall then
   begin
