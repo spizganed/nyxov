@@ -65,7 +65,7 @@ Set an age, a total size, or both. Nyxov first shows how many clips would go. Fr
 
 60 seconds by default. Change **Replay length** in Settings > Capture & Video: 15 seconds to 5 minutes with one click, or your own value up to 1 hour.
 
-A longer replay uses more memory: about 190 MB per minute at 25 Mbit/s. With constant quality (the default) the size depends on the game. With a fixed bitrate the setting shows an estimate.
+A longer replay uses more memory: about 190 MB per minute at 25 Mbit/s. On NVIDIA the video stays under a limit: 25 Mbit/s at 1080p and 60 FPS, more at a higher resolution or frame rate. Calm scenes need less. With a fixed bitrate the setting shows an estimate.
 
 Nyxov keeps up to 2 GB of the replay in RAM and moves the older part to your drive (tested on Linux and Windows). It leaves 5 GB of the drive free; with less than that, the replay stays in RAM. If the full length does not fit, the setting shows how much the replay holds. A shorter replay, such as the default 60 seconds, writes nothing to the drive.
 
@@ -366,9 +366,13 @@ Which one should you pick in Settings?
 
 In Counter-Strike 2 on Linux, the CPU encoder used 93 % of one core against 5 %. It cost fewer FPS there (-5.6 % against -9.1 %), because the graphics card was the limit. Other games can differ. If your games slow down, switch back to Auto.
 
-### Why constant quality instead of a fixed bitrate?
+### Why not a fixed bitrate?
 
-A fixed bitrate starves fast scenes and wastes data on calm ones. Nyxov gives every frame the same quality setting instead. The NVIDIA default is QP 20, the lightest setting of the two I compared that kept fireworks and fast snow clean. The price is that clip sizes vary, and Shrink solves that when you share.
+A fixed bitrate wastes data on calm scenes. On NVIDIA, Nyxov aims for a quality instead and stops at a limit: 25 Mbit/s at 1080p and 60 FPS, 35 at 120 FPS, 38 at 1440p and 60 FPS. Only the hardest scenes, such as fireworks, reach it. Then the picture gets a little softer and the file does not grow.
+
+AMD and Intel cards use constant quality without a limit for now.
+
+To change it, open Settings > Capture & Video. **Quality** moves the quality and the limit together. Under **Advanced video settings**, CBR gives a fixed bitrate and CQP gives constant quality without a limit.
 
 ### Why keep the replay in RAM as encoded video?
 

@@ -269,21 +269,20 @@ pub fn nvenc_options(
             // Without maxrate, NVENC caps at ~16 Mbit/s. With `cq` FFmpeg
             // ignores the bit rate, so a set bit rate wins.
             let quality = rec.target_quality.or(rec.cqp_value).unwrap_or(DEFAULT_QP);
-            let peak = |factor: u32| format!("{}{AT_1080P60}", peak_kbps(quality) * factor);
+            let peak = format!("{}{AT_1080P60}", peak_kbps(quality));
             match (rc, bitrate(rec)) {
                 (_, Some(b)) => o.push(("b", b)),
-                (RateControl::Cbr, None) => o.push(("b", peak(1))),
+                (RateControl::Cbr, None) => o.push(("b", peak)),
                 (_, None) => {
-                    // The scale of AV1 is 0 to 63 (0: automatic). We take it
-                    // as even steps over the quantizer index, as OBS does.
+                    // AV1 has its own scale, 0 to 63. Tests on RTX 40 need 6
+                    // to 7 more there than HEVC for the same picture.
                     let cq = match codec {
-                        Codec::Av1 => u32::from(AV1_QINDEX[quality.min(51) as usize] / 4).max(1),
+                        Codec::Av1 => (quality + 6).min(63),
                         Codec::H264 | Codec::Hevc => quality,
                     };
                     o.push(("cq", cq.to_string()));
                     o.push(("b", "0".into()));
-                    o.push(("maxrate", peak(1)));
-                    o.push(("bufsize", peak(2)));
+                    o.push(("maxrate", peak));
                 }
             }
             // Constant QP disables multipass, so only VBR and CBR set it.
@@ -736,19 +735,16 @@ mod tests {
         assert_eq!(get(&o, "cq"), Some("22"));
         assert_eq!(get(&o, "b"), Some("0"));
         assert_eq!(get(&o, "maxrate"), Some("25000@1080p60"));
-        let rates = |w, h, fps| {
+        let peak = |w, h, fps| {
             let o = scale_rates(&o, w, h, fps);
-            (
-                get(&o, "maxrate").unwrap().to_string(),
-                get(&o, "bufsize").unwrap().to_string(),
-            )
+            get(&o, "maxrate").unwrap().to_string()
         };
-        assert_eq!(rates(1920, 1080, 60), ("25000k".into(), "50000k".into()));
-        assert_eq!(rates(1920, 1080, 120).0, "35355k");
-        assert_eq!(rates(2560, 1440, 60).0, "38490k");
+        assert_eq!(peak(1920, 1080, 60), "25000k");
+        assert_eq!(peak(1920, 1080, 120), "35355k");
+        assert_eq!(peak(2560, 1440, 60), "38490k");
         assert_eq!(get(&o, "multipass"), Some("qres"));
         assert_eq!(get(&o, "qp"), None);
-        for (q, cq) in [(20, "11"), (0, "1"), (51, "63")] {
+        for (q, cq) in [(22, "28"), (0, "6"), (51, "57")] {
             p.recommended.target_quality = Some(q);
             let o = nvenc_options(&p.recommended, Codec::Av1, 2).unwrap();
             assert_eq!(get(&o, "cq"), Some(cq));
