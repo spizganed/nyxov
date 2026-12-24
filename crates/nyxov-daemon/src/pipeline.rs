@@ -618,6 +618,62 @@ mod tests {
         assert_eq!(indices(&mut other), [2].into());
     }
 
+    /// The time (µs after the first `All` packet) where each audio stream
+    /// starts, for an app whose first sound comes after `delay_ms`.
+    fn app_track_start(delay_ms: u64) -> i64 {
+        let open = |i, t: &Track| AudioEncoder::open_live(128_000, i, t.title()).unwrap();
+        let all = open(1, &Track::All);
+        let buffer = Arc::new(ReplayBuffer::new(10, 0));
+        let h = BufferHandle::new(
+            Arc::clone(&buffer),
+            vec![None, Some(all.stream_params().clone())],
+        );
+        // The buffer starts at a video keyframe.
+        buffer.push(EncodedPacket {
+            stream_index: 0,
+            data: Arc::from(vec![0u8; 4]),
+            pts: 0,
+            dts: 0,
+            duration: 16_666,
+            keyframe: true,
+        });
+        let flags = Flags::default();
+        let (tx, rx) = std::sync::mpsc::sync_channel(64);
+        std::thread::scope(|s| {
+            let (h, flags) = (&h, &flags);
+            s.spawn(move || {
+                let opts = AudioOpts {
+                    bitrate: 128_000,
+                    dynamic: true,
+                    mic_noise_suppression: false,
+                };
+                audio_loop(&rx, &[Track::All], vec![(Track::All, all)], opts, h, flags);
+            });
+            std::thread::sleep(Duration::from_millis(delay_ms));
+            tx.send(AudioChunk {
+                node_id: 7,
+                track: Track::App("Game".into()),
+                pts_ns: nyxov_audio::monotonic_ns(),
+                samples: vec![0.1; 1920 * 5],
+            })
+            .unwrap();
+            std::thread::sleep(Duration::from_millis(500));
+            flags.stop.store(true, Ordering::Relaxed);
+        });
+        let packets = buffer.snapshot().packets;
+        let (all, app) = (pts_of(&packets, 1), pts_of(&packets, 2));
+        // One packet for each 20 ms, no gap and no double.
+        assert!(app.windows(2).all(|w| w[1] - w[0] == 20_000), "{app:?}");
+        app[0] - all[0]
+    }
+
+    #[test]
+    fn an_app_that_plays_at_the_start_has_no_late_track() {
+        assert_eq!(app_track_start(100), 0);
+        // Later apps still start at their first sound.
+        assert!(app_track_start(700) >= 680_000);
+    }
+
     #[test]
     fn audio_track_pts_stay_gapless_over_silence_and_reopen() {
         let mut t = AudioTrack::new(Track::Mic, AudioEncoder::open(128_000, 1, "t").ok());

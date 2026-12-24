@@ -69,6 +69,11 @@ const SILENCE_SETTLE_BLOCKS: u32 = 5;
 /// when the app plays again.
 const AUDIO_IDLE_CLOSE: Duration = Duration::from_secs(5 * 60);
 
+/// A dynamic track that starts this early gets silence from the start of the
+/// other tracks: the capture needs about 80 ms to find an app that plays
+/// already, and some editors ignore the start time of a track.
+const FILL_START_NS: i64 = 500_000_000;
+
 /// One audio track and its encoder. Every block gives one packet, so the
 /// track has no gaps: a player that plays the packets back to back stays
 /// in sync with the video.
@@ -172,8 +177,8 @@ pub(super) fn audio_loop(
     handle: &BufferHandle,
     flags: &Flags,
 ) {
-    let mut mixer =
-        Mixer::new(tracks, nyxov_audio::monotonic_ns(), MIX_LATENCY_NS).with_dynamic(opts.dynamic);
+    let origin = nyxov_audio::monotonic_ns();
+    let mut mixer = Mixer::new(tracks, origin, MIX_LATENCY_NS).with_dynamic(opts.dynamic);
     let mut denoiser = opts
         .mic_noise_suppression
         .then(nyxov_audio::MicDenoiser::new);
@@ -212,8 +217,23 @@ pub(super) fn audio_loop(
             };
             // A dynamic track opens its encoder (again) on sound.
             if audible && outs[ix].enc.is_none() {
+                let first = !stream_of.contains_key(&block.track);
                 match open_dynamic(handle, &mut stream_of, &block.track, opts.bitrate) {
-                    Ok(enc) => outs[ix].enc = Some(enc),
+                    Ok(enc) => {
+                        outs[ix].enc = Some(enc);
+                        if first && block.pts_ns - origin <= FILL_START_NS {
+                            let silence = vec![0.0; block.samples.len()];
+                            for pts in
+                                (origin..block.pts_ns).step_by(nyxov_audio::BLOCK_NS as usize)
+                            {
+                                match outs[ix].encode(pts, &silence) {
+                                    Ok(p) => p.into_iter().for_each(|p| handle.buffer.push(p)),
+                                    Err(e) => err_log
+                                        .log(|n| log::warn!("audio: encode: {e} (+{n} more)")),
+                                }
+                            }
+                        }
+                    }
                     Err(e) => err_log.log(|n| {
                         log::warn!(
                             "audio: open track '{}': {e} (+{n} more)",
