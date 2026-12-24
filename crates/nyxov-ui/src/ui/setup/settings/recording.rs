@@ -814,7 +814,7 @@ impl Setup {
             .into_any_element(),
             setting_row(
                 (Lucide::SlidersHorizontal, t("Quality mode (rate control)")),
-                Some(t("CQP keeps quality steady. VBR and CBR keep size steady.").into()),
+                Some(t("VBR aims for a quality and stops at a limit. CBR keeps the size steady. CQP has no limit.").into()),
                 rc_control,
                 look,
             )
