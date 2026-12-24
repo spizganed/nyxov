@@ -5,7 +5,7 @@ What does not work yet in the current version, and what you can do about it. Fou
 ## Hardware and systems
 
 - **AMD and Intel GPUs are not tested yet.** I only have an NVIDIA RTX 2060. PCs with two GPUs, such as many laptops, are not tested yet either. If Nyxov records on the wrong GPU, pick the right one under **Encoder** in Settings > Capture & Video.
-- **AV1 hardware encoding is not tested yet.** It needs an RTX 40, RX 7000 or Intel Arc GPU.
+- **AV1 is tested on one card only.** One user recorded Black Desert with an RTX 5070 on Windows 11 (1080p at 60 and 120 fps, version 0.3.4). I checked the clip and the log: no lost frames. AV1 on RTX 40, RX 7000 and newer, and Intel Arc is not tested yet, and neither is AV1 on Linux.
 - **AMD on Linux, HEVC at 1080p with Mesa older than 26.2:** some players may show 8 extra lines at the bottom of a clip (read from the driver source, not seen on hardware). Pick H.264 or update Mesa.
 - **Intel on Windows: each frame goes through the CPU** before Quick Sync encodes it (read from the source, not tested yet). It works, but costs more CPU than on NVIDIA.
 - **Only some desktops are tested.** Those are KDE Plasma, GNOME, Hyprland, sway and Cinnamon (X11) on CachyOS with NVIDIA, and GNOME on Ubuntu 24.04 and 26.04 in a virtual machine.

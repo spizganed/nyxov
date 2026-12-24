@@ -130,7 +130,7 @@ One PC (Ryzen 5 5600X, RTX 2060, 1080p). Windows: a pre-release build of Nyxov 0
 
 | | Tested | Not tested yet |
 | --- | --- | --- |
-| **Graphics card** | NVIDIA RTX 2060 | other NVIDIA cards, AMD, Intel, PCs with two cards, AV1 |
+| **Graphics card** | NVIDIA RTX 2060. RTX 5070 with AV1 on Windows (one user) | other NVIDIA cards, AMD, Intel, PCs with two cards |
 | **Windows** | Windows 11 | Windows 10 |
 | **Linux desktop** | KDE Plasma, GNOME, Hyprland, sway, Cinnamon | all others |
 
