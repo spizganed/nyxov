@@ -110,6 +110,8 @@ chmod +x nyxov-x86_64.AppImage
 ./nyxov-x86_64.AppImage
 ```
 
+To copy clips, it needs `wl-clipboard` (Wayland) or `xclip` (X11) from your distribution.
+
 Or make it executable and double-click it in your file manager.
 
 - Opening the app starts the background recorder (the daemon).
@@ -335,6 +337,6 @@ Only for tarball installs and troubleshooting. The Windows installer, `.deb`, `.
 
 You need no FFmpeg package: it is bundled (`libavcodec-nyxov.so.63` and friends). These system libraries are still needed:
 
-- **Debian, Ubuntu:** `libpipewire-0.3-0t64` (`libpipewire-0.3-0` on Debian 12), `libasound2t64`, `libxkbcommon0`, `libxkbcommon-x11-0`, `libxcb1`, `libva2`, `libva-drm2`, `libdrm2`, `zlib1g`, `libfontconfig1`, `libfreetype6`, `libwayland-client0`, `xdg-desktop-portal`
-- **Fedora:** `pipewire-libs`, `alsa-lib`, `libva`, `libdrm`, `libxkbcommon`, `libxkbcommon-x11`, `libxcb`, `libwayland-client`, `fontconfig`, `freetype`, `xdg-desktop-portal`
-- **Arch, CachyOS, EndeavourOS:** `pipewire`, `libva`, `libxkbcommon`, `libxkbcommon-x11`, `xdg-desktop-portal`
+- **Debian, Ubuntu:** `wl-clipboard` or `xclip`, `libpipewire-0.3-0t64` (`libpipewire-0.3-0` on Debian 12), `libasound2t64`, `libxkbcommon0`, `libxkbcommon-x11-0`, `libxcb1`, `libva2`, `libva-drm2`, `libdrm2`, `zlib1g`, `libfontconfig1`, `libfreetype6`, `libwayland-client0`, `xdg-desktop-portal`
+- **Fedora:** `wl-clipboard` or `xclip`, `pipewire-libs`, `alsa-lib`, `libva`, `libdrm`, `libxkbcommon`, `libxkbcommon-x11`, `libxcb`, `libwayland-client`, `fontconfig`, `freetype`, `xdg-desktop-portal`
+- **Arch, CachyOS, EndeavourOS:** `wl-clipboard` or `xclip`, `pipewire`, `libva`, `libxkbcommon`, `libxkbcommon-x11`, `xdg-desktop-portal`

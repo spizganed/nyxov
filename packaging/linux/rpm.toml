@@ -53,3 +53,6 @@ freetype = "*"
 vulkan-loader = "*"
 libglvnd-egl = "*"
 xdg-desktop-portal = "*"
+# Copy a clip file: the first on Wayland, the second on X11.
+wl-clipboard = "*"
+xclip = "*"

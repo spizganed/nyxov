@@ -44,6 +44,9 @@ depends = [
   "libvulkan1",
   "libegl1",
   "xdg-desktop-portal",
+  # Copy a clip file: the first on Wayland, the second on X11.
+  "wl-clipboard",
+  "xclip",
 ]
 section = "video"
 # The portal reads the app ID from the desktop file name.
