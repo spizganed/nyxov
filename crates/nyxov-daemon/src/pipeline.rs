@@ -70,7 +70,7 @@ use crate::monitor::MonitorSelect;
 /// Frames that wait for the encoder. More frames are dropped. On Windows the
 /// encoder stands still for up to ~100 ms while other apps open and close
 /// windows. The capture makes the textures only when the queue fills.
-/// Raise `POOL_MAX` in nyxov-capture with it.
+/// Raise `POOL_MAX` and `TEXTURES_MAX` in nyxov-capture with it.
 const VIDEO_QUEUE: usize = if cfg!(windows) { 8 } else { 3 };
 /// Audio chunks that wait for the mixer.
 const AUDIO_QUEUE: usize = 256;

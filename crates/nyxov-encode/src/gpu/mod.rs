@@ -7,8 +7,9 @@
 //! - AMD and Intel ([`vaapi`]): the DMA-BUF becomes an FFmpeg DRM PRIME
 //!   frame. A filter graph maps it to VA-API (`hwmap`) and converts it to
 //!   NV12 (`scale_vaapi`). Not tested on hardware.
-//! - Windows NVIDIA and AMD ([`d3d11`]): D3D11 textures of the capture are
-//!   copied on the GPU into FFmpeg D3D11 BGRA frames for NVENC or AMF.
+//! - Windows NVIDIA and AMD ([`d3d11`]): NVENC reads the D3D11 textures of
+//!   the capture. For AMF, or to scale, they are copied on the GPU into
+//!   FFmpeg D3D11 BGRA frames.
 //!   AMF on AMD is not tested on hardware.
 //!
 //! Both importers load their libraries at run time (`dlopen` through

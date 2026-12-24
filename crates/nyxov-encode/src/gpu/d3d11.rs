@@ -1,7 +1,8 @@
-//! Windows: D3D11 textures from the DXGI capture go to NVENC with no CPU
-//! copy. Each texture is copied on the GPU into a frame of an FFmpeg D3D11
-//! frames context on the device of the capture. NVENC reads those frames
-//! and converts BGRA to YUV itself.
+//! Windows: D3D11 textures from the capture go to the encoder with no CPU
+//! copy. NVENC reads the capture texture itself and converts BGRA to YUV.
+//! The texture goes back to the capture when NVENC is done with it. For AMF
+//! each texture is copied on the GPU into a frame of an FFmpeg D3D11 frames
+//! context on the device of the capture.
 //!
 //! The first texture sets the size of the frames. A texture of another size
 //! (a game changes the display mode) goes through the D3D11 video processor,
@@ -12,7 +13,7 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::mem::ManuallyDrop;
 
-use ffmpeg_next::ffi;
+use ffmpeg_next::{ffi, frame};
 use nyxov_core::Vendor;
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct3D11::{
@@ -63,6 +64,23 @@ struct Frames {
     size: (u32, u32),
     /// Only while the capture textures have another size.
     scaler: Option<Scaler>,
+}
+
+/// Capture textures that the encoder may read without a copy. NVENC keeps
+/// each one registered until the encoder closes (FFmpeg has room for 64).
+/// The capture reuses 16, so only a capture that goes wrong gets here.
+const MAX_DIRECT: usize = 32;
+
+/// Drops the texture list of [`Frames::keep`].
+unsafe extern "C" fn free_kept(ctx: *mut ffi::AVHWFramesContext) {
+    // SAFETY: `Frames::open` made the list, and FFmpeg calls this once.
+    drop(unsafe { Box::from_raw((*ctx).user_opaque.cast::<Vec<ID3D11Texture2D>>()) });
+}
+
+/// Gives a capture texture back when the last frame with it is gone.
+unsafe extern "C" fn release_hold(opaque: *mut c_void, _data: *mut u8) {
+    // SAFETY: `Frames::wrap` made the box, and FFmpeg calls this once.
+    drop(unsafe { Box::from_raw(opaque.cast::<Box<dyn Send>>()) });
 }
 
 /// Input views that a [`Scaler`] keeps. The capture has 6 textures.
@@ -225,6 +243,8 @@ impl Frames {
             // as FFmpeg's `ddagrab` makes them for NVENC.
             (*(*fc).hwctx.cast::<FramesHwctx>()).bind_flags =
                 (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32;
+            (*fc).user_opaque = Box::into_raw(Box::<Vec<ID3D11Texture2D>>::default()).cast();
+            (*fc).free = Some(free_kept);
             av_check(
                 ffi::av_hwframe_ctx_init(frames.as_ptr()),
                 "av_hwframe_ctx_init d3d11",
@@ -238,6 +258,67 @@ impl Frames {
                 scaler: None,
             })
         }
+    }
+
+    /// Keeps `texture` alive as long as the frames context, so longer than
+    /// the encoder. NVENC knows a texture by its address: a new one at the
+    /// address of a freed one would pass for the old one. `false`: the list
+    /// is full.
+    fn keep(&mut self, texture: &ID3D11Texture2D) -> bool {
+        // SAFETY: `open` put the list there. Only this function uses it
+        // while the frames context lives.
+        let kept = unsafe {
+            let fc = (*self.frames.as_ptr())
+                .data
+                .cast::<ffi::AVHWFramesContext>();
+            &mut *(*fc).user_opaque.cast::<Vec<ID3D11Texture2D>>()
+        };
+        if kept.contains(texture) {
+            return true;
+        }
+        if kept.len() >= MAX_DIRECT {
+            return false;
+        }
+        kept.push(texture.clone());
+        log::debug!("D3D11 frames: NVENC reads capture texture {}", kept.len());
+        true
+    }
+
+    /// An encoder frame that is `texture` itself, no copy. `hold` drops with
+    /// the last reference to the frame. [`Frames::keep`] has the texture.
+    fn wrap(
+        &self,
+        texture: &ID3D11Texture2D,
+        hold: Box<dyn Send>,
+    ) -> Result<frame::Video, ImportError> {
+        let frames = self.frames.new_ref()?;
+        let mut out = frame::Video::empty();
+        let opaque = Box::into_raw(Box::new(hold));
+        // SAFETY: the fields are those of FFmpeg's own D3D11 frames. The
+        // frame references the frames context, which keeps the texture.
+        // `release_hold` frees `opaque` once.
+        unsafe {
+            let buf = ffi::av_buffer_create(
+                texture.as_raw().cast(),
+                0,
+                Some(release_hold),
+                opaque.cast(),
+                ffi::AV_BUFFER_FLAG_READONLY,
+            );
+            if buf.is_null() {
+                drop(Box::from_raw(opaque));
+                return err("av_buffer_create: out of memory");
+            }
+            let raw = out.as_mut_ptr();
+            (*raw).buf[0] = buf;
+            // `data[1]` is the array slice: 0, as in the empty frame.
+            (*raw).data[0] = texture.as_raw().cast();
+            (*raw).width = self.size.0 as i32;
+            (*raw).height = self.size.1 as i32;
+            (*raw).format = ffi::AVPixelFormat::AV_PIX_FMT_D3D11 as i32;
+            (*raw).hw_frames_ctx = frames.into_raw();
+        }
+        Ok(out)
     }
 }
 
@@ -279,7 +360,7 @@ fn on_render_gpu(device: &ID3D11Device) -> bool {
     same
 }
 
-/// Copies D3D11 capture textures into BGRA encoder frames on the GPU.
+/// Makes BGRA encoder frames of D3D11 capture textures.
 pub struct Importer {
     frames: Option<Frames>,
     /// The last device checked by [`on_render_gpu`] and its answer.
@@ -321,12 +402,14 @@ impl Importer {
         self.backend
     }
 
-    /// A new frame with a copy of `texture` (BGRA8) and the time `pts_ns`.
-    /// The copy is queued on the device of the texture when this returns,
-    /// so the capture may write the texture again.
+    /// A new frame with the picture of `texture` (BGRA8) and the time
+    /// `pts_ns`. The capture may write the texture again when `hold` drops:
+    /// with the frame when NVENC reads the texture itself, else here, after
+    /// the copy is queued on the device of the texture.
     pub fn import_d3d11(
         &mut self,
         texture: &ID3D11Texture2D,
+        hold: Box<dyn Send>,
         pts_ns: i64,
     ) -> Result<GpuFrame, ImportError> {
         let mut desc = D3D11_TEXTURE2D_DESC::default();
@@ -378,6 +461,14 @@ impl Importer {
                 f.size.1
             );
             f.scaler = Some(s);
+        }
+        // AMF and a scaled picture need the copy.
+        if self.backend == Backend::Nvenc && f.scaler.is_none() && f.keep(texture) {
+            return Ok(GpuFrame {
+                frame: f.wrap(texture, hold)?,
+                backend: self.backend,
+                pts_ns,
+            });
         }
         let mut frame = hw_frame(&f.frames)?;
         // SAFETY: a D3D11 frame holds its texture in `data[0]` and the

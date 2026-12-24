@@ -319,7 +319,6 @@ fn run_loop(
         if s.closed.load(Ordering::Relaxed) {
             log::warn!("wgc: capture item closed (display disconnect or mode switch); reopening");
             latest = None;
-            textures = TexturePool::default();
             staging = None;
             let mut reopened = None;
             let mut attempt = 1;
@@ -374,7 +373,6 @@ fn run_loop(
                             );
                             latest = None;
                             s = n;
-                            textures = TexturePool::default();
                             staging = None;
                             continue;
                         }
