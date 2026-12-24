@@ -80,6 +80,8 @@ pub struct DoctorReport {
     pub vaapi_driver: Option<String>,
     /// Linux only: NVIDIA driver lines (report and warnings). Empty when the module is absent.
     pub nvidia: Vec<String>,
+    /// Linux only: a slow PCIe link and errors of the GPU in the kernel log.
+    pub gpu_health: Vec<String>,
     /// Linux only: the check tag and the state of `direct_capture`.
     pub direct_capture: Option<(&'static str, String)>,
 }
@@ -114,6 +116,11 @@ impl DoctorReport {
         for line in &self.nvidia {
             if let Some(warn) = line.strip_prefix("Warning: ") {
                 items.push(("FIX", warn.to_string()));
+            }
+        }
+        for line in &self.gpu_health {
+            if let Some(warn) = line.strip_prefix("Warning: ") {
+                items.push(("WARN", warn.to_string()));
             }
         }
         if self
@@ -231,7 +238,7 @@ impl DoctorReport {
         if let Some(ref v) = self.vaapi_driver {
             let _ = writeln!(out, "VA-API driver: {v}");
         }
-        for line in &self.nvidia {
+        for line in self.nvidia.iter().chain(&self.gpu_health) {
             let _ = writeln!(out, "{line}");
         }
         if let Some(ref pw) = self.pipewire_version {
@@ -347,6 +354,28 @@ fn collect() -> DoctorReport {
         ));
         lines
     };
+    #[cfg(target_os = "windows")]
+    let gpu_health = Vec::new();
+    #[cfg(not(target_os = "windows"))]
+    let gpu_health = {
+        let mut lines = pcie_link_lines(Path::new("/sys/class/drm"), &gpu_entries);
+        // `-k` would show only this boot, and a lost GPU ends in a reboot.
+        let log = run_cmd(
+            "journalctl",
+            &[
+                "-q",
+                "--no-pager",
+                "-o",
+                "short-iso",
+                "--since=-7d",
+                "-g",
+                GPU_ERRORS,
+                "_TRANSPORT=kernel",
+            ],
+        );
+        lines.extend(gpu_error_lines(&log.unwrap_or_default()));
+        lines
+    };
 
     #[cfg(target_os = "windows")]
     let (pipewire_version, portal_screencast, portal_global_shortcuts) = (None, None, None);
@@ -411,6 +440,7 @@ fn collect() -> DoctorReport {
         daemon_status,
         vaapi_driver,
         nvidia,
+        gpu_health,
         direct_capture,
     }
 }
@@ -643,6 +673,98 @@ fn query_info() -> Option<DaemonInfo> {
         Ok(Response::Info(info)) => Some(info),
         _ => None,
     }
+}
+
+/// A GPU whose PCIe link has fewer lanes than the card and its slot can do.
+/// Checks each link up to the CPU: AMD and Intel cards have a bridge of their
+/// own, and the link of the slot is above it.
+#[cfg(any(not(target_os = "windows"), test))]
+fn pcie_link_lines(drm_root: &Path, gpus: &[GpuEntry]) -> Vec<String> {
+    let lanes = |dev: &Path, file: &str| -> Option<u32> {
+        let text = std::fs::read_to_string(dev.join(file)).ok()?;
+        text.trim().parse().ok().filter(|n| (1..=32).contains(n))
+    };
+    let mut out = Vec::new();
+    for g in gpus {
+        let Ok(dev) = std::fs::canonicalize(drm_root.join(&g.card).join("device")) else {
+            continue;
+        };
+        let slow = dev
+            .ancestors()
+            .zip(dev.ancestors().skip(1))
+            .find_map(|(d, port)| {
+                let now = lanes(d, "current_link_width")?;
+                let max = lanes(d, "max_link_width")?.min(lanes(port, "max_link_width")?);
+                (now < max).then_some((now, max))
+            });
+        if let Some((now, max)) = slow {
+            out.push(format!(
+                "Warning: {} uses {now} of {max} PCIe lanes. On a desktop PC the card may sit loose: switch the PC off, unplug it and reseat the card. On some laptops this is normal.",
+                g.card
+            ));
+        }
+    }
+    out
+}
+
+/// What [`gpu_error_lines`] looks for in the kernel log.
+#[cfg(not(target_os = "windows"))]
+const GPU_ERRORS: &str = "NVRM: Xid|amdgpu.*GPU reset begin";
+
+/// GPU errors of `journalctl -o short-iso`. Only the date and the error code
+/// go out: the lines have the name of the PC.
+#[cfg(any(not(target_os = "windows"), test))]
+fn gpu_error_lines(log: &str) -> Vec<String> {
+    // (error, how often, last date). Xid 79 is not one of many: it is a warning.
+    let mut found: Vec<(String, u32, &str)> = Vec::new();
+    let mut lost = None;
+    for line in log.lines() {
+        let date = line.get(..10).unwrap_or_default();
+        let error = if line.contains("GPU reset begin") {
+            "amdgpu reset".to_string()
+        } else {
+            // "NVRM: Xid (PCI:0000:26:00): 79, GPU has fallen off the bus."
+            let code = line
+                .split_once("NVRM: Xid (")
+                .and_then(|(_, r)| r.split_once("): "))
+                .map(|(_, r)| {
+                    r.chars()
+                        .take_while(char::is_ascii_digit)
+                        .collect::<String>()
+                });
+            match code {
+                Some(c) if !c.is_empty() => format!("Xid {c}"),
+                _ => continue,
+            }
+        };
+        if error == "Xid 79" {
+            lost = Some(date);
+        }
+        match found.iter_mut().find(|(e, ..)| *e == error) {
+            Some((_, n, last)) => {
+                *n += 1;
+                *last = date;
+            }
+            None => found.push((error, 1, date)),
+        }
+    }
+    let mut out = Vec::new();
+    if let Some(date) = lost {
+        out.push(format!(
+            "Warning: the PC lost the connection to the graphics card on {date} (NVIDIA Xid 79). Check that the card and its power plugs sit tight. Heat, the power supply or a failing card can cause it too."
+        ));
+    }
+    if !found.is_empty() {
+        let list: Vec<String> = found
+            .iter()
+            .map(|(e, n, last)| format!("{e} ({n}x, last {last})"))
+            .collect();
+        out.push(format!(
+            "GPU errors in the last 7 days: {}",
+            list.join(", ")
+        ));
+    }
+    out
 }
 
 #[cfg(any(not(target_os = "windows"), test))]
@@ -1631,7 +1753,7 @@ fn test_header() -> String {
     if let Some(v) = &report.vaapi_driver {
         let _ = writeln!(out, "VA-API driver: {v}");
     }
-    for line in &report.nvidia {
+    for line in report.nvidia.iter().chain(&report.gpu_health) {
         let _ = writeln!(out, "{line}");
     }
     let _ = writeln!(out, "FFmpeg: {}", report.ffmpeg_version);
@@ -1969,6 +2091,69 @@ mod tests {
             },
             driver: None,
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_gpu_with_missing_pcie_lanes_is_a_warning() {
+        let dir = tempfile::tempdir().unwrap();
+        let entry = |card: &str| GpuEntry {
+            card: card.into(),
+            ..gpu_entry(0x10de)
+        };
+        // Each hop: (lanes now, lanes at most), from the CPU to the card.
+        let lines = |card: &str, hops: &[(&str, &str)]| {
+            let mut dev = dir.path().join(card).join("pci0000:00");
+            for (i, (now, max)) in hops.iter().enumerate() {
+                dev = dev.join(format!("0000:0{i}:00.0"));
+                std::fs::create_dir_all(&dev).unwrap();
+                std::fs::write(dev.join("current_link_width"), format!("{now}\n")).unwrap();
+                std::fs::write(dev.join("max_link_width"), format!("{max}\n")).unwrap();
+            }
+            let drm = dir.path().join("drm").join(card);
+            std::fs::create_dir_all(&drm).unwrap();
+            std::os::unix::fs::symlink(&dev, drm.join("device")).unwrap();
+            pcie_link_lines(&dir.path().join("drm"), &[entry(card)])
+        };
+        let loose = lines("card0", &[("4", "16"), ("4", "16")]);
+        assert!(loose[0].starts_with("Warning: card0 uses 4 of 16 PCIe lanes."));
+        assert!(lines("card1", &[("16", "16"), ("16", "16")]).is_empty());
+        // The slot has 4 lanes: nothing is loose.
+        assert!(lines("card2", &[("4", "4"), ("4", "16")]).is_empty());
+        // AMD: the card talks to its own bridge with all lanes, the slot is above.
+        let amd = lines(
+            "card3",
+            &[("8", "16"), ("8", "16"), ("16", "16"), ("16", "16")],
+        );
+        assert!(amd[0].contains("8 of 16"));
+        // Asleep: the driver of a laptop GPU reports nonsense.
+        assert!(lines("card4", &[("0", "16"), ("63", "63")]).is_empty());
+        assert!(pcie_link_lines(dir.path(), &[entry("card9")]).is_empty());
+    }
+
+    #[test]
+    fn gpu_errors_of_the_kernel_log() {
+        assert!(gpu_error_lines("").is_empty());
+        let log = "\
+2026-12-20T10:00:00+01:00 mypc kernel: NVRM: Xid (PCI:0000:26:00): 31, pid=1, name=game
+2026-12-22T10:00:00+01:00 mypc kernel: NVRM: Xid (PCI:0000:26:00): 31, pid=1, name=game
+2026-12-23T10:00:00+01:00 mypc kernel: amdgpu 0000:03:00.0: amdgpu: GPU reset begin!";
+        assert_eq!(
+            gpu_error_lines(log),
+            [
+                "GPU errors in the last 7 days: Xid 31 (2x, last 2026-12-22), amdgpu reset (1x, last 2026-12-23)"
+            ]
+        );
+        let lost = gpu_error_lines(
+            "2026-12-24T15:05:14+01:00 mypc kernel: NVRM: Xid (PCI:0000:26:00): 79, GPU has fallen off the bus.",
+        );
+        assert!(
+            lost[0].starts_with(
+                "Warning: the PC lost the connection to the graphics card on 2026-12-24"
+            )
+        );
+        assert_eq!(lost.len(), 2);
+        assert!(!lost.concat().contains("mypc"));
     }
 
     #[test]
@@ -2341,6 +2526,7 @@ mod tests {
             daemon_status: "not running".into(),
             vaapi_driver: None,
             nvidia: Vec::new(),
+            gpu_health: Vec::new(),
             direct_capture: None,
         };
         let text = report.format_paste_ready();
@@ -2431,6 +2617,7 @@ mod tests {
             daemon_status: "not running".into(),
             vaapi_driver: None,
             nvidia: Vec::new(),
+            gpu_health: Vec::new(),
             direct_capture: None,
         };
         let text = report.format_paste_ready();
