@@ -1,7 +1,7 @@
 //! The clip folder, shared by the app and `nyxov tui`.
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// File extensions of the clips that the lists show.
 pub const EXTENSIONS: [&str; 4] = ["mkv", "mp4", "webm", "mov"];
@@ -12,6 +12,34 @@ pub struct ClipFile {
     pub path: PathBuf,
     pub bytes: u64,
     pub modified: SystemTime,
+}
+
+/// Largest size of a cached thumbnail in pixels.
+pub const THUMB_PX: (u32, u32) = (384, 216);
+
+/// Cache file of a clip in the thumbnail folder `dir`. The app writes the
+/// PNG, the length (`.dur`, microseconds) and the game (`.game`). A changed
+/// file (size or time) or a new thumbnail size gets a new name.
+pub fn cache_path(dir: &Path, clip: &Path, bytes: u64, modified: SystemTime) -> PathBuf {
+    let nanos = modified
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let mut key = fnv(&bytes.to_le_bytes(), path_hash(clip));
+    key = fnv(&nanos.to_le_bytes(), key);
+    key = fnv(&THUMB_PX.0.to_le_bytes(), key);
+    dir.join(format!("{key:016x}.png"))
+}
+
+/// FNV-1a hash of a path. Stable across runs (unlike `DefaultHasher`).
+pub fn path_hash(path: &Path) -> u64 {
+    fnv(path.as_os_str().as_encoded_bytes(), 0xcbf2_9ce4_8422_2325)
+}
+
+/// FNV-1a over `bytes`, from `seed`.
+pub fn fnv(bytes: &[u8], seed: u64) -> u64 {
+    bytes.iter().fold(seed, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
+    })
 }
 
 /// List the clips in `dir` and in its subfolders one level down (the game

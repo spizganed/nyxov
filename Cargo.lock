@@ -5328,6 +5328,7 @@ dependencies = [
  "libc",
  "nyxov-core",
  "nyxov-kms",
+ "png",
  "ratatui",
  "tempfile",
 ]

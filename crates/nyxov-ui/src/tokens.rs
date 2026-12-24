@@ -416,7 +416,7 @@ pub mod size {
     pub const WINDOW_H: Pixels = px(805.);
     /// Thumbnail file size in pixels: 16:9, sharp on a card of up to 21 rem
     /// at 1x.
-    pub const THUMB_PX: (u32, u32) = (384, 216);
+    pub const THUMB_PX: (u32, u32) = nyxov_core::clips::THUMB_PX;
     /// Body of the Trim tab of the editor deck.
     pub const DECK_BODY: Rems = rems(10.5);
     /// Time ruler above the timeline strip.

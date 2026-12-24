@@ -46,25 +46,7 @@ pub fn is_listed(clips: &[Clip], clip: &Clip) -> bool {
         || clips.iter().any(same)
 }
 
-/// FNV-1a hash of a path. Stable across runs (unlike `DefaultHasher`).
-pub fn path_hash(path: &Path) -> u64 {
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStrExt;
-        fnv(path.as_os_str().as_bytes(), 0xcbf2_9ce4_8422_2325)
-    }
-    #[cfg(not(unix))]
-    {
-        fnv(path.as_os_str().as_encoded_bytes(), 0xcbf2_9ce4_8422_2325)
-    }
-}
-
-/// FNV-1a over `bytes`, from `seed`.
-pub fn fnv(bytes: &[u8], seed: u64) -> u64 {
-    bytes.iter().fold(seed, |hash, byte| {
-        (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
-    })
-}
+pub use nyxov_core::clips::path_hash;
 
 /// Why a scan failed.
 #[derive(Debug)]

@@ -4,9 +4,9 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::Duration;
 
-use crate::library::{Clip, fnv, path_hash};
+use crate::library::Clip;
 use crate::media;
 use crate::tokens::size::THUMB_PX;
 
@@ -68,34 +68,14 @@ pub struct ClipMeta {
     pub thumb: Result<PathBuf, String>,
 }
 
-/// Cache folder: `%LOCALAPPDATA%\nyxov\thumbs` on Windows,
-/// `$XDG_CACHE_HOME/nyxov/thumbs` (else `$HOME/.cache/nyxov/thumbs`) on Unix.
+/// Cache folder, below the one of Nyxov.
 pub fn cache_dir() -> PathBuf {
-    #[cfg(target_os = "windows")]
-    let base = std::env::var_os("LOCALAPPDATA")
-        .filter(|d| !d.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    #[cfg(not(target_os = "windows"))]
-    let base = std::env::var_os("XDG_CACHE_HOME")
-        .filter(|d| !d.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
-        .unwrap_or_else(std::env::temp_dir);
-    base.join("nyxov").join("thumbs")
+    nyxov_core::config::cache_dir().join("thumbs")
 }
 
-/// Cache file of a clip. A changed file (size or time) or a new thumbnail
-/// size gets a new name.
+/// Cache file of a clip: see `nyxov_core::clips::cache_path`.
 pub fn cache_path(dir: &Path, clip: &Clip) -> PathBuf {
-    let nanos = clip
-        .modified
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let mut key = fnv(&clip.bytes.to_le_bytes(), path_hash(&clip.path));
-    key = fnv(&nanos.to_le_bytes(), key);
-    key = fnv(&THUMB_PX.0.to_le_bytes(), key);
-    dir.join(format!("{key:016x}.png"))
+    nyxov_core::clips::cache_path(dir, &clip.path, clip.bytes, clip.modified)
 }
 
 /// Cache files of the timeline strip of a clip: `strip/<key>_<n>.png`,

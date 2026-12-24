@@ -5,6 +5,7 @@
 //! reads the keys, one asks for the status and reads the clip folder, and
 //! each action has its own, so a marker does not wait for a clip save.
 
+use std::collections::HashMap;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -56,6 +57,9 @@ const WORDMARK: [&str; 3] = [
     "█ ▀▄█   █    ▄▀▄  █   █  █ █ ",
     "▀   ▀   ▀   ▀   ▀  ▀▀▀    ▀  ",
 ];
+/// A cell with the quarters of a mask: 1 top left, 2 top right, 4 bottom
+/// left. The other half of the masks are these with the colours swapped.
+const QUARTERS: [&str; 8] = [" ", "▘", "▝", "▀", "▖", "▌", "▞", "▛"];
 /// The red of the logo, and greys, from the 256 colours that every
 /// terminal of today has.
 const RED: Color = Color::Indexed(203);
@@ -70,6 +74,8 @@ const DETAILS_WIDTH: u16 = 110;
 /// What `x` shrinks a clip to: the Discord limit without Nitro.
 const DISCORD_MB: u32 = 20;
 
+/// How long the owl blinks.
+const BLINK: Duration = Duration::from_millis(180);
 /// Time between two status requests.
 const POLL: Duration = Duration::from_secs(1);
 /// The clip folder and the buffer length are read every this many polls.
@@ -83,6 +89,8 @@ enum Msg {
     Input(std::io::Result<Event>),
     Recorder(Recorder),
     Info(DaemonInfo),
+    /// The blink ends.
+    Blinked,
     /// How far a Shrink job is, in permille.
     Progress(u16),
     /// The save folder and its clips.
@@ -111,6 +119,49 @@ enum Action {
     Quit,
 }
 
+/// What the app cached about a clip.
+#[derive(Debug, Clone, Default)]
+struct Facts {
+    length: Option<Duration>,
+    game: Option<String>,
+}
+
+/// An RGB picture, 3 bytes for each pixel.
+struct Picture {
+    width: usize,
+    height: usize,
+    rgb: Vec<u8>,
+}
+
+impl Picture {
+    /// The mean colour of pixel `x`, `y` when the picture shrinks to
+    /// `width` by `height`.
+    fn average(&self, x: usize, y: usize, width: usize, height: usize) -> [i32; 3] {
+        let span = |i: usize, n: usize, of: usize| {
+            let from = i * of / n;
+            from..((i + 1) * of / n).max(from + 1)
+        };
+        let (mut sum, mut n) = ([0; 3], 0);
+        for py in span(y, height, self.height) {
+            for px in span(x, width, self.width) {
+                let at = (py * self.width + px) * 3;
+                for (sum, value) in sum.iter_mut().zip(&self.rgb[at..at + 3]) {
+                    *sum += i32::from(*value);
+                }
+                n += 1;
+            }
+        }
+        sum.map(|v| v / n)
+    }
+}
+
+/// The mean of the pixels in `mask` (0 when it has none).
+fn mean(four: &[[i32; 3]; 4], mask: usize) -> [i32; 3] {
+    let own = || (0..4).filter(move |i| mask >> i & 1 == 1).map(|i| four[i]);
+    let n = own().count().max(1) as i32;
+    [0, 1, 2].map(|c| own().map(|p| p[c]).sum::<i32>() / n)
+}
+
 struct App {
     recorder: Recorder,
     dir: PathBuf,
@@ -122,6 +173,14 @@ struct App {
     typing: bool,
     info: Option<DaemonInfo>,
     drawn: Instant,
+    /// What the app cached about the clips, and the picture of one.
+    thumbs: PathBuf,
+    facts: HashMap<PathBuf, Facts>,
+    picture: Option<(PathBuf, Picture)>,
+    /// The terminal shows 24 bit colours.
+    true_color: bool,
+    /// The owl blinks when a clip is saved.
+    blink: bool,
     selected: usize,
     /// First clip on the screen, and how many fit.
     top: usize,
@@ -180,8 +239,19 @@ fn main_loop(terminal: &mut DefaultTerminal) -> std::io::Result<()> {
                     Event::Resize(..) => true,
                     _ => false,
                 },
+                Msg::Blinked => {
+                    app.blink = false;
+                    true
+                }
                 Msg::Done(req, answer) => {
                     app.done(&req, answer);
+                    if app.blink {
+                        let tx = tx.clone();
+                        std::thread::spawn(move || {
+                            std::thread::sleep(BLINK);
+                            let _ = tx.send(Msg::Blinked);
+                        });
+                    }
                     // Show the new state and the new clip at once.
                     let _ = wake.send(());
                     true
@@ -371,6 +441,12 @@ impl App {
             typing: false,
             info: None,
             drawn: Instant::now(),
+            thumbs: nyxov_core::config::cache_dir().join("thumbs"),
+            facts: HashMap::new(),
+            picture: None,
+            true_color: cfg!(windows)
+                || std::env::var("COLORTERM").is_ok_and(|v| v == "truecolor" || v == "24bit"),
+            blink: false,
             selected: 0,
             top: 0,
             page: 1,
@@ -410,6 +486,8 @@ impl App {
             .flatten();
         self.dir = dir;
         self.clips = clips;
+        self.facts.clear();
+        self.picture = None;
         self.apply_filter(old);
     }
 
@@ -454,7 +532,10 @@ impl App {
             Ok(Response::Shrunk(path)) => {
                 self.say(format!("Ready for Discord: {}", file_name(&path)), false);
             }
-            Ok(Response::Clip(path)) => self.say(format!("Saved: {}", file_name(&path)), false),
+            Ok(Response::Clip(path)) => {
+                self.blink = true;
+                self.say(format!("Saved: {}", file_name(&path)), false);
+            }
             Ok(Response::Status(s)) if matches!(req, Request::Record(_)) => {
                 let note = match &s.recording_path {
                     _ if s.recording => "Recording started".into(),
@@ -713,10 +794,9 @@ impl App {
             Recorder::On(s, _) => s.recording || (s.buffering && !s.paused && !s.halted),
             _ => false,
         };
-        if !on {
-            return EYES_CLOSED
-                .map(|row| Line::styled(row, self.fg(DIM)))
-                .into();
+        if !on || self.blink {
+            let style = self.fg(if on { WHITE } else { DIM });
+            return EYES_CLOSED.map(|row| Line::styled(row, style)).into();
         }
         // The pupil blinks with the seconds of a recording.
         let lit = !matches!(&self.recorder, Recorder::On(s, _) if s.recording && s.recording_seconds % 2 == 1);
@@ -843,7 +923,10 @@ impl App {
                 .wrap(Wrap { trim: true }),
             inside(hint_area),
         );
-        let side = if area.width >= DETAILS_WIDTH { 40 } else { 0 };
+        let side = match area.width {
+            0..DETAILS_WIDTH => 0,
+            w => (w * 2 / 5).min(66),
+        };
         let [list, details] =
             Layout::horizontal([Constraint::Min(20), Constraint::Length(side)]).areas(body);
         self.list(frame, list);
@@ -888,6 +971,9 @@ impl App {
             return;
         }
         let width = usize::from(rows.width);
+        for ix in self.top..(self.top + self.page).min(self.shown.len()) {
+            self.learn(self.shown[ix]);
+        }
         let shown = self.shown.iter().enumerate().skip(self.top).take(self.page);
         let lines: Vec<Line> = shown
             .map(|(ix, &clip)| self.big_row(&self.clips[clip], width, ix == self.selected))
@@ -908,14 +994,81 @@ impl App {
         }
     }
 
-    /// Mark, name, game, age and size.
+    /// Read what the app cached about a clip. A clip that the app did not
+    /// show yet has nothing there, so it is asked again.
+    fn learn(&mut self, clip: usize) {
+        let clip = &self.clips[clip];
+        if self.facts.contains_key(&clip.path) {
+            return;
+        }
+        let file = clips::cache_path(&self.thumbs, &clip.path, clip.bytes, clip.modified);
+        let read = |ext| std::fs::read_to_string(file.with_extension(ext)).ok();
+        let Some(length) = read("dur") else { return };
+        let facts = Facts {
+            length: (length.trim().parse().ok())
+                .filter(|&us| us > 0)
+                .map(Duration::from_micros),
+            game: read("game").filter(|g| !g.is_empty()),
+        };
+        self.facts.insert(clip.path.clone(), facts);
+    }
+
+    /// The game: the tag of the clip, else its folder.
+    fn game_of(&self, clip: &ClipFile) -> String {
+        let tag = self.facts.get(&clip.path).and_then(|f| f.game.clone());
+        tag.unwrap_or_else(|| game(clip, &self.dir))
+    }
+
+    fn length_of(&self, clip: &ClipFile) -> String {
+        let length = self.facts.get(&clip.path).and_then(|f| f.length);
+        length.map(format_duration).unwrap_or_default()
+    }
+
+    /// `picture` as lines of text: each cell is a 2 by 2 block of pixels in
+    /// the two colours that fit it best.
+    fn picture_lines(&self, picture: &Picture, width: usize, rows: usize) -> Vec<Line<'static>> {
+        let color = |[r, g, b]: [i32; 3]| {
+            if self.true_color {
+                Color::Rgb(r as u8, g as u8, b as u8)
+            } else {
+                let step = |v: i32| (v * 5 + 127) / 255;
+                Color::Indexed((16 + 36 * step(r) + 6 * step(g) + step(b)) as u8)
+            }
+        };
+        let cell = |x: usize, y: usize| {
+            let four = [(0, 0), (1, 0), (0, 1), (1, 1)]
+                .map(|(dx, dy)| picture.average(2 * x + dx, 2 * y + dy, 2 * width, 2 * rows));
+            let (_, mask, fg, bg) = (0..8usize)
+                .map(|mask| {
+                    let (fg, bg) = (mean(&four, mask), mean(&four, !mask));
+                    let off = |i: usize| {
+                        let own = if mask >> i & 1 == 1 { fg } else { bg };
+                        (0..3).map(|c| (four[i][c] - own[c]).pow(2)).sum::<i32>()
+                    };
+                    ((0..4).map(off).sum::<i32>(), mask, fg, bg)
+                })
+                .min_by_key(|(off, ..)| *off)
+                .expect("eight masks");
+            Span::styled(QUARTERS[mask], Style::new().fg(color(fg)).bg(color(bg)))
+        };
+        (0..rows)
+            .map(|y| Line::from_iter((0..width).map(|x| cell(x, y))))
+            .collect()
+    }
+
+    /// Mark, name, game, length, age and size.
     fn big_row(&self, clip: &ClipFile, width: usize, selected: bool) -> Line<'static> {
-        let end = format!("{:>14} {:>9} ", age(clip.modified), format_size(clip.bytes));
-        let game = cut(&game(clip, &self.dir), 20);
-        let room = width.saturating_sub(2 + 22 + end.len());
+        let end = format!(
+            "{:>6} {:>11} {:>9} ",
+            self.length_of(clip),
+            age(clip.modified),
+            format_size(clip.bytes)
+        );
+        let game = cut(&self.game_of(clip), 18);
+        let room = width.saturating_sub(2 + 20 + end.len());
         let name = cut(&file_name(&clip.path), room);
         let fill = |text: &str, to: usize| " ".repeat(to.saturating_sub(Span::raw(text).width()));
-        let (pad, game_pad) = (fill(&name, room), fill(&game, 20));
+        let (pad, game_pad) = (fill(&name, room), fill(&game, 18));
         let style = if selected {
             Style::new().bold()
         } else {
@@ -934,21 +1087,49 @@ impl App {
         }
     }
 
-    fn details(&self, frame: &mut Frame, area: Rect) {
+    fn details(&mut self, frame: &mut Frame, area: Rect) {
         let block = self.block(Line::styled(" Selected ", self.fg(WHITE).bold()));
         let inner = block.inner(area);
         frame.render_widget(block, area);
-        let Some(clip) = self.current() else { return };
+        let Some(clip) = self.current().cloned() else {
+            return;
+        };
+        if self.picture.as_ref().is_none_or(|(p, _)| *p != clip.path) {
+            let file = clips::cache_path(&self.thumbs, &clip.path, clip.bytes, clip.modified);
+            self.picture = read_png(&file).map(|p| (clip.path.clone(), p));
+        }
         let label = |name: &'static str, value: String| {
             Line::from_iter([
                 Span::styled(format!(" {name:<8}"), self.fg(DIM)),
                 Span::raw(cut(&value, usize::from(inner.width).saturating_sub(10))),
             ])
         };
-        let mut lines = vec![label("Name", file_name(&clip.path))];
-        let game = game(clip, &self.dir);
+        let mut lines = Vec::new();
+        if let Some((_, p)) = self.picture.as_ref().filter(|_| self.color) {
+            // Two pixels in a cell, so a cell is about square on screen.
+            let (room, most) = (
+                usize::from(inner.width).saturating_sub(2),
+                usize::from(inner.height).saturating_sub(7),
+            );
+            let rows = (room * p.height / p.width / 2).min(most);
+            let width = (rows * 2 * p.width / p.height).min(room);
+            if rows >= 4 {
+                lines.extend(self.picture_lines(p, width, rows).into_iter().map(|mut l| {
+                    l.spans
+                        .insert(0, Span::raw(" ".repeat((room - width) / 2 + 1)));
+                    l
+                }));
+                lines.push(Line::raw(""));
+            }
+        }
+        lines.push(label("Name", file_name(&clip.path)));
+        let game = self.game_of(&clip);
         if !game.is_empty() {
-            lines.push(label("Folder", game));
+            lines.push(label("Game", game));
+        }
+        let length = self.length_of(&clip);
+        if !length.is_empty() {
+            lines.push(label("Length", length));
         }
         lines.push(label("Saved", date(clip.modified)));
         lines.push(label("Size", format_size(clip.bytes)));
@@ -1056,6 +1237,33 @@ fn held(s: &StatusInfo) -> u32 {
         0 => s.retained_seconds,
         n => n,
     }
+}
+
+/// The thumbnail that the app made. The file is ours, but it can be broken
+/// or cut off: then there is no picture.
+fn read_png(path: &Path) -> Option<Picture> {
+    let file = std::io::BufReader::new(std::fs::File::open(path).ok()?);
+    let mut decoder = png::Decoder::new(file);
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = decoder.read_info().ok()?;
+    let (width, height) = reader.info().size();
+    if width == 0 || height == 0 || width > 4096 || height > 4096 {
+        return None;
+    }
+    let mut data = vec![0; reader.output_buffer_size()?];
+    let info = reader.next_frame(&mut data).ok()?;
+    let step = match info.color_type {
+        png::ColorType::Rgb => 3,
+        png::ColorType::Rgba => 4,
+        _ => return None,
+    };
+    data.truncate(info.buffer_size());
+    let rgb = data.chunks_exact(step).flat_map(|p| [p[0], p[1], p[2]]);
+    Some(Picture {
+        width: width as usize,
+        height: height as usize,
+        rgb: rgb.collect(),
+    })
 }
 
 /// The folder of a clip below the save folder, which is the game.
@@ -1392,5 +1600,59 @@ mod tests {
         app.done(&req, Ok(Response::Shrunk("/clips/a 20 MB.mp4".into())));
         assert_eq!(app.note, "Ready for Discord: a 20 MB.mp4");
         assert!(press(&mut app, KeyCode::Char('x')).is_some());
+    }
+
+    #[test]
+    fn a_cached_thumbnail_shows_with_length_and_game() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = app(Recorder::On(status(), None), &["a.mkv", "b.mkv"]);
+        app.thumbs = dir.path().into();
+        app.true_color = true;
+        let clip = &app.clips[0];
+        let file = clips::cache_path(&app.thumbs, &clip.path, clip.bytes, clip.modified);
+        // Left half red, right half blue.
+        let mut encoder = png::Encoder::new(std::fs::File::create(&file).unwrap(), 32, 18);
+        encoder.set_color(png::ColorType::Rgb);
+        let data: Vec<u8> = (0..32 * 18)
+            .flat_map(|i| {
+                if i % 32 < 16 {
+                    [255, 0, 0]
+                } else {
+                    [0, 0, 255]
+                }
+            })
+            .collect();
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&data).unwrap();
+        writer.finish().unwrap();
+        std::fs::write(file.with_extension("dur"), "72000000").unwrap();
+        std::fs::write(file.with_extension("game"), "Deadlock").unwrap();
+
+        let mut terminal = Terminal::new(TestBackend::new(120, 34)).unwrap();
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        let cells = terminal.backend().buffer().content();
+        for color in [Color::Rgb(255, 0, 0), Color::Rgb(0, 0, 255)] {
+            assert!(cells.iter().filter(|c| c.bg == color).count() > 50);
+        }
+        let text = screen(&mut app, 120, 34).join("\n");
+        assert!(text.contains("Length  1:12") && text.contains("Game    Deadlock"));
+        // A broken file is no picture, and the text stays.
+        std::fs::write(&file, "no png").unwrap();
+        app.picture = None;
+        assert!(screen(&mut app, 120, 34).concat().contains("Length  1:12"));
+        assert!(app.picture.is_none());
+    }
+
+    #[test]
+    fn the_owl_blinks_when_a_clip_is_saved() {
+        let mut app = app(Recorder::On(status(), None), &[]);
+        app.done(&Request::Clip, Ok(Response::Clip("/clips/a.mkv".into())));
+        assert!(
+            screen(&mut app, 80, 24)
+                .concat()
+                .contains(EYES_CLOSED[3].trim())
+        );
+        app.blink = false;
+        assert!(screen(&mut app, 80, 24).concat().contains(EYES[1].trim()));
     }
 }
