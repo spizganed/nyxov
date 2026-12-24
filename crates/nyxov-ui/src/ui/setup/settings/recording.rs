@@ -751,14 +751,11 @@ impl Setup {
             },
         );
         let nvenc = matches!(vendor, Some(Vendor::Nvidia) | None);
-        let preset = self
-            .draft
-            .encode
-            .preset
-            .clone()
-            .or_else(|| profile.as_ref().and_then(|r| r.nvenc_preset.clone()));
+        let profile_preset = profile
+            .as_ref()
+            .and_then(|r| r.preset_at(self.draft.encode.fps.unwrap_or(r.fps)));
+        let preset = (self.draft.encode.preset.clone()).or_else(|| profile_preset.clone());
         let entity = cx.entity();
-        let profile_preset = profile.as_ref().and_then(|r| r.nvenc_preset.clone());
         let preset_control = segmented(
             "nvenc-preset",
             setup::NVENC_PRESETS

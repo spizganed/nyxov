@@ -66,6 +66,13 @@ impl Recommended {
     pub fn max_resolution_bounds(&self) -> Option<(u32, u32)> {
         parse_max_resolution(&self.max_resolution)
     }
+
+    /// The NVENC preset at `fps` when the user sets none: at most p3 above
+    /// 60 fps. It loads the encoder less than p5 at nearly the same quality.
+    pub fn preset_at(&self, fps: u32) -> Option<String> {
+        let p = self.nvenc_preset.as_deref()?;
+        Some(if fps > 60 { p.min("p3") } else { p }.into())
+    }
 }
 
 /// Parses a resolution cap label (such as `"1080p"`, `"1440p"`, `"4k"`) into
