@@ -35,7 +35,7 @@ How to read this page:
 ### Windows
 
 - **Windows.Graphics.Capture (WGC) by default, DXGI as the fallback.** CS2, 2 mirrored passes (2026-12-19): -8.6 % FPS with WGC, -15.7 % with DXGI. For comparison: OBS's automatic display capture starts with DXGI. It switches to WGC only when DXGI cannot see the monitor, or on a laptop on battery with two GPUs.
-- **D3D11 frames go to NVENC without a copy.** Before, the encode thread copied each 8 MB BGRA frame through the CPU, and every drop was `channel_full`. Now capture sends pooled D3D11 textures and the GPU copies them (commit 9b503a6). AMF gets the same textures (not tested yet). QSV, software encoding or a failed import use CPU frames. Effect: (no drop count in the commit).
+- **D3D11 frames go to NVENC without a copy.** Before, the encode thread copied each 8 MB BGRA frame through the CPU, and every drop was `channel_full`. Now NVENC reads the picture of Windows itself, with no copy on the GPU either. If the encoder falls behind, or after a change of the display mode, capture copies into its own textures. Effect: CS2 at 120 fps lost 8.0 instead of 10.7 % of its FPS, at 60 fps 5.5 instead of 7.6 % ([table](BENCHMARKS.md)). AMF copies the same picture once (not tested yet). QSV, software encoding or a failed import use CPU frames.
 
 ### Both
 
