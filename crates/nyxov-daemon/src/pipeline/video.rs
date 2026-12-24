@@ -397,7 +397,7 @@ impl VideoLoop<'_> {
         let held = if matches!(frame.data, FrameData::D3d11 { .. }) {
             let slot_pts = i64::try_from(self.pacer.slot_ns(slot)).unwrap_or(i64::MAX);
             let gpu = import_d3d11(
-                &frame,
+                frame,
                 slot_pts,
                 self.importer.as_mut(),
                 self.flags,
@@ -405,8 +405,6 @@ impl VideoLoop<'_> {
                 &mut self.err_log,
                 &mut self.import_streak,
             );
-            // The copy is queued: the texture goes back to the capture.
-            drop(frame);
             match gpu {
                 Some(g) => Held::Gpu(g),
                 None => return true,

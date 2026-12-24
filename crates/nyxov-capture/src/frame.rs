@@ -105,13 +105,14 @@ pub enum FrameData {
         cursor: Option<Cursor>,
     },
     /// GPU memory on Windows: a BGRA texture on the D3D11 device of the
-    /// capture. The consumer copies it on the same device.
+    /// capture. The consumer reads or copies it on the same device.
     #[cfg(windows)]
     D3d11 {
         texture: windows::Win32::Graphics::Direct3D11::ID3D11Texture2D,
         /// The texture goes back to the capture pool when the frame drops.
-        /// Drop the frame after the copy is queued on the device: the
-        /// capture writes the texture again only through the same device.
+        /// Drop it after the copy is queued on the device (the capture
+        /// writes the texture again only through the same device), or after
+        /// the encoder has read the texture.
         hold: BufferHold,
     },
 }

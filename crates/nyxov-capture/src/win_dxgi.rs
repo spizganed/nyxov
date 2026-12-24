@@ -8,8 +8,8 @@
 //! pointer (Desktop Duplication leaves it out). Two frame kinds:
 //! - CPU (default): a staging texture, copied into pooled `Arc<Vec<u8>>`
 //!   buffers.
-//! - GPU (`set_gpu_frames`): pooled D3D11 textures that the encoder copies
-//!   on the same device. Only the pointer rectangle goes through the CPU.
+//! - GPU (`set_gpu_frames`): pooled D3D11 textures that the encoder reads
+//!   or copies on the same device. Only the pointer rectangle goes through the CPU.
 //!
 //! Lock screen, UAC prompts, sleep, mode switches and session switches
 //! give `DXGI_ERROR_ACCESS_LOST`, `E_ACCESSDENIED`,
@@ -52,7 +52,7 @@ use crate::diagnostics::{BackendKind, CapturePath, Diagnostics};
 use crate::dxgi_util::{self, Cursor, PointerShape, is_device_lost, is_transient};
 use crate::frame::{BufferHold, CapturedFrame, FrameData, drm, monotonic_ns};
 use crate::pacer::FramePacer;
-use crate::pool::{POOL_MAX, pool_take};
+use crate::pool::{pool_take, texture_take};
 use crate::{CaptureError, ErrorSlot, report_error, take_error};
 
 const _: () = {
@@ -147,7 +147,7 @@ impl DxgiCapture {
     }
 
     /// `true`: send frames as D3D11 textures ([`FrameData::D3d11`]) that
-    /// the consumer copies on the GPU. `false`: CPU copies. The running
+    /// the consumer reads on the GPU. `false`: CPU copies. The running
     /// capture switches at the next frame.
     pub fn set_gpu_frames(&self, on: bool) {
         if self.gpu.swap(on, Ordering::Relaxed) != on {
@@ -525,11 +525,12 @@ pub(crate) fn cpu_frame(
 }
 
 /// Textures for GPU frames. A frame holds its texture until the consumer
-/// has queued its copy.
+/// has queued its copy, or until the encoder is done with it.
 #[derive(Default)]
 pub(crate) struct TexturePool {
-    size: (u32, u32),
-    textures: Vec<(ID3D11Texture2D, Arc<()>)>,
+    /// The device of the textures.
+    device: Option<ID3D11Device>,
+    textures: Vec<((u32, u32), ID3D11Texture2D, Arc<()>)>,
     /// Staging texture for the pointer rectangle, and its size.
     pointer: Option<(u32, u32, ID3D11Texture2D)>,
     pointer_buf: Vec<u8>,
@@ -542,25 +543,19 @@ impl TexturePool {
         device: &ID3D11Device,
         (w, h): (u32, u32),
     ) -> Result<Option<(ID3D11Texture2D, BufferHold)>, CaptureError> {
-        if self.size != (w, h) {
-            self.textures.clear();
-            self.size = (w, h);
+        if self.device.as_ref() != Some(device) {
+            *self = Self {
+                device: Some(device.clone()),
+                ..Self::default()
+            };
         }
-        let i = match self
-            .textures
-            .iter()
-            .position(|(_, a)| Arc::strong_count(a) == 1)
-        {
-            Some(i) => i,
-            None if self.textures.len() < POOL_MAX => {
-                self.textures
-                    .push((make_texture(device, w, h, true)?, Arc::new(())));
-                self.textures.len() - 1
-            }
-            None => return Ok(None),
-        };
-        let (t, a) = &self.textures[i];
-        Ok(Some((t.clone(), BufferHold::new(Box::new(Arc::clone(a))))))
+        let i = texture_take(&mut self.textures, (w, h), || {
+            make_texture(device, w, h, true)
+        })?;
+        Ok(i.map(|i| {
+            let (_, t, hold) = &self.textures[i];
+            (t.clone(), BufferHold::new(Box::new(Arc::clone(hold))))
+        }))
     }
 
     /// Draws the pointer into `tex`. Only the pointer rectangle goes to
@@ -779,7 +774,6 @@ fn run_loop(
                             );
                             dup = Some(n);
                             staging = None;
-                            textures = TexturePool::default();
                             cursor = Cursor::default();
                             dirty = false;
                             continue;
@@ -880,7 +874,6 @@ fn run_loop(
                     let prev = dup.take().map(|d| d.d3d);
                     spare = prev;
                     staging = None;
-                    textures = TexturePool::default();
                     cursor = Cursor::default();
                     dirty = false;
                     got_first = false;
@@ -911,7 +904,6 @@ fn run_loop(
                     prev
                 };
                 staging = None;
-                textures = TexturePool::default();
                 cursor = Cursor::default();
                 dirty = false;
                 got_first = false;

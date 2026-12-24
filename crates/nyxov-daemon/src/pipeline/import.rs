@@ -83,12 +83,12 @@ pub(super) fn open_direct(_: &PipelineSpec, _: u32) -> Option<(CaptureSource, Im
     None
 }
 
-/// Copies a D3D11 frame into an encoder frame with the time `pts_ns`. On a
+/// Makes an encoder frame of a D3D11 frame, with the time `pts_ns`. On a
 /// rejected texture, or after `TRANSIENT_FAILURES` failures in a row, the
 /// capture goes back to CPU frames.
 #[cfg(target_os = "windows")]
 pub(super) fn import_d3d11(
-    frame: &CapturedFrame,
+    frame: CapturedFrame,
     pts_ns: i64,
     importer: Option<&mut Importer>,
     flags: &Flags,
@@ -96,11 +96,11 @@ pub(super) fn import_d3d11(
     err_log: &mut RateLog,
     streak: &mut u32,
 ) -> Option<GpuFrame> {
-    let FrameData::D3d11 { texture, .. } = &frame.data else {
+    let FrameData::D3d11 { texture, hold } = frame.data else {
         return None;
     };
     let result = match importer {
-        Some(i) => i.import_d3d11(texture, pts_ns),
+        Some(i) => i.import_d3d11(&texture, Box::new(hold), pts_ns),
         None => Err(nyxov_encode::ImportError::rejected("no importer")),
     };
     match result {
