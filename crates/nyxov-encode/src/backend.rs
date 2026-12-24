@@ -300,6 +300,11 @@ pub fn nvenc_options(
     if let Some(v) = rec.temporal_aq {
         o.push(("temporal-aq", flag(v)));
     }
+    // The driver reserves as many pictures as the level allows: 16 for 1080p
+    // above 60 fps, 54 MB more video memory. 4 is what it takes at 60 fps.
+    if codec == Codec::H264 {
+        o.push(("dpb_size", "4".into()));
+    }
     o.push(("bf", b_frames.to_string()));
     // No output queue: each packet is fetched as soon as it is ready. The
     // default queue holds about one output buffer per surface (~80 MB at
