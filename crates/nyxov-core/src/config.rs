@@ -353,9 +353,6 @@ impl EncodeOverrides {
         if let Some(v) = self.fps {
             rec.fps = v;
         }
-        if self.preset.is_none() {
-            rec.nvenc_preset = rec.preset_at(rec.fps);
-        }
     }
 }
 
@@ -1759,8 +1756,8 @@ mod tests {
         assert!(!o.is_empty());
         o.apply(&mut rec);
         assert_eq!(
-            (rec.cqp_value, rec.fps, rec.target_quality),
-            (Some(18), 30, None)
+            (rec.target_quality, rec.fps, rec.cqp_value),
+            (Some(18), 30, Some(20))
         );
         let o = EncodeOverrides {
             rate_control: Some("vbr".into()),
@@ -1771,29 +1768,7 @@ mod tests {
         o.apply(&mut rec);
         assert_eq!(rec.target_quality, Some(20));
         assert_eq!(rec.average_bitrate, Some(40_000));
-        assert_eq!(rec.cqp_value, Some(18));
-    }
-
-    #[test]
-    fn the_preset_is_faster_above_60_fps_unless_the_user_sets_one() {
-        let preset = |fps, preset: Option<&str>| {
-            let mut rec = crate::ProfileSet::builtin()
-                .resolve(crate::Vendor::Nvidia, "ada", None)
-                .unwrap()
-                .recommended
-                .clone();
-            EncodeOverrides {
-                fps,
-                preset: preset.map(Into::into),
-                ..EncodeOverrides::default()
-            }
-            .apply(&mut rec);
-            rec.nvenc_preset.unwrap()
-        };
-        assert_eq!(preset(None, None), "p5");
-        assert_eq!(preset(Some(60), None), "p5");
-        assert_eq!(preset(Some(120), None), "p3");
-        assert_eq!(preset(Some(120), Some("p5")), "p5");
+        assert_eq!(rec.cqp_value, Some(20));
     }
 
     #[test]

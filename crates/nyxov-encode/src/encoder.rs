@@ -8,7 +8,7 @@ use ff::util::color;
 use ff::{Dictionary, Rational, codec, encoder, frame};
 use ffmpeg_next as ff;
 
-use crate::backend::{Backend, Candidate, Codec, EncoderOptions, level_option};
+use crate::backend::{Backend, Candidate, Codec, EncoderOptions, level_option, scale_rates};
 use crate::frame::{EncodedPacket, PixelFormat, TIME_BASE_DEN, VideoFrame};
 use crate::gpu::{self, BufRef, GpuFrame};
 use crate::mux::stream_parameters;
@@ -228,6 +228,7 @@ fn open_one(
         codec::Flags::GLOBAL_HEADER | codec::Flags::CLOSED_GOP | codec::Flags::LOOP_FILTER,
     );
     let mut dict = Dictionary::new();
+    let options = &scale_rates(options, width, height, fps);
     let level = level_option(c.encoder, options, width, height, f64::from(fps));
     for (k, v) in open_options(c.encoder, options).iter().chain(&level) {
         dict.set(k, v);

@@ -269,10 +269,10 @@ const QUALITY_SMALLEST: u32 = 10;
 /// The quality value when no profile is known (the encoder default QP).
 pub const DEFAULT_QUALITY: u32 = 22;
 
-/// The quality value of a profile: its CQP value, else its VBR target.
+/// The quality value of a profile.
 pub fn base_quality(profile: Option<&GpuProfile>) -> u32 {
     profile
-        .and_then(|p| p.recommended.cqp_value.or(p.recommended.target_quality))
+        .and_then(|p| p.recommended.quality())
         .unwrap_or(DEFAULT_QUALITY)
 }
 
@@ -521,10 +521,7 @@ pub fn codec_label(codec: &str) -> &str {
 pub fn profile_summary(p: &GpuProfile) -> String {
     let r = &p.recommended;
     let rc = r.rate_control.to_ascii_uppercase();
-    let quality = r
-        .cqp_value
-        .or(r.target_quality)
-        .map_or(String::new(), |q| format!(" {q}"));
+    let quality = r.quality().map_or(String::new(), |q| format!(" {q}"));
     let codec = codec_label(&r.codec);
     crate::i18n::tf(
         "{0} · {1}{2} · {3} fps · {4} s buffer",
@@ -960,6 +957,6 @@ mod tests {
             .iter()
             .find(|p| p.architecture.generation == "turing")
             .unwrap();
-        assert_eq!(profile_summary(p), "HEVC · CQP 20 · 60 fps · 60 s buffer");
+        assert_eq!(profile_summary(p), "HEVC · VBR 22 · 60 fps · 60 s buffer");
     }
 }

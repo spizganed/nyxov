@@ -67,11 +67,13 @@ impl Recommended {
         parse_max_resolution(&self.max_resolution)
     }
 
-    /// The NVENC preset at `fps` when the user sets none: at most p3 above
-    /// 60 fps. It loads the encoder less than p5 at nearly the same quality.
-    pub fn preset_at(&self, fps: u32) -> Option<String> {
-        let p = self.nvenc_preset.as_deref()?;
-        Some(if fps > 60 { p.min("p3") } else { p }.into())
+    /// The quality value that `rate_control` uses.
+    pub fn quality(&self) -> Option<u32> {
+        if self.rate_control == "cqp" {
+            self.cqp_value
+        } else {
+            self.target_quality.or(self.cqp_value)
+        }
     }
 }
 

@@ -11,9 +11,13 @@ pci_id_overrides = []
 
 [recommended]
 codec = "h264"
-rate_control = "cqp"
+# A quality target with a ceiling: 25 Mbit/s at 1080p60, more for a larger
+# picture or frame rate (`nyxov_encode::backend::peak_kbps`).
+rate_control = "vbr"
+target_quality = 22
+# For rate_control = "cqp" in the user config.
 cqp_value = 20
-nvenc_preset = "p4"
+nvenc_preset = "p3"
 two_pass = "disabled"
 spatial_aq = false
 temporal_aq = false

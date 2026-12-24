@@ -9,11 +9,14 @@ pci_id_overrides = []
 
 [recommended]
 codec = "hevc"
-# NVENC constant QP disables multiPass. For two_pass = "quarter_res",
-# use rate_control = "vbr", target_quality = 20, average_bitrate = 0.
-rate_control = "cqp"
+# A quality target with a ceiling: 25 Mbit/s at 1080p60, more for a larger
+# picture or frame rate (`nyxov_encode::backend::peak_kbps`).
+rate_control = "vbr"
+target_quality = 22
+# For rate_control = "cqp" in the user config.
 cqp_value = 20
-nvenc_preset = "p5"
+# A third less encoder load than p5, at most 0.4 VMAF lower on Turing.
+nvenc_preset = "p3"
 two_pass = "disabled"
 # Off: +1.6 % FPS in CS2, and 4 to 34 % less bit rate for the same VMAF
 # (docs/BENCHMARKS.md, "Capture and encode").

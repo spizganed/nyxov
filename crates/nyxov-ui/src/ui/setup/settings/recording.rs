@@ -623,7 +623,7 @@ impl Setup {
     pub(in crate::ui::setup) fn profile_num(&self, num: Num) -> Option<u32> {
         let r = self.recommended().map(|p| &p.recommended);
         match num {
-            Num::Quality => r.and_then(|r| r.cqp_value.or(r.target_quality)),
+            Num::Quality => r.and_then(|r| r.quality()),
             Num::Bitrate => r.and_then(|r| r.average_bitrate).filter(|b| *b > 0),
             Num::BFrames => r.map(|r| r.b_frames).or(Some(2)),
             Num::Gop => r.map(|r| r.keyframe_interval_sec).or(Some(2)),
@@ -751,9 +751,7 @@ impl Setup {
             },
         );
         let nvenc = matches!(vendor, Some(Vendor::Nvidia) | None);
-        let profile_preset = profile
-            .as_ref()
-            .and_then(|r| r.preset_at(self.draft.encode.fps.unwrap_or(r.fps)));
+        let profile_preset = profile.as_ref().and_then(|r| r.nvenc_preset.clone());
         let preset = (self.draft.encode.preset.clone()).or_else(|| profile_preset.clone());
         let entity = cx.entity();
         let preset_control = segmented(
@@ -826,9 +824,7 @@ impl Setup {
                 "QP",
                 tf(
                     "Lower is better quality. Profile: {0}.",
-                    &[&profile_value(
-                        r.and_then(|r| r.cqp_value.or(r.target_quality)),
-                    )],
+                    &[&profile_value(r.and_then(|r| r.quality()))],
                 ),
                 None,
                 look,

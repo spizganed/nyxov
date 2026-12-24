@@ -195,6 +195,44 @@ fn flag(v: bool) -> String {
     if v { "1" } else { "0" }.to_string()
 }
 
+/// The quality value that gets `PEAK_KBPS`.
+const PEAK_QUALITY: u32 = 22;
+/// The ceiling at 1080p60. Of six test scenes only the hardest reach it, with
+/// VMAF 96 and more (docs/BENCHMARKS.md, "Clip quality and size").
+const PEAK_KBPS: f64 = 25_000.0;
+/// Marks a bit rate in kbit/s for 1080p60. `scale_rates` replaces it when the
+/// encoder opens, because only then the size of the picture is known.
+const AT_1080P60: &str = "@1080p60";
+
+/// The bit rate ceiling at 1080p60: twice as much for each 6 quality steps.
+fn peak_kbps(quality: u32) -> u32 {
+    let steps = f64::from(PEAK_QUALITY) - f64::from(quality.min(51));
+    (PEAK_KBPS * 2f64.powf(steps / 6.0)).round() as u32
+}
+
+/// `options` with each bit rate for 1080p60 as one for this size and frame
+/// rate. More pixels and frames look more alike, so the rate grows slower.
+pub(crate) fn scale_rates(
+    options: &EncoderOptions,
+    width: u32,
+    height: u32,
+    fps: u32,
+) -> EncoderOptions {
+    let pixels = f64::from(width) * f64::from(height) / f64::from(1920 * 1080);
+    let factor = pixels.powf(0.75) * (f64::from(fps) / 60.0).sqrt();
+    let scaled = |v: &str| {
+        let kbps: f64 = v.strip_suffix(AT_1080P60)?.parse().ok()?;
+        Some(format!(
+            "{}k",
+            (kbps * factor).clamp(500.0, 150_000.0) as u32
+        ))
+    };
+    options
+        .iter()
+        .map(|(k, v)| (*k, scaled(v).unwrap_or_else(|| v.clone())))
+        .collect()
+}
+
 /// NVENC options for a profile.
 ///
 /// `b_frames` is the clamped value from `effective_b_frames`.
@@ -227,24 +265,26 @@ pub fn nvenc_options(
                 "rc",
                 if rc == RateControl::Vbr { "vbr" } else { "cbr" }.into(),
             ));
-            // `b = 0` with VBR lets `cq` drive quality. Without maxrate,
-            // NVENC caps at ~16 Mbit/s and starves hard scenes; 200M leaves
-            // `cq` in charge. With `cq` FFmpeg ignores the bit rate, so a
-            // set bit rate wins.
-            let b = bitrate(rec);
-            if let Some(q) = rec.target_quality.filter(|_| b.is_none()) {
-                // The scale of AV1 is 0 to 63 (0: automatic). We take it as
-                // even steps over the quantizer index, as OBS does.
-                let cq = match codec {
-                    Codec::Av1 => u32::from(AV1_QINDEX[q.min(51) as usize] / 4).max(1),
-                    Codec::H264 | Codec::Hevc => q,
-                };
-                o.push(("cq", cq.to_string()));
-            }
-            o.push(("b", b.clone().unwrap_or_else(|| "0".into())));
-            if rc == RateControl::Vbr && b.is_none() {
-                o.push(("maxrate", "200M".into()));
-                o.push(("bufsize", "200M".into()));
+            // `b = 0` with VBR lets `cq` drive quality, up to the ceiling.
+            // Without maxrate, NVENC caps at ~16 Mbit/s. With `cq` FFmpeg
+            // ignores the bit rate, so a set bit rate wins.
+            let quality = rec.target_quality.or(rec.cqp_value).unwrap_or(DEFAULT_QP);
+            let peak = |factor: u32| format!("{}{AT_1080P60}", peak_kbps(quality) * factor);
+            match (rc, bitrate(rec)) {
+                (_, Some(b)) => o.push(("b", b)),
+                (RateControl::Cbr, None) => o.push(("b", peak(1))),
+                (_, None) => {
+                    // The scale of AV1 is 0 to 63 (0: automatic). We take it
+                    // as even steps over the quantizer index, as OBS does.
+                    let cq = match codec {
+                        Codec::Av1 => u32::from(AV1_QINDEX[quality.min(51) as usize] / 4).max(1),
+                        Codec::H264 | Codec::Hevc => quality,
+                    };
+                    o.push(("cq", cq.to_string()));
+                    o.push(("b", "0".into()));
+                    o.push(("maxrate", peak(1)));
+                    o.push(("bufsize", peak(2)));
+                }
             }
             // Constant QP disables multipass, so only VBR and CBR set it.
             let mp = match rec.two_pass.as_deref() {
@@ -695,8 +735,17 @@ mod tests {
         assert_eq!(get(&o, "rc"), Some("vbr"));
         assert_eq!(get(&o, "cq"), Some("22"));
         assert_eq!(get(&o, "b"), Some("0"));
-        assert_eq!(get(&o, "maxrate"), Some("200M"));
-        assert_eq!(get(&o, "bufsize"), Some("200M"));
+        assert_eq!(get(&o, "maxrate"), Some("25000@1080p60"));
+        let rates = |w, h, fps| {
+            let o = scale_rates(&o, w, h, fps);
+            (
+                get(&o, "maxrate").unwrap().to_string(),
+                get(&o, "bufsize").unwrap().to_string(),
+            )
+        };
+        assert_eq!(rates(1920, 1080, 60), ("25000k".into(), "50000k".into()));
+        assert_eq!(rates(1920, 1080, 120).0, "35355k");
+        assert_eq!(rates(2560, 1440, 60).0, "38490k");
         assert_eq!(get(&o, "multipass"), Some("qres"));
         assert_eq!(get(&o, "qp"), None);
         for (q, cq) in [(20, "11"), (0, "1"), (51, "63")] {
@@ -717,6 +766,17 @@ mod tests {
         assert_eq!(get(&o, "cq"), None, "it would turn the bit rate off");
         assert_eq!(get(&o, "maxrate"), None);
         assert_eq!(get(&o, "bufsize"), None);
+    }
+
+    #[test]
+    fn nvenc_cbr_without_a_bitrate_takes_the_peak() {
+        let mut p = turing();
+        p.recommended.rate_control = "cbr".into();
+        p.recommended.target_quality = Some(16);
+        p.recommended.average_bitrate = None;
+        let o = nvenc_options(&p.recommended, Codec::Hevc, 2).unwrap();
+        assert_eq!(get(&o, "b"), Some("50000@1080p60"));
+        assert_eq!(get(&o, "cq"), None);
     }
 
     #[test]

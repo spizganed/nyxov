@@ -2,8 +2,6 @@
 # Volta and Turing TU117 (GTX 1630, GTX 1650 on TU117, MX550, T400-T1200).
 # HEVC without B-frames. The live probe picks it when HEVC opens without
 # B-frames. Maxwell 2 has no HEVC 10-bit, which Nyxov does not use.
-# Temporal AQ is off: not every chip of this class is confirmed to support it,
-# and FFmpeg refuses to open NVENC when the cap is missing.
 [architecture]
 vendor = "nvidia"
 generation = "volta_tu117"
@@ -13,13 +11,17 @@ pci_id_overrides = ["10de:1f82"]
 
 [recommended]
 codec = "hevc"
-# NVENC constant QP disables multiPass. For two_pass = "quarter_res",
-# use rate_control = "vbr", target_quality = 20, average_bitrate = 0.
-rate_control = "cqp"
+# A quality target with a ceiling: 25 Mbit/s at 1080p60, more for a larger
+# picture or frame rate (`nyxov_encode::backend::peak_kbps`).
+rate_control = "vbr"
+target_quality = 22
+# For rate_control = "cqp" in the user config.
 cqp_value = 20
-nvenc_preset = "p5"
+# A third less encoder load than p5, at most 0.4 VMAF lower on Turing.
+nvenc_preset = "p3"
 two_pass = "disabled"
-spatial_aq = true
+# Off as on Turing: AQ also loads the graphics cores.
+spatial_aq = false
 temporal_aq = false
 # The runtime clamps this to NV_ENC_CAPS_NUM_MAX_BFRAMES.
 b_frames = 0
