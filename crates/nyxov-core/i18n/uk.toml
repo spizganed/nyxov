@@ -101,7 +101,7 @@
 "CPU 2-pass · Sharpest" = "CPU 2 проходи · Найчіткіше"
 "CPU encoding (libx264) can lower game FPS. Switch to Auto or a GPU encoder if games slow down." = "Кодування на CPU (libx264) може знизити FPS в іграх. Перемкніться на Авто або GPU-кодувальник, якщо ігри сповільнюються."
 "CQP does not use it." = "CQP його не використовує."
-"CQP keeps quality steady. VBR and CBR keep size steady." = "CQP тримає якість. VBR і CBR тримають розмір."
+"VBR aims for a quality and stops at a limit. CBR keeps the size steady. CQP has no limit." = "VBR тримає задану якість і не перевищує межу. CBR тримає сталий розмір. CQP не має межі."
 "Cancel" = "Скасувати"
 "Cancel (Esc)" = "Скасувати (Esc)"
 "Cancel job" = "Скасувати завдання"

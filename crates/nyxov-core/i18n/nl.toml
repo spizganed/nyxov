@@ -101,7 +101,7 @@
 "CPU 2-pass · Sharpest" = "CPU 2 passes · Scherpst"
 "CPU encoding (libx264) can lower game FPS. Switch to Auto or a GPU encoder if games slow down." = "CPU-codering (libx264) kan de FPS in games verlagen. Schakel naar Auto of een GPU-encoder als games trager worden."
 "CQP does not use it." = "CQP gebruikt dit niet."
-"CQP keeps quality steady. VBR and CBR keep size steady." = "CQP houdt de kwaliteit gelijk. VBR en CBR de grootte."
+"VBR aims for a quality and stops at a limit. CBR keeps the size steady. CQP has no limit." = "VBR mikt op een kwaliteit en stopt bij een limiet. CBR houdt de grootte gelijk. CQP heeft geen limiet."
 "Cancel" = "Annuleren"
 "Cancel (Esc)" = "Annuleren (Esc)"
 "Cancel job" = "Taak annuleren"

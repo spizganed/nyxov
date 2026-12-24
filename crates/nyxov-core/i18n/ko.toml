@@ -101,7 +101,7 @@
 "CPU 2-pass · Sharpest" = "CPU 2패스 · 가장 선명"
 "CPU encoding (libx264) can lower game FPS. Switch to Auto or a GPU encoder if games slow down." = "CPU 인코딩(libx264)은 게임 FPS를 낮출 수 있습니다. 게임이 느려지면 자동 또는 GPU 인코더로 전환하세요."
 "CQP does not use it." = "CQP에서는 사용하지 않습니다."
-"CQP keeps quality steady. VBR and CBR keep size steady." = "CQP는 품질을, VBR과 CBR은 크기를 일정하게 유지합니다."
+"VBR aims for a quality and stops at a limit. CBR keeps the size steady. CQP has no limit." = "VBR은 화질을 목표로 하고 한도에서 멈춥니다. CBR은 크기를 일정하게 유지합니다. CQP에는 한도가 없습니다."
 "Cancel" = "취소"
 "Cancel (Esc)" = "취소 (Esc)"
 "Cancel job" = "작업 취소"

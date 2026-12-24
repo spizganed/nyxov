@@ -106,7 +106,7 @@ impl NyxovApp {
                 self.apply_config(*config, finish, cx);
                 if finish {
                     if self.opts.background {
-                        let _ = autostart::apply(self.prefs.start_with_system);
+                        self.apply_autostart(cx);
                     }
                     self.setup = None;
                     self._setup_events = None;
@@ -132,10 +132,7 @@ impl NyxovApp {
             SetupEvent::StartWithSystem(on) => {
                 self.prefs.start_with_system = on;
                 self.save_prefs();
-                if let Err(e) = autostart::apply(on) {
-                    let text = format!("{}: {e}", crate::i18n::t("Start with system"));
-                    self.show_toast(true, text, None, cx);
-                }
+                self.apply_autostart(cx);
             }
             SetupEvent::CloseAction(action) => {
                 self.prefs.close_action = action;
@@ -217,6 +214,14 @@ impl NyxovApp {
         }
     }
 
+    /// Sets the login entry as the prefs say, and shows a failure.
+    fn apply_autostart(&mut self, cx: &mut Context<Self>) {
+        if let Err(e) = autostart::apply(self.prefs.start_with_system) {
+            let text = format!("{}: {e}", crate::i18n::t("Start with system"));
+            self.show_toast(true, text, None, cx);
+        }
+    }
+
     /// Settings reset `ui.toml`: App & Appearance, or (`all`) every
     /// setting. Clip data (stars, volumes) stays.
     fn reset_prefs(&mut self, all: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -229,7 +234,7 @@ impl NyxovApp {
             super::rebind_keys(&self.prefs.shortcuts, cx);
         }
         if self.opts.background {
-            let _ = autostart::apply(self.prefs.start_with_system);
+            self.apply_autostart(cx);
         }
         if titlebar != self.prefs.custom_titlebar && cfg!(target_os = "linux") {
             window.request_decorations(gpui_kit::WindowDecorations::Client);
