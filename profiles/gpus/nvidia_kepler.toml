@@ -1,7 +1,8 @@
-# NVENC gen 1 to 4: Kepler (GTX 600/700) and Maxwell 1 (GTX 750, 900M,
-# 940MX). H.264 only. The live probe picks it when H.264 opens and HEVC
-# does not. These cards need a legacy driver (470 or 580) and an FFmpeg
-# built with old NVENC headers. No AQ: NVIDIA recommends AQ from Maxwell 2.
+# H.264 only: in practice Maxwell 1 (GTX 750, 750 Ti, 850M to 960M, 940MX).
+# The live probe picks it when H.264 opens and HEVC does not. Kepler itself
+# (most GTX 600 and 700) stops at driver 470, and our FFmpeg needs 530 on
+# Linux and 531 on Windows. The name stays for configs with
+# profile = "kepler". No AQ: NVIDIA recommends AQ from Maxwell 2.
 [architecture]
 vendor = "nvidia"
 generation = "kepler"
