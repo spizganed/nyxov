@@ -13,15 +13,62 @@ use std::time::{Duration, Instant, SystemTime};
 
 use nyxov_core::clips::{self, ClipFile, format_duration, format_size};
 use nyxov_core::config::{Config, config_path};
-use nyxov_core::ipc::{self, IpcStream, RecordAction, Request, Response, StatusInfo};
+use nyxov_core::ipc::{self, DaemonInfo, IpcStream, RecordAction, Request, Response, StatusInfo};
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use ratatui::layout::{Constraint, Layout};
+use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
+use ratatui::widgets::{
+    Block, BorderType, Borders, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap,
+};
 use ratatui::{DefaultTerminal, Frame};
 
-use super::{daemon_program, send, send_to};
+use super::{daemon_program, fits, send_to, send_with};
+
+/// The eyes of the logo, and the pupil that lies in the right one.
+const EYES: [&str; 6] = [
+    " ▄▄▖                  ▗▄▄ ",
+    " ▝████▄▄▖        ▗▄▄████▘ ",
+    " ▐▛   ▀▀██▖    ▗██▀    ▜▌ ",
+    " ▜▙      ▝█▖  ▗█▘      ▟▛ ",
+    " ▝▜▙▖   ▗▟██  ██▙▖    ▟▛▘ ",
+    "   ▝▀▜█▛▀▘ ▀  ▀ ▝▀▜█▛▀▘   ",
+];
+const PUPIL: [&str; 6] = [
+    "                          ",
+    "                          ",
+    "                  ▗██▖    ",
+    "                  ████    ",
+    "                  ▝██▘    ",
+    "                          ",
+];
+/// The same eyes while nothing is recorded.
+const EYES_CLOSED: [&str; 6] = [
+    "                          ",
+    " ▄▄▖                  ▗▄▄ ",
+    " ▝▜██▄▄▖          ▗▄▄██▛▘ ",
+    "    ▀▀▜██▄▖    ▗▄██▛▀▀    ",
+    "         ▀▜▌  ▐▛▀         ",
+    "                          ",
+];
+const WORDMARK: [&str; 3] = [
+    "█▄  █ ▀▄ ▄▀ ▀▄ ▄▀ ▄▀▀▀▄ █   █",
+    "█ ▀▄█   █    ▄▀▄  █   █  █ █ ",
+    "▀   ▀   ▀   ▀   ▀  ▀▀▀    ▀  ",
+];
+/// The red of the logo, and greys, from the 256 colours that every
+/// terminal of today has.
+const RED: Color = Color::Indexed(203);
+const WHITE: Color = Color::Indexed(255);
+const DIM: Color = Color::Indexed(245);
+const LINE: Color = Color::Indexed(240);
+const ROW: Color = Color::Indexed(236);
+/// The big screen needs this much room. A smaller one gets the plain look.
+const BIG: (u16, u16) = (76, 20);
+/// From this width the selected clip has its own box.
+const DETAILS_WIDTH: u16 = 110;
+/// What `x` shrinks a clip to: the Discord limit without Nitro.
+const DISCORD_MB: u32 = 20;
 
 /// Time between two status requests.
 const POLL: Duration = Duration::from_secs(1);
@@ -35,6 +82,9 @@ const START_WAIT: Duration = Duration::from_secs(10);
 enum Msg {
     Input(std::io::Result<Event>),
     Recorder(Recorder),
+    Info(DaemonInfo),
+    /// How far a Shrink job is, in permille.
+    Progress(u16),
     /// The save folder and its clips.
     Clips(PathBuf, Vec<ClipFile>),
     /// The answer to an action.
@@ -65,6 +115,13 @@ struct App {
     recorder: Recorder,
     dir: PathBuf,
     clips: Vec<ClipFile>,
+    /// The clips that match `filter`, as indexes. `selected` counts these.
+    shown: Vec<usize>,
+    filter: String,
+    /// The keys go to the filter.
+    typing: bool,
+    info: Option<DaemonInfo>,
+    drawn: Instant,
     selected: usize,
     /// First clip on the screen, and how many fit.
     top: usize,
@@ -129,7 +186,19 @@ fn main_loop(terminal: &mut DefaultTerminal) -> std::io::Result<()> {
                     let _ = wake.send(());
                     true
                 }
-                Msg::Recorder(recorder) => app.set_recorder(recorder),
+                // "5 min ago" gets old while nothing else changes.
+                Msg::Recorder(recorder) => {
+                    app.set_recorder(recorder) || app.drawn.elapsed() > Duration::from_secs(30)
+                }
+                Msg::Info(info) => {
+                    let changed = app.info.as_ref() != Some(&info);
+                    app.info = Some(info);
+                    changed
+                }
+                Msg::Progress(permille) => {
+                    app.say(format!("Shrinking: {} %", permille / 10), false);
+                    true
+                }
                 Msg::Clips(dir, clips) => {
                     app.set_clips(dir, clips);
                     true
@@ -161,7 +230,10 @@ fn poll(tx: &Sender<Msg>, woken: &Receiver<()>) {
                 if slow {
                     length = match ask(Request::Info) {
                         Ok(Response::Info(info)) => {
-                            info.active.map(|p| p.recommended.buffer_seconds)
+                            let length = info.active.as_ref();
+                            let length = length.map(|p| p.recommended.buffer_seconds);
+                            let _ = tx.send(Msg::Info(info));
+                            length
                         }
                         _ => None,
                     };
@@ -208,7 +280,9 @@ fn act(action: Action, tx: &Sender<Msg>) {
         Action::Send(req) => {
             let tx = tx.clone();
             std::thread::spawn(move || {
-                let answer = send(&req);
+                let progress = |p| drop(tx.send(Msg::Progress(p)));
+                let path = ipc::socket_path();
+                let answer = send_with(&path, &req, ipc::reply_timeout(&req), progress);
                 let _ = tx.send(Msg::Done(req, answer));
             });
         }
@@ -292,6 +366,11 @@ impl App {
             recorder: Recorder::Connecting,
             dir: PathBuf::new(),
             clips: Vec::new(),
+            shown: Vec::new(),
+            filter: String::new(),
+            typing: false,
+            info: None,
+            drawn: Instant::now(),
             selected: 0,
             top: 0,
             page: 1,
@@ -318,22 +397,63 @@ impl App {
         changed
     }
 
+    fn current(&self) -> Option<&ClipFile> {
+        self.shown
+            .get(self.selected)
+            .and_then(|&i| self.clips.get(i))
+    }
+
     /// Keep the selected clip, but stay on the newest one.
     fn set_clips(&mut self, dir: PathBuf, clips: Vec<ClipFile>) {
         let old = (self.selected > 0)
-            .then(|| self.clips.get(self.selected))
+            .then(|| self.current().map(|c| c.path.clone()))
             .flatten();
-        let same = old.and_then(|old| clips.iter().position(|c| c.path == old.path));
-        self.selected = same
-            .unwrap_or(self.selected)
-            .min(clips.len().saturating_sub(1));
         self.dir = dir;
         self.clips = clips;
+        self.apply_filter(old);
+    }
+
+    /// Find the clips for `filter`, and `keep` among them.
+    fn apply_filter(&mut self, keep: Option<PathBuf>) {
+        let words = self.filter.to_lowercase();
+        let fits = |clip: &ClipFile| {
+            let name = clip.path.strip_prefix(&self.dir).unwrap_or(&clip.path);
+            let name = name.to_string_lossy().to_lowercase();
+            words.split_whitespace().all(|w| name.contains(w))
+        };
+        self.shown = (0..self.clips.len())
+            .filter(|&i| fits(&self.clips[i]))
+            .collect();
+        self.selected = keep
+            .and_then(|keep| self.shown.iter().position(|&i| self.clips[i].path == keep))
+            .unwrap_or(self.selected)
+            .min(self.shown.len().saturating_sub(1));
+    }
+
+    /// A key while the filter gets the text.
+    fn type_filter(&mut self, code: KeyCode) {
+        let keep = self.current().map(|c| c.path.clone());
+        match code {
+            KeyCode::Enter => self.typing = false,
+            KeyCode::Esc => {
+                self.typing = false;
+                self.filter.clear();
+            }
+            KeyCode::Backspace => {
+                self.filter.pop();
+            }
+            KeyCode::Char(c) => self.filter.push(c),
+            _ => return,
+        }
+        self.apply_filter(keep);
     }
 
     fn done(&mut self, req: &Request, answer: Result<Response, String>) {
         self.pending.retain(|p| p != req);
         match answer {
+            Ok(Response::Shrunk(path)) => {
+                self.say(format!("Ready for Discord: {}", file_name(&path)), false);
+            }
             Ok(Response::Clip(path)) => self.say(format!("Saved: {}", file_name(&path)), false),
             Ok(Response::Status(s)) if matches!(req, Request::Record(_)) => {
                 let note = match &s.recording_path {
@@ -357,9 +477,21 @@ impl App {
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             return (key.code == KeyCode::Char('c')).then_some(Action::Quit);
         }
-        let last = self.clips.len().saturating_sub(1);
+        if self.typing && !matches!(key.code, KeyCode::Up | KeyCode::Down) {
+            self.type_filter(key.code);
+            return None;
+        }
+        let last = self.shown.len().saturating_sub(1);
         let request = match key.code {
+            KeyCode::Esc if !self.filter.is_empty() => {
+                self.type_filter(KeyCode::Esc);
+                return None;
+            }
             KeyCode::Char('q') | KeyCode::Esc => return Some(Action::Quit),
+            KeyCode::Char('/') => {
+                self.typing = true;
+                return None;
+            }
             KeyCode::Up | KeyCode::Char('k') => {
                 self.selected = self.selected.saturating_sub(1);
                 return None;
@@ -385,11 +517,11 @@ impl App {
                 return None;
             }
             KeyCode::Enter => {
-                let clip = self.clips.get(self.selected)?;
+                let clip = self.current()?;
                 return Some(Action::Open(clip.path.clone()));
             }
             KeyCode::Char('o') => {
-                let clip = self.clips.get(self.selected);
+                let clip = self.current();
                 let dir = clip.and_then(|c| c.path.parent()).unwrap_or(&self.dir);
                 return Some(Action::Open(dir.to_path_buf()));
             }
@@ -411,6 +543,18 @@ impl App {
             KeyCode::Char('r') => Request::Record(RecordAction::Toggle),
             KeyCode::Char('m') => Request::Marker,
             KeyCode::Char('p') => Request::Toggle,
+            KeyCode::Char('x') => {
+                let input = self.current()?.path.clone();
+                if fits(&input, DISCORD_MB) {
+                    self.say(format!("Already under {DISCORD_MB} MB"), false);
+                    return None;
+                }
+                Request::Shrink {
+                    input,
+                    target_mb: DISCORD_MB,
+                    edit: Default::default(),
+                }
+            }
             _ => return None,
         };
         if self.recorder == Recorder::Off {
@@ -424,6 +568,14 @@ impl App {
         if matches!(request, Request::Clip | Request::ClipLast(_)) {
             self.say("Saving the clip", false);
         }
+        if matches!(request, Request::Shrink { .. }) {
+            // The recorder runs one job at a time.
+            if (self.pending.iter()).any(|p| matches!(p, Request::Shrink { .. })) {
+                self.say("Another clip shrinks now", true);
+                return None;
+            }
+            self.say("Shrinking", false);
+        }
         self.pending.push(request.clone());
         Some(Action::Send(request))
     }
@@ -436,8 +588,16 @@ impl App {
         }
     }
 
-    fn header(&self) -> Vec<Vec<Span<'static>>> {
-        let (state, color) = match &self.recorder {
+    fn bg(&self, color: Color) -> Style {
+        if self.color {
+            Style::new().bg(color)
+        } else {
+            Style::new()
+        }
+    }
+
+    fn state(&self) -> (&'static str, Color) {
+        match &self.recorder {
             Recorder::Connecting => ("Connecting", Color::Yellow),
             Recorder::Off => ("Recorder not running", Color::Red),
             Recorder::Failed(_) => ("Recorder error", Color::Red),
@@ -445,7 +605,11 @@ impl App {
             Recorder::On(s, _) if s.paused => ("Paused", Color::Yellow),
             Recorder::On(s, _) if s.buffering => ("Replay on", Color::Green),
             Recorder::On(..) => ("Waiting", Color::Yellow),
-        };
+        }
+    }
+
+    fn header(&self) -> Vec<Vec<Span<'static>>> {
+        let (state, color) = self.state();
         let mut items = vec![
             vec![Span::styled(
                 concat!("Nyxov ", env!("CARGO_PKG_VERSION")),
@@ -461,11 +625,7 @@ impl App {
                     Span::raw(format!("Recording {time}")),
                 ]);
             }
-            // As a clip save: the kept buffer counts while the live one is empty.
-            let held = match s.buffer_seconds {
-                0 => s.retained_seconds,
-                n => n,
-            };
+            let held = held(s);
             items.push(vec![Span::raw(match length {
                 Some(length) => format!("Buffer {held} of {length} s"),
                 None => format!("Buffer {held} s"),
@@ -503,9 +663,13 @@ impl App {
             Recorder::Off => vec![("d", "start the recorder")],
             _ => Vec::new(),
         };
+        if matches!(self.recorder, Recorder::On(..)) && !self.shown.is_empty() {
+            keys.push(("x", "fit into Discord"));
+        }
         keys.extend([
             ("Enter", "open"),
             ("o", "folder"),
+            ("/", "search"),
             ("Up/Down", "move"),
             ("q", "quit"),
         ]);
@@ -520,17 +684,307 @@ impl App {
     }
 
     fn draw(&mut self, frame: &mut Frame) {
+        self.drawn = Instant::now();
         let area = frame.area();
-        let width = usize::from(area.width);
-        let mut header = flow(self.header(), width);
-        let footer = flow(self.footer(), width);
-        let hint = match &self.recorder {
+        if area.width >= BIG.0 && area.height >= BIG.1 {
+            self.draw_big(frame, area);
+        } else {
+            self.draw_small(frame, area);
+        }
+    }
+
+    fn hint(&self) -> &str {
+        match &self.recorder {
             Recorder::On(s, _) => s.hotkey_hint.as_deref().unwrap_or_default(),
             Recorder::Failed(e) => e,
             _ => "",
+        }
+    }
+
+    fn block(&self, title: Line<'static>) -> Block<'static> {
+        Block::bordered()
+            .border_type(BorderType::Rounded)
+            .border_style(self.fg(LINE))
+            .title(title)
+    }
+
+    fn eyes(&self) -> Vec<Line<'static>> {
+        let on = match &self.recorder {
+            Recorder::On(s, _) => s.recording || (s.buffering && !s.paused && !s.halted),
+            _ => false,
         };
+        if !on {
+            return EYES_CLOSED
+                .map(|row| Line::styled(row, self.fg(DIM)))
+                .into();
+        }
+        // The pupil blinks with the seconds of a recording.
+        let lit = !matches!(&self.recorder, Recorder::On(s, _) if s.recording && s.recording_seconds % 2 == 1);
+        let red = self.fg(if lit { RED } else { Color::Indexed(88) });
+        let row = |(eye, pupil): (&'static str, &'static str)| {
+            Line::from_iter(eye.chars().zip(pupil.chars()).map(|(e, p)| {
+                if p == ' ' {
+                    Span::styled(e.to_string(), self.fg(WHITE))
+                } else {
+                    Span::styled(p.to_string(), red)
+                }
+            }))
+        };
+        EYES.into_iter().zip(PUPIL).map(row).collect()
+    }
+
+    /// What the recorder uses: codec, frame rate, preset, save key.
+    fn setup(&self) -> String {
+        let Some(info) = &self.info else {
+            return String::new();
+        };
+        let mut parts = Vec::new();
+        if let Some(p) = &info.active {
+            let r = &p.recommended;
+            parts.push(match r.codec.as_str() {
+                "h264" => "H.264".to_string(),
+                other => other.to_uppercase(),
+            });
+            parts.push(format!("{} fps", r.fps));
+            parts.extend(r.nvenc_preset.clone());
+            parts.push(r.rate_control.to_uppercase());
+        }
+        if let Some(key) = &info.hotkey.trigger {
+            parts.push(format!("{key} saves"));
+        }
+        parts.join(" · ")
+    }
+
+    fn banner(&self, frame: &mut Frame, area: Rect) {
+        let title = Line::from_iter([
+            Span::styled(" Nyxov ", self.fg(WHITE).bold()),
+            Span::styled(concat!(env!("CARGO_PKG_VERSION"), " "), self.fg(DIM)),
+        ]);
+        let block = self.block(title);
+        let [_, eyes, _, text, _] = Layout::horizontal([
+            Constraint::Length(1),
+            Constraint::Length(26),
+            Constraint::Length(3),
+            Constraint::Min(1),
+            Constraint::Length(1),
+        ])
+        .areas(block.inner(area));
+        frame.render_widget(block, area);
+        frame.render_widget(Paragraph::new(self.eyes()), eyes);
+
+        let width = usize::from(text.width);
+        let mut lines: Vec<Line> = WORDMARK
+            .map(|row| Line::styled(row, Style::new().bold()))
+            .into();
+        let (state, color) = self.state();
+        let mut line = vec![
+            Span::styled("● ", self.fg(color)),
+            Span::styled(state, self.fg(color).bold()),
+        ];
+        if let Recorder::On(s, length) = &self.recorder {
+            if s.recording {
+                let time = format_duration(Duration::from_secs(s.recording_seconds.into()));
+                line.push(Span::styled(
+                    format!("   ● Recording {time}"),
+                    self.fg(RED).bold(),
+                ));
+            }
+            if s.drops > 0 {
+                line.push(Span::styled(
+                    format!("   Dropped frames {}", s.drops),
+                    self.fg(Color::Yellow),
+                ));
+            }
+            lines.push(line.into());
+            let (held, full) = (held(s), length.unwrap_or(0));
+            let label = match full {
+                0 => format!("  {held} s"),
+                full => format!("  {held} of {full} s"),
+            };
+            let bar = width.saturating_sub(label.len()).min(40);
+            let done = match full {
+                0 => 0,
+                full => bar * held.min(full) as usize / full as usize,
+            };
+            lines.push(Line::from_iter([
+                Span::styled("━".repeat(done), self.fg(RED)),
+                Span::styled("─".repeat(bar - done), self.fg(LINE)),
+                Span::raw(label),
+            ]));
+            lines.push(Line::styled(cut(&self.setup(), width), self.fg(DIM)));
+        } else {
+            lines.push(line.into());
+            if self.recorder == Recorder::Off {
+                lines.push(Line::raw(""));
+                lines.push(Line::styled("Press d to wake it up", self.fg(DIM)));
+            }
+        }
+        frame.render_widget(Paragraph::new(lines), text);
+    }
+
+    fn draw_big(&mut self, frame: &mut Frame, area: Rect) {
+        let width = usize::from(area.width);
+        let footer = flow(self.footer(), width.saturating_sub(2));
+        let hint = cut(self.hint(), 2 * width.saturating_sub(2));
+        let hint_rows = Span::raw(&hint).width().div_ceil(width - 2) as u16;
+        let [top, hint_area, body, note, keys] = Layout::vertical([
+            Constraint::Length(8),
+            Constraint::Length(hint_rows),
+            Constraint::Min(4),
+            Constraint::Length(1),
+            Constraint::Length(footer.len() as u16),
+        ])
+        .areas(area);
+        self.banner(frame, top);
+        let inside = |r: Rect| r.inner(ratatui::layout::Margin::new(1, 0));
+        frame.render_widget(
+            Paragraph::new(hint)
+                .style(self.fg(Color::Yellow))
+                .wrap(Wrap { trim: true }),
+            inside(hint_area),
+        );
+        let side = if area.width >= DETAILS_WIDTH { 40 } else { 0 };
+        let [list, details] =
+            Layout::horizontal([Constraint::Min(20), Constraint::Length(side)]).areas(body);
+        self.list(frame, list);
+        if side > 0 {
+            self.details(frame, details);
+        }
+        frame.render_widget(self.note_line(width - 2), inside(note));
+        frame.render_widget(Paragraph::new(footer), inside(keys));
+    }
+
+    fn list(&mut self, frame: &mut Frame, area: Rect) {
+        let bytes = self.shown.iter().map(|&i| self.clips[i].bytes).sum();
+        let count = match self.shown.len() {
+            0 => String::new(),
+            n => format!("{n} · {} ", format_size(bytes)),
+        };
+        let title = Line::from_iter([
+            Span::styled(" Clips ", self.fg(WHITE).bold()),
+            Span::styled(count, self.fg(DIM)),
+        ]);
+        let mut block = self.block(title);
+        if self.typing || !self.filter.is_empty() {
+            let end = if self.typing { "▏" } else { "" };
+            let text = format!(" / {}{end} ", cut(&self.filter, 24));
+            block = block.title(Line::styled(text, self.fg(RED).bold()).right_aligned());
+        }
+        let dir = cut(
+            &self.dir.to_string_lossy(),
+            usize::from(area.width.saturating_sub(6)),
+        );
+        block = block.title_bottom(Line::styled(format!(" {dir} "), self.fg(DIM)));
+        let rows = block.inner(area);
+        frame.render_widget(block, area);
+        self.scroll(rows.height);
+        if self.shown.is_empty() {
+            let text = if self.clips.is_empty() {
+                "No clips yet"
+            } else {
+                "No clip matches"
+            };
+            frame.render_widget(Paragraph::new(format!(" {text}")).style(self.fg(DIM)), rows);
+            return;
+        }
+        let width = usize::from(rows.width);
+        let shown = self.shown.iter().enumerate().skip(self.top).take(self.page);
+        let lines: Vec<Line> = shown
+            .map(|(ix, &clip)| self.big_row(&self.clips[clip], width, ix == self.selected))
+            .collect();
+        frame.render_widget(Paragraph::new(lines), rows);
+        if self.shown.len() > self.page {
+            let mut state = ScrollbarState::new(self.shown.len() - self.page + 1)
+                .viewport_content_length(self.page)
+                .position(self.top);
+            let bar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
+                .begin_symbol(None)
+                .end_symbol(None)
+                .track_symbol(None)
+                .thumb_symbol("┃")
+                .thumb_style(self.fg(DIM));
+            let side = area.inner(ratatui::layout::Margin::new(0, 1));
+            frame.render_stateful_widget(bar, side, &mut state);
+        }
+    }
+
+    /// Mark, name, game, age and size.
+    fn big_row(&self, clip: &ClipFile, width: usize, selected: bool) -> Line<'static> {
+        let end = format!("{:>14} {:>9} ", age(clip.modified), format_size(clip.bytes));
+        let game = cut(&game(clip, &self.dir), 20);
+        let room = width.saturating_sub(2 + 22 + end.len());
+        let name = cut(&file_name(&clip.path), room);
+        let fill = |text: &str, to: usize| " ".repeat(to.saturating_sub(Span::raw(text).width()));
+        let (pad, game_pad) = (fill(&name, room), fill(&game, 20));
+        let style = if selected {
+            Style::new().bold()
+        } else {
+            Style::new()
+        };
+        let line = Line::from_iter([
+            Span::styled(if selected { "▌ " } else { "  " }, self.fg(RED)),
+            Span::styled(format!("{name}{pad}"), style),
+            Span::styled(format!("  {game}{game_pad}"), self.fg(DIM)),
+            Span::styled(end, if selected { style } else { self.fg(DIM) }),
+        ]);
+        if selected {
+            line.style(self.bg(ROW))
+        } else {
+            line
+        }
+    }
+
+    fn details(&self, frame: &mut Frame, area: Rect) {
+        let block = self.block(Line::styled(" Selected ", self.fg(WHITE).bold()));
+        let inner = block.inner(area);
+        frame.render_widget(block, area);
+        let Some(clip) = self.current() else { return };
+        let label = |name: &'static str, value: String| {
+            Line::from_iter([
+                Span::styled(format!(" {name:<8}"), self.fg(DIM)),
+                Span::raw(cut(&value, usize::from(inner.width).saturating_sub(10))),
+            ])
+        };
+        let mut lines = vec![label("Name", file_name(&clip.path))];
+        let game = game(clip, &self.dir);
+        if !game.is_empty() {
+            lines.push(label("Folder", game));
+        }
+        lines.push(label("Saved", date(clip.modified)));
+        lines.push(label("Size", format_size(clip.bytes)));
+        let discord = if clip.bytes <= u64::from(DISCORD_MB) * 1_000_000 {
+            "fits".to_string()
+        } else {
+            "too big, x makes it fit".to_string()
+        };
+        lines.push(label("Discord", discord));
+        frame.render_widget(Paragraph::new(lines), inner);
+    }
+
+    /// Scroll only as far as the selection needs.
+    fn scroll(&mut self, rows: u16) {
+        self.page = usize::from(rows).max(1);
+        self.top = self
+            .top
+            .min(self.shown.len().saturating_sub(self.page))
+            .clamp((self.selected + 1).saturating_sub(self.page), self.selected);
+    }
+
+    fn note_line(&self, width: usize) -> Paragraph<'static> {
+        let color = if self.note_is_error {
+            Color::Red
+        } else {
+            Color::Green
+        };
+        Paragraph::new(cut(&self.note, width)).style(self.fg(color))
+    }
+
+    fn draw_small(&mut self, frame: &mut Frame, area: Rect) {
+        let width = usize::from(area.width);
+        let mut header = flow(self.header(), width);
+        let footer = flow(self.footer(), width);
         // Two lines, a small screen has no more.
-        let hint = cut(hint, 2 * width);
+        let hint = cut(self.hint(), 2 * width);
         let hint_rows = Span::raw(&hint).width().div_ceil(width.max(1)) as u16;
         header.truncate(3);
         let [top, hint_area, list, note, keys] = Layout::vertical([
@@ -549,17 +1003,13 @@ impl App {
             hint_area,
         );
 
-        let title = format!("Clips ({}) in {}", self.clips.len(), self.dir.display());
+        let title = format!("Clips ({}) in {}", self.shown.len(), self.dir.display());
         let block = Block::new().borders(Borders::TOP).title(cut(&title, width));
         let rows = block.inner(list);
         frame.render_widget(block, list);
-        self.page = usize::from(rows.height).max(1);
-        // Scroll only as far as the selection needs.
-        self.top = self
-            .top
-            .min(self.clips.len().saturating_sub(self.page))
-            .clamp((self.selected + 1).saturating_sub(self.page), self.selected);
-        let shown = self.clips.iter().enumerate().skip(self.top).take(self.page);
+        self.scroll(rows.height);
+        let shown = self.shown.iter().map(|&i| &self.clips[i]);
+        let shown = shown.enumerate().skip(self.top).take(self.page);
         let lines: Vec<Line> = shown
             .map(|(ix, clip)| {
                 let line = Line::raw(row(clip, &self.dir, width, ix == self.selected));
@@ -579,15 +1029,7 @@ impl App {
             rows,
         );
 
-        let color = if self.note_is_error {
-            Color::Red
-        } else {
-            Color::Green
-        };
-        frame.render_widget(
-            Paragraph::new(cut(&self.note, width)).style(self.fg(color)),
-            note,
-        );
+        frame.render_widget(self.note_line(width), note);
         frame.render_widget(Paragraph::new(footer), keys);
     }
 }
@@ -605,6 +1047,32 @@ fn row(clip: &ClipFile, dir: &Path, width: usize, selected: bool) -> String {
     let name = cut(&name.to_string_lossy(), room);
     let pad = room.saturating_sub(Span::raw(&name).width());
     format!("{mark}{name}{:pad$}{end}", "")
+}
+
+/// The seconds that a clip save can use: the kept buffer counts while the
+/// live one is empty.
+fn held(s: &StatusInfo) -> u32 {
+    match s.buffer_seconds {
+        0 => s.retained_seconds,
+        n => n,
+    }
+}
+
+/// The folder of a clip below the save folder, which is the game.
+fn game(clip: &ClipFile, dir: &Path) -> String {
+    let rest = clip.path.strip_prefix(dir).ok().and_then(Path::parent);
+    rest.unwrap_or(Path::new("")).to_string_lossy().into_owned()
+}
+
+/// `5 min ago`, or the day.
+fn age(time: SystemTime) -> String {
+    let secs = time.elapsed().unwrap_or_default().as_secs();
+    match secs {
+        0..60 => "just now".into(),
+        60..3600 => format!("{} min ago", secs / 60),
+        3600..86400 => format!("{} h ago", secs / 3600),
+        _ => date(time)[..].chars().take(10).collect(),
+    }
 }
 
 /// Local time `YYYY-MM-DD HH:MM`.
@@ -724,7 +1192,7 @@ mod tests {
         let names = ["CS2/Nyxov_2026-12-23_14-05-09.mkv", "b.mp4"];
         let mut app = app(Recorder::On(status(), Some(120)), &names);
         app.done(&Request::Clip, Ok(Response::Clip("/clips/b.mp4".into())));
-        let lines = screen(&mut app, 80, 24);
+        let lines = screen(&mut app, 75, 24);
         for part in ["Replay on", "Buffer 45 of 120 s", "Dropped frames 3"] {
             assert!(lines[0].contains(part), "{}", lines[0]);
         }
@@ -734,8 +1202,8 @@ mod tests {
         assert!(lines[2].starts_with("> CS2"), "{}", lines[2]);
         assert!(lines[2].contains("2027-01-1") && lines[2].ends_with("48.2 MB"));
         assert!(lines[3].starts_with("  b.mp4"));
-        assert_eq!(lines[21].trim_end(), "Saved: b.mp4");
-        let keys = lines[22..].concat();
+        assert!(lines.iter().any(|l| l.trim_end() == "Saved: b.mp4"));
+        let keys = lines[20..].concat();
         for key in ["s save clip", "1 last 15 s", "p pause", "q quit"] {
             assert!(keys.contains(key), "{keys}");
         }
@@ -745,7 +1213,7 @@ mod tests {
     #[test]
     fn without_a_recorder_only_d_starts_it() {
         let mut app = app(Recorder::Off, &[]);
-        let text = screen(&mut app, 80, 24).concat();
+        let text = screen(&mut app, 75, 24).concat();
         assert!(text.contains("Recorder not running") && text.contains("d start the recorder"));
         assert!(text.contains("No clips yet") && !text.contains("save clip"));
         assert_eq!(press(&mut app, KeyCode::Char('s')), None);
@@ -764,10 +1232,10 @@ mod tests {
         s.recording_seconds = 72;
         s.hotkey_hint = Some("Save key not bound.".into());
         let mut app = app(Recorder::On(s, None), &["a.mkv"]);
-        let lines = screen(&mut app, 80, 24);
+        let lines = screen(&mut app, 75, 24);
         assert!(lines[0].contains("● Recording 1:12"), "{}", lines[0]);
         assert!(lines[1].starts_with("Save key not bound."));
-        assert!(lines[22..].concat().contains("r stop recording"));
+        assert!(lines[20..].concat().contains("r stop recording"));
     }
 
     #[test]
@@ -775,7 +1243,7 @@ mod tests {
         let long = format!("{}.mkv", "録画".repeat(60));
         let names = ["\u{1b}[31mred\n\u{202e}vkm.mkv", long.as_str()];
         let mut app = app(Recorder::On(status(), None), &names);
-        for width in [80, 40] {
+        for width in [75, 40] {
             let lines = screen(&mut app, width, 24);
             let first = lines.iter().position(|l| l.starts_with("> ")).unwrap();
             assert!(lines[first].starts_with("> [31mredvkm.mkv "));
@@ -808,7 +1276,7 @@ mod tests {
         let names: Vec<String> = (0..50).map(|n| format!("{n}.mkv")).collect();
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
         let mut app = app(Recorder::On(status(), None), &names);
-        screen(&mut app, 80, 24);
+        screen(&mut app, 75, 24);
         press(&mut app, KeyCode::PageDown);
         assert_eq!(app.selected, app.page);
         press(&mut app, KeyCode::End);
@@ -841,13 +1309,88 @@ mod tests {
     fn no_color_uses_no_colors() {
         let mut app = app(Recorder::On(status(), None), &["a.mkv"]);
         app.color = false;
-        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
-        terminal.draw(|frame| app.draw(frame)).unwrap();
-        let cells = terminal.backend().buffer().content();
+        app.filter = "a".into();
+        for size in [(75, 24), (120, 30)] {
+            let mut terminal = Terminal::new(TestBackend::new(size.0, size.1)).unwrap();
+            terminal.draw(|frame| app.draw(frame)).unwrap();
+            let cells = terminal.backend().buffer().content();
+            assert!(
+                cells
+                    .iter()
+                    .all(|c| c.fg == Color::Reset && c.bg == Color::Reset)
+            );
+        }
+    }
+
+    #[test]
+    fn the_big_screen_has_the_owl_and_the_details() {
+        let mut s = status();
+        s.recording = true;
+        s.recording_seconds = 72;
+        let names = ["CS2/a.mkv", "b.mkv"];
+        let mut app = app(Recorder::On(s, Some(60)), &names);
+        let text = screen(&mut app, 120, 30).join("\n");
+        for part in [
+            EYES[1].trim(),
+            WORDMARK[0].trim(),
+            "Recording 1:12",
+            "45 of 60 s",
+            "Dropped frames 3",
+            "▌ a.mkv",
+            "too big, x makes it fit",
+        ] {
+            assert!(text.contains(part), "{part}\n{text}");
+        }
+        app.set_recorder(Recorder::Off);
+        let text = screen(&mut app, 76, 20).join("\n");
+        assert!(text.contains(EYES_CLOSED[3].trim()) && text.contains("wake it up"));
+        // The art fits its columns.
+        for row in EYES.iter().chain(&PUPIL).chain(&EYES_CLOSED) {
+            assert_eq!(row.chars().count(), 26, "{row}");
+        }
+    }
+
+    #[test]
+    fn the_filter_finds_clips_and_keeps_the_selected_one() {
+        let names = ["CS2/one.mkv", "Rust/two.mkv", "CS2/three.mkv"];
+        let mut app = app(Recorder::On(status(), None), &names);
+        press(&mut app, KeyCode::End);
+        press(&mut app, KeyCode::Char('/'));
+        for c in "cs2 q".chars() {
+            assert_eq!(press(&mut app, KeyCode::Char(c)), None, "q is text now");
+        }
+        assert!(app.shown.is_empty());
         assert!(
-            cells
-                .iter()
-                .all(|c| c.fg == Color::Reset && c.bg == Color::Reset)
+            screen(&mut app, 80, 24)
+                .concat()
+                .contains("No clip matches")
         );
+        press(&mut app, KeyCode::Backspace);
+        assert_eq!(app.shown, [0, 2]);
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::End);
+        let open = press(&mut app, KeyCode::Enter);
+        assert_eq!(open, Some(Action::Open(clip("CS2/three.mkv").path)));
+        // Esc clears the filter first, and quits only then.
+        assert_eq!(press(&mut app, KeyCode::Esc), None);
+        assert_eq!((app.shown.len(), app.selected), (3, 2));
+        assert_eq!(press(&mut app, KeyCode::Esc), Some(Action::Quit));
+    }
+
+    #[test]
+    fn x_shrinks_one_clip_at_a_time() {
+        let mut app = app(Recorder::On(status(), None), &["a.mkv", "b.mkv"]);
+        let job = press(&mut app, KeyCode::Char('x'));
+        let Some(Action::Send(req)) = job else {
+            panic!("{job:?}");
+        };
+        assert!(
+            matches!(&req, Request::Shrink { input, target_mb: 20, .. } if input.ends_with("a.mkv"))
+        );
+        press(&mut app, KeyCode::Down);
+        assert_eq!(press(&mut app, KeyCode::Char('x')), None);
+        app.done(&req, Ok(Response::Shrunk("/clips/a 20 MB.mp4".into())));
+        assert_eq!(app.note, "Ready for Discord: a 20 MB.mp4");
+        assert!(press(&mut app, KeyCode::Char('x')).is_some());
     }
 }

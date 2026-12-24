@@ -243,6 +243,16 @@ fn send(req: &Request) -> Result<Response, String> {
 /// Send `req` to the daemon on `path` and wait at most `timeout` for the
 /// answer (`None`: no limit).
 fn send_to(path: &Path, req: &Request, timeout: Option<Duration>) -> Result<Response, String> {
+    send_with(path, req, timeout, |_| {})
+}
+
+/// `send_to`, with the progress of a long job (0 to 1000).
+fn send_with(
+    path: &Path,
+    req: &Request,
+    timeout: Option<Duration>,
+    mut progress: impl FnMut(u16),
+) -> Result<Response, String> {
     let mut stream = IpcStream::connect(path).map_err(|e| {
         format!(
             "daemon is not running (cannot connect to {}: {e}). Start `nyxov-daemon`.",
@@ -262,8 +272,9 @@ fn send_to(path: &Path, req: &Request, timeout: Option<Duration>) -> Result<Resp
             ),
             _ => format!("read failed: {e}"),
         })?;
-        if !matches!(resp, Response::Progress(_)) {
-            return Ok(resp);
+        match resp {
+            Response::Progress(p) => progress(p),
+            resp => return Ok(resp),
         }
     }
 }
