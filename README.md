@@ -152,7 +152,7 @@ nyxov pause                         # stop the replay
 nyxov resume                        # start it again
 nyxov shrink clip.mkv --target 25   # shrink a clip to 25 MB or less
 nyxov ui                            # open the window
-nyxov tui                           # recorder, clips, search and Discord shrink in the terminal
+nyxov tui                           # recorder, clips, search, copy, delete and Discord shrink in the terminal
 nyxov doctor                        # quick check of your system
 nyxov doctor full                   # test everything, about a minute
 nyxov doctor fast                   # only the tests of the recorder

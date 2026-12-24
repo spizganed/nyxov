@@ -5331,6 +5331,7 @@ dependencies = [
  "png",
  "ratatui",
  "tempfile",
+ "trash",
 ]
 
 [[package]]

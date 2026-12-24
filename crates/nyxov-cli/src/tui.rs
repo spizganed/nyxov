@@ -97,6 +97,8 @@ enum Msg {
     Clips(PathBuf, Vec<ClipFile>),
     /// The answer to an action.
     Done(Request, Result<Response, String>),
+    /// What an action on a file did.
+    File(Result<String, String>),
     Error(String),
 }
 
@@ -115,6 +117,9 @@ enum Recorder {
 enum Action {
     Send(Request),
     Open(PathBuf),
+    Copy(PathBuf),
+    /// To the Trash.
+    Delete(PathBuf),
     Start,
     Quit,
 }
@@ -169,6 +174,10 @@ struct App {
     /// The clips that match `filter`, as indexes. `selected` counts these.
     shown: Vec<usize>,
     filter: String,
+    /// The biggest clips first, not the newest.
+    by_size: bool,
+    /// The clip that the next Delete moves to the Trash.
+    deleting: Option<PathBuf>,
     /// The keys go to the filter.
     typing: bool,
     info: Option<DaemonInfo>,
@@ -273,6 +282,14 @@ fn main_loop(terminal: &mut DefaultTerminal) -> std::io::Result<()> {
                     app.set_clips(dir, clips);
                     true
                 }
+                Msg::File(done) => {
+                    match done {
+                        Ok(note) => app.say(note, false),
+                        Err(e) => app.say(e, true),
+                    }
+                    let _ = wake.send(());
+                    true
+                }
                 Msg::Error(e) => {
                     // The start can be what failed: `d` works again.
                     app.started = None;
@@ -357,6 +374,16 @@ fn act(action: Action, tx: &Sender<Msg>) {
             });
         }
         Action::Open(path) => open(&path, tx),
+        Action::Copy(path) => file_job(tx, move || {
+            nyxov_core::clipboard::copy_files(std::slice::from_ref(&path))
+                .map(|()| format!("Copied, paste it anywhere: {}", file_name(&path)))
+                .map_err(|e| format!("Cannot copy the clip: {e}"))
+        }),
+        Action::Delete(path) => file_job(tx, move || {
+            delete(&path)
+                .map(|()| format!("Moved to the Trash: {}", file_name(&path)))
+                .map_err(|e| format!("Cannot delete the clip: {e}"))
+        }),
         Action::Start => {
             // As in the app: an AppImage daemon needs its own mount, because
             // the one of this process goes away with it.
@@ -372,6 +399,20 @@ fn act(action: Action, tx: &Sender<Msg>) {
         }
         Action::Quit => {}
     }
+}
+
+/// Run a job on a file away from the screen.
+fn file_job(tx: &Sender<Msg>, job: impl FnOnce() -> Result<String, String> + Send + 'static) {
+    let tx = tx.clone();
+    std::thread::spawn(move || drop(tx.send(Msg::File(job()))));
+}
+
+/// Move a clip to the Trash.
+fn delete(path: &Path) -> Result<(), String> {
+    // Else the `trash` crate can copy the clip to the home drive.
+    #[cfg(target_os = "linux")]
+    nyxov_core::cleanup::trash_ready(path.parent().unwrap_or(path))?;
+    trash::delete(path).map_err(|e| e.to_string())
 }
 
 /// Open a clip or a folder with the program of the desktop.
@@ -438,6 +479,8 @@ impl App {
             clips: Vec::new(),
             shown: Vec::new(),
             filter: String::new(),
+            by_size: false,
+            deleting: None,
             typing: false,
             info: None,
             drawn: Instant::now(),
@@ -502,6 +545,9 @@ impl App {
         self.shown = (0..self.clips.len())
             .filter(|&i| fits(&self.clips[i]))
             .collect();
+        if self.by_size {
+            (self.shown).sort_by_key(|&i| std::cmp::Reverse(self.clips[i].bytes));
+        }
         self.selected = keep
             .and_then(|keep| self.shown.iter().position(|&i| self.clips[i].path == keep))
             .unwrap_or(self.selected)
@@ -563,6 +609,10 @@ impl App {
             return None;
         }
         let last = self.shown.len().saturating_sub(1);
+        let deleting = self.deleting.take();
+        if deleting.is_some() {
+            self.say("", false);
+        }
         let request = match key.code {
             KeyCode::Esc if !self.filter.is_empty() => {
                 self.type_filter(KeyCode::Esc);
@@ -600,6 +650,37 @@ impl App {
             KeyCode::Enter => {
                 let clip = self.current()?;
                 return Some(Action::Open(clip.path.clone()));
+            }
+            KeyCode::Char('c') => {
+                let clip = self.current()?;
+                return Some(Action::Copy(clip.path.clone()));
+            }
+            KeyCode::Delete => {
+                // A held key must not answer the question.
+                if key.kind == KeyEventKind::Repeat {
+                    self.deleting = deleting;
+                    return None;
+                }
+                let path = self.current()?.path.clone();
+                let name = file_name(&path);
+                if matches!(&self.recorder, Recorder::On(s, _)
+                    if s.recording && s.recording_path.as_ref() == Some(&path))
+                {
+                    self.say("This recording still runs", true);
+                    return None;
+                }
+                if deleting.as_ref() == Some(&path) {
+                    return Some(Action::Delete(path));
+                }
+                self.say(format!("Press Del again to delete {name}"), true);
+                self.deleting = Some(path);
+                return None;
+            }
+            KeyCode::Char('b') => {
+                let keep = self.current().map(|c| c.path.clone());
+                self.by_size = !self.by_size;
+                self.apply_filter(keep);
+                return None;
             }
             KeyCode::Char('o') => {
                 let clip = self.current();
@@ -747,8 +828,22 @@ impl App {
         if matches!(self.recorder, Recorder::On(..)) && !self.shown.is_empty() {
             keys.push(("x", "fit into Discord"));
         }
+        if !self.shown.is_empty() {
+            keys.extend([
+                ("Enter", "open"),
+                ("c", "copy"),
+                ("Del", "delete"),
+                (
+                    "b",
+                    if self.by_size {
+                        "newest first"
+                    } else {
+                        "biggest first"
+                    },
+                ),
+            ]);
+        }
         keys.extend([
-            ("Enter", "open"),
             ("o", "folder"),
             ("/", "search"),
             ("Up/Down", "move"),
@@ -975,8 +1070,11 @@ impl App {
             self.learn(self.shown[ix]);
         }
         let shown = self.shown.iter().enumerate().skip(self.top).take(self.page);
+        // The game column is as wide as its longest name: the clip names get the rest.
+        let game = |(_, &clip): (usize, &usize)| Span::raw(self.game_of(&self.clips[clip])).width();
+        let games = shown.clone().map(game).max().unwrap_or(0).min(18);
         let lines: Vec<Line> = shown
-            .map(|(ix, &clip)| self.big_row(&self.clips[clip], width, ix == self.selected))
+            .map(|(ix, &clip)| self.big_row(&self.clips[clip], width, games, ix == self.selected))
             .collect();
         frame.render_widget(Paragraph::new(lines), rows);
         if self.shown.len() > self.page {
@@ -1057,18 +1155,24 @@ impl App {
     }
 
     /// Mark, name, game, length, age and size.
-    fn big_row(&self, clip: &ClipFile, width: usize, selected: bool) -> Line<'static> {
+    fn big_row(
+        &self,
+        clip: &ClipFile,
+        width: usize,
+        games: usize,
+        selected: bool,
+    ) -> Line<'static> {
         let end = format!(
             "{:>6} {:>11} {:>9} ",
             self.length_of(clip),
             age(clip.modified),
             format_size(clip.bytes)
         );
-        let game = cut(&self.game_of(clip), 18);
-        let room = width.saturating_sub(2 + 20 + end.len());
+        let game = cut(&self.game_of(clip), games);
+        let room = width.saturating_sub(2 + 2 + games + end.len());
         let name = cut(&file_name(&clip.path), room);
         let fill = |text: &str, to: usize| " ".repeat(to.saturating_sub(Span::raw(text).width()));
-        let (pad, game_pad) = (fill(&name, room), fill(&game, 18));
+        let (pad, game_pad) = (fill(&name, room), fill(&game, games));
         let style = if selected {
             Style::new().bold()
         } else {
@@ -1583,6 +1687,64 @@ mod tests {
         assert_eq!(press(&mut app, KeyCode::Esc), None);
         assert_eq!((app.shown.len(), app.selected), (3, 2));
         assert_eq!(press(&mut app, KeyCode::Esc), Some(Action::Quit));
+    }
+
+    #[test]
+    fn delete_asks_first_and_never_takes_another_clip() {
+        let mut app = app(Recorder::Off, &["a.mkv", "b.mkv"]);
+        assert_eq!(press(&mut app, KeyCode::Delete), None);
+        assert_eq!(app.note, "Press Del again to delete a.mkv");
+        // Another key is a no.
+        press(&mut app, KeyCode::Down);
+        assert_eq!(app.note, "");
+        assert_eq!(press(&mut app, KeyCode::Delete), None);
+        assert_eq!(app.note, "Press Del again to delete b.mkv");
+        // The list changed under the question: ask again.
+        app.set_clips("/clips".into(), vec![clip("a.mkv")]);
+        assert_eq!(press(&mut app, KeyCode::Delete), None);
+        let held =
+            KeyEvent::new_with_kind(KeyCode::Delete, KeyModifiers::NONE, KeyEventKind::Repeat);
+        assert_eq!(app.key(held), None);
+        assert_eq!(
+            press(&mut app, KeyCode::Delete),
+            Some(Action::Delete("/clips/a.mkv".into()))
+        );
+        // Not the file that the recorder writes.
+        let s = StatusInfo {
+            recording: true,
+            recording_path: Some("/clips/a.mkv".into()),
+            ..status()
+        };
+        app.set_recorder(Recorder::On(s, None));
+        press(&mut app, KeyCode::Delete);
+        assert_eq!(press(&mut app, KeyCode::Delete), None);
+        assert_eq!(app.note, "This recording still runs");
+    }
+
+    #[test]
+    fn a_short_game_name_leaves_room_for_the_clip_name() {
+        let names = [
+            "CS2/Nyxov_2026-12-24_14-05-09.mkv",
+            "Nyxov_2026-12-24_14-05-10.mkv",
+        ];
+        let mut app = app(Recorder::Off, &names);
+        let text = screen(&mut app, 112, 30).join("\n");
+        assert!(text.contains("Nyxov_2026-12-24_14-05-10.mkv"), "{text}");
+    }
+
+    #[test]
+    fn b_shows_the_biggest_clips_first_and_c_copies() {
+        let mut app = app(Recorder::Off, &["new.mkv", "big.mkv"]);
+        app.clips[1].bytes *= 2;
+        press(&mut app, KeyCode::Char('b'));
+        assert_eq!(app.shown, [1, 0]);
+        // The selected clip stays selected.
+        assert_eq!(
+            press(&mut app, KeyCode::Char('c')),
+            Some(Action::Copy("/clips/new.mkv".into()))
+        );
+        press(&mut app, KeyCode::Char('b'));
+        assert_eq!(app.shown, [0, 1]);
     }
 
     #[test]
