@@ -11,7 +11,11 @@ pci_id_overrides = ["1002:7550", "1002:7551", "1002:7590"]
 
 [recommended]
 codec = "hevc"
-rate_control = "cqp"
+# At most 25 Mbit/s at 1080p60 (more for a larger picture or frame rate), and
+# never better than quality 22, so calm scenes stay small. Not tested on a card.
+rate_control = "vbr"
+target_quality = 22
+# For rate_control = "cqp" in the user config, and for a driver without VBR.
 cqp_value = 24
 b_frames = 0
 keyframe_interval_sec = 2

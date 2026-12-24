@@ -210,6 +210,38 @@ fn peak_kbps(quality: u32) -> u32 {
     (PEAK_KBPS * 2f64.powf(steps / 6.0)).round() as u32
 }
 
+/// VBR without a bit rate, for AMD and Intel: at most the ceiling on average,
+/// and never better than the quality value, so calm scenes stay small. Their
+/// own quality modes cost more: QVBR needs the pre-analysis on AMD, which
+/// loads the graphics cores (AMF docs, Mesa `radeon_vcn_enc.c`).
+///
+/// `None` when the user set another rate control or a bit rate.
+fn limited_vbr(rec: &Recommended, codec: Codec) -> Result<Option<EncoderOptions>, EncodeError> {
+    if rate_control(rec)? != RateControl::Vbr || bitrate(rec).is_some() {
+        return Ok(None);
+    }
+    let quality = rec.target_quality.or(rec.cqp_value).unwrap_or(DEFAULT_QP);
+    let peak = peak_kbps(quality);
+    let floor = match codec {
+        Codec::Av1 => av1_qindex(quality as f32),
+        Codec::H264 | Codec::Hevc => quality.to_string(),
+    };
+    Ok(Some(vec![
+        ("b", format!("{peak}{AT_1080P60}")),
+        ("maxrate", format!("{}{AT_1080P60}", peak + peak / 2)),
+        ("qmin", floor),
+    ]))
+}
+
+/// The same profile with constant quality: for a driver that refuses VBR.
+/// Intel needs the HuC firmware for it, for example.
+fn constant_quality(rec: &Recommended) -> Recommended {
+    Recommended {
+        rate_control: "cqp".into(),
+        ..rec.clone()
+    }
+}
+
 /// `options` with each bit rate for 1080p60 as one for this size and frame
 /// rate. More pixels and frames look more alike, so the rate grows slower.
 pub(crate) fn scale_rates(
@@ -342,6 +374,12 @@ fn vaapi_core(rec: &Recommended, codec: Codec) -> Result<EncoderOptions, EncodeE
         rc => rc,
     };
     let mut o: EncoderOptions = Vec::new();
+    if let Some(limited) = limited_vbr(rec, codec)? {
+        o.push(("rc_mode", "VBR".into()));
+        o.extend(limited);
+        o.push(("g", gop_frames(rec).to_string()));
+        return Ok(o);
+    }
     match rc {
         RateControl::Cqp => {
             o.push(("rc_mode", "CQP".into()));
@@ -368,22 +406,47 @@ fn vaapi_core(rec: &Recommended, codec: Codec) -> Result<EncoderOptions, EncodeE
     Ok(o)
 }
 
-/// VA-API option sets: with the B-frames of the profile, then without.
-/// `bf` is always there, because FFmpeg turns 2 B-frames on without it.
+/// VA-API option sets: with the B-frames of the profile, then without, and
+/// each with constant quality last. `bf` is always there, because FFmpeg
+/// turns 2 B-frames on without it.
+///
+/// Intel up to the 14th generation has two encoders. FFmpeg takes the one
+/// that uses the graphics cores, so all sets try `low_power` first. Newer
+/// chips refuse that option and have only the right one.
 pub fn vaapi_option_sets(
     rec: &Recommended,
     codec: Codec,
     b_frames: u32,
+    vendor: Vendor,
 ) -> Result<Vec<EncoderOptions>, EncodeError> {
-    let core = vaapi_core(rec, codec)?;
-    let set = |bf: u32| {
-        let mut o = core.clone();
-        o.push(("bf", bf.to_string()));
-        o
+    let mut sets = Vec::new();
+    let constant = constant_quality(rec);
+    // Arc A on the `xe` driver opens with VBR and then fails on each frame
+    // (intel/media-driver issue 2046). A lost recording is worse than a big
+    // file, so Intel gets no limit here.
+    let limited = limited_vbr(rec, codec)?.is_some();
+    let first = if vendor == Vendor::Intel && limited {
+        &constant
+    } else {
+        rec
     };
-    let mut sets = vec![set(b_frames)];
-    if b_frames > 0 {
-        sets.push(set(0));
+    for rec in [first, &constant] {
+        let core = vaapi_core(rec, codec)?;
+        for bf in [b_frames, 0] {
+            let mut o = core.clone();
+            o.push(("bf", bf.to_string()));
+            if !sets.contains(&o) {
+                sets.push(o);
+            }
+        }
+    }
+    if vendor == Vendor::Intel {
+        let low_power = |o: &EncoderOptions| {
+            let mut o = o.clone();
+            o.push(("low_power", "1".into()));
+            o
+        };
+        sets = sets.iter().map(low_power).chain(sets.clone()).collect();
     }
     Ok(sets)
 }
@@ -449,7 +512,16 @@ fn amf_core(rec: &Recommended, codec: Codec) -> Result<EncoderOptions, EncodeErr
     let rc = rate_control(rec)?;
     // async_depth: frames in flight. FFmpeg's 16 holds about 130 MB of
     // 1080p BGRA textures; 4 keeps the encoder busy.
-    let mut o: EncoderOptions = vec![("quality", "balanced".into()), ("async_depth", "4".into())];
+    let quality = if rec.fps > 60 { "speed" } else { "balanced" };
+    let mut o: EncoderOptions = vec![("quality", quality.into()), ("async_depth", "4".into())];
+    if let Some(limited) = limited_vbr(rec, codec)? {
+        o.push(("rc", "vbr_peak".into()));
+        o.extend(limited);
+        // Extra analysis passes. Off is AMD's default too.
+        o.extend(["preanalysis", "preencode", "vbaq"].map(|k| (k, "0".into())));
+        o.push(("g", gop_frames(rec).to_string()));
+        return Ok(o);
+    }
     match rc {
         RateControl::Cqp => {
             o.push(("rc", "cqp".into()));
@@ -481,23 +553,38 @@ fn amf_core(rec: &Recommended, codec: Codec) -> Result<EncoderOptions, EncodeErr
     Ok(o)
 }
 
-/// AMD AMF option sets: the full set first, then a minimal set without `bf`
-/// for drivers/codecs (e.g. `hevc_amf` or RDNA2) that reject B-frames.
+/// AMD AMF option sets: with `bf`, then without for the cards and codecs that
+/// reject B-frames (`hevc_amf`, RDNA2), and each with constant quality last.
 pub fn amf_option_sets(
     rec: &Recommended,
     codec: Codec,
     b_frames: u32,
 ) -> Result<Vec<EncoderOptions>, EncodeError> {
-    let minimal = amf_core(rec, codec)?;
-    let mut full = minimal.clone();
-    full.push(("bf", b_frames.to_string()));
-    Ok(vec![full, minimal])
+    let mut sets = Vec::new();
+    for rec in [rec, &constant_quality(rec)] {
+        let minimal = amf_core(rec, codec)?;
+        let mut full = minimal.clone();
+        full.push(("bf", b_frames.to_string()));
+        for o in [full, minimal] {
+            if !sets.contains(&o) {
+                sets.push(o);
+            }
+        }
+    }
+    Ok(sets)
 }
 
 /// Intel QSV rate control and quality options. Every set includes these.
-fn qsv_core(rec: &Recommended) -> Result<EncoderOptions, EncodeError> {
+fn qsv_core(rec: &Recommended, codec: Codec) -> Result<EncoderOptions, EncodeError> {
     let rc = rate_control(rec)?;
-    let mut o: EncoderOptions = vec![("preset", "medium".into())];
+    let mut o: EncoderOptions = Vec::new();
+    if let Some(mut limited) = limited_vbr(rec, codec)? {
+        // QSV takes `qmin` up to 51 only. The scale of AV1 ends at 255.
+        limited.retain(|(k, _)| codec != Codec::Av1 || *k != "qmin");
+        o.extend(limited);
+        o.push(("g", gop_frames(rec).to_string()));
+        return Ok(o);
+    }
     match rc {
         RateControl::Cqp => {
             // QSV uses `global_quality` (ICQ) for constant-quality encoding
@@ -525,17 +612,30 @@ fn qsv_core(rec: &Recommended) -> Result<EncoderOptions, EncodeError> {
 }
 
 /// Intel QSV option sets: `low_power=1` first (needed on Intel Arc / DG2+
-/// and AV1 QSV), then without it for older iGPUs lacking HuC firmware.
-/// `bf` is always there, because without it the driver picks B-frames.
+/// and AV1 QSV), then without it for older iGPUs lacking HuC firmware. Those
+/// then encode on the graphics cores, so with the fastest preset. Constant
+/// quality comes last for each. `bf` is always there, because without it the
+/// driver picks B-frames.
 pub fn qsv_option_sets(
     rec: &Recommended,
+    codec: Codec,
     b_frames: u32,
 ) -> Result<Vec<EncoderOptions>, EncodeError> {
-    let mut minimal = qsv_core(rec)?;
-    minimal.push(("bf", b_frames.to_string()));
-    let mut full = minimal.clone();
-    full.push(("low_power", "1".into()));
-    Ok(vec![full, minimal])
+    let mut sets = Vec::new();
+    for (low_power, preset) in [(true, "medium"), (false, "veryfast")] {
+        for rec in [rec, &constant_quality(rec)] {
+            let mut o = vec![("preset", preset.to_string())];
+            o.extend(qsv_core(rec, codec)?);
+            o.push(("bf", b_frames.to_string()));
+            if low_power {
+                o.push(("low_power", "1".into()));
+            }
+            if !sets.contains(&o) {
+                sets.push(o);
+            }
+        }
+    }
+    Ok(sets)
 }
 
 /// Most encoder threads for live software capture: the game keeps the
@@ -602,9 +702,9 @@ pub(crate) fn candidates_for_platform(
             };
             let option_sets = match backend {
                 Backend::Nvenc => nvenc_option_sets(rec, codec, bf)?,
-                Backend::Vaapi => vaapi_option_sets(rec, codec, bf)?,
+                Backend::Vaapi => vaapi_option_sets(rec, codec, bf, profile.architecture.vendor)?,
                 Backend::Amf => amf_option_sets(rec, codec, bf)?,
-                Backend::Qsv => qsv_option_sets(rec, bf)?,
+                Backend::Qsv => qsv_option_sets(rec, codec, bf)?,
                 Backend::Software => vec![software_options(rec, bf)?],
             };
             out.push(Candidate {
@@ -798,16 +898,16 @@ mod tests {
 
     #[test]
     fn vaapi_tries_without_b_frames_second() {
-        let sets = vaapi_option_sets(&rdna4().recommended, Codec::Av1, 1).unwrap();
+        let sets = vaapi_option_sets(&rdna4().recommended, Codec::Av1, 1, Vendor::Amd).unwrap();
         assert_eq!(sets.len(), 2);
         assert_eq!(get(&sets[0], "bf"), Some("1"));
         assert_eq!(get(&sets[0], "global_quality"), Some("74"));
         assert_eq!(get(&sets[1], "bf"), Some("0"));
         assert_eq!(get(&sets[1], "rc_mode"), Some("CQP"));
         assert_eq!(get(&sets[1], "g"), Some("120"));
-        let hevc = vaapi_option_sets(&rdna4().recommended, Codec::Hevc, 1).unwrap();
+        let hevc = vaapi_option_sets(&rdna4().recommended, Codec::Hevc, 1, Vendor::Amd).unwrap();
         assert_eq!(get(&hevc[0], "qp"), Some("24"));
-        let none = vaapi_option_sets(&rdna4().recommended, Codec::Hevc, 0).unwrap();
+        let none = vaapi_option_sets(&rdna4().recommended, Codec::Hevc, 0, Vendor::Amd).unwrap();
         assert_eq!(none.len(), 1);
     }
 
@@ -815,10 +915,10 @@ mod tests {
     fn vaapi_without_a_bit_rate_uses_constant_quality() {
         let mut p = rdna4();
         p.recommended.rate_control = "cbr".into();
-        let sets = vaapi_option_sets(&p.recommended, Codec::Hevc, 0).unwrap();
+        let sets = vaapi_option_sets(&p.recommended, Codec::Hevc, 0, Vendor::Amd).unwrap();
         assert_eq!(get(&sets[0], "rc_mode"), Some("CQP"));
         p.recommended.average_bitrate = Some(12_000);
-        let sets = vaapi_option_sets(&p.recommended, Codec::Hevc, 0).unwrap();
+        let sets = vaapi_option_sets(&p.recommended, Codec::Hevc, 0, Vendor::Amd).unwrap();
         assert_eq!(get(&sets[0], "rc_mode"), Some("CBR"));
         assert_eq!(get(&sets[0], "b"), Some("12000k"));
     }
@@ -928,7 +1028,7 @@ mod tests {
 
     #[test]
     fn qsv_cqp_vbr_and_cbr_mapping() {
-        let sets = qsv_option_sets(&rdna4().recommended, 1).unwrap();
+        let sets = qsv_option_sets(&rdna4().recommended, Codec::Hevc, 1).unwrap();
         assert_eq!(sets.len(), 2);
         assert_eq!(get(&sets[0], "preset"), Some("medium"));
         assert_eq!(get(&sets[0], "global_quality"), Some("24"));
@@ -941,12 +1041,12 @@ mod tests {
         let mut vbr = rdna4();
         vbr.recommended.rate_control = "vbr".into();
         vbr.recommended.average_bitrate = Some(10_000);
-        let vbr_sets = qsv_option_sets(&vbr.recommended, 2).unwrap();
+        let vbr_sets = qsv_option_sets(&vbr.recommended, Codec::Hevc, 2).unwrap();
         assert_eq!(get(&vbr_sets[0], "b"), Some("10000k"));
         assert_eq!(get(&vbr_sets[0], "global_quality"), None);
 
         vbr.recommended.rate_control = "cbr".into();
-        let cbr_sets = qsv_option_sets(&vbr.recommended, 2).unwrap();
+        let cbr_sets = qsv_option_sets(&vbr.recommended, Codec::Hevc, 2).unwrap();
         assert_eq!(get(&cbr_sets[0], "b"), Some("10000k"));
         assert_eq!(get(&cbr_sets[0], "maxrate"), Some("10000k"));
         assert_eq!(get(&cbr_sets[0], "bufsize"), Some("10000k"));
@@ -992,5 +1092,60 @@ mod tests {
         intel_p.architecture.vendor = Vendor::Intel;
         let intel = candidates(&intel_p, u32::MAX, BackendPreference::Auto).unwrap();
         assert!(intel.iter().all(|c| c.vendor == Vendor::Intel));
+    }
+
+    #[test]
+    fn amd_and_intel_profiles_have_a_limit_and_fall_back() {
+        let set = nyxov_core::ProfileSet::builtin();
+        let of = |vendor, generation, windows| {
+            let p = set.resolve(vendor, generation, None).unwrap();
+            candidates_for_platform(p, u32::MAX, BackendPreference::Auto, windows).unwrap()
+        };
+        let rc = |o: &EncoderOptions| {
+            let rc = get(o, "rc_mode").or(get(o, "rc")).map(str::to_string);
+            (rc, get(o, "low_power").is_some())
+        };
+        for generation in ["gcn", "rdna1", "rdna2", "rdna3", "rdna4", "apu"] {
+            for windows in [false, true] {
+                let sets = &of(Vendor::Amd, generation, windows)[0].option_sets;
+                let o = &sets[0];
+                assert_eq!(get(o, "b"), Some("25000@1080p60"));
+                assert_eq!(get(o, "maxrate"), Some("37500@1080p60"));
+                assert_eq!(get(o, "qmin"), Some("22"));
+                // Nothing that runs on the graphics cores.
+                if windows {
+                    assert_eq!(get(o, "preanalysis"), Some("0"));
+                }
+                let last = rc(sets.last().unwrap()).0.unwrap();
+                assert!(last.eq_ignore_ascii_case("cqp"), "{last}");
+            }
+        }
+        // Linux: the encoder that leaves the graphics cores alone goes first.
+        for generation in ["igpu", "qsv"] {
+            let sets = &of(Vendor::Intel, generation, false)[0].option_sets;
+            let modes: Vec<_> = sets.iter().map(rc).collect();
+            let cqp = Some("CQP".to_string());
+            assert_eq!(modes, [(cqp.clone(), true), (cqp, false)]);
+        }
+        let sets = &of(Vendor::Intel, "qsv", true)[0].option_sets;
+        assert_eq!(sets.len(), 4);
+        assert_eq!(get(&sets[0], "qmin"), Some("22"));
+        assert_eq!(get(&sets[1], "global_quality"), Some("24"));
+        assert_eq!(get(&sets[2], "preset"), Some("veryfast"));
+    }
+
+    #[test]
+    fn a_bit_rate_of_the_user_has_no_quality_floor() {
+        let mut p = rdna4().recommended;
+        p.rate_control = "vbr".into();
+        p.average_bitrate = Some(12_000);
+        for sets in [
+            vaapi_option_sets(&p, Codec::Hevc, 0, Vendor::Intel).unwrap(),
+            amf_option_sets(&p, Codec::Hevc, 0).unwrap(),
+            qsv_option_sets(&p, Codec::Hevc, 0).unwrap(),
+        ] {
+            assert_eq!(get(&sets[0], "b"), Some("12000k"));
+            assert_eq!(get(&sets[0], "qmin"), None);
+        }
     }
 }
