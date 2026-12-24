@@ -9,6 +9,8 @@
 //!
 //! Monitor choice, the D3D11 device and the frame kinds (CPU copies, or
 //! D3D11 textures with `set_gpu_frames`) are the same as in `win_dxgi`.
+//! A GPU frame is the surface of WGC itself, with no copy, while the
+//! consumer holds only a few of them (see [`MAX_SENT`]).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -35,7 +37,7 @@ use windows::core::Interface;
 
 use crate::diagnostics::{BackendKind, CapturePath, Diagnostics};
 use crate::dxgi_util::Cursor;
-use crate::frame::{CapturedFrame, FrameData, drm, monotonic_ns};
+use crate::frame::{BufferHold, CapturedFrame, FrameData, drm, monotonic_ns};
 use crate::pacer::FramePacer;
 use crate::win_dxgi::{
     D3d, MONITOR_CHECK, OpenError, TexturePool, cpu_frame, deliver, device_for, find_output,
@@ -43,9 +45,13 @@ use crate::win_dxgi::{
 };
 use crate::{CaptureError, ErrorSlot, report_error, take_error};
 
-/// Frame pool buffers: the backend holds the newest frame, the compositor
-/// fills the others.
-const BUFFERS: i32 = 3;
+/// WGC surfaces that the consumer may hold: about 5 in NVENC, the last one for
+/// repeats and a short stall. Above that a frame is a copy, so the compositor
+/// always has a free buffer.
+const MAX_SENT: usize = 8;
+/// Frame pool buffers: the consumer holds up to [`MAX_SENT`], the backend the
+/// newest frame, and the compositor fills the others.
+const BUFFERS: i32 = MAX_SENT as i32 + 3;
 /// Poll period while no new frame is waiting.
 const POLL: Duration = Duration::from_millis(2);
 
@@ -298,6 +304,19 @@ fn frame_texture(f: &Direct3D11CaptureFrame) -> Result<ID3D11Texture2D, CaptureE
     unsafe { access.GetInterface() }.map_err(win("IDirect3DDxgiInterfaceAccess"))
 }
 
+/// A surface that the consumer reads. It goes back to WGC on drop.
+struct SentFrame {
+    frame: Direct3D11CaptureFrame,
+    /// Counts the sent surfaces (see [`MAX_SENT`]).
+    _sent: Arc<()>,
+}
+
+impl Drop for SentFrame {
+    fn drop(&mut self) {
+        let _ = self.frame.Close();
+    }
+}
+
 fn run_loop(
     mut s: Session,
     monitor_index: Option<u32>,
@@ -312,6 +331,11 @@ fn run_loop(
     let mut pacer = FramePacer::new(fps);
     let mut latest: Option<Direct3D11CaptureFrame> = None;
     let mut textures = TexturePool::default();
+    let sent = Arc::new(());
+    // Only the surfaces of the first frame pool go out without a copy. NVENC
+    // keeps every texture that it got until the encoder closes, so new pools (a
+    // game that switches the display mode back and forth) would add up.
+    let mut direct = true;
     let mut staging: Option<(u32, u32, ID3D11Texture2D)> = None;
     let mut pool: Vec<Arc<Vec<u8>>> = Vec::new();
     let no_pointer = Cursor::default();
@@ -349,6 +373,7 @@ fn run_loop(
             match reopened {
                 Some(n) => {
                     s = n;
+                    direct = false;
                     continue;
                 }
                 None => {
@@ -377,6 +402,7 @@ fn run_loop(
                             );
                             latest = None;
                             s = n;
+                            direct = false;
                             staging = None;
                             continue;
                         }
@@ -452,6 +478,7 @@ fn run_loop(
                 )
                 .map_err(win("Recreate"))?;
             s.size = size;
+            direct = false;
             continue;
         }
         let tex = frame_texture(&frame)?;
@@ -460,7 +487,19 @@ fn run_loop(
         unsafe { tex.GetDesc(&mut desc) };
         let wh = (desc.Width, desc.Height);
         let d = &s.d3d;
-        let data = if gpu.load(Ordering::Relaxed) {
+        let on_gpu = gpu.load(Ordering::Relaxed);
+        if on_gpu && direct && Arc::strong_count(&sent) <= MAX_SENT {
+            let hold = BufferHold::new(Box::new(SentFrame {
+                frame,
+                _sent: Arc::clone(&sent),
+            }));
+            let data = FrameData::D3d11 { texture: tex, hold };
+            if !deliver(Some(data), wh, (now, &mut pacer), sender, diag, &mut false) {
+                return Ok(());
+            }
+            continue;
+        }
+        let data = if on_gpu {
             textures.take(&d.device, wh)?.map(|(texture, hold)| {
                 // SAFETY: same size and format, both on `d.device`.
                 unsafe { d.context.CopyResource(&texture, &tex) };
