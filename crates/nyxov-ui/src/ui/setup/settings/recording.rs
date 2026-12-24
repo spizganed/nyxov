@@ -620,7 +620,7 @@ impl Setup {
     }
 
     /// What an empty number field stands for.
-    fn profile_num(&self, num: Num) -> Option<u32> {
+    pub(in crate::ui::setup) fn profile_num(&self, num: Num) -> Option<u32> {
         let r = self.recommended().map(|p| &p.recommended);
         match num {
             Num::Quality => r.and_then(|r| r.cqp_value.or(r.target_quality)),

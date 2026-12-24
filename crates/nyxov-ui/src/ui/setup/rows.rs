@@ -450,7 +450,11 @@ impl Setup {
                         .ghost()
                         .icon(gpui_kit::component::Icon::empty().path(crate::assets::VOLUME_ON))
                         .label(t("Preview"))
-                        .tooltip(crate::i18n::t("Play the save sound now"))
+                        .tooltip(if self.daemon_running {
+                            t("Play the save sound now")
+                        } else {
+                            t("Start the recorder")
+                        })
                         .disabled(!self.daemon_running || sound == CueSound::Off)
                         .on_click(
                             cx.listener(move |this, _, _, cx| this.preview_cue(sound, volume, cx)),

@@ -389,6 +389,8 @@ fn parse_num(text: &str, (lo, hi): (u32, u32)) -> Result<Option<u32>, String> {
 
 struct NumField {
     input: Entity<InputState>,
+    /// The value in the placeholder: what an empty field stands for.
+    placeholder: Option<u32>,
     /// The parse error of the text. Shown after the field loses focus or
     /// on Save.
     error: Option<String>,

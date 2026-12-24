@@ -207,10 +207,24 @@ impl Setup {
                     num,
                     NumField {
                         input,
+                        placeholder: None,
                         error: None,
                         shown: false,
                     },
                 ));
+            }
+        }
+        // An empty field shows the value of the profile that is in use.
+        for num in [Num::Quality, Num::Bitrate, Num::BFrames, Num::Gop] {
+            let value = self.profile_num(num);
+            if let Some((_, field)) = self.inputs.nums.iter_mut().find(|(n, _)| *n == num)
+                && field.placeholder != value
+            {
+                field.placeholder = value;
+                let text = value.map(|v| v.to_string()).unwrap_or_default();
+                field
+                    .input
+                    .update(cx, |s, cx| s.set_placeholder(text, window, cx));
             }
         }
         if std::mem::take(&mut self.clear_app_input)

@@ -40,8 +40,8 @@ impl ThemeName {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Oled => "OLED",
-            Self::Dark => crate::i18n::t("Dark"),
+            Self::Oled => crate::i18n::t("Dark"),
+            Self::Dark => crate::i18n::t("Dark grey"),
             Self::Light => crate::i18n::t("Light"),
         }
     }

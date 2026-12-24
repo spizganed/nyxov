@@ -91,7 +91,7 @@ Clips land in `Videos/Nyxov` as MP4, full recordings as MKV.
 - **Shrink to size.** One click fits a clip into Discord's 20 MB, or any size you set.
 - **Share without an account.** Copy and paste the clip, or get a link from Litterbox, Catbox, Gofile, Pomf, qu.ax or tmpfiles.org. Quick share does it right from the library.
 - **A library that stays tidy.** Clips know their game. Search, filter, sort and star them.
-- **Your look.** OLED, dark or light, your accent colour, 18 languages.
+- **Your look.** Dark (true black for OLED), dark grey or light, your accent colour, 18 languages.
 
 New in 0.3:
 
