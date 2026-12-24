@@ -249,9 +249,13 @@ impl Session {
             log::info!("wgc: the capture border stays on: {e}");
         }
         // Updates at twice the frame rate: every slot gets a fresh image,
-        // and the compositor skips the rest. 100 ns units.
+        // and the compositor skips the rest. Above 60 fps a game loses less
+        // with fewer updates: CS2 at 120 fps ran 1.7 % faster with 85 % of a
+        // period, and the clip got 0 to 3 % more repeated pictures.
+        let percent = if fps > 60 { 85 } else { 50 };
+        // 100 ns units.
         let interval = TimeSpan {
-            Duration: 10_000_000 / (2 * i64::from(fps)),
+            Duration: 100_000 * percent / i64::from(fps),
         };
         if let Err(e) = session.SetMinUpdateInterval(interval) {
             log::info!("wgc: no update interval cap: {e}");
