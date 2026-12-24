@@ -21,7 +21,7 @@ What does not work yet in the current version, and what you can do about it. Fou
 - **Arch package with an NVIDIA driver older than 610: Nyxov records on the CPU.** The FFmpeg of Arch needs 610 (read from the source, not seen on hardware). GTX 750, 900 and 10 cards stop at driver 580. Use the AppImage or the tarball, which bring their own FFmpeg.
 - **sway, Hyprland and COSMIC: a rotated monitor is recorded sideways** (read from the source, not tested yet).
 - **Steam game mode (SteamOS, Bazzite) is not supported.** It has no screen share that Nyxov can use. Record in desktop mode.
-- **Copy and "Fit into Discord" need a small tool**: `wl-clipboard` on Wayland, `xclip` on X11. Many systems have it, but a fresh Ubuntu or Fedora may not, and Nyxov 0.3.4 does not install it. Install it with your package manager, for example `sudo apt install wl-clipboard xclip`. The next `.deb`, `.rpm` and Arch package bring both.
+- **AppImage and tarball: Copy and "Fit into Discord" need a small tool**, `wl-clipboard` on Wayland or `xclip` on X11. Many systems have it. If not, install it with your package manager, for example `sudo apt install wl-clipboard`. The .deb, .rpm and Arch packages install both.
 - **There is no AUR or Flathub package yet.** Use the `nyxov.PKGBUILD` from the release, or [build the Flatpak yourself](docs/INSTALL.md#flatpak) (not tested yet).
 
 ## Recording

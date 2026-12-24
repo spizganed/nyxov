@@ -153,8 +153,9 @@ nyxov resume                        # start it again
 nyxov shrink clip.mkv --target 25   # shrink a clip to 25 MB or less
 nyxov ui                            # open the window
 nyxov tui                           # recorder, clips, search and Discord shrink in the terminal
-nyxov doctor                        # check everything, about a minute
-nyxov doctor fast                   # only the quick checks
+nyxov doctor                        # quick check of your system
+nyxov doctor full                   # test everything, about a minute
+nyxov doctor fast                   # only the tests of the recorder
 nyxov doctor report                 # everything I need for a bug report
 ```
 
@@ -183,7 +184,7 @@ Stop Nyxov, delete the AppImage, then these files:
 ## Help out
 
 - **Found a bug?** Settings > Troubleshooting > **Copy report**, then paste it into an [issue](https://github.com/spizganed/nyxov/issues). It hides your home path and user name.
-- **Have an AMD or Intel card, another NVIDIA card or a laptop?** I own one RTX 2060. Start Nyxov, run `nyxov doctor` (it tests each part, from the picture to the keys) and tell me how it went, also when it just works.
+- **Have an AMD or Intel card, another NVIDIA card or a laptop?** I own one RTX 2060. Start Nyxov, run `nyxov doctor full` (it tests each part, from the picture to the keys) and tell me how it went, also when it just works.
 - **Have an idea?** [Tell me](https://github.com/spizganed/nyxov/issues/new/choose). Every idea is public and gets an answer.
 - **Want to code?** Start with [contributing](CONTRIBUTING.md), [how it works](docs/TECH.md), [building](docs/BUILD.md) and the [architecture](docs/ARCHITECTURE.md). Ideas to make it faster: [help wanted](docs/OPTIMIZATIONS.md#help-wanted).
 - **Security problem?** See [SECURITY.md](SECURITY.md).

@@ -59,9 +59,9 @@ enum Cmd {
     },
     /// Stop the daemon and wait until it is gone
     Quit,
-    /// Check Nyxov: system report, then each part (about a minute)
+    /// Check Nyxov: the system report. `full` also tests each part
     Doctor {
-        #[arg(value_enum, default_value = "full")]
+        #[arg(value_enum, default_value = "env")]
         mode: DoctorMode,
         // The names of 0.3.2 and older, in guides and issues.
         #[arg(long, hide = true, conflicts_with = "report")]
@@ -90,11 +90,13 @@ enum Cmd {
 /// What `nyxov doctor` does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 enum DoctorMode {
-    /// The system report and every check. Makes test files and removes them
+    /// The system report and every test (about a minute). Makes test files
+    /// and removes them
     Full,
     /// Only the quick checks: picture, clip, recording, Shrink and keys
     Fast,
-    /// Only the system report. Makes no files
+    /// Only the system report (the default). Makes no files
+    #[value(alias = "base")]
     Env,
     /// Write a file for a bug report, with logs and config
     Report,
@@ -381,10 +383,11 @@ mod tests {
         assert_eq!(cli.command.unwrap_or(Cmd::Ui), Cmd::Ui);
 
         for (args, mode, test, report, stdout) in [
-            (&[][..], DoctorMode::Full, false, false, false),
+            (&[][..], DoctorMode::Env, false, false, false),
             (&["full"], DoctorMode::Full, false, false, false),
             (&["fast"], DoctorMode::Fast, false, false, false),
             (&["env"], DoctorMode::Env, false, false, false),
+            (&["base"], DoctorMode::Env, false, false, false),
             (
                 &["report", "--stdout"],
                 DoctorMode::Report,
@@ -393,10 +396,10 @@ mod tests {
                 true,
             ),
             // As in 0.3.2.
-            (&["--test"], DoctorMode::Full, true, false, false),
+            (&["--test"], DoctorMode::Env, true, false, false),
             (
                 &["--report", "--stdout"],
-                DoctorMode::Full,
+                DoctorMode::Env,
                 false,
                 true,
                 true,

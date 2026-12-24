@@ -7,7 +7,7 @@ body:
     attributes:
       value: |
         Thank you. I own one RTX 2060, so every other card counts: AMD, Intel, other NVIDIA cards, laptops.
-        Save a clip in a game first. Then, with Nyxov still running, run `nyxov doctor` (about a minute). It makes a short test clip and a recording and removes them again.
+        Save a clip in a game first. Then, with Nyxov still running, run `nyxov doctor full` (about a minute). It makes a short test clip and a recording and removes them again.
   - type: input
     id: hardware
     attributes:
@@ -28,7 +28,7 @@ body:
   - type: textarea
     id: test
     attributes:
-      label: Output of `nyxov doctor`
+      label: Output of `nyxov doctor full`
       description: It shows your driver, desktop and encoder. It has no personal data.
       render: text
     validations:

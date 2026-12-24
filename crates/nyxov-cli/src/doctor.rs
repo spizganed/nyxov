@@ -253,6 +253,7 @@ pub fn run() -> Result<(), String> {
     let report = collect();
     crate::end_on_closed_pipe();
     print!("{}", redact(&report.format_human(), &doctor_identity()));
+    println!("\nTo test the recorder and the encoders too: nyxov doctor full (about a minute)");
     Ok(())
 }
 
