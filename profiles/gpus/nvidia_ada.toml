@@ -1,5 +1,7 @@
-# NVENC gen 8 and 9: Ada (RTX 40) and Blackwell (RTX 50). AV1 is the default
-# here only. The live probe picks it when AV1 opens.
+# NVENC gen 8 and 9: Ada (RTX 40) and Blackwell (RTX 50). The live
+# probe picks it when AV1 opens. HEVC is the default: at p3 it loads the
+# encoder 20 to 30 % less than AV1 (NVIDIA SDK 13.1, table for 1080p), and
+# more phones play it.
 [architecture]
 vendor = "nvidia"
 generation = "ada"
@@ -8,7 +10,7 @@ min_release_year = 2022
 pci_id_overrides = []
 
 [recommended]
-codec = "av1"
+codec = "hevc"
 # A quality target with a ceiling: 25 Mbit/s at 1080p60, more for a larger
 # picture or frame rate (`nyxov_encode::backend::peak_kbps`).
 rate_control = "vbr"
