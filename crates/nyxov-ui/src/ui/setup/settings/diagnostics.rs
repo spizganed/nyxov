@@ -140,17 +140,20 @@ impl Setup {
             look,
             cx,
         ));
-        rows.push(self.debug_switch(
-            "debug-nv12",
-            (Lucide::Repeat, t("Convert to NV12 on the GPU")),
-            t("Turns the picture into the format of video encoders before it is encoded. Turn it off if the colours look wrong. It then uses more video memory."),
-            d.nv12.unwrap_or(true),
-            |d, on| d.nv12 = (!on).then_some(false),
-            true,
-            d.nv12.is_some(),
-            look,
-            cx,
-        ));
+        // Only the CUDA path on Linux reads it.
+        if cfg!(target_os = "linux") {
+            rows.push(self.debug_switch(
+                "debug-nv12",
+                (Lucide::Repeat, t("Convert to NV12 on the GPU")),
+                t("Turns the picture into the format of video encoders before it is encoded. Turn it off if the colours look wrong. It then uses more video memory."),
+                d.nv12.unwrap_or(true),
+                |d, on| d.nv12 = (!on).then_some(false),
+                true,
+                d.nv12.is_some(),
+                look,
+                cx,
+            ));
+        }
         for (key, title, desc) in [
             (
                 "nvenc",
