@@ -243,6 +243,7 @@ Source: 2026-12-21, `cs2-1221-1341.csv`, `cs2-1221-1357.csv`.
 | GL import: wait for the GPU after the encoder got the frame, not before (same method, 2 passes each) | FPS 201.6 against 198.7 (+1.4 %) | 2026-12-22, `cs2-1222-1946` |
 | The picture changes its size during the replay (1920x1080, 1280x960, back; KDE) | the clip keeps all 21.6 s, 0 decode errors | 2026-12-22, `sizechange.sh` |
 | Adaptive quantization off, picture (HEVC p5, 6 clips of 20 s, bit rate for the same VMAF) | off needs less in all: CS2 -9 %, foliage -5 %, confetti -4 %, dark scene -34 %, skiing -13 %, fireworks -6 %. The darkest areas look slightly smoother, without blocks | 2026-12-22, `results-noaq.csv` |
+| New NVIDIA defaults (H.264 on RTX 20 and 30, preset p3, quality target 22 with a limit) against 0.3.4 (HEVC, p5, QP 20) (Linux, CS2, 30 s of the flight, 2 passes each) | 120 fps: encoder load 20 against 37 %, FPS 217.3 against 211.2 (224.1 without a recorder), 30 s clip 99 against 143 MB. 60 fps: encoder 10 against 20 %, FPS 221.7 against 219.5 (within the noise), clip 74 against 103 MB | 2026-12-24, `cs2-1224-0418` |
 | Encoder probe cache (Windows) | saves about 450 ms of an 870 ms daemon start | commit 3ae62cb |
 | Opus compression level 5 | 31 % less audio CPU on the CS2 bench | commit f9de0d9 |
 
@@ -400,7 +401,7 @@ How I measured: 2026-12-21, `nyxov-ui --bench-library <dir>` (scripts in `tools/
 
 ## Clip quality and size (NVENC HEVC, Linux)
 
-The NVIDIA profiles default to QP 20. It passes on all six clips, at 20-30 % more size than QP 22, which misses on fireworks and fast snow. A pass is VMAF ≥ 95 and worst 1 % ≥ 90.
+Until 0.3.4 the NVIDIA profiles used QP 20. It passes on all six clips, at 20-30 % more size than QP 22, which misses on fireworks and fast snow. A pass is VMAF ≥ 95 and worst 1 % ≥ 90.
 
 | Clip | QP 22: MB/min · VMAF · worst 1 % | QP 20: MB/min · VMAF · worst 1 % |
 | :--- | ---: | ---: |
@@ -418,3 +419,21 @@ The NVIDIA profiles default to QP 20. It passes on all six clips, at 20-30 % mor
 These numbers are with adaptive quantization on, the default until 2026-12-22. Now it is off for RTX 20 and 30 ([why](#capture-and-encode)).
 
 How I measured: 2026-12-20, RTX 2060 (Turing NVENC, driver 620.85.02), ffmpeg 9.1 with the daemon's NVENC options (p5, constant QP, spatial and temporal AQ, 2 B-frames, 2 s keyframes). 20 s of 1080p60 per clip from decoded YouTube sources, so absolute sizes run high. VMAF 3.2.0, default model. "Worst 1 %" is the mean VMAF of the worst 1 % of frames.
+
+### New defaults (2026-12-24)
+
+NVIDIA cards now aim for quality 22 with a limit of 25 Mbit/s at 1080p60, with preset p3 and adaptive quantization off. RTX 20 and 30 record H.264. Mean VMAF and Mbit/s:
+
+| Clip (1080p60) | H.264 p3 (new) | HEVC p3 | HEVC p5 |
+| :--- | ---: | ---: | ---: |
+| Fireworks (simulation) | 97.0 · 24.8 | 96.0 · 25.2 | 96.4 · 24.8 |
+| Foliage, moving camera | 98.8 · 24.7 | 98.5 · 25.1 | 98.8 · 24.8 |
+| Rocket League (boost trails) | 99.9 · 25.2 | 99.9 · 25.4 | 99.9 · 25.4 |
+| Counter-Strike 2 | 99.6 · 22.2 | 99.5 · 22.4 | 99.5 · 21.3 |
+| Steep (snow, fast) | 97.7 · 20.0 | 97.4 · 19.2 | 97.4 · 18.8 |
+| Alan Wake 2 (dark) | 96.3 · 3.1 | 96.0 · 3.1 | 96.0 · 2.8 |
+
+- **HEVC p1, p2 and p3** score the same on this card.
+- **RTX 40 and 50** record HEVC, because NVIDIA's own table gives HEVC p3 less encoder load than AV1 p3. I have no such card, so this is not measured.
+
+How I measured: RTX 2060 on Linux, 10 s of each clip, one run, VMAF on every 5th frame. Do not compare these numbers with the table above: that one used 20 s and every frame.

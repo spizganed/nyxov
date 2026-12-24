@@ -692,14 +692,15 @@ impl Setup {
             .codec
             .clone()
             .or_else(|| profile.as_ref().map(|r| r.codec.clone()))
-            .unwrap_or_else(|| "hevc".into());
+            // Not known without the recorder: nothing is selected.
+            .unwrap_or_default();
         let rc = self
             .draft
             .encode
             .rate_control
             .clone()
             .or_else(|| profile.as_ref().map(|r| r.rate_control.clone()))
-            .unwrap_or_else(|| "cqp".into());
+            .unwrap_or_default();
         let no_av1 = !generation.is_empty() && !AV1_GENERATIONS.contains(&generation.as_str());
         let entity = cx.entity();
         let profile_codec = profile.as_ref().map(|r| r.codec.clone());

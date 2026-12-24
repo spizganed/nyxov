@@ -957,6 +957,6 @@ mod tests {
             .iter()
             .find(|p| p.architecture.generation == "turing")
             .unwrap();
-        assert_eq!(profile_summary(p), "HEVC · VBR 22 · 60 fps · 60 s buffer");
+        assert_eq!(profile_summary(p), "H.264 · VBR 22 · 60 fps · 60 s buffer");
     }
 }

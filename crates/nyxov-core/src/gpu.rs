@@ -711,7 +711,7 @@ mod tests {
         // GTX 750 Ti: H.264.
         assert_eq!(pick(nv, caps(true, false, false, 2)).0, "kepler");
         // RTX 3060: the Turing encoder.
-        assert_eq!(pick(nv, caps(true, true, false, 2)), ("turing", "hevc", 2));
+        assert_eq!(pick(nv, caps(true, true, false, 2)), ("turing", "h264", 2));
         // RTX 5080: AV1.
         assert_eq!(pick(nv, caps(true, true, true, 2)).0, "ada");
         // RX 9070 XT: AV1 like VCN4, the PCI ID makes it rdna4.

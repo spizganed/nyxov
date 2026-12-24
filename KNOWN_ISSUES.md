@@ -26,7 +26,7 @@ What does not work yet in the current version, and what you can do about it. Fou
 
 ## Recording
 
-- **A clip that you send with the plain Copy can freeze or have no sound in Discord.** Copy gives you the recorded file: HEVC or AV1, often with several sound tracks. Use the share button and **Fit into Discord (20 MB)**, also for small clips.
+- **A clip that you send with the plain Copy can freeze or have no sound in Discord.** Copy gives you the recorded file: HEVC on many cards, often with several sound tracks. Use the share button and **Fit into Discord (20 MB)**, also for small clips.
 - **After a change of the screen resolution, a clip keeps the size it started with.** The part in the other resolution is scaled to it, and can look stretched. Tested on KDE with an NVIDIA card.
 - **165 fps costs about twice as much as 60 fps.** I measured -17 % game FPS against -8 %, 12 % of one CPU core against 5 %, and about 75 MB more memory (RTX 2060, Windows, Counter-Strike 2). Stay at 60 fps unless you need more.
 

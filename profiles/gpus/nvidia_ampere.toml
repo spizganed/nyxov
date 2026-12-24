@@ -8,7 +8,10 @@ min_release_year = 2020
 pci_id_overrides = []
 
 [recommended]
-codec = "hevc"
+# At p3, H.264 beats HEVC on this encoder: VMAF +0.35 at 1080p60 and +2 at
+# 1440p60 for the same size, and 16 % more speed (RTX 2060). It also plays
+# everywhere.
+codec = "h264"
 # A quality target with a ceiling: 25 Mbit/s at 1080p60, more for a larger
 # picture or frame rate (`nyxov_encode::backend::peak_kbps`).
 rate_control = "vbr"
