@@ -1932,17 +1932,20 @@ async fn a_debug_switch_writes_its_key(cx: &mut TestAppContext) {
         click_category(window, nyxov_ui::setup::Category::Troubleshooting, cx);
         assert!(window.find("run-selfcheck").visible());
         assert!(window.find("copy-diagnostics").visible());
-        scroll_settings_to(window, "debug-nv12", cx);
-        window.click("debug-nv12", cx);
+        scroll_settings_to(window, "debug-gpu-frames", cx);
+        window.click("debug-gpu-frames", cx);
         window.render_frame(cx);
         window.click("settings-save", cx);
         window.render_frame(cx);
     })
     .unwrap();
     cx.run_until_parked();
-    cx.update(|cx| assert_eq!(app.read(cx).config().debug.nv12, Some(false)));
+    cx.update(|cx| assert_eq!(app.read(cx).config().debug.gpu_frames, Some(false)));
     assert_eq!(
-        nyxov_core::Config::load(&config_path).unwrap().debug.nv12,
+        nyxov_core::Config::load(&config_path)
+            .unwrap()
+            .debug
+            .gpu_frames,
         Some(false)
     );
 }
