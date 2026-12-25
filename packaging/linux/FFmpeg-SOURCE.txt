@@ -1,4 +1,4 @@
-Nyxov bundles its own FFmpeg build, revision 9.1-r4 (GPL: FFmpeg with
+Nyxov bundles its own FFmpeg build, revision 9.1-r5 (GPL: FFmpeg with
 libx264; also dav1d, SVT-AV1, Opus, nv-codec-headers; on Windows also the
 AMF headers and libvpl). BUILDINFO lists the versions and the configure
 line; it and the licences ship with this file.
@@ -6,9 +6,9 @@ line; it and the licences ship with this file.
 The complete corresponding source of this build (every source tarball,
 the build script and our patches) is on the release
 of that revision:
-https://github.com/spizganed/nyxov/releases/tag/deps-nyxov-ffmpeg-9.1-r4
-  nyxov-ffmpeg-9.1-r4-linux-x86_64-source.tar.xz
-  nyxov-ffmpeg-9.1-r4-windows-x86_64-source.tar.xz
+https://github.com/spizganed/nyxov/releases/tag/deps-nyxov-ffmpeg-9.1-r5
+  nyxov-ffmpeg-9.1-r5-linux-x86_64-source.tar.xz
+  nyxov-ffmpeg-9.1-r5-windows-x86_64-source.tar.xz
 
 The same build script and the pinned source hashes are in the Nyxov
 repository under tools/ffmpeg. If the link stops working, ask in an

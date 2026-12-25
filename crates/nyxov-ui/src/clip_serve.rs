@@ -19,8 +19,13 @@ pub fn serve(list: String) -> bool {
     let spawned = std::thread::Builder::new()
         .name("nyxov-clipboard".into())
         .spawn(move || {
+            // GNOME has no such protocol, but hands the clipboard of XWayland
+            // on to Wayland programs.
             let r = match wayland {
-                true => wayland::serve(list, &tx),
+                true => wayland::serve(list.clone(), &tx).or_else(|e| {
+                    log::info!("clipboard: {e}, trying X11");
+                    x11(list.as_bytes(), &tx)
+                }),
                 false => x11(list.as_bytes(), &tx),
             };
             if let Err(e) = r {

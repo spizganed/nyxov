@@ -21,8 +21,8 @@ jobs:
     container: mirror.gcr.io/library/debian:12@sha256:33fc44453a598baa52b37ff6508fda79efcf6a2accca7c211eb59251ced5c300
     env:
       FF: /opt/nyxov-ffmpeg
-      FF_TAR: nyxov-ffmpeg-9.1-r4-linux-x86_64.tar.zst
-      FF_SHA256: f4037ad5dcb76ed5011310a44cfa898e0a450091a400fe54860013482e7f86ae
+      FF_TAR: nyxov-ffmpeg-9.1-r5-linux-x86_64.tar.zst
+      FF_SHA256: e45c8f7f856870433cb743d3112c6a2f8d87af3f50e4ac2431017e4a6b1f3a23
     steps:
       - name: Install system packages
         run: |
@@ -40,7 +40,7 @@ jobs:
             -t bookworm-backports libpipewire-0.3-dev libspa-0.2-dev
       - name: Install the FFmpeg bundle
         run: |
-          curl -fsSL -o /tmp/ff.tar.zst "https://github.com/${GITHUB_REPOSITORY}/releases/download/deps-nyxov-ffmpeg-9.1-r4/$FF_TAR"
+          curl -fsSL -o /tmp/ff.tar.zst "https://github.com/${GITHUB_REPOSITORY}/releases/download/deps-nyxov-ffmpeg-9.1-r5/$FF_TAR"
           echo "$FF_SHA256  /tmp/ff.tar.zst" | sha256sum -c -
           mkdir -p "$FF"
           tar -C "$FF" --zstd -xf /tmp/ff.tar.zst
@@ -66,8 +66,8 @@ jobs:
     env:
       # Our FFmpeg bundle (ffmpeg.yml): bin\*.dll, lib\*.lib, include, licenses.
       FFMPEG_DIR: C:\ffmpeg
-      FFMPEG_ZIP: nyxov-ffmpeg-9.1-r4-windows-x86_64.zip
-      FFMPEG_SHA256: 96CC9EF9B38040DE81093077A6ADAAD90C31B216AD05BEFA2C4C8539B7B4DA58
+      FFMPEG_ZIP: nyxov-ffmpeg-9.1-r5-windows-x86_64.zip
+      FFMPEG_SHA256: 0FDD2F7F024A51CA2C7C219C0095F203BEEFB69CA76624DD0E8B6363DBB74F4A
       LIBCLANG_PATH: C:\Program Files\LLVM\bin
       # The C runtime is linked in: a fresh Windows without the VC++
       # redistributable still starts Nyxov.
@@ -85,7 +85,7 @@ jobs:
         shell: pwsh
         run: |
           $zip = "$env:RUNNER_TEMP\ffmpeg.zip"
-          curl.exe -fsSL -o $zip "https://github.com/$env:GITHUB_REPOSITORY/releases/download/deps-nyxov-ffmpeg-9.1-r4/$env:FFMPEG_ZIP"
+          curl.exe -fsSL -o $zip "https://github.com/$env:GITHUB_REPOSITORY/releases/download/deps-nyxov-ffmpeg-9.1-r5/$env:FFMPEG_ZIP"
           if ($LASTEXITCODE -ne 0) { throw "FFmpeg download failed" }
           $got = (Get-FileHash -Algorithm SHA256 $zip).Hash
           if ($got -ne $env:FFMPEG_SHA256) { throw "FFmpeg zip hash mismatch: $got" }
