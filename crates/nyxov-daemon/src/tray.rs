@@ -17,8 +17,52 @@ use nyxov_core::i18n::{current, set_language, t, tf, ui_icon_tint, ui_language};
 
 use crate::Daemon;
 
-const ICON_IDLE: &[u8] = include_bytes!("../../../assets/icons/tray/nyxov-tray-32.png");
-const ICON_REC: &[u8] = include_bytes!("../../../assets/icons/tray/nyxov-tray-rec-32.png");
+/// The idle and the recording icon in one size.
+type Pair = (u32, &'static [u8], &'static [u8]);
+
+macro_rules! icons {
+    ($($px:literal),*) => {
+        [$((
+            $px,
+            include_bytes!(concat!("../../../assets/icons/tray/nyxov-tray-", $px, ".png")),
+            include_bytes!(concat!("../../../assets/icons/tray/nyxov-tray-rec-", $px, ".png")),
+        )),*]
+    };
+}
+/// Windows shows 16 px times the display scale.
+#[cfg(windows)]
+const ICONS: [Pair; 8] = icons!(16, 20, 24, 28, 32, 40, 48, 64);
+/// The desktop scales the picture down to its panel.
+#[cfg(not(windows))]
+const ICONS: [Pair; 1] = icons!(64);
+
+/// The icons for `px` pixels: the same size, else the next bigger one.
+fn icons_for(px: u32) -> Pair {
+    let fits = ICONS.into_iter().find(|i| i.0 >= px);
+    fits.unwrap_or(ICONS[ICONS.len() - 1])
+}
+
+/// Makes this thread see real pixels, so the menu is sharp too, and gives the
+/// size of a tray icon.
+#[cfg(windows)]
+fn tray_px() -> u32 {
+    use windows::Win32::UI::HiDpi::{
+        DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForSystem, GetSystemMetricsForDpi,
+        SetThreadDpiAwarenessContext,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::SM_CXSMICON;
+    // SAFETY: the calls take plain values. The thread has no window yet.
+    let px = unsafe {
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem())
+    };
+    u32::try_from(px).unwrap_or(16)
+}
+
+#[cfg(not(windows))]
+fn tray_px() -> u32 {
+    0
+}
 
 /// The status line of the menu.
 pub fn status_line(s: &StatusInfo) -> String {
@@ -73,11 +117,11 @@ fn decode_icon(png_bytes: &[u8]) -> Option<Icon> {
 
 /// The buffering icon: the monochrome `R` mask in `tint` (`0xRRGGBB`, the
 /// accent of the UI), or the stock red icon when the UI turned the tint off.
-fn rec_icon(tint: Option<u32>) -> Option<Icon> {
+fn rec_icon((_, idle, rec): Pair, tint: Option<u32>) -> Option<Icon> {
     let Some(rgb) = tint else {
-        return decode_icon(ICON_REC);
+        return decode_icon(rec);
     };
-    let (mut rgba, w, h) = decode_rgba(ICON_IDLE)?;
+    let (mut rgba, w, h) = decode_rgba(idle)?;
     let [_, r, g, b] = rgb.to_be_bytes();
     for px in rgba.as_chunks_mut::<4>().0 {
         px[..3].copy_from_slice(&[r, g, b]);
@@ -246,7 +290,8 @@ fn run(daemon: &Arc<Daemon>) {
         log::warn!("tray: menu: {e}");
         return;
     }
-    let (idle, mut rec) = (decode_icon(ICON_IDLE), rec_icon(tint));
+    let icons = icons_for(tray_px());
+    let (idle, mut rec) = (decode_icon(icons.1), rec_icon(icons, tint));
     let mut builder = TrayIconBuilder::new()
         .with_id("nyxov")
         .with_title("Nyxov")
@@ -333,7 +378,7 @@ fn run(daemon: &Arc<Daemon>) {
                 let new_tint = ui_icon_tint();
                 if new_tint != tint {
                     tint = new_tint;
-                    rec = rec_icon(tint);
+                    rec = rec_icon(icons, tint);
                     // Draw the icon again below.
                     last = None;
                 }
@@ -697,9 +742,17 @@ mod tests {
 
     #[test]
     fn icons_decode() {
-        assert!(decode_icon(ICON_IDLE).is_some());
-        assert!(decode_icon(ICON_REC).is_some());
-        assert!(rec_icon(Some(0x10B981)).is_some());
-        assert!(rec_icon(None).is_some());
+        for icons in ICONS {
+            for png in [icons.1, icons.2] {
+                let (_, w, h) = decode_rgba(png).unwrap();
+                assert_eq!((w, h), (icons.0, icons.0));
+            }
+            assert!(rec_icon(icons, Some(0x10B981)).is_some());
+            assert!(rec_icon(icons, None).is_some());
+        }
+        let last = ICONS[ICONS.len() - 1].0;
+        assert_eq!(icons_for(last).0, last);
+        assert_eq!(icons_for(500).0, last, "the biggest one");
+        assert!(icons_for(17).0 >= 17);
     }
 }

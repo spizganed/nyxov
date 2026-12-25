@@ -165,13 +165,7 @@ pub fn apply(enabled: bool) -> Result<(), String> {
 /// Files that are already right stay untouched. True when the desktop
 /// file was written.
 pub fn install_launcher(data_home: &Path, appimage: &str, appdir: &Path) -> io::Result<bool> {
-    nyxov_core::launcher::install(
-        data_home,
-        appimage,
-        &appdir
-            .join("usr/share")
-            .join(nyxov_core::launcher::ICON_DEST),
-    )
+    nyxov_core::launcher::install(data_home, appimage, &appdir.join("usr/share"))
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -219,14 +213,15 @@ pub fn remove_files(
         true => Ok(()),
         false => remove(&data_home.join(file)),
     };
-    let icon = launcher("icons/hicolor/256x256/apps/nyxov.png");
+    let icons =
+        (nyxov_core::launcher::ICON_SIZES).map(|px| launcher(&nyxov_core::launcher::icon_path(px)));
     [
         reconcile(config_home, false, "").map(drop),
-        icon,
         launcher("applications/io.github.spizganed.Nyxov.desktop"),
         if ours { remove(&link) } else { Ok(()) },
     ]
     .into_iter()
+    .chain(icons)
     .collect()
 }
 

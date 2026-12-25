@@ -15,6 +15,19 @@ Copy-Item "$src\Assets" $dir -Recurse
 $xml = (Get-Content -Raw "$src\AppxManifest.xml").Replace('@VERSION@', $store)
 if ($Test) { $xml = $xml -replace 'Publisher="[^"]*"', 'Publisher="CN=NyxovTest, OID.2.25.311729368913984317654407730594956997722=1"' }
 [IO.File]::WriteAllText("$dir\AppxManifest.xml", $xml)
+# The index of the logo sizes. Without it Windows stretches one size.
+$makepri = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\makepri.exe" | Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1
+if (-not $makepri) { throw "makepri.exe not found (Windows SDK)" }
+$conf = Join-Path ([IO.Path]::GetTempPath()) "nyxov-pri.xml"
+& $makepri.FullName createconfig /cf $conf /dq en-us /o | Out-Null
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+# One file for all sizes, not one more package for each scale.
+$pri = [xml](Get-Content -Raw $conf)
+$pri.resources.packaging | Where-Object { $_ } | ForEach-Object { $_.ParentNode.RemoveChild($_) | Out-Null }
+$pri.Save($conf)
+& $makepri.FullName new /pr $dir /cf $conf /mn "$dir\AppxManifest.xml" /of "$dir\resources.pri" /o | Out-Null
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+Remove-Item $conf
 $makeappx = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\makeappx.exe" | Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1
 if (-not $makeappx) { throw "makeappx.exe not found (Windows SDK)" }
 $file = Join-Path $Out "Nyxov-$Version-store.msix"
