@@ -187,3 +187,5 @@ h1{font-size:2.15rem}
 .faq blockquote{margin:16px 0;padding:2px 16px;border-left:3px solid var(--signal);color:var(--muted)}
 .faq img{max-width:100%;height:auto}
 @media(max-width:700px){.faq{padding:28px 16px 48px}}
+/* Two apps side by side: all columns fit on a phone. */
+@media(max-width:640px){.two table{min-width:0;table-layout:fixed}.two th,.two td{white-space:normal;overflow-wrap:break-word;padding:10px 8px;font-size:.88rem}}
