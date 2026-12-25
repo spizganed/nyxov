@@ -239,12 +239,12 @@ impl Gate {
 }
 
 /// Send `n`, or skip it while an older one is stuck. Errors are logged.
-/// True when the server took it.
+/// `None` when the server did not take it.
 #[cfg(target_os = "linux")]
-fn show(n: &notify_rust::Notification) -> bool {
-    let mut taken = false;
+fn show(n: &notify_rust::Notification) -> Option<notify_rust::NotificationHandle> {
+    let mut taken = None;
     let sent = NOTIFY.run(STUCK, || match n.show() {
-        Ok(_) => taken = true,
+        Ok(handle) => taken = Some(handle),
         Err(e) => log::warn!("notification: {e}"),
     });
     if !sent {
@@ -282,6 +282,32 @@ pub fn notify_saved(path: &Path) {
     }
 }
 
+/// The warnings that can still be on the screen, by summary: KDE keeps a
+/// critical one until the user closes it, whatever its timeout says.
+#[cfg(target_os = "linux")]
+static WARNINGS: Mutex<Vec<(String, notify_rust::NotificationHandle)>> = Mutex::new(Vec::new());
+
+/// Take the warning with this `summary` off the screen: its reason is gone.
+/// Does not block. Windows removes its own after some seconds.
+pub fn close_warning(summary: &'static str) {
+    #[cfg(target_os = "linux")]
+    {
+        let _ = std::thread::Builder::new()
+            .name("nyxov-warn".into())
+            .spawn(move || {
+                let mut open = crate::lock(&WARNINGS);
+                let Some(i) = open.iter().position(|(s, _)| s == summary) else {
+                    return;
+                };
+                let (_, handle) = open.swap_remove(i);
+                drop(open);
+                NOTIFY.run(STUCK, || handle.close());
+            });
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = summary;
+}
+
 /// Show a desktop notification for something that went wrong. Errors are
 /// logged. False when no server took it: at login it can start later than
 /// Nyxov.
@@ -297,6 +323,16 @@ pub fn notify_warning(summary: &str, body: &str) -> bool {
             .urgency(notify_rust::Urgency::Critical)
             .timeout(notify_rust::Timeout::Milliseconds(10_000)),
     );
+    #[cfg(target_os = "linux")]
+    let taken = match taken {
+        Some(handle) => {
+            let mut open = crate::lock(&WARNINGS);
+            open.retain(|(s, _)| s != summary);
+            open.push((summary.to_owned(), handle));
+            true
+        }
+        None => false,
+    };
     #[cfg(windows)]
     crate::tray::balloon(summary, body, true);
     #[cfg(not(any(target_os = "linux", windows)))]

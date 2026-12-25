@@ -798,7 +798,9 @@ impl Daemon {
     /// dialog can be behind a game, and nothing is recorded meanwhile.
     fn check_share_dialog(&self) {
         if !share_dialog_waits() {
-            self.share_told.store(false, Ordering::Relaxed);
+            if self.share_told.swap(false, Ordering::Relaxed) {
+                cue::close_warning(t("Nothing is being recorded"));
+            }
         } else if !self.share_told.swap(true, Ordering::Relaxed) {
             let recorded = lock(&self.inner).recorded;
             self.warn(recorded, || {
@@ -823,9 +825,9 @@ impl Daemon {
         g.settle(proven);
         let mic = g.pipeline.as_ref().map(Pipeline::mic_status);
         if let Some(status) = g.mic.check(mic.unwrap_or_default(), Instant::now()) {
-            self.warn(true, move || {
-                (t("Microphone not recorded"), mic::warning(status).into())
-            });
+            self.warn(true, move || (mic::title(), mic::warning(status).into()));
+        } else if g.mic.recovered() {
+            cue::close_warning(mic::title());
         }
         let deaf = g.pipeline.as_ref().is_some_and(Pipeline::audio_failing);
         if deaf && !std::mem::replace(&mut g.deaf_told, deaf) {
@@ -835,6 +837,8 @@ impl Daemon {
                 );
                 (t("Sound not recorded"), body.into())
             });
+        } else if g.deaf_told && !deaf {
+            cue::close_warning(t("Sound not recorded"));
         }
         g.deaf_told = deaf;
         let quiet = g.paused || g.sleeping || self.stop.load(Ordering::Relaxed);

@@ -9,6 +9,11 @@ use nyxov_core::i18n::t;
 /// microphone must also work this long before a new warning can come.
 const GRACE: Duration = Duration::from_secs(10);
 
+/// The title of the warning, also its name for [`crate::cue::close_warning`].
+pub fn title() -> &'static str {
+    t("Microphone not recorded")
+}
+
 /// Finds the incidents in the status of the microphone.
 #[derive(Debug, Default)]
 pub struct MicWatch {
@@ -20,6 +25,8 @@ pub struct MicWatch {
     failing: Option<Instant>,
     /// The user knows of the incident.
     told: bool,
+    /// An incident that the user knows of is over.
+    over: bool,
 }
 
 impl MicWatch {
@@ -30,7 +37,7 @@ impl MicWatch {
             self.worked = true;
             if now.duration_since(*self.good.get_or_insert(now)) >= GRACE {
                 self.failing = None;
-                self.told = false;
+                self.over |= std::mem::take(&mut self.told);
             }
             return None;
         }
@@ -44,7 +51,13 @@ impl MicWatch {
             return None;
         }
         self.told = true;
+        self.over = false;
         Some(status)
+    }
+
+    /// True once after the microphone of a warning works again.
+    pub fn recovered(&mut self) -> bool {
+        std::mem::take(&mut self.over)
     }
 }
 
@@ -93,6 +106,20 @@ mod tests {
         assert_eq!(run(&mut w, &mut now, BLOCKED, 60), 0);
         assert_eq!(run(&mut w, &mut now, MicStatus::Works, 11), 0);
         assert_eq!(run(&mut w, &mut now, BLOCKED, 60), 1);
+    }
+
+    #[test]
+    fn a_warning_is_over_once_when_the_mic_works_again() {
+        let (mut w, mut now) = (MicWatch::default(), Instant::now());
+        run(&mut w, &mut now, MicStatus::Works, 60);
+        assert!(!w.recovered(), "there was no warning");
+        assert_eq!(run(&mut w, &mut now, MicStatus::Missing, 60), 1);
+        assert!(!w.recovered());
+        run(&mut w, &mut now, MicStatus::Works, 5);
+        assert!(!w.recovered(), "a short recovery");
+        run(&mut w, &mut now, MicStatus::Works, 11);
+        assert!(w.recovered());
+        assert!(!w.recovered());
     }
 
     #[test]

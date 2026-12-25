@@ -302,7 +302,7 @@ impl Setup {
                 .map(|th| Segment::new(th.label(), tf("Use the {0} theme", &[&th.label()])))
                 .collect(),
             ThemeName::ALL.iter().position(|t| *t == self.look),
-            size::SEGMENT_W,
+            size::SEGMENT_WIDE_W,
             look,
             move |ix, _, cx| {
                 entity.update(cx, |_, cx| cx.emit(SetupEvent::Look(ThemeName::ALL[ix])));
