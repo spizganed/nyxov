@@ -140,8 +140,8 @@ def main():
         (
             "FAQ.md",
             "faq.html",
-            "Nyxov FAQ — Setup, Wayland, Audio, GPUs & Benchmarks",
-            "Answers on installing Nyxov on Windows 11 and Linux (Wayland, PipeWire), per-app audio tracks, Discord clip size, GPU support and game FPS impact.",
+            "Nyxov FAQ — Setup, Clips, Sound, Discord & Graphics Cards",
+            "Answers on installing Nyxov on Windows 11 and Linux, sound tracks per app, Discord clip size, GPU support and game FPS impact.",
         ),
         (
             "docs/INSTALL.md",

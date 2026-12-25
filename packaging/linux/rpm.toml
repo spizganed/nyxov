@@ -4,7 +4,7 @@
 # tools/build-linux.sh runs it.
 [package.metadata.generate-rpm]
 name = "nyxov"
-summary = "Instant replay clips with hardware encoding"
+summary = "Instant replay for games with a clip editor, alternative to ShadowPlay and Medal"
 license = "MIT"
 url = "https://github.com/spizganed/nyxov"
 # auto-req also adds the transitive sonames of the build host (for example

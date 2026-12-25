@@ -2,7 +2,7 @@
 pkgname=nyxov-git
 pkgver=0.2.0.r0.g0000000
 pkgrel=1
-pkgdesc='Instant replay clips with hardware encoding (git build)'
+pkgdesc='Instant replay for games with a clip editor, alternative to ShadowPlay and Medal (git build)'
 arch=('x86_64')
 url='https://github.com/spizganed/nyxov'
 license=('MIT')

@@ -9,7 +9,7 @@
   </picture>
 </h1>
 
-<p align="center"><b>Clip it after it happened.</b><br>Instant replay for Linux and Windows 11. Free, open source, no account.</p>
+<p align="center"><b>Clip it after it happened.</b><br>A free, open source alternative to Medal, ShadowPlay, SteelSeries Moments and the OBS replay buffer, for Linux and Windows 11.</p>
 
 <p align="center">
   <a href="https://github.com/spizganed/nyxov/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/spizganed/nyxov"></a>
@@ -30,7 +30,7 @@
 
 Nyxov sits in the tray and keeps the last minute of your screen and sound in memory. Something great happens, you press `Alt+F10`, and that minute is a clip. Then trim it, turn the game down and your friends up, shrink it for Discord and send it.
 
-It stays out of your game: no injection, no hooks.
+No account, no ads, no watermark. It stays out of your game: no injection, no hooks. Tested on NVIDIA so far; AMD and Intel cards are built in but not tested yet.
 
 ## Why it exists
 
