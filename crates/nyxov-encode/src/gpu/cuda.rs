@@ -612,7 +612,19 @@ impl CudaImporter {
             self.rgb = None;
         }
         let vk = self.vk.as_mut()?;
-        let (_, sw) = formats(buf.fourcc)?;
+        let Some((_, sw)) = formats(buf.fourcc) else {
+            // A 10-bit desktop. A full screen game shows its own picture,
+            // mostly BGRX. So GL draws the desktop into such frames, and the
+            // copy engine takes over with the game.
+            if new_size && (buf.width & !1, buf.height & !1) == size {
+                self.rgb = vk
+                    .new_frames(ffi::AVPixelFormat::AV_PIX_FMT_BGR0, size)
+                    .inspect_err(|e| log::warn!("Vulkan frames: {e}"))
+                    .ok()
+                    .map(|f| (f, ffi::AVPixelFormat::AV_PIX_FMT_BGR0));
+            }
+            return None;
+        };
         let fits = (buf.width & !1, buf.height & !1) == size
             && vk.can_copy(buf.fourcc, buf.modifier)
             // Only the first frame of a size decides how the encoder opens.
@@ -1404,6 +1416,25 @@ mod tests {
         }
         let copies = copy.vk.as_ref().map(VkCopy::copies);
         assert_eq!(copies, Some(1), "no copy failed");
+    }
+
+    /// The recorder starts on a 10-bit desktop, then a game shows its own
+    /// 8-bit picture: the copy engine takes it, in the same kind of frames.
+    #[test]
+    #[ignore = "needs an NVIDIA GPU"]
+    fn a_game_takes_the_copy_after_a_10_bit_desktop() {
+        let mut imp = CudaImporter::open().unwrap();
+        for fourcc in [*b"AB30", *b"XR24", *b"AB30", *b"XR24"].map(u32::from_le_bytes) {
+            let b = gpu_buffer_of(fourcc, 1920, 1080, &imp.modifiers(fourcc));
+            let buf = DmaBuf {
+                fourcc,
+                ..dmabuf(&b, 1920, 1080)
+            };
+            let (gpu, _) = imp.import(&buf, 1920, 1080, false).unwrap();
+            assert_eq!(download(&gpu).format(), ffmpeg_next::format::Pixel::BGRZ);
+        }
+        let copies = imp.vk.as_ref().map(VkCopy::copies);
+        assert_eq!(copies, Some(2), "both game frames");
     }
 
     /// A black source must give black in every pixel of both planes, for
