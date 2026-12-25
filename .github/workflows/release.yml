@@ -53,7 +53,7 @@ jobs:
       APPIMAGE_EXTRACT_AND_RUN: '1'
       FF: /opt/nyxov-ffmpeg
       FF_TAR: nyxov-ffmpeg-9.1-r4-linux-x86_64.tar.zst
-      FF_SHA256: 75ba488cb8db6f144839aa25e8e2b73c7c4c3ead0381cac3bc3ce9888696ac1f
+      FF_SHA256: f4037ad5dcb76ed5011310a44cfa898e0a450091a400fe54860013482e7f86ae
     steps:
       - name: Install system packages
         run: |
@@ -131,7 +131,7 @@ jobs:
       # Our FFmpeg bundle (ffmpeg.yml): bin\*.dll, lib\*.lib, include, licenses.
       FFMPEG_DIR: C:\ffmpeg
       FFMPEG_ZIP: nyxov-ffmpeg-9.1-r4-windows-x86_64.zip
-      FFMPEG_SHA256: 99C32E54916672168A4D4E7172E28829210ABCFC13B0328EC33E24C62277FE66
+      FFMPEG_SHA256: 96CC9EF9B38040DE81093077A6ADAAD90C31B216AD05BEFA2C4C8539B7B4DA58
       LIBCLANG_PATH: C:\Program Files\LLVM\bin
       # The C runtime is linked in: a fresh Windows without the VC++
       # redistributable still starts Nyxov.
