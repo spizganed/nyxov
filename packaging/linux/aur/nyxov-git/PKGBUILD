@@ -11,7 +11,7 @@ depends=('ffmpeg>=8' 'pipewire' 'libva' 'libdrm' 'libxkbcommon' 'libxkbcommon-x1
 optdepends=('nvidia-utils: NVENC encoding' 'libva-driver: VA-API encoding (AMD, Intel)' 'vulkan-driver: draw the window'
             'xdg-desktop-portal-impl: screen capture on Wayland' 'pipewire-alsa: save sound'
             'wireplumber: change the default microphone' 'xdg-utils: open folders')
-makedepends=('git' 'rust>=1.100' 'clang' 'pkgconf')
+makedepends=('git' 'cargo' 'clang' 'pkgconf')
 # makepkg's LTO flags turn the C shim of the libspa crate into GCC bitcode,
 # which rust-lld cannot link.
 options=('!lto')
