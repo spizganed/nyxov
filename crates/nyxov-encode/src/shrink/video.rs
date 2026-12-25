@@ -607,6 +607,11 @@ impl<'a> VideoPipe<'a> {
             return Ok(());
         };
         let mut pkt = ff::Packet::empty();
+        // Slow motion shows each frame longer, also the last one.
+        let speed = match self.effects.has_speed_change() {
+            true => f64::from(self.effects.effective_speed()),
+            false => 1.0,
+        };
         // SAFETY: `enc` owns a valid, open codec context.
         let frame_time = unsafe { Rational::from((*enc.as_ptr()).framerate) }.invert();
         loop {
@@ -618,7 +623,8 @@ impl<'a> VideoPipe<'a> {
                         // The frames have no duration in `ENC_TB`. Without
                         // one, the MP4 edit list ends at the start of the
                         // last frame and players skip it.
-                        pkt.set_duration(1.rescale(frame_time, o.tb[self.out_index]));
+                        let one = 1.rescale(frame_time, o.tb[self.out_index]) as f64;
+                        pkt.set_duration(((one / speed).round() as i64).max(1));
                         let dts = pkt.dts().unwrap_or(0);
                         let (pts, dts) = crate::mux::sanitize_packet_ts(
                             pkt.pts().unwrap_or(dts),

@@ -208,7 +208,9 @@ pub(super) fn shrink_inner(
     let target = (mb * MB) as u64;
     let audio_codec = AudioCodec::resolve(opts.container, opts.audio_codec);
     // Estimate audio bitrate with tentative plan, then measure real VBR mix.
-    let probe_has_audio = !probe.audio.is_empty();
+    // Muted sound takes no part of the size, so a tight target can still fit.
+    let gain = |i: usize| (opts.audio.iter().rfind(|e| e.stream == i)).map_or(1.0, |e| e.gain);
+    let probe_has_audio = probe.audio.iter().any(|&i| gain(i) > 0.0);
     let tentative = plan_bitrate_for(target, eff_dur_s, probe_has_audio, audio_codec)?;
     let (measured, has_audio) = measure_mix(
         input,
