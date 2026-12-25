@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Privacy: What Nyxov Stores and Sends — Nyxov</title>
+<meta name="description" content="Nyxov has no account, no telemetry and no ads. Clips stay on your PC. It goes online for two things: the update check and uploads that you start.">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)">
+<meta name="color-scheme" content="dark light">
+<link rel="canonical" href="https://spizganed.github.io/nyxov/privacy.html">
+<link rel="icon" type="image/png" href="favicon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Nyxov">
+<meta property="og:title" content="Privacy: What Nyxov Stores and Sends — Nyxov">
+<meta property="og:description" content="Nyxov has no account, no telemetry and no ads. Clips stay on your PC. It goes online for two things: the update check and uploads that you start.">
+<meta property="og:url" content="https://spizganed.github.io/nyxov/privacy.html">
+<meta property="og:image" content="https://spizganed.github.io/nyxov/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The Nyxov clip library with saved game clips">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Privacy: What Nyxov Stores and Sends — Nyxov">
+<meta name="twitter:description" content="Nyxov has no account, no telemetry and no ads. Clips stay on your PC. It goes online for two things: the update check and uploads that you start.">
+<meta name="twitter:image" content="https://spizganed.github.io/nyxov/og.jpg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><div class="wrap">
+<a class="brand" href="./"><img src="icon.png" width="28" height="28" alt=""><img class="wm" src="wordmark.svg" width="86" height="16" alt="Nyxov"></a>
+<input type="checkbox" id="nav-toggle" class="nav-cb" aria-label="Toggle navigation">
+<label for="nav-toggle" class="nav-btn" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path class="l1" d="M4 7h16"/><path class="l2" d="M4 12h16"/><path class="l3" d="M4 17h16"/></svg></label>
+<nav class="nav" aria-label="Main">
+<a class="l" href="./#features">Features</a>
+<a class="l" href="linux.html">Linux</a>
+<a class="l" href="compare.html">Compare</a>
+<a class="l" href="install.html">Install</a>
+<a class="l" href="faq.html">FAQ</a>
+<a class="l" href="https://github.com/spizganed/nyxov">GitHub</a>
+<a class="l get" href="./#install">Download</a>
+</nav>
+</div></header>
+
+<main id="main">
+<section class="page-head"><div class="wrap">
+<h1>Privacy</h1>
+<p class="sub">Nyxov has no account, no telemetry and no ads. What it records stays on your PC until you share it yourself.</p>
+</div></section>
+<section><div class="wrap">
+<h2>What it records</h2>
+<p>While Nyxov runs, it keeps the last part of your screen, the sound of your apps and, if you leave it on, your microphone. This is a loop that throws away its oldest part all the time. Only when you save a clip or start a full recording does it become a video in your clip folder.</p>
+<p>You can pause it at any time, turn the microphone off, and leave out apps you do not want to hear.</p>
+<h2>What stays on your PC</h2>
+<ul>
+<li><strong>Your clips,</strong> as normal video files.</li>
+<li><strong>Your settings</strong> and a log for finding bugs. The log has technical details such as your graphics card, the names of apps with sound, and file names of clips. It is never sent anywhere. A bug report is a file that you make and send yourself.</li>
+</ul>
+<h2>When it goes online</h2>
+<ul>
+<li><strong>Update check:</strong> once a day it asks GitHub for the newest version. The request has the name and version of the app, and GitHub sees your IP address, like with every website. You can turn this off in <strong>Settings &gt; System &amp; About &gt; Updates</strong>. A Microsoft Store or Flatpak version does not check by itself.</li>
+<li><strong>Uploads that you start:</strong> if you ask for a link, the clip and its file name go to the host you pick: Litterbox, Catbox, Gofile, Pomf, qu.ax or tmpfiles.org. I do not run these hosts, and their own rules apply. Anyone with the link can watch the clip.</li>
+</ul>
+<p>I get no data from the app at all, so there is nothing for me to sell, share or delete.</p>
+<h2>Delete everything</h2>
+<p>Delete the clips in your clip folder and uninstall Nyxov. The settings and the log are in <code>%APPDATA%\nyxov</code> and <code>%LOCALAPPDATA%\nyxov</code> on Windows, and in <code>~/.config/nyxov</code>, <code>~/.local/state/nyxov</code> and <code>~/.cache/nyxov</code> on Linux.</p>
+<h2>This website</h2>
+<p>It has no cookies and no tracking. It is hosted on GitHub Pages, and the start page asks GitHub for the current version number, so GitHub sees your IP address (<a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub’s privacy statement</a>).</p>
+<h2>Questions</h2>
+<p>Ask in the <a href="https://github.com/spizganed/nyxov/issues">issues on GitHub</a>. The <a href="https://github.com/spizganed/nyxov">code is open</a>, so you can check all of this. Last changed on 25 December 2026.</p>
+</div></section>
+</main>
+
+<footer><div class="wrap">
+<p class="flinks"><a href="./">Home</a> <a href="linux.html">Linux</a> <a href="compare.html">Compare</a> <a href="medal-alternative.html">Medal alternative</a> <a href="shadowplay-alternative.html">ShadowPlay alternative</a> <a href="install.html">Install</a> <a href="faq.html">FAQ</a> <a href="https://github.com/spizganed/nyxov">Source</a> <a href="https://github.com/spizganed/nyxov/releases">All releases</a> <a href="https://github.com/spizganed/nyxov/issues">Report a bug</a> <a href="https://github.com/spizganed/nyxov/blob/main/CONTRIBUTING.md">Contribute</a> <a href="https://github.com/spizganed/nyxov/blob/main/SECURITY.md">Security</a> <a href="privacy.html">Privacy</a> <a href="https://ko-fi.com/spizganed">Ko-fi</a></p>
+<p>Nyxov is <a href="https://github.com/spizganed/nyxov/blob/main/LICENSE">MIT licensed</a>. The downloads include FFmpeg (GPL). System icons from <a href="https://github.com/simple-icons/simple-icons">Simple Icons</a> (CC0).</p>
+</div></footer>
+</body>
+</html>

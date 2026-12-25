@@ -202,6 +202,12 @@ impl InstallKind {
         Self::detect(&Probe::here())
     }
 
+    /// Flathub or the Microsoft Store updates the app, so it checks nothing
+    /// by itself and shows no update settings.
+    pub fn store_updates(&self) -> bool {
+        matches!(self, Self::Flatpak | Self::Store)
+    }
+
     /// True when the app can replace itself.
     pub fn can_self_update(&self) -> bool {
         matches!(

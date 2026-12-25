@@ -442,8 +442,7 @@ impl Setup {
                         look,
                     ),
                 ];
-                // Flatpak updates the app: no update check there.
-                if self.opts.install != update::InstallKind::Flatpak {
+                if !self.opts.install.store_updates() {
                     let rows = vec![self.update_status(look, cx), self.update_mode_row(look, cx)];
                     cards.insert(
                         1,

@@ -321,6 +321,8 @@ It goes online for two things only:
 - **Uploads you start,** to Litterbox, Catbox, Gofile, Pomf, qu.ax or tmpfiles.org. These are public link hosts that I do not run.
 - **The update check,** which asks GitHub for the latest release. Set it to **Off** in Settings > System & About > Updates if you do not want it.
 
+The details are on the [privacy page](https://spizganed.github.io/nyxov/privacy.html).
+
 ### What is the license?
 
 Nyxov is free and open source under the [MIT license](LICENSE).
