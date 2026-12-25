@@ -330,7 +330,14 @@ fn show_items(path: &Path) -> zbus::Result<()> {
 /// them directly on Ctrl+V.
 pub fn copy_files_to_clipboard(paths: &[PathBuf]) -> Result<(), String> {
     use nyxov_core::clipboard::{CopyError, copy_files};
-    copy_files(paths).map_err(|e| match e {
+    let copied = copy_files(paths);
+    #[cfg(target_os = "linux")]
+    if matches!(copied, Err(CopyError::NoTool))
+        && crate::clip_serve::serve(nyxov_core::clipboard::uri_list(paths))
+    {
+        return Ok(());
+    }
+    copied.map_err(|e| match e {
         CopyError::NoTool => {
             crate::i18n::t("Install wl-clipboard (Wayland) or xclip (X11) to copy clip files.")
                 .to_string()

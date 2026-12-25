@@ -40,6 +40,15 @@ pub fn file_uri(path: &Path) -> String {
     uri
 }
 
+/// The files as `text/uri-list`.
+#[cfg(target_os = "linux")]
+pub fn uri_list(paths: &[PathBuf]) -> String {
+    paths
+        .iter()
+        .map(|p| format!("{}\r\n", file_uri(p)))
+        .collect()
+}
+
 /// Put clip files onto the desktop clipboard as `text/uri-list` so apps
 /// like Discord accept them directly on Ctrl+V.
 #[cfg(target_os = "linux")]
@@ -47,10 +56,7 @@ pub fn copy_files(paths: &[PathBuf]) -> Result<(), CopyError> {
     use std::io::Write;
     use std::process::{Command, Stdio};
 
-    let payload: String = paths
-        .iter()
-        .map(|p| format!("{}\r\n", file_uri(p)))
-        .collect();
+    let payload = uri_list(paths);
     let on_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
     let tools: &[(&str, &[&str])] = if on_wayland {
         &[

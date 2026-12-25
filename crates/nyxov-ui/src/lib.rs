@@ -7,6 +7,8 @@
 
 pub mod assets;
 pub mod autostart;
+#[cfg(target_os = "linux")]
+mod clip_serve;
 pub mod daemon;
 pub mod edit;
 pub mod files;
