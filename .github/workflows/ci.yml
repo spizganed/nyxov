@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # debian:12 with our FFmpeg bundle, as release.yml builds the packages.
-    container: public.ecr.aws/docker/library/debian:12@sha256:33fc44453a598baa52b37ff6508fda79efcf6a2accca7c211eb59251ced5c300
+    container: mirror.gcr.io/library/debian:12@sha256:33fc44453a598baa52b37ff6508fda79efcf6a2accca7c211eb59251ced5c300
     env:
       FF: /opt/nyxov-ffmpeg
       FF_TAR: nyxov-ffmpeg-9.1-r3-linux-x86_64.tar.zst
@@ -108,7 +108,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # The image of release.yml's Linux job: the tools need its glibc.
-    container: public.ecr.aws/docker/library/debian:12@sha256:33fc44453a598baa52b37ff6508fda79efcf6a2accca7c211eb59251ced5c300
+    container: mirror.gcr.io/library/debian:12@sha256:33fc44453a598baa52b37ff6508fda79efcf6a2accca7c211eb59251ced5c300
     steps:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: packagers
