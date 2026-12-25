@@ -2,8 +2,8 @@ Third-party licences in Nyxov
 =============================
 
 Nyxov itself is MIT licensed (LICENSE). Its programs are built from these
-Rust crates, under these licences. The font (Geist, SIL Open Font
-License 1.1: Geist-OFL.txt) and icons Nyxov embeds, and the FFmpeg it
+Rust crates, under these licences. The font (Rubik, SIL Open Font
+License 1.1: Rubik-OFL.txt) and icons Nyxov embeds, and the FFmpeg it
 bundles, have their own licence files next to this one.
 
 - MIT License: 617 crates

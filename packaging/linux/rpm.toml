@@ -26,7 +26,7 @@ assets = [
   { source = "assets/icons/hicolor/512x512.png", dest = "/usr/share/icons/hicolor/512x512/apps/nyxov.png", mode = "644" },
   { source = "packaging/linux/nyxov-daemon.service", dest = "/usr/lib/systemd/user/nyxov-daemon.service", mode = "644" },
   { source = "LICENSE", dest = "/usr/share/licenses/nyxov/LICENSE", mode = "644", doc = true },
-  { source = "crates/nyxov-ui/assets/fonts/Geist-OFL.txt", dest = "/usr/share/licenses/nyxov/Geist-OFL.txt", mode = "644", doc = true },
+  { source = "crates/nyxov-ui/assets/fonts/Rubik-OFL.txt", dest = "/usr/share/licenses/nyxov/Rubik-OFL.txt", mode = "644", doc = true },
   { source = "crates/nyxov-ui/assets/icons/Lucide-ISC.txt", dest = "/usr/share/licenses/nyxov/Lucide-ISC.txt", mode = "644", doc = true },
   { source = "THIRD-PARTY-LICENSES.txt", dest = "/usr/share/licenses/nyxov/THIRD-PARTY-LICENSES.txt", mode = "644", doc = true },
   # The FFmpeg bundle, staged by tools/build-linux.sh. The binaries find it by RUNPATH.

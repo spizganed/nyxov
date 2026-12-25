@@ -27,7 +27,7 @@ mod windows;
 use self::windows as platform;
 
 /// The font of the UI. It has no Chinese, Japanese or Korean glyphs.
-const GEIST: &[u8] = include_bytes!("../../nyxov-ui/assets/fonts/Geist[wght].ttf");
+const RUBIK: &[u8] = include_bytes!("../../nyxov-ui/assets/fonts/Rubik[wght].ttf");
 
 // Sizes in logical pixels.
 /// From the note to the screen edges.
@@ -263,7 +263,7 @@ impl OutlineBuilder for Pen<'_> {
 }
 
 fn font() -> Result<Face<'static>, ttf_parser::FaceParsingError> {
-    let mut face = Face::parse(GEIST, 0)?;
+    let mut face = Face::parse(RUBIK, 0)?;
     // Medium: light text on a dark ground looks thinner.
     face.set_variation(Tag::from_bytes(b"wght"), 500.0);
     Ok(face)
