@@ -112,6 +112,21 @@ impl Setup {
                 }));
             self.inputs.accent = Some(input);
         }
+        if self.inputs.streamable.is_none() {
+            let user = cx.new(|cx| InputState::new(window, cx).placeholder(t("E-mail")));
+            let password = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(t("Password"))
+                    .masked(true)
+            });
+            self._subs
+                .push(cx.subscribe(&password, |this, _, ev: &InputEvent, cx| {
+                    if let InputEvent::PressEnter { .. } = ev {
+                        this.connect_streamable(cx);
+                    }
+                }));
+            self.inputs.streamable = Some([user, password]);
+        }
         if self.inputs.dir.is_none() {
             let value = self.draft.save_dir.display().to_string();
             let input = cx.new(|cx| {

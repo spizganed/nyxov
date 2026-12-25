@@ -138,6 +138,7 @@ fn host_png(path: &str) -> Option<&'static [u8]> {
         "litterbox.png" => include_bytes!("../assets/icons/hosts/litterbox.png"),
         "pomf.png" => include_bytes!("../assets/icons/hosts/pomf.png"),
         "quax.png" => include_bytes!("../assets/icons/hosts/quax.png"),
+        "streamable.png" => include_bytes!("../assets/icons/hosts/streamable.png"),
         "tmpfiles.png" => include_bytes!("../assets/icons/hosts/tmpfiles.png"),
         _ => return None,
     })

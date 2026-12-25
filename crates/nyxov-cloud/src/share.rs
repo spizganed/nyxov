@@ -83,6 +83,44 @@ pub enum ShareHost {
     Quax,
     /// The link is a download page, for two days.
     Tmpfiles,
+    /// The account of the user (see [`Login`]). The link is a page with the
+    /// video. Not an official way in: Streamable documents no upload.
+    Streamable,
+}
+
+/// The account for [`ShareHost::Streamable`].
+#[derive(Clone, PartialEq, Eq)]
+pub struct Login {
+    pub user: String,
+    pub password: String,
+}
+
+/// The password never gets into a log.
+impl std::fmt::Debug for Login {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Login(..)")
+    }
+}
+
+impl Login {
+    /// The `Authorization` header (HTTP basic).
+    fn header(&self) -> String {
+        const SET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let text = format!("{}:{}", self.user, self.password);
+        let mut out = String::from("Basic ");
+        for part in text.as_bytes().chunks(3) {
+            let word = (0..3).fold(0, |w, i| {
+                w << 8 | u32::from(part.get(i).copied().unwrap_or(0))
+            });
+            for i in 0..4 {
+                out.push(match i <= part.len() {
+                    true => char::from(SET[(word >> (18 - 6 * i) & 63) as usize]),
+                    false => '=',
+                });
+            }
+        }
+        out
+    }
 }
 
 impl ShareHost {
@@ -94,6 +132,7 @@ impl ShareHost {
             Self::Pomf => "Pomf",
             Self::Quax => "qu.ax",
             Self::Tmpfiles => "tmpfiles",
+            Self::Streamable => "Streamable",
         }
     }
 
@@ -104,6 +143,8 @@ impl ShareHost {
             Self::Catbox => 200 * MIB,
             Self::Quax => 256 * MIB,
             Self::Tmpfiles => 100 * MIB,
+            // The free plan. It also takes at most 10 minutes.
+            Self::Streamable => 250 * MIB,
             // The API documents no file size limit.
             Self::Gofile => u64::MAX,
         }
@@ -116,6 +157,7 @@ impl ShareHost {
             Self::Catbox => "200 MB",
             Self::Quax => "256 MB",
             Self::Tmpfiles => "100 MB",
+            Self::Streamable => "250 MB",
             Self::Gofile => return None,
         })
     }
@@ -130,7 +172,7 @@ impl ShareHost {
         match self {
             Self::Litterbox(t) => vec![("reqtype", "fileupload"), ("time", t.api())],
             Self::Catbox => vec![("reqtype", "fileupload")],
-            Self::Gofile | Self::Pomf => Vec::new(),
+            Self::Gofile | Self::Pomf | Self::Streamable => Vec::new(),
             // Days.
             Self::Quax => vec![("expiry", "30")],
             // Seconds: the longest it takes.
@@ -141,7 +183,7 @@ impl ShareHost {
     /// Form field name of the file part.
     fn file_field(self) -> &'static str {
         match self {
-            Self::Gofile | Self::Tmpfiles => "file",
+            Self::Gofile | Self::Tmpfiles | Self::Streamable => "file",
             Self::Pomf | Self::Quax => "files[]",
             Self::Litterbox(_) | Self::Catbox => "fileToUpload",
         }
@@ -152,6 +194,7 @@ impl ShareHost {
         match self {
             Self::Gofile => parse_json(body, "/data/downloadPage"),
             Self::Tmpfiles => parse_json(body, "/data/url"),
+            Self::Streamable => parse_shortcode(body),
             Self::Pomf | Self::Quax => parse_json(body, "/files/0/url"),
             Self::Litterbox(_) | Self::Catbox => parse_url(body),
         }
@@ -179,6 +222,7 @@ pub struct ShareHosts {
     pub pomf: String,
     pub quax: String,
     pub tmpfiles: String,
+    pub streamable: String,
 }
 
 impl Default for ShareHosts {
@@ -191,6 +235,7 @@ impl Default for ShareHosts {
             pomf: "https://pomf.lain.la/upload.php".into(),
             quax: "https://qu.ax/upload".into(),
             tmpfiles: "https://tmpfiles.org/api/v1/upload".into(),
+            streamable: "https://api.streamable.com/upload".into(),
         }
     }
 }
@@ -276,9 +321,40 @@ fn parse_json(body: &str, at: &str) -> Result<String, CloudError> {
     }
 }
 
+/// The link of a Streamable answer: `{"shortcode": "abc12", "status": 1}`.
+fn parse_shortcode(body: &str) -> Result<String, CloudError> {
+    let v: serde_json::Value = serde_json::from_str(body.trim()).unwrap_or_default();
+    match v["shortcode"].as_str() {
+        Some(code) if !code.is_empty() && code.chars().all(|c| c.is_ascii_alphanumeric()) => {
+            Ok(format!("https://streamable.com/{code}"))
+        }
+        _ => Err(CloudError::Share("the host sent no link".into())),
+    }
+}
+
+/// Whether Streamable takes this account. It sends no file.
+pub fn check_login(hosts: &ShareHosts, login: &Login) -> Result<bool, CloudError> {
+    let sent = agent(Duration::from_secs(20))
+        .post(&hosts.streamable)
+        .header("Authorization", login.header())
+        .send_empty();
+    match sent {
+        // Without a file a good account gets another error.
+        Ok(r) => match r.status().as_u16() {
+            401 | 403 => Ok(false),
+            500..=599 => Err(CloudError::Share(
+                "The host is having problems, so wait a bit.".into(),
+            )),
+            _ => Ok(true),
+        },
+        Err(e) => Err(CloudError::Share(format!("cannot reach Streamable: {e}"))),
+    }
+}
+
 /// A short hint for the HTTP status of a refused upload.
 fn status_hint(status: u16) -> Option<&'static str> {
     match status {
+        401 => Some("The host does not accept the account."),
         413 => Some("The file is too big for this host."),
         429 => Some("Too many uploads. Wait a minute."),
         403 => Some("The host blocked the upload."),
@@ -348,10 +424,11 @@ fn boundary() -> String {
 }
 
 /// Upload `file` to `host` and return the public link. `on_progress` runs
-/// for each chunk. When `cancel` becomes true the call ends with `Cancelled`.
+/// for each chunk. Only Streamable needs `login`. When `cancel` becomes true the call ends with `Cancelled`.
 pub fn share(
     hosts: &ShareHosts,
     host: ShareHost,
+    login: Option<&Login>,
     file: &Path,
     on_progress: &mut dyn FnMut(Progress),
     cancel: &AtomicBool,
@@ -386,6 +463,15 @@ pub fn share(
         ShareHost::Pomf => &hosts.pomf,
         ShareHost::Quax => &hosts.quax,
         ShareHost::Tmpfiles => &hosts.tmpfiles,
+        ShareHost::Streamable => &hosts.streamable,
+    };
+    let login = match (host, login) {
+        (ShareHost::Streamable, None) => {
+            return Err(CloudError::Share("no account is connected".into()));
+        }
+        // No other host may see the account.
+        (ShareHost::Streamable, login) => login.map(Login::header),
+        _ => None,
     };
     // Stalled writes end the call; the budget grows with the file (assumes at least 100 KB/s).
     let send_budget = Duration::from_secs(120 + total / 100_000);
@@ -415,9 +501,11 @@ pub fn share(
                 sending: Some(sending),
             })
             .chain(Cursor::new(tail));
-        agent
-            .post(url)
-            .header("Content-Type", format!("multipart/form-data; boundary={b}"))
+        let mut post = agent.post(url);
+        if let Some(login) = login {
+            post = post.header("Authorization", login);
+        }
+        post.header("Content-Type", format!("multipart/form-data; boundary={b}"))
             .header("Content-Length", total.to_string())
             .send(SendBody::from_reader(&mut body))
     });

@@ -5326,6 +5326,7 @@ dependencies = [
  "clap",
  "jiff 1.1.1",
  "libc",
+ "nyxov-cloud",
  "nyxov-core",
  "nyxov-kms",
  "png",
@@ -5357,6 +5358,7 @@ dependencies = [
  "tempfile",
  "toml 0.8.23",
  "toml_edit 0.22.27",
+ "trash",
  "uds_windows",
  "windows 0.62.2",
 ]

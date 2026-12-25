@@ -60,6 +60,7 @@ fn share_posts_multipart_and_returns_the_link() {
     let link = nyxov_cloud::share(
         &hosts,
         ShareHost::Litterbox(Expiry::Hour1),
+        None,
         &file,
         &mut |p| last = Some(p),
         &AtomicBool::new(false),
@@ -93,6 +94,7 @@ fn share_to_gofile_posts_the_file_field_and_reads_json() {
     let link = nyxov_cloud::share(
         &hosts,
         ShareHost::Gofile,
+        None,
         &file,
         &mut |_| {},
         &AtomicBool::new(false),
@@ -120,6 +122,7 @@ fn share_reports_a_host_refusal_and_a_cancel() {
     let err = nyxov_cloud::share(
         &hosts,
         ShareHost::Catbox,
+        None,
         &file,
         &mut |_| {},
         &AtomicBool::new(false),
@@ -136,6 +139,7 @@ fn share_reports_a_host_refusal_and_a_cancel() {
     let err = nyxov_cloud::share(
         &hosts,
         ShareHost::Catbox,
+        None,
         &file,
         &mut |_| {},
         &AtomicBool::new(true),
@@ -169,6 +173,7 @@ fn a_cancel_ends_an_upload_to_a_host_that_stopped_reading() {
         let err = nyxov_cloud::share(
             &hosts,
             ShareHost::Catbox,
+            None,
             &file,
             &mut |p| sent = p.bytes,
             &cancel,
@@ -200,6 +205,7 @@ fn share_real_hosts() {
         let link = nyxov_cloud::share(
             &ShareHosts::default(),
             host,
+            None,
             Path::new(&file),
             &mut |_| {},
             &AtomicBool::new(false),
@@ -215,6 +221,7 @@ fn share_rejects_redirects_and_directories() {
     let err = nyxov_cloud::share(
         &ShareHosts::default(),
         ShareHost::Catbox,
+        None,
         dir.path(),
         &mut |_| {},
         &AtomicBool::new(false),
@@ -232,6 +239,7 @@ fn share_rejects_redirects_and_directories() {
     let err = nyxov_cloud::share(
         &hosts,
         ShareHost::Catbox,
+        None,
         &file,
         &mut |_| {},
         &AtomicBool::new(false),
@@ -239,4 +247,59 @@ fn share_rejects_redirects_and_directories() {
     .unwrap_err();
     server.join().unwrap();
     assert!(err.to_string().contains("HTTP 302"), "{err}");
+}
+
+#[test]
+fn streamable_gets_the_account_and_gives_a_link() {
+    use nyxov_cloud::{Login, ShareHost, ShareHosts, check_login};
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("clip.mp4");
+    fs::write(&file, b"VIDEOBYTES").unwrap();
+    let login = Login {
+        user: "me@example.com".into(),
+        password: "pass".into(),
+    };
+    let share = |url: String, login: Option<&Login>| {
+        let hosts = ShareHosts {
+            streamable: url,
+            ..Default::default()
+        };
+        let stop = AtomicBool::new(false);
+        nyxov_cloud::share(
+            &hosts,
+            ShareHost::Streamable,
+            login,
+            &file,
+            &mut |_| {},
+            &stop,
+        )
+    };
+    let (url, server) = fake_host(200, r#"{"shortcode": "abc12", "status": 1}"#);
+    assert_eq!(
+        share(url, Some(&login)).unwrap(),
+        "https://streamable.com/abc12"
+    );
+    let req = String::from_utf8(server.join().unwrap()).unwrap();
+    // `me@example.com:pass`
+    let auth = "authorization: Basic bWVAZXhhbXBsZS5jb206cGFzcw==\r\n";
+    assert!(req.to_lowercase().contains(&auth.to_lowercase()), "{req}");
+    assert!(req.contains(auth.split(' ').next_back().unwrap()), "{req}");
+    assert!(req.contains("name=\"file\"; filename=\"clip.mp4\""));
+
+    let (url, server) = fake_host(401, "You must authenticate");
+    let err = share(url, Some(&login)).unwrap_err().to_string();
+    assert!(err.contains("does not accept the account"), "{err}");
+    assert!(!err.contains("pass") && !format!("{login:?}").contains("pass"));
+    server.join().unwrap();
+    assert!(share("http://127.0.0.1:9/".into(), None).is_err());
+
+    for (status, good) in [(401, false), (400, true)] {
+        let (url, server) = fake_host(status, "x");
+        let hosts = ShareHosts {
+            streamable: url,
+            ..Default::default()
+        };
+        assert_eq!(check_login(&hosts, &login).unwrap(), good, "{status}");
+        server.join().unwrap();
+    }
 }

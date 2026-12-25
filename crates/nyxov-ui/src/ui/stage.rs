@@ -45,7 +45,7 @@ use gpui_kit::{
 };
 
 use dialogs::{Modal, ShareOpts};
-pub use dialogs::{host_logo, host_note, hosts};
+pub use dialogs::{host_logo, host_note, hosts, set_streamable};
 use edits::EditState;
 use jobs::Job;
 pub use jobs::QuickShare;

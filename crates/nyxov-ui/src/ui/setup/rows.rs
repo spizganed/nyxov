@@ -367,18 +367,22 @@ impl Setup {
     }
 
     pub(super) fn folder_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+        // In a narrow card the field gives way, not the button.
         let control = h_flex()
             .gap(space::SM)
+            .min_w_0()
             .when_some(self.inputs.dir.clone(), |el, input| {
                 el.child(
                     div()
                         .w(size::FIELD_W)
+                        .min_w_0()
                         .child(Input::new(&input).id("folder-input")),
                 )
             })
             .child(
                 Button::new("browse-folder")
                     .outline()
+                    .flex_shrink_0()
                     .icon(IconName::FolderOpen)
                     .label(crate::i18n::t("Browse"))
                     .tooltip(crate::i18n::t("Choose the folder for your clips"))

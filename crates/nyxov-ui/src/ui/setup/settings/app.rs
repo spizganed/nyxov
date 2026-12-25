@@ -10,6 +10,10 @@ use super::*;
 use crate::library::format_size;
 use crate::update::InstallKind;
 
+fn keyring(done: crate::secret::Result<()>) -> Result<(), String> {
+    done.map_err(|e| tf("The keyring of your system does not work: {0}", &[&e]))
+}
+
 impl Setup {
     /// A daemon switch with its ↺.
     #[allow(clippy::too_many_arguments)]
@@ -64,6 +68,7 @@ impl Setup {
             ));
         }
         rows.push(self.review_row(look, cx));
+        rows.push(self.streamable_row(look, cx));
         rows
     }
 
@@ -184,6 +189,106 @@ impl Setup {
             look,
         )
         .into_any_element()
+    }
+
+    fn streamable_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+        let button = |id: &'static str, label: &'static str| {
+            Button::new(id)
+                .outline()
+                .label(label)
+                .disabled(self.streamable_busy)
+        };
+        let control = match (&self.streamable, &self.inputs.streamable) {
+            (Some(user), _) => h_flex()
+                .gap(space::MD)
+                .child(note(tf("Connected as {0}.", &[user]), look))
+                .child(
+                    button("streamable-off", t("Disconnect"))
+                        .on_click(cx.listener(|this, _, _, cx| this.disconnect_streamable(cx))),
+                )
+                .into_any_element(),
+            (None, Some([user, password])) => v_flex()
+                .gap(space::SM)
+                .w(size::FIELD_W)
+                .child(Input::new(user))
+                .child(Input::new(password))
+                .child(
+                    button("streamable-on", t("Connect"))
+                        .on_click(cx.listener(|this, _, _, cx| this.connect_streamable(cx))),
+                )
+                .into_any_element(),
+            (None, None) => div().into_any_element(),
+        };
+        let about = t(
+            "Adds your Streamable account to the link hosts. Streamable has no official upload for other apps, so it can stop working at any time. The password goes into the keyring of your system.",
+        );
+        setting_row_open(
+            (Lucide::Link, t("Streamable account")),
+            about,
+            v_flex().gap(space::XS).child(control).children(
+                (self.streamable_error.as_ref())
+                    .map(|e| error_line("streamable-error", e.clone(), look)),
+            ),
+            look,
+        )
+        .into_any_element()
+    }
+
+    /// Ask Streamable, then store the account in the keyring.
+    pub(in crate::ui::setup) fn connect_streamable(&mut self, cx: &mut Context<Self>) {
+        let Some([user, password]) = &self.inputs.streamable else {
+            return;
+        };
+        let login = nyxov_cloud::Login {
+            user: user.read(cx).value().trim().to_string(),
+            password: password.read(cx).value().to_string(),
+        };
+        if login.user.is_empty() || login.password.is_empty() || self.streamable_busy {
+            return;
+        }
+        let user = login.user.clone();
+        self.streamable_job(Some(user), cx, move || {
+            match nyxov_cloud::check_login(&Default::default(), &login) {
+                Ok(true) => keyring(crate::secret::save(&login)),
+                Ok(false) => {
+                    Err(t("Streamable does not accept this e-mail or password.").to_string())
+                }
+                Err(e) => Err(e.to_string()),
+            }
+        });
+    }
+
+    fn disconnect_streamable(&mut self, cx: &mut Context<Self>) {
+        self.streamable_job(None, cx, || keyring(crate::secret::delete()));
+    }
+
+    /// Run `job` away from the window. When it worked, `user` is connected.
+    fn streamable_job(
+        &mut self,
+        user: Option<String>,
+        cx: &mut Context<Self>,
+        job: impl FnOnce() -> Result<(), String> + Send + 'static,
+    ) {
+        self.streamable_busy = true;
+        self.streamable_error = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let done = cx.background_executor().spawn(async move { job() }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.streamable_busy = false;
+                match done {
+                    Ok(()) => {
+                        this.streamable = user.clone();
+                        // The next render makes empty fields.
+                        this.inputs.streamable = None;
+                        cx.emit(SetupEvent::Streamable(user));
+                    }
+                    Err(e) => this.streamable_error = Some(e),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(in crate::ui::setup) fn set_review_clips(&mut self, on: bool, cx: &mut Context<Self>) {

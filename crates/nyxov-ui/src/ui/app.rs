@@ -234,6 +234,8 @@ pub struct NyxovApp {
     toast: Option<Toast>,
     /// The delete in `deleted` that the toast names: it shows Undo.
     toast_undo: Option<u64>,
+    /// A copied clip that Discord does not play as it is, and its toast.
+    toast_fit: Option<(u64, PathBuf)>,
     /// The clips of the last deletes by toast id, newest last. Undo (the
     /// toast, Ctrl+Z in the library) brings them back from the Trash.
     deleted: Vec<(u64, Vec<PathBuf>)>,
@@ -563,6 +565,7 @@ impl NyxovApp {
                 }
             }));
         }
+        crate::ui::set_streamable(opts.prefs.streamable.is_some());
         let mut app = Self {
             prefs: opts.prefs.clone(),
             focus,
@@ -622,6 +625,7 @@ impl NyxovApp {
             rename: None,
             toast: None,
             toast_undo: None,
+            toast_fit: None,
             deleted: Vec::new(),
             toast_id: 0,
             stage,
@@ -1168,8 +1172,21 @@ impl NyxovApp {
                 .label(t("Undo"))
                 .on_click(cx.listener(move |this, _, _, cx| this.undo_delete(Some(id), cx)))
         });
+        let fit = (self.toast_fit.as_ref())
+            .filter(|(id, _)| *id == toast.id)
+            .map(|(_, path)| {
+                let path = path.clone();
+                Button::new("toast-fit")
+                    .ghost()
+                    .small()
+                    .label(tf("Fit into Discord ({0} MB)", &[&crate::edit::DISCORD_MB]))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.hide_toast(cx);
+                        this.quick_share(&path, Some(QuickShare::Discord), cx)
+                    }))
+            });
         let close = cx.listener(|this, _, _, cx| this.hide_toast(cx));
-        Some(toast.render("toast", undo, close, look, cx.reduce_motion()))
+        Some(toast.render("toast", undo.or(fit), close, look, cx.reduce_motion()))
     }
 
     fn save_prefs(&self) {

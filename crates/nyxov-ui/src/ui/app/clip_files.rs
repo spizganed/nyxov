@@ -77,16 +77,24 @@ impl NyxovApp {
         if count == 0 {
             return;
         }
-        let task = cx
-            .background_executor()
-            .spawn(async move { files::copy_files_to_clipboard(&paths) });
+        let task = cx.background_executor().spawn(async move {
+            files::copy_files_to_clipboard(&paths)?;
+            // Discord plays an H.264 MP4 with one sound track, up to its limit.
+            let one = paths.into_iter().next().filter(|_| count == 1);
+            Ok::<_, String>(one.filter(|p| {
+                let bytes = std::fs::metadata(p).map_or(0, |m| m.len());
+                !crate::edit::fits_under(bytes, crate::edit::DISCORD_MB)
+                    || !crate::media::plays_everywhere(p)
+            }))
+        });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| match result {
-                Ok(()) if count == 1 => {
-                    this.show_toast(false, t("Copied clip to clipboard"), None, cx)
+                Ok(fit) if count == 1 => {
+                    this.show_toast(false, t("Copied clip to clipboard"), None, cx);
+                    this.toast_fit = fit.map(|path| (this.toast_id, path));
                 }
-                Ok(()) => {
+                Ok(_) => {
                     let text = tf("Copied {0} clips to clipboard", &[&count]);
                     this.show_toast(false, text, None, cx)
                 }

@@ -13,6 +13,8 @@ use gpui_kit::{
     AnyElement, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, Styled,
     Task, div, img, rems,
 };
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use nyxov_cloud::{Expiry, ShareHost};
 use nyxov_encode::{GifOptions, VideoPlan};
 
@@ -42,16 +44,29 @@ const FORMATS: [Format; 4] = [Format::Mp4, Format::Mkv, Format::WebM, Format::Gi
 const GIF_WIDTHS: [u32; 3] = [320, 480, 640];
 const GIF_RATES: [u32; 3] = [10, 15, 25];
 
+/// A Streamable account is connected (`Prefs::streamable`).
+static STREAMABLE: AtomicBool = AtomicBool::new(false);
+
+pub fn set_streamable(on: bool) {
+    STREAMABLE.store(on, Ordering::Relaxed);
+}
+
 /// The link hosts of Save & Share, after None.
-pub fn hosts(expiry: Expiry) -> [ShareHost; 6] {
-    [
+pub fn hosts(expiry: Expiry) -> Vec<ShareHost> {
+    let mut hosts = vec![
         ShareHost::Litterbox(expiry),
         ShareHost::Catbox,
         ShareHost::Gofile,
         ShareHost::Pomf,
         ShareHost::Quax,
         ShareHost::Tmpfiles,
-    ]
+    ];
+    hosts.extend(
+        STREAMABLE
+            .load(Ordering::Relaxed)
+            .then_some(ShareHost::Streamable),
+    );
+    hosts
 }
 
 /// What a host takes and how long it keeps a file.
@@ -64,6 +79,8 @@ pub fn host_note(host: ShareHost) -> String {
         ShareHost::Litterbox(expiry) => tf("kept for {0}", &[&expiry.label()]),
         ShareHost::Tmpfiles => tf("kept for {0}", &[&"48 h"]),
         ShareHost::Quax => t("kept for 30 days").to_string(),
+        // The free plan.
+        ShareHost::Streamable => tf("kept for {0}", &[&"90 d"]),
         ShareHost::Catbox | ShareHost::Pomf => t("no end date").to_string(),
         ShareHost::Gofile => t("opens a download page").to_string(),
     };
@@ -132,7 +149,7 @@ impl Default for ShareOpts {
 
 impl ShareOpts {
     fn share_host(&self) -> Option<ShareHost> {
-        self.host.map(|ix| hosts(self.expiry)[ix])
+        hosts(self.expiry).get(self.host?).copied()
     }
 }
 
@@ -619,7 +636,7 @@ impl Stage {
                         .into_any_element()
                 })
             };
-            let all = std::iter::once(None).chain(hosts(opts.expiry).map(Some));
+            let all = std::iter::once(None).chain(hosts(opts.expiry).into_iter().map(Some));
             div()
                 .id("share-hosts")
                 .grid()

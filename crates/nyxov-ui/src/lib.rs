@@ -23,6 +23,7 @@ pub mod prefs;
 pub mod pwapps;
 pub mod review;
 pub mod running;
+mod secret;
 pub mod setup;
 pub mod thumbs;
 pub mod tokens;

@@ -500,7 +500,7 @@ impl Stage {
     pub fn quick_share(&mut self, path: &Path, what: QuickShare, cx: &mut Context<Self>) {
         let (copy, host) = match what {
             QuickShare::Discord => (true, None),
-            QuickShare::Link(ix) => (false, Some(super::hosts(self.share_expiry())[ix])),
+            QuickShare::Link(ix) => (false, super::hosts(self.share_expiry()).get(ix).copied()),
         };
         let bytes = std::fs::metadata(path).map_or(0, |m| m.len());
         if let Some(why) = host.and_then(|h| h.block(bytes)) {
@@ -770,9 +770,17 @@ impl Stage {
                 let result = cx
                     .background_executor()
                     .spawn(async move {
+                        // The keyring can ask the user to unlock it.
+                        let login = match host {
+                            ShareHost::Streamable => {
+                                crate::secret::load().map_err(CloudError::Share)?
+                            }
+                            _ => None,
+                        };
                         nyxov_cloud::share(
                             &hosts,
                             host,
+                            login.as_ref(),
                             &input,
                             &mut |p| {
                                 let f = p.percent() as f32 / 100.0;

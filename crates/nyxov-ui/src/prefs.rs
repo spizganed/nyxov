@@ -76,6 +76,10 @@ pub struct Prefs {
     /// Preferred input microphone device name (PipeWire `node.name`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mic_device: Option<String>,
+    /// The user name of the connected Streamable account. The password is in
+    /// the keyring (`secret`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub streamable: Option<String>,
     /// Starred clip file names (e.g. `Nyxov_2026-12-11_17-48-26.mkv`).
     pub starred: BTreeSet<String>,
     /// Audio track titles that start muted by default in the editor (case-insensitive).
@@ -122,6 +126,7 @@ impl Default for Prefs {
             start_with_system: true,
             close_action: None,
             mic_device: None,
+            streamable: None,
             starred: BTreeSet::new(),
             muted_tracks: Vec::new(),
             track_gains: BTreeMap::new(),
@@ -398,6 +403,7 @@ mod tests {
             start_with_system: false,
             close_action: Some(CloseAction::Tray),
             mic_device: Some("alsa_input.usb-mic".into()),
+            streamable: None,
             starred: ["clip.mkv".to_string()].into(),
             muted_tracks: vec!["Spotify".into()],
             track_gains: [("mic".to_string(), 40)].into(),
@@ -455,6 +461,7 @@ mod tests {
             theme: ThemeName::Light,
             accent: "#FFFFFF".into(),
             close_action: Some(CloseAction::Quit),
+            streamable: None,
             starred: ["a.mkv".to_string()].into(),
             volume: 40,
             ..Prefs::default()

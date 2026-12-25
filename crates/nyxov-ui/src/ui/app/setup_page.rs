@@ -25,6 +25,7 @@ impl NyxovApp {
             shortcuts: self.prefs.shortcuts.clone(),
             hidden_notices: self.prefs.hidden_notices.clone(),
             review_clips: self.prefs.reviewed.is_some(),
+            streamable: self.prefs.streamable.clone(),
         }
     }
 
@@ -143,6 +144,11 @@ impl NyxovApp {
                 self.save_prefs();
             }
             SetupEvent::ReviewClips(on) => self.set_review_clips(on),
+            SetupEvent::Streamable(user) => {
+                crate::ui::set_streamable(user.is_some());
+                self.prefs.streamable = user;
+                self.save_prefs();
+            }
             SetupEvent::MicDevice(device) => {
                 self.prefs.mic_device = device;
                 self.save_prefs();

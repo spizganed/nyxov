@@ -140,7 +140,17 @@ impl Setup {
             shift: k.modifiers.shift,
             logo: k.modifiers.platform,
         };
+        // The desktop owns the keyboard keys here: only a mouse button helps.
+        let portal =
+            (self.info.as_ref()).is_some_and(|i| i.hotkey.backend == HotkeyBackend::Portal);
         let result = match target {
+            KeyTarget::Daemon(HotkeyField::Save)
+                if portal && self.opts.session == Session::Wayland =>
+            {
+                Err(t(
+                    "Click Change shortcut to pick a new key in your desktop's shortcut dialog.",
+                ))
+            }
             KeyTarget::Daemon(field) => setup::hotkey_text(mods, &k.key).map(|text| {
                 *field.key_mut(&mut self.draft.hotkey) = text;
             }),
@@ -223,7 +233,8 @@ impl Setup {
                 .filter(|part| !part.is_empty())
                 .map(|part| keycap(part, look)),
         );
-        let control: AnyElement = if wayland {
+        let recording = self.recording_key == Some(KeyTarget::Daemon(field));
+        let control: AnyElement = if wayland && !recording {
             let status: SharedString = match (bound.map(|b| b.backend), trigger) {
                 (Some(HotkeyBackend::Portal), Some(t)) => {
                     crate::i18n::tf("Your desktop binds it as {0}.", &[t]).into()
@@ -269,6 +280,18 @@ impl Setup {
                             })),
                     )
                 })
+                // The recorder reads a mouse button itself, next to the keys
+                // of the desktop.
+                .when(portal && save && self.draft.hotkey.evdev, |el| {
+                    el.child(
+                        Button::new("mouse-key")
+                            .outline()
+                            .label(t("Use a mouse button"))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.start_key_recording(KeyTarget::Daemon(field), window, cx)
+                            })),
+                    )
+                })
                 .children(portal_note);
             v_flex()
                 .id(("hotkey-wayland", field as usize))
@@ -279,7 +302,7 @@ impl Setup {
                 .child(note(status, look))
                 .test_support()
                 .into_any_element()
-        } else if self.recording_key == Some(KeyTarget::Daemon(field)) {
+        } else if recording {
             v_flex()
                 .gap(space::SM)
                 .child(

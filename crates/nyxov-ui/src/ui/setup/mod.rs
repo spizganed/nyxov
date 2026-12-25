@@ -103,6 +103,8 @@ pub enum SetupEvent {
     StartWithSystem(bool),
     /// The user changed what happens when closing the window. `ui.toml` keeps it.
     CloseAction(Option<CloseAction>),
+    /// The Streamable account that is connected now. `ui.toml` keeps its name.
+    Streamable(Option<String>),
     /// The user turned "Review new clips" on or off. `ui.toml` keeps it.
     ReviewClips(bool),
     /// The user selected a microphone device. `ui.toml` keeps it.
@@ -150,6 +152,8 @@ pub struct SetupOptions {
     /// Ids of the notices the user hid for good.
     pub hidden_notices: Vec<String>,
     pub review_clips: bool,
+    /// The user name of the connected Streamable account.
+    pub streamable: Option<String>,
 }
 
 /// The hotkey a row edits.
@@ -409,6 +413,8 @@ struct Inputs {
     /// The `#RRGGBB` field of the accent.
     accent: Option<Entity<InputState>>,
     dir: Option<Entity<InputState>>,
+    /// User name and password of Streamable.
+    streamable: Option<[Entity<InputState>; 2]>,
     cue_volume: Option<Entity<SliderState>>,
     nums: Vec<(Num, NumField)>,
     /// The free-text `[debug]` keys of Troubleshooting, by key name.
@@ -447,6 +453,10 @@ pub struct Setup {
     custom_titlebar: bool,
     shortcuts: BTreeMap<String, String>,
     review_clips: bool,
+    /// The connected account, a running check, and why it failed.
+    streamable: Option<String>,
+    streamable_busy: bool,
+    streamable_error: Option<String>,
     notices: Notices,
     gpu: Gpu,
     /// The GPUs of this PC, for the GPU selector.
@@ -586,6 +596,9 @@ impl Setup {
             custom_titlebar: opts.custom_titlebar,
             shortcuts: opts.shortcuts.clone(),
             review_clips: opts.review_clips,
+            streamable: opts.streamable.clone(),
+            streamable_busy: false,
+            streamable_error: None,
             notices: Notices::new(opts.hidden_notices.clone()),
             gpu,
             gpus: Vec::new(),
