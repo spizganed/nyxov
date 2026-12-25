@@ -27,6 +27,8 @@ mod d3d11;
 #[cfg(target_os = "linux")]
 mod egl;
 #[cfg(target_os = "linux")]
+mod pointer;
+#[cfg(target_os = "linux")]
 mod vaapi;
 #[cfg(target_os = "linux")]
 mod vkcopy;
@@ -66,8 +68,7 @@ pub struct DmaBuf<'a> {
     /// DRM format modifier. All planes use the same modifier.
     pub modifier: u64,
     pub planes: Vec<DmaBufPlane<'a>>,
-    /// Drawn on the frame by the NV12 pass on NVIDIA. The other paths
-    /// ignore it.
+    /// Drawn on the frame on NVIDIA. VA-API ignores it.
     pub cursor: Option<DmaBufCursor<'a>>,
 }
 

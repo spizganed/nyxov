@@ -625,9 +625,8 @@ impl CudaImporter {
                 };
                 self.rgb = Some((vk.frames(sw, size)?, sw));
             }
-            // GL draws the pointer. The encoder takes both kinds of frames.
             let refused = is_ten_bit(sw) && NO_TEN_BIT.load(std::sync::atomic::Ordering::Relaxed);
-            if buf.cursor.is_some() || refused {
+            if refused {
                 return Ok(None);
             }
             vk.import(buf, size).map(Some)
@@ -1403,8 +1402,7 @@ mod tests {
         assert_eq!((b(960, 540), b(1023, 603)), (255, 255));
         assert_eq!((b(959, 540), b(1024, 603)), (0, 0));
 
-        // With the copy engine: GL draws the frames with a pointer, and the
-        // copy takes the others, all in one kind of frames.
+        // The copy engine takes all of them, and the CPU draws the pointer.
         for (cursor, white) in [(buf.cursor, 255), (None, 0), (buf.cursor, 255)] {
             let buf = DmaBuf {
                 cursor,
@@ -1418,7 +1416,8 @@ mod tests {
             assert_eq!((b(959, 540), b(1024, 603)), (0, 0));
         }
         let copies = copy.vk.as_ref().map(VkCopy::copies);
-        assert_eq!(copies, Some(1), "no copy failed");
+        assert_eq!(copies, Some(3), "no copy failed");
+        assert!(copy.gl.is_none(), "GL stays out");
     }
 
     /// The recorder starts on a 10-bit desktop, then a game shows its own

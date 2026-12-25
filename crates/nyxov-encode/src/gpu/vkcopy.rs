@@ -3,6 +3,9 @@
 //! maps the memory of the buffer, so NVENC reads the copy as it is and
 //! converts the RGB itself.
 //!
+//! The mouse pointer of a direct capture is drawn by the CPU into the few
+//! pixels under it, which the queue reads and writes back.
+//!
 //! The copy keeps the size (an odd one loses its last row or column) and the
 //! bytes. The caller sends other frames through GL.
 //!
@@ -20,6 +23,7 @@ use libloading::Library;
 
 use super::cuda::{CudaBuffer, CudaMemoryApi};
 use super::egl::ImageKey;
+use super::pointer::{self, Area};
 use super::{BufRef, DmaBuf, ImportError, err, hw_frames};
 
 /// Most DMA-BUF images that stay imported, as in the GL path.
@@ -442,6 +446,80 @@ fn export_buffer(
     Ok((buffer, fd, req.size))
 }
 
+/// A buffer in RAM that the CPU and the copy engine use in turn: the pixels
+/// under the mouse pointer.
+struct Staging {
+    buffer: Bound<vk::Buffer>,
+    /// The mapped memory. Freeing the memory unmaps it.
+    map: *mut u8,
+    size: usize,
+}
+
+// SAFETY: `map` belongs to `buffer`, and one thread at a time uses both.
+unsafe impl Send for Staging {}
+
+impl Staging {
+    fn new(vk: &Arc<Device>, size: usize) -> Result<Self, ImportError> {
+        let info = vk::BufferCreateInfo::default()
+            .size(size as u64)
+            .usage(vk::BufferUsageFlags::TRANSFER_DST | vk::BufferUsageFlags::TRANSFER_SRC)
+            .sharing_mode(vk::SharingMode::EXCLUSIVE);
+        // SAFETY: `info` lives during the call.
+        let handle =
+            unsafe { vk.device.create_buffer(&info, None) }.map_err(vk_err("vkCreateBuffer"))?;
+        let mut buffer = Bound {
+            vk: Arc::clone(vk),
+            handle,
+            memory: vk::DeviceMemory::null(),
+        };
+        // SAFETY: the buffer is a live handle of the device.
+        let req = unsafe { vk.device.get_buffer_memory_requirements(handle) };
+        let shared = vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT;
+        // The CPU reads it: cached memory is much faster.
+        let index = vk
+            .memory_type(
+                req.memory_type_bits,
+                shared | vk::MemoryPropertyFlags::HOST_CACHED,
+            )
+            .or_else(|| vk.memory_type(req.memory_type_bits, shared))
+            .ok_or_else(|| ImportError::new("no shared memory for the pointer"))?;
+        let info = vk::MemoryAllocateInfo::default()
+            .allocation_size(req.size)
+            .memory_type_index(index);
+        // SAFETY: new handles of the device, not bound or mapped yet.
+        let map = unsafe {
+            buffer.memory = vk
+                .device
+                .allocate_memory(&info, None)
+                .map_err(vk_err("vkAllocateMemory (pointer)"))?;
+            vk.device
+                .bind_buffer_memory(handle, buffer.memory, 0)
+                .map_err(vk_err("vkBindBufferMemory"))?;
+            vk.device
+                .map_memory(
+                    buffer.memory,
+                    0,
+                    vk::WHOLE_SIZE,
+                    vk::MemoryMapFlags::empty(),
+                )
+                .map_err(vk_err("vkMapMemory"))?
+        };
+        Ok(Self {
+            buffer,
+            map: map.cast(),
+            size,
+        })
+    }
+
+    /// The first `len` bytes. The GPU does not use the buffer now.
+    fn bytes(&mut self, len: usize) -> &mut [u8] {
+        assert!(len <= self.size);
+        // SAFETY: the mapping has `size` bytes, and each GPU copy is waited
+        // for (`Commands::run`).
+        unsafe { std::slice::from_raw_parts_mut(self.map, len) }
+    }
+}
+
 /// The Vulkan format of a DRM fourcc and the format of the frame for NVENC.
 /// The frame ignores the alpha bytes, so ARGB and XRGB give the same one.
 pub(super) fn formats(fourcc: u32) -> Option<(vk::Format, ffi::AVPixelFormat)> {
@@ -599,16 +677,49 @@ impl Commands {
         Ok(c)
     }
 
-    /// Copies `image` into `buffer` and waits until the GPU is done, so the
-    /// DMA-BUF can go back to its producer. After an error nothing runs.
+    /// Runs what `record` puts into the command buffer, and waits until the
+    /// GPU is done. After an error nothing runs.
+    fn run(&self, record: impl FnOnce(&ash::Device, vk::CommandBuffer)) -> Result<(), ImportError> {
+        let d = &self.vk.device;
+        let begin = vk::CommandBufferBeginInfo::default()
+            .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
+        let commands = [self.buffer];
+        let submit = [vk::SubmitInfo::default().command_buffers(&commands)];
+        // SAFETY: the last run is done (this function waits), so the command
+        // buffer and the fence are free. `&self` is used by one thread at a
+        // time (the importer is not `Sync`), which the queue needs.
+        unsafe {
+            d.begin_command_buffer(self.buffer, &begin)
+                .map_err(vk_err("vkBeginCommandBuffer"))?;
+            record(d, self.buffer);
+            d.end_command_buffer(self.buffer)
+                .map_err(vk_err("vkEndCommandBuffer"))?;
+            d.reset_fences(&[self.fence])
+                .map_err(vk_err("vkResetFences"))?;
+            d.queue_submit(self.vk.queue, &submit, self.fence)
+                .map_err(vk_err("vkQueueSubmit"))?;
+            if let Err(e) = d.wait_for_fences(&[self.fence], true, u64::MAX) {
+                // Out of memory leaves the copy running. A lost device does
+                // not run anything.
+                let _ = d.queue_wait_idle(self.vk.queue);
+                return err(format!("vkWaitForFences: {e}"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Copies `image` into `buffer`, and with `under` also this area into the
+    /// staging buffer. On return the DMA-BUF can go back to its producer.
+    /// Without `under` CUDA can read `buffer`, else after `put`.
     fn copy(
         &self,
         image: vk::Image,
         buffer: vk::Buffer,
         pitch: u32,
         (w, h): (u32, u32),
+        under: Option<(vk::Buffer, Area)>,
     ) -> Result<(), ImportError> {
-        let (d, family) = (&self.vk.device, self.vk.family);
+        let family = self.vk.family;
         let range = vk::ImageSubresourceRange::default()
             .aspect_mask(vk::ImageAspectFlags::COLOR)
             .level_count(1)
@@ -630,73 +741,124 @@ impl Commands {
             .new_layout(vk::ImageLayout::GENERAL)
             .src_queue_family_index(family)
             .dst_queue_family_index(vk::QUEUE_FAMILY_FOREIGN_EXT);
-        let to_cuda = vk::BufferMemoryBarrier::default()
-            .buffer(buffer)
-            .size(vk::WHOLE_SIZE)
-            .src_queue_family_index(family)
-            .dst_queue_family_index(vk::QUEUE_FAMILY_EXTERNAL)
-            .src_access_mask(vk::AccessFlags::TRANSFER_WRITE);
+        let color = vk::ImageSubresourceLayers::default()
+            .aspect_mask(vk::ImageAspectFlags::COLOR)
+            .layer_count(1);
         let region = vk::BufferImageCopy::default()
             .buffer_row_length(pitch / 4)
-            .image_subresource(
-                vk::ImageSubresourceLayers::default()
-                    .aspect_mask(vk::ImageAspectFlags::COLOR)
-                    .layer_count(1),
-            )
+            .image_subresource(color)
             .image_extent(extent(w, h));
-        let begin = vk::CommandBufferBeginInfo::default()
-            .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
-        let commands = [self.buffer];
-        let submit = [vk::SubmitInfo::default().command_buffers(&commands)];
         let none = vk::DependencyFlags::empty();
-        // SAFETY: the last copy is done (this function waits), so the command
-        // buffer and the fence are free. The handles belong to the device,
-        // the image has `w` x `h` pixels of 4 bytes and the buffer `h` rows
-        // of `pitch` bytes. `&self` is used by one thread at a time (the
-        // importer is not `Sync`), which the queue needs.
-        unsafe {
-            d.begin_command_buffer(self.buffer, &begin)
-                .map_err(vk_err("vkBeginCommandBuffer"))?;
+        let transfer = vk::PipelineStageFlags::TRANSFER;
+        // SAFETY: the handles belong to the device, the image has `w` x `h`
+        // pixels of 4 bytes and the buffer `h` rows of `pitch` bytes. The
+        // area lies in the image, and the staging buffer has room for it.
+        self.run(|d, c| unsafe {
             d.cmd_pipeline_barrier(
-                self.buffer,
+                c,
                 vk::PipelineStageFlags::TOP_OF_PIPE,
-                vk::PipelineStageFlags::TRANSFER,
+                transfer,
                 none,
                 &[],
                 &[],
                 &[from_producer],
             );
-            d.cmd_copy_image_to_buffer(
-                self.buffer,
-                image,
-                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
-                buffer,
-                &[region],
-            );
+            let from = vk::ImageLayout::TRANSFER_SRC_OPTIMAL;
+            d.cmd_copy_image_to_buffer(c, image, from, buffer, &[region]);
+            let mut after = vec![];
+            if let Some((staging, a)) = under {
+                let region = vk::BufferImageCopy::default()
+                    .image_subresource(color)
+                    .image_offset(vk::Offset3D {
+                        x: a.x as i32,
+                        y: a.y as i32,
+                        z: 0,
+                    })
+                    .image_extent(extent(a.w, a.h));
+                d.cmd_copy_image_to_buffer(c, image, from, staging, &[region]);
+                let to_cpu = vk::BufferMemoryBarrier::default()
+                    .buffer(staging)
+                    .size(vk::WHOLE_SIZE)
+                    .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
+                    .dst_access_mask(vk::AccessFlags::HOST_READ)
+                    .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+                    .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED);
+                d.cmd_pipeline_barrier(
+                    c,
+                    transfer,
+                    vk::PipelineStageFlags::HOST,
+                    none,
+                    &[],
+                    &[to_cpu],
+                    &[],
+                );
+            } else {
+                after.push(to_cuda(buffer, family));
+            }
             d.cmd_pipeline_barrier(
-                self.buffer,
-                vk::PipelineStageFlags::TRANSFER,
+                c,
+                transfer,
                 vk::PipelineStageFlags::BOTTOM_OF_PIPE,
                 none,
                 &[],
-                &[to_cuda],
+                &after,
                 &[to_producer],
             );
-            d.end_command_buffer(self.buffer)
-                .map_err(vk_err("vkEndCommandBuffer"))?;
-            d.reset_fences(&[self.fence])
-                .map_err(vk_err("vkResetFences"))?;
-            d.queue_submit(self.vk.queue, &submit, self.fence)
-                .map_err(vk_err("vkQueueSubmit"))?;
-            if let Err(e) = d.wait_for_fences(&[self.fence], true, u64::MAX) {
-                // Out of memory leaves the copy running. A lost device does
-                // not run anything.
-                let _ = d.queue_wait_idle(self.vk.queue);
-                return err(format!("vkWaitForFences: {e}"));
-            }
-        }
-        Ok(())
+        })
     }
+
+    /// Writes the rows of `a` from the staging buffer into `buffer`, after a
+    /// `copy` with `under`. Then CUDA can read it.
+    fn put(
+        &self,
+        staging: vk::Buffer,
+        buffer: vk::Buffer,
+        pitch: u32,
+        a: Area,
+    ) -> Result<(), ImportError> {
+        let row = u64::from(a.w) * 4;
+        let rows: Vec<_> = (0..u64::from(a.h))
+            .map(|i| vk::BufferCopy {
+                src_offset: i * row,
+                dst_offset: (u64::from(a.y) + i) * u64::from(pitch) + u64::from(a.x) * 4,
+                size: row,
+            })
+            .collect();
+        let after_copy = vk::BufferMemoryBarrier::default()
+            .buffer(buffer)
+            .size(vk::WHOLE_SIZE)
+            .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
+            .dst_access_mask(vk::AccessFlags::TRANSFER_WRITE)
+            .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+            .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED);
+        let none = vk::DependencyFlags::empty();
+        let transfer = vk::PipelineStageFlags::TRANSFER;
+        // SAFETY: the handles belong to the device, and the area lies in the
+        // buffer. The submit makes the writes of the CPU visible.
+        self.run(|d, c| unsafe {
+            d.cmd_pipeline_barrier(c, transfer, transfer, none, &[], &[after_copy], &[]);
+            d.cmd_copy_buffer(c, staging, buffer, &rows);
+            d.cmd_pipeline_barrier(
+                c,
+                transfer,
+                vk::PipelineStageFlags::BOTTOM_OF_PIPE,
+                none,
+                &[],
+                &[to_cuda(buffer, self.vk.family)],
+                &[],
+            );
+        })
+    }
+}
+
+/// Gives `buffer` to CUDA.
+fn to_cuda(buffer: vk::Buffer, family: u32) -> vk::BufferMemoryBarrier<'static> {
+    vk::BufferMemoryBarrier::default()
+        .buffer(buffer)
+        .size(vk::WHOLE_SIZE)
+        .src_queue_family_index(family)
+        .dst_queue_family_index(vk::QUEUE_FAMILY_EXTERNAL)
+        .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
 }
 
 impl Drop for Commands {
@@ -728,6 +890,8 @@ pub(super) struct VkCopy {
     frames: Vec<(ffi::AVPixelFormat, BufRef, Arc<Pool>)>,
     /// The last answer of `can_copy`: each frame asks.
     copyable: Option<(u32, u64, bool)>,
+    /// For the pixels under the pointer, from the first frame with one.
+    staging: Option<Staging>,
     commands: Commands,
     cuda: CudaMemoryApi,
     vk: Arc<Device>,
@@ -742,6 +906,7 @@ impl VkCopy {
             copies: 0,
             frames: Vec::new(),
             copyable: None,
+            staging: None,
             commands: Commands::new(&vk)?,
             cuda,
             vk,
@@ -799,7 +964,27 @@ impl VkCopy {
         let buffer = slot.buffer.handle;
         // The frame owns the slot from here on, also when the copy fails.
         let out = wrap(slot, pool, frames, (w, h))?;
-        self.commands.copy(image, buffer, pool.pitch, (w, h))?;
+        let pitch = pool.pitch;
+        let under = (buf.cursor.as_ref()).and_then(|c| pointer::area(c, (w, h)));
+        let (Some(cursor), Some(a)) = (&buf.cursor, under) else {
+            self.commands.copy(image, buffer, pitch, (w, h), None)?;
+            return Ok(out);
+        };
+        let len = a.w as usize * a.h as usize * 4;
+        if self.staging.as_ref().is_none_or(|s| s.size < len) {
+            self.staging = None;
+            self.staging = Some(Staging::new(
+                &self.vk,
+                len.next_power_of_two().max(1 << 14),
+            )?);
+        }
+        let staging = self.staging.as_mut().expect("the staging buffer is set");
+        let handle = staging.buffer.handle;
+        (self.commands).copy(image, buffer, pitch, (w, h), Some((handle, a)))?;
+        if !pointer::blend(cursor, (w, h), a, sw, staging.bytes(len)) {
+            return err("no pointer in this format");
+        }
+        self.commands.put(handle, buffer, pitch, a)?;
         Ok(out)
     }
 
