@@ -885,6 +885,6 @@
 "Save by voice" = "Salva con la voce"
 "Downloading the speech recognition" = "Download del riconoscimento vocale"
 "Needs \"Record microphone\"." = "Richiede «Registra il microfono»."
-"Say \"Jarvis, clip that\", or your own English words, and Nyxov saves a clip. It listens on this PC only, nothing is sent anywhere. The first time it downloads {0} MB. While on, it needs about 200 MB of memory." = "Di’ «Jarvis, clip that», o parole tue in inglese, e Nyxov salva una clip. Ascolta solo su questo PC, nulla viene inviato. La prima volta scarica {0} MB. Quando è attivo usa circa 200 MB di memoria."
+"Say \"Jarvis, clip that\", or your own English words, and Nyxov saves a clip. It listens on this PC only, nothing is sent anywhere. The first time it downloads {0} MB. While on, it needs about 150 MB of memory." = "Di’ «Jarvis, clip that», o parole tue in inglese, e Nyxov salva una clip. Ascolta solo su questo PC, nulla viene inviato. La prima volta scarica {0} MB. Quando è attivo usa circa 150 MB di memoria."
 "The download from {0} is not the expected file." = "Il download da {0} non è il file previsto."
 "Save by voice does not work" = "Il salvataggio con la voce non funziona"

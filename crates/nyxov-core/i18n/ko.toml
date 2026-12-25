@@ -885,6 +885,6 @@
 "Save by voice" = "음성으로 저장"
 "Downloading the speech recognition" = "음성 인식 다운로드 중"
 "Needs \"Record microphone\"." = "\"마이크 녹음\" 설정이 필요합니다."
-"Say \"Jarvis, clip that\", or your own English words, and Nyxov saves a clip. It listens on this PC only, nothing is sent anywhere. The first time it downloads {0} MB. While on, it needs about 200 MB of memory." = "\"Jarvis, clip that\" 또는 원하는 영어 단어를 말하면 Nyxov가 클립을 저장합니다. 이 PC에서만 듣고 아무것도 전송하지 않습니다. 처음에 {0} MB를 다운로드합니다. 켜져 있는 동안 메모리를 약 200 MB 사용합니다."
+"Say \"Jarvis, clip that\", or your own English words, and Nyxov saves a clip. It listens on this PC only, nothing is sent anywhere. The first time it downloads {0} MB. While on, it needs about 150 MB of memory." = "\"Jarvis, clip that\" 또는 원하는 영어 단어를 말하면 Nyxov가 클립을 저장합니다. 이 PC에서만 듣고 아무것도 전송하지 않습니다. 처음에 {0} MB를 다운로드합니다. 켜져 있는 동안 메모리를 약 150 MB 사용합니다."
 "The download from {0} is not the expected file." = "{0}에서 받은 파일이 예상한 파일이 아닙니다."
 "Save by voice does not work" = "음성으로 저장이 작동하지 않습니다"

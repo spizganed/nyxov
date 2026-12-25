@@ -8,7 +8,7 @@ Something broken? Look in [known issues](KNOWN_ISSUES.md) first.
 
 - **[Getting started](#1-getting-started):** [Windows](#windows-quick-start) · [Linux](#linux-quick-start) · [where clips go](#where-are-my-clips) · [delete old clips](#can-nyxov-delete-old-clips-for-me) · [replay length](#how-long-is-the-replay) · [change the keys](#how-do-i-change-the-keys) · [save key per desktop](#how-do-i-set-the-save-key-on-my-desktop) · [turn off or uninstall](#how-do-i-turn-it-off-or-uninstall-it)
 - **[Recording and clips](#2-recording-and-clips):** [clip or full recording](#what-is-the-difference-between-saving-a-clip-and-a-full-recording) · [mark a moment](#can-i-mark-a-moment-in-a-long-recording) · [MP4 and MKV](#why-are-clips-mp4-and-recordings-mkv) · [only one game](#can-i-record-only-one-game) · [screen-share dialog](#why-does-it-ask-to-share-my-screen-on-linux) · [in-game overlay](#is-there-an-in-game-overlay) · [go through new clips](#can-i-go-through-my-new-clips-quickly) · [clips on kills](#can-nyxov-save-clips-on-kills-or-name-clips-after-the-game-event)
-- **[Sound](#3-sound):** [microphone](#does-it-record-my-microphone) · [only one app](#can-i-record-only-one-apps-sound) · [silent clip](#why-is-my-clip-silent-or-missing-an-apps-sound)
+- **[Sound](#3-sound):** [microphone](#does-it-record-my-microphone) · [save by voice](#can-i-save-a-clip-with-my-voice) · [only one app](#can-i-record-only-one-apps-sound) · [silent clip](#why-is-my-clip-silent-or-missing-an-apps-sound)
 - **[Sharing and file size](#4-sharing-and-file-size):** [clip size](#how-big-is-a-clip) · [Discord](#how-do-i-share-a-clip-on-discord) · [GIF](#can-i-export-a-gif)
 - **[Performance](#5-performance-and-your-games):** [FPS cost](#does-it-slow-my-game) · [other recorders](#how-does-nyxov-compare-to-medal-the-nvidia-app-steelseries-gg-and-obs) · [NVIDIA profile file](#what-is-the-nvidia-profile-file-nyxov-writes-on-linux)
 - **[Graphics cards and systems](#6-graphics-cards-and-systems):** [GPUs](#which-gpus-are-supported) · [Linux distros and desktops](#which-linux-distros-and-desktop-environments-are-supported) · [Windows](#how-does-nyxov-work-on-windows)
@@ -187,6 +187,16 @@ To never record it, turn off **Record microphone** in Settings > Audio.
 
 Nyxov warns you when your microphone does not work, for example because the Windows privacy settings block it (not tested yet).
 
+### Can I save a clip with my voice?
+
+Yes. Turn on **Save by voice** in Settings > Audio and say "Jarvis, clip that", or pick your own English words. It is off by default.
+
+- It listens on your PC only. No sound is sent anywhere.
+- The first time it downloads the speech recognition ([Vosk](https://alphacephei.com/vosk/)): 48 MB on Linux, 56 MB on Windows.
+- While on, it needs about 150 MB of memory. It sleeps while nobody talks.
+- It needs **Record microphone**. Words that sound alike can save a clip too.
+- Tested on Linux with computer voices. Windows is not tested yet. The Microsoft Store version does not have it.
+
 ### Can I record only one app's sound?
 
 Yes. Each app gets its own track, so you can mute the rest in the editor or change their volume.
@@ -316,10 +326,11 @@ Windows 10 is not tested yet.
 
 Your clips stay on your PC unless you upload one yourself. Nyxov has no account, no telemetry and no ads.
 
-It goes online for two things only:
+It goes online for three things only:
 
 - **Uploads you start,** to Litterbox, Catbox, Gofile, Pomf, qu.ax or tmpfiles.org, or to your Streamable account if you connect one. I do not run these hosts. The Streamable password stays in the keyring of your system and goes to Streamable only.
 - **The update check,** which asks GitHub for the latest release. Set it to **Off** in Settings > System & About > Updates if you do not want it.
+- **Save by voice,** if you turn it on: it downloads the speech recognition once, from GitHub and alphacephei.com. Your voice stays on your PC.
 
 The details are on the [privacy page](https://spizganed.github.io/nyxov/privacy.html).
 

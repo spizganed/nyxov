@@ -885,6 +885,6 @@
 "Save by voice" = "声で保存"
 "Downloading the speech recognition" = "音声認識をダウンロード中"
 "Needs \"Record microphone\"." = "「マイクを録音」が必要です。"
-"Say \"Jarvis, clip that\", or your own English words, and Nyxov saves a clip. It listens on this PC only, nothing is sent anywhere. The first time it downloads {0} MB. While on, it needs about 200 MB of memory." = "「Jarvis, clip that」または好きな英語の言葉を言うと、Nyxovがクリップを保存します。聞き取りはこのPC内だけで行い、どこにも送信しません。初回は{0} MBをダウンロードします。オンの間は約200 MBのメモリを使います。"
+"Say \"Jarvis, clip that\", or your own English words, and Nyxov saves a clip. It listens on this PC only, nothing is sent anywhere. The first time it downloads {0} MB. While on, it needs about 150 MB of memory." = "「Jarvis, clip that」または好きな英語の言葉を言うと、Nyxovがクリップを保存します。聞き取りはこのPC内だけで行い、どこにも送信しません。初回は{0} MBをダウンロードします。オンの間は約150 MBのメモリを使います。"
 "The download from {0} is not the expected file." = "{0} からのダウンロードは想定したファイルではありません。"
 "Save by voice does not work" = "声での保存が動作しません"

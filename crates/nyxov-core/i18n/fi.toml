@@ -885,6 +885,6 @@
 "Save by voice" = "Tallenna äänellä"
 "Downloading the speech recognition" = "Ladataan puheentunnistusta"
 "Needs \"Record microphone\"." = "Vaatii asetuksen ”Tallenna mikrofoni”."
-"Say \"Jarvis, clip that\", or your own English words, and Nyxov saves a clip. It listens on this PC only, nothing is sent anywhere. The first time it downloads {0} MB. While on, it needs about 200 MB of memory." = "Sano ”Jarvis, clip that” tai omat englanninkieliset sanasi, niin Nyxov tallentaa klipin. Se kuuntelee vain tällä tietokoneella, mitään ei lähetetä. Ensimmäisellä kerralla se lataa {0} Mt. Päällä se tarvitsee noin 200 Mt muistia."
+"Say \"Jarvis, clip that\", or your own English words, and Nyxov saves a clip. It listens on this PC only, nothing is sent anywhere. The first time it downloads {0} MB. While on, it needs about 150 MB of memory." = "Sano ”Jarvis, clip that” tai omat englanninkieliset sanasi, niin Nyxov tallentaa klipin. Se kuuntelee vain tällä tietokoneella, mitään ei lähetetä. Ensimmäisellä kerralla se lataa {0} Mt. Päällä se tarvitsee noin 150 Mt muistia."
 "The download from {0} is not the expected file." = "Lataus osoitteesta {0} ei ole odotettu tiedosto."
 "Save by voice does not work" = "Äänellä tallennus ei toimi"

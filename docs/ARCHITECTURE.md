@@ -346,6 +346,8 @@ On Linux:
 4. The pure `Mixer` sums the chunks of each track into 20 ms blocks with pts on `CLOCK_MONOTONIC`, the clock of the video frames. A track without sources gives silence, so each track stays continuous.
 5. `AudioEncoder` in `nyxov-encode` turns each block into Opus packets for the replay buffer.
 
+**Save by voice** (`voice_save`, off by default; `nyxov_audio::voice`): the audio thread also gives the microphone chunks to the thread `nyxov-voice`. A gate makes 16 kHz mono and drops silence. Vosk 0.3.45 with a grammar of only `voice_phrase` hears the rest, and each word needs a confidence of 0.9. The UI downloads the library and the English model with pinned hashes into `voice` in the state folder (`nyxov-ui::voice`). Measured on Linux: 145 MB more private memory, no CPU time in silence, 35 or 36 of 36 phrases at each noise level (none, 10 dB, 3 dB), no false save in 268 s of clip sound. "Travis, clip that" does save.
+
 ## IPC
 
 The daemon listens on a Unix domain socket. Clients are `nyxov` and `nyxov-ui`. The code is in `crates/nyxov-core/src/ipc.rs`.
@@ -620,7 +622,7 @@ When a warning shows:
 - `Look` (theme, accent, icon tint and interface size) is a GPUI global. `Look::apply` also writes the gpui-kit `Theme`.
 - The UI is flat: solid surfaces, 1 px borders, no gradients or shadows. A card is `palette.panel`, one step above the page (`canvas`).
 - The accent (`ui.toml` `accent`, the brand red by default) fills `palette.signal`. The logo, a full recording, errors and delete are red with every accent, warnings and stars amber. `ui.toml` `look_version` moves an old default blue to red once. `signal_text` and `on_signal` keep it readable.
-- Geist (`fonts.rs`) is the one UI font. Numbers use `fonts::tnum()`.
+- Rubik (`fonts.rs`) is the one UI font. Numbers use `fonts::tnum()`.
 - `Motion` has one role for each kind of change: `Press` (hover spring), `Panel` (a deleted card collapses), `Enter` (page, toast and new card: fade and 8 px rise), `Reveal`, `Slide`, `Pulse`, `Pop` (a new star). With reduced motion `Enter` keeps its fade and loses its rise, and the other movement roles take no time. "Reduce animations" (`reduce_motion` in `ui.toml`, off by default) turns that on; the system setting is not read.
 - Shared motion lives in `ui/widgets.rs`: `marked` (one mark that glides to the picked item of a row), `Glide` (values on their way), `Grow` (a block whose height follows its content), `enter_from` (a page or list from the side of its tab). `ui/button.rs` wraps the button of the kit and fades its colours: use it, not the one of the kit.
 

@@ -885,6 +885,6 @@
 "Save by voice" = "Opslaan met je stem"
 "Downloading the speech recognition" = "Spraakherkenning downloaden"
 "Needs \"Record microphone\"." = "Vereist \"Microfoon opnemen\"."
-"Say \"Jarvis, clip that\", or your own English words, and Nyxov saves a clip. It listens on this PC only, nothing is sent anywhere. The first time it downloads {0} MB. While on, it needs about 200 MB of memory." = "Zeg \"Jarvis, clip that\", of je eigen Engelse woorden, en Nyxov slaat een clip op. Het luistert alleen op deze pc, er wordt niets verstuurd. De eerste keer downloadt het {0} MB. Ingeschakeld gebruikt het ongeveer 200 MB geheugen."
+"Say \"Jarvis, clip that\", or your own English words, and Nyxov saves a clip. It listens on this PC only, nothing is sent anywhere. The first time it downloads {0} MB. While on, it needs about 150 MB of memory." = "Zeg \"Jarvis, clip that\", of je eigen Engelse woorden, en Nyxov slaat een clip op. Het luistert alleen op deze pc, er wordt niets verstuurd. De eerste keer downloadt het {0} MB. Ingeschakeld gebruikt het ongeveer 150 MB geheugen."
 "The download from {0} is not the expected file." = "De download van {0} is niet het verwachte bestand."
 "Save by voice does not work" = "Opslaan met je stem werkt niet"

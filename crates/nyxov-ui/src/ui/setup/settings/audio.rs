@@ -198,7 +198,7 @@ impl Setup {
         }
         let on = self.draft.voice_save;
         let about = tf(
-            "Say \"Jarvis, clip that\", or your own English words, and Nyxov saves a clip. It listens on this PC only, nothing is sent anywhere. The first time it downloads {0} MB. While on, it needs about 200 MB of memory.",
+            "Say \"Jarvis, clip that\", or your own English words, and Nyxov saves a clip. It listens on this PC only, nothing is sent anywhere. The first time it downloads {0} MB. While on, it needs about 150 MB of memory.",
             &[&crate::voice::DOWNLOAD_MB],
         );
         let hint = if self.voice_busy {

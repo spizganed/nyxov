@@ -885,6 +885,6 @@
 "Save by voice" = "Збереження голосом"
 "Downloading the speech recognition" = "Завантаження розпізнавання мовлення"
 "Needs \"Record microphone\"." = "Потрібен параметр «Записувати мікрофон»."
-"Say \"Jarvis, clip that\", or your own English words, and Nyxov saves a clip. It listens on this PC only, nothing is sent anywhere. The first time it downloads {0} MB. While on, it needs about 200 MB of memory." = "Скажіть «Jarvis, clip that» або власні англійські слова, і Nyxov збереже кліп. Він слухає лише на цьому ПК, нічого нікуди не надсилається. Уперше завантажує {0} МБ. Увімкнений, він потребує близько 200 МБ пам’яті."
+"Say \"Jarvis, clip that\", or your own English words, and Nyxov saves a clip. It listens on this PC only, nothing is sent anywhere. The first time it downloads {0} MB. While on, it needs about 150 MB of memory." = "Скажіть «Jarvis, clip that» або власні англійські слова, і Nyxov збереже кліп. Він слухає лише на цьому ПК, нічого нікуди не надсилається. Уперше завантажує {0} МБ. Увімкнений, він потребує близько 150 МБ пам’яті."
 "The download from {0} is not the expected file." = "Файл, завантажений з {0}, не той, що очікувався."
 "Save by voice does not work" = "Збереження голосом не працює"
