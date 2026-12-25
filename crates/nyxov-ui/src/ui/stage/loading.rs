@@ -50,15 +50,20 @@ impl Stage {
         if let Ok((w, h)) = image::image_dimensions(thumb) {
             self.aspect = w.max(1) as f32 / h.max(1) as f32;
         }
-        self.decoder = Some(Decoder::open(clip.path.clone(), max, self.generation));
+        let path = clip.path.clone();
+        self.clip = Some(clip);
+        // Back on a clip that Replace Original still writes over: Windows
+        // cannot replace an open file, so nothing opens it now. The end of
+        // the job does (`reopen`).
+        let locked = cfg!(windows) && self.replacing();
+        self.decoder = (!locked).then(|| Decoder::open(path.clone(), max, self.generation));
         self.picture_px = max;
         #[cfg(target_os = "linux")]
         {
-            self._held = std::fs::File::open(&clip.path).ok();
+            self._held = std::fs::File::open(&path).ok();
         }
-        self.editor = Some(self.new_editor(&clip.path, cx));
+        self.editor = Some(self.new_editor(&path, locked, cx));
         self.editor_seq += 1;
-        self.clip = Some(clip);
         self.phase = Phase::Opening {
             since: Instant::now(),
         };
@@ -67,11 +72,6 @@ impl Stage {
         self.position = Duration::ZERO;
         self.stats.set(PlayStats::default());
         self.shrink_error = None;
-        // Back on a clip that Replace Original still writes over: Windows
-        // cannot replace an open file. The end of the job opens it.
-        if cfg!(windows) && self.replacing() {
-            self.release_file(cx);
-        }
         cx.notify();
     }
 
@@ -241,8 +241,12 @@ impl Stage {
         (cancel, load)
     }
 
-    fn new_editor(&self, path: &std::path::Path, cx: &mut Context<Self>) -> Editor {
-        let (cancel, load) = self.loader(path, true, cx);
+    /// `locked`: do not read the file yet, `reopen` does.
+    fn new_editor(&self, path: &std::path::Path, locked: bool, cx: &mut Context<Self>) -> Editor {
+        let (cancel, load) = match locked {
+            true => (Arc::default(), Task::ready(())),
+            false => self.loader(path, true, cx),
+        };
         Editor {
             bytes: std::fs::metadata(path).map_or(0, |m| m.len()),
             facts: Load::Loading,
