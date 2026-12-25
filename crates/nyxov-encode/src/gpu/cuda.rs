@@ -501,13 +501,6 @@ impl CudaImporter {
     /// copy from; GL can read them too.
     pub(super) fn modifiers(&self, fourcc: u32) -> Vec<u64> {
         match (&self.vk, &self.gl) {
-            // The copy keeps the bits, and NVENC makes a 10-bit file of a
-            // 10-bit picture (FFmpeg gives it no other choice). So GL turns
-            // the 10-bit pictures of a KMS capture into 8 bits.
-            (Some(_), _) if formats(fourcc).is_none() => {
-                Display::open(DeviceMatch::Cuda(Some(self.ordinal)))
-                    .map_or(Vec::new(), |d| d.modifiers(fourcc))
-            }
             (Some(vk), _) => vk.modifiers(fourcc),
             (None, Some(gl)) => gl.display().modifiers(fourcc),
             (None, None) => Vec::new(),
@@ -612,36 +605,29 @@ impl CudaImporter {
             self.rgb = None;
         }
         let vk = self.vk.as_mut()?;
-        let Some((_, sw)) = formats(buf.fourcc) else {
-            // A 10-bit desktop. A full screen game shows its own picture,
-            // mostly BGRX. So GL draws the desktop into such frames, and the
-            // copy engine takes over with the game.
-            if new_size && (buf.width & !1, buf.height & !1) == size {
-                self.rgb = vk
-                    .new_frames(ffi::AVPixelFormat::AV_PIX_FMT_BGR0, size)
-                    .inspect_err(|e| log::warn!("Vulkan frames: {e}"))
-                    .ok()
-                    .map(|f| (f, ffi::AVPixelFormat::AV_PIX_FMT_BGR0));
-            }
-            return None;
-        };
+        let (_, sw) = formats(buf.fourcc)?;
         let fits = (buf.width & !1, buf.height & !1) == size
             && vk.can_copy(buf.fourcc, buf.modifier)
             // Only the first frame of a size decides how the encoder opens.
-            && (new_size || self.rgb.as_ref().is_some_and(|r| r.1 == sw));
+            && (new_size || self.rgb.is_some());
         if !fits {
             return None;
         }
         let copied = (|| {
             if new_size {
-                self.rgb = Some((vk.new_frames(sw, size)?, sw));
+                vk.new_size();
+                // GL draws 8 bits.
+                let sw = match sw {
+                    ffi::AVPixelFormat::AV_PIX_FMT_RGB0 => sw,
+                    _ => ffi::AVPixelFormat::AV_PIX_FMT_BGR0,
+                };
+                self.rgb = Some((vk.frames(sw, size)?, sw));
             }
-            // GL draws the pointer, into the same kind of frames.
+            // GL draws the pointer. The encoder takes both kinds of frames.
             if buf.cursor.is_some() {
                 return Ok(None);
             }
-            let (frames, _) = self.rgb.as_ref().expect("RGB frames are set");
-            vk.import(buf, frames, size).map(Some)
+            vk.import(buf, size).map(Some)
         })();
         copied
             .inspect_err(|e| {
@@ -1050,9 +1036,9 @@ mod tests {
         assert_eq!(download(&f).format(), ffmpeg_next::format::Pixel::BGRZ);
     }
 
-    /// Frames of another size, with an odd size, with R and B swapped or
-    /// after a Vulkan error go through GL into the open encoder, with the
-    /// right colours. The copy engine takes the next frame that fits.
+    /// Frames of another size, with an odd size or after a Vulkan error go
+    /// through GL into the open encoder, with the right colours. The copy
+    /// engine takes the next frame that fits, also with R and B swapped.
     #[test]
     #[ignore = "needs an NVIDIA GPU"]
     fn the_encoder_stays_open_when_frames_change_to_gl() {
@@ -1068,7 +1054,7 @@ mod tests {
                 ("GL", (1280, 960), XRGB8888),
                 ("copy", out, XRGB8888),
                 ("GL", (2561, 1441), XRGB8888),
-                ("GL", out, XBGR8888),
+                ("copy", out, XBGR8888),
                 ("copy", out, XRGB8888),
                 ("lost", out, XRGB8888),
                 ("lost", (1280, 960), XRGB8888),
@@ -1095,11 +1081,15 @@ mod tests {
                     assert_eq!(copied, step == "copy", "{step} {w}x{h}");
                     assert_eq!((f.width(), f.height()), nv12_size(out.0, out.1));
                     let cpu = download(&f);
-                    assert_eq!(cpu.format(), ffmpeg_next::format::Pixel::BGRZ);
+                    let (format, bytes) = match copied && fourcc == XBGR8888 {
+                        true => (ffmpeg_next::format::Pixel::RGBZ, [200, 100, 50]),
+                        false => (ffmpeg_next::format::Pixel::BGRZ, [50, 100, 200]),
+                    };
+                    assert_eq!(cpu.format(), format);
                     for y in 0..f.height() as usize {
                         let row = &cpu.data(0)[y * cpu.stride(0)..][..f.width() as usize * 4];
                         assert!(
-                            row.chunks(4).all(|p| p[..3] == [50, 100, 200]),
+                            row.chunks(4).all(|p| p[..3] == bytes),
                             "{step} {w}x{h} row {y}: {:?}",
                             &row[..4]
                         );
@@ -1141,9 +1131,17 @@ mod tests {
                 *v = qp.to_string();
             }
         }
+        // "<path> AB30": a 10-bit source.
+        let (path, fourcc) = match path.strip_suffix(" AB30") {
+            Some(p) => (p, u32::from_le_bytes(*b"AB30")),
+            None => (path, XRGB8888),
+        };
         let mut imp = open_path(path);
-        let b = gpu_buffer(w, h, &imp.modifiers(XRGB8888));
-        let buf = dmabuf(&b, w, h);
+        let b = gpu_buffer_of(fourcc, w, h, &imp.modifiers(fourcc));
+        let buf = DmaBuf {
+            fourcc,
+            ..dmabuf(&b, w, h)
+        };
         imp.open_gl().unwrap().fill(&buf, rgba).unwrap();
         let (frame, _) = imp.import(&buf, w, h, false).unwrap();
         let f = crate::GpuFrame {
@@ -1250,7 +1248,7 @@ mod tests {
             for (name, src) in [("flat", &flats), ("gradient", &gradients), ("text", &text)] {
                 for qp in [Some(1), None] {
                     let mut mean = Vec::new();
-                    for path in ["GL NV12", "Vulkan copy"] {
+                    for path in ["GL NV12", "Vulkan copy", "Vulkan copy AB30"] {
                         let (got, tags) = through_the_encoder(path, codec, src, (w, h), qp);
                         assert_eq!(tags, "BT709 MPEG", "{path}");
                         let (mut sum, mut max, mut sq) = ([0.0f64; 3], 0.0f64, 0.0);
@@ -1285,6 +1283,8 @@ mod tests {
                         mean.push(psnr);
                     }
                     assert!(mean[1] > mean[0] - 1.5, "{codec} {name}: {mean:?}");
+                    // One more rounding, from 10 to 8 bits.
+                    assert!(mean[2] > mean[0] - 2.0, "{codec} {name}: {mean:?}");
                 }
             }
         }
@@ -1419,22 +1419,78 @@ mod tests {
     }
 
     /// The recorder starts on a 10-bit desktop, then a game shows its own
-    /// 8-bit picture: the copy engine takes it, in the same kind of frames.
+    /// 8-bit picture, and back: one encoder takes all of them from the copy
+    /// engine, and the picture stays the same.
     #[test]
     #[ignore = "needs an NVIDIA GPU"]
-    fn a_game_takes_the_copy_after_a_10_bit_desktop() {
-        let mut imp = CudaImporter::open().unwrap();
-        for fourcc in [*b"AB30", *b"XR24", *b"AB30", *b"XR24"].map(u32::from_le_bytes) {
-            let b = gpu_buffer_of(fourcc, 1920, 1080, &imp.modifiers(fourcc));
-            let buf = DmaBuf {
-                fourcc,
-                ..dmabuf(&b, 1920, 1080)
+    fn one_encoder_takes_10_bit_and_8_bit_copies() {
+        use ffmpeg_next as ff;
+        let (w, h) = (1280u32, 720u32);
+        let rgba: Vec<u8> = (0..w * h)
+            .flat_map(|i| [(i % w / 5) as u8, (i / w / 3) as u8, 90, 255])
+            .collect();
+        for codec in ["h264_nvenc", "hevc_nvenc"] {
+            let mut c = nvenc_candidates();
+            c.retain(|c| c.encoder == codec);
+            let mut imp = open_path("Vulkan copy");
+            // GBM makes only the first two. The others have their layout.
+            let made = [*b"AB30", *b"XR24"].map(|name| {
+                let fourcc = u32::from_le_bytes(name);
+                gpu_buffer_of(fourcc, w, h, &imp.modifiers(fourcc))
+            });
+            let names = [*b"AB30", *b"XR24", *b"XR30", *b"XB24"].map(u32::from_le_bytes);
+            let mut enc: Option<crate::Encoder> = None;
+            let mut packets = Vec::new();
+            for i in 0..40 {
+                let k = i / 5 % 4;
+                let buf = DmaBuf {
+                    fourcc: names[k],
+                    ..dmabuf(&made[k % 2], w, h)
+                };
+                imp.open_gl().unwrap().fill(&buf, &rgba).unwrap();
+                let f = crate::GpuFrame {
+                    frame: imp.import(&buf, w, h, false).unwrap().0,
+                    backend: crate::Backend::Nvenc,
+                    pts_ns: i as i64 * 16_666_667,
+                };
+                let enc = enc.get_or_insert_with(|| crate::Encoder::open_gpu(&c, &f, 60).unwrap());
+                packets.extend(enc.encode_gpu(f).unwrap());
+            }
+            assert_eq!(imp.vk.as_ref().map(VkCopy::copies), Some(40));
+            let mut enc = enc.unwrap();
+            packets.extend(enc.finish().unwrap());
+            let par = enc.stream_params().parameters.clone();
+            let mut dec = ff::codec::context::Context::from_parameters(par)
+                .unwrap()
+                .decoder()
+                .video()
+                .unwrap();
+            let (mut first, mut n, mut o) = (None, 0, frame::Video::empty());
+            let mut take = |dec: &mut ff::decoder::Video| {
+                while dec.receive_frame(&mut o).is_ok() {
+                    assert_eq!(o.format(), ff::format::Pixel::YUV420P, "8 bits");
+                    let spots: Vec<i32> = (0..3)
+                        .flat_map(|p| [(40, 40), (300, 100), (600, 340)].map(|(x, y)| (p, x, y)))
+                        .map(|(p, x, y)| i32::from(o.data(p)[y * o.stride(p) + x]))
+                        .collect();
+                    let want = first.get_or_insert_with(|| spots.clone());
+                    for (a, b) in want.iter().zip(&spots) {
+                        assert!(
+                            (a - b).abs() <= 3,
+                            "{codec}, picture {n}: {want:?} {spots:?}"
+                        );
+                    }
+                    n += 1;
+                }
             };
-            let (gpu, _) = imp.import(&buf, 1920, 1080, false).unwrap();
-            assert_eq!(download(&gpu).format(), ffmpeg_next::format::Pixel::BGRZ);
+            for p in packets {
+                dec.send_packet(&ff::Packet::copy(&p.data)).unwrap();
+                take(&mut dec);
+            }
+            dec.send_eof().unwrap();
+            take(&mut dec);
+            assert_eq!(n, 40);
         }
-        let copies = imp.vk.as_ref().map(VkCopy::copies);
-        assert_eq!(copies, Some(2), "both game frames");
     }
 
     /// A black source must give black in every pixel of both planes, for

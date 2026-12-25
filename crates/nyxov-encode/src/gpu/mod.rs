@@ -312,10 +312,20 @@ pub(crate) fn sw_format_of(frames: &BufRef) -> ffmpeg_next::format::Pixel {
     }
 }
 
+/// Packed RGB that NVENC converts itself.
+fn is_rgb(sw: ffi::AVPixelFormat) -> bool {
+    use ffi::AVPixelFormat as P;
+    matches!(
+        sw,
+        P::AV_PIX_FMT_BGR0 | P::AV_PIX_FMT_RGB0 | P::AV_PIX_FMT_X2RGB10LE | P::AV_PIX_FMT_X2BGR10LE
+    )
+}
+
 /// Whether an encoder that opened with the frames context `enc` takes
 /// frames of `frame`: the same context, or on VA-API another one of the same
 /// device and format (the import graph makes a new one for a new source
-/// size). The caller compares the frame size.
+/// size). NVENC takes any RGB, also mixed: a 10-bit desktop, then the 8-bit
+/// picture of a game. The caller compares the frame size.
 ///
 /// # Safety
 /// Both are null or valid references to an `AVHWFramesContext`.
@@ -333,10 +343,12 @@ pub(crate) unsafe fn same_frames(
         }
         let a = &*(*enc).data.cast::<ffi::AVHWFramesContext>();
         let b = &*(*frame).data.cast::<ffi::AVHWFramesContext>();
-        a.format == ffi::AVPixelFormat::AV_PIX_FMT_VAAPI
-            && b.format == a.format
-            && b.sw_format == a.sw_format
-            && b.device_ctx == a.device_ctx
+        let kind = match a.format {
+            ffi::AVPixelFormat::AV_PIX_FMT_VAAPI => b.sw_format == a.sw_format,
+            ffi::AVPixelFormat::AV_PIX_FMT_CUDA => is_rgb(a.sw_format) && is_rgb(b.sw_format),
+            _ => false,
+        };
+        kind && b.format == a.format && b.device_ctx == a.device_ctx
     }
 }
 
@@ -351,8 +363,7 @@ pub(crate) fn nvenc_open_frames(frames: &BufRef) -> Option<BufRef> {
     // `device_ref` is a valid reference; `av_buffer_ref` makes a new one.
     let (device, w, h) = unsafe {
         let c = &*(*frames.as_ptr()).data.cast::<ffi::AVHWFramesContext>();
-        let rgb = matches!(c.sw_format, P::AV_PIX_FMT_BGR0 | P::AV_PIX_FMT_RGB0);
-        if c.format != P::AV_PIX_FMT_CUDA || !rgb {
+        if c.format != P::AV_PIX_FMT_CUDA || !is_rgb(c.sw_format) {
             return None;
         }
         let device = BufRef::from_raw(ffi::av_buffer_ref(c.device_ref))?;

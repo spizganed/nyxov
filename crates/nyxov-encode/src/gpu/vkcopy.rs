@@ -449,6 +449,15 @@ pub(super) fn formats(fourcc: u32) -> Option<(vk::Format, ffi::AVPixelFormat)> {
     Some(match &fourcc.to_le_bytes() {
         b"XR24" | b"AR24" => (vk::Format::B8G8R8A8_UNORM, P::AV_PIX_FMT_BGR0),
         b"XB24" | b"AB24" => (vk::Format::R8G8B8A8_UNORM, P::AV_PIX_FMT_RGB0),
+        // A 10-bit desktop (KMS). NVENC takes it and writes 8 bits.
+        b"XR30" | b"AR30" => (
+            vk::Format::A2R10G10B10_UNORM_PACK32,
+            P::AV_PIX_FMT_X2RGB10LE,
+        ),
+        b"XB30" | b"AB30" => (
+            vk::Format::A2B10G10R10_UNORM_PACK32,
+            P::AV_PIX_FMT_X2BGR10LE,
+        ),
         _ => return None,
     })
 }
@@ -714,8 +723,9 @@ struct Image {
 pub(super) struct VkCopy {
     images: Vec<Image>,
     copies: u64,
-    /// The buffers of the frames context of the last `new_frames`.
-    pool: Option<Arc<Pool>>,
+    /// The frames contexts of the current size, one for each kind of data:
+    /// NVENC keeps a buffer registered with the format of its first frame.
+    frames: Vec<(ffi::AVPixelFormat, BufRef, Arc<Pool>)>,
     /// The last answer of `can_copy`: each frame asks.
     copyable: Option<(u32, u64, bool)>,
     commands: Commands,
@@ -730,7 +740,7 @@ impl VkCopy {
         Ok(Self {
             images: Vec::new(),
             copies: 0,
-            pool: None,
+            frames: Vec::new(),
             copyable: None,
             commands: Commands::new(&vk)?,
             cuda,
@@ -770,23 +780,20 @@ impl VkCopy {
         }
     }
 
-    /// Copies the top left `w` x `h` pixels of `buf` into a new frame of
-    /// `frames`, the context of the last `new_frames`. `buf` is at least that
-    /// large. On return, also with an error, the GPU does not read `buf` any
+    /// Copies the top left `w` x `h` pixels of `buf` into a new frame, of the
+    /// size of the last `new_size`. `buf` is at least that large. On return, also with an error, the GPU does not read `buf` any
     /// more.
     pub(super) fn import(
         &mut self,
         buf: &DmaBuf<'_>,
-        frames: &BufRef,
         (w, h): (u32, u32),
     ) -> Result<frame::Video, ImportError> {
-        let (format, _) = formats(buf.fourcc)
+        let (format, sw) = formats(buf.fourcc)
             .ok_or_else(|| ImportError::new(format!("no Vulkan format for {:#x}", buf.fourcc)))?;
         self.copies += 1;
         let image = self.image(buf, format)?;
-        let pool = self
-            .pool
-            .as_ref()
+        self.frames(sw, (w, h))?;
+        let (_, frames, pool) = (self.frames.iter().find(|f| f.0 == sw))
             .ok_or_else(|| ImportError::new("no Vulkan buffers"))?;
         let slot = pool.take(&self.vk, &self.cuda)?;
         let buffer = slot.buffer.handle;
@@ -823,13 +830,21 @@ impl VkCopy {
         Ok(handle)
     }
 
-    /// A new frames context of `sw` data for `import`. The buffers live until
-    /// the last reference to it goes.
-    pub(super) fn new_frames(
+    /// The frames have another size from now on.
+    pub(super) fn new_size(&mut self) {
+        self.frames.clear();
+    }
+
+    /// The frames context of `sw` data (4 bytes a pixel) for the current
+    /// size. The buffers live until the last reference to it goes.
+    pub(super) fn frames(
         &mut self,
         sw: ffi::AVPixelFormat,
         size: (u32, u32),
     ) -> Result<BufRef, ImportError> {
+        if let Some((_, f, _)) = self.frames.iter().find(|f| f.0 == sw) {
+            return f.new_ref();
+        }
         let ctx = hw_frames(
             self.cuda.device(),
             ffi::AVPixelFormat::AV_PIX_FMT_CUDA,
@@ -850,7 +865,7 @@ impl VkCopy {
             (*c).user_opaque = Arc::into_raw(Arc::clone(&pool)).cast_mut().cast();
             (*c).free = Some(release_pool);
         }
-        self.pool = Some(pool);
+        self.frames.push((sw, ctx.new_ref()?, pool));
         Ok(ctx)
     }
 }
