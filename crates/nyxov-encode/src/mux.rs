@@ -16,7 +16,7 @@ const NS: Rational = Rational(1, 1_000_000_000);
 pub enum Container {
     #[default]
     Mkv,
-    /// Fragmented MP4.
+    /// A normal MP4, in fragments until it is finished.
     Mp4,
     /// Matroska subset for the web: VP8, VP9 or AV1 video, Opus or Vorbis
     /// audio. Export and Shrink encode the video as AV1.
@@ -42,14 +42,15 @@ impl Container {
         }
     }
 
-    /// A crash leaves an MP4 that plays up to the last fragment. `delay_moov`
+    /// A crash leaves an MP4 that plays up to the last fragment. A finished
+    /// file is a normal MP4, which more editors open. `delay_moov`
     /// writes the index after the first fragment, so it can hold edit lists.
     /// Without them the muxer moves the first audio packet to 0, and audio
     /// plays too early or too late.
     pub(crate) fn header_options(self) -> Dictionary<'static> {
         let mut d = Dictionary::new();
         if self == Self::Mp4 {
-            d.set("movflags", "frag_keyframe+delay_moov+default_base_moof");
+            d.set("movflags", "hybrid_fragmented+delay_moov");
         }
         d
     }
@@ -367,10 +368,7 @@ impl StreamWriter {
         let mut opts = container.header_options();
         if container == Container::Mp4 && meta.iter().next().is_some() {
             // MP4 drops tag names it has no atom for, unless asked.
-            opts.set(
-                "movflags",
-                "frag_keyframe+delay_moov+default_base_moof+use_metadata_tags",
-            );
+            opts.set("movflags", "hybrid_fragmented+delay_moov+use_metadata_tags");
         }
         octx.set_metadata(meta);
         octx.write_header_with(opts)?;

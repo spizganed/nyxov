@@ -62,7 +62,7 @@ pub enum BufferStorage {
 pub enum ContainerKind {
     /// Matroska. Recordings always use it (a cut-off file still plays).
     Mkv,
-    /// Fragmented MP4, the default for clips: they get shared, and MP4
+    /// MP4, the default for clips: they get shared, and MP4
     /// plays almost everywhere.
     #[default]
     Mp4,
