@@ -55,7 +55,7 @@ Windows (`windows/`):
 - `pm.ps1`: elevated PresentMon capture for window mode.
 - `shot.ps1`: screenshot of the primary screen.
 - `hdrapi.ps1`: reads HDR state, or turns HDR off (`off`).
-- `obs-setup.ps1`: configures OBS to match Nyxov (30 s replay buffer, HEVC NVENC, Opus).
+- `obs-setup.ps1`: configures OBS to match Nyxov (30 s replay buffer, H.264 NVENC at 25 Mbit/s, preset p3, Opus). OBS 33 reads the preset from `preset`, not `preset2` any more: check the settings in its log.
 - `setup-tasks.ps1`: registers the scheduled tasks.
 - `bench-config.toml`: Nyxov config used by all passes.
 

@@ -18,3 +18,13 @@ save_clip = "Home"
 toggle_buffer = "Alt+F8"
 toggle_recording = "Alt+F7"
 evdev = false
+
+# The same for every recorder in the comparison.
+[encode]
+codec = "h264"
+rate_control = "cbr"
+bitrate_kbps = 25000
+preset = "p3"
+b_frames = 2
+keyframe_interval_sec = 2
+fps = 60

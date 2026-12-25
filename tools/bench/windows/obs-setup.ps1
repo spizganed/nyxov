@@ -1,4 +1,4 @@
-# Sets OBS to match Nyxov: replay buffer 30 s, HEVC NVENC CQP 22 p5 bf2,
+# Sets OBS to match Nyxov: replay buffer 30 s, H.264 NVENC CBR 25 Mbit/s p3 bf2,
 # Opus on 3 tracks (1 all, 2 desktop, 3 mic), MKV, save on Alt+Home.
 $o = "$env:APPDATA\obs-studio"
 $ini = "$o\basic\profiles\Untitled\basic.ini"
@@ -31,7 +31,7 @@ foreach ($kv in @(
     @("AdvOut", "RecFilePath", $dir),
     @("AdvOut", "RecFormat2", "mkv"),
     @("AdvOut", "RecTracks", "7"),
-    @("AdvOut", "RecEncoder", "obs_nvenc_hevc_tex"),
+    @("AdvOut", "RecEncoder", "obs_nvenc_h264_tex"),
     @("AdvOut", "RecAudioEncoder", "ffmpeg_opus"),
     @("AdvOut", "RecUseRescale", "false"),
     @("AdvOut", "RecRB", "true"),
@@ -45,7 +45,7 @@ foreach ($kv in @(
     @("Hotkeys", "OBSBasic.SaveReplayBuffer", '{"bindings":[{"alt":true,"key":"OBS_KEY_HOME"}]}')
 )) { $l = Set-Ini $l $kv[0] $kv[1] $kv[2] }
 Set-Content $ini $l -Encoding UTF8
-'{"rate_control":"CQP","cqp":22,"preset2":"p5","tune":"hq","multipass":"disabled","profile":"main","bf":2,"keyint_sec":2,"psycho_aq":true,"lookahead":false}' |
+'{"rate_control":"CBR","bitrate":25000,"preset":"p3","tune":"hq","multipass":"disabled","profile":"high","bf":2,"keyint_sec":2,"adaptive_quantization":false,"lookahead":false}' |
     Set-Content "$o\basic\profiles\Untitled\recordEncoder.json" -Encoding UTF8
 $sc = "$o\basic\scenes\Untitled.json"
 Copy-Item $sc "$sc.bak-nyxovbench" -Force
