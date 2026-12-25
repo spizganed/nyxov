@@ -2,7 +2,7 @@
 # A source build of the release: Arch moves to new FFmpeg majors faster
 # than one prebuilt package could follow.
 pkgname=nyxov
-pkgver=0.3.5
+pkgver=0.3.6
 pkgrel=1
 pkgdesc='Instant replay for games with a clip editor, alternative to ShadowPlay and Medal'
 arch=('x86_64')

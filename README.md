@@ -36,8 +36,8 @@ No account, no ads, no watermark. It stays out of your game: no injection, no ho
 
 Saving the last minute is a small job. Most apps that do it want a lot in return.
 
-- **A gigabyte of memory, just waiting in the tray.** I measured SteelSeries GG at 1213 MB in 7 processes and Medal at 1165 MB in 8. Nyxov: 364 MB in one.
-- **Connections you did not ask for.** During the same game Medal talked to 81 internet addresses, SteelSeries GG to 7, the NVIDIA App to 6. Nyxov: none in that test.
+- **A gigabyte of memory, just waiting in the tray.** I measured Medal at 1364 MB in 9 processes and SteelSeries GG at 1247 MB in 7. Nyxov: 323 MB in one.
+- **Connections you did not ask for.** During the same game Medal talked to about 120 internet addresses, SteelSeries GG and the NVIDIA App to 7 each. Nyxov: none in that test.
 - **An account before the first clip.** [Medal](https://medal.tv/auto-clipping) records nothing until you sign in, and the [SteelSeries guide](https://steelseries.com/blog/how-to-record-your-screen-desktop-862) starts with a login too.
 - **Paying to get rid of things.** Free Medal [shows ads and adds a watermark](https://support.medal.tv/support/solutions/articles/48001218475-medal-premium-faq). To download your own clip without it, you watch an ad or pay. Recording your desktop is free, [uploading that clip is not](https://support.medal.tv/support/solutions/articles/48001157616-how-to-choose-your-recording-method).
 - **Your clips as AI training data.** Medal's [privacy policy](https://medal.tv/privacy) covers that, unless you opt out.
@@ -57,10 +57,11 @@ It is also as light as I can make it, without leaving features out. I use the ne
 | **Debian 12+, Ubuntu 24.04+, Mint 22** | [.deb](https://github.com/spizganed/nyxov/releases/latest/download/nyxov_amd64.deb) | `sudo apt install ./nyxov_amd64.deb` |
 | **Fedora 40 to 45** | [.rpm](https://github.com/spizganed/nyxov/releases/latest/download/nyxov.x86_64.rpm) | `sudo dnf install ./nyxov.x86_64.rpm` |
 
-**Arch, CachyOS, EndeavourOS, Manjaro** build a normal pacman package from the latest release:
+**Arch, CachyOS, EndeavourOS, Manjaro:** add my pacman repository once, then `pacman -Syu` keeps Nyxov up to date:
 
 ```sh
-mkdir -p ~/nyxov-pkg && cd ~/nyxov-pkg && curl -fLo PKGBUILD https://github.com/spizganed/nyxov/releases/latest/download/nyxov.PKGBUILD && makepkg -si
+printf '\n[nyxov]\nSigLevel = Optional TrustAll\nServer = https://github.com/spizganed/nyxov/releases/latest/download\n' | sudo tee -a /etc/pacman.conf
+sudo pacman -Syu nyxov
 ```
 
 The Windows installer, the portable zip and the AppImage update themselves from inside the app. For the packages, Nyxov tells you when there is a new version and what to run.
@@ -98,7 +99,7 @@ New in 0.3:
 - a second key that saves only the last seconds (`nyxov clip --last 30`)
 - old clips move to the Trash by themselves, if you turn it on (Linux)
 - the replay pauses while the PC is locked
-- Linux on Wayland: [direct capture](docs/INSTALL.md#direct-capture), without the screen share dialog (strongly recommended on KDE with NVIDIA, needs a one-time setup)
+- Linux on Wayland: [direct capture](docs/INSTALL.md#direct-capture), without the screen share dialog (strongly recommended on KDE with NVIDIA: one switch, your password once)
 - save the frame on screen as a PNG
 - undo for deleted clips and for every edit
 - a marker key for full recordings, GIF export, and a review of new clips
@@ -110,19 +111,19 @@ Recording is never free. This is what it costs in Counter-Strike 2, with every a
 
 | Windows 11 | FPS lost | CPU, share of one core | Memory | Video memory |
 | --- | ---: | ---: | ---: | ---: |
-| **Nyxov** | 8.0 % | 5 % | 364 MB | 144 MB |
-| NVIDIA App | 7.1 % | 9 % | 679 MB | 602 MB |
-| OBS Studio | 8.3 % | 11 % | 488 MB | 217 MB |
-| SteelSeries GG | 8 to 14 % | 11 % | 1213 MB | 263 MB |
-| Medal | 13.6 % | 20 % | 1165 MB | 264 MB |
+| **Nyxov** | 5.6 % | 3 % | 323 MB | 147 MB |
+| NVIDIA App | 7.2 % | 8 % | 691 MB | 711 MB |
+| OBS Studio | 7.5 % | 16 % | 504 MB | 217 MB |
+| Medal | 14.0 % | 21 % | 1364 MB | 257 MB |
+| SteelSeries GG | 15.2 % | 20 % | 1247 MB | 246 MB |
 
 | Linux | FPS lost | CPU, share of one core | Memory | Video memory |
 | --- | ---: | ---: | ---: | ---: |
-| **Nyxov** | 5.6 % | 4 % | 365 MB | 120 MB |
-| GPU Screen Recorder | 3.8 % | 8 % | 329 MB | 169 MB |
-| OBS Studio | 12.6 % | 39 % | 503 MB | 284 MB |
+| **Nyxov** | 3.8 % | 4 % | 330 MB | 125 MB |
+| GPU Screen Recorder | 4.0 % | 9 % | 373 MB | 151 MB |
+| OBS Studio | 14.3 % | 37 % | 505 MB | 266 MB |
 
-One PC (Ryzen 5 5600X, RTX 2060, 1080p). Windows: a pre-release build of Nyxov 0.3, all apps at 25 Mbit/s (SteelSeries GG at 21, it has no such setting). The NVIDIA App loses about 1 % less FPS than Nyxov, OBS and Nyxov are a tie. Linux: Nyxov 0.3.0, KDE Plasma on Wayland, the same settings. GPU Screen Recorder loses about 2 % less FPS than Nyxov, partly because it reads the screen from the kernel with extra rights; Nyxov asks the desktop. The Windows apps do not run there.
+Measured on 25 December 2026 on one PC (Ryzen 5 5600X, RTX 2060, 1080p). All recorders got the same settings: H.264, 25 Mbit/s, 1080p at 60 FPS, a 30 second replay, in the tray, nothing else running. (SteelSeries GG has no bit rate setting and recorded 33 Mbit/s.) On Linux, Nyxov and GPU Screen Recorder are a tie. The Windows apps do not run there. Nyxov 0.3.6 on Windows, 0.3.5 on Linux (KDE Plasma, Wayland).
 
 [All numbers and how I measure](docs/BENCHMARKS.md) · [What I optimized, and what did not work](docs/OPTIMIZATIONS.md)
 

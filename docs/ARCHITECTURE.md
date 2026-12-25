@@ -167,7 +167,7 @@ With a DMA-BUF format, the stream also asks for explicit sync when a DRM render 
 
 **Portal.** `PortalReason` (`ipc.rs`) lists when the portal takes over, in the same pipeline. The capture goes back after 10 s at the earliest, then 20 s, up to 10 min. The lock state (`kms/desktop.rs`) fails closed: without an answer from logind or the screen saver the portal records. A missing helper, or one of another version, means the portal until the daemon restarts, with one log line.
 
-**Setup.** `nyxov setup-direct-capture` (`nyxov-cli/src/direct.rs`) copies the helper. It refuses a folder that somebody else than root can change. Packages ship the helper without any right.
+**Setup.** `nyxov setup-direct-capture` (`nyxov-cli/src/direct.rs`) copies the helper. The switch in the app runs it through `pkexec` when the helper is missing or old (`nyxov-ui/src/ui/setup/direct.rs`), and goes off again when that fails. It refuses a folder that somebody else than root can change. Packages ship the helper without any right.
 
 ### X11
 
@@ -617,7 +617,7 @@ When a warning shows:
 
 - `Look` (theme, accent, icon tint and interface size) is a GPUI global. `Look::apply` also writes the gpui-kit `Theme`.
 - The UI is flat: solid surfaces, 1 px borders, no gradients or shadows. A card is `palette.panel`, one step above the page (`canvas`).
-- The accent (`ui.toml` `accent`) fills `palette.signal`. `signal_text` and `on_signal` keep it readable.
+- The accent (`ui.toml` `accent`, blue by default) fills `palette.signal`. Red is only for the logo, a full recording, errors and delete, amber for warnings and stars. `signal_text` and `on_signal` keep it readable.
 - Geist (`fonts.rs`) is the one UI font. Numbers use `fonts::tnum()`.
 - `Motion` has one role for each kind of change: `Press` (hover spring), `Panel` (a deleted card collapses), `Enter` (page, toast and new card: fade and 8 px rise), `Reveal`, `Slide`, `Pulse`, `Pop` (a new star). With reduced motion `Enter` keeps its fade and loses its rise, and the other movement roles take no time. "Reduce animations" (`reduce_motion` in `ui.toml`, off by default) turns that on; the system setting is not read.
 - Shared motion lives in `ui/widgets.rs`: `marked` (one mark that glides to the picked item of a row), `Glide` (values on their way), `Grow` (a block whose height follows its content), `enter_from` (a page or list from the side of its tab). `ui/button.rs` wraps the button of the kit and fades its colours: use it, not the one of the kit.

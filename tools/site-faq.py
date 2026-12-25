@@ -106,6 +106,7 @@ def build_page(source_rel, out_name, title, desc, header, footer, head_icon):
 <meta property="og:image" content="{SITE}og.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The Nyxov clip library with saved game clips">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="{esc_title}">
 <meta name="twitter:description" content="{esc_desc}">

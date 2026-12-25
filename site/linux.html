@@ -19,13 +19,14 @@
 <meta property="og:image" content="https://spizganed.github.io/nyxov/og.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The Nyxov clip library with saved game clips">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="ShadowPlay &amp; Medal Alternative for Linux — Nyxov">
 <meta name="twitter:description" content="Instant replay for games on Linux, like ShadowPlay or Medal: Wayland and X11, a track per app, built-in editor. Setup for KDE, GNOME, Hyprland and sway.">
 <meta name="twitter:image" content="https://spizganed.github.io/nyxov/og.jpg">
 <link rel="stylesheet" href="style.css">
 <script type="application/ld+json">
-{"@context":"https://schema.org","@type":"TechArticle","headline":"Instant replay on Linux (Wayland and X11)","description":"How Nyxov records instant replay clips on Linux across KDE Plasma, GNOME, Hyprland, sway and X11, including PipeWire audio and save key bindings.","url":"https://spizganed.github.io/nyxov/linux.html","isPartOf":{"@type":"WebSite","name":"Nyxov","url":"https://spizganed.github.io/nyxov/"}}
+{"@context":"https://schema.org","@type":"TechArticle","headline":"Instant replay for games on Linux","description":"How to record instant replay clips on Linux with KDE Plasma, GNOME, Hyprland, sway and X11: systems, the save key, screen sharing, sound and graphics cards.","url":"https://spizganed.github.io/nyxov/linux.html","isPartOf":{"@type":"WebSite","name":"Nyxov","url":"https://spizganed.github.io/nyxov/"}}
 </script>
 </head>
 <body>
@@ -46,85 +47,84 @@
 </div></header>
 
 <main id="main" class="faq">
-<h1>Instant replay on Linux (Wayland and X11)</h1>
-<p>Nyxov records instant replay clips natively on Linux without game hooks or overlays. It captures video through the XDG Desktop Portal and PipeWire on Wayland, or directly on X11, and separates each application’s sound onto its own PipeWire audio track.</p>
+<h1>Instant replay for games on Linux</h1>
+<p>Nyxov keeps the last minute of your screen and saves it as a clip when you press a key, like ShadowPlay or Medal do on Windows. It runs on Wayland and X11, records every app on its own sound track, and has an editor built in. Nothing is put into your game.</p>
+<p><a href="install.html">Install it</a>: AppImage, .deb, .rpm or an Arch package.</p>
 
 <nav class="toc" aria-label="On this page">
 <ul>
-<li><a href="#requirements">Requirements and tested desktops</a></li>
-<li><a href="#save-key">How the save key works per desktop</a></li>
-<li><a href="#wayland-capture">Wayland screen share and direct capture</a></li>
-<li><a href="#audio-gpu">PipeWire audio and graphics cards</a></li>
-<li><a href="#linux-benchmarks">Linux benchmark numbers</a></li>
-<li><a href="#linux-caveats">Known Linux caveats</a></li>
+<li><a href="#requirements">Which systems it runs on</a></li>
+<li><a href="#save-key">The save key on your desktop</a></li>
+<li><a href="#wayland-capture">Sharing the screen on Wayland</a></li>
+<li><a href="#audio-gpu">Sound and graphics cards</a></li>
+<li><a href="#linux-benchmarks">What it costs your game</a></li>
+<li><a href="#linux-caveats">What does not work yet</a></li>
 </ul>
 </nav>
 
-<h2 id="requirements">Requirements and tested desktops</h2>
-<p>Linux builds need <strong>glibc 2.36</strong> and <strong>PipeWire 0.3.65</strong> or newer. Ubuntu 22.04 and Linux Mint 21 are too old.</p>
+<h2 id="requirements">Which systems it runs on</h2>
 <ul>
-<li><strong>Tested on a real PC (CachyOS, NVIDIA RTX 2060):</strong> KDE Plasma, GNOME, Hyprland, sway and Cinnamon (X11).</li>
-<li><strong>Tested in a VM:</strong> Ubuntu 26.04 (GNOME 50) and Ubuntu 24.04 (GNOME 46, CPU encoding).</li>
-<li><strong>Packages:</strong> AppImage (self-updates), <code>.deb</code> (Debian 12+, Ubuntu 24.04–26.04, Mint 22), <code>.rpm</code> (Fedora 40–45, no RPM Fusion needed), Arch <code>PKGBUILD</code> (for Arch, CachyOS, EndeavourOS, Manjaro), tarball and local Flatpak recipe (untested). See the <a href="install.html">install guide</a>.</li>
+<li><strong>Distributions:</strong> Debian 12, Ubuntu 24.04, Mint 22 and Fedora 40 or newer, Arch, CachyOS, EndeavourOS and Manjaro. Any other with glibc 2.36 and PipeWire 0.3.65. Ubuntu 22.04 and Mint 21 are too old.</li>
+<li><strong>Desktops, tested on a real PC:</strong> KDE Plasma, GNOME, Hyprland, sway and Cinnamon (CachyOS, NVIDIA RTX 2060).</li>
+<li><strong>Tested in a virtual machine:</strong> Ubuntu 26.04 and 24.04 with GNOME.</li>
+<li><strong>Not tested yet:</strong> other desktops, EndeavourOS and Manjaro.</li>
 </ul>
-<p>Other desktops are not tested yet, though any desktop with PipeWire and an XDG Desktop Portal can bind <code>nyxov clip</code> to a shortcut.</p>
 
-<h2 id="save-key">How the save key works per desktop</h2>
-<p>On Wayland, the compositor owns global shortcuts, so apps cannot silently listen to your keyboard. Default keys are <code>Alt+F10</code> to save a clip, <code>Alt+F8</code> to pause or resume replay, and <code>Alt+F7</code> for full recordings (different on GNOME to avoid conflicts).</p>
+<h2 id="save-key">The save key on your desktop</h2>
+<p><code>Alt+F10</code> saves a clip, <code>Alt+F8</code> pauses the replay, <code>Alt+F7</code> starts and stops a full recording. GNOME uses <code>Alt+F9</code>, <code>Alt+F11</code> and <code>Alt+F12</code>, because the others are taken there.</p>
 
-<h3>KDE Plasma</h3>
-<p>Works automatically through the <code>GlobalShortcuts</code> portal. You can change the keys in Nyxov or in KDE System Settings.</p>
+<h3>KDE Plasma, Cinnamon and others on X11</h3>
+<p>Nothing to set up.</p>
 
 <h3>GNOME</h3>
-<p>Works automatically through the portal when <code>gnome-control-center</code> is installed. Defaults are <code>Alt+F9</code> (save clip), <code>Alt+F11</code> (pause/resume) and <code>Alt+F12</code> (full recording), because GNOME uses <code>Alt+F10</code> itself. If the key does nothing (seen on GNOME 51 under login managers other than GDM), add a custom shortcut in GNOME Settings &gt; Keyboard that runs <code>nyxov clip</code>.</p>
+<p>Nothing to set up if <code>gnome-control-center</code> is installed. If the key does nothing (I saw that on GNOME 51 with a login manager other than GDM), add a shortcut in GNOME Settings &gt; Keyboard that runs <code>nyxov clip</code>.</p>
 
 <h3>Hyprland</h3>
-<p>Hyprland uses the <code>GlobalShortcuts</code> portal, but requires one bind line in your config.</p>
-<p>Hyprland 0.57+ (<code>hyprland.lua</code>):</p>
+<p>Add one line to your config. Hyprland 0.57 and newer, in <code>hyprland.lua</code>:</p>
 <pre><code>hl.bind("ALT + F10", hl.dsp.global("io.github.spizganed.Nyxov:save-clip"))</code></pre>
-<p>Older Hyprland (<code>hyprland.conf</code>):</p>
+<p>Older versions, in <code>hyprland.conf</code>:</p>
 <pre><code>bind = ALT, F10, global, io.github.spizganed.Nyxov:save-clip</code></pre>
 
 <h3>sway</h3>
-<p>sway does not implement the <code>GlobalShortcuts</code> portal. Add one line to your sway config:</p>
+<p>Add one line to your config:</p>
 <pre><code>bindsym Alt+F10 exec nyxov clip</code></pre>
 
-<h3>X11 (Cinnamon and others)</h3>
-<p>Works automatically with direct key grabs.</p>
+<h3>Other desktops</h3>
+<p>Set a shortcut that runs <code>nyxov clip</code>. More ways are in the <a href="install.html#save-key-per-desktop">install guide</a>.</p>
 
-<h3>Other Wayland desktops</h3>
-<p>Bind <code>nyxov clip</code> in your desktop’s keyboard shortcuts. If you prefer direct keyboard reading without a compositor binding, you can opt into <code>evdev = true</code> under <code>[hotkey]</code> in <code>~/.config/nyxov/config.toml</code> and add your user to the <code>input</code> group. See <a href="install.html#save-key-per-desktop">save key per desktop</a> in the install guide for full details.</p>
+<h2 id="wayland-capture">Sharing the screen on Wayland</h2>
+<p>Your desktop asks once which monitor Nyxov may record, and remembers it.</p>
+<p><strong>On KDE Plasma with an NVIDIA card I strongly recommend direct capture.</strong> Nyxov then reads the picture straight from the screen, without that dialog. Turn it on in the setup guide or in Settings, type your password once, and log in again. When it cannot be used, for example while the screen is locked or Night Light is on, the normal way takes over by itself.</p>
+<p>Know what it means: programs you run can then read your screen without asking, and windows that hide from screen sharing are recorded too. Other desktops, AMD and Intel are not tested yet. All steps, also how to remove it: <a href="install.html#direct-capture">direct capture</a>.</p>
 
-<h2 id="wayland-capture">Wayland screen share and direct capture</h2>
-<p>By default on Wayland, Nyxov uses the standard XDG Desktop Portal. Your desktop asks once which monitor to share and remembers the choice across restarts.</p>
-<p>On KDE Plasma with an NVIDIA card, <strong>direct capture</strong> is strongly recommended: it records without the portal dialog (off until you set it up, tested on KDE Plasma with NVIDIA only). It installs the <code>nyxov-kms</code> helper with <code>cap_sys_admin</code> via <code>sudo nyxov setup-direct-capture</code> and falls back to the portal when the screen is locked, another user or VT is active, KDE Night Light is on, or on unsupported configurations (AMD, Intel, HDR and rotated monitors are not tested yet). Direct capture lets programs you run read the screen without asking and records windows hidden from screen sharing. Turn it on only if you accept that. Remove it with <code>sudo nyxov remove-direct-capture</code> before uninstalling Nyxov. Full steps are in <a href="install.html#direct-capture">Direct capture</a>.</p>
-
-<h2 id="audio-gpu">PipeWire audio and graphics cards</h2>
+<h2 id="audio-gpu">Sound and graphics cards</h2>
 <ul>
-<li><strong>Per-app audio:</strong> PipeWire lets Nyxov record each application and your microphone onto separate Opus tracks (128 kbit/s per track). Adjust levels after saving, mute voice chat, or exclude an app permanently in settings.</li>
-<li><strong>NVIDIA:</strong> Tested on an RTX 2060 with NVENC. Playback uses zero-copy CUDA to Vulkan decoding (4.5 % of one CPU core on the test PC). By default Nyxov sets an application profile (<code>nvidia_keep_p0 = true</code>) so CUDA does not drop memory clocks from P0 to P2 while recording.</li>
-<li><strong>AMD and Intel (VA-API):</strong> Support is built in, not tested on my own hardware yet. VA-API video playback currently copies through system memory. On AMD with HEVC at 1080p and Mesa older than 26.2, some players may show 8 extra lines at the bottom (from driver source, not seen on hardware); use H.264 or update Mesa.</li>
-<li><strong>CPU fallback:</strong> If no supported hardware encoder is available, Nyxov falls back to CPU encoding and tells you.</li>
+<li><strong>Every app on its own track,</strong> and your microphone too. Turn the game down and your friends up after the clip is saved, or leave an app out for good.</li>
+<li><strong>NVIDIA:</strong> tested on an RTX 2060.</li>
+<li><strong>AMD and Intel:</strong> built in, not tested yet. On AMD with Mesa older than 26.2, pick H.264: HEVC clips can show 8 extra lines at the bottom (read from the driver source).</li>
+<li><strong>No supported card:</strong> Nyxov records on the CPU and tells you.</li>
 </ul>
 
-<h2 id="linux-benchmarks">Linux benchmark numbers</h2>
-<p>Measured in Counter-Strike 2 on CachyOS (KDE Plasma 6 Wayland, Ryzen 5 5600X, RTX 2060, 1080p60 HEVC, constant QP 22, 30 s replay, 3 audio tracks, tray). Baseline without a recorder: 226.9 FPS.</p>
+<!-- linux-bench -->
+<h2 id="linux-benchmarks">What it costs your game</h2>
+<p>Nyxov is as light as GPU Screen Recorder in Counter-Strike 2, with half the CPU, and far ahead of OBS. All with the same settings on KDE Plasma (Wayland), RTX 2060, 25 December 2026.</p>
 <table>
-<thead><tr><th>Recorder</th><th>FPS cost</th><th>1% low (97.3 without)</th><th>CPU (1 core)</th><th>RAM (PSS)</th><th>VRAM</th></tr></thead>
+<thead><tr><th>Recorder</th><th>FPS lost</th><th>CPU, one core</th><th>Memory</th><th>Video memory</th></tr></thead>
 <tbody>
-<tr><td><strong>Nyxov 0.3.0</strong></td><td>-5.6 %</td><td>91.2</td><td>4 %</td><td>365 MB</td><td>120 MB</td></tr>
-<tr><td>GPU Screen Recorder 6.2.3</td><td>-3.8 %</td><td>93.9</td><td>8 %</td><td>329 MB</td><td>169 MB</td></tr>
-<tr><td>OBS Studio 33</td><td>-12.6 %</td><td>87.5</td><td>39 %</td><td>503 MB</td><td>284 MB</td></tr>
+<tr><td><strong>Nyxov</strong></td><td>3.8 %</td><td>4 %</td><td>330 MB</td><td>125 MB</td></tr>
+<tr><td>GPU Screen Recorder</td><td>4.0 %</td><td>9 %</td><td>373 MB</td><td>151 MB</td></tr>
+<tr><td>OBS Studio</td><td>14.3 %</td><td>37 %</td><td>505 MB</td><td>266 MB</td></tr>
 </tbody>
 </table>
-<p>GPU Screen Recorder loses about 2 % less FPS here, partly because it reads from the kernel with a <code>cap_sys_admin</code> helper; Nyxov uses half as much CPU and less VRAM while asking the desktop through the portal. See <a href="compare.html">the full comparison</a> or <a href="https://github.com/spizganed/nyxov/blob/main/docs/BENCHMARKS.md">all benchmark methodology</a>.</p>
+<p>More in <a href="compare.html#linux-bench">the comparison</a>.</p>
+<!-- /linux-bench -->
 
-<h2 id="linux-caveats">Known Linux caveats</h2>
+<h2 id="linux-caveats">What does not work yet</h2>
 <ul>
-<li><strong>Hyprland still desktop:</strong> Clipping a completely static desktop can save sound without video because Hyprland sends no new frames when nothing changes. Works normally in games and video.</li>
-<li><strong>KDE save notification:</strong> Plasma enables Do Not Disturb during screen sharing, so desktop notifications on save are hidden while recording. The save sound and warning sounds still play.</li>
-<li><strong>GNOME lock screen:</strong> Locking the screen ends the Wayland screen share; replay restarts empty after unlock and full recordings stop at lock.</li>
-<li><strong>Auto-delete old clips:</strong> Moving old saved clips to the Trash by age or folder size is available on Linux (off by default).</li>
+<li><strong>Hyprland:</strong> a clip of a desktop where nothing moves can have sound but no picture. Games and videos work.</li>
+<li><strong>KDE:</strong> the "Clip saved" notification stays hidden while Nyxov records, because Plasma turns on Do Not Disturb. You still hear the save sound.</li>
+<li><strong>GNOME:</strong> locking the screen ends the recording. The replay starts again, empty, after you unlock.</li>
+<li><strong>SteamOS and Bazzite in game mode</strong> are not supported. Desktop mode is.</li>
 </ul>
 <p>More in <a href="faq.html">the FAQ</a> and <a href="https://github.com/spizganed/nyxov/blob/main/KNOWN_ISSUES.md">known issues</a>.</p>
 </main>

@@ -4,106 +4,78 @@ What Nyxov costs your game, next to other recorders on the same PC. Results firs
 
 What I did to get here: [OPTIMIZATIONS.md](OPTIMIZATIONS.md). The scripts: [tools/bench](../tools/bench/README.md). Charts: [README](../README.md#benchmarks) and the [site](https://spizganed.github.io/nyxov/#benchmarks). The tables on this page are the source of truth.
 
-**In short**, with Counter-Strike 2 on one PC with an RTX 2060:
+**In short**, with Counter-Strike 2 on one PC with an RTX 2060, the same settings for every recorder:
 
-- **Windows 11:** Nyxov costs 8.7% FPS, OBS Studio 9.2%. That is a tie. Nyxov uses less than half the CPU and less memory.
-- **Linux (KDE Plasma, Wayland):** GPU Screen Recorder costs 3.8% FPS, Nyxov 5.6%, OBS Studio 12.6%. Nyxov uses the least CPU and video memory: 4% of one core, GPU Screen Recorder 8%, OBS 39%.
-- **Five recorders on Windows, same bit rate:** in the tray Nyxov, OBS and the NVIDIA App cost about the same FPS (7 to 8%), Medal 13.6%. Nyxov uses the least CPU, memory and video memory of all.
+- **Windows 11:** Nyxov costs 5.6% FPS, the NVIDIA App 7.2%, OBS Studio 7.5%, Medal 14.0%, SteelSeries GG 15.2%. Nyxov also uses the least CPU, memory and video memory.
+- **Linux (KDE Plasma, Wayland):** Nyxov 3.8%, GPU Screen Recorder 4.0%: a tie. OBS Studio 14.3%.
 - AMD and Intel GPUs are (not measured yet).
 
 Jump to: [results](#results), [method](#method), [limits](#limits), [other measurements](#other-measurements), [player on Linux](#player-cost-linux), [player on Windows](#player-cost-windows), [open window](#ui-window-cost-linux), [big libraries](#clip-library-at-scale-linux), [clip quality](#clip-quality-and-size-nvenc-hevc-linux).
 
 ## Results
 
-Every recorder runs its replay buffer in the tray. CPU is a share of one core. Lower cost is better.
+All of it was measured on 2026-12-25, in one night, with nothing else running. Every recorder has its replay buffer on and sits in the tray. CPU is a share of one core. Lower is better. Older rounds are not shown: they had other settings, and the graphics card had a fault for a part of them.
 
 ### Windows 11 (CS2)
 
-No recorder: 360.5 FPS, 1% low 163.4.
+3 passes each, in mixed order. No recorder: 274.9 FPS.
 
-| Recorder | Runs | FPS cost | 1% low cost | CPU | RAM (private) |
-| :--- | ---: | ---: | ---: | ---: | ---: |
-| **Nyxov 0.2.0** | 7 | -8.7% | -13.9% | 4-5% | 472 MB |
-| OBS Studio 33 | 2 | -9.2% | -13.8% | 12% | 544 MB |
+| Recorder | FPS cost | FPS of the passes | CPU | RAM (private) | Video memory | Processes | Internet addresses |
+| :--- | ---: | :--- | ---: | ---: | ---: | ---: | ---: |
+| **Nyxov 0.3.6** | -5.6% | 258.8, 260.1, 259.3 | 3% | 323 MB | 147 MB | 1 | 0 |
+| NVIDIA App 11.0.9 | -7.2% | 254.3, 255.5, 255.3 | 8% | 691 MB | 711 MB | 12 | 7 |
+| OBS Studio 33.0.3 | -7.5% | 255.2, 252.0, 255.2 | 16% | 504 MB | 217 MB | 1 | 1 |
+| Medal 2651.753 | -14.0% | 233.9, 237.5, 238.1 | 21% | 1364 MB | 257 MB | 9 | about 120 |
+| SteelSeries GG 126 | -15.2% | 233.1, 233.1, 233.5 | 20% | 1247 MB | 246 MB | 7 | 7 |
 
-Both capture through Windows.Graphics.Capture and encode on NVENC, so their FPS cost is the same.
-
-### Five recorders (Windows 11, CS2)
-
-2026-12-22, a pre-release build of Nyxov 0.3. Every app records 1080p at 60 FPS with a 30 s buffer, at 25 Mbit/s where it lets you choose. 3 passes each, in mixed order. No recorder: 278.8 FPS, 1% low 160.8 (tray part of the flight).
-
-With the window closed, the app in the tray:
-
-| Recorder | FPS cost | 1% low cost | CPU | RAM (private) | Video memory | Processes | Internet addresses |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Nyxov 0.3 pre-release** | -8.0% | -13.3% | 5% | 364 MB | 144 MB | 1 | 0 |
-| OBS Studio 33.0.3 | -8.3% | -14.4% | 11% | 488 MB | 217 MB | 1 | 1 |
-| NVIDIA App 11.0.9 | -7.1% | -10.4% | 9% | 679 MB | 602 MB | 12 | 6 |
-| SteelSeries GG 125 | -8% to -14% | -14.4% | 11% | 1213 MB | 263 MB | 7 | 7 |
-| Medal 2651.753 | -13.6% | -15.4% | 20% | 1165 MB | 264 MB | 8 | 81 |
-
-With the window open:
+With the window of the app open, another part of the same flight. No recorder: 227.7 FPS.
 
 | Recorder | FPS cost | CPU | RAM (private) | Video memory | Processes |
 | :--- | ---: | ---: | ---: | ---: | ---: |
-| **Nyxov 0.3 pre-release** | -7.5% | 4% | 434 MB | 172 MB | 2 |
-| OBS Studio 33.0.3 | -9.9% | 14% | 488 MB | 217 MB | 1 |
-| NVIDIA App 11.0.9 | -7.6% | 13% | 1035 MB | 683 MB | 16 |
-| SteelSeries GG 125 | -7% to -12% | 17% | 1790 MB | 368 MB | 15 |
-| Medal 2651.753 | -13.8% | 52% | 1163 MB | 278 MB | 8 |
+| **Nyxov 0.3.6** | -4.0% | 4% | 404 MB | 179 MB | 2 |
+| NVIDIA App | -6.0% | 10% | 1036 MB | 791 MB | 16 |
+| OBS Studio | -7.8% | 18% | 504 MB | 217 MB | 1 |
+| Medal | -12.2% | 23% | 1255 MB | 257 MB | 9 |
+| SteelSeries GG | -13.0% | 25% | 1808 MB | 361 MB | 15 |
 
 What the clips were:
 
-| Recorder | Codec | Bit rate of the clips | Lost frames |
-| :--- | :--- | ---: | ---: |
-| **Nyxov** | HEVC, 2 B-frames | 25 Mbit/s | 0 |
-| OBS Studio | HEVC, 2 B-frames | 25 Mbit/s | 2 in one of 3 clips |
-| NVIDIA App | H.264 (no choice on this card) | 27 Mbit/s | 0 |
-| SteelSeries GG | H.264 (no choice) | 21 Mbit/s ("Medium", the nearest step) | 0 |
-| Medal | HEVC | 26 Mbit/s | 0 |
+| Recorder | Codec | Bit rate | Sound tracks | Lost frames |
+| :--- | :--- | ---: | ---: | ---: |
+| **Nyxov** | H.264, 2 B-frames | 25 Mbit/s | 3 | 0 |
+| OBS Studio | H.264, 2 B-frames | 25 Mbit/s | 3 | 2 in one of 3 clips |
+| NVIDIA App | H.264, no B-frames (no choice) | 27 Mbit/s | 2 | 0 |
+| Medal | HEVC, no B-frames | 25 Mbit/s | 5 | 0 |
+| SteelSeries GG | H.264, no B-frames (no choice) | 33 Mbit/s (no setting) | 2 | 0 |
 
-- **FPS:** Nyxov and OBS are a tie. The NVIDIA App is about 1% ahead of both, with the older H.264 codec.
-- **GG has two speeds.** Some passes cost about 8%, others 14%, with the same settings. I do not know why, so the table has the range. Its numbers come from an extra round on the same day.
-- **Power and heat:** no difference that I can measure. The card runs at its power limit in this game, so recording costs frames, not watts. The whole PC (CPU and graphics card) stayed within 3 W of the run without a recorder.
-- **Disk:** while it records in the tray, the NVIDIA App writes about 190 MB per minute. The others write next to nothing until you save.
+- **Disk:** the NVIDIA App writes about 190 MB per minute while it waits. The others write next to nothing until you save.
 - **Internet addresses** are the different addresses outside the home network that the app had connections to during a pass.
+- **1% low:** it differed too much from pass to pass to rank the recorders.
+- **Freezes:** CS2 on Windows sometimes stops for about 90 and then 145 ms. That happened in 3 of 14 flights without a recorder and in 3 of 10 with Nyxov, so it is not Nyxov.
+- **120 FPS recording:** Nyxov 0.3.6 costs 7.3% (212.9 against 229.7 FPS, 10 passes each, `nv-1225-0544`).
+
+Source: `comp-1225-0614`.
 
 ### Linux (CS2)
 
-2026-12-23, CachyOS, KDE Plasma 6 on Wayland, Nyxov 0.3.0. No recorder: 226.9 FPS, 1% low 97.3. 3 passes each, 30 s of the flight, all in the tray: 1080p60, HEVC, constant QP 22, preset p5, 2 B-frames, 30 s replay, 3 audio tracks. Source: `cs2-1223-0230.csv`. Two of the OBS passes come from a second round 10 minutes later and are compared with the runs without a recorder of that round (231.0 FPS, `cs2-1223-0240.csv`).
+CachyOS, KDE Plasma 6 on Wayland. No recorder: 253.6 FPS.
 
-| Recorder | FPS cost | 1% low | CPU | RAM (PSS) | Video memory | Processes |
+| Recorder | Passes | FPS cost | CPU | RAM (PSS) | Video memory | Processes |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| GPU Screen Recorder 6.2.3 | -3.8% | 93.9 | 8% | 329 MB | 169 MB | 2 |
-| **Nyxov 0.3.0** | -5.6% | 91.2 | 4% | 365 MB | 120 MB | 1 |
-| OBS Studio 33 | -12.6% | 87.5 | 39% | 503 MB | 284 MB | 1 |
+| **Nyxov 0.3.5** | 6 | -3.8% | 4% | 330 MB | 125 MB | 1 |
+| GPU Screen Recorder 6.2.3 | 6 | -4.0% | 9% | 373 MB | 151 MB | 2 |
+| Nyxov 0.3.5, direct capture | 6 | -4.6% | 5% | 368 MB | 123 MB | 2 |
+| OBS Studio 33.0.3 | 3 | -14.3% | 37% | 505 MB | 266 MB | 1 |
 
-- **Memory** comes from a round with 60 s of the flight the same night, when every replay was full (`cs2-1223-0213.csv`). Its FPS are not used: the runs without a recorder went from 206 to 225 FPS.
-- KDE's Night Light was paused for all runs.
-- **Left out:** the first run without a recorder of each round (214.6 and 216.2 FPS, the game was still warming up), and a fourth Nyxov pass in the second round (-5.8%).
-- Lost frames were not counted in this round.
-- **GPU Screen Recorder is ahead in FPS.** It reads the picture from the kernel, with a helper that has the right to read the whole screen (`cap_sys_admin`). Nyxov and OBS ask the desktop for it, through the screen-sharing portal. That explains only a part of the gap: taking the frames from KDE alone costs 1.6% ([capture and encode](#capture-and-encode)).
-- **The same program through the portal** cost 8.7%, against 4.6% through the kernel and 6.8% for a pre-release of Nyxov 0.3 (2026-12-22, 3 passes each, no recorder: 227.5 FPS, `cs2-1222-1647.csv`).
-- With its own default settings GPU Screen Recorder cost the same on 2026-12-22 (-4.8% against -4.7%) and used less video memory (133 MB).
-- The 1% low of the runs without a recorder differs by several FPS from run to run, so the 1% low differences in this table are noise.
-- **Earlier rounds:** 2026-12-22 (`cs2-1222-1545.csv`): GPU Screen Recorder 4.7%, a pre-release of Nyxov 0.3 6.9%, OBS 14.8%. 2026-12-19: Nyxov 0.2.0 10.0%, OBS 15.0%. The [copy engine and adaptive quantization](#capture-and-encode) made most of the difference for Nyxov.
+- Nyxov asks the desktop for the picture (portal). GPU Screen Recorder, and Nyxov with direct capture, read it from the kernel. All three are a tie.
+- **Left out:** the first six minutes of each of the two rounds. CS2 had just got an update and ran at 224 to 235 FPS without a recorder, then jumped to a steady 252 to 255. Also left out: three OBS passes in the first round, because OBS used preset p5 there and not p3.
+- Lost frames were not counted in these rounds.
+
+Source: `cs2-1225-0450.csv`, `cs2-1225-0510.csv`.
 
 ### Saving and long runs (Windows)
 
 Saving a clip in the middle of a run costs no measurable FPS. A 2-hour run with a save every 10 minutes keeps memory flat. The numbers are under [other measurements](#saving-memory-and-size).
-
-### Older round (Valorant, Windows 11, Nyxov 0.1.0)
-
-Practice Range, with some background apps open and each app at its own settings. No recorder: 463 FPS. The [newer round](#five-recorders-windows-11-cs2) is the better comparison.
-
-| Recorder | FPS cost | 1% low cost | CPU | RAM |
-| :--- | ---: | ---: | ---: | ---: |
-| Medal.tv (HEVC, 25 Mb/s) | -5.9% | -9.5% | 27% | 1525 MB |
-| NVIDIA App (H.264) | -6.7% | -8.9% | 6% | 892 MB |
-| OBS Studio 33 (window open) | -10.9% | -15.7% | 20% | 495 MB |
-| SteelSeries GG Moments (H.264) | -18.2% | -27.7% | 12% | 1897 MB |
-
-Game Bar was not measured: its background recording never started with Valorant.
 
 ## Method
 
@@ -127,17 +99,15 @@ Counter-Strike 2 with the workshop map "CS2 FPS BENCHMARK DUST2" (id 3240880604)
 
 ### Recorder settings
 
-Nyxov, OBS Studio and GPU Screen Recorder use the same settings:
+The same for every recorder that has the setting:
 
-- HEVC on NVENC, constant QP 22, preset p5, 2 B-frames, 2 s keyframe interval, 60 FPS, full 1920x1080.
-- 30 s replay buffer in memory.
-- Opus audio, MKV files.
-- Capture through Windows.Graphics.Capture on Windows and the screen-sharing portal (PipeWire) on Linux. GPU Screen Recorder reads the screen from the kernel.
-- Windows closed, running in the tray.
+- H.264 on the graphics card, constant 25 Mbit/s, preset p3, 2 B-frames, no adaptive quantization, 60 FPS, full 1920x1080.
+- 30 s replay buffer. Desktop sound and microphone.
+- Window closed, running in the tray.
 
-One difference: Nyxov records separate audio tracks (all apps, microphone, each app with sound), OBS and GPU Screen Recorder record 3 audio tracks.
+The NVIDIA App, Medal and SteelSeries GG offer fewer settings. The table of the clips shows what they really recorded. I read the settings that OBS used from its own log: OBS 33 ignores the old name of the preset setting without a word.
 
-The round with [five recorders](#five-recorders-windows-11-cs2) uses a constant 25 Mbit/s instead, because most of these apps have only a bit rate. Constant QP is also not the same in both apps: at "22", OBS gives every frame QP 22, and FFmpeg (Nyxov) gives B-frames about QP 29. In one test flight that was 46 Mbit/s for OBS and 30 for Nyxov.
+Capture: Windows.Graphics.Capture on Windows for Nyxov and OBS, the screen-sharing portal (PipeWire) on Linux.
 
 ### What I measure
 
@@ -152,7 +122,7 @@ The round with [five recorders](#five-recorders-windows-11-cs2) uses a constant 
 
 ### How a round runs
 
-1. Close Discord, Spotify and every recorder. Steam stays open, because CS2 needs it. On Linux a check confirms that no recorder runs and no encoder session is open.
+1. Close every other app. Steam stays open, because CS2 needs it. On Linux a check confirms that no recorder runs and no encoder session is open. The width of the PCIe link of the graphics card is logged, because a card with a bad contact gives wrong numbers.
 2. Run the passes in a mirrored order, for example `none, nyxov, obs, obs, nyxov, none`. Slow drift (heat, background tasks) then hits every recorder the same way.
 3. Each pass starts the recorder from its own clean config folder, waits for its buffer to run and launches CS2 straight into the map. It samples CPU, memory and GPU until CS2 prints its result.
 4. The recorder saves a clip, then everything is closed.
@@ -173,14 +143,12 @@ I throw a pass out when:
 
 To compare Nyxov settings with each other I use a faster method. It measures a fixed window of the same flight: from 15 s after the map starts, for 45 s. PresentMon records every frame time in it (average FPS, and the FPS at the 99th percentile frame time). CS2 closes after the window.
 
-The round with [five recorders](#five-recorders-windows-11-cs2) measures two windows of 30 s in one flight: from 5 s with the window of the app open, then from 43 s with it closed. A pass counts only when CS2 kept the focus, the encoder ran and the app saved a clip. One pass at the start warms up the PC and does not count.
-
-The other tables under [Results](#results) use the full map run.
+The rounds under [Results](#results) use 30 s of the flight. The Windows round measures two windows in one flight: from 5 s with the window of the app open, then from 43 s with it closed. A pass counts only when CS2 kept the focus, the encoder ran and the app saved a clip. The passes at the start warm up the PC and do not count.
 
 ## Limits
 
 - One PC, one NVIDIA GPU, one resolution. AMD and Intel GPUs, 1440p and 4K are not measured.
-- One game. The older rounds used Valorant (Windows) and Deadlock (Linux).
+- One game.
 - OBS Studio is the main comparison. The NVIDIA App, Medal and SteelSeries GG were measured on Windows only, where they run.
 
 Why not more games? The cost depends mostly on the capture path and the encoder, not on the game. One GPU-heavy game measured carefully on both systems says more than several games measured once. And each game adds a lot of time:
@@ -246,8 +214,6 @@ Source: 2026-12-21, `cs2-1221-1341.csv`, `cs2-1221-1357.csv`.
 | New NVIDIA defaults (H.264 on RTX 20 and 30, preset p3, quality target 22 with a limit) against 0.3.4 (HEVC, p5, QP 20) (Linux, CS2, 30 s of the flight, 2 passes each) | 120 fps: encoder load 20 against 37 %, FPS 217.3 against 211.2 (224.1 without a recorder), 30 s clip 99 against 143 MB. 60 fps: encoder 10 against 20 %, FPS 221.7 against 219.5 (within the noise), clip 74 against 103 MB | 2026-12-24, `cs2-1224-0418` |
 | The same new defaults on Windows, then one copy of the picture less per frame, then fewer updates from Windows (CS2, 120 fps, 30 s of the flight, 2 passes each) | FPS cost against 229.9 without a recorder: 0.3.4 -12.5 %, new defaults -12.4 %, one copy less -11.6 %, fewer updates -10.0 %. Encoder load 38 % before, 20 % after. Repeated pictures 16.7, 14.9, 15.9 and 16.2 %. So on Windows the capture costs the FPS, not the encoder | 2026-12-24, `nv-1224-1042` |
 | The same at 60 fps | FPS cost against 230.9: 0.3.4 -7.3 %, new defaults -7.8 %, one copy less -6.9 % (all close to the noise). Encoder load 21 % before, 10 % after | 2026-12-24, `nv-1224-1105` |
-| NVENC reads the picture of Windows itself, no copy at all, against 0.3.5 (Windows, CS2, 30 s of the flight, 2 passes each) | **To be measured again:** the graphics card had a hardware fault that afternoon, and I did not log if it affected this round. FPS cost against 231.1 without a recorder: 120 fps -8.0 against -10.7 %, 60 fps -5.5 against -7.6 %. Private memory of the recorder 326 against 372 MB at 120 fps, video memory 183 against 162 MB. Repeated pictures the same (16.2 and 16.9 %), no gaps. Again at 120 fps with other apps closed, 5 passes each: 213.3 against 206.7 FPS, every pass above every old one. 1 frame in 100 is slower than 8.5 against 8.8 ms. 2 to 6 of 3,600 pictures were lost in 3 of 5 passes, and 2 in 1 of 5 with 0.3.5 | 2026-12-24, `nv-1224-1400`, `nv-1224-1423` |
-| Where the FPS go on Windows (CS2, 120 fps, same method, one round) | **To be measured again:** the graphics card had a hardware fault that afternoon, and I did not log if it affected this round. Of -9.3 %: the encoder alone -4.5 % (capture closed), the capture of Windows and the encoder without our copy -6.8 %. A video processor that gives NVENC NV12 instead of RGB gains nothing (-11.0 against -11.0 %, `nv-1224-1342`) | 2026-12-24, `nv-1224-1320` |
 | Encoder probe cache (Windows) | saves about 450 ms of an 870 ms daemon start | commit 3ae62cb |
 | Opus compression level 5 | 31 % less audio CPU on the CS2 bench | commit f9de0d9 |
 

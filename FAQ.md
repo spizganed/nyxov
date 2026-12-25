@@ -213,9 +213,9 @@ It depends on what is on the screen. A calm menu makes a small file, an explosio
 
 ### How do I share a clip on Discord?
 
-Point at the clip in the library, press the share button and pick **Fit into Discord (20 MB)**. Then paste it into Discord. In the editor, **Share** with **Shrink to Size** does the same.
+Point at the clip in the library, press the share button and pick **Fit into Discord (20 MB)**. Then paste it into Discord. In the editor, **Copy for Discord** does the same, with your cuts and your sound mix.
 
-Small clips are converted too: you get H.264 video with one sound track. The plain **Copy** gives you the recorded file: HEVC on many cards, often with several sound tracks. That can freeze or stay silent in Discord. To record files that play in more places from the start, set **Video format (codec)** to **H.264** in Settings > Capture & Video.
+Small clips are converted too: you get H.264 video with one sound track. The plain **Copy** gives you the recorded file, often with several sound tracks, and in HEVC on RTX 40, RTX 50 and most AMD and Intel cards. That can freeze or stay silent in Discord. To record files that play in more places from the start, set **Video format (codec)** to **H.264** in Settings > Capture & Video.
 
 - **Other sizes:** 25, 50 or 500 MB (Nitro), or your own from 1 to 4000 MB.
 - **Formats:** MP4, MKV or WebM. A shrunk MP4 plays in Discord, browsers and phones.
@@ -232,18 +232,24 @@ Yes. Trim the clip to 15 seconds or less, open **Save & Share** and pick **GIF**
 
 ### Does it slow my game?
 
-A little. In my Counter-Strike 2 test it cost about 6 to 8 % of the frames per second.
+A little. In my Counter-Strike 2 test it cost 5.6 % of the frames per second on Windows and 3.8 % on Linux, the least of all recorders I tested (on Linux a tie with GPU Screen Recorder).
 
-| System | Recorder | FPS cost | CPU (of one core) | Memory |
-| --- | --- | ---: | ---: | ---: |
-| Windows 11 | **Nyxov** (0.3 pre-release) | -8.0 % | 5 % | 364 MB |
-| Windows 11 | OBS Studio 33 | -8.3 % | 11 % | 488 MB |
-| Linux (KDE, Wayland) | **Nyxov** 0.3.0 | -5.6 % | 4 % | 365 MB |
-| Linux (KDE, Wayland) | GPU Screen Recorder 6.2 | -3.8 % | 8 % | 329 MB |
-| Linux (KDE, Wayland) | OBS Studio 33 | -12.6 % | 39 % | 503 MB |
+| Windows 11 | FPS lost | CPU, share of one core | Memory | Video memory |
+| --- | ---: | ---: | ---: | ---: |
+| **Nyxov** | 5.6 % | 3 % | 323 MB | 147 MB |
+| NVIDIA App | 7.2 % | 8 % | 691 MB | 711 MB |
+| OBS Studio | 7.5 % | 16 % | 504 MB | 217 MB |
+| Medal | 14.0 % | 21 % | 1364 MB | 257 MB |
+| SteelSeries GG | 15.2 % | 20 % | 1247 MB | 246 MB |
 
-- All ran in the tray with the same settings. A difference under 1 % is a tie.
-- On Windows the open Nyxov window adds about 70 MB. Close it and that is gone.
+| Linux (KDE, Wayland) | FPS lost | CPU, share of one core | Memory | Video memory |
+| --- | ---: | ---: | ---: | ---: |
+| **Nyxov** | 3.8 % | 4 % | 330 MB | 125 MB |
+| GPU Screen Recorder | 4.0 % | 9 % | 373 MB | 151 MB |
+| OBS Studio | 14.3 % | 37 % | 505 MB | 266 MB |
+
+- All ran in the tray with the same settings: H.264, 25 Mbit/s, 1080p60. SteelSeries GG has no bit rate setting and recorded 33 Mbit/s. A difference under 1 % is a tie.
+- On Windows the open Nyxov window adds about 80 MB. Close it and that is gone.
 - Saving a clip while you play costs no measurable FPS.
 - Recording at 165 fps [costs about twice as much](KNOWN_ISSUES.md#recording) as 60 fps.
 
@@ -251,20 +257,11 @@ This is one PC and one game at 1080p. AMD, Intel, 1440p and 4K are not measured 
 
 ### How does Nyxov compare to Medal, the NVIDIA App, SteelSeries GG and OBS?
 
-Against OBS, Nyxov costs the same FPS on Windows and less on Linux, with less CPU and memory on both. GPU Screen Recorder (Linux only) costs about 2 % less FPS than Nyxov, partly because it reads the screen from the kernel with extra rights. Nyxov uses about half its CPU. The numbers are in [the table above](#does-it-slow-my-game).
+Nyxov cost the least FPS, CPU and memory in my test on Windows, against the NVIDIA App, OBS, Medal and SteelSeries GG. On Linux it is a tie with GPU Screen Recorder in FPS, with half the CPU, and both are far ahead of OBS. The numbers are in [the tables above](#does-it-slow-my-game).
 
-All five on Windows, in Counter-Strike 2, in the tray, at about the same bit rate:
+What the others have and Nyxov does not: clips that save themselves on a kill (Medal, SteelSeries GG, the NVIDIA App in some games), an overlay in the game, streaming (OBS, GPU Screen Recorder), and cards from AMD and Intel that are tested.
 
-| Recorder | FPS cost | CPU (of one core) | Memory | Video memory |
-| --- | ---: | ---: | ---: | ---: |
-| **Nyxov** (0.3 pre-release) | -8.0 % | 5 % | 364 MB | 144 MB |
-| OBS Studio | -8.3 % | 11 % | 488 MB | 217 MB |
-| NVIDIA App | -7.1 % | 9 % | 679 MB | 602 MB |
-| SteelSeries GG Moments | -8 to -14 % | 11 % | 1213 MB | 263 MB |
-| Medal.tv | -13.6 % | 20 % | 1165 MB | 264 MB |
-
-- The NVIDIA App costs about 1 % less FPS than Nyxov. It records H.264 on my card, the others except GG record HEVC.
-- Side-by-side feature table and Linux numbers: [comparison](https://spizganed.github.io/nyxov/compare.html) and [site benchmarks](https://spizganed.github.io/nyxov/#benchmarks). Full raw data: [benchmarks](docs/BENCHMARKS.md#five-recorders-windows-11-cs2).
+Feature table: [comparison](https://spizganed.github.io/nyxov/compare.html). Method: [benchmarks](docs/BENCHMARKS.md).
 
 ### What is the NVIDIA profile file Nyxov writes on Linux?
 
@@ -278,11 +275,11 @@ To remove it, turn off **Full GPU speed (NVIDIA)** in Settings > Capture & Video
 
 ### Which GPUs are supported?
 
-NVIDIA GTX 16 and RTX 20 or newer, AMD RX 5000 or newer, and Intel. I have tested only an RTX 2060, so the rest should work but is not tested yet.
+NVIDIA GTX 16 and RTX 20 or newer, AMD RX 5000 or newer, and Intel. I tested an RTX 2060, and one user an RTX 5070 on Windows 11. The rest should work but is not tested yet.
 
 | Your card | What happens |
 | --- | --- |
-| **NVIDIA** GTX 16, RTX 20 and newer | Records on the GPU. RTX 2060 tested, the others should work (not tested yet) |
+| **NVIDIA** GTX 16, RTX 20 and newer | Records on the GPU. RTX 2060 and RTX 5070 (Windows) tested, the others should work (not tested yet) |
 | **NVIDIA** GTX 750, 900 and 10 | Should record on the GPU, at up to 1080p (not tested yet). The GT 1030 has no video encoder |
 | **AMD** RX 5000 and newer | Should record on the GPU (not tested yet). The RX 6400 and RX 6500 XT have no video encoder |
 | **Intel** with Quick Sync | Should record on the GPU (not tested yet) |
@@ -303,7 +300,7 @@ Most current ones should work. You need glibc 2.36 and PipeWire 0.3.65 or newer,
 - **Tested in a virtual machine:** Ubuntu 24.04 with GNOME 46 and Ubuntu 26.04 with GNOME 50.
 - **Other desktops:** not tested yet. Tell me how it goes.
 
-On Arch and CachyOS, use the AppImage or the `nyxov.PKGBUILD`. For other distros see the [install guide](docs/INSTALL.md), and for Wayland/X11 setup see the [Linux guide](https://spizganed.github.io/nyxov/linux.html).
+On Arch and CachyOS, use [my pacman repository](docs/INSTALL.md#with-pacman-recommended) or the AppImage. For other distros see the [install guide](docs/INSTALL.md), and for Wayland/X11 setup see the [Linux guide](https://spizganed.github.io/nyxov/linux.html).
 
 ### How does Nyxov work on Windows?
 

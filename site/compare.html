@@ -19,6 +19,7 @@
 <meta property="og:image" content="https://spizganed.github.io/nyxov/og.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The Nyxov clip library with saved game clips">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Nyxov vs Medal, ShadowPlay, OBS, Moments &amp; GSR">
 <meta name="twitter:description" content="Nyxov next to Medal, ShadowPlay (NVIDIA App), OBS, SteelSeries Moments and GPU Screen Recorder: game FPS, memory, CPU and features on the same PC.">
@@ -48,7 +49,7 @@
 <main id="main">
 <section class="page-head"><div class="wrap">
 <h1>Nyxov next to Medal, ShadowPlay, OBS and other clip recorders</h1>
-<p class="sub">Numbers come from my own benchmarks, features from the public pages of each program. Every tool here has trade-offs, and where another program measures faster, it is shown below.</p>
+<p class="sub">The numbers are my own measurements, the features come from the public pages of each program.</p>
 </div></section>
 
 <section id="features-table"><div class="wrap">
@@ -79,48 +80,47 @@
 
 <section id="windows-bench"><div class="wrap">
 <h2>Windows 11 benchmark (Counter-Strike 2)</h2>
-<p class="sub">Ryzen 5 5600X, RTX 2060, 1080p medium, 1080p60 hardware encoding, 30 s replay, 25 Mbit/s where selectable (SteelSeries GG at 21 Mbit/s), sitting in the tray. Baseline: 278.8 FPS, 1% low 160.8.</p>
+<p class="sub">25 December 2026. All recorders got the same settings: H.264, 25 Mbit/s, 1080p at 60 FPS, a 30 second replay, in the tray, nothing else running. 3 passes each. Without a recorder: 274.9 FPS.</p>
 <div class="tw"><table>
 <thead><tr>
 <th scope="col">Metric</th>
-<th scope="col" class="me">Nyxov 0.3 pre-release</th>
+<th scope="col" class="me">Nyxov 0.3.6</th>
 <th scope="col">NVIDIA App 11.0.9</th>
 <th scope="col">OBS Studio 33.0.3</th>
-<th scope="col">SteelSeries GG 125</th>
 <th scope="col">Medal 2651.753</th>
+<th scope="col">SteelSeries GG 126</th>
 </tr></thead>
 <tbody>
-<tr><td>FPS cost</td><td class="me">-8.0 %</td><td>-7.1 %</td><td>-8.3 %</td><td>-8 % to -14 %</td><td>-13.6 %</td></tr>
-<tr><td>1% low cost</td><td class="me">-13.3 %</td><td>-10.4 %</td><td>-14.4 %</td><td>-14.4 %</td><td>-15.4 %</td></tr>
-<tr><td>CPU (share of 1 core)</td><td class="me">5 %</td><td>9 %</td><td>11 %</td><td>11 %</td><td>20 %</td></tr>
-<tr><td>RAM (private)</td><td class="me">364 MB</td><td>679 MB</td><td>488 MB</td><td>1213 MB</td><td>1165 MB</td></tr>
-<tr><td>VRAM</td><td class="me">144 MB</td><td>602 MB</td><td>217 MB</td><td>263 MB</td><td>264 MB</td></tr>
-<tr><td>Processes (tray)</td><td class="me">1</td><td>12</td><td>1</td><td>7</td><td>8</td></tr>
-<tr><td>Internet addresses during the test</td><td class="me">0</td><td>6</td><td>1</td><td>7</td><td>81</td></tr>
-<tr><td>Written to the drive while in the tray</td><td class="me">Near zero until save</td><td>~190 MB/min</td><td>Near zero until save</td><td>Near zero until save</td><td>Near zero until save</td></tr>
+<tr><td>FPS lost</td><td class="me">5.6 %</td><td>7.2 %</td><td>7.5 %</td><td>14.0 %</td><td>15.2 %</td></tr>
+<tr><td>CPU (share of 1 core)</td><td class="me">3 %</td><td>8 %</td><td>16 %</td><td>21 %</td><td>20 %</td></tr>
+<tr><td>Memory (private)</td><td class="me">323 MB</td><td>691 MB</td><td>504 MB</td><td>1364 MB</td><td>1247 MB</td></tr>
+<tr><td>Video memory</td><td class="me">147 MB</td><td>711 MB</td><td>217 MB</td><td>257 MB</td><td>246 MB</td></tr>
+<tr><td>Processes</td><td class="me">1</td><td>12</td><td>1</td><td>9</td><td>7</td></tr>
+<tr><td>Internet addresses during the test</td><td class="me">0</td><td>7</td><td>1</td><td>about 120</td><td>7</td></tr>
+<tr><td>Written to the drive while waiting</td><td class="me">Near zero until save</td><td>about 190 MB per minute</td><td>Near zero until save</td><td>Near zero until save</td><td>Near zero until save</td></tr>
+<tr><td>Bit rate of the clips</td><td class="me">25 Mbit/s</td><td>27 Mbit/s</td><td>25 Mbit/s</td><td>25 Mbit/s</td><td>33 Mbit/s (no setting)</td></tr>
 </tbody></table></div>
-<p class="fine">The NVIDIA App loses about 1 % less FPS than Nyxov (using H.264; no HEVC option on RTX 2060). The FPS difference between Nyxov and OBS is a tie. With the app window open, Nyxov used 4 % CPU and 434 MB RAM; Medal used 52 % CPU and 1163 MB RAM; SteelSeries GG used 17 % CPU and 1790 MB RAM. Full details in <a href="https://github.com/spizganed/nyxov/blob/main/docs/BENCHMARKS.md">docs/BENCHMARKS.md</a>.</p>
+<p class="fine">With the window open, Nyxov used 4 % CPU and 404 MB, SteelSeries GG 25 % and 1808 MB. Ryzen 5 5600X, RTX 2060, 1080p. Medal recorded HEVC, its own setting, the others H.264. More in <a href="https://github.com/spizganed/nyxov/blob/main/docs/BENCHMARKS.md">all numbers and how I measure</a>.</p>
 </div></section>
 
 <section id="linux-bench"><div class="wrap">
 <h2>Linux benchmark (Counter-Strike 2)</h2>
-<p class="sub">Same test PC running CachyOS with KDE Plasma 6 on Wayland. 1080p60 HEVC, constant QP 22, 30 s replay, 3 audio tracks, tray. Baseline: 226.9 FPS, 1% low 97.3. Medal, NVIDIA App and SteelSeries GG do not run on Linux.</p>
+<p class="sub">Same PC, same day, same settings, on CachyOS with KDE Plasma 6 on Wayland. 6 passes each, OBS 3. Without a recorder: 253.6 FPS.</p>
 <div class="tw"><table>
 <thead><tr>
 <th scope="col">Metric</th>
-<th scope="col" class="me">Nyxov 0.3.0</th>
+<th scope="col" class="me">Nyxov 0.3.5</th>
 <th scope="col">GPU Screen Recorder 6.2.3</th>
-<th scope="col">OBS Studio 33</th>
+<th scope="col">OBS Studio 33.0.3</th>
 </tr></thead>
 <tbody>
-<tr><td>FPS cost</td><td class="me">-5.6 %</td><td>-3.8 %</td><td>-12.6 %</td></tr>
-<tr><td>1% low (97.3 without a recorder)</td><td class="me">91.2</td><td>93.9</td><td>87.5</td></tr>
-<tr><td>CPU (share of 1 core)</td><td class="me">4 %</td><td>8 %</td><td>39 %</td></tr>
-<tr><td>RAM (PSS)</td><td class="me">365 MB</td><td>329 MB</td><td>503 MB</td></tr>
-<tr><td>VRAM</td><td class="me">120 MB</td><td>169 MB</td><td>284 MB</td></tr>
+<tr><td>FPS lost</td><td class="me">3.8 %</td><td>4.0 %</td><td>14.3 %</td></tr>
+<tr><td>CPU (share of 1 core)</td><td class="me">4 %</td><td>9 %</td><td>37 %</td></tr>
+<tr><td>Memory (PSS)</td><td class="me">330 MB</td><td>373 MB</td><td>505 MB</td></tr>
+<tr><td>Video memory</td><td class="me">125 MB</td><td>151 MB</td><td>266 MB</td></tr>
 <tr><td>Processes</td><td class="me">1</td><td>2</td><td>1</td></tr>
 </tbody></table></div>
-<p class="fine">GPU Screen Recorder loses about 2 % less FPS than Nyxov here, partly because it reads the screen from the kernel with a <code>cap_sys_admin</code> helper (GSR through the portal cost -8.7 % vs -4.6 % through the kernel in my test). Nyxov asks the desktop through the portal by default and uses half as much CPU. More on <a href="linux.html">Nyxov on Linux</a>.</p>
+<p class="fine">Nyxov and GPU Screen Recorder are a tie in FPS. With direct capture Nyxov lost 4.6 %, also a tie. The Windows apps do not run on Linux. More on <a href="linux.html">Nyxov on Linux</a>.</p>
 </div></section>
 
 <section id="picking"><div class="wrap">
@@ -130,7 +130,7 @@
 <p>You want instant replay on Linux and Windows 11 with per-app audio tracks, a built-in clip editor, one-click Discord 20 MB shrink, no account and no in-game overlay.</p>
 <a class="btn p" href="install.html">Install Nyxov</a></div>
 <div class="card"><h3>When another tool fits better</h3>
-<p><strong>NVIDIA App</strong> loses slightly less FPS on Windows with an NVIDIA card if you do not need per-app audio or an editor. <strong>GPU Screen Recorder</strong> loses slightly less FPS on Linux through kernel capture. <strong>OBS Studio</strong> fits live streaming, scenes and custom pipelines.</p>
+<p><strong>GPU Screen Recorder</strong> is as light on Linux and is tested on AMD and Intel. <strong>OBS Studio</strong> fits live streaming, scenes and plugins. <strong>Medal</strong> saves clips by itself on a kill and has a feed with friends.</p>
 <a class="btn" href="faq.html">Read the FAQ</a></div>
 </div>
 </div></section>

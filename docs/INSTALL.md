@@ -11,7 +11,7 @@ New here? Start with the [README](../README.md). Building from source: [BUILD.md
 | Windows 11 | installer | [Windows 11](#windows-11) |
 | Debian 12, 13, testing; Ubuntu 24.04, 25.10, 26.04; Linux Mint 22 | `.deb` | [Debian, Ubuntu, Mint](#debian-ubuntu-mint) |
 | Fedora 40 to 45 | `.rpm` | [Fedora](#fedora) |
-| Arch, CachyOS, EndeavourOS | native package or AppImage | [Arch](#arch-cachyos-endeavouros) |
+| Arch, CachyOS, EndeavourOS, Manjaro | my pacman repository | [Arch](#arch-cachyos-endeavouros) |
 | Any other Linux | AppImage | [AppImage](#appimage) |
 | You want plain files, no package | tarball | [Tarball](#tarball) |
 | You want a sandbox | Flatpak, built locally (not tested yet) | [Flatpak](#flatpak) |
@@ -70,9 +70,22 @@ sudo dnf install ./nyxov.x86_64.rpm
 
 ## Arch, CachyOS, EndeavourOS
 
-There is no AUR package right now, because AUR submissions are locked. You have two options.
+### With pacman (recommended)
 
-### Native package
+Add my repository once. From then on `sudo pacman -Syu` updates Nyxov with the rest of your system:
+
+```sh
+printf '\n[nyxov]\nSigLevel = Optional TrustAll\nServer = https://github.com/spizganed/nyxov/releases/latest/download\n' | sudo tee -a /etc/pacman.conf
+sudo pacman -Syu nyxov
+```
+
+- The package brings its own FFmpeg in `/usr/lib/nyxov`, so an FFmpeg update of Arch breaks nothing.
+- pacman loads it over HTTPS from the GitHub release. The package is not signed with a key, that is what `Optional TrustAll` allows for this one repository.
+- To remove it: `sudo pacman -Rs nyxov`, then delete the `[nyxov]` lines from `/etc/pacman.conf`.
+
+New AUR accounts are closed right now, so there is no AUR package.
+
+### Build it yourself
 
 This builds a package from the `PKGBUILD` of the latest release. It installs the build dependencies and asks for your password once. Works in bash and fish:
 
@@ -242,9 +255,11 @@ Linux with Wayland only. It is off until you set it up, because it needs a helpe
 
 > **Direct capture lets programs you run read your screen without asking. It also records windows that hide from screen sharing. Turn it on only if you accept that.**
 
-1. Run `sudo nyxov setup-direct-capture` once. For the AppImage or the tarball, use the full path: `sudo ~/Downloads/nyxov-x86_64.AppImage setup-direct-capture`.
-2. Log out and in again, or restart the PC.
-3. Turn on **Settings > Capture & Video > Direct capture** and save. On KDE with NVIDIA, the switch is also on the first page of the setup guide.
+1. Turn on **Direct capture**: on the first page of the setup guide (KDE with NVIDIA), or in **Settings > Capture & Video**.
+2. Your desktop asks for your password. Nyxov then sets everything up by itself.
+3. Log out and in again, or restart the PC.
+
+No password window (it needs `pkexec` and the password dialog of your desktop)? Run `sudo nyxov setup-direct-capture` in a terminal. For the AppImage or the tarball, use the full path: `sudo ~/Downloads/nyxov-x86_64.AppImage setup-direct-capture`.
 
 The setup copies the small helper `nyxov-kms` to `/usr/local/libexec/`, makes the group `nyxov`, adds you to it, and gives the copy the right `cap_sys_admin`. Only root can change the copy, and only the group can start it. Packages never do this by themselves.
 

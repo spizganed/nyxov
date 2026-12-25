@@ -5286,7 +5286,7 @@ dependencies = [
 
 [[package]]
 name = "nyxov-audio"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "libc",
  "log",
@@ -5302,7 +5302,7 @@ dependencies = [
 
 [[package]]
 name = "nyxov-capture"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "ashpd 0.14.3",
  "crossbeam-channel",
@@ -5321,7 +5321,7 @@ dependencies = [
 
 [[package]]
 name = "nyxov-cli"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "clap",
  "jiff 1.1.1",
@@ -5336,7 +5336,7 @@ dependencies = [
 
 [[package]]
 name = "nyxov-cloud"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "log",
  "rustls",
@@ -5347,7 +5347,7 @@ dependencies = [
 
 [[package]]
 name = "nyxov-core"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "jiff 1.1.1",
  "libc",
@@ -5363,7 +5363,7 @@ dependencies = [
 
 [[package]]
 name = "nyxov-daemon"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "ashpd 0.14.3",
  "clap",
@@ -5396,7 +5396,7 @@ dependencies = [
 
 [[package]]
 name = "nyxov-encode"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "ash",
  "color_quant",
@@ -5413,14 +5413,14 @@ dependencies = [
 
 [[package]]
 name = "nyxov-kms"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "libc",
 ]
 
 [[package]]
 name = "nyxov-ui"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "ash",
  "async-channel",
@@ -5438,6 +5438,7 @@ dependencies = [
  "nyxov-cloud",
  "nyxov-core",
  "nyxov-encode",
+ "nyxov-kms",
  "pipewire",
  "raw-window-handle",
  "ring",

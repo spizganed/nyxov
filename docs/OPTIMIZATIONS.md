@@ -18,7 +18,7 @@ How to read this page:
 | X11 capture, 1080p60, CPU | 21 % | about 7 % |
 | Frame pacer on a 165 Hz monitor, daemon CPU | 6.7 to 8.6 % | 2.4 % |
 | Windows capture with WGC instead of DXGI, FPS cost in CS2 | -15.7 % | -8.6 % |
-| Linux capture on the copy engine of the NVIDIA card, FPS cost in CS2 (2 passes each; -5.6 % in the [newer comparison](BENCHMARKS.md#linux-cs2)) | -7.3 % | -3.5 % |
+| Linux capture on the copy engine of the NVIDIA card, FPS cost in CS2 (2 passes each; -3.8 % in the [newest comparison](BENCHMARKS.md#linux-cs2), with a faster preset) | -7.3 % | -3.5 % |
 | Lost frames on a 165 Hz screen, 20 s test | 372 | 0 |
 
 ## Capture
@@ -35,7 +35,7 @@ How to read this page:
 ### Windows
 
 - **Windows.Graphics.Capture (WGC) by default, DXGI as the fallback.** CS2, 2 mirrored passes (2026-12-19): -8.6 % FPS with WGC, -15.7 % with DXGI. For comparison: OBS's automatic display capture starts with DXGI. It switches to WGC only when DXGI cannot see the monitor, or on a laptop on battery with two GPUs.
-- **D3D11 frames go to NVENC without a copy.** Before, the encode thread copied each 8 MB BGRA frame through the CPU, and every drop was `channel_full`. Now NVENC reads the picture of Windows itself, with no copy on the GPU either. If the encoder falls behind, or after a change of the display mode, capture copies into its own textures. Effect: CS2 at 120 fps lost 8.0 instead of 10.7 % of its FPS, at 60 fps 5.5 instead of 7.6 % ([table](BENCHMARKS.md), to be measured again: the graphics card had a hardware fault that afternoon). AMF copies the same picture once (not tested yet). QSV, software encoding or a failed import use CPU frames.
+- **D3D11 frames go to NVENC without a copy.** Before, the encode thread copied each 8 MB BGRA frame through the CPU, and every drop was `channel_full`. Now NVENC reads the picture of Windows itself, with no copy on the GPU either. If the encoder falls behind, or after a change of the display mode, capture copies into its own textures. With it, CS2 loses 5.6 % at 60 fps and 7.3 % at 120 fps ([table](BENCHMARKS.md#windows-11-cs2)). AMF copies the same picture once (not tested yet). QSV, software encoding or a failed import use CPU frames.
 
 ### Both
 

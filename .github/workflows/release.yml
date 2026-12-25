@@ -48,7 +48,7 @@ jobs:
     runs-on: ubuntu-latest
     # debian:12 (glibc 2.36) with our FFmpeg bundle: tools/build-linux.sh
     # builds and packages; its image (CONTAINERFILE) lists the same packages.
-    container: public.ecr.aws/docker/library/debian:12@sha256:33fc44453a598baa52b37ff6508fda79efcf6a2accca7c211eb59251ced5c300
+    container: mirror.gcr.io/library/debian:12@sha256:33fc44453a598baa52b37ff6508fda79efcf6a2accca7c211eb59251ced5c300
     env:
       APPIMAGE_EXTRACT_AND_RUN: '1'
       FF: /opt/nyxov-ffmpeg
@@ -257,13 +257,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: src
-          sparse-checkout: crates/nyxov-ui/src/update_key.bin
+          sparse-checkout: |
+            /crates/nyxov-ui/src/update_key.bin
+            /packaging/linux/aur/
+            /tools/arch-repo.sh
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: release-*
           path: out
           merge-multiple: true
+      - name: Pacman repository (package and database)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends makepkg pacman-package-manager libarchive-tools zstd
+          src/tools/arch-repo.sh out/nyxov_*_amd64.deb out
       - name: Checksums
         run: |
           (
