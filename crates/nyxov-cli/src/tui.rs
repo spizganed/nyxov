@@ -74,6 +74,33 @@ const DETAILS_WIDTH: u16 = 110;
 /// What `x` shrinks a clip to: the Discord limit without Nitro.
 const DISCORD_MB: u32 = 20;
 
+/// Where `u` uploads a clip.
+const LINK_HOST: nyxov_cloud::ShareHost =
+    nyxov_cloud::ShareHost::Litterbox(nyxov_cloud::Expiry::Hours72);
+
+/// The page of `?`: the key and what it does.
+const HELP: [(&str, &str); 19] = [
+    ("s", "save the whole replay as a clip"),
+    ("1  2", "save only the last 15 or 30 seconds"),
+    ("r", "start or stop a full recording"),
+    ("m", "set a marker in the recording"),
+    ("p", "pause or resume the replay"),
+    ("d", "start the recorder"),
+    ("Up Down", "move, also j and k"),
+    ("PgUp PgDn", "move a page; Home and End jump"),
+    ("/", "search, Esc clears it"),
+    ("b", "biggest or newest clips first"),
+    ("Enter", "open the clip"),
+    ("o", "open its folder"),
+    ("c", "copy the clip, ready to paste"),
+    ("x", "fit it into Discord and copy it"),
+    ("u", "upload it, for a public link of 72 hours"),
+    ("n", "give it a new name"),
+    ("Del", "move it to the Trash, asks first"),
+    ("z", "bring the last deleted clip back"),
+    ("q", "quit, the recorder goes on"),
+];
+
 /// How long the owl blinks.
 const BLINK: Duration = Duration::from_millis(180);
 /// Time between two status requests.
@@ -99,6 +126,11 @@ enum Msg {
     Done(Request, Result<Response, String>),
     /// What an action on a file did.
     File(Result<String, String>),
+    /// A clip has a new path: keep it selected.
+    Renamed(PathBuf),
+    /// The percent of an upload, then its link.
+    Uploading(u8),
+    Linked(Result<String, String>),
     Error(String),
 }
 
@@ -120,6 +152,12 @@ enum Action {
     Copy(PathBuf),
     /// To the Trash.
     Delete(PathBuf),
+    /// Back from the Trash.
+    Restore(PathBuf),
+    /// To this new path.
+    Rename(PathBuf, PathBuf),
+    /// Upload to a public link host.
+    Link(PathBuf),
     Start,
     Quit,
 }
@@ -180,6 +218,16 @@ struct App {
     deleting: Option<PathBuf>,
     /// The keys go to the filter.
     typing: bool,
+    /// The clip that gets a new name, and the text so far.
+    renaming: Option<(PathBuf, String)>,
+    /// The clip whose link the next `u` makes.
+    linking: Option<PathBuf>,
+    uploading: bool,
+    /// The clips that `z` brings back, the last one first.
+    deleted: Vec<PathBuf>,
+    /// Select this clip when the list is read again.
+    follow: Option<PathBuf>,
+    help: bool,
     info: Option<DaemonInfo>,
     drawn: Instant,
     /// What the app cached about the clips, and the picture of one.
@@ -253,6 +301,10 @@ fn main_loop(terminal: &mut DefaultTerminal) -> std::io::Result<()> {
                     true
                 }
                 Msg::Done(req, answer) => {
+                    // As the button of the window does.
+                    if let Ok(Response::Shrunk(path)) = &answer {
+                        act(Action::Copy(path.clone()), &tx);
+                    }
                     app.done(&req, answer);
                     if app.blink {
                         let tx = tx.clone();
@@ -288,6 +340,24 @@ fn main_loop(terminal: &mut DefaultTerminal) -> std::io::Result<()> {
                         Err(e) => app.say(e, true),
                     }
                     let _ = wake.send(());
+                    true
+                }
+                Msg::Renamed(path) => {
+                    app.say(format!("Renamed: {}", file_name(&path)), false);
+                    app.follow = Some(path);
+                    let _ = wake.send(());
+                    true
+                }
+                Msg::Uploading(percent) => {
+                    app.say(format!("Uploading: {percent} %"), false);
+                    true
+                }
+                Msg::Linked(done) => {
+                    app.uploading = false;
+                    match done {
+                        Ok(link) => app.say(format!("Link, 72 hours: {link}"), false),
+                        Err(e) => app.say(format!("Upload failed: {e}"), true),
+                    }
                     true
                 }
                 Msg::Error(e) => {
@@ -384,6 +454,39 @@ fn act(action: Action, tx: &Sender<Msg>) {
                 .map(|()| format!("Moved to the Trash: {}", file_name(&path)))
                 .map_err(|e| format!("Cannot delete the clip: {e}"))
         }),
+        Action::Restore(path) => file_job(tx, move || {
+            nyxov_core::files::restore_clip(&path)
+                .map(|()| format!("Back from the Trash: {}", file_name(&path)))
+                .map_err(|e| e.to_string())
+        }),
+        Action::Rename(from, to) => {
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(match nyxov_core::files::rename_noreplace(&from, &to) {
+                    Ok(()) => Msg::Renamed(to),
+                    Err(e) => Msg::File(Err(e)),
+                });
+            });
+        }
+        Action::Link(path) => {
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let mut last = None;
+                let link = nyxov_cloud::share(
+                    &Default::default(),
+                    LINK_HOST,
+                    None,
+                    &path,
+                    &mut |p| {
+                        if last.replace(p.percent()) != Some(p.percent()) {
+                            let _ = tx.send(Msg::Uploading(p.percent()));
+                        }
+                    },
+                    &std::sync::atomic::AtomicBool::new(false),
+                );
+                let _ = tx.send(Msg::Linked(link.map_err(|e| e.to_string())));
+            });
+        }
         Action::Start => {
             // As in the app: an AppImage daemon needs its own mount, because
             // the one of this process goes away with it.
@@ -482,6 +585,12 @@ impl App {
             by_size: false,
             deleting: None,
             typing: false,
+            renaming: None,
+            linking: None,
+            uploading: false,
+            deleted: Vec::new(),
+            follow: None,
+            help: false,
             info: None,
             drawn: Instant::now(),
             thumbs: nyxov_core::config::cache_dir().join("thumbs"),
@@ -524,9 +633,10 @@ impl App {
 
     /// Keep the selected clip, but stay on the newest one.
     fn set_clips(&mut self, dir: PathBuf, clips: Vec<ClipFile>) {
-        let old = (self.selected > 0)
+        let old = (self.selected > 0 || self.follow.is_some())
             .then(|| self.current().map(|c| c.path.clone()))
             .flatten();
+        let old = self.follow.take().or(old);
         self.dir = dir;
         self.clips = clips;
         self.facts.clear();
@@ -572,6 +682,31 @@ impl App {
         self.apply_filter(keep);
     }
 
+    /// A key while a clip gets a new name.
+    fn type_name(&mut self, code: KeyCode) -> Option<Action> {
+        self.note_is_error = false;
+        let (path, name) = self.renaming.as_mut()?;
+        match code {
+            KeyCode::Esc => self.renaming = None,
+            KeyCode::Backspace => drop(name.pop()),
+            KeyCode::Char(c) if !c.is_control() => name.push(c),
+            KeyCode::Enter => match nyxov_core::files::rename_target(path, name) {
+                Ok(to) => {
+                    let (from, _) = self.renaming.take()?;
+                    return (from != to).then_some(Action::Rename(from, to));
+                }
+                Err(e) => self.say(e, true),
+            },
+            _ => {}
+        }
+        None
+    }
+
+    fn is_recording(&self, path: &Path) -> bool {
+        matches!(&self.recorder, Recorder::On(s, _)
+            if s.recording && s.recording_path.as_deref() == Some(path))
+    }
+
     fn done(&mut self, req: &Request, answer: Result<Response, String>) {
         self.pending.retain(|p| p != req);
         match answer {
@@ -604,13 +739,21 @@ impl App {
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             return (key.code == KeyCode::Char('c')).then_some(Action::Quit);
         }
+        if self.renaming.is_some() {
+            return self.type_name(key.code);
+        }
+        if self.help {
+            self.help = false;
+            return None;
+        }
         if self.typing && !matches!(key.code, KeyCode::Up | KeyCode::Down) {
             self.type_filter(key.code);
             return None;
         }
         let last = self.shown.len().saturating_sub(1);
         let deleting = self.deleting.take();
-        if deleting.is_some() {
+        let linking = self.linking.take();
+        if deleting.is_some() || linking.is_some() {
             self.say("", false);
         }
         let request = match key.code {
@@ -663,17 +806,68 @@ impl App {
                 }
                 let path = self.current()?.path.clone();
                 let name = file_name(&path);
-                if matches!(&self.recorder, Recorder::On(s, _)
-                    if s.recording && s.recording_path.as_ref() == Some(&path))
-                {
+                if self.is_recording(&path) {
                     self.say("This recording still runs", true);
                     return None;
                 }
                 if deleting.as_ref() == Some(&path) {
+                    self.deleted.push(path.clone());
                     return Some(Action::Delete(path));
                 }
                 self.say(format!("Press Del again to delete {name}"), true);
                 self.deleting = Some(path);
+                return None;
+            }
+            KeyCode::Char('?') => {
+                self.help = true;
+                return None;
+            }
+            KeyCode::Char('z') => {
+                let Some(path) = self.deleted.pop() else {
+                    self.say("Nothing to bring back", false);
+                    return None;
+                };
+                self.follow = Some(path.clone());
+                return Some(Action::Restore(path));
+            }
+            KeyCode::Char('n') => {
+                let path = self.current()?.path.clone();
+                if self.is_recording(&path) {
+                    self.say("This recording still runs", true);
+                    return None;
+                }
+                let name = path.file_stem()?.to_string_lossy().into_owned();
+                self.renaming = Some((path, name));
+                self.say("", false);
+                return None;
+            }
+            KeyCode::Char('u') => {
+                // A held key must not answer the question.
+                if key.kind == KeyEventKind::Repeat {
+                    self.linking = linking;
+                    return None;
+                }
+                let clip = self.current()?;
+                let (path, bytes) = (clip.path.clone(), clip.bytes);
+                if self.uploading {
+                    self.say("Another clip uploads now", true);
+                } else if let Some(why) = LINK_HOST.block(bytes) {
+                    self.say(why, true);
+                } else if linking.as_ref() == Some(&path) {
+                    self.uploading = true;
+                    self.say("Uploading", false);
+                    return Some(Action::Link(path));
+                } else {
+                    self.say(
+                        format!(
+                            "Press u again: {} goes to {}, anyone with the link can watch it",
+                            file_name(&path),
+                            LINK_HOST.name()
+                        ),
+                        true,
+                    );
+                    self.linking = Some(path);
+                }
                 return None;
             }
             KeyCode::Char('b') => {
@@ -797,8 +991,9 @@ impl App {
         items
     }
 
-    /// The keys that do something now.
-    fn footer(&self) -> Vec<Vec<Span<'static>>> {
+    /// The keys that do something now. `short`: only those that a small
+    /// screen has room for, `?` shows the others.
+    fn footer(&self, short: bool) -> Vec<Vec<Span<'static>>> {
         let mut keys = match &self.recorder {
             Recorder::On(s, _) => vec![
                 ("s", "save clip"),
@@ -832,6 +1027,8 @@ impl App {
             keys.extend([
                 ("Enter", "open"),
                 ("c", "copy"),
+                ("u", "link"),
+                ("n", "rename"),
                 ("Del", "delete"),
                 (
                     "b",
@@ -843,12 +1040,19 @@ impl App {
                 ),
             ]);
         }
+        if !self.deleted.is_empty() {
+            keys.push(("z", "undo delete"));
+        }
         keys.extend([
             ("o", "folder"),
             ("/", "search"),
             ("Up/Down", "move"),
+            ("?", "help"),
             ("q", "quit"),
         ]);
+        if short {
+            keys.retain(|(key, _)| !["u", "n", "z", "b", "o"].contains(key));
+        }
         keys.into_iter()
             .map(|(key, what)| {
                 vec![
@@ -862,11 +1066,26 @@ impl App {
     fn draw(&mut self, frame: &mut Frame) {
         self.drawn = Instant::now();
         let area = frame.area();
+        if self.help {
+            return self.draw_help(frame, area);
+        }
         if area.width >= BIG.0 && area.height >= BIG.1 {
             self.draw_big(frame, area);
         } else {
             self.draw_small(frame, area);
         }
+    }
+
+    fn draw_help(&self, frame: &mut Frame, area: Rect) {
+        let lines = HELP.map(|(key, what)| {
+            Line::from_iter([
+                Span::styled(format!("  {key:<11}"), self.fg(Color::Cyan).bold()),
+                Span::raw(what),
+            ])
+        });
+        let title = Line::styled(" Keys, any key closes this ", self.fg(WHITE).bold());
+        let text = Paragraph::new(Vec::from(lines)).block(self.block(title));
+        frame.render_widget(text, area);
     }
 
     fn hint(&self) -> &str {
@@ -999,7 +1218,7 @@ impl App {
 
     fn draw_big(&mut self, frame: &mut Frame, area: Rect) {
         let width = usize::from(area.width);
-        let footer = flow(self.footer(), width.saturating_sub(2));
+        let footer = flow(self.footer(false), width.saturating_sub(2));
         let hint = cut(self.hint(), 2 * width.saturating_sub(2));
         let hint_rows = Span::raw(&hint).width().div_ceil(width - 2) as u16;
         let [top, hint_area, body, note, keys] = Layout::vertical([
@@ -1256,6 +1475,15 @@ impl App {
     }
 
     fn note_line(&self, width: usize) -> Paragraph<'static> {
+        if let Some((_, name)) = &self.renaming
+            && !self.note_is_error
+        {
+            // The end of a long name is where the text goes.
+            let name: Vec<char> = name.chars().collect();
+            let from = name.len().saturating_sub(width.saturating_sub(12));
+            let name = String::from_iter(&name[from..]);
+            return Paragraph::new(format!("New name: {name}▏")).style(self.fg(WHITE).bold());
+        }
         let color = if self.note_is_error {
             Color::Red
         } else {
@@ -1267,7 +1495,7 @@ impl App {
     fn draw_small(&mut self, frame: &mut Frame, area: Rect) {
         let width = usize::from(area.width);
         let mut header = flow(self.header(), width);
-        let footer = flow(self.footer(), width);
+        let footer = flow(self.footer(true), width);
         // Two lines, a small screen has no more.
         let hint = cut(self.hint(), 2 * width);
         let hint_rows = Span::raw(&hint).width().div_ceil(width.max(1)) as u16;
@@ -1719,6 +1947,71 @@ mod tests {
         press(&mut app, KeyCode::Delete);
         assert_eq!(press(&mut app, KeyCode::Delete), None);
         assert_eq!(app.note, "This recording still runs");
+    }
+
+    #[test]
+    fn a_clip_gets_a_new_name() {
+        let mut app = app(Recorder::Off, &["a.mkv", "b.mkv"]);
+        press(&mut app, KeyCode::Down);
+        assert_eq!(press(&mut app, KeyCode::Char('n')), None);
+        assert!(screen(&mut app, 100, 30).join("\n").contains("New name: b"));
+        // The letters are text now, not actions.
+        for c in "oss q".chars() {
+            assert_eq!(press(&mut app, KeyCode::Char(c)), None);
+        }
+        press(&mut app, KeyCode::Backspace);
+        press(&mut app, KeyCode::Char('/'));
+        assert_eq!(press(&mut app, KeyCode::Enter), None);
+        assert!(app.note.contains("slash"), "{}", app.note);
+        press(&mut app, KeyCode::Backspace);
+        assert_eq!(
+            press(&mut app, KeyCode::Enter),
+            Some(Action::Rename(
+                "/clips/b.mkv".into(),
+                "/clips/boss.mkv".into()
+            ))
+        );
+        // The new name stays selected, wherever it is in the list.
+        app.follow = Some("/clips/boss.mkv".into());
+        app.set_clips("/clips".into(), vec![clip("boss.mkv"), clip("a.mkv")]);
+        assert_eq!(app.selected, 0);
+        press(&mut app, KeyCode::Char('n'));
+        assert_eq!(press(&mut app, KeyCode::Esc), None);
+        assert_eq!(press(&mut app, KeyCode::Esc), Some(Action::Quit));
+    }
+
+    #[test]
+    fn undo_link_and_help() {
+        let mut app = app(Recorder::Off, &["a.mkv", "b.mkv"]);
+        press(&mut app, KeyCode::Char('z'));
+        assert_eq!(app.note, "Nothing to bring back");
+        press(&mut app, KeyCode::Delete);
+        press(&mut app, KeyCode::Delete);
+        assert_eq!(
+            press(&mut app, KeyCode::Char('z')),
+            Some(Action::Restore("/clips/a.mkv".into()))
+        );
+        // A link is public, so it asks, and another key is a no.
+        assert_eq!(press(&mut app, KeyCode::Char('u')), None);
+        assert!(app.note.contains("anyone with the link"), "{}", app.note);
+        press(&mut app, KeyCode::Down);
+        assert_eq!(press(&mut app, KeyCode::Char('u')), None);
+        assert_eq!(
+            press(&mut app, KeyCode::Char('u')),
+            Some(Action::Link("/clips/b.mkv".into()))
+        );
+        press(&mut app, KeyCode::Char('u'));
+        assert_eq!(app.note, "Another clip uploads now");
+        press(&mut app, KeyCode::Char('?'));
+        let text = screen(&mut app, 80, 24).join("\n");
+        assert!(text.contains("bring the last deleted clip back"), "{text}");
+        assert!(text.contains("the recorder goes on"), "{text}");
+        assert_eq!(
+            press(&mut app, KeyCode::Char('q')),
+            None,
+            "it closes the page"
+        );
+        assert!(!app.help);
     }
 
     #[test]
