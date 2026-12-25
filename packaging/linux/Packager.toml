@@ -3,7 +3,7 @@
 # target/release/lib and target/release/ffmpeg.
 name = "nyxov"
 product-name = "Nyxov"
-version = "0.3.7"
+version = "0.3.8"
 identifier = "io.github.spizganed.Nyxov"
 description = "Instant replay for games with a clip editor, alternative to ShadowPlay and Medal."
 authors = ["Nyxov contributors"]
