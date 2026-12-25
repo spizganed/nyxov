@@ -101,6 +101,7 @@
 "CPU 2-pass · Sharpest" = "CPU 兩遍 · 最清晰"
 "CPU encoding (libx264) can lower game FPS. Switch to Auto or a GPU encoder if games slow down." = "CPU 編碼 (libx264) 可能會降低遊戲幀率。如果遊戲變慢，請切換到自動或 GPU 編碼器。"
 "CQP does not use it." = "CQP 不使用此項。"
+"Strongly recommended: records without the screen share dialog." = "強烈建議：錄製時不會出現螢幕分享對話框。"
 "VBR aims for a quality and stops at a limit. CBR keeps the size steady. CQP has no limit." = "VBR 以畫質為目標，並在上限處停止。CBR 保持大小穩定。CQP 沒有上限。"
 "Cancel" = "取消"
 "Cancel (Esc)" = "取消 (Esc)"

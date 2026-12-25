@@ -98,7 +98,7 @@ New in 0.3:
 - a second key that saves only the last seconds (`nyxov clip --last 30`)
 - old clips move to the Trash by themselves, if you turn it on (Linux)
 - the replay pauses while the PC is locked
-- Linux on Wayland: [direct capture](docs/INSTALL.md#direct-capture), without the screen share dialog (off by default)
+- Linux on Wayland: [direct capture](docs/INSTALL.md#direct-capture), without the screen share dialog (strongly recommended on KDE with NVIDIA, needs a one-time setup)
 - save the frame on screen as a PNG
 - undo for deleted clips and for every edit
 - a marker key for full recordings, GIF export, and a review of new clips

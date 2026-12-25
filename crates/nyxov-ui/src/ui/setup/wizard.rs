@@ -384,6 +384,9 @@ impl Setup {
                     }
                     CaptureMode::Manual => {}
                 }
+                if self.direct_recommended() {
+                    rows.push(self.direct_row(look, cx));
+                }
                 rows
             }
             Step::Audio => vec![

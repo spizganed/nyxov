@@ -101,6 +101,7 @@
 "CPU 2-pass · Sharpest" = "CPU 2 geçiş · En keskin"
 "CPU encoding (libx264) can lower game FPS. Switch to Auto or a GPU encoder if games slow down." = "CPU kodlaması (libx264) oyun FPS'sini düşürebilir. Oyunlar yavaşlarsa Otomatik veya GPU kodlayıcıya geçin."
 "CQP does not use it." = "CQP bunu kullanmaz."
+"Strongly recommended: records without the screen share dialog." = "Şiddetle önerilir: ekran paylaşımı penceresi olmadan kaydeder."
 "VBR aims for a quality and stops at a limit. CBR keeps the size steady. CQP has no limit." = "VBR bir kaliteyi hedefler ve bir sınırda durur. CBR boyutu sabit tutar. CQP için sınır yoktur."
 "Cancel" = "İptal"
 "Cancel (Esc)" = "İptal (Esc)"

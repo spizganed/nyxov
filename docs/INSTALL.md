@@ -236,13 +236,15 @@ If it has none, set `evdev = true` under `[hotkey]` in `config.toml` and join th
 
 ## Direct capture
 
-Linux with Wayland only, off by default. Nyxov then takes the picture straight from the screen, without the screen share of the desktop and its dialog. The cost in games is the same. Tested with KDE Plasma on NVIDIA. Other desktops, AMD and Intel: not tested yet.
+**Strongly recommended on KDE Plasma (Wayland) with an NVIDIA card**, if you accept the warning below. Nyxov then takes the picture straight from the screen, without the screen share of the desktop and its dialog. The cost in games is the same. When it cannot record directly, the portal takes over.
+
+Linux with Wayland only. It is off until you set it up, because it needs a helper with extra rights. Other desktops, AMD and Intel: not tested yet.
 
 > **Direct capture lets programs you run read your screen without asking. It also records windows that hide from screen sharing. Turn it on only if you accept that.**
 
 1. Run `sudo nyxov setup-direct-capture` once. For the AppImage or the tarball, use the full path: `sudo ~/Downloads/nyxov-x86_64.AppImage setup-direct-capture`.
 2. Log out and in again, or restart the PC.
-3. Turn on **Settings > Capture & Video > Direct capture** and save.
+3. Turn on **Settings > Capture & Video > Direct capture** and save. On KDE with NVIDIA, the switch is also on the first page of the setup guide.
 
 The setup copies the small helper `nyxov-kms` to `/usr/local/libexec/`, makes the group `nyxov`, adds you to it, and gives the copy the right `cap_sys_admin`. Only root can change the copy, and only the group can start it. Packages never do this by themselves.
 

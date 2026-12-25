@@ -124,25 +124,55 @@ impl Setup {
         }
         // The helper cannot run inside a Flatpak.
         if cfg!(target_os = "linux") && std::env::var_os("FLATPAK_ID").is_none() {
-            let warning = t(
-                "Direct capture lets programs you run read your screen without asking. It also records windows that hide from screen sharing. Turn it on only if you accept that.",
-            );
-            let hint = match direct_text(self.direct_capture) {
-                Some(state) => format!("{warning}\n{}", with_program(state)),
-                None => warning.to_string(),
-            };
-            rows.push(self.clip_switch(
-                "direct-capture",
-                (Lucide::Zap, t("Direct capture")),
-                Some(hint.into()),
-                |c| &mut c.direct_capture,
-                self.draft.direct_capture,
-                Config::default().direct_capture,
-                look,
-                cx,
-            ));
+            rows.push(self.direct_row(look, cx));
         }
         rows
+    }
+
+    /// Direct capture is tested on this kind of PC: KDE on Wayland with an
+    /// NVIDIA card. Others get no advice to turn it on.
+    pub(in crate::ui::setup) fn direct_recommended(&self) -> bool {
+        cfg!(target_os = "linux")
+            && std::env::var_os("FLATPAK_ID").is_none()
+            && self.opts.session == setup::Session::Wayland
+            && std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.contains("KDE"))
+            && (self.recommended())
+                .is_some_and(|p| p.architecture.vendor == nyxov_core::Vendor::Nvidia)
+    }
+
+    pub(in crate::ui::setup) fn direct_row(
+        &self,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut hint = vec![
+            t("Direct capture lets programs you run read your screen without asking. It also records windows that hide from screen sharing. Turn it on only if you accept that.")
+                .to_string(),
+        ];
+        if self.direct_recommended() {
+            hint.insert(
+                0,
+                t("Strongly recommended: records without the screen share dialog.").into(),
+            );
+        }
+        // The guide runs before the recorder can say that the helper is missing.
+        let state = match self.direct_capture {
+            DirectCapture::Off if matches!(self.mode, super::super::Mode::Wizard(_)) => {
+                DirectCapture::Portal(PortalReason::NotSetUp)
+            }
+            state => state,
+        };
+        hint.extend(direct_text(state).map(with_program));
+        self.clip_switch(
+            "direct-capture",
+            (Lucide::Zap, t("Direct capture")),
+            Some(hint.join("\n").into()),
+            |c| &mut c.direct_capture,
+            self.draft.direct_capture,
+            Config::default().direct_capture,
+            look,
+            cx,
+        )
     }
 
     pub(super) fn recording_rows(&self, look: &Look, cx: &mut Context<Self>) -> Vec<AnyElement> {

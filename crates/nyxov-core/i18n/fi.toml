@@ -101,6 +101,7 @@
 "CPU 2-pass · Sharpest" = "CPU 2 kierrosta · Terävin"
 "CPU encoding (libx264) can lower game FPS. Switch to Auto or a GPU encoder if games slow down." = "Suoritinpakkaus (libx264) voi laskea pelien FPS:ää. Vaihda Automaattiseen tai GPU-pakkaukseen, jos pelit hidastuvat."
 "CQP does not use it." = "CQP ei käytä sitä."
+"Strongly recommended: records without the screen share dialog." = "Erittäin suositeltava: tallentaa ilman näytönjakoikkunaa."
 "VBR aims for a quality and stops at a limit. CBR keeps the size steady. CQP has no limit." = "VBR tavoittelee laatua ja pysähtyy rajaan. CBR pitää koon tasaisena. CQP:llä ei ole rajaa."
 "Cancel" = "Peruuta"
 "Cancel (Esc)" = "Peruuta (Esc)"
