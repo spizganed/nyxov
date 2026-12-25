@@ -90,7 +90,7 @@ Clips land in `Videos/Nyxov` as MP4, full recordings as MKV.
 - **Every app on its own audio track.** Change the mix after the clip is saved, or leave an app out for good. Optional noise suppression for the mic.
 - **A real editor.** Trim, split, crop, slow motion, blur or censor boxes, with undo.
 - **Shrink to size.** One click fits a clip into Discord's 20 MB, or any size you set.
-- **Share without an account.** Copy and paste the clip, or get a link from Litterbox, Catbox, Gofile, Pomf, qu.ax or tmpfiles.org. Quick share does it right from the library.
+- **Share without an account.** Copy and paste the clip, or get a link from Litterbox, Catbox, Gofile, Pomf, qu.ax or tmpfiles.org. Your own Streamable account works too, if you connect it (upload not tested yet). Quick share does it right from the library.
 - **A library that stays tidy.** Clips know their game. Search, filter, sort and star them.
 - **Your look.** Dark (true black for OLED), dark grey or light, your accent colour, 18 languages.
 
@@ -153,7 +153,7 @@ nyxov pause                         # stop the replay
 nyxov resume                        # start it again
 nyxov shrink clip.mkv --target 25   # shrink a clip to 25 MB or less
 nyxov ui                            # open the window
-nyxov tui                           # recorder, clips, search, copy, delete and Discord shrink in the terminal
+nyxov tui                           # recorder, clips, search, copy, rename, links and Discord shrink in the terminal
 nyxov doctor                        # quick check of your system
 nyxov doctor full                   # test everything, about a minute
 nyxov doctor fast                   # only the tests of the recorder

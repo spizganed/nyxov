@@ -220,7 +220,7 @@ Small clips are converted too: you get H.264 video with one sound track. The pla
 - **Other sizes:** 25, 50 or 500 MB (Nitro), or your own from 1 to 4000 MB.
 - **Formats:** MP4, MKV or WebM. A shrunk MP4 plays in Discord, browsers and phones.
 - **Replace Original** swaps the clip for the shrunk file.
-- **Prefer a link?** Upload to Litterbox, Catbox, Gofile, Pomf, qu.ax or tmpfiles.org, no account needed.
+- **Prefer a link?** Upload to Litterbox, Catbox, Gofile, Pomf, qu.ax or tmpfiles.org, no account needed. Or connect your own Streamable account in Settings > Clips & Storage (the upload itself is not tested yet). Streamable has no official upload for other apps, so it can stop working at any time.
 
 From a terminal: `nyxov shrink clip.mkv --target 25`.
 
@@ -318,7 +318,7 @@ Your clips stay on your PC unless you upload one yourself. Nyxov has no account,
 
 It goes online for two things only:
 
-- **Uploads you start,** to Litterbox, Catbox, Gofile, Pomf, qu.ax or tmpfiles.org. These are public link hosts that I do not run.
+- **Uploads you start,** to Litterbox, Catbox, Gofile, Pomf, qu.ax or tmpfiles.org, or to your Streamable account if you connect one. I do not run these hosts. The Streamable password stays in the keyring of your system and goes to Streamable only.
 - **The update check,** which asks GitHub for the latest release. Set it to **Off** in Settings > System & About > Updates if you do not want it.
 
 The details are on the [privacy page](https://spizganed.github.io/nyxov/privacy.html).

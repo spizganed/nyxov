@@ -732,10 +732,12 @@ The `share` module of `nyxov-cloud` sends a clip with one blocking HTTPS POST (`
 | Pomf | permanent | 1 GB | JSON |
 | qu.ax | 30 days, no MKV | 256 MB | JSON |
 | tmpfiles.org | 48 h | 100 MB | JSON |
+| Streamable | 90 days (free plan) | 250 MB, 10 minutes | JSON with a short code |
 
 - The body is multipart, built by a pure function and streamed from the file. A reader wrapper counts the bytes for progress and stops on cancel.
 - The parser accepts only one `https://` link. A file over the host limit is refused before the request.
 - The Upload popover runs it as the upload job and copies the link to the clipboard.
+- Streamable needs the account of the user (HTTP basic) and shows only while one is connected. `nyxov-ui::secret` keeps it in the Secret Service or the Credential Manager. No other host gets the header, and the account never gets into a log. Streamable documents no upload for other apps, so this can break. A real upload is not tested yet.
 - `AppOptions.share_hosts` holds the API addresses, so tests use a local server.
 
 ## Packaging
