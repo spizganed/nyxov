@@ -19,15 +19,16 @@
   <screenshots>
     <screenshot type="default">
       <caption>The clip library</caption>
-      <image>https://raw.githubusercontent.com/spizganed/nyxov/v0.3.8/docs/media/library-oled.png</image>
+      <image>https://raw.githubusercontent.com/spizganed/nyxov/v0.3.9/docs/media/library-oled.png</image>
     </screenshot>
     <screenshot>
       <caption>The clip editor: trim and audio tracks</caption>
-      <image>https://raw.githubusercontent.com/spizganed/nyxov/v0.3.8/docs/media/editor-oled.png</image>
+      <image>https://raw.githubusercontent.com/spizganed/nyxov/v0.3.9/docs/media/editor-oled.png</image>
     </screenshot>
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.3.9" date="2026-12-26"/>
     <release version="0.3.8" date="2026-12-25"/>
     <release version="0.3.7" date="2026-12-25"/>
     <release version="0.3.6" date="2026-12-25"/>

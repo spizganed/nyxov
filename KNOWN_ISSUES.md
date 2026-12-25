@@ -6,7 +6,7 @@ What does not work yet in the current version, and what you can do about it. Fou
 
 - **AMD and Intel GPUs are not tested yet.** I only have an NVIDIA RTX 2060. PCs with two GPUs, such as many laptops, are not tested yet either. If Nyxov records on the wrong GPU, pick the right one under **Encoder** in Settings > Capture & Video.
 - **AV1 is tested on one card only.** One user recorded Black Desert with an RTX 5070 on Windows 11 (1080p at 60 and 120 fps, version 0.3.4). I checked the clip and the log: no lost frames. AV1 on RTX 40, RX 7000 and newer, and Intel Arc is not tested yet, and neither is AV1 on Linux.
-- **AMD on Linux, HEVC at 1080p with Mesa older than 26.2:** some players may show 8 extra lines at the bottom of a clip (read from the driver source, not seen on hardware). Pick H.264 or update Mesa.
+- **AMD on Linux, HEVC at 1080p with Mesa older than 26.2:** clips could have 8 extra lines at the bottom (read from the driver source). 0.3.9 has a fix that nobody has tried on an AMD card yet. If you see it, pick H.264 and [tell me](FAQ.md#how-do-i-report-a-bug).
 - **Intel on Windows: each frame goes through the CPU** before Quick Sync encodes it (read from the source, not tested yet). It works, but costs more CPU than on NVIDIA.
 - **Only some desktops are tested.** Those are KDE Plasma, GNOME, Hyprland, sway and Cinnamon (X11) on CachyOS with NVIDIA, and GNOME on Ubuntu 24.04 and 26.04 in a virtual machine.
 - **Windows 10 has no separate track for each app** (not tested yet). It records Desktop + Mic. Separate tracks need Windows 11 (build 20348 or newer).
@@ -21,7 +21,7 @@ What does not work yet in the current version, and what you can do about it. Fou
 - **Arch package that you build yourself, with an NVIDIA driver older than 610: Nyxov records on the CPU.** The FFmpeg of Arch needs 610 (read from the source, not seen on hardware). GTX 750, 900 and 10 cards stop at driver 580. Use the package of my pacman repository, the AppImage or the tarball, which bring their own FFmpeg.
 - **sway, Hyprland and COSMIC: a rotated monitor is recorded sideways** (read from the source, not tested yet).
 - **Steam game mode (SteamOS, Bazzite) is not supported.** It has no screen share that Nyxov can use. Record in desktop mode.
-- **AppImage and tarball: Copy and "Fit into Discord" need a small tool**, `wl-clipboard` on Wayland or `xclip` on X11. Many systems have it. If not, install it with your package manager, for example `sudo apt install wl-clipboard`. The .deb, .rpm and Arch packages install both.
+- **AppImage and tarball without `wl-clipboard` or `xclip`: a copied clip leaves the clipboard when you close the window of Nyxov.** Paste first, or install the tool. The .deb, .rpm and Arch packages install both.
 - **There is no AUR or Flathub package yet.** On Arch use [my pacman repository](docs/INSTALL.md#with-pacman-recommended). For a Flatpak, [build it yourself](docs/INSTALL.md#flatpak) (not tested yet).
 
 ## Recording

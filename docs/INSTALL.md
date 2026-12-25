@@ -123,7 +123,7 @@ chmod +x nyxov-x86_64.AppImage
 ./nyxov-x86_64.AppImage
 ```
 
-To copy clips, it needs `wl-clipboard` (Wayland) or `xclip` (X11) from your distribution.
+With `wl-clipboard` (Wayland) or `xclip` (X11) from your distribution, a copied clip stays on the clipboard after you close the window.
 
 Or make it executable and double-click it in your file manager.
 
