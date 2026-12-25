@@ -6,6 +6,7 @@
 //! A clip's game is its `game` tag, else its game folder; the search box
 //! matches it like the title.
 
+pub use nyxov_core::files::rename_target;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -516,62 +517,6 @@ pub fn arrange_with(
     shown
 }
 
-/// The path that a rename of `path` to the file stem `name` makes. The
-/// folder and the extension stay. An error says what to change.
-pub fn rename_target(path: &Path, name: &str) -> Result<PathBuf, String> {
-    let name = name.trim();
-    if name.is_empty() {
-        return Err(crate::i18n::t("Enter a name.").into());
-    }
-    // On Windows `\` and `C:` leave the folder and `name:x` writes an
-    // alternate data stream.
-    let bad: &[char] = if cfg!(windows) {
-        &['/', '\\', ':', '\0']
-    } else {
-        &['/', '\0']
-    };
-    if name.contains(bad) {
-        return Err(crate::i18n::t("A name cannot contain a slash or a colon.").into());
-    }
-    if name.starts_with('.') {
-        return Err(crate::i18n::t("A name cannot start with a dot.").into());
-    }
-    if cfg!(windows) && windows_forbids(name) {
-        return Err(crate::i18n::t("Windows does not allow that name.").into());
-    }
-    let mut file = name.to_string();
-    if let Some(ext) = path.extension() {
-        file.push('.');
-        file.push_str(&ext.to_string_lossy());
-    }
-    if file.len() > 255 {
-        return Err(crate::i18n::t("That name is too long.").into());
-    }
-    let target = path.with_file_name(file);
-    // On Windows "Clip" names the file "clip": a case-only rename is fine.
-    let same_file = || {
-        path.canonicalize()
-            .is_ok_and(|p| target.canonicalize().is_ok_and(|t| t == p))
-    };
-    if target != path && target.symlink_metadata().is_ok() && !same_file() {
-        return Err(crate::i18n::t("A file with that name exists. Pick another name.").into());
-    }
-    Ok(target)
-}
-
-/// Windows cannot make a file named like a device (`CON`, `com1.mkv`),
-/// ending in a dot, or with `< > " | ? *` or a control character.
-fn windows_forbids(name: &str) -> bool {
-    const DEVICES: [&str; 22] = [
-        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-        "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
-    ];
-    let stem = name.split('.').next().unwrap_or(name).trim_end();
-    name.ends_with('.')
-        || name.contains(|c: char| "<>\"|?*".contains(c) || c < ' ')
-        || DEVICES.iter().any(|d| d.eq_ignore_ascii_case(stem))
-}
-
 /// The display title of a clip file stem. A daemon name becomes
 /// "HH:MM:SS"; the date is in the detail line. Other names stay.
 pub fn title_for(stem: &str) -> String {
@@ -1061,10 +1006,10 @@ mod tests {
             "a|b",
             "a\tb",
         ] {
-            assert!(super::windows_forbids(bad), "{bad}");
+            assert!(nyxov_core::files::windows_forbids(bad), "{bad}");
         }
         for ok in ["Console", "COM10", "my con", "clip"] {
-            assert!(!super::windows_forbids(ok), "{ok}");
+            assert!(!nyxov_core::files::windows_forbids(ok), "{ok}");
         }
     }
 

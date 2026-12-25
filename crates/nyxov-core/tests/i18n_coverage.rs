@@ -81,6 +81,7 @@ fn translations_cover_sources() {
     for dir in ["../nyxov-ui/src", "../nyxov-daemon/src"] {
         rs_files(&root.join(dir), &mut files);
     }
+    files.push(root.join("src/files.rs"));
     let mut keys = BTreeSet::new();
     for file in &files {
         collect_keys(&std::fs::read_to_string(file).unwrap(), &mut keys);

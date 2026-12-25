@@ -11,6 +11,7 @@ pub mod debug;
 pub mod effects;
 #[cfg(target_os = "linux")]
 pub mod egl_vendor;
+pub mod files;
 pub mod gnome;
 pub mod gpu;
 pub mod hotkey;

@@ -308,7 +308,7 @@ fn export_to(
             let rename = || std::fs::rename(&part, output);
             // ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION
             #[cfg(target_os = "windows")]
-            let done = retry_in_use(rename, |e| matches!(e.raw_os_error(), Some(5 | 32)));
+            let done = crate::retry_in_use(rename, |e| matches!(e.raw_os_error(), Some(5 | 32)));
             #[cfg(not(target_os = "windows"))]
             let done = rename();
             done.map_err(|e| ExportError::io(format!("replace {}", output.display()), e))
@@ -335,23 +335,6 @@ fn export_to(
         }
     }
     result
-}
-
-/// Run `op` again for about a second while `in_use` says another handle
-/// holds the file: the player and the loader of the app close the clip a
-/// moment later.
-#[cfg(target_os = "windows")]
-pub fn retry_in_use<T, E>(
-    mut op: impl FnMut() -> Result<T, E>,
-    in_use: impl Fn(&E) -> bool,
-) -> Result<T, E> {
-    for _ in 0..10 {
-        match op() {
-            Err(e) if in_use(&e) => std::thread::sleep(std::time::Duration::from_millis(100)),
-            r => return r,
-        }
-    }
-    op()
 }
 
 /// `range_ns`, or the whole input `[0, duration)` when it is `None`.

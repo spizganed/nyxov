@@ -27,8 +27,6 @@ pub use audio::{
 };
 pub use backend::{Backend, BackendPreference, Candidate, Codec, candidates};
 pub use buffer::{ReplayBuffer, Snapshot, StoredPacket};
-#[cfg(target_os = "windows")]
-pub use edit::retry_in_use;
 pub use edit::{
     ExportError, ExportOptions, GifOptions, TrackEdit, TrimSegment, VideoPlan, export, export_gif,
     export_replace, video_plan,
@@ -47,6 +45,8 @@ pub use mux::{
     Container, RemuxOptions, StreamWriter, merge, mute_tracks, remux, save, save_mkv, save_tagged,
     stream_title, trim,
 };
+#[cfg(target_os = "windows")]
+pub use nyxov_core::files::retry_in_use;
 pub use probe::{forget_cached, probe, probe_cached, select_gpu, select_gpu_patiently};
 
 /// Open a media file for reading. Only the `file` protocol is allowed, so a
