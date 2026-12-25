@@ -188,6 +188,10 @@ impl Scaler {
                     Some(&mut view),
                 )?;
             }
+            // Each view keeps its texture alive. NVENC uses far fewer.
+            if self.out_views.len() >= 64 {
+                self.out_views.clear();
+            }
             self.out_views.extend(view.map(|v| (dst.as_raw(), v)));
         }
         let mut stream = D3D11_VIDEO_PROCESSOR_STREAM {
