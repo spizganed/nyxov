@@ -879,3 +879,6 @@
 "Streamable does not accept this e-mail or password." = "Streamable godtar inte den här e-postadressen eller lösenordet."
 "The keyring of your system does not work: {0}" = "Systemets nyckelring fungerar inte: {0}"
 "Use a mouse button" = "Använd en musknapp"
+"click to connect your account" = "klicka för att ansluta ditt konto"
+"Link hosts" = "Länkvärdar"
+"The sites that the share button offers. With only one, it uploads right away." = "Webbplatserna som delningsknappen erbjuder. Med bara en laddas klippet upp direkt."

@@ -879,3 +879,6 @@
 "Streamable does not accept this e-mail or password." = "Streamable 不接受此電子郵件或密碼。"
 "The keyring of your system does not work: {0}" = "系統的金鑰圈無法使用：{0}"
 "Use a mouse button" = "使用滑鼠按鍵"
+"click to connect your account" = "點擊以連接你的帳號"
+"Link hosts" = "連結託管網站"
+"The sites that the share button offers. With only one, it uploads right away." = "分享按鈕提供的網站。只選一個時會立即上傳。"

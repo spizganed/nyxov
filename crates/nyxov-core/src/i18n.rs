@@ -428,7 +428,7 @@ pub fn ui_language() -> Language {
 }
 
 /// The default accent of the UI (`accent` in `ui.toml`).
-pub const DEFAULT_ACCENT: &str = "#38BDF8";
+pub const DEFAULT_ACCENT: &str = "#E53935";
 
 /// The red of the logo.
 pub const BRAND_RED: u32 = 0xE53935;

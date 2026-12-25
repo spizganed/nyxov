@@ -2,7 +2,7 @@
 //! type and durations. Screens read them from here and do not use literals.
 //!
 //! Visual identity: strictly flat. Solid surfaces, 1 px hairlines, no
-//! gradients, glows or drop shadows. The accent (`ui.toml` `accent`, Sky
+//! gradients, glows or drop shadows. The accent (`ui.toml` `accent`, Crimson
 //! by default) marks live recording, the playhead, active pills and the
 //! selected card. Emerald marks only "Recommended".
 
@@ -149,16 +149,17 @@ pub struct Palette {
     pub tick: u32,
 }
 
-/// The default accent (Sky). Red is only for the logo, a running recording,
-/// errors and delete.
-pub const DEFAULT_ACCENT: u32 = 0x38BDF8;
-/// The default accent on the light theme: Sky is too bright there.
-const DEFAULT_ACCENT_LIGHT: u32 = 0x0284C7;
+/// The default accent: the red of the logo.
+pub const DEFAULT_ACCENT: u32 = nyxov_core::i18n::BRAND_RED;
+/// The blue of Settings, and what the light theme shows for it: Sky is too
+/// bright there.
+const SKY: u32 = 0x38BDF8;
+const SKY_LIGHT: u32 = 0x0284C7;
 /// The red of the logo and of a full recording, whatever the accent is.
 const RED: u32 = nyxov_core::i18n::BRAND_RED;
-/// The accents of Settings: Sky, Crimson, Amber, Emerald, Violet, Pure White.
+/// The accents of Settings: Crimson, Sky, Amber, Emerald, Violet, Pure White.
 pub static ACCENTS: [&str; 6] = [
-    "#38BDF8", "#E53935", "#F59E0B", "#10B981", "#8B5CF6", "#FFFFFF",
+    "#E53935", "#38BDF8", "#F59E0B", "#10B981", "#8B5CF6", "#FFFFFF",
 ];
 const EMERALD: u32 = 0x22C55E;
 const EMERALD_HOVER: u32 = 0x16A34A;
@@ -197,14 +198,14 @@ impl ThemeName {
             },
             // Discord-style grey.
             Self::Dark => Palette {
-                canvas: 0x303237,
-                panel: 0x2B2D31,
-                border: 0x50535B,
+                canvas: 0x1E1F22,
+                panel: 0x18191C,
+                border: 0x3F4147,
                 text: 0xF2F3F5,
                 text_muted: 0xB5BAC1,
-                hover: 0x393C41,
-                lift: 0x393C41,
-                pressed: 0x404249,
+                hover: 0x292B2F,
+                lift: 0x292B2F,
+                pressed: 0x313338,
                 selected: 0,
                 signal: 0,
                 signal_text: 0,
@@ -217,7 +218,7 @@ impl ThemeName {
                 focus: 0xF2F3F5,
                 stage: 0x000000,
                 on_stage: ON_STAGE,
-                tick: 0x4E5058,
+                tick: 0x3F4147,
             },
             Self::Light => Palette {
                 canvas: 0xF4F4F5,
@@ -254,8 +255,8 @@ impl Palette {
         let light = luminance(self.panel) > 0.5;
         let accent = if contrast(accent, self.panel) < 1.3 {
             self.text
-        } else if light && accent == DEFAULT_ACCENT {
-            DEFAULT_ACCENT_LIGHT
+        } else if light && accent == SKY {
+            SKY_LIGHT
         } else {
             accent
         };
@@ -372,6 +373,8 @@ pub mod size {
     /// Smallest width of a clip card. The grid fits as many columns as
     /// the window allows and stretches the cards to fill the row.
     pub const CARD_MIN_W: Rems = rems(16.);
+    /// Title and detail line of a clip card, with their padding.
+    pub const CARD_TEXT_H: Rems = rems(4.25);
     /// Width of the search field in the library header.
     pub const SEARCH_W: Rems = rems(18.);
     /// The search field shrinks to this before the header wraps.
@@ -442,7 +445,7 @@ pub mod size {
     pub const HANDLE_HIT: Pixels = px(18.);
     /// Frames made for the timeline strip and their file size in pixels.
     pub const STRIP_COUNT: usize = 24;
-    pub const STRIP_PX: (u32, u32) = (160, 90);
+    pub const STRIP_PX: (u32, u32) = (240, 135);
     /// Height of the audio tab: a mixer of vertical track strips.
     pub const MIXER_H: Rems = rems(16.);
     /// Least width of one mixer strip.
@@ -468,7 +471,9 @@ pub mod size {
     /// The mark of a starred clip on its thumbnail.
     pub const STAR: Rems = rems(1.5);
     /// The website icon of an upload host.
-    pub const HOST_ICON: Rems = rems(1.);
+    pub const HOST_ICON: Rems = rems(1.25);
+    /// The `#RRGGBB` field of the accent.
+    pub const HEX_W: Rems = rems(6.5);
     /// The quick share menu of a clip.
     pub const QUICK_W: Rems = rems(17.);
     /// Icon in an icon button.

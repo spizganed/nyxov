@@ -879,3 +879,6 @@
 "Streamable does not accept this e-mail or password." = "Streamable не принимает эту почту или пароль."
 "The keyring of your system does not work: {0}" = "Связка ключей системы не работает: {0}"
 "Use a mouse button" = "Использовать кнопку мыши"
+"click to connect your account" = "нажмите, чтобы подключить аккаунт"
+"Link hosts" = "Хосты ссылок"
+"The sites that the share button offers. With only one, it uploads right away." = "Сайты, которые предлагает кнопка «Поделиться». Если выбран один, загрузка начинается сразу."

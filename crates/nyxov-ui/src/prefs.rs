@@ -36,6 +36,10 @@ pub struct Prefs {
     pub theme: ThemeName,
     /// The accent colour, `#RRGGBB`. A bad value gives the default accent.
     pub accent: String,
+    /// 0: from a version whose default accent was blue (0.3.6 to 0.3.8). It
+    /// wrote that blue into the file without a choice of the user.
+    #[serde(default)]
+    pub look_version: u8,
     /// Tint the app and tray icons with the accent.
     pub tint_icons: bool,
     /// Short fades only, no movement.
@@ -76,6 +80,9 @@ pub struct Prefs {
     /// Preferred input microphone device name (PipeWire `node.name`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mic_device: Option<String>,
+    /// The link hosts that the share menus show, by name. `None`: the default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_hosts: Option<Vec<String>>,
     /// The user name of the connected Streamable account. The password is in
     /// the keyring (`secret`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -113,6 +120,7 @@ impl Default for Prefs {
         Self {
             theme: ThemeName::default(),
             accent: nyxov_core::i18n::DEFAULT_ACCENT.to_string(),
+            look_version: 1,
             tint_icons: true,
             reduce_motion: false,
             custom_titlebar: cfg!(target_os = "linux"),
@@ -126,6 +134,7 @@ impl Default for Prefs {
             start_with_system: true,
             close_action: None,
             mic_device: None,
+            link_hosts: None,
             streamable: None,
             starred: BTreeSet::new(),
             muted_tracks: Vec::new(),
@@ -160,6 +169,11 @@ fn lenient_volume<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error
 }
 
 impl Prefs {
+    /// The link hosts that the share menus show.
+    pub fn links(&self) -> crate::ui::Links {
+        crate::ui::Links::from_prefs(self.link_hosts.as_deref(), self.streamable.is_some())
+    }
+
     /// The accent as `0xRRGGBB`.
     pub fn accent_rgb(&self) -> u32 {
         tokens::parse_hex(&self.accent).unwrap_or(tokens::DEFAULT_ACCENT)
@@ -184,8 +198,16 @@ impl Prefs {
         let err = match std::fs::read_to_string(path) {
             // `save` never writes an empty file: a crash cut it short.
             Ok(text) if text.trim().is_empty() => "the file is empty".to_string(),
-            Ok(text) => match toml::from_str(&text) {
-                Ok(prefs) => return prefs,
+            Ok(text) => match toml::from_str::<Self>(&text) {
+                Ok(mut prefs) => {
+                    if prefs.look_version == 0 {
+                        prefs.look_version = 1;
+                        if prefs.accent.eq_ignore_ascii_case("#38BDF8") {
+                            prefs.accent = Self::default().accent;
+                        }
+                    }
+                    return prefs;
+                }
                 Err(e) => e.to_string(),
             },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Self::default(),
@@ -314,6 +336,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_blue_that_nobody_picked_goes_back_to_red() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ui.toml");
+        let load = |text: &str| {
+            std::fs::write(&path, text).unwrap();
+            Prefs::load(&path)
+        };
+        assert_eq!(load("accent = \"#38BDF8\"\n").accent, "#E53935");
+        assert_eq!(load("accent = \"#10B981\"\n").accent, "#10B981");
+        // Blue again, picked by the user this time.
+        let mut prefs = load("accent = \"#38BDF8\"\n");
+        prefs.accent = "#38BDF8".into();
+        prefs.save(&path).unwrap();
+        assert_eq!(Prefs::load(&path).accent, "#38BDF8");
+    }
+
+    #[test]
     fn star_lookup_toggle_and_rename() {
         let mut p = Prefs::default();
         let (a, b) = (Path::new("/x/a.mkv"), Path::new("/y/b.mkv"));
@@ -388,6 +427,7 @@ mod tests {
         let path = dir.path().join("nyxov/ui.toml");
         assert_eq!(Prefs::load(&path), Prefs::default());
         let prefs = Prefs {
+            look_version: 1,
             theme: ThemeName::Light,
             accent: "#10B981".into(),
             tint_icons: false,
@@ -403,6 +443,7 @@ mod tests {
             start_with_system: false,
             close_action: Some(CloseAction::Tray),
             mic_device: Some("alsa_input.usb-mic".into()),
+            link_hosts: None,
             streamable: None,
             starred: ["clip.mkv".to_string()].into(),
             muted_tracks: vec!["Spotify".into()],
@@ -461,6 +502,7 @@ mod tests {
             theme: ThemeName::Light,
             accent: "#FFFFFF".into(),
             close_action: Some(CloseAction::Quit),
+            link_hosts: None,
             streamable: None,
             starred: ["a.mkv".to_string()].into(),
             volume: 40,

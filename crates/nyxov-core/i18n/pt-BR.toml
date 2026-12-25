@@ -879,3 +879,6 @@
 "Streamable does not accept this e-mail or password." = "O Streamable não aceita este e-mail ou esta senha."
 "The keyring of your system does not work: {0}" = "O chaveiro do seu sistema não funciona: {0}"
 "Use a mouse button" = "Usar um botão do mouse"
+"click to connect your account" = "clique para conectar sua conta"
+"Link hosts" = "Hosts de links"
+"The sites that the share button offers. With only one, it uploads right away." = "Os sites que o botão de compartilhar oferece. Com apenas um, o envio é imediato."

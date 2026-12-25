@@ -14,8 +14,8 @@ pub struct ClipFile {
     pub modified: SystemTime,
 }
 
-/// Largest size of a cached thumbnail in pixels.
-pub const THUMB_PX: (u32, u32) = (384, 216);
+/// Largest size of a cached thumbnail in pixels: sharp on a card at 200 %.
+pub const THUMB_PX: (u32, u32) = (640, 360);
 
 /// Cache file of a clip in the thumbnail folder `dir`. The app writes the
 /// PNG, the length (`.dur`, microseconds) and the game (`.game`). A changed

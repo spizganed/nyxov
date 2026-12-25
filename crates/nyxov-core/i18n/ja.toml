@@ -879,3 +879,6 @@
 "Streamable does not accept this e-mail or password." = "このメールアドレスまたはパスワードは Streamable で受け付けられません。"
 "The keyring of your system does not work: {0}" = "システムのキーリングが動作しません: {0}"
 "Use a mouse button" = "マウスボタンを使う"
+"click to connect your account" = "クリックしてアカウントを接続"
+"Link hosts" = "リンクの共有先"
+"The sites that the share button offers. With only one, it uploads right away." = "共有ボタンに表示するサイトです。1 つだけの場合はすぐにアップロードします。"

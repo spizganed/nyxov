@@ -4393,6 +4393,8 @@ async fn quick_share_uploads_from_the_library_without_the_muted_track(cx: &mut T
     );
     let mut opts = options(dir.path(), cache.path());
     opts.share_hosts.pomf = url;
+    // The only link host: its button uploads at once.
+    opts.prefs.link_hosts = Some(vec!["pomf".into()]);
     opts.prefs.muted_tracks = vec!["App 1".into(), "App 2".into()];
     let (handle, app) = open(opts, cx).await;
     let card = cx
@@ -4412,7 +4414,8 @@ async fn quick_share_uploads_from_the_library_without_the_muted_track(cx: &mut T
         assert!(window.find("quick-discord").visible());
         // The menu keeps the buttons of its card.
         assert!(window.find(("card-share", card)).visible());
-        window.click(("quick-link", 3usize), cx);
+        assert!(window.try_find(("quick-link", 1usize)).is_none());
+        window.click(("quick-link", 0usize), cx);
     })
     .unwrap();
     wait_for(cx, handle, &app, "the link", |_, cx| {

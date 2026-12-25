@@ -103,6 +103,8 @@ pub enum SetupEvent {
     StartWithSystem(bool),
     /// The user changed what happens when closing the window. `ui.toml` keeps it.
     CloseAction(Option<CloseAction>),
+    /// The link hosts for the share menus. `ui.toml` keeps them.
+    Links(crate::ui::Links),
     /// The Streamable account that is connected now. `ui.toml` keeps its name.
     Streamable(Option<String>),
     /// The user turned "Review new clips" on or off. `ui.toml` keeps it.
@@ -154,6 +156,8 @@ pub struct SetupOptions {
     pub review_clips: bool,
     /// The user name of the connected Streamable account.
     pub streamable: Option<String>,
+    /// The link hosts of the share menus.
+    pub links: crate::ui::Links,
 }
 
 /// The hotkey a row edits.
@@ -455,6 +459,7 @@ pub struct Setup {
     review_clips: bool,
     /// The connected account, a running check, and why it failed.
     streamable: Option<String>,
+    links: crate::ui::Links,
     streamable_busy: bool,
     streamable_error: Option<String>,
     notices: Notices,
@@ -597,6 +602,7 @@ impl Setup {
             shortcuts: opts.shortcuts.clone(),
             review_clips: opts.review_clips,
             streamable: opts.streamable.clone(),
+            links: opts.links,
             streamable_busy: false,
             streamable_error: None,
             notices: Notices::new(opts.hidden_notices.clone()),

@@ -879,3 +879,6 @@
 "Streamable does not accept this e-mail or password." = "Streamable bu e-postayı veya parolayı kabul etmiyor."
 "The keyring of your system does not work: {0}" = "Sisteminin anahtarlığı çalışmıyor: {0}"
 "Use a mouse button" = "Fare düğmesi kullan"
+"click to connect your account" = "hesabını bağlamak için tıkla"
+"Link hosts" = "Bağlantı sunucuları"
+"The sites that the share button offers. With only one, it uploads right away." = "Paylaş düğmesinin sunduğu siteler. Yalnızca biri seçiliyse hemen yükler."

@@ -879,3 +879,6 @@
 "Streamable does not accept this e-mail or password." = "Streamable ei hyväksy tätä sähköpostia tai salasanaa."
 "The keyring of your system does not work: {0}" = "Järjestelmän avainnippu ei toimi: {0}"
 "Use a mouse button" = "Käytä hiiren painiketta"
+"click to connect your account" = "yhdistä tilisi napsauttamalla"
+"Link hosts" = "Linkkipalvelut"
+"The sites that the share button offers. With only one, it uploads right away." = "Sivustot, joita jakopainike tarjoaa. Jos valittuna on vain yksi, lataus alkaa heti."

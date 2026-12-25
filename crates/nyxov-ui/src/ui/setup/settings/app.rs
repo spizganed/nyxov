@@ -68,7 +68,7 @@ impl Setup {
             ));
         }
         rows.push(self.review_row(look, cx));
-        rows.push(self.streamable_row(look, cx));
+        rows.extend(self.link_rows(look, cx));
         rows
     }
 
@@ -191,6 +191,61 @@ impl Setup {
         .into_any_element()
     }
 
+    /// The link hosts of the share menus, and the account for Streamable.
+    pub(in crate::ui::setup) fn link_rows(
+        &self,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let hosts = crate::ui::all_hosts(nyxov_cloud::Expiry::Hours24);
+        let picks =
+            h_flex()
+                .flex_wrap()
+                .gap(space::XS)
+                .children(hosts.into_iter().enumerate().map(|(ix, host)| {
+                    let on = self.links.has(ix);
+                    Button::new(("link-host", ix))
+                        .outline()
+                        .small()
+                        .role(gpui_kit::Role::CheckBox)
+                        .toggled(on)
+                        .selected(on)
+                        .border_color(match on {
+                            true => look.accent(),
+                            false => look.c(|p| p.border),
+                        })
+                        .accessibility_label(host.name())
+                        .tooltip(crate::ui::stage::host_note(host))
+                        .child(
+                            h_flex()
+                                .gap(space::XS)
+                                .when(!on, |el| el.opacity(0.55))
+                                .child(crate::ui::host_logo(host))
+                                .child(host.name()),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.links = this.links.toggled(ix);
+                            cx.emit(SetupEvent::Links(this.links));
+                            cx.notify();
+                        }))
+                }));
+        let about =
+            t("The sites that the share button offers. With only one, it uploads right away.");
+        let mut rows = vec![
+            setting_block(
+                (Lucide::Share2, t("Link hosts")),
+                Some(about.into()),
+                picks,
+                look,
+            )
+            .into_any_element(),
+        ];
+        if self.links.has_streamable() {
+            rows.push(self.streamable_row(look, cx));
+        }
+        rows
+    }
+
     fn streamable_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let button = |id: &'static str, label: &'static str| {
             Button::new(id)
@@ -279,6 +334,7 @@ impl Setup {
                 match done {
                     Ok(()) => {
                         this.streamable = user.clone();
+                        this.links = this.links.with_account(user.is_some());
                         // The next render makes empty fields.
                         this.inputs.streamable = None;
                         cx.emit(SetupEvent::Streamable(user));
@@ -733,7 +789,7 @@ impl Setup {
                 .when_some(self.inputs.accent.clone(), |el, input| {
                     el.child(
                         div()
-                            .w(size::NUMBER_W)
+                            .w(size::HEX_W)
                             .child(Input::new(&input).id("accent-input")),
                     )
                 }),

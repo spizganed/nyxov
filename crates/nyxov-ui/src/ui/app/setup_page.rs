@@ -26,6 +26,7 @@ impl NyxovApp {
             hidden_notices: self.prefs.hidden_notices.clone(),
             review_clips: self.prefs.reviewed.is_some(),
             streamable: self.prefs.streamable.clone(),
+            links: self.prefs.links(),
         }
     }
 
@@ -144,10 +145,15 @@ impl NyxovApp {
                 self.save_prefs();
             }
             SetupEvent::ReviewClips(on) => self.set_review_clips(on),
+            SetupEvent::Links(links) => {
+                self.prefs.link_hosts = Some(links.names());
+                self.save_prefs();
+                self.apply_links(cx);
+            }
             SetupEvent::Streamable(user) => {
-                crate::ui::set_streamable(user.is_some());
                 self.prefs.streamable = user;
                 self.save_prefs();
+                self.apply_links(cx);
             }
             SetupEvent::MicDevice(device) => {
                 self.prefs.mic_device = device;
@@ -218,6 +224,13 @@ impl NyxovApp {
             SetupEvent::ResetApp => self.reset_prefs(false, window, cx),
             SetupEvent::ResetAll => self.reset_prefs(true, window, cx),
         }
+    }
+
+    /// The share menus show the hosts of the prefs.
+    pub(super) fn apply_links(&mut self, cx: &mut Context<Self>) {
+        let links = self.prefs.links();
+        self.stage.update(cx, |s, cx| s.set_links(links, cx));
+        cx.notify();
     }
 
     /// Sets the login entry as the prefs say, and shows a failure.

@@ -13,8 +13,6 @@ use gpui_kit::{
     AnyElement, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, Styled,
     Task, div, img, rems,
 };
-use std::sync::atomic::{AtomicBool, Ordering};
-
 use nyxov_cloud::{Expiry, ShareHost};
 use nyxov_encode::{GifOptions, VideoPlan};
 
@@ -44,29 +42,101 @@ const FORMATS: [Format; 4] = [Format::Mp4, Format::Mkv, Format::WebM, Format::Gi
 const GIF_WIDTHS: [u32; 3] = [320, 480, 640];
 const GIF_RATES: [u32; 3] = [10, 15, 25];
 
-/// A Streamable account is connected (`Prefs::streamable`).
-static STREAMABLE: AtomicBool = AtomicBool::new(false);
-
-pub fn set_streamable(on: bool) {
-    STREAMABLE.store(on, Ordering::Relaxed);
-}
-
-/// The link hosts of Save & Share, after None.
-pub fn hosts(expiry: Expiry) -> Vec<ShareHost> {
-    let mut hosts = vec![
+/// All link hosts, in the order of the menus.
+pub fn all_hosts(expiry: Expiry) -> [ShareHost; 7] {
+    [
         ShareHost::Litterbox(expiry),
         ShareHost::Catbox,
         ShareHost::Gofile,
         ShareHost::Pomf,
         ShareHost::Quax,
         ShareHost::Tmpfiles,
-    ];
-    hosts.extend(
-        STREAMABLE
-            .load(Ordering::Relaxed)
-            .then_some(ShareHost::Streamable),
-    );
-    hosts
+        ShareHost::Streamable,
+    ]
+}
+
+/// The link hosts that the user wants to see.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Links {
+    /// A bit for each one of `all_hosts`.
+    picked: u8,
+    /// A Streamable account is connected.
+    account: bool,
+}
+
+impl Default for Links {
+    /// Litterbox, Catbox and Gofile.
+    fn default() -> Self {
+        Self {
+            picked: 0b111,
+            account: false,
+        }
+    }
+}
+
+impl Links {
+    /// From `ui.toml`: the names of the hosts, or `None` for the default.
+    pub fn from_prefs(names: Option<&[String]>, account: bool) -> Self {
+        let Some(names) = names else {
+            return Self {
+                account,
+                ..Self::default()
+            };
+        };
+        let picked = (0..7)
+            .filter(|ix| names.iter().any(|n| *n == Self::id(*ix)))
+            .fold(0, |bits, ix| bits | 1 << ix);
+        Self { picked, account }
+    }
+
+    fn id(ix: usize) -> String {
+        all_hosts(Expiry::Hour1)[ix].name().to_ascii_lowercase()
+    }
+
+    /// The names for `ui.toml`.
+    pub fn names(self) -> Vec<String> {
+        (0..7).filter(|ix| self.has(*ix)).map(Self::id).collect()
+    }
+
+    pub fn has(self, ix: usize) -> bool {
+        self.picked >> ix & 1 != 0
+    }
+
+    pub fn toggled(self, ix: usize) -> Self {
+        Self {
+            picked: self.picked ^ 1 << ix,
+            ..self
+        }
+    }
+
+    pub fn has_streamable(self) -> bool {
+        self.has(6)
+    }
+
+    pub fn with_account(self, account: bool) -> Self {
+        Self { account, ..self }
+    }
+
+    /// The hosts to show.
+    pub fn hosts(self, expiry: Expiry) -> Vec<ShareHost> {
+        (all_hosts(expiry).into_iter().enumerate())
+            .filter(|(ix, _)| self.has(*ix))
+            .map(|(_, host)| host)
+            .collect()
+    }
+
+    /// The host still needs the account of the user.
+    pub fn needs_account(self, host: ShareHost) -> bool {
+        host == ShareHost::Streamable && !self.account
+    }
+
+    /// `host_note`, or what is missing.
+    pub fn note(self, host: ShareHost) -> String {
+        match self.needs_account(host) {
+            true => t("click to connect your account").to_string(),
+            false => host_note(host),
+        }
+    }
 }
 
 /// What a host takes and how long it keeps a file.
@@ -121,7 +191,8 @@ pub(super) struct ShareOpts {
     pub(super) format: Format,
     pub(super) gif: GifOptions,
     copy: bool,
-    /// Index into `hosts`; `None` is no link.
+    /// The hosts to show, and an index into them; `None` is no link.
+    pub(super) links: Links,
     host: Option<usize>,
     expiry: Expiry,
     /// Stream copy or re-encode for the current cut and format; `None`
@@ -139,6 +210,7 @@ impl Default for ShareOpts {
             format: Format::Mp4,
             gif: GifOptions::default(),
             copy: true,
+            links: Links::default(),
             host: None,
             expiry: Expiry::Hours24,
             plan: None,
@@ -149,7 +221,7 @@ impl Default for ShareOpts {
 
 impl ShareOpts {
     fn share_host(&self) -> Option<ShareHost> {
-        hosts(self.expiry).get(self.host?).copied()
+        self.links.hosts(self.expiry).get(self.host?).copied()
     }
 }
 
@@ -157,6 +229,16 @@ impl Stage {
     /// Save & Share is open.
     pub fn share_open(&self) -> bool {
         self.modal == Some(Modal::Share)
+    }
+
+    /// The link hosts of the settings changed.
+    pub fn set_links(&mut self, links: Links, cx: &mut Context<Self>) {
+        if links.picked != self.share.links.picked {
+            // The index would mean another host now.
+            self.share.host = None;
+        }
+        self.share.links = links;
+        cx.notify();
     }
 
     pub fn share_expiry(&self) -> Expiry {
@@ -255,6 +337,12 @@ impl Stage {
     /// picking one goes to Original Quality and MP4. A browser shows a GIF
     /// too, so it stays.
     fn set_host(&mut self, host: Option<usize>, cx: &mut Context<Self>) {
+        let links = self.share.links;
+        let picked = host.and_then(|ix| links.hosts(self.share.expiry).get(ix).copied());
+        if picked.is_some_and(|h| links.needs_account(h)) {
+            self.modal = None;
+            return cx.emit(StageEvent::ConnectStreamable);
+        }
         self.share.host = host;
         if host.is_some() {
             // The link goes to the clipboard: a file copy would race it.
@@ -601,7 +689,7 @@ impl Stage {
                 let block = host.and_then(|h| h.block(upload_bytes));
                 let tip = match (host, &block) {
                     (_, Some(why)) => why.clone(),
-                    (Some(h), None) => host_note(h),
+                    (Some(h), None) => opts.links.note(h),
                     (None, None) => t("No link").to_string(),
                 };
                 let (disabled, look) = (block.is_some(), *look);
@@ -636,7 +724,8 @@ impl Stage {
                         .into_any_element()
                 })
             };
-            let all = std::iter::once(None).chain(hosts(opts.expiry).into_iter().map(Some));
+            let all =
+                std::iter::once(None).chain(opts.links.hosts(opts.expiry).into_iter().map(Some));
             div()
                 .id("share-hosts")
                 .grid()
@@ -648,7 +737,8 @@ impl Stage {
                         .collect::<Vec<_>>(),
                 )
         };
-        let expiry = (opts.host == Some(0)).then(|| {
+        let temporary = matches!(opts.share_host(), Some(ShareHost::Litterbox(_)));
+        let expiry = temporary.then(|| {
             let stage = stage.clone();
             segmented(
                 "share-time",
@@ -762,13 +852,15 @@ impl Stage {
                                 cx.notify();
                             })),
                     )
-                    .child(
-                        div()
-                            .text_size(text::BODY)
-                            .text_color(look.c(|p| p.text_muted))
-                            .child(t("Upload Link:")),
-                    )
-                    .child(host_tiles)
+                    .when(!opts.links.hosts(opts.expiry).is_empty(), |el| {
+                        el.child(
+                            div()
+                                .text_size(text::BODY)
+                                .text_color(look.c(|p| p.text_muted))
+                                .child(t("Upload Link:")),
+                        )
+                        .child(host_tiles)
+                    })
                     .children(opts.share_host().map(|h| {
                         let about = div().id("host-note").child(note(host_note(h), look));
                         enter(about, ("host-note", opts.host.unwrap_or(0)), reduce)
@@ -1100,4 +1192,31 @@ fn warning(text_: impl Into<gpui_kit::SharedString>, look: &Look) -> Div {
                 .text_color(look.c(|p| p.text))
                 .child(text_.into()),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_picked_link_hosts() {
+        let names = |l: Links| -> Vec<_> {
+            l.hosts(Expiry::Hour1)
+                .into_iter()
+                .map(ShareHost::name)
+                .collect()
+        };
+        let default = Links::from_prefs(None, false);
+        assert_eq!(names(default), ["Litterbox", "Catbox", "Gofile"]);
+        let one = Links::from_prefs(Some(&["streamable".into(), "gone".into()]), false);
+        assert_eq!(names(one), ["Streamable"]);
+        assert!(one.has_streamable() && one.needs_account(ShareHost::Streamable));
+        assert!(!one.with_account(true).needs_account(ShareHost::Streamable));
+        assert!(!one.needs_account(ShareHost::Catbox));
+        assert!(names(one.toggled(6)).is_empty());
+        // `ui.toml` gives back what the user picked.
+        let more = one.toggled(4).toggled(0);
+        assert_eq!(Links::from_prefs(Some(&more.names()), false), more);
+        assert_eq!(names(more), ["Litterbox", "qu.ax", "Streamable"]);
+    }
 }

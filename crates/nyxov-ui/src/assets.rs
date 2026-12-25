@@ -236,7 +236,7 @@ mod tests {
             let bytes = Assets.load(path).unwrap().unwrap();
             assert!(bytes.starts_with(b"<svg"), "{path}");
         }
-        for host in crate::ui::hosts(nyxov_cloud::Expiry::Hour1) {
+        for host in crate::ui::all_hosts(nyxov_cloud::Expiry::Hour1) {
             let bytes = Assets.load(&host_icon(host.name())).unwrap().unwrap();
             assert!(bytes.starts_with(b"\x89PNG"), "{host:?}");
         }

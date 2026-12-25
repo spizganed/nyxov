@@ -408,6 +408,7 @@ impl Setup {
                     rows.push(self.evdev_row(look, cx));
                 }
                 rows.push(self.sound_row(look, cx));
+                rows.extend(self.link_rows(look, cx));
                 rows
             }
             Step::Updates => {

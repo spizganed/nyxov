@@ -40,8 +40,8 @@ use crate::daemon::{self, DaemonState, FooterAction, Tone};
 use crate::files;
 use crate::i18n::{self, Language, t, tf};
 use crate::library::{
-    self, Arrow, Clip, DatePreset, Filter, Format, LibraryFilters, Limit, ScanError, SortKey,
-    card_detail, card_width, detail_line, format_duration, grid_columns, grid_rows, grid_step,
+    self, Arrow, Clip, DatePreset, Filter, Format, GridFit, LibraryFilters, Limit, ScanError,
+    SortKey, card_detail, detail_line, fit_grid, format_duration, grid_rows, grid_step,
 };
 use crate::prefs::{CloseAction, Prefs};
 use crate::setup::{Category, Step};
@@ -145,6 +145,13 @@ pub struct NyxovApp {
     /// first clip of each line.
     grid_lines: Vec<Range<usize>>,
     grid_heads: Vec<u64>,
+    /// The shape of the cards, and the window that it was made for.
+    grid_fit: GridFit,
+    /// The height of a row with its gap: the page has whole rows.
+    grid_row_h: f32,
+    grid_seen: Option<(gpui_kit::Size<Pixels>, Pixels)>,
+    /// A wheel notch moves the grid: since when, from and to which row.
+    grid_scroll: Option<(Instant, f32, usize)>,
     /// The clip count and columns that `grid_lines` was built for.
     grid_key: (usize, usize),
     /// Decoded card thumbnails, capped (see `thumb_cache`).
@@ -328,6 +335,7 @@ impl NyxovApp {
                 opts.share_hosts.clone(),
             );
             stage.init_volume(opts.prefs.volume, opts.prefs.muted, cx);
+            stage.set_links(opts.prefs.links(), cx);
             stage
         });
         // The progress of a job shows on the other pages too.
@@ -371,6 +379,7 @@ impl NyxovApp {
                 StageEvent::Message { error, text } => {
                     this.show_toast(*error, text.clone(), None, cx)
                 }
+                StageEvent::ConnectStreamable => this.open_settings(Category::Clips, window, cx),
                 StageEvent::PrevClip => this.step_clip(false, cx),
                 StageEvent::NextClip => this.step_clip(true, cx),
                 StageEvent::ToggleDefaultMute(title) => {
@@ -565,7 +574,6 @@ impl NyxovApp {
                 }
             }));
         }
-        crate::ui::set_streamable(opts.prefs.streamable.is_some());
         let mut app = Self {
             prefs: opts.prefs.clone(),
             focus,
@@ -577,6 +585,10 @@ impl NyxovApp {
             grid_list: ListState::new(0, ListAlignment::Top, px(400.)),
             grid_lines: Vec::new(),
             grid_heads: Vec::new(),
+            grid_fit: crate::library::fit_grid((0.0, 0.0), 0, 1.0, 0.0, 0.0),
+            grid_row_h: 1.0,
+            grid_seen: None,
+            grid_scroll: None,
             grid_key: (0, 0),
             thumb_images: ThumbCache::new(cx),
             shown_gen: 1,

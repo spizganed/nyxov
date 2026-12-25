@@ -483,9 +483,27 @@ impl NyxovApp {
             _ => px(0.),
         };
         let avail = f32::from(window.viewport_size().width - frame - pad * 2.0);
-        let cols = grid_columns(avail, f32::from(size::CARD_MIN_W.to_pixels(rem)), gap);
+        let height = f32::from(self.grid_list.viewport_bounds().size.height);
+        let fit = fit_grid(
+            (avail, height),
+            self.shown_cache.len(),
+            f32::from(size::CARD_MIN_W.to_pixels(rem)),
+            gap,
+            // The hairlines of the card too.
+            f32::from(size::CARD_TEXT_H.to_pixels(rem) + size::HAIRLINE * 2.0),
+        );
+        // The rows read this while the list lays them out, when the list itself
+        // cannot be asked.
+        let row_h = (height / fit.rows.unwrap_or(1).max(1) as f32).max(1.0);
+        // The height of the list is known after it was drawn once.
+        let seen = (window.viewport_size(), rem);
+        if self.grid_seen != Some(seen) || height == 0.0 {
+            self.grid_seen = Some(seen);
+            cx.on_next_frame(window, |_, _, cx| cx.notify());
+        }
+        let cols = fit.cols;
         self.columns = cols;
-        let width = card_width(avail, cols, gap).floor();
+        let width = fit.card_w;
         let key = (self.shown_cache.len(), cols);
         let lines = (key != self.grid_key).then(|| grid_rows(key.0, cols));
         self.grid_key = key;
@@ -503,9 +521,11 @@ impl NyxovApp {
             if let Some(anchor) = anchor {
                 self.restore_anchor(anchor);
             }
-        } else if width != self.card_w {
+        } else if fit != self.grid_fit || row_h != self.grid_row_h {
             self.grid_list.remeasure();
         }
+        self.grid_fit = fit;
+        self.grid_row_h = row_h;
         if std::mem::take(&mut self.reveal) {
             self.reveal_selected();
         }
@@ -521,6 +541,7 @@ impl NyxovApp {
         let look = *look;
         div()
             .id("clip-grid")
+            .relative()
             .flex_1()
             .min_h_0()
             .child(
@@ -532,11 +553,82 @@ impl NyxovApp {
                 )
                 .size_full()
                 .px(pad)
-                .pt(space::XXS)
-                .pb(space::XL),
+                // A row has its gap below: with whole rows the last one ends
+                // at the edge like all others.
+                .when(fit.rows.is_none(), |el| el.pb(space::XL)),
             )
+            .when(fit.rows.is_some(), |el| {
+                // Above the list, so it gets the wheel first.
+                el.child(
+                    div()
+                        .id("grid-wheel")
+                        .absolute()
+                        .inset_0()
+                        .on_scroll(cx.listener(|this, ev: &gpui_kit::ScrollEvent, window, cx| {
+                            // A touchpad scrolls freely.
+                            let gpui_kit::ScrollDelta::Lines(lines) = ev.delta else {
+                                return;
+                            };
+                            if lines.y != 0.0 && !ev.modifiers.control {
+                                cx.stop_propagation();
+                                this.scroll_row(lines.y > 0.0, window, cx);
+                            }
+                        })),
+                )
+            })
             .test_support()
             .into_any_element()
+    }
+
+    /// The top of the view in rows.
+    fn grid_row(&self) -> f32 {
+        let top = self.grid_list.logical_scroll_top();
+        top.item_ix as f32 + f32::from(top.offset_in_item) / self.grid_row_h
+    }
+
+    /// One notch of the mouse wheel: one row, so the page keeps whole rows.
+    fn scroll_row(&mut self, up: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let last =
+            self.grid_lines.len() - self.grid_fit.rows.unwrap_or(0).min(self.grid_lines.len());
+        let now = self.grid_row();
+        // Fast notches add up.
+        let from = self.grid_scroll.map_or(now, |(_, _, to)| to as f32);
+        let to = match up {
+            true => (from - 0.01).ceil() as usize - usize::from(from > 0.01),
+            false => (from + 0.01).floor() as usize + 1,
+        };
+        let running = self.grid_scroll.is_some();
+        self.grid_scroll = Some((Instant::now(), now, to.min(last)));
+        if !running {
+            self.scroll_step(window, cx);
+        }
+    }
+
+    /// Move the grid toward the row of `scroll_row`, once for each frame.
+    fn scroll_step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((since, from, to)) = self.grid_scroll else {
+            return;
+        };
+        let time = Motion::Panel.duration(cx.reduce_motion()).as_secs_f32();
+        let t = match time > 0.0 {
+            true => (since.elapsed().as_secs_f32() / time).min(1.0),
+            false => 1.0,
+        };
+        let at = from + (to as f32 - from) * Motion::ease(t);
+        let (item_ix, part) = if t < 1.0 {
+            (at.max(0.0) as usize, at.max(0.0).fract())
+        } else {
+            self.grid_scroll = None;
+            (to, 0.0)
+        };
+        self.grid_list.scroll_to(ListOffset {
+            item_ix,
+            offset_in_item: px(part * self.grid_row_h),
+        });
+        cx.notify();
+        if self.grid_scroll.is_some() {
+            cx.on_next_frame(window, |this, window, cx| this.scroll_step(window, cx));
+        }
     }
 
     /// Row `ix` of the grid.
@@ -555,7 +647,13 @@ impl NyxovApp {
         h_flex()
             .id(("row", ix))
             .gap(px(gap))
-            .pb(px(gap))
+            // Room for the focus ring of the first row. It is a part of the
+            // gap, so all rows have the same height.
+            .pt(space::XXS)
+            .map(|el| match self.grid_fit.rows {
+                Some(_) => el.h(px(self.grid_row_h)),
+                None => el.pb(px(gap) - space::XXS.to_pixels(window.rem_size())),
+            })
             .items_start()
             .children(
                 range
@@ -600,7 +698,7 @@ impl NyxovApp {
         let meta = self.meta.get(&clip.path);
         let duration = meta.and_then(|m| m.duration);
         let thumb = meta.map(|m| m.thumb.clone());
-        let thumb_h = (width * 9.0 / 16.0).round();
+        let thumb_h = self.grid_fit.thumb_h;
         let thumb_images = self.thumb_images.clone();
         let reduce = cx.reduce_motion();
         let fade_in = self.entering.contains(&clip.path);
@@ -647,6 +745,7 @@ impl NyxovApp {
         // The buttons stay while the menu of one of them is open.
         let sharing = self.share_menu.as_ref() == Some(&clip.path);
         let share_path = clip.path.clone();
+        let links = self.prefs.links();
         let game = self.game_of(clip);
         let clip = clip.clone();
         // `pick` eases the selected look in and out.
@@ -770,6 +869,7 @@ impl NyxovApp {
                             id,
                             share_path.clone(),
                             sharing,
+                            links,
                             &app,
                             &look,
                         ))
@@ -833,7 +933,14 @@ impl NyxovApp {
                         card_thumb(thumb, &thumb_images, thumb_h, duration, favorited, &look)
                             .children(overlay),
                     )
-                    .child(div().px(space::SM).py(space::SM).min_w_0().child(title))
+                    .child(
+                        div()
+                            .px(space::SM)
+                            .py(space::SM)
+                            .min_w_0()
+                            .min_h(size::CARD_TEXT_H)
+                            .child(title),
+                    )
                     .on_click(on_click)
                     .on_hover(on_hover)
                     // Outside the window the drag becomes a file drag of the
@@ -892,6 +999,7 @@ fn quick_share_menu(
     id: u64,
     path: PathBuf,
     open: bool,
+    links: crate::ui::Links,
     app: &Entity<NyxovApp>,
     look: &Look,
 ) -> impl IntoElement {
@@ -926,7 +1034,7 @@ fn quick_share_menu(
                     app.update(cx, |this, cx| this.quick_share(&path, what, cx))
                 }
             };
-            let row = |id: &'static str, icon: Icon, label: String, about: &'static str| {
+            let row = |id: gpui_kit::ElementId, icon: AnyElement, label: String, about: String| {
                 Button::new(id)
                     .ghost()
                     .w_full()
@@ -939,7 +1047,13 @@ fn quick_share_menu(
                         h_flex()
                             .w_full()
                             .gap(space::MD)
-                            .child(icon.size(size::ICON).flex_shrink_0())
+                            .child(
+                                h_flex()
+                                    .size(size::ICON)
+                                    .flex_shrink_0()
+                                    .justify_center()
+                                    .child(icon),
+                            )
                             .child(
                                 v_flex()
                                     .min_w_0()
@@ -949,57 +1063,76 @@ fn quick_share_menu(
                             ),
                     )
             };
-            let links = crate::ui::hosts(nyxov_cloud::Expiry::Hours24)
-                .into_iter()
-                .enumerate()
-                .map(|(ix, host)| {
-                    let tip = format!("{} · {}", host.name(), crate::ui::host_note(host));
-                    Button::new(("quick-link", ix))
-                        .outline()
-                        .small()
-                        .flex_1()
-                        .px_0()
-                        .accessibility_label(host.name())
-                        .child(crate::ui::host_logo(host))
-                        .tooltip(tip)
-                        .on_click(run(Some(QuickShare::Link(ix))))
-                });
+            let hosts = links.hosts(nyxov_cloud::Expiry::Hours24);
+            let public = t("The link is public. Anyone who gets it can watch the clip.");
+            let upload = match hosts[..] {
+                [] => None,
+                // Nothing to choose: one click uploads.
+                [host] => Some(
+                    row(
+                        ("quick-link", 0usize).into(),
+                        crate::ui::host_logo(host).into_any_element(),
+                        t("Upload and copy a link").to_string(),
+                        format!("{} · {}", host.name(), links.note(host)),
+                    )
+                    .tooltip(public)
+                    .on_click(run(Some(QuickShare::Link(0))))
+                    .into_any_element(),
+                ),
+                _ => {
+                    let buttons = hosts.into_iter().enumerate().map(|(ix, host)| {
+                        let tip = format!("{} · {}", host.name(), links.note(host));
+                        Button::new(("quick-link", ix))
+                            .outline()
+                            .small()
+                            .accessibility_label(host.name())
+                            .child(crate::ui::host_logo(host))
+                            .child(host.name())
+                            .tooltip(tip)
+                            .on_click(run(Some(QuickShare::Link(ix))))
+                    });
+                    Some(
+                        v_flex()
+                            .px(space::SM)
+                            .py(space::XS)
+                            .gap(space::XS)
+                            .child(
+                                div()
+                                    .text_size(text::BODY)
+                                    .text_color(look.c(|p| p.text))
+                                    .child(t("Upload and copy a link")),
+                            )
+                            .child(h_flex().flex_wrap().gap(space::XS).children(buttons))
+                            .child(note(public, &look))
+                            .into_any_element(),
+                    )
+                }
+            };
             let menu = v_flex()
                 .id("quick-share-menu")
                 .w(size::QUICK_W)
                 .gap(space::XS)
                 .child(
                     row(
-                        "quick-discord",
-                        Icon::empty().path(crate::assets::BRAND_DISCORD),
+                        "quick-discord".into(),
+                        Icon::empty()
+                            .path(crate::assets::BRAND_DISCORD)
+                            .size(size::ICON)
+                            .into_any_element(),
                         tf("Fit into Discord ({0} MB)", &[&DISCORD_MB]),
-                        t("Copies the file, ready to paste."),
+                        t("Copies the file, ready to paste.").to_string(),
                     )
                     .on_click(run(Some(QuickShare::Discord))),
                 )
-                .child(
-                    v_flex()
-                        .px(space::SM)
-                        .py(space::XS)
-                        .gap(space::XS)
-                        .child(
-                            div()
-                                .text_size(text::BODY)
-                                .text_color(look.c(|p| p.text))
-                                .child(t("Upload and copy a link")),
-                        )
-                        .child(h_flex().gap(space::XS).children(links))
-                        .child(note(
-                            t("The link is public. Anyone who gets it can watch the clip."),
-                            &look,
-                        )),
-                )
+                .children(upload)
                 .child(
                     row(
-                        "quick-more",
-                        Icon::new(Lucide::SlidersHorizontal),
+                        "quick-more".into(),
+                        Icon::new(Lucide::SlidersHorizontal)
+                            .size(size::ICON)
+                            .into_any_element(),
                         t("More options").to_string(),
-                        t("Size, format and cuts, in the editor."),
+                        t("Size, format and cuts, in the editor.").to_string(),
                     )
                     .on_click(run(None)),
                 )

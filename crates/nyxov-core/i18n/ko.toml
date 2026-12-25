@@ -879,3 +879,6 @@
 "Streamable does not accept this e-mail or password." = "Streamable에서 이 이메일 또는 비밀번호를 받아들이지 않습니다."
 "The keyring of your system does not work: {0}" = "시스템 키링이 작동하지 않습니다: {0}"
 "Use a mouse button" = "마우스 버튼 사용"
+"click to connect your account" = "클릭하여 계정 연결"
+"Link hosts" = "링크 호스트"
+"The sites that the share button offers. With only one, it uploads right away." = "공유 버튼에 표시되는 사이트입니다. 하나만 선택하면 바로 업로드합니다."

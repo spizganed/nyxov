@@ -598,6 +598,64 @@ pub fn grid_columns(avail: f32, min_card: f32, gap: f32) -> usize {
     (((avail + gap) / (min_card + gap)).floor() as usize).max(1)
 }
 
+/// The shape of the clip grid.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GridFit {
+    pub cols: usize,
+    pub card_w: f32,
+    pub thumb_h: f32,
+    /// The full rows on one page, when they end at the edge of the window.
+    pub rows: Option<usize>,
+}
+
+/// Fits whole rows of cards into `(w, h)`: the thumbnails get a little higher
+/// or lower than 16:9, or the grid one column more or less. A card is at
+/// least `min_card` wide and has `text_h` under its thumbnail. Without a good
+/// fit, and when `count` clips need no scrolling, the thumbnails stay 16:9.
+pub fn fit_grid((w, h): (f32, f32), count: usize, min_card: f32, gap: f32, text_h: f32) -> GridFit {
+    /// How much of a picture the fit may cut off or stretch the card.
+    const SLACK: f32 = 0.16;
+    let natural = grid_columns(w, min_card, gap);
+    let shape = |cols: usize| {
+        let card_w = card_width(w, cols, gap).floor();
+        (card_w, (card_w * 9.0 / 16.0).round())
+    };
+    let (card_w, thumb_h) = shape(natural);
+    let plain = GridFit {
+        cols: natural,
+        card_w,
+        thumb_h,
+        rows: None,
+    };
+    let lines = count.div_ceil(natural) as f32;
+    if h <= 0.0 || lines * (thumb_h + text_h + gap) <= h {
+        return plain;
+    }
+    let mut best: Option<(f32, GridFit)> = None;
+    for cols in natural.saturating_sub(1).max(1)..=natural {
+        let (card_w, wide) = shape(cols);
+        let row = wide + text_h + gap;
+        for rows in [(h / row).floor(), (h / row).ceil()] {
+            if rows < 1.0 {
+                continue;
+            }
+            let thumb_h = (h / rows - gap - text_h).floor();
+            // Another column count moves all cards: only for a better fit.
+            let off = (thumb_h / wide - 1.0).abs() + if cols == natural { 0.0 } else { 0.04 };
+            if off <= SLACK && best.is_none_or(|(b, _)| off < b) {
+                let fit = GridFit {
+                    cols,
+                    card_w,
+                    thumb_h,
+                    rows: Some(rows as usize),
+                };
+                best = Some((off, fit));
+            }
+        }
+    }
+    best.map_or(plain, |(_, fit)| fit)
+}
+
 /// Width of one card when `cols` cards and their gaps fill `avail`.
 pub fn card_width(avail: f32, cols: usize, gap: f32) -> f32 {
     let cols = cols.max(1) as f32;
@@ -661,6 +719,31 @@ pub fn detail_line(clip: &Clip, duration: Option<Duration>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whole_rows_fill_the_window() {
+        let (gap, text) = (16.0, 68.0);
+        let mut fitted = 0;
+        for w in (560..3800).step_by(37) {
+            for h in (420..2000).step_by(41) {
+                let (w, h) = (w as f32, h as f32);
+                let f = fit_grid((w, h), 500, 256.0, gap, text);
+                assert!(f.card_w >= 256.0 && f.thumb_h > 0.0, "{w}x{h} {f:?}");
+                assert!(f.cols as f32 * (f.card_w + gap) - gap <= w, "{w}x{h} {f:?}");
+                let Some(rows) = f.rows else { continue };
+                fitted += 1;
+                // The last row ends at the edge, up to the rounding.
+                let used = rows as f32 * (f.thumb_h + text + gap);
+                assert!(used <= h && h - used <= rows as f32, "{w}x{h} {f:?}");
+                let shape = f.thumb_h / (f.card_w * 9.0 / 16.0);
+                assert!((0.83..1.17).contains(&shape), "{w}x{h} {f:?}");
+            }
+        }
+        assert!(fitted > 3000, "{fitted} of 3432");
+        // All clips are in view: nothing to fit.
+        assert_eq!(fit_grid((1140.0, 700.0), 5, 256.0, gap, text).rows, None);
+        assert_eq!(fit_grid((1140.0, 0.0), 500, 256.0, gap, text).rows, None);
+    }
 
     #[test]
     fn titles() {

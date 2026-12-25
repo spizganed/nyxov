@@ -1503,7 +1503,7 @@ fn save_png(rgb: &frame::Video, out: &Path) -> Result<(), MediaError> {
     let mut tmp = out.as_os_str().to_owned();
     tmp.push(format!(".{}.{n}.tmp", std::process::id()));
     let tmp = PathBuf::from(tmp);
-    // Fast deflate: a 384x216 thumbnail is small either way.
+    // Fast deflate: a thumbnail is small either way.
     let res = std::fs::File::create(&tmp)
         .map(std::io::BufWriter::new)
         .map_err(|e| e.to_string())

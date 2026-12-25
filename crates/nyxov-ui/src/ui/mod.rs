@@ -27,8 +27,8 @@ use crate::setup::Session;
 
 pub use app::{NyxovApp, Page, Screen};
 pub use setup::{Mode, Setup, SetupEvent, SetupOptions};
+pub(crate) use stage::{Links, all_hosts, host_logo};
 pub use stage::{PlayStats, Stage, StageEvent};
-pub(crate) use stage::{host_logo, host_note, hosts, set_streamable};
 
 use crate::prefs::{self, Prefs};
 use crate::tokens::{self, Look};

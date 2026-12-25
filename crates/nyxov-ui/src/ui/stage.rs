@@ -44,8 +44,8 @@ use gpui_kit::{
     WeakEntity, Window, accesskit::ActionData, canvas, div, relative, rems,
 };
 
+pub use dialogs::{Links, all_hosts, host_logo, host_note};
 use dialogs::{Modal, ShareOpts};
-pub use dialogs::{host_logo, host_note, hosts, set_streamable};
 use edits::EditState;
 use jobs::Job;
 pub use jobs::QuickShare;
@@ -144,6 +144,8 @@ pub enum StageEvent {
     NextClip,
     /// Toggle "Always mute" default for an audio track title.
     ToggleDefaultMute(String),
+    /// The user picked Streamable without an account: show its setting.
+    ConnectStreamable,
     /// Escape in the rename field.
     CancelRename,
     /// The result of a job whose clip is closed.

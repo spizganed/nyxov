@@ -10,8 +10,8 @@ use gpui_kit::{
     Resource, Window,
 };
 
-/// About 330 KB per decoded thumbnail: ~100 MB. Far above one screen.
-const CAP: usize = 300;
+/// About 920 KB per decoded thumbnail: ~100 MB. Far above one screen.
+const CAP: usize = 110;
 
 #[derive(Default)]
 pub struct ThumbCache {

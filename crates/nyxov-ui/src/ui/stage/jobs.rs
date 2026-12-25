@@ -500,8 +500,14 @@ impl Stage {
     pub fn quick_share(&mut self, path: &Path, what: QuickShare, cx: &mut Context<Self>) {
         let (copy, host) = match what {
             QuickShare::Discord => (true, None),
-            QuickShare::Link(ix) => (false, super::hosts(self.share_expiry()).get(ix).copied()),
+            QuickShare::Link(ix) => {
+                let hosts = self.share.links.hosts(self.share_expiry());
+                (false, hosts.get(ix).copied())
+            }
         };
+        if host.is_some_and(|h| self.share.links.needs_account(h)) {
+            return cx.emit(StageEvent::ConnectStreamable);
+        }
         let bytes = std::fs::metadata(path).map_or(0, |m| m.len());
         if let Some(why) = host.and_then(|h| h.block(bytes)) {
             return self.show_snack(true, why, cx);
