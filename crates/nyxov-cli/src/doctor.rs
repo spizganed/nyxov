@@ -348,6 +348,14 @@ fn collect() -> DoctorReport {
             &session,
         );
         #[cfg(target_os = "linux")]
+        if let Ok(version) = std::fs::read_to_string("/proc/driver/nvidia/version") {
+            let gpu = std::fs::read_dir("/proc/driver/nvidia/gpus")
+                .ok()
+                .and_then(|mut d| d.next()?.ok())
+                .and_then(|d| std::fs::read_to_string(d.path().join("information")).ok());
+            lines.push(nvidia_module_line(&version, &gpu.unwrap_or_default()));
+        }
+        #[cfg(target_os = "linux")]
         lines.push(format!(
             "NVIDIA P0 profile: {}",
             nyxov_core::nvidia_profile::status()
@@ -472,6 +480,22 @@ fn direct_line(
 fn read_trimmed(path: &str) -> Option<String> {
     let s = std::fs::read_to_string(path).ok()?;
     Some(s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+/// `open` or `closed` kernel module, and if the GPU runs its own firmware
+/// (GSP), from the texts of `/proc/driver/nvidia`.
+#[cfg(any(target_os = "linux", test))]
+fn nvidia_module_line(version: &str, gpu: &str) -> String {
+    let module = match version.contains("Open Kernel Module") {
+        true => "open",
+        false => "closed",
+    };
+    let gsp = gpu
+        .lines()
+        .find_map(|l| l.strip_prefix("GPU Firmware:"))
+        .map_or("unknown", str::trim);
+    let gsp = if gsp == "N/A" { "off" } else { gsp };
+    format!("NVIDIA kernel module: {module}, GPU firmware (GSP): {gsp}")
 }
 
 /// Report lines for the NVIDIA kernel module. Absent files give no lines.
@@ -2014,6 +2038,22 @@ mod tests {
     use std::os::unix::fs::symlink;
 
     #[cfg(unix)]
+    #[test]
+    fn the_nvidia_module_and_its_firmware() {
+        let open = "NVRM version: NVIDIA UNIX Open Kernel Module for x86_64  620.85.02";
+        let gpu = "Model: \t NVIDIA GeForce RTX 2060\nGPU Firmware: \t 620.85.02\n";
+        assert_eq!(
+            nvidia_module_line(open, gpu),
+            "NVIDIA kernel module: open, GPU firmware (GSP): 620.85.02"
+        );
+        let closed = "NVRM version: NVIDIA UNIX x86_64 Kernel Module  580.1";
+        assert_eq!(
+            nvidia_module_line(closed, "GPU Firmware: \t N/A\n"),
+            "NVIDIA kernel module: closed, GPU firmware (GSP): off"
+        );
+        assert!(nvidia_module_line(closed, "").ends_with("unknown"));
+    }
+
     #[test]
     fn the_test_result_tells_a_crash_from_a_failed_check() {
         let sh = |script: &str, timeout| {
