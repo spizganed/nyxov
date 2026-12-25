@@ -501,10 +501,6 @@ impl Target {
             }
             _ => return Err("a frame of another decoder".into()),
         }
-        let image = match (&self.source, frame) {
-            (Source::Drm(Some(image)), GpuFrame::Drm(f)) => Some((image, f)),
-            _ => None,
-        };
         let (device, queue, buffer, pitch) = (
             &self.context.device,
             &self.context.queue,
@@ -514,15 +510,16 @@ impl Target {
         // gpui-fast's device error handler only records errors, so catch a
         // failed copy here.
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let import = match (&self.source, frame) {
+            (Source::Drm(Some(image)), GpuFrame::Drm(f)) => {
+                image.copy(device, buffer, f, pitch).map(Some)
+            }
+            _ => Ok(None),
+        };
         let index = self
             .texture
             .render(window, |view| {
                 let mut encoder = device.create_command_encoder(&Default::default());
-                if let Some((image, f)) = image {
-                    image
-                        .copy(&mut encoder, buffer, f, pitch)
-                        .map_err(std::io::Error::other)?;
-                }
                 encoder.copy_buffer_to_texture(
                     wgpu::TexelCopyBufferInfo {
                         buffer,
@@ -539,7 +536,8 @@ impl Target {
                         depth_or_array_layers: 1,
                     },
                 );
-                Ok(queue.submit([encoder.finish()]))
+                let import = import.map_err(std::io::Error::other)?;
+                Ok(queue.submit(import.into_iter().chain([encoder.finish()])))
             })
             .map_err(|e| format!("{e:#}"));
         if let Some(e) = gpui_kit::block_on(scope.pop()) {

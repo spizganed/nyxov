@@ -277,15 +277,17 @@ impl Image {
         }
     }
 
-    /// Record the copy of the picture into `buffer`, with rows of `pitch`
-    /// bytes. A later command can read the buffer.
+    /// The copy of the picture into `buffer`, with rows of `pitch` bytes. A
+    /// later command can read the buffer. A command buffer of its own: wgpu
+    /// panics when raw commands and its own share one.
     pub(super) fn copy(
         &self,
-        encoder: &mut wgpu::CommandEncoder,
+        device: &wgpu::Device,
         buffer: &wgpu::Buffer,
         frame: &DrmFrame,
         pitch: u32,
-    ) -> Result<(), String> {
+    ) -> Result<wgpu::CommandBuffer, String> {
+        let mut encoder = device.create_command_encoder(&Default::default());
         let color = vk::ImageAspectFlags::COLOR;
         let acquire = vk::ImageMemoryBarrier::default()
             .image(self.image)
@@ -332,9 +334,10 @@ impl Image {
                 let from = vk::ImageLayout::TRANSFER_SRC_OPTIMAL;
                 d.cmd_copy_image_to_buffer(c, self.image, from, raw, &[region]);
                 d.cmd_pipeline_barrier(c, transfer, transfer, none, &[], &[written], &[]);
-                Ok(())
-            })
+                Ok::<_, String>(())
+            })?;
         }
+        Ok(encoder.finish())
     }
 }
 
