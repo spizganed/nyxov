@@ -220,7 +220,7 @@ Small clips are converted too: you get H.264 video with one sound track. The pla
 - **Other sizes:** 25, 50 or 500 MB (Nitro), or your own from 1 to 4000 MB.
 - **Formats:** MP4, MKV or WebM. A shrunk MP4 plays in Discord, browsers and phones.
 - **Replace Original** swaps the clip for the shrunk file.
-- **Prefer a link?** Upload to Litterbox, Catbox, Gofile, Pomf, qu.ax or tmpfiles.org, no account needed. Or connect your own Streamable account in Settings > Clips & Storage (the upload itself is not tested yet). Streamable has no official upload for other apps, so it can stop working at any time.
+- **Prefer a link?** Upload to Litterbox, Catbox, Gofile, Pomf, qu.ax or tmpfiles.org, no account needed. Or connect your own Streamable account in Settings > Clips & Storage (the upload itself is not tested yet). Streamable has no official upload for other apps, so it can stop working at any time. "Link hosts" on the same page sets which sites the share button offers. With only one, it uploads right away.
 
 From a terminal: `nyxov shrink clip.mkv --target 25`.
 

@@ -21,7 +21,7 @@ How Nyxov works inside, for contributors. The short version is [TECH.md](TECH.md
 - `nyxov-capture`: capture traits and the sources per OS. Linux uses the Wayland portal with PipeWire, and an X11 path. Windows uses Windows.Graphics.Capture or DXGI.
 - `nyxov-audio`: per-app audio capture, track routing and the track mixer.
 - `nyxov-encode`: hardware encoders (NVENC, VA-API, AMF, Quick Sync), the ring buffer, and the MKV and MP4 remuxer.
-- `nyxov-cloud`: opt-in link upload to a free host (Litterbox, Catbox, Gofile, Pomf, qu.ax, tmpfiles.org).
+- `nyxov-cloud`: opt-in link upload to a free host (Litterbox, Catbox, Gofile, Pomf, qu.ax, tmpfiles.org, or Streamable with an account).
 - `nyxov-daemon`: headless process. It owns capture, the buffer, hotkeys, the tray and the IPC server.
 - `nyxov-cli`: the `nyxov` command. It sends commands to the daemon over IPC. `nyxov tui` (`src/tui.rs`) is a small terminal screen on `ratatui`.
 - `nyxov-ui`: GUI on `gpui-kit` 1.0.0 (GPUI Fast). It starts on demand and exits when the window closes.
@@ -619,7 +619,7 @@ When a warning shows:
 
 - `Look` (theme, accent, icon tint and interface size) is a GPUI global. `Look::apply` also writes the gpui-kit `Theme`.
 - The UI is flat: solid surfaces, 1 px borders, no gradients or shadows. A card is `palette.panel`, one step above the page (`canvas`).
-- The accent (`ui.toml` `accent`, blue by default) fills `palette.signal`. Red is only for the logo, a full recording, errors and delete, amber for warnings and stars. `signal_text` and `on_signal` keep it readable.
+- The accent (`ui.toml` `accent`, the brand red by default) fills `palette.signal`. The logo, a full recording, errors and delete are red with every accent, warnings and stars amber. `ui.toml` `look_version` moves an old default blue to red once. `signal_text` and `on_signal` keep it readable.
 - Geist (`fonts.rs`) is the one UI font. Numbers use `fonts::tnum()`.
 - `Motion` has one role for each kind of change: `Press` (hover spring), `Panel` (a deleted card collapses), `Enter` (page, toast and new card: fade and 8 px rise), `Reveal`, `Slide`, `Pulse`, `Pop` (a new star). With reduced motion `Enter` keeps its fade and loses its rise, and the other movement roles take no time. "Reduce animations" (`reduce_motion` in `ui.toml`, off by default) turns that on; the system setting is not read.
 - Shared motion lives in `ui/widgets.rs`: `marked` (one mark that glides to the picked item of a row), `Glide` (values on their way), `Grow` (a block whose height follows its content), `enter_from` (a page or list from the side of its tab). `ui/button.rs` wraps the button of the kit and fades its colours: use it, not the one of the kit.
@@ -639,7 +639,7 @@ When a warning shows:
 `render_grid` is one scroll area.
 
 - Its lines are rows of cards in a virtual list (`grid_list`, a `ListState`), so only the lines in view render.
-- The column count comes from the window width and `size::CARD_MIN_W`; the cards fill the row. The pure grid math is in `library.rs` (`grid_columns`, `card_width`, `grid_rows`, `grid_step`).
+- The column count comes from the window width and `size::CARD_MIN_W`; the cards fill the row. The pure grid math is in `library.rs` (`fit_grid`, `grid_rows`, `grid_step`).
 - A card eases its colour and rise with `Eased` (a `Press` spring on the hover state that the app keeps).
 - A new clip fades in (`entering`), and a deleted card collapses (`leaving`, `Panel`) before its clip leaves the list.
 
@@ -737,7 +737,8 @@ The `share` module of `nyxov-cloud` sends a clip with one blocking HTTPS POST (`
 - The body is multipart, built by a pure function and streamed from the file. A reader wrapper counts the bytes for progress and stops on cancel.
 - The parser accepts only one `https://` link. A file over the host limit is refused before the request.
 - The Upload popover runs it as the upload job and copies the link to the clipboard.
-- Streamable needs the account of the user (HTTP basic) and shows only while one is connected. `nyxov-ui::secret` keeps it in the Secret Service or the Credential Manager. No other host gets the header, and the account never gets into a log. Streamable documents no upload for other apps, so this can break. A real upload is not tested yet.
+- `ui.toml` `link_hosts` holds the hosts that the share button and the Upload popover offer (Litterbox, Catbox and Gofile by default). With one host the share button uploads at once.
+- Streamable needs the account of the user (HTTP basic). Without one, its button leads to the account form in Settings. `nyxov-ui::secret` keeps it in the Secret Service or the Credential Manager. No other host gets the header, and the account never gets into a log. Streamable documents no upload for other apps, so this can break. A real upload is not tested yet.
 - `AppOptions.share_hosts` holds the API addresses, so tests use a local server.
 
 ## Packaging
