@@ -428,11 +428,14 @@ pub fn ui_language() -> Language {
 }
 
 /// The default accent of the UI (`accent` in `ui.toml`).
-pub const DEFAULT_ACCENT: &str = "#E53935";
+pub const DEFAULT_ACCENT: &str = "#38BDF8";
+
+/// The red of the logo.
+pub const BRAND_RED: u32 = 0xE53935;
 
 /// The colour to tint the monochrome app icons with (`0xRRGGBB`): the
 /// `accent` of `ui.toml` while `tint_icons` is on (the default), else `None`.
-/// A missing file or a bad value gives the default accent.
+/// The default accent, a missing file or a bad value gives the red of the logo.
 pub fn ui_icon_tint() -> Option<u32> {
     #[derive(Deserialize)]
     struct Ui {
@@ -447,7 +450,8 @@ pub fn ui_icon_tint() -> Option<u32> {
         accent
             .as_deref()
             .and_then(parse_hex_rgb)
-            .unwrap_or(0xE53935)
+            .filter(|c| Some(*c) != parse_hex_rgb(DEFAULT_ACCENT))
+            .unwrap_or(BRAND_RED)
     })
 }
 

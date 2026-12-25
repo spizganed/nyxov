@@ -972,6 +972,13 @@ pub fn fits_under(estimate: u64, mb: u32) -> bool {
     estimate <= u64::from(mb) * 1_000_000
 }
 
+/// Whether a clip of `length` needs the slow 2-pass encoder to look good at
+/// `mb` MB. With 4 Mbit/s and more the graphics card is good enough, and it
+/// is done in seconds.
+pub fn tight(length: Duration, mb: u32) -> bool {
+    f64::from(mb) * 8.0 < 4.0 * length.as_secs_f64()
+}
+
 /// The target of a clip that is small enough but must become H.264: half as
 /// big again, because HEVC and AV1 need less for the same picture.
 pub fn convert_mb(bytes: u64, max_mb: u32) -> u32 {
@@ -1035,6 +1042,8 @@ mod tests {
 
     #[test]
     fn a_converted_clip_gets_half_as_much_again() {
+        assert!(!tight(Duration::from_secs(40), DISCORD_MB));
+        assert!(tight(Duration::from_secs(41), DISCORD_MB));
         assert_eq!(convert_mb(11_000_000, DISCORD_MB), 17);
         assert_eq!(convert_mb(19_000_000, DISCORD_MB), 20);
         assert_eq!(convert_mb(1_000, DISCORD_MB), 1);

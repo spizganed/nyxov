@@ -367,7 +367,10 @@ impl NyxovApp {
         let record = Button::new("record-toggle")
             .small()
             .h(size::PILL_H)
-            .map(|b| if recording { b.primary() } else { b.outline() })
+            .map(|b| match recording {
+                true => b.primary().bg(look.rec()).text_color(look.on_rec()),
+                false => b.outline(),
+            })
             .child(if recording {
                 let elapsed = format_duration(std::time::Duration::from_secs(
                     status.recording_seconds.into(),
@@ -377,11 +380,7 @@ impl NyxovApp {
                     .gap(space::XS)
                     .items_center()
                     .text_size(text::DETAIL)
-                    .child(
-                        Icon::new(Lucide::Square)
-                            .xsmall()
-                            .text_color(look.on_accent()),
-                    )
+                    .child(Icon::new(Lucide::Square).xsmall().text_color(look.on_rec()))
                     .child(div().font_features(crate::fonts::tnum()).child(elapsed))
                     .test_support()
                     .into_any_element()
@@ -390,7 +389,7 @@ impl NyxovApp {
                     .gap(space::XS)
                     .items_center()
                     .text_size(text::DETAIL)
-                    .child(dot(look.accent()))
+                    .child(dot(look.rec()))
                     .child(t("Rec"))
                     .into_any_element()
             })

@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use super::super::direct::can_ask;
 use super::*;
 use crate::library::format_duration;
 
@@ -155,14 +156,19 @@ impl Setup {
                 t("Strongly recommended: records without the screen share dialog.").into(),
             );
         }
-        // The guide runs before the recorder can say that the helper is missing.
-        let state = match self.direct_capture {
-            DirectCapture::Off if matches!(self.mode, super::super::Mode::Wizard(_)) => {
-                DirectCapture::Portal(PortalReason::NotSetUp)
+        let guide = matches!(self.mode, super::super::Mode::Wizard(_));
+        hint.extend(match (self.direct_setup.text(), self.direct_capture) {
+            (Some(text), _) => Some(text),
+            (None, DirectCapture::Off) if can_ask() && !self.draft.direct_capture => {
+                Some(t("Turning it on asks for your password once.").into())
             }
-            state => state,
-        };
-        hint.extend(direct_text(state).map(with_program));
+            // The guide runs before the recorder can say that the helper is
+            // missing.
+            (None, DirectCapture::Off) if guide => {
+                direct_text(DirectCapture::Portal(PortalReason::NotSetUp)).map(with_program)
+            }
+            (None, state) => direct_text(state).map(with_program),
+        });
         self.clip_switch(
             "direct-capture",
             (Lucide::Zap, t("Direct capture")),

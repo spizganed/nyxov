@@ -19,7 +19,8 @@ use nyxov_kms::client::INSTALLED;
 const GROUP: &str = "nyxov";
 
 pub fn setup() -> Result<(), String> {
-    let user = sudo_user(std::env::var("SUDO_USER").ok(), "setup-direct-capture")?;
+    let user = std::env::var("SUDO_USER").ok().or_else(pkexec_user);
+    let user = sudo_user(user, "setup-direct-capture")?;
     let target = Path::new(INSTALLED);
     let folder = target.parent().expect("a full path");
     let source = std::env::current_exe()
@@ -102,6 +103,18 @@ fn require_root(what: &str) -> Result<(), String> {
 fn sudo_user(user: Option<String>, what: &str) -> Result<String, String> {
     require_root(what)?;
     normal_user(user).ok_or_else(|| "run this with sudo from your own account".into())
+}
+
+/// The user who gave the password to `pkexec`: the switch in Settings.
+fn pkexec_user() -> Option<String> {
+    let uid = std::env::var("PKEXEC_UID").ok()?.parse().ok()?;
+    // SAFETY: no other thread runs, so the static result and its name stay
+    // valid until they are copied.
+    let name = unsafe {
+        let user = libc::getpwuid(uid).as_ref()?;
+        std::ffi::CStr::from_ptr(user.pw_name)
+    };
+    name.to_str().ok().map(str::to_owned)
 }
 
 /// `user` when it is a user name and not root. It becomes an argument of

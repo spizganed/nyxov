@@ -910,11 +910,11 @@ impl Notices {
     }
 }
 
-/// Star icon for a clip's favorite state: filled with the accent when
+/// Star icon for a clip's favorite state: filled with gold when
 /// favorited, muted high-contrast outline when not.
 pub fn favorite_icon(favorited: bool, look: &Look) -> Icon {
     if favorited {
-        Icon::new(IconName::StarFill).text_color(look.accent())
+        Icon::new(IconName::StarFill).text_color(look.c(|p| p.warning))
     } else {
         Icon::new(IconName::Star).text_color(Look::mix(
             look.c(|p| p.text_muted),
@@ -958,7 +958,7 @@ pub fn clip_menu(
     // `PopupMenuItem::new` fixes the text at a small size, so each row is an
     // element: the label takes the body size and the row grows with it.
     let item =
-        |label: &'static str, icon: Icon, action: ClipAction, danger: bool, red_icon: bool| {
+        |label: &'static str, icon: Icon, action: ClipAction, danger: bool, gold_icon: bool| {
             let run = run.clone();
             PopupMenuItem::element(move |_, cx| {
                 let look = *Look::global(cx);
@@ -967,7 +967,11 @@ pub fn clip_menu(
                 } else {
                     look.c(|p| p.text)
                 };
-                let icon_color = if red_icon { look.accent() } else { color };
+                let icon_color = if gold_icon {
+                    look.c(|p| p.warning)
+                } else {
+                    color
+                };
                 h_flex()
                     .gap(space::SM)
                     .py(space::XS)

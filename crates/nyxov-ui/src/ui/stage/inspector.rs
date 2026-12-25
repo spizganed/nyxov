@@ -535,35 +535,43 @@ impl Stage {
                         look.c(|p| p.text),
                         look,
                     ))
-                    .child(pick_text(
-                        ("auto-mute-on", ix),
-                        icon_button(("auto-mute", ix))
-                            .child(Icon::new(Lucide::Pin).small())
-                            .selected(always)
-                            .toggled(always)
-                            .tooltip(if always {
-                                tf("Stop auto-muting {0} on new clips", &[&title])
-                            } else {
-                                tf("Always mute {0} by default when opening clips", &[&title])
-                            })
-                            .disabled(busy)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                let will_mute = !this.is_default_muted(&owned);
-                                if will_mute
-                                    && this
-                                        .editor
-                                        .as_ref()
-                                        .and_then(|e| e.mix.get(ix))
-                                        .is_some_and(|m| !m.muted)
-                                {
-                                    this.toggle_mute(ix, cx);
-                                }
-                                cx.emit(StageEvent::ToggleDefaultMute(owned.clone()));
-                            })),
-                        always,
-                        look.c(|p| p.text),
-                        look,
-                    )),
+                    // "Always mute" makes sense only on a muted track.
+                    .child(
+                        div()
+                            .when(!mix.muted && !always, |el| el.invisible())
+                            .child(pick_text(
+                                ("auto-mute-on", ix),
+                                icon_button(("auto-mute", ix))
+                                    .child(Icon::new(Lucide::Pin).small())
+                                    .selected(always)
+                                    .toggled(always)
+                                    .tooltip(if always {
+                                        tf("Stop auto-muting {0} on new clips", &[&title])
+                                    } else {
+                                        tf(
+                                            "Always mute {0} by default when opening clips",
+                                            &[&title],
+                                        )
+                                    })
+                                    .disabled(busy)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        let will_mute = !this.is_default_muted(&owned);
+                                        if will_mute
+                                            && this
+                                                .editor
+                                                .as_ref()
+                                                .and_then(|e| e.mix.get(ix))
+                                                .is_some_and(|m| !m.muted)
+                                        {
+                                            this.toggle_mute(ix, cx);
+                                        }
+                                        cx.emit(StageEvent::ToggleDefaultMute(owned.clone()));
+                                    })),
+                                always,
+                                look.c(|p| p.text),
+                                look,
+                            )),
+                    ),
             )
             .children(slider)
             .child(
@@ -626,8 +634,29 @@ impl Stage {
                     })
                     .test_support(),
             )
+            .child(self.discord_button(cx))
             .child(self.save_row(false, look, cx))
             .child(self.save_row(true, look, cx))
+    }
+
+    /// The way most clips go: a copy that plays in Discord, on the clipboard.
+    fn discord_button(&self, cx: &mut Context<Self>) -> Button {
+        let tip = tf(
+            "Makes a copy that plays in Discord, {0} MB at most, and puts it on the clipboard. Your edits are in it.",
+            &[&crate::edit::DISCORD_MB],
+        );
+        let block = self.shrink_block();
+        Button::new("copy-discord")
+            .primary()
+            .w_full()
+            .icon(Icon::empty().path(crate::assets::BRAND_DISCORD))
+            .label(t("Copy for Discord"))
+            .tooltip(match &block {
+                Some(why) => format!("{tip} {why}"),
+                None => tip,
+            })
+            .disabled(block.is_some())
+            .on_click(cx.listener(|this, _, _, cx| this.copy_for_discord(cx)))
     }
 
     /// One way to save and, at its right, the same with sharing: as a new
@@ -687,12 +716,14 @@ impl Stage {
             )
             .child(
                 Button::new(if replace { "share-replace" } else { "share" })
-                    .map(|b| if replace { b.outline() } else { b.primary() })
+                    .outline()
                     .flex_shrink_0()
                     .min_w(SHARE_W)
                     .rounded_l_none()
                     .icon(Icon::new(Lucide::Upload))
-                    .label(t("Share"))
+                    // One "Share" is enough: the second one is an icon.
+                    .when(!replace, |b| b.label(t("Share")))
+                    .accessibility_label(share_tip)
                     .tooltip(match share_block {
                         Some(why) => format!("{share_tip}. {why}"),
                         None => share_tip.to_string(),

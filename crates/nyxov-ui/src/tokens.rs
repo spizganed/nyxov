@@ -2,7 +2,7 @@
 //! type and durations. Screens read them from here and do not use literals.
 //!
 //! Visual identity: strictly flat. Solid surfaces, 1 px hairlines, no
-//! gradients, glows or drop shadows. The accent (`ui.toml` `accent`, Crimson
+//! gradients, glows or drop shadows. The accent (`ui.toml` `accent`, Sky
 //! by default) marks live recording, the playhead, active pills and the
 //! selected card. Emerald marks only "Recommended".
 
@@ -149,11 +149,16 @@ pub struct Palette {
     pub tick: u32,
 }
 
-/// The default accent (Crimson).
-pub const DEFAULT_ACCENT: u32 = 0xE53935;
-/// The accents of Settings: Crimson, Amber, Emerald, Cyan, Violet, Pure White.
+/// The default accent (Sky). Red is only for the logo, a running recording,
+/// errors and delete.
+pub const DEFAULT_ACCENT: u32 = 0x38BDF8;
+/// The default accent on the light theme: Sky is too bright there.
+const DEFAULT_ACCENT_LIGHT: u32 = 0x0284C7;
+/// The red of the logo and of a full recording, whatever the accent is.
+const RED: u32 = nyxov_core::i18n::BRAND_RED;
+/// The accents of Settings: Sky, Crimson, Amber, Emerald, Violet, Pure White.
 pub static ACCENTS: [&str; 6] = [
-    "#E53935", "#F59E0B", "#10B981", "#06B6D4", "#8B5CF6", "#FFFFFF",
+    "#38BDF8", "#E53935", "#F59E0B", "#10B981", "#8B5CF6", "#FFFFFF",
 ];
 const EMERALD: u32 = 0x22C55E;
 const EMERALD_HOVER: u32 = 0x16A34A;
@@ -246,16 +251,15 @@ impl Palette {
     /// Fill the accent roles from `accent` (`0xRRGGBB`).
     pub fn with_accent(mut self, accent: u32) -> Self {
         // White on Light: sliders and selected rows would not show.
+        let light = luminance(self.panel) > 0.5;
         let accent = if contrast(accent, self.panel) < 1.3 {
             self.text
+        } else if light && accent == DEFAULT_ACCENT {
+            DEFAULT_ACCENT_LIGHT
         } else {
             accent
         };
-        let tint = if luminance(self.panel) > 0.5 {
-            0.10
-        } else {
-            0.18
-        };
+        let tint = if light { 0.10 } else { 0.14 };
         self.signal = accent;
         self.selected = mix_rgb(self.panel, accent, tint);
         let surfaces = [
@@ -648,6 +652,8 @@ pub struct Look {
     pub scale: UiScale,
     /// Tint the monochrome app icons (the `R` mark) with the accent.
     pub tint_icons: bool,
+    /// The user picked no accent of their own.
+    default_accent: bool,
     pub palette: Palette,
 }
 
@@ -660,6 +666,7 @@ impl Look {
             theme,
             scale,
             tint_icons,
+            default_accent: accent == DEFAULT_ACCENT,
             palette: theme.palette().with_accent(accent),
         }
     }
@@ -682,14 +689,24 @@ impl Look {
         self.c(|p| p.on_signal)
     }
 
-    /// The colour of the monochrome `R` mark: the accent, or the default
-    /// red when icon tint is off.
+    /// The colour of the monochrome logo: red, or the accent that the user
+    /// picked while icon tint is on.
     pub fn logo(&self) -> Hsla {
-        if self.tint_icons {
+        if self.tint_icons && !self.default_accent {
             self.accent()
         } else {
-            color(DEFAULT_ACCENT)
+            color(RED)
         }
+    }
+
+    /// The red of a full recording.
+    pub fn rec(&self) -> Hsla {
+        color(RED)
+    }
+
+    /// Text and icons on [`Look::rec`].
+    pub fn on_rec(&self) -> Hsla {
+        color(on_accent(RED))
     }
 
     /// `base` with the colour of `over` mixed in by `amount` (0 to 1).

@@ -27,6 +27,9 @@ impl Setup {
         let switch = switch(id, title, on).on_click(cx.listener(move |this, on: &bool, _, cx| {
             let on = *on;
             this.edit(cx, |c| *get(c) = on);
+            if on && id == "direct-capture" {
+                this.set_up_direct(cx);
+            }
         }));
         let revert = self.with_revert(
             switch,

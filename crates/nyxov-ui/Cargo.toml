@@ -40,6 +40,7 @@ trash.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui-kit = { version = "=1.0.0", default-features = false, features = ["x11"] }
+nyxov-kms = { workspace = true }
 # The file manager call (ShowItems). The same major version that GPUI uses.
 zbus = "5"
 pipewire = { version = "0.10", features = ["v0_3_65"] }

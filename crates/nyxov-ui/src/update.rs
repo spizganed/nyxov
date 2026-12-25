@@ -227,6 +227,11 @@ impl InstallKind {
         let distro = *DISTRO.get_or_init(|| {
             distro(&std::fs::read_to_string("/etc/os-release").unwrap_or_default())
         });
+        // The package of our pacman repository has its own FFmpeg there. The
+        // one that `makepkg` builds uses the FFmpeg of Arch.
+        if distro == Distro::Arch && Path::new("/usr/lib/nyxov").is_dir() {
+            return Some("sudo pacman -Syu".into());
+        }
         update_command(distro, release)
     }
 

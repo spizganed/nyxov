@@ -5,6 +5,7 @@
 //! The rules are pure functions in `crate::setup`.
 
 mod apps;
+mod direct;
 mod fields;
 mod keys;
 mod reports;
@@ -35,6 +36,8 @@ use nyxov_core::gpu::PciGpu;
 use nyxov_core::hotkey::Hotkey;
 use nyxov_core::ipc::{self, DaemonInfo, DirectCapture, HotkeyBackend};
 use nyxov_core::{CaptureMode, Config, ContainerKind, CueSound};
+
+use direct::DirectSetup;
 
 use super::widgets::{
     Notices, Segment, dialog_first, error_line, keycap, modal, note, segmented, setting_block,
@@ -497,6 +500,8 @@ pub struct Setup {
     #[cfg_attr(windows, allow(dead_code))]
     uninstall_error: Option<String>,
     save_error: Option<String>,
+    /// The helper of direct capture, while the user sets it up here.
+    direct_setup: DirectSetup,
     /// Counter that keys the reveal of the step or category body.
     page_seq: usize,
     /// The wizard went to an earlier step: its card slides in from the left.
@@ -627,6 +632,7 @@ impl Setup {
             cleanup_task: None,
             uninstall_error: None,
             save_error: None,
+            direct_setup: DirectSetup::default(),
             page_seq: 0,
             page_back: false,
             detect_look,

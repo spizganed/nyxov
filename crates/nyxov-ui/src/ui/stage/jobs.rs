@@ -441,11 +441,11 @@ impl Stage {
                 .spawn(async move {
                     let bytes = std::fs::metadata(&read).map_or(0, |m| m.len());
                     let plays = crate::media::plays_everywhere(&read);
-                    crate::media::clip_facts(&read).map(|f| (f.audio, bytes, plays))
+                    crate::media::clip_facts(&read).map(|f| (f.audio, f.duration, bytes, plays))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                let (audio, bytes, plays) = match facts {
+                let (audio, length, bytes, plays) = match facts {
                     Ok(facts) => facts,
                     Err(e) => return this.show_snack(true, tf("Share failed. {0}", &[&e.0]), cx),
                 };
@@ -474,7 +474,10 @@ impl Stage {
                             return this.show_snack(true, why.into(), cx);
                         }
                         // There is room enough for the fast encoder.
-                        let mut edit = edit::shrink_edit(&opts, this.two_pass && !fits);
+                        // Save & Share does what the user picked there.
+                        let slow = !defaults || edit::tight(length, mb);
+                        let two_pass = this.two_pass && !fits && slow;
+                        let mut edit = edit::shrink_edit(&opts, two_pass);
                         edit.format = how.format.shrink();
                         let mb = if fits {
                             edit::convert_mb(bytes, mb)
@@ -591,6 +594,33 @@ impl Stage {
     /// Send a Shrink job for the open clip to the daemon.
     pub fn start_shrink(&mut self, target_mb: u32, cx: &mut Context<Self>) {
         self.start_shrink_with(target_mb, Then::default(), cx);
+    }
+
+    /// Shrink the clip as it is now, with its edits, and copy it for Discord.
+    pub(super) fn copy_for_discord(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.clip.as_ref().map(|c| c.path.clone()) else {
+            return;
+        };
+        if self.shrink_block().is_some() {
+            return;
+        }
+        if !self.has_edits() {
+            return self.quick_share(&path, QuickShare::Discord, cx);
+        }
+        let bytes = self.editor.as_ref().and_then(super::Editor::estimate);
+        let fits = bytes.filter(|b| edit::fits_under(*b, DISCORD_MB));
+        let mut edit = self.shrink_edit();
+        edit.format = Format::Mp4.shrink();
+        let length = (self.editor.as_ref())
+            .and_then(|e| e.trim.as_ref())
+            .map_or(Duration::ZERO, edit::Trim::length);
+        edit.high_efficiency &= fits.is_none() && edit::tight(length, DISCORD_MB);
+        let mb = fits.map_or(DISCORD_MB, |b| edit::convert_mb(b, DISCORD_MB));
+        let then = Then {
+            copy: true,
+            ..Then::default()
+        };
+        self.shrink_file(path, mb, edit, then, cx);
     }
 
     /// The target and the edit of the running Shrink job.

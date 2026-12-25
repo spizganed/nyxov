@@ -97,7 +97,7 @@ impl Setup {
             let value = self.accent.clone();
             let input = cx.new(|cx| {
                 InputState::new(window, cx)
-                    .placeholder("#E53935")
+                    .placeholder(nyxov_core::i18n::DEFAULT_ACCENT)
                     .default_value(value)
             });
             self._subs

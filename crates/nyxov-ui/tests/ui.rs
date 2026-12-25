@@ -743,6 +743,7 @@ async fn the_editor_bar_shows_every_clip_action(cx: &mut TestAppContext) {
             "rename-clip",
             "show-clip",
             "delete-clip",
+            "copy-discord",
             "save",
             "save-replace",
             "share",
@@ -5188,7 +5189,7 @@ async fn interface_size_scales_the_window_at_once(cx: &mut TestAppContext) {
     // An accent preset applies at once; no save bar on App & Appearance.
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        window.click(("accent", 2usize), cx);
+        window.click(("accent", 3usize), cx);
         window.render_frame(cx);
         assert!(window.try_find("settings-footer").is_none());
     })
@@ -5380,7 +5381,13 @@ async fn the_smallest_window_keeps_every_control_in_reach(cx: &mut TestAppContex
             // Save & Share stays in view; the tools scroll into it.
             inside(
                 window,
-                &["save", "save-replace", "share", "share-replace"],
+                &[
+                    "copy-discord",
+                    "save",
+                    "save-replace",
+                    "share",
+                    "share-replace",
+                ],
                 WINDOW_MIN_W,
             );
             window.scroll(

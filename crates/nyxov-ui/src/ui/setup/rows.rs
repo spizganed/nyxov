@@ -307,7 +307,10 @@ impl Setup {
                     .and_then(|i| i.active.as_ref())
                     .or(report.recommended.as_ref());
                 let encoder = setup::encoder_label(report.vendor, self.draft.encode.software);
-                let line = [encoder, report.gpu.as_deref().unwrap_or_default()]
+                // The id of the card helps in Settings, not in the guide.
+                let guide = matches!(self.mode, super::Mode::Wizard(_));
+                let gpu = report.gpu.as_deref().filter(|_| !guide);
+                let line = [encoder, gpu.unwrap_or_default()]
                     .into_iter()
                     .filter(|s| !s.is_empty())
                     .collect::<Vec<_>>()
