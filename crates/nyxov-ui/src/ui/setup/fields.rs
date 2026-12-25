@@ -143,6 +143,27 @@ impl Setup {
                 }));
             self.inputs.dir = Some(input);
         }
+        if self.inputs.phrase.is_none() {
+            let value = self.draft.voice_phrase.clone();
+            let input = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(Config::default().voice_phrase)
+                    .default_value(value)
+            });
+            self._subs
+                .push(cx.subscribe(&input, |this, input, ev: &InputEvent, cx| {
+                    if let InputEvent::Change = ev {
+                        let text = input.read(cx).value().trim().to_string();
+                        this.edit(cx, |c| {
+                            c.voice_phrase = match text.is_empty() {
+                                true => Config::default().voice_phrase,
+                                false => text,
+                            }
+                        });
+                    }
+                }));
+            self.inputs.phrase = Some(input);
+        }
         if self.inputs.debug_text.is_empty() {
             for key in DEBUG_TEXT {
                 let value = debug_text(&mut self.draft.debug, key)
@@ -255,6 +276,10 @@ impl Setup {
             if let Some(dir) = &self.inputs.dir {
                 let value = self.draft.save_dir.display().to_string();
                 dir.update(cx, |s, cx| s.set_value(value, window, cx));
+            }
+            if let Some(phrase) = &self.inputs.phrase {
+                let value = self.draft.voice_phrase.clone();
+                phrase.update(cx, |s, cx| s.set_value(value, window, cx));
             }
             if let Some(slider) = &self.inputs.cue_volume {
                 let volume = f32::from(self.draft.cue_volume);

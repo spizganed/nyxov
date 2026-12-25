@@ -34,5 +34,6 @@ pub mod video_gpu;
 #[cfg(target_os = "windows")]
 #[path = "video_gpu_win.rs"]
 pub mod video_gpu;
+mod voice;
 
 pub use ui::{AppOptions, NyxovApp, run, startup_mark};

@@ -187,6 +187,81 @@ impl Setup {
         .into_any_element()
     }
 
+    /// "Jarvis, clip that". Nothing where it cannot work.
+    pub(in crate::ui::setup) fn voice_rows(
+        &self,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        if !crate::voice::offered() {
+            return Vec::new();
+        }
+        let on = self.draft.voice_save;
+        let about = tf(
+            "Say \"Jarvis, clip that\", or your own English words, and Nyxov saves a clip. It listens on this PC only, nothing is sent anywhere. The first time it downloads {0} MB. While on, it needs about 200 MB of memory.",
+            &[&crate::voice::DOWNLOAD_MB],
+        );
+        let hint = if self.voice_busy {
+            Some(t("Downloading the speech recognition"))
+        } else {
+            (!self.draft.record_mic).then(|| t("Needs \"Record microphone\"."))
+        };
+        let below = v_flex()
+            .w_full()
+            .gap(space::XS)
+            .children(hint.map(|h| note(h, look)))
+            .children((self.inputs.phrase.as_ref().filter(|_| on)).map(Input::new))
+            .children(
+                (self.voice_error.as_ref()).map(|e| error_line("voice-error", e.clone(), look)),
+            );
+        let row = setting_row(
+            (Lucide::AudioLines, t("Save by voice")),
+            Some(about.into()),
+            self.with_revert(
+                switch("voice-save", t("Save by voice"), on)
+                    .on_click(cx.listener(|this, on: &bool, _, cx| this.set_voice(*on, cx))),
+                "voice-save",
+                on,
+                |this, cx| this.set_voice(false, cx),
+                cx,
+            ),
+            look,
+        );
+        let mut rows = vec![row.into_any_element()];
+        if hint.is_some() || on || self.voice_error.is_some() {
+            rows.push(below.into_any_element());
+        }
+        rows
+    }
+
+    /// Turn it on when the speech recognition is there: the first time it
+    /// comes from the net.
+    fn set_voice(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.voice_error = None;
+        if on && (self.voice_busy || !self.draft.record_mic) {
+            return;
+        }
+        if !on || crate::voice::installed() {
+            return self.edit(cx, |c| c.voice_save = on);
+        }
+        self.voice_busy = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let done = (cx.background_executor())
+                .spawn(async { crate::voice::install() })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.voice_busy = false;
+                match done {
+                    Ok(()) => this.edit(cx, |c| c.voice_save = true),
+                    Err(e) => this.voice_error = Some(e),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(in crate::ui::setup) fn mic_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let control: AnyElement = match &self.sources {
             Sources::Loading => h_flex()

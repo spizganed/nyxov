@@ -2166,6 +2166,21 @@ pub fn run(listener: &IpcListener, daemon: &Arc<Daemon>, desktop: bool) {
         let toggle_buffer = action("nyxov-hotkey-buffer", Daemon::pause_key);
         let toggle_recording = action("nyxov-hotkey-record", Daemon::record_key);
         let marker = action("nyxov-hotkey-marker", Daemon::marker_key);
+        if daemon.config.voice_save {
+            let (save, d) = (Arc::clone(&save), Arc::clone(daemon));
+            nyxov_audio::voice::start(
+                &nyxov_core::config::voice_dir(),
+                &daemon.config.voice_phrase,
+                move || {
+                    log::info!("voice: heard the phrase");
+                    save();
+                },
+                move |e| {
+                    log::warn!("voice: {e}");
+                    d.warn(true, move || (t("Save by voice does not work"), e));
+                },
+            );
+        }
         let keys = &daemon.config.hotkey;
         hotkey::start(
             vec![

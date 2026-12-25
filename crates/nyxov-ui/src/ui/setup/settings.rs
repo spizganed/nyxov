@@ -312,7 +312,10 @@ impl Setup {
                         self.record_mic_row(look, cx),
                         self.mic_noise_suppression_row(look, cx),
                         self.mic_row(look, cx),
-                    ],
+                    ]
+                    .into_iter()
+                    .chain(self.voice_rows(look, cx))
+                    .collect(),
                     look,
                 ),
                 card(

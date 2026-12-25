@@ -35,6 +35,8 @@ async-channel = "2"
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 ring = "0.17"
+# Unpacks the speech recognition (`voice`).
+zip = { version = "6", default-features = false, features = ["deflate-flate2"] }
 # Move a clip to the Trash and bring it back (freedesktop Trash spec).
 trash.workspace = true
 

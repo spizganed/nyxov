@@ -616,7 +616,7 @@ pub fn check(api: &str, current: &str) -> Result<Option<Release>, String> {
 }
 
 /// Download `url` into `dest` and return the SHA-256 of the bytes.
-fn download(url: &str, dest: &Path) -> Result<String, String> {
+pub(crate) fn download(url: &str, dest: &Path) -> Result<String, String> {
     let mut body = get(url, MAX_DOWNLOAD)?;
     let io = |e: std::io::Error| tf("Cannot write {0}: {1}", &[&dest.display(), &e]);
     let mut file = File::create(dest).map_err(io)?;

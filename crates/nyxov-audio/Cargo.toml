@@ -11,6 +11,7 @@ description = "Nyxov audio: PipeWire per-app capture, track routing and the trac
 [dependencies]
 serde = { workspace = true }
 serde_json = "1"
+libloading = "0.8"
 log = "0.4"
 nnnoiseless = { version = "0.5", default-features = false }
 nyxov-core = { workspace = true }

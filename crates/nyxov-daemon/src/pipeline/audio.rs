@@ -202,6 +202,9 @@ pub(super) fn audio_loop(
             {
                 d.process(&mut c.samples);
             }
+            if c.track == Track::Mic {
+                nyxov_audio::voice::feed(&c.samples);
+            }
             mixer.push(c.node_id, c.track, c.pts_ns, &c.samples);
         }
         for block in mixer.pop_ready(nyxov_audio::monotonic_ns()) {

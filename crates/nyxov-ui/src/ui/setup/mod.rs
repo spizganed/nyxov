@@ -417,6 +417,8 @@ struct Inputs {
     /// The `#RRGGBB` field of the accent.
     accent: Option<Entity<InputState>>,
     dir: Option<Entity<InputState>>,
+    /// The phrase of "Save by voice".
+    phrase: Option<Entity<InputState>>,
     /// User name and password of Streamable.
     streamable: Option<[Entity<InputState>; 2]>,
     cue_volume: Option<Entity<SliderState>>,
@@ -462,6 +464,9 @@ pub struct Setup {
     links: crate::ui::Links,
     streamable_busy: bool,
     streamable_error: Option<String>,
+    /// The download for "Save by voice" runs, and why it failed.
+    voice_busy: bool,
+    voice_error: Option<String>,
     notices: Notices,
     gpu: Gpu,
     /// The GPUs of this PC, for the GPU selector.
@@ -605,6 +610,8 @@ impl Setup {
             links: opts.links,
             streamable_busy: false,
             streamable_error: None,
+            voice_busy: false,
+            voice_error: None,
             notices: Notices::new(opts.hidden_notices.clone()),
             gpu,
             gpus: Vec::new(),

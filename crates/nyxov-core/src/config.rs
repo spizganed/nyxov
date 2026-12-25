@@ -383,6 +383,10 @@ pub struct Config {
     pub record_mic: bool,
     /// Suppress background noise on the microphone (RNNoise).
     pub mic_noise_suppression: bool,
+    /// Save a clip when the user says `voice_phrase` (off by default).
+    pub voice_save: bool,
+    /// English words for `voice_save`.
+    pub voice_phrase: String,
     /// App names/binaries excluded from audio capture ("Never record").
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub audio_exclude: Vec<String>,
@@ -498,6 +502,8 @@ impl Default for Config {
             audio_split: true,
             record_mic: true,
             mic_noise_suppression: false,
+            voice_save: false,
+            voice_phrase: "Jarvis, clip that".into(),
             audio_exclude: Vec::new(),
             hotkey: HotkeyConfig::default(),
             save_cue: true,
@@ -774,6 +780,8 @@ fn known_keys(table: &str) -> &'static [&'static str] {
             "audio_split",
             "record_mic",
             "mic_noise_suppression",
+            "voice_save",
+            "voice_phrase",
             "audio_exclude",
             "hotkey",
             "save_cue",
@@ -945,6 +953,11 @@ pub fn state_dir() -> PathBuf {
         .or_else(|| home_dir().map(|h| h.join(".local").join("state")))
         .unwrap_or_else(std::env::temp_dir);
     base.join("nyxov")
+}
+
+/// The speech recognition that Settings downloads for `voice_save`.
+pub fn voice_dir() -> PathBuf {
+    state_dir().join("voice")
 }
 
 /// The default clip folder: `Nyxov` in the Videos folder. On Windows that
@@ -1526,6 +1539,8 @@ mod tests {
             audio_split: false,
             record_mic: false,
             mic_noise_suppression: true,
+            voice_save: true,
+            voice_phrase: "Nyxov, save".into(),
             audio_exclude: vec!["spotify".into()],
             hotkey: HotkeyConfig {
                 save_clip: "Ctrl+Shift+S".into(),

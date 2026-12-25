@@ -15,6 +15,7 @@ pub mod mixer;
 #[cfg(any(target_os = "windows", test))]
 mod proc_tree;
 pub mod rules;
+pub mod voice;
 #[cfg(target_os = "windows")]
 pub mod win_wasapi;
 
