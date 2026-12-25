@@ -155,6 +155,9 @@ struct Flags {
     stop: AtomicBool,
     /// A thread stopped by itself (capture or encoder error, panic).
     failed: AtomicBool,
+    /// Counts the rounds of the video thread. It never waits longer than
+    /// 200 ms, so a count that stands still is a call that hangs.
+    beat: AtomicU64,
     /// The user stopped the screen share. A new start would ask again.
     share_ended: AtomicBool,
     /// The audio capture does not start, or ends again and again.
@@ -168,6 +171,34 @@ struct Flags {
     pacer_late: AtomicU64,
     import_fail: AtomicU64,
     encoder_err: AtomicU64,
+}
+
+/// The video thread hangs when its count stands still this long. A GPU driver
+/// that starts again needs some seconds.
+const HANG_AFTER: Duration = Duration::from_secs(30);
+
+/// Finds a count that stands still.
+#[derive(Debug, Default)]
+struct Stall {
+    beat: u64,
+    last: Option<Instant>,
+    still: Duration,
+}
+
+impl Stall {
+    /// `true` once `beat` stood still for [`HANG_AFTER`]. A long time between
+    /// two calls counts as one second only: the PC slept.
+    fn check(&mut self, beat: u64, now: Instant) -> bool {
+        let passed = self.last.map_or(Duration::ZERO, |l| now - l);
+        self.last = Some(now);
+        if beat != self.beat {
+            self.beat = beat;
+            self.still = Duration::ZERO;
+        } else {
+            self.still += passed.min(Duration::from_secs(1));
+        }
+        self.still >= HANG_AFTER
+    }
 }
 
 /// Held by each pipeline thread. When the thread ends before the stop,
@@ -235,6 +266,7 @@ pub struct Pipeline {
     flags: Arc<Flags>,
     capture: Option<Arc<Mutex<CaptureSource>>>,
     threads: Vec<Worker>,
+    stall: Mutex<Stall>,
 }
 
 impl Pipeline {
@@ -271,6 +303,7 @@ impl Pipeline {
             flags: Arc::clone(&flags),
             capture: None,
             threads: Vec::new(),
+            stall: Mutex::default(),
         };
 
         let (frame_tx, frame_rx) = crossbeam_channel::bounded(VIDEO_QUEUE);
@@ -371,6 +404,13 @@ impl Pipeline {
         &self.handle
     }
 
+    /// True when the video thread hangs in a call, most likely of the GPU
+    /// driver. Ask about every half second.
+    pub fn hangs(&self) -> bool {
+        let beat = self.flags.beat.load(Ordering::Relaxed);
+        lock(&self.stall).check(beat, Instant::now())
+    }
+
     /// True when a thread stopped by itself. The owner restarts it.
     pub fn failed(&self) -> bool {
         self.flags.failed.load(Ordering::Relaxed)
@@ -459,6 +499,19 @@ mod tests {
             .filter(|p| p.stream_index == stream)
             .map(|p| p.pts)
             .collect()
+    }
+
+    #[test]
+    fn a_count_that_stands_still_is_a_hang_but_sleep_is_not() {
+        let mut stall = Stall::default();
+        let start = Instant::now();
+        let at = |s: u64| start + Duration::from_millis(s * 500);
+        assert!((0..200).all(|i| !stall.check(i + 1, at(i))), "it moves");
+        // The PC slept for an hour.
+        assert!(!stall.check(200, at(7400)));
+        assert!((1..58).all(|i| !stall.check(200, at(7400 + i))));
+        assert!((58..62).any(|i| stall.check(200, at(7400 + i))));
+        assert!(!stall.check(201, at(7500)), "it goes on");
     }
 
     #[test]

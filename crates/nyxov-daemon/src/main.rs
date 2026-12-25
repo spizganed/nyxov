@@ -260,15 +260,7 @@ fn main() -> ExitCode {
     if daemon.restart_requested() {
         #[cfg(unix)]
         {
-            // Same PID, so a service manager keeps supervising the daemon.
-            // Prefer the on-disk binary so a self-update runs the new version.
-            use std::os::unix::process::CommandExt;
-            let mut args = std::env::args_os();
-            let mut cmd = std::process::Command::new(nyxov_daemon::self_exe());
-            if let Some(arg0) = args.next() {
-                cmd.arg0(arg0);
-            }
-            let e = cmd.args(args).exec();
+            let e = nyxov_daemon::exec_again();
             log::error!("restart: cannot start again: {e}");
             return ExitCode::FAILURE;
         }

@@ -595,6 +595,7 @@ pub(super) fn video_loop(
     let mut last_trim = Instant::now();
     let (mut logged_drops, mut last_drop_log) = ([0; 6], Instant::now());
     while !flags.stop.load(Ordering::Relaxed) {
+        flags.beat.fetch_add(1, Ordering::Relaxed);
         if last_trim.elapsed() >= TRIM_PERIOD {
             trim_heap();
             last_trim = Instant::now();

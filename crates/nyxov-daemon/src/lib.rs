@@ -93,6 +93,36 @@ pub fn resolve_exe(exe: Option<&Path>) -> PathBuf {
     PathBuf::from(SELF_EXE)
 }
 
+/// Starts this program again in place of this process, also with threads that
+/// hang. It returns only when that fails.
+#[cfg(unix)]
+pub fn exec_again() -> std::io::Error {
+    // Same PID, so a service manager keeps supervising the daemon. Prefer the
+    // on-disk binary so a self-update runs the new version.
+    use std::os::unix::process::CommandExt;
+    let mut args = std::env::args_os();
+    let mut cmd = std::process::Command::new(self_exe());
+    if let Some(arg0) = args.next() {
+        cmd.arg0(arg0);
+    }
+    cmd.args(args).exec()
+}
+
+/// After a hang. The end of the process also ends its hanging threads.
+fn start_again() -> ! {
+    #[cfg(unix)]
+    log::error!("restart: cannot start again: {}", exec_again());
+    // It waits until this process is gone.
+    #[cfg(windows)]
+    if let Err(e) = std::process::Command::new(self_exe())
+        .arg("--after-crash")
+        .spawn()
+    {
+        log::error!("restart: cannot start again: {e}");
+    }
+    std::process::abort()
+}
+
 /// The daemon binary on disk, or [`SELF_EXE`] when missing.
 pub fn self_exe() -> PathBuf {
     #[cfg(unix)]
@@ -848,6 +878,12 @@ impl Daemon {
                 let body = t("The screen share was cancelled. Start recording to pick a screen.");
                 (t("Capture stopped"), body.into())
             });
+        }
+        // A thread that is stuck in the GPU driver cannot be stopped, and it is
+        // not safe next to a new pipeline. The replay is older than the hang.
+        if g.pipeline.as_ref().is_some_and(Pipeline::hangs) {
+            log::error!("video: the thread hangs (GPU driver?); the recorder starts again");
+            start_again();
         }
         if g.pipeline.as_ref().is_some_and(Pipeline::failed) {
             let p = g.pipeline.take().expect("pipeline");
