@@ -234,6 +234,17 @@ jobs:
           if (-not (Test-Path $installer)) {
             throw "Expected installer not found: $installer"
           }
+      # Not a file of the release: the owner uploads it in Partner Center.
+      - name: Package for the Microsoft Store
+        if: ${{ !contains(env.REF, '-') }}
+        shell: pwsh
+        run: tools\msix.ps1 ($env:REF -replace '^v', '') dist\windows store
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !contains(env.REF, '-') }}
+        with:
+          name: store-package
+          path: store/*.msix
+          if-no-files-found: error
       - name: Package portable zip
         shell: pwsh
         run: |
