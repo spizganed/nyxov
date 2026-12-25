@@ -1,6 +1,8 @@
 //! The library page: the grid, its cards, the selection and the keyboard steps.
 
 use super::*;
+use crate::setup::Session;
+use gpui_kit::{ExternalDragPayload, FileDragPaths};
 
 /// Thickness of the edge of a picked clip, over its hairline.
 const PICK_EDGE: Pixels = px(3.);
@@ -69,6 +71,20 @@ impl NyxovApp {
             .collect();
         self.set_picked(all);
         cx.notify();
+    }
+
+    /// The files that a drag of the card `path` takes along: the whole
+    /// multi-selection when the card is part of it, in the order of the grid.
+    pub fn dragged_files(&self, path: &Path) -> Vec<PathBuf> {
+        if !self.picked.contains(path) {
+            return vec![path.to_path_buf()];
+        }
+        self.shown_cache
+            .iter()
+            .map(|&ix| &self.clips[ix].path)
+            .filter(|p| self.picked.contains(*p))
+            .cloned()
+            .collect()
     }
 
     /// The card rows of the grid, as ranges of the shown list.
@@ -623,6 +639,10 @@ impl NyxovApp {
         let on_hover = cx.listener(move |this, hovered: &bool, _, cx| {
             this.set_hover(Hover::Card(id), *hovered, cx)
         });
+        // gpui starts no file drag on X11. In the title field a drag selects
+        // text.
+        let can_drag =
+            (cfg!(windows) || self.opts.session == Session::Wayland) && renaming.is_none();
         let app = cx.entity();
         // The buttons stay while the menu of one of them is open.
         let sharing = self.share_menu.as_ref() == Some(&clip.path);
@@ -816,6 +836,27 @@ impl NyxovApp {
                     .child(div().px(space::SM).py(space::SM).min_w_0().child(title))
                     .on_click(on_click)
                     .on_hover(on_hover)
+                    // Outside the window the drag becomes a file drag of the
+                    // system.
+                    .when(can_drag, |el| {
+                        let (label, files) = (app.clone(), app.clone());
+                        let title = SharedString::from(&clip.title);
+                        el.on_drag(clip.path.clone(), move |path, offset, _, cx| {
+                            let text = match label.read(cx).dragged_files(path).len() {
+                                0 | 1 => title.clone(),
+                                n => tf("{0} selected", &[&n]).into(),
+                            };
+                            cx.new(|_| DragLabel { text, offset })
+                        })
+                        .external_drag_payload(
+                            move |path: &PathBuf, _, cx| {
+                                let files = files.read(cx).dragged_files(path);
+                                Some(ExternalDragPayload::Files(FileDragPaths::new(
+                                    files.into_iter().map(|file| (file, false)),
+                                )))
+                            },
+                        )
+                    })
                     .test_support()
                     .context_menu(move |menu, _, _| {
                         let (app, path) = (app.clone(), menu_path.clone());
@@ -965,6 +1006,35 @@ fn quick_share_menu(
                 .test_support();
             enter(menu, "quick-share-in", cx.reduce_motion())
         })
+}
+
+/// The label at the pointer while a card is dragged inside the window.
+struct DragLabel {
+    text: SharedString,
+    /// The pointer in the card: gpui draws the label from the card's corner.
+    offset: gpui_kit::Point<Pixels>,
+}
+
+impl Render for DragLabel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = *Look::global(cx);
+        div()
+            .pl(self.offset.x + px(12.))
+            .pt(self.offset.y + px(12.))
+            .child(
+                div()
+                    .px(space::SM)
+                    .py(space::XS)
+                    .rounded(size::RADIUS)
+                    .border_1()
+                    .border_color(look.accent())
+                    .bg(look.c(|p| p.panel))
+                    .font_family(crate::fonts::FAMILY)
+                    .text_size(text::DETAIL)
+                    .text_color(look.c(|p| p.text))
+                    .child(self.text.clone()),
+            )
+    }
 }
 
 /// The thumbnail of a card: 16:9, with the length in a badge. The slot

@@ -5551,3 +5551,88 @@ async fn escape_cancels_a_new_in_app_shortcut(cx: &mut TestAppContext) {
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+async fn a_dragged_card_takes_its_file_or_every_picked_one(cx: &mut TestAppContext) {
+    use gpui_kit::{InputEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, point};
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    for i in 0..4 {
+        clip(dir.path(), &format!("c{i:02}.mkv"), 100 + i * 10);
+    }
+    let path = |name: &str| dir.path().join(name);
+    // A press on `name`, a move out of the window and the release there.
+    // Gives if a drag was on before the pointer left.
+    let drag = |window: &mut gpui_kit::Window, name: &str, cx: &mut App| {
+        let at = window.find(card(dir.path(), name)).bounds().center();
+        let modifiers = Default::default();
+        let down = MouseDownEvent {
+            position: at,
+            button: MouseButton::Left,
+            modifiers,
+            click_count: 1,
+            first_mouse: false,
+        };
+        window.dispatch_event(down.to_platform_input(), cx);
+        window.render_frame(cx);
+        let mut dragging = false;
+        for position in [at + point(px(10.), px(10.)), point(px(-5.), px(50.))] {
+            let step = MouseMoveEvent {
+                position,
+                pressed_button: Some(MouseButton::Left),
+                modifiers,
+            };
+            window.dispatch_event(step.to_platform_input(), cx);
+            window.render_frame(cx);
+            dragging |= cx.has_active_drag();
+        }
+        let up = MouseUpEvent {
+            position: point(px(-5.), px(50.)),
+            button: MouseButton::Left,
+            modifiers,
+            click_count: 1,
+        };
+        window.dispatch_event(up.to_platform_input(), cx);
+        window.render_frame(cx);
+        assert!(!cx.has_active_drag());
+        dragging
+    };
+    // X11 has no file drag: a card starts none.
+    let (handle, _app) = open(options(dir.path(), cache.path()), cx).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(drag(window, "c01.mkv", cx), cfg!(windows));
+    })
+    .unwrap();
+    let mut opts = options(dir.path(), cache.path());
+    opts.session = nyxov_ui::setup::Session::Wayland;
+    let (handle, app) = open(opts, cx).await;
+    let ctrl = gpui_kit::Modifiers::control();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(drag(window, "c01.mkv", cx));
+        assert!(drag(window, "c01.mkv", cx), "a second drag");
+        for name in ["c03.mkv", "c00.mkv", "c02.mkv"] {
+            window.click_with_modifiers(card(dir.path(), name), ctrl, cx);
+        }
+        assert!(drag(window, "c02.mkv", cx));
+    })
+    .unwrap();
+    // The drags opened no clip and kept the picks.
+    assert_eq!(picked_names(&app, cx), ["c00.mkv", "c02.mkv", "c03.mkv"]);
+    cx.update(|cx| {
+        let app = app.read(cx);
+        assert_eq!(app.page(), ui::Page::Library);
+        assert_eq!(app.dragged_files(&path("c01.mkv")), [path("c01.mkv")]);
+        assert_eq!(
+            app.dragged_files(&path("c02.mkv")),
+            [path("c00.mkv"), path("c02.mkv"), path("c03.mkv")]
+        );
+    });
+    // A plain click still opens the clip.
+    cx.update_window(handle, |_, window, cx| {
+        window.click(card(dir.path(), "c02.mkv"), cx)
+    })
+    .unwrap();
+    cx.update(|cx| assert_eq!(app.read(cx).page(), ui::Page::Clip));
+}
