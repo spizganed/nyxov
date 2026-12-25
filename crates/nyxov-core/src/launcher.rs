@@ -97,14 +97,32 @@ fn write_desktop(data_home: &Path, exec: &str) -> io::Result<bool> {
 }
 
 #[cfg(not(target_os = "windows"))]
-/// Write `io.github.spizganed.Nyxov.desktop` and copy `icon_src` below
-/// `data_home`. Files that are already right stay untouched. True when the
-/// desktop file was written.
+/// True when the menu entry starts the program of a tarball that is still
+/// there. An AppImage leaves this entry alone, as it does with the `nyxov`
+/// command.
+pub fn tarball_entry(data_home: &Path) -> bool {
+    std::fs::read_to_string(data_home.join(DESKTOP_FILE)).is_ok_and(|text| {
+        text.lines()
+            .filter_map(|l| l.strip_prefix("TryExec="))
+            .map(|p| PathBuf::from(p.replace("\\\\", "\\")))
+            .any(|p| {
+                p.ends_with("nyxov") && p.with_file_name(TARBALL_MARK).is_file() && p.is_file()
+            })
+    })
+}
+
+#[cfg(not(target_os = "windows"))]
+/// For an AppImage: write `io.github.spizganed.Nyxov.desktop` and copy
+/// `icon_src` below `data_home`. Files that are already right and the entry
+/// of a tarball stay untouched. True when the desktop file was written.
 pub fn install(data_home: &Path, exec: &str, icon_src: &Path) -> io::Result<bool> {
     let icon = data_home.join(ICON_DEST);
     if !icon.exists() {
         std::fs::create_dir_all(icon.parent().unwrap_or(data_home))?;
         std::fs::copy(icon_src, &icon)?;
+    }
+    if tarball_entry(data_home) {
+        return Ok(false);
     }
     write_desktop(data_home, exec)
 }
@@ -184,6 +202,27 @@ pub fn apply_tarball() -> bool {
 #[cfg(all(test, not(target_os = "windows")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_appimage_leaves_the_entry_of_a_tarball() {
+        let data = tempfile::tempdir().unwrap();
+        let app = tempfile::tempdir().unwrap();
+        let icon = app.path().join("icon.png");
+        for f in [TARBALL_MARK, "nyxov", "icon.png"] {
+            std::fs::write(app.path().join(f), b"x").unwrap();
+        }
+        let image = "/a/Nyxov.AppImage";
+        let entry = || std::fs::read_to_string(data.path().join(DESKTOP_FILE)).unwrap();
+        assert!(install(data.path(), image, &icon).unwrap());
+        assert!(entry().contains(image));
+        assert!(install_tarball(data.path(), app.path()).unwrap());
+        assert!(!install(data.path(), image, &icon).unwrap());
+        assert!(!entry().contains(image));
+        // The tarball is gone: the AppImage takes the dead entry.
+        std::fs::remove_file(app.path().join("nyxov")).unwrap();
+        assert!(install(data.path(), image, &icon).unwrap());
+        assert!(entry().contains(image));
+    }
 
     #[test]
     fn install_tarball_writes_entry_with_abs_exec_and_icon() {

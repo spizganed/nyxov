@@ -214,10 +214,16 @@ pub fn remove_files(
 ) -> io::Result<()> {
     let link = bin_dir.join("nyxov");
     let ours = std::fs::read_link(&link).is_ok_and(|to| to == appimage);
+    // The menu entry and the icon can belong to a tarball install.
+    let launcher = |file: &str| match nyxov_core::launcher::tarball_entry(data_home) {
+        true => Ok(()),
+        false => remove(&data_home.join(file)),
+    };
+    let icon = launcher("icons/hicolor/256x256/apps/nyxov.png");
     [
         reconcile(config_home, false, "").map(drop),
-        remove(&data_home.join("applications/io.github.spizganed.Nyxov.desktop")),
-        remove(&data_home.join("icons/hicolor/256x256/apps/nyxov.png")),
+        icon,
+        launcher("applications/io.github.spizganed.Nyxov.desktop"),
         if ours { remove(&link) } else { Ok(()) },
     ]
     .into_iter()
