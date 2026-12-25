@@ -176,13 +176,14 @@ pub fn install_launcher(data_home: &Path, appimage: &str, appdir: &Path) -> io::
 
 #[cfg(not(target_os = "windows"))]
 /// Link `nyxov` in `bin_dir` to the AppImage, so `nyxov clip` (a desktop
-/// key binding) and `nyxov doctor` work. A `nyxov` that is no link stays:
-/// it is another install.
+/// key binding) and `nyxov doctor` work. Another install stays: a `nyxov`
+/// that is no link, or a link to the program of an unpacked tarball.
 pub fn link_cli(bin_dir: &Path, appimage: &str) -> io::Result<()> {
     let link = bin_dir.join("nyxov");
     match std::fs::symlink_metadata(&link) {
         Ok(m) if !m.file_type().is_symlink() => return Ok(()),
         Ok(_) if std::fs::read_link(&link)? == Path::new(appimage) => return Ok(()),
+        Ok(_) if link.canonicalize().is_ok_and(|to| to.ends_with("nyxov")) => return Ok(()),
         Ok(_) => std::fs::remove_file(&link)?,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(e),
@@ -629,7 +630,22 @@ mod tests {
             std::fs::read_link(&link).unwrap(),
             Path::new("/b/Nyxov.AppImage")
         );
-        // A real file (a tarball install) stays.
+        // A link to the program of a tarball install stays.
+        let tarball = tempfile::tempdir().unwrap();
+        let program = tarball.path().join("nyxov");
+        std::fs::write(&program, b"bin").unwrap();
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(&program, &link).unwrap();
+        link_cli(bin.path(), "/a/Nyxov.AppImage").unwrap();
+        assert_eq!(std::fs::read_link(&link).unwrap(), program);
+        // That install is gone: the AppImage takes the dead link.
+        std::fs::remove_file(&program).unwrap();
+        link_cli(bin.path(), "/a/Nyxov.AppImage").unwrap();
+        assert_eq!(
+            std::fs::read_link(&link).unwrap(),
+            Path::new("/a/Nyxov.AppImage")
+        );
+        // A real file stays.
         std::fs::remove_file(&link).unwrap();
         std::fs::write(&link, b"bin").unwrap();
         link_cli(bin.path(), "/a/Nyxov.AppImage").unwrap();
