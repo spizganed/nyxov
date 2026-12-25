@@ -2035,8 +2035,9 @@ pub fn serve(listener: &IpcListener, daemon: &Arc<Daemon>) {
                     }
                 });
             }
+            // The stop flag is seen this late at most.
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(50));
+                listener.wait(Duration::from_millis(250));
             }
             Err(e) => {
                 log::warn!("accept: {e}");

@@ -553,6 +553,37 @@ impl IpcListener {
         self.inner.set_nonblocking(nonblocking)
     }
 
+    /// Sleeps until a client waits, at most `time`.
+    pub fn wait(&self, time: std::time::Duration) {
+        let ms = i32::try_from(time.as_millis()).unwrap_or(i32::MAX);
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsRawFd;
+            let mut fd = libc::pollfd {
+                fd: self.inner.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            // SAFETY: one valid entry; the fd lives as long as `self`.
+            unsafe { libc::poll(&mut fd, 1, ms) };
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsRawSocket;
+            use windows::Win32::Networking::WinSock::{POLLIN, SOCKET, WSAPOLLFD, WSAPoll};
+            let mut fd = WSAPOLLFD {
+                fd: SOCKET(self.inner.as_raw_socket() as usize),
+                events: POLLIN,
+                revents: Default::default(),
+            };
+            // SAFETY: one valid entry; the socket lives as long as `self`.
+            if unsafe { WSAPoll(&mut fd, 1, ms) } < 0 {
+                // Not supported: do not spin.
+                std::thread::sleep(time.min(std::time::Duration::from_millis(50)));
+            }
+        }
+    }
+
     pub fn accept(&self) -> io::Result<IpcStream> {
         let (stream, _) = self.inner.accept()?;
         // Winsock `accept()` inherits non-blocking mode from the listener;

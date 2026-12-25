@@ -49,6 +49,10 @@ use desktop::Desktop;
 
 /// Time between two looks at the framebuffer id inside a slot window.
 const POLL_NS: u64 = 500_000;
+/// The same after [`STILL_SLOTS`] slots without a new picture. The first new
+/// picture is then up to this old, all others are not.
+const STILL_POLL_NS: u64 = 2_000_000;
+const STILL_SLOTS: u32 = 30;
 /// The window opens this long before the slot: half a refresh at 165 Hz.
 const LEAD_NS: u64 = 3_000_000;
 /// How often the monitor, HDR, rotation and overlay planes are checked.
@@ -158,6 +162,8 @@ struct SlotClock {
     sent: u32,
     /// The shortest time between two flips. 0: unknown.
     refresh_ns: u64,
+    /// Slots in a row without a new picture.
+    still: u32,
 }
 
 impl SlotClock {
@@ -169,6 +175,7 @@ impl SlotClock {
             pointer: false,
             sent: 0,
             refresh_ns: 0,
+            still: 0,
         }
     }
 
@@ -177,6 +184,7 @@ impl SlotClock {
         // The window ends where the nearest slot is the next one.
         let nearest = self.pacer.nearest_slot(now + POLL_NS);
         if nearest > self.slot {
+            self.still = self.still.saturating_add(1);
             self.next(nearest);
         }
         let open = self.pacer.slot_ns(self.slot).saturating_sub(LEAD_NS);
@@ -187,7 +195,13 @@ impl SlotClock {
         if fb != base || (base != self.sent && now >= open + self.wait_ns()) {
             Step::Take
         } else {
-            Step::Wait(now + POLL_NS)
+            Step::Wait(
+                now + if self.still < STILL_SLOTS {
+                    POLL_NS
+                } else {
+                    STILL_POLL_NS
+                },
+            )
         }
     }
 
@@ -219,6 +233,7 @@ impl SlotClock {
     /// The slot has its frame, made from `fb`.
     fn taken(&mut self, fb: u32) {
         self.sent = fb;
+        self.still = 0;
         self.next(self.slot + 1);
     }
 }
@@ -665,11 +680,43 @@ fn read_pointer(a: &wire::Answer, fd: &OwnedFd, serial: u64) -> Result<CursorIma
     })
 }
 
+/// The visible part of `i`, with its left top corner in `i`. Desktops put
+/// a small pointer into a buffer of up to 256 x 256, and each frame reads
+/// back and blends all pixels of the image. `None`: nothing is visible.
+fn crop(i: &CursorImage) -> Option<(CursorImage, [u32; 2])> {
+    let row = i.width as usize * 4;
+    let seen = |p: &[u8; 4]| p[3] != 0;
+    let rows = || i.pixels.chunks_exact(row);
+    let top = rows().position(|r| r.as_chunks::<4>().0.iter().any(seen))?;
+    let bottom = rows().rposition(|r| r.as_chunks::<4>().0.iter().any(seen))?;
+    let used = || rows().skip(top).take(bottom - top + 1);
+    let left = used()
+        .filter_map(|r| r.as_chunks::<4>().0.iter().position(seen))
+        .min()?;
+    let right = used()
+        .filter_map(|r| r.as_chunks::<4>().0.iter().rposition(seen))
+        .max()?;
+    let image = CursorImage {
+        serial: i.serial,
+        width: (right - left + 1) as u32,
+        height: (bottom - top + 1) as u32,
+        pixels: used()
+            .flat_map(|r| &r[left * 4..(right + 1) * 4])
+            .copied()
+            .collect(),
+    };
+    Some((image, [left as u32, top as u32]))
+}
+
 /// The last pointer image.
 #[derive(Default)]
 struct PointerImage {
     fb: u32,
+    /// The visible part. `None`: an empty image.
     image: Option<Arc<CursorImage>>,
+    /// The left top corner of `image` in its buffer, and the buffer size.
+    corner: [u32; 2],
+    full: [u32; 2],
     serial: u64,
     /// The image cannot be read here: clips have no pointer.
     off: bool,
@@ -687,13 +734,18 @@ impl PointerImage {
             return Ok(None);
         }
         // KWin draws a new image into another buffer than the one on screen.
-        if self.fb != p.fb || self.image.is_none() {
+        if self.fb != p.fb {
             let Some((a, fds)) = fetch()? else {
                 return Ok(None);
             };
             self.serial += 1;
             match read_pointer(&a, &fds[0], self.serial) {
-                Ok(i) => (self.fb, self.image) = (a.fb, Some(Arc::new(i))),
+                Ok(i) => {
+                    let part = crop(&i);
+                    self.corner = part.as_ref().map_or([0; 2], |p| p.1);
+                    self.image = part.map(|p| Arc::new(p.0));
+                    (self.fb, self.full) = (a.fb, [i.width, i.height]);
+                }
                 Err(e) => {
                     log::warn!("direct capture: clips have no mouse pointer: {e}");
                     self.off = true;
@@ -702,9 +754,17 @@ impl PointerImage {
         }
         let (w, h) = (mode.0 as f32, mode.1 as f32);
         let [x, y, pw, ph] = p.rect.map(|v| v as f32);
+        // One pixel of the image on the monitor.
+        let (sx, sy) = (pw / self.full[0] as f32, ph / self.full[1] as f32);
+        let [left, top] = self.corner.map(|v| v as f32);
         Ok(self.image.clone().map(|image| Cursor {
+            rect: [
+                (x + left * sx) / w,
+                (y + top * sy) / h,
+                image.width as f32 * sx / w,
+                image.height as f32 * sy / h,
+            ],
             image,
-            rect: [x / w, y / h, pw / w, ph / h],
         }))
     }
 }
@@ -1449,6 +1509,53 @@ mod tests {
         assert!(check_picture(&a(drm::XRGB8888, 0), false).is_ok());
         // FP16: HDR.
         assert!(check_picture(&a(u32::from_le_bytes(*b"AB4H"), tiled), true).is_err());
+    }
+
+    #[test]
+    fn a_pointer_keeps_only_its_visible_part() {
+        // 4x3 pixels, visible: (1, 1), (2, 1) and (2, 2).
+        let mut pixels = vec![0; 48];
+        for (x, y, v) in [(1, 1, 10), (2, 1, 20), (2, 2, 30)] {
+            pixels[(y * 4 + x) * 4..][..4].copy_from_slice(&[v, v, v, 255]);
+        }
+        let mut i = CursorImage {
+            serial: 3,
+            width: 4,
+            height: 3,
+            pixels,
+        };
+        let (part, corner) = crop(&i).unwrap();
+        assert_eq!((part.width, part.height, corner), (2, 2, [1, 1]));
+        let first: Vec<u8> = part.pixels.chunks(4).map(|p| p[0]).collect();
+        assert_eq!(first, [10, 20, 0, 30]);
+        i.pixels.fill(0);
+        assert!(crop(&i).is_none());
+    }
+
+    #[test]
+    fn a_still_screen_is_looked_at_less_often() {
+        let mut c = SlotClock::new(60);
+        c.refresh_ns = HZ165;
+        let looks = |c: &mut SlotClock, from: u64, slots: u64| {
+            let (mut t, mut n) = (c.pacer.slot_ns(from), 0);
+            while t < c.pacer.slot_ns(from + slots) {
+                match c.step(t, 7) {
+                    Step::Wait(until) => t = until,
+                    Step::Take => c.taken(7),
+                }
+                n += 1;
+            }
+            n / slots
+        };
+        assert!(looks(&mut c, 1000, 10) > 20);
+        looks(&mut c, 1010, u64::from(STILL_SLOTS));
+        assert!(looks(&mut c, 1100, 10) < 10);
+        // The first new picture makes it fast again.
+        let t = c.pacer.slot_ns(1200);
+        c.step(t, 7);
+        assert_eq!(c.step(t + 1_000_000, 8), Step::Take);
+        c.taken(8);
+        assert_eq!(c.still, 0);
     }
 
     #[test]

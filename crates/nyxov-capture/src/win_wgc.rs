@@ -52,8 +52,11 @@ const MAX_SENT: usize = 8;
 /// Frame pool buffers: the consumer holds up to [`MAX_SENT`], the backend the
 /// newest frame, and the compositor fills the others.
 const BUFFERS: i32 = MAX_SENT as i32 + 3;
-/// Poll period while no new frame is waiting.
+/// Pause while the consumer is behind.
 const POLL: Duration = Duration::from_millis(2);
+/// The longest sleep without a new frame: a still screen gives none, and the
+/// loop must see a stop and a monitor change.
+const IDLE: Duration = Duration::from_millis(50);
 
 fn win(what: &str) -> impl Fn(windows::core::Error) -> CaptureError + '_ {
     move |e| CaptureError::Windows(format!("{what}: {e}"))
@@ -244,6 +247,8 @@ struct Session {
     size: SizeInt32,
     /// Kept alive so `Closed` fires if the monitor is disconnected or mode-switched.
     _item: GraphicsCaptureItem,
+    /// Gets a message when a new frame is in the pool.
+    arrived: crossbeam_channel::Receiver<()>,
     closed: Arc<AtomicBool>,
     /// `BORDER_ANSWERED` when this session set its border.
     border_answered: bool,
@@ -298,6 +303,13 @@ impl Session {
             closed_flag.store(true, Ordering::Relaxed);
             Ok(())
         }));
+        // Room for one: more than "there is something new" is not needed.
+        let (tx, arrived) = crossbeam_channel::bounded(1);
+        pool.FrameArrived(&windows::Foundation::TypedEventHandler::new(move |_, _| {
+            let _ = tx.try_send(());
+            Ok(())
+        }))
+        .map_err(win("FrameArrived"))?;
         session.StartCapture().map_err(win("StartCapture"))?;
         log::info!("wgc: capturing a {}x{} monitor", size.Width, size.Height);
         Ok(Self {
@@ -308,6 +320,7 @@ impl Session {
             monitor,
             size,
             _item: item,
+            arrived,
             closed,
             border_answered,
         })
@@ -462,7 +475,7 @@ fn run_loop(
 
         let now = monotonic_ns();
         if latest.is_none() {
-            thread::sleep(POLL);
+            let _ = s.arrived.recv_timeout(IDLE);
             continue;
         }
         if sender.is_full() {

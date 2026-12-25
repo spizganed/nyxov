@@ -259,9 +259,34 @@ fn open_folder(dir: &Path) {
     }
 }
 
-/// How long the loop waits for a menu event. Windows needs a short wait so
-/// its message pump stays responsive.
-const POLL: Duration = Duration::from_millis(if cfg!(windows) { 10 } else { 50 });
+/// The longest wait for a menu event. On Windows the loop must see the stop
+/// of the daemon in time, or the icon stays behind.
+const WAIT: Duration = Duration::from_millis(if cfg!(windows) { 200 } else { 1_000 });
+
+type Events = crossbeam_channel::Receiver<(MenuEvent, Option<String>)>;
+
+/// The next menu event within `wait`.
+#[cfg(not(windows))]
+fn next_event(events: &Events, wait: Duration) -> Option<(MenuEvent, Option<String>)> {
+    events.recv_timeout(wait).ok()
+}
+
+/// The next menu event within `wait`. The messages of the icon arrive at
+/// this thread and make the events, so it sleeps until there is one.
+#[cfg(windows)]
+fn next_event(events: &Events, wait: Duration) -> Option<(MenuEvent, Option<String>)> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, QS_ALLINPUT,
+    };
+    if let Ok(e) = events.try_recv() {
+        return Some(e);
+    }
+    let ms = wait.as_millis() as u32;
+    // SAFETY: no handles, only the message queue of this thread.
+    unsafe { MsgWaitForMultipleObjectsEx(None, ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
+    pump_win32_messages();
+    events.try_recv().ok()
+}
 
 fn ui_mtime() -> Option<std::time::SystemTime> {
     std::fs::metadata(nyxov_core::config::ui_path())
@@ -334,9 +359,8 @@ fn run(daemon: &Arc<Daemon>) {
     let mut last: Option<StatusInfo> = None;
     let mut next_update = Instant::now();
     while !daemon.stop_flag().load(Ordering::Relaxed) {
-        #[cfg(target_os = "windows")]
-        pump_win32_messages();
-        if let Ok((ev, token)) = events.recv_timeout(POLL) {
+        let wait = next_update.saturating_duration_since(Instant::now());
+        if let Some((ev, token)) = next_event(&events, wait.min(WAIT)) {
             let id = ev.id();
             if id == save.id() {
                 let d = Arc::clone(daemon);
