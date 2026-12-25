@@ -812,6 +812,7 @@ impl VkCopy {
             i.used = now;
             return Ok(i.image.handle);
         }
+        log::debug!("Vulkan copy: new buffer {key:?}");
         let image = import_image(&self.vk, buf, format)?;
         let fd = (buf.planes[0].fd.try_clone_to_owned())
             .map_err(|e| ImportError::new(format!("dup: {e}")))?;

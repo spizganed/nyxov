@@ -22,7 +22,9 @@ use libloading::Library;
 
 use super::egl::{DeviceMatch, Display, Gl, nv12_size};
 use super::vkcopy::{self, VkCopy, formats};
-use super::{BufRef, DmaBuf, ImportError, err, hw_device, hw_frame, hw_frames};
+use super::{
+    BufRef, DmaBuf, ImportError, NO_TEN_BIT, err, hw_device, hw_frame, hw_frames, is_ten_bit,
+};
 
 type CUresult = i32;
 type CUcontext = *mut c_void;
@@ -624,7 +626,8 @@ impl CudaImporter {
                 self.rgb = Some((vk.frames(sw, size)?, sw));
             }
             // GL draws the pointer. The encoder takes both kinds of frames.
-            if buf.cursor.is_some() {
+            let refused = is_ten_bit(sw) && NO_TEN_BIT.load(std::sync::atomic::Ordering::Relaxed);
+            if buf.cursor.is_some() || refused {
                 return Ok(None);
             }
             vk.import(buf, size).map(Some)

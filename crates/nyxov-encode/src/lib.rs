@@ -161,6 +161,9 @@ pub enum EncodeError {
     EncoderUnsupported(Vec<String>),
     Profile(String),
     BadFrame(String),
+    /// The encoder refuses 10-bit pictures. The importer makes 8-bit frames
+    /// from now on.
+    TenBit(String),
     /// A hardware frame or context step failed.
     Hw(String),
     UnknownStream(usize),
@@ -179,6 +182,7 @@ impl fmt::Display for EncodeError {
             }
             Self::Profile(m) => write!(f, "bad profile: {m}"),
             Self::BadFrame(m) => write!(f, "bad frame: {m}"),
+            Self::TenBit(m) => write!(f, "10-bit input: {m}"),
             Self::Hw(m) => write!(f, "hardware frames: {m}"),
             Self::UnknownStream(i) => write!(f, "packet for unknown stream {i}"),
             Self::BadRange(a, b) => write!(f, "bad range {a}..{b} ns"),

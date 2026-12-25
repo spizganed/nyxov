@@ -51,6 +51,8 @@ enum Encoded {
     Done,
     /// The encoder failed on this frame.
     Dropped,
+    /// The encoder never takes this frame, but the next one.
+    FrameRefused,
     /// The encoder cannot take GPU frames. The capture must go to SHM.
     GpuRejected,
     /// No encoder opens. The pipeline stops.
@@ -192,6 +194,11 @@ impl VideoSink<'_> {
                 // The importer has a new device or format.
                 log::info!("video: {m}; encoder opens again");
                 self.reset();
+            }
+            Err(nyxov_encode::EncodeError::TenBit(m)) => {
+                log::info!("video: no 10-bit input ({m}); GL makes 8 bits from now on");
+                self.reset();
+                return Encoded::FrameRefused;
             }
             Err(e) => {
                 self.err_log
@@ -514,6 +521,10 @@ impl VideoLoop<'_> {
             Encoded::Done => true,
             Encoded::Dropped => {
                 self.flags.encoder_err.fetch_add(1, Ordering::Relaxed);
+                true
+            }
+            Encoded::FrameRefused => {
+                self.held = None;
                 true
             }
             Encoded::GpuRejected => {

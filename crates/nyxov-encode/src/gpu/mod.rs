@@ -312,13 +312,21 @@ pub(crate) fn sw_format_of(frames: &BufRef) -> ffmpeg_next::format::Pixel {
     }
 }
 
+/// Set when the encoder refused a 10-bit picture. The importer then makes
+/// 8-bit frames of the next ones, with GL.
+pub(crate) static NO_TEN_BIT: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// 10-bit packed RGB.
+pub(crate) fn is_ten_bit(sw: ffi::AVPixelFormat) -> bool {
+    use ffi::AVPixelFormat as P;
+    matches!(sw, P::AV_PIX_FMT_X2RGB10LE | P::AV_PIX_FMT_X2BGR10LE)
+}
+
 /// Packed RGB that NVENC converts itself.
 fn is_rgb(sw: ffi::AVPixelFormat) -> bool {
     use ffi::AVPixelFormat as P;
-    matches!(
-        sw,
-        P::AV_PIX_FMT_BGR0 | P::AV_PIX_FMT_RGB0 | P::AV_PIX_FMT_X2RGB10LE | P::AV_PIX_FMT_X2BGR10LE
-    )
+    matches!(sw, P::AV_PIX_FMT_BGR0 | P::AV_PIX_FMT_RGB0) || is_ten_bit(sw)
 }
 
 /// Whether an encoder that opened with the frames context `enc` takes

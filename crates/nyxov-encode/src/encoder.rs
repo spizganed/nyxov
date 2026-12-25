@@ -582,7 +582,18 @@ impl Encoder {
             ));
         }
         f.frame.set_pts(Some(f.pts_ns / 1000));
-        self.enc.send_frame(&f.frame)?;
+        let ten_bit =
+            gpu::frames_of(&f.frame).is_some_and(|c| gpu::is_ten_bit(gpu::sw_format_of(&c).into()));
+        // AV1 must know the depth of its input when it opens (not tested).
+        let sent = match ten_bit && self.candidate.encoder == "av1_nvenc" {
+            true => Err(ff::Error::InvalidData),
+            false => self.enc.send_frame(&f.frame),
+        };
+        if let (Err(e), true) = (&sent, ten_bit) {
+            gpu::NO_TEN_BIT.store(true, std::sync::atomic::Ordering::Relaxed);
+            return Err(EncodeError::TenBit(e.to_string()));
+        }
+        sent?;
         self.drain()
     }
 
