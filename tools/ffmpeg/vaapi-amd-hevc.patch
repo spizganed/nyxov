@@ -1,0 +1,19 @@
+--- a/libavcodec/vaapi_encode_h265.c
++++ b/libavcodec/vaapi_encode_h265.c
+@@ -951,6 +951,16 @@
+            "min CB size %dx%d.\n", priv->ctu_size, priv->ctu_size,
+            priv->min_cb_size, priv->min_cb_size);
+ 
++    // Nyxov: AMD codes HEVC in units of 64x16. Only libva 1.21 can ask for
++    // that. Without it Mesa before 26.2 writes 1088 lines for 1080, uncropped.
++    if (!priv->common.surface_alignment_width) {
++        const char *vendor = vaQueryVendorString(priv->common.hwctx->display);
++        if (vendor && strstr(vendor, "Mesa Gallium")) {
++            priv->common.surface_alignment_width  = 64;
++            priv->common.surface_alignment_height = 16;
++        }
++    }
++
+     base_ctx->surface_width  = FFALIGN(avctx->width,
+         FFMAX(priv->min_cb_size, priv->common.surface_alignment_width));
+     base_ctx->surface_height = FFALIGN(avctx->height,

@@ -361,7 +361,8 @@ pub enum CheckMark {
     Fail,
 }
 
-/// The lines of `nyxov doctor fast`: `OK    Picture     buffer 7 s`.
+/// The result lines of `nyxov doctor full`: `OK    Picture     buffer 7 s`,
+/// and of its encoder test: `OK    HEVC (hevc_nvenc): 45.1 Mbit/s`.
 pub fn check_lines(out: &str) -> Vec<(CheckMark, String, String)> {
     out.lines()
         .filter_map(|line| {
@@ -372,8 +373,11 @@ pub fn check_lines(out: &str) -> Vec<(CheckMark, String, String)> {
                 "FAIL" => CheckMark::Fail,
                 _ => return None,
             };
-            let name = line.get(6..17)?.trim().to_string();
-            Some((mark, name, line.get(17..)?.trim().to_string()))
+            let (name, text) = match line.get(6..17)? {
+                n if n.contains([':', '(']) => line[6..].split_once(": ")?,
+                n => (n, line.get(17..)?),
+            };
+            Some((mark, name.trim().to_string(), text.trim().to_string()))
         })
         .collect()
 }
@@ -409,9 +413,9 @@ pub fn run_doctor(full: bool) -> Result<String, String> {
     doctor(if full { "report" } else { "env" })
 }
 
-/// Run `nyxov doctor fast`: test the running recorder.
+/// Run `nyxov doctor full`: test the running recorder and the encoders.
 pub fn run_selfcheck() -> Result<String, String> {
-    doctor("fast")
+    doctor("full")
 }
 
 fn doctor(mode: &str) -> Result<String, String> {
@@ -615,6 +619,24 @@ fn watch(program: &Path, before: Option<u32>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn result_lines_of_the_full_test() {
+        let out = "Encoding GPU: 10de:1f08\n\
+                   OK    Picture     buffer 7 s: fine\n\
+                   FAIL  HEVC (hevc_nvenc): 45.1 Mbit/s, QP: 13\n\
+                   SKIP  AV1: this GPU cannot\n\
+                   All 2 checks passed (1 skipped)";
+        let line = |m, n: &str, t: &str| (m, n.to_string(), t.to_string());
+        assert_eq!(
+            check_lines(out),
+            [
+                line(CheckMark::Ok, "Picture", "buffer 7 s: fine"),
+                line(CheckMark::Fail, "HEVC (hevc_nvenc)", "45.1 Mbit/s, QP: 13"),
+                line(CheckMark::Skip, "AV1", "this GPU cannot"),
+            ]
+        );
+    }
 
     #[test]
     fn reads_the_lines_of_the_doctor() {

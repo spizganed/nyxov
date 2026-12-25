@@ -24,7 +24,7 @@ impl Setup {
         cx.notify();
     }
 
-    /// Run `nyxov doctor fast` for the self-check card.
+    /// Run `nyxov doctor full` for the self-check card.
     pub(super) fn run_selfcheck(&mut self, cx: &mut Context<Self>) {
         self.selfcheck = Diagnostics::Running;
         self.selfcheck_task = Some(cx.spawn(async move |this, cx| {

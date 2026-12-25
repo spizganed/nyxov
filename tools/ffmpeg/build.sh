@@ -172,6 +172,7 @@ CONFIGURE=(
 fetch FFMPEG
 cd "$WORK/src/ffmpeg"
 patch -p1 < "$HERE/nvenc-surfaces.patch"
+patch -p1 < "$HERE/vaapi-amd-hevc.patch"
 ./configure "${CONFIGURE[@]}"
 make -j"$JOBS"
 rm -rf "${OUT:?}"/*
@@ -221,7 +222,7 @@ sed -n '1,/\*\//p' "$WORK/src/nvcodec/include/ffnvcodec/dynlink_cuda.h" > licens
     echo "ffmpeg $FFMPEG_VERSION, x264 $X264_VERSION, dav1d $DAV1D_VERSION, SVT-AV1 $SVTAV1_VERSION," \
         "Opus $OPUS_VERSION, nv-codec-headers $NVCODEC_VERSION"
     [ "$OS" = windows ] && echo "AMF $AMF_VERSION, libvpl $LIBVPL_VERSION"
-    echo "patched: nvenc-surfaces.patch"
+    echo "patched: nvenc-surfaces.patch, vaapi-amd-hevc.patch"
     echo "configure: ${CONFIGURE[*]}"
     if [ "$OS" = windows ]; then
         # No Windows host here to run ffmpeg.exe: list what configure enabled.

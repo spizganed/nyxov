@@ -272,6 +272,22 @@ impl Setup {
                         .test_support()
                         .into_any_element(),
                 );
+                let text = output.clone();
+                rows.push(
+                    h_flex()
+                        .child(
+                            Button::new("copy-selfcheck")
+                                .outline()
+                                .icon(IconName::Copy)
+                                .label(t("Copy report"))
+                                .on_click(move |_, _, cx| {
+                                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                                        text.clone(),
+                                    ))
+                                }),
+                        )
+                        .into_any_element(),
+                );
             }
         }
         rows
