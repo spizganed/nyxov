@@ -114,14 +114,7 @@ impl WgcCapture {
         if self.is_running() {
             return Err(CaptureError::AlreadyRunning);
         }
-        // Borderless capture needs this once per process. Unpackaged apps
-        // get it without a prompt; older Windows has no such call.
-        match GraphicsCaptureAccess::RequestAccessAsync(GraphicsCaptureAccessKind::Borderless)
-            .and_then(|op| op.join())
-        {
-            Ok(s) => log::debug!("wgc: borderless access {s:?}"),
-            Err(e) => log::debug!("wgc: borderless access: {e}"),
-        }
+        request_borderless();
         self.stop.store(false, Ordering::SeqCst);
         let stop = Arc::clone(&self.stop);
         let error = Arc::clone(&self.error);
@@ -208,6 +201,38 @@ impl Drop for WgcCapture {
     }
 }
 
+/// Windows answered the request for a capture without its yellow border.
+static BORDER_ANSWERED: AtomicBool = AtomicBool::new(false);
+
+/// Ask once per process for a capture without the border. Unpackaged apps get
+/// the answer at once and older Windows has no such call. In the Store package
+/// Windows asks the user: the recording starts with the border then, and
+/// `run_loop` takes it off after the answer.
+fn request_borderless() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let ask = move || {
+            match GraphicsCaptureAccess::RequestAccessAsync(GraphicsCaptureAccessKind::Borderless)
+                .and_then(|op| op.join())
+            {
+                Ok(s) => log::info!("wgc: borderless access {s:?}"),
+                Err(e) => log::debug!("wgc: borderless access: {e}"),
+            }
+            BORDER_ANSWERED.store(true, Ordering::Release);
+            drop(tx);
+        };
+        if let Err(e) = thread::Builder::new()
+            .name("nyxov-border".into())
+            .spawn(ask)
+        {
+            log::warn!("wgc: borderless access: {e}");
+        }
+        // `tx` drops with the answer.
+        let _ = rx.recv_timeout(Duration::from_millis(500));
+    });
+}
+
 /// A running capture of one monitor.
 struct Session {
     d3d: D3d,
@@ -220,6 +245,8 @@ struct Session {
     /// Kept alive so `Closed` fires if the monitor is disconnected or mode-switched.
     _item: GraphicsCaptureItem,
     closed: Arc<AtomicBool>,
+    /// `BORDER_ANSWERED` when this session set its border.
+    border_answered: bool,
 }
 
 impl Session {
@@ -251,9 +278,8 @@ impl Session {
         if let Err(e) = session.SetIsCursorCaptureEnabled(true) {
             log::warn!("wgc: pointer capture: {e}");
         }
-        if let Err(e) = session.SetIsBorderRequired(false) {
-            log::info!("wgc: the capture border stays on: {e}");
-        }
+        let border_answered = BORDER_ANSWERED.load(Ordering::Acquire);
+        hide_border(&session);
         // Updates at twice the frame rate: every slot gets a fresh image,
         // and the compositor skips the rest. Above 60 fps a game loses less
         // with fewer updates: CS2 at 120 fps ran 1.7 % faster with 85 % of a
@@ -283,7 +309,14 @@ impl Session {
             size,
             _item: item,
             closed,
+            border_answered,
         })
+    }
+}
+
+fn hide_border(session: &GraphicsCaptureSession) {
+    if let Err(e) = session.SetIsBorderRequired(false) {
+        log::info!("wgc: the capture border stays on: {e}");
     }
 }
 
@@ -382,6 +415,11 @@ fn run_loop(
                     ));
                 }
             }
+        }
+
+        if !s.border_answered && BORDER_ANSWERED.load(Ordering::Acquire) {
+            s.border_answered = true;
+            hide_border(&s.session);
         }
 
         // "active": follow the focused window to another monitor.
