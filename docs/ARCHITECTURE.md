@@ -221,10 +221,11 @@ NVENC takes a BGRA frame as it is and converts it on the GPU, so a BGRA source h
 1. A Vulkan device on the CUDA GPU gets one queue of a family that can only transfer. That is the copy engine of the card, so the game keeps the graphics engine. The Vulkan functions come straight from the NVIDIA driver (`libEGL_nvidia.so.0`), not from the Vulkan loader: no other driver loads, and no implicit layer (Steam, MangoHud) can hook the instance.
 2. The DMA-BUF becomes a `VkImage` with its modifier, once per buffer. The cache has the same rules as `Gl` below.
 3. The queue copies the image into a linear buffer in video memory, and the CPU waits for the fence. The capture buffer can then go back.
-4. CUDA maps the memory of that buffer (an opaque fd), and the frame for NVENC (`BGR0` or `RGB0`) points to it. The buffers belong to the frames context, which lives as long as the encoder.
+4. CUDA maps the memory of that buffer (an opaque fd), and the frame for NVENC (`BGR0`, `RGB0`, or the 10-bit `X2RGB10` and `X2BGR10`) points to it. The buffers belong to the frames context, which lives as long as the encoder.
 5. NVENC converts the RGB itself, with the matrix of the VUI. FFmpeg writes BT.601 there for RGB frames, so the encoder opens with an NV12 frames context and BT.709 tags (`gpu::nvenc_open_frames`). The clips are BT.709 limited, as on the GL path.
+6. A 10-bit desktop (KWin) and the 8-bit picture of a full screen game go into the same encoder. It writes 8 bits. When the encoder refuses a 10-bit picture, and for AV1 (not tested yet), GL makes 8-bit frames of them.
 
-The copy cannot scale. While the encoder is open for such frames, a frame of another size goes through a GL blit into a frame of the same context, so the encoder and the replay go on. The next frame that fits takes the copy engine again. A Vulkan error turns the copy engine off, and GL makes the RGB frames from then on. EGL and GL load for the first frame that needs them, so Mesa's EGL (glvnd loads it next to NVIDIA's) stays out of the process until then.
+The copy cannot scale. While the encoder is open for such frames, a frame of another size or with the mouse pointer goes through a GL blit into a frame of the same context, so the encoder and the replay go on. The next frame that fits takes the copy engine again. A Vulkan error turns the copy engine off, and GL makes the RGB frames from then on. EGL and GL load for the first frame that needs them, so Mesa's EGL (glvnd loads it next to NVIDIA's) stays out of the process until then.
 
 The capture offers the modifiers that Vulkan can copy from. These are the uncompressed block-linear ones; GL reads them too. A compositor without them gives shared memory.
 
