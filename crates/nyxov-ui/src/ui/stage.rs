@@ -1155,6 +1155,12 @@ impl Screen {
                         }
                     }
                 }
+                // The picture is in the texture already: no new download.
+                if self.texture.is_some()
+                    && self.shown.as_ref().is_some_and(|p| Arc::ptr_eq(p, picture))
+                {
+                    return self.paint_bgra(picture, &[], at, window);
+                }
                 match frame.download() {
                     Ok(bgra) => self.paint_bgra(picture, &bgra, at, window),
                     Err(e) => log::warn!("video frame download failed: {}", e.0),

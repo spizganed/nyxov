@@ -378,11 +378,16 @@ impl Stage {
             return None;
         }
         let next = self.next.as_ref()?;
-        Some(
-            next.pts
-                .saturating_sub(self.media_now().saturating_add(EARLY_WAKE))
-                .div_f32(self.speed()),
-        )
+        let now = self.media_now();
+        let mut wait = next.pts.saturating_sub(now.saturating_add(EARLY_WAKE));
+        // The end of a kept part can come before the next frame, when a still
+        // screen gave few of them. The sound must stop there too.
+        if let Some(range) = self.loop_range()
+            && let Some(end) = range.segments().iter().map(|s| s.end).find(|e| *e > now)
+        {
+            wait = wait.min(end - now);
+        }
+        Some(wait.div_f32(self.speed()))
     }
 
     /// Take decoder events, free old images, size the decoder, count the
