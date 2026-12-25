@@ -491,12 +491,46 @@ pub fn apply_legacy() {
 }
 
 #[cfg(target_os = "windows")]
-/// Set or remove the Run value. Logs a failure and returns it.
+/// `TaskId` of the startup task in `packaging/windows/AppxManifest.xml`.
+const STARTUP_TASK: &str = "NyxovRecorder";
+
+#[cfg(target_os = "windows")]
+/// The Store package cannot use the Run key: Windows gives it a private copy
+/// of the registry.
+fn apply_startup_task(enabled: bool) -> Result<(), String> {
+    use windows::ApplicationModel::{StartupTask, StartupTaskState};
+    let state = || {
+        let task = StartupTask::GetAsync(&STARTUP_TASK.into())?.join()?;
+        if enabled {
+            return task.RequestEnableAsync()?.join();
+        }
+        task.Disable()?;
+        Ok(StartupTaskState::Disabled)
+    };
+    // Off the window's thread: the wait would block its messages.
+    let state: windows::core::Result<_> =
+        std::thread::scope(|s| s.spawn(state).join()).map_err(|_| "startup task".to_string())?;
+    match state.map_err(|e| e.to_string())? {
+        StartupTaskState::DisabledByUser | StartupTaskState::DisabledByPolicy if enabled => {
+            Err(nyxov_core::i18n::t("Turn on Nyxov in Windows Settings > Apps > Startup.").into())
+        }
+        _ => Ok(()),
+    }
+}
+
+#[cfg(target_os = "windows")]
+/// Set or remove the Run value, or switch the startup task of the Store
+/// package. Logs a failure and returns it.
 pub fn apply(enabled: bool) -> Result<(), String> {
-    let res = if enabled { enable() } else { disable() };
+    let res = if nyxov_core::store::folder().is_some() {
+        apply_startup_task(enabled)
+    } else {
+        let res = if enabled { enable() } else { disable() };
+        res.map_err(|e| e.to_string())
+    };
     res.map_err(|e| {
         log::warn!("autostart entry: {e}");
-        e.to_string()
+        e
     })
 }
 

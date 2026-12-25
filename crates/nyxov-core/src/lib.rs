@@ -23,6 +23,8 @@ pub mod nvidia_profile;
 pub mod profile;
 pub mod redact;
 pub mod report;
+#[cfg(windows)]
+pub mod store;
 
 pub use config::{
     AudioPreset, BufferStorage, CaptureMode, Config, ContainerKind, CueSound, EncodeOverrides,

@@ -230,8 +230,9 @@ impl AppOptions {
         };
         let prefs_path = prefs::path();
         let install = InstallKind::detect_here();
-        // Flatpak updates the app, so it asks GitHub for nothing.
-        let update_api = (install != InstallKind::Flatpak).then(|| update::API.to_string());
+        // Flatpak and the Store update the app, so it asks GitHub for nothing.
+        let update_api = (!matches!(install, InstallKind::Flatpak | InstallKind::Store))
+            .then(|| update::API.to_string());
         Self {
             first_launch: crate::setup::is_first_launch(&path),
             config_path: path,

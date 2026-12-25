@@ -265,6 +265,8 @@ fn system_line() -> String {
         "AppImage"
     } else if std::env::var_os("FLATPAK_ID").is_some() {
         "Flatpak"
+    } else if in_store() {
+        "Store"
     } else if exe.with_file_name("unins000.exe").is_file() {
         "installer"
     } else if exe.with_file_name("nyxov-portable.txt").is_file() {
@@ -275,6 +277,16 @@ fn system_line() -> String {
         "native"
     };
     format!("{}, {package}", os())
+}
+
+#[cfg(windows)]
+fn in_store() -> bool {
+    crate::store::folder().is_some()
+}
+
+#[cfg(not(windows))]
+fn in_store() -> bool {
+    false
 }
 
 #[cfg(windows)]

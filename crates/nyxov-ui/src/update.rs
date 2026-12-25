@@ -89,6 +89,8 @@ pub enum InstallKind {
     /// The `.AppImage` file.
     AppImage(PathBuf),
     Flatpak,
+    /// The Microsoft Store package, which the Store updates.
+    Store,
     /// A deb, rpm or distro package: root owns the files.
     Package,
     /// The release tarball, unpacked in a folder that the user owns.
@@ -108,6 +110,8 @@ pub struct Probe {
     pub appimage: Option<PathBuf>,
     /// `FLATPAK_ID` is set or `/.flatpak-info` exists.
     pub flatpak: bool,
+    /// The process runs from a Microsoft Store package.
+    pub store: bool,
     pub exe_dir: PathBuf,
     /// The user can write in the folder of the executable.
     pub dir_writable: bool,
@@ -157,6 +161,10 @@ impl Probe {
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from),
             flatpak: in_flatpak(),
+            #[cfg(windows)]
+            store: nyxov_core::store::folder().is_some(),
+            #[cfg(not(windows))]
+            store: false,
             tarball_mark: exe_dir.join(TARBALL_MARK).is_file(),
             portable_mark: exe_dir.join(PORTABLE_MARK).is_file(),
             windows_uninstaller,
@@ -173,6 +181,9 @@ impl InstallKind {
         }
         if p.flatpak {
             return Self::Flatpak;
+        }
+        if p.store {
+            return Self::Store;
         }
         if p.windows_uninstaller {
             return Self::WindowsInstaller(p.exe_dir.clone());
@@ -207,6 +218,7 @@ impl InstallKind {
             | Self::WindowsInstaller(_)
             | Self::Portable(_) => None,
             Self::Flatpak => Some(t("Update with Flathub or your software center.")),
+            Self::Store => Some(t("Update in the Microsoft Store.")),
             Self::Package if from_aur() => Some(t("To update, use your AUR helper.")),
             // Our deb, rpm and PKGBUILD are not in a distro repository, so
             // the system updater never sees them.
@@ -1059,6 +1071,11 @@ mod tests {
             ..probe()
         };
         assert_eq!(InstallKind::detect(&flatpak), InstallKind::Flatpak);
+        let store = Probe {
+            store: true,
+            ..probe()
+        };
+        assert_eq!(InstallKind::detect(&store), InstallKind::Store);
         // A package: the user cannot write in the folder.
         assert_eq!(InstallKind::detect(&probe()), InstallKind::Package);
         let tarball = Probe {
@@ -1115,6 +1132,7 @@ mod tests {
         assert_eq!(InstallKind::detect(&build), InstallKind::Other);
         for kind in [
             InstallKind::Flatpak,
+            InstallKind::Store,
             InstallKind::Package,
             InstallKind::Other,
         ] {

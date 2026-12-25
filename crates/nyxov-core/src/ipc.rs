@@ -479,7 +479,8 @@ fn invalid_data<E: ToString>(err: E) -> io::Error {
 }
 
 /// Default socket path: `$XDG_RUNTIME_DIR/nyxov/daemon.sock`, else
-/// `/tmp/nyxov-$UID/daemon.sock` (on Windows: `%LOCALAPPDATA%\nyxov\daemon.sock`).
+/// `/tmp/nyxov-$UID/daemon.sock` (on Windows: `%LOCALAPPDATA%\nyxov\daemon.sock`,
+/// in the Store package `LocalState\nyxov.sock`).
 pub fn socket_path() -> PathBuf {
     socket_path_named("nyxov")
 }
@@ -488,6 +489,10 @@ pub fn socket_path() -> PathBuf {
 pub(crate) fn socket_path_named(name: &str) -> PathBuf {
     #[cfg(windows)]
     {
+        // A socket path has at most 108 bytes, so this one is short.
+        if let Some(dir) = crate::store::folder() {
+            return dir.join(name).with_extension("sock");
+        }
         let base = std::env::var_os("LOCALAPPDATA")
             .filter(|dir| !dir.is_empty())
             .map(PathBuf::from)
