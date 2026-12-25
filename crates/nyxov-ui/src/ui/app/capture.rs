@@ -332,7 +332,11 @@ impl NyxovApp {
         };
         let buffer = pill("capture-buffer")
             .child(status_text(
-                dot(mark_color).into_any_element(),
+                // Not a dot: that is the full recording next to it.
+                Icon::new(Lucide::RotateCcwClock)
+                    .xsmall()
+                    .text_color(mark_color)
+                    .into_any_element(),
                 self.daemon.short().into(),
                 text_color,
             ))

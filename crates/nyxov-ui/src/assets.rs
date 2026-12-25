@@ -108,7 +108,8 @@ gpui_kit::assets::icon_assets!(
         FilePlus,
         ListFilter,
         ArrowDownWideNarrow,
-        ArrowUpNarrowWide
+        ArrowUpNarrowWide,
+        RotateCcwClock
     ]
 );
 
@@ -178,6 +179,45 @@ impl AssetSource for Assets {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An icon that is not in the lists above draws nothing.
+    #[test]
+    fn every_icon_in_the_source_is_in_the_bundle() {
+        let mut dirs = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+        let mut names = std::collections::BTreeSet::new();
+        while let Some(dir) = dirs.pop() {
+            for e in std::fs::read_dir(dir).unwrap() {
+                let path = e.unwrap().path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else if path.extension().is_some_and(|x| x == "rs") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    names.extend(text.split("Lucide::").skip(1).filter_map(|rest| {
+                        let end = rest.find(|c: char| !c.is_ascii_alphanumeric())?;
+                        // `Lucide::X` in the docs is a placeholder.
+                        (end > 1).then(|| rest[..end].to_string())
+                    }));
+                }
+            }
+        }
+        assert!(names.len() > 40, "{}", names.len());
+        let missing: Vec<_> = names
+            .iter()
+            .filter(|name| {
+                // `Volume2` is `volume-2`.
+                let mut file = String::new();
+                for c in name.chars() {
+                    if (c.is_ascii_uppercase() || c.is_ascii_digit()) && !file.is_empty() {
+                        file.push('-');
+                    }
+                    file.push(c.to_ascii_lowercase());
+                }
+                let path = format!("icons/{file}.svg");
+                !matches!(Assets.load(&path), Ok(Some(_)))
+            })
+            .collect();
+        assert!(missing.is_empty(), "{missing:?}");
+    }
 
     #[test]
     fn serves_the_extra_icons_and_the_kit_icons() {
