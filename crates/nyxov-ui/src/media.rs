@@ -422,12 +422,19 @@ impl GpuScale {
             )?;
         }
         #[cfg(target_os = "linux")]
-        if self.api == HwDecode::Cuda && crate::video_gpu::enabled() {
-            match crate::video_gpu::CudaFrame::take(&mut self.hw_out) {
-                Ok(frame) => {
-                    return Ok((frame.width(), frame.height(), PictureData::Gpu(frame)));
+        if crate::video_gpu::enabled() {
+            use crate::video_gpu::{CudaFrame, GpuFrame, drm};
+            let frame = match self.api {
+                HwDecode::Cuda => Some(CudaFrame::take(&mut self.hw_out).map(GpuFrame::Cuda)),
+                HwDecode::Vaapi if drm::wanted() => {
+                    Some(drm::DrmFrame::take(&mut self.hw_out).map(GpuFrame::Drm))
                 }
-                Err(e) => crate::video_gpu::disable(&e),
+                _ => None,
+            };
+            match frame {
+                Some(Ok(f)) => return Ok((f.width(), f.height(), PictureData::Gpu(f))),
+                Some(Err(e)) => crate::video_gpu::disable(&e),
+                None => {}
             }
         }
         // SAFETY: `hw_out` is a valid frame.

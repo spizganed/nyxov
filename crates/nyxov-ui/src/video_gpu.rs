@@ -9,10 +9,7 @@
 //! different GPUs, a lost device), `disable` turns the path off for the
 //! process, logs once, and the player copies frames to memory as before.
 //!
-//! TODO(VA-API): `scale_vaapi` to BGRA, `av_hwframe_map` to DRM PRIME (or
-//! `vaExportSurfaceHandle`), import the DMA-BUF with wgpu-hal's
-//! `texture_from_dmabuf_fd` and `copy_texture_to_texture` into the dynamic
-//! texture. Not done: no AMD or Intel GPU to test on.
+//! VA-API frames come through a DMA-BUF instead of CUDA (`drm`).
 
 use std::ffi::{c_int, c_uint, c_void};
 use std::sync::OnceLock;
@@ -26,7 +23,38 @@ use gpui_renderer_wgpu::{WgpuContext, WgpuDynamicTexture, wgpu, wgpu_context};
 
 use crate::media::{self, MediaError};
 
-pub type GpuFrame = CudaFrame;
+#[path = "video_gpu_drm.rs"]
+pub mod drm;
+
+/// A BGRA picture on the GPU.
+pub enum GpuFrame {
+    Cuda(CudaFrame),
+    Drm(drm::DrmFrame),
+}
+
+impl GpuFrame {
+    pub fn width(&self) -> u32 {
+        match self {
+            Self::Cuda(f) => f.width(),
+            Self::Drm(f) => f.width(),
+        }
+    }
+
+    pub fn height(&self) -> u32 {
+        match self {
+            Self::Cuda(f) => f.height(),
+            Self::Drm(f) => f.height(),
+        }
+    }
+
+    /// Tight BGRA rows in memory, for the fallback.
+    pub fn download(&self) -> Result<Vec<u8>, MediaError> {
+        match self {
+            Self::Cuda(f) => f.download(),
+            Self::Drm(f) => f.download(),
+        }
+    }
+}
 
 static ENABLED: AtomicBool = AtomicBool::new(true);
 
@@ -314,6 +342,34 @@ struct Import {
     stream: CuStream,
 }
 
+impl Import {
+    /// Copy `frame` into the buffer, with rows of `pitch` bytes, and wait.
+    fn write(&self, frame: &CudaFrame, pitch: u32) -> Result<(), String> {
+        // SAFETY: `frame` holds a finished CUDA frame of this size; the
+        // buffer holds `pitch * h` bytes. The copy ends before the push
+        // guard drops.
+        unsafe {
+            let f = &*frame.0;
+            let copy = Memcpy2d {
+                src_type: CU_MEMORYTYPE_DEVICE,
+                src_device: f.data[0] as CuDevicePtr,
+                src_pitch: f.linesize[0] as usize,
+                dst_type: CU_MEMORYTYPE_DEVICE,
+                dst_device: self.ptr,
+                dst_pitch: pitch as usize,
+                width: frame.width() as usize * 4,
+                height: frame.height() as usize,
+                ..Default::default()
+            };
+            let cu = self.cu;
+            let _current = Current::push(cu, self.ctx)?;
+            check((cu.copy)(&copy, self.stream), "cuMemcpy2DAsync")?;
+            check((cu.stream_sync)(self.stream), "cuStreamSynchronize")?;
+        }
+        Ok(())
+    }
+}
+
 impl Drop for Import {
     fn drop(&mut self) {
         // SAFETY: each handle was made in this context and is freed once.
@@ -334,10 +390,17 @@ impl Drop for Import {
     }
 }
 
-/// The texture on screen for CUDA frames of one size from one decoder.
+/// How the pixels get into the buffer of a [`Target`].
+enum Source {
+    Cuda(Import),
+    /// The image of the last frame. The GPU may still read it.
+    Drm(Option<Box<drm::Image>>),
+}
+
+/// The texture on screen for frames of one size from one decoder.
 pub struct Target {
-    // Fields drop in order: the CUDA import before the buffer it maps.
-    cuda: Import,
+    // Fields drop in order: the import before the buffer and the device.
+    source: Source,
     buffer: wgpu::Buffer,
     texture: WgpuDynamicTexture,
     context: WgpuContext,
@@ -349,7 +412,7 @@ pub struct Target {
 }
 
 impl Target {
-    pub fn new(frame: &CudaFrame) -> Result<Self, String> {
+    pub fn new(frame: &GpuFrame) -> Result<Self, String> {
         let context = wgpu_context().ok_or("no wgpu context")?;
         if context.device_lost() {
             return Err("device lost".into());
@@ -367,74 +430,34 @@ impl Target {
             .map(|row| row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT))
             .ok_or("the frame is too wide")?;
         let bytes = u64::from(pitch) * u64::from(h);
-        let cu = cuda()?;
-        // SAFETY: `frame` is a CUDA frame. `Import` owns each handle as soon
-        // as it exists, so an early return frees it.
-        unsafe {
-            let (device, ctx, _) = device_of(frame.0)?;
-            let mut cuda = Import {
-                cu,
-                device: ffi::av_buffer_ref(device),
-                ctx,
-                memory: std::ptr::null_mut(),
-                ptr: 0,
-                stream: std::ptr::null_mut(),
-            };
-            if cuda.device.is_null() {
-                return Err("av_buffer_ref failed".into());
+        let (source, buffer) = match frame {
+            GpuFrame::Cuda(f) => {
+                let (import, buffer) = import_buffer(&context, bytes, f)?;
+                (Source::Cuda(import), buffer)
             }
-            let _current = Current::push(cu, ctx)?;
-            let mut dev = 0;
-            check((cu.get_device)(&mut dev), "cuCtxGetDevice")?;
-            let mut uuid = [0; 16];
-            check((cu.uuid)(&mut uuid, dev), "cuDeviceGetUuid")?;
-            let (buffer, fd, alloc) = export_buffer(&context, bytes, uuid)?;
-            let desc = ExternalMemoryDesc {
-                kind: CU_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD,
-                handle: [fd as u32 as u64, 0],
-                size: alloc,
-                flags: CUDA_EXTERNAL_MEMORY_DEDICATED,
-                reserved: [0; 16],
-            };
-            // On success CUDA owns the fd.
-            if let Err(e) = check(
-                (cu.import)(&mut cuda.memory, &desc),
-                "cuImportExternalMemory",
-            ) {
-                libc::close(fd);
-                return Err(e);
+            GpuFrame::Drm(_) => {
+                let (buffer, fd, _) = export_buffer(&context, bytes, None)?;
+                // SAFETY: a new fd that nobody else has.
+                unsafe { libc::close(fd) };
+                (Source::Drm(None), buffer)
             }
-            let desc = ExternalBufferDesc {
-                offset: 0,
-                size: bytes,
-                flags: 0,
-                reserved: [0; 16],
-            };
-            check(
-                (cu.map)(&mut cuda.ptr, cuda.memory, &desc),
-                "cuExternalMemoryGetMappedBuffer",
-            )?;
-            check(
-                (cu.stream_create)(&mut cuda.stream, CU_STREAM_NON_BLOCKING),
-                "cuStreamCreate",
-            )?;
-            let size = Size {
-                width: DevicePixels(w as i32),
-                height: DevicePixels(h as i32),
-            };
-            let texture = context
-                .create_dynamic_texture(size)
-                .map_err(|e| format!("{e:#}"))?;
-            Ok(Self {
-                cuda,
-                buffer,
-                texture,
-                context,
-                size,
-                pitch,
-                pending: None,
-            })
-        }
+        };
+        let size = Size {
+            width: DevicePixels(w as i32),
+            height: DevicePixels(h as i32),
+        };
+        let texture = context
+            .create_dynamic_texture(size)
+            .map_err(|e| format!("{e:#}"))?;
+        Ok(Self {
+            source,
+            buffer,
+            texture,
+            context,
+            size,
+            pitch,
+            pending: None,
+        })
     }
 
     /// The texture's size in pixels.
@@ -449,10 +472,14 @@ impl Target {
 
     /// Whether `frame` can go into this texture: same size, same decoder,
     /// and the device still draws the windows.
-    pub fn fits(&self, frame: &CudaFrame) -> bool {
-        // SAFETY: both are valid buffer references.
-        let same_device = unsafe {
-            device_of(frame.0).is_ok_and(|(d, ..)| (*d).data == (*self.cuda.device).data)
+    pub fn fits(&self, frame: &GpuFrame) -> bool {
+        let same_device = match (&self.source, frame) {
+            // SAFETY: both are valid buffer references.
+            (Source::Cuda(import), GpuFrame::Cuda(f)) => unsafe {
+                device_of(f.0).is_ok_and(|(d, ..)| (*d).data == (*import.device).data)
+            },
+            (Source::Drm(_), GpuFrame::Drm(_)) => true,
+            _ => false,
         };
         self.size.width.0 as u32 == frame.width()
             && self.size.height.0 as u32 == frame.height()
@@ -463,40 +490,21 @@ impl Target {
     }
 
     /// Copy `frame` into the texture (all on the GPU). Call during paint.
-    pub fn show(&mut self, frame: &CudaFrame, window: &mut Window) -> Result<(), String> {
-        // CUDA must not overwrite the buffer while the last copy reads it.
-        if let Some(index) = self.pending.clone() {
-            self.context
-                .device
-                .poll(wgpu::PollType::Wait {
-                    submission_index: Some(index),
-                    timeout: Some(Duration::from_secs(1)),
-                })
-                .map_err(|e| format!("wait for the GPU: {e}"))?;
-            self.pending = None;
-        }
+    pub fn show(&mut self, frame: &GpuFrame, window: &mut Window) -> Result<(), String> {
+        // The last copy must be done: it reads the buffer and the image.
+        self.wait()?;
         let (w, h) = (frame.width(), frame.height());
-        // SAFETY: `frame` holds a finished CUDA frame of this size; the
-        // buffer holds `pitch * h` bytes. The copy ends before the push
-        // guard drops.
-        unsafe {
-            let f = &*frame.0;
-            let copy = Memcpy2d {
-                src_type: CU_MEMORYTYPE_DEVICE,
-                src_device: f.data[0] as CuDevicePtr,
-                src_pitch: f.linesize[0] as usize,
-                dst_type: CU_MEMORYTYPE_DEVICE,
-                dst_device: self.cuda.ptr,
-                dst_pitch: self.pitch as usize,
-                width: w as usize * 4,
-                height: h as usize,
-                ..Default::default()
-            };
-            let cu = self.cuda.cu;
-            let _current = Current::push(cu, self.cuda.ctx)?;
-            check((cu.copy)(&copy, self.cuda.stream), "cuMemcpy2DAsync")?;
-            check((cu.stream_sync)(self.cuda.stream), "cuStreamSynchronize")?;
+        match (&mut self.source, frame) {
+            (Source::Cuda(import), GpuFrame::Cuda(f)) => import.write(f, self.pitch)?,
+            (Source::Drm(image), GpuFrame::Drm(f)) => {
+                *image = Some(Box::new(drm::Image::import(&self.context, f)?));
+            }
+            _ => return Err("a frame of another decoder".into()),
         }
+        let image = match (&self.source, frame) {
+            (Source::Drm(Some(image)), GpuFrame::Drm(f)) => Some((image, f)),
+            _ => None,
+        };
         let (device, queue, buffer, pitch) = (
             &self.context.device,
             &self.context.queue,
@@ -510,6 +518,11 @@ impl Target {
             .texture
             .render(window, |view| {
                 let mut encoder = device.create_command_encoder(&Default::default());
+                if let Some((image, f)) = image {
+                    image
+                        .copy(&mut encoder, buffer, f, pitch)
+                        .map_err(std::io::Error::other)?;
+                }
                 encoder.copy_buffer_to_texture(
                     wgpu::TexelCopyBufferInfo {
                         buffer,
@@ -536,6 +549,20 @@ impl Target {
         Ok(())
     }
 
+    /// Wait until the GPU ran the last copy.
+    fn wait(&mut self) -> Result<(), String> {
+        let Some(index) = self.pending.take() else {
+            return Ok(());
+        };
+        (self.context.device)
+            .poll(wgpu::PollType::Wait {
+                submission_index: Some(index),
+                timeout: Some(Duration::from_secs(1)),
+            })
+            .map(drop)
+            .map_err(|e| format!("wait for the GPU: {e}"))
+    }
+
     pub fn paint(&self, window: &mut Window, bounds: Bounds<Pixels>) -> Result<(), String> {
         self.texture
             .paint(window, bounds)
@@ -543,13 +570,83 @@ impl Target {
     }
 }
 
+impl Drop for Target {
+    fn drop(&mut self) {
+        // Vulkan must not lose an image that the GPU still reads.
+        if matches!(self.source, Source::Drm(Some(_))) {
+            let _ = self.wait();
+        }
+    }
+}
+
+/// A Vulkan buffer of `bytes` that CUDA, on the device of `frame`, can write.
+fn import_buffer(
+    context: &WgpuContext,
+    bytes: u64,
+    frame: &CudaFrame,
+) -> Result<(Import, wgpu::Buffer), String> {
+    let cu = cuda()?;
+    // SAFETY: `frame` is a CUDA frame. `Import` owns each handle as soon
+    // as it exists, so an early return frees it.
+    unsafe {
+        let (device, ctx, _) = device_of(frame.0)?;
+        let mut cuda = Import {
+            cu,
+            device: ffi::av_buffer_ref(device),
+            ctx,
+            memory: std::ptr::null_mut(),
+            ptr: 0,
+            stream: std::ptr::null_mut(),
+        };
+        if cuda.device.is_null() {
+            return Err("av_buffer_ref failed".into());
+        }
+        let _current = Current::push(cu, ctx)?;
+        let mut dev = 0;
+        check((cu.get_device)(&mut dev), "cuCtxGetDevice")?;
+        let mut uuid = [0; 16];
+        check((cu.uuid)(&mut uuid, dev), "cuDeviceGetUuid")?;
+        let (buffer, fd, alloc) = export_buffer(context, bytes, Some(uuid))?;
+        let desc = ExternalMemoryDesc {
+            kind: CU_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD,
+            handle: [fd as u32 as u64, 0],
+            size: alloc,
+            flags: CUDA_EXTERNAL_MEMORY_DEDICATED,
+            reserved: [0; 16],
+        };
+        // On success CUDA owns the fd.
+        if let Err(e) = check(
+            (cu.import)(&mut cuda.memory, &desc),
+            "cuImportExternalMemory",
+        ) {
+            libc::close(fd);
+            return Err(e);
+        }
+        let desc = ExternalBufferDesc {
+            offset: 0,
+            size: bytes,
+            flags: 0,
+            reserved: [0; 16],
+        };
+        check(
+            (cu.map)(&mut cuda.ptr, cuda.memory, &desc),
+            "cuExternalMemoryGetMappedBuffer",
+        )?;
+        check(
+            (cu.stream_create)(&mut cuda.stream, CU_STREAM_NON_BLOCKING),
+            "cuStreamCreate",
+        )?;
+        Ok((cuda, buffer))
+    }
+}
+
 /// A device-local Vulkan buffer of `bytes` on GPUI's device, exported as an
 /// opaque fd. Returns the wgpu buffer (it owns the memory), the fd and the
-/// allocation size. `uuid` is the CUDA device: the buffer must be on it.
+/// allocation size. With the `uuid` of a CUDA device the buffer must be on it.
 fn export_buffer(
     context: &WgpuContext,
     bytes: u64,
-    uuid: [u8; 16],
+    uuid: Option<[u8; 16]>,
 ) -> Result<(wgpu::Buffer, c_int, u64), String> {
     let opaque = vk::ExternalMemoryHandleTypeFlags::OPAQUE_FD;
     // SAFETY: plain Vulkan on the handles of GPUI's live device. Each
@@ -573,13 +670,13 @@ fn export_buffer(
             physical,
             &mut vk::PhysicalDeviceProperties2::default().push_next(&mut id),
         );
-        if id.device_uuid != uuid {
+        if uuid.is_some_and(|u| id.device_uuid != u) {
             return Err("CUDA and Vulkan use different GPUs".into());
         }
         let mut external = vk::ExternalMemoryBufferCreateInfo::default().handle_types(opaque);
         let info = vk::BufferCreateInfo::default()
             .size(bytes)
-            .usage(vk::BufferUsageFlags::TRANSFER_SRC)
+            .usage(vk::BufferUsageFlags::TRANSFER_SRC | vk::BufferUsageFlags::TRANSFER_DST)
             .sharing_mode(vk::SharingMode::EXCLUSIVE)
             .push_next(&mut external);
         let buffer = device

@@ -32,9 +32,10 @@ const PRE_BLOCKS: usize = 3;
 /// 1.0, "skip that" up to 0.76.
 const SURE: f64 = 0.9;
 
-/// The library inside the voice folder.
+/// The library inside the voice folder. With a `/` in the path Windows does
+/// not look next to it for the other DLLs.
 pub const LIBRARY: &str = if cfg!(windows) {
-    "lib/libvosk.dll"
+    r"lib\libvosk.dll"
 } else {
     "lib/libvosk.so"
 };
@@ -340,5 +341,42 @@ mod tests {
         // 3 blocks from before, 10 of speech.
         assert_eq!(run(0.1, 1_000), (13, 0));
         assert_eq!(run(0.0, 5_000), (13 + QUIET_BLOCKS as usize, 1));
+    }
+
+    /// Real speech. `NYXOV_VOICE_TEST`: a folder with `voice` (what Settings
+    /// downloads) and 16-bit 48 kHz stereo WAV files. A name that starts with
+    /// `p` says the phrase, all others do not.
+    #[test]
+    #[ignore = "needs the download and speech files"]
+    fn hears_the_phrase_in_real_speech() {
+        let dir = std::path::PathBuf::from(std::env::var("NYXOV_VOICE_TEST").unwrap());
+        let words = words("Jarvis, clip that");
+        let vosk = Vosk::open(&dir.join("voice"), &words).unwrap();
+        let mut files: Vec<_> = (std::fs::read_dir(&dir).unwrap().flatten())
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e == "wav"))
+            .collect();
+        files.sort();
+        assert!(files.len() > 1);
+        for file in files {
+            let wav = std::fs::read(&file).unwrap();
+            let mut sound: Vec<f32> = (wav[44..].as_chunks::<2>().0.iter())
+                .map(|b| f32::from(i16::from_le_bytes(*b)) / 32_768.0)
+                .collect();
+            sound.resize(sound.len() + 48_000 * CHANNELS * 2, 0.0);
+            let (mut gate, mut hits) = (Gate::default(), 0);
+            for part in sound.chunks(960) {
+                gate.push(part, |s| {
+                    let heard = match s {
+                        Sound::Speech(b) => vosk.accept(b).then(|| vosk.result()),
+                        Sound::End => Some(vosk.final_result()),
+                    };
+                    hits += u32::from(heard.is_some_and(|h| said(&h, &words)));
+                });
+            }
+            let name = file.file_name().unwrap().to_string_lossy();
+            println!("{name}: {hits}");
+            assert_eq!(hits, u32::from(name.starts_with('p')), "{name}");
+        }
     }
 }

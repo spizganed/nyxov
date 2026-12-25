@@ -104,10 +104,31 @@ fn unpack(zip: impl Read + Seek, to: &Path) -> std::io::Result<()> {
             continue;
         };
         let path = to.join(name.components().skip(1).collect::<std::path::PathBuf>());
+        // Only for compilers, 16 MB.
+        if path.extension().is_some_and(|e| e == "lib") {
+            continue;
+        }
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;
         }
         std::io::copy(&mut entry, &mut fs::File::create(&path)?)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The real download, into `NYXOV_STATE_DIR`.
+    #[test]
+    #[ignore = "needs the network"]
+    fn the_download_is_complete() {
+        assert!(std::env::var_os("NYXOV_STATE_DIR").is_some());
+        install().unwrap();
+        assert!(installed());
+        assert!(!voice_dir().with_extension("part").exists());
+        // The second time nothing is left to do.
+        install().unwrap();
+    }
 }

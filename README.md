@@ -186,7 +186,7 @@ Stop Nyxov, delete the AppImage, then these files:
 ## Help out
 
 - **Found a bug?** Settings > Troubleshooting > **Copy report**, then paste it into an [issue](https://github.com/spizganed/nyxov/issues). It hides your home path and user name.
-- **Have an AMD or Intel card, another NVIDIA card or a laptop?** I own one RTX 2060. Start Nyxov, run `nyxov doctor full` (it tests each part, from the picture to the keys) and tell me how it went, also when it just works.
+- **Have an AMD or Intel card, another NVIDIA card or a laptop?** I own one RTX 2060. Start Nyxov, press Settings > Troubleshooting > **Test everything** (or run `nyxov doctor full`), then **Copy report**, and tell me how it went, also when it just works.
 - **Have an idea?** [Tell me](https://github.com/spizganed/nyxov/issues/new/choose). Every idea is public and gets an answer.
 - **Want to code?** Start with [contributing](CONTRIBUTING.md), [how it works](docs/TECH.md), [building](docs/BUILD.md) and the [architecture](docs/ARCHITECTURE.md). Ideas to make it faster: [help wanted](docs/OPTIMIZATIONS.md#help-wanted).
 - **Security problem?** See [SECURITY.md](SECURITY.md).

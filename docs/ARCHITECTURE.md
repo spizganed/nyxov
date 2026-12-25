@@ -223,7 +223,7 @@ NVENC takes a BGRA frame as it is and converts it on the GPU, so a BGRA source h
 3. The queue copies the image into a linear buffer in video memory, and the CPU waits for the fence. The capture buffer can then go back.
 4. CUDA maps the memory of that buffer (an opaque fd), and the frame for NVENC (`BGR0`, `RGB0`, or the 10-bit `X2RGB10` and `X2BGR10`) points to it. The buffers belong to the frames context, which lives as long as the encoder.
 5. NVENC converts the RGB itself, with the matrix of the VUI. FFmpeg writes BT.601 there for RGB frames, so the encoder opens with an NV12 frames context and BT.709 tags (`gpu::nvenc_open_frames`). The clips are BT.709 limited, as on the GL path.
-6. The mouse pointer: the queue also copies the few pixels under it into RAM, the CPU blends the pointer (`gpu/pointer.rs`), and the queue writes them back. No GL is needed.
+6. The mouse pointer: the capture cuts the image to its visible part, the queue also copies the few pixels under it into RAM, the CPU blends the pointer (`gpu/pointer.rs`), and the queue writes them back. No GL is needed.
 7. A 10-bit desktop (KWin) and the 8-bit picture of a full screen game go into the same encoder. It writes 8 bits. When the encoder refuses a 10-bit picture, and for AV1 (not tested yet), GL makes 8-bit frames of them.
 
 The copy cannot scale. While the encoder is open for such frames, a frame of another size goes through a GL blit into a frame of the same context, so the encoder and the replay go on. The next frame that fits takes the copy engine again. A Vulkan error turns the copy engine off, and GL makes the RGB frames from then on. EGL and GL load for the first frame that needs them, so Mesa's EGL (glvnd loads it next to NVIDIA's) stays out of the process until then.
@@ -689,7 +689,7 @@ Enter or a click on a card shows the Clip page and opens a `Decoder` (one thread
 **Picture.**
 
 - The decoder uses NVDEC, VA-API or D3D11VA when it can, else the CPU. It scales each frame to the picture size on screen and decodes ahead into a queue of 3.
-- NVDEC frames on Linux (`video_gpu.rs`) and D3D11VA frames on Windows (`video_gpu_win.rs`) reach the texture on screen without a copy through memory. If a step fails, the path turns off for the process and the player copies frames through memory as BGRA. VA-API always takes that copy.
+- NVDEC frames on Linux (`video_gpu.rs`) and D3D11VA frames on Windows (`video_gpu_win.rs`) reach the texture on screen without a copy through memory. If a step fails, the path turns off for the process and the player copies frames through memory as BGRA. VA-API takes that copy too. With `NYXOV_VAAPI_GPU=1` its frames go through a DMA-BUF into the Vulkan device (`video_gpu_drm.rs`, not tested yet on AMD and Intel).
 - While a clip plays, the stage shows the newest frame that is due.
 - A seek raises a generation number. Frames of an older generation are dropped.
 
