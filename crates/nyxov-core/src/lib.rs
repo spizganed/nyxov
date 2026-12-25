@@ -9,6 +9,8 @@ pub mod config;
 pub mod crash;
 pub mod debug;
 pub mod effects;
+#[cfg(target_os = "linux")]
+pub mod egl_vendor;
 pub mod gnome;
 pub mod gpu;
 pub mod hotkey;

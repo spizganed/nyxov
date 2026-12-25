@@ -132,6 +132,8 @@ fn spawn_ui(token: Option<String>) {
     let mut cmd = Command::new(&program);
     // Never the used token of the app that started this daemon.
     cmd.env_remove("XDG_ACTIVATION_TOKEN");
+    #[cfg(target_os = "linux")]
+    nyxov_core::egl_vendor::clean(&mut cmd);
     if let Some(token) = token {
         cmd.env("XDG_ACTIVATION_TOKEN", token);
     }
@@ -207,6 +209,8 @@ fn open_folder(dir: &Path) {
     {
         let mut cmd = Command::new("xdg-open");
         cmd.arg(dir);
+        #[cfg(target_os = "linux")]
+        nyxov_core::egl_vendor::clean(&mut cmd);
         spawn_reaped(cmd, "xdg-open");
     }
 }

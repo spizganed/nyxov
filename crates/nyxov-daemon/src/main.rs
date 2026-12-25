@@ -106,6 +106,11 @@ fn main() -> ExitCode {
         // SAFETY: no thread runs yet.
         unsafe { nyxov_core::debug::apply_config(&c.debug) };
     }
+    // SAFETY: no thread runs yet.
+    #[cfg(target_os = "linux")]
+    unsafe {
+        nyxov_core::egl_vendor::nvidia_only()
+    };
     nyxov_core::logger::init("nyxov-daemon");
     legacy.iter().for_each(|w| log::warn!("migrate: {w}"));
     set_process_name();
