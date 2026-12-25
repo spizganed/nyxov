@@ -3,6 +3,8 @@ name: ci
 on:
   push:
     branches: [main]
+    # The site and the texts have no tests here (pages.yml builds the site).
+    paths-ignore: ["site/**", "docs/**", "**.md"]
   pull_request:
 
 permissions:
