@@ -52,7 +52,7 @@ jobs:
     env:
       APPIMAGE_EXTRACT_AND_RUN: '1'
       FF: /opt/nyxov-ffmpeg
-      FF_TAR: nyxov-ffmpeg-9.1-r3-linux-x86_64.tar.zst
+      FF_TAR: nyxov-ffmpeg-9.1-r4-linux-x86_64.tar.zst
       FF_SHA256: 75ba488cb8db6f144839aa25e8e2b73c7c4c3ead0381cac3bc3ce9888696ac1f
     steps:
       - name: Install system packages
@@ -75,7 +75,7 @@ jobs:
             -t bookworm-backports libpipewire-0.3-dev libspa-0.2-dev
       - name: Install the FFmpeg bundle
         run: |
-          curl -fsSL -o /tmp/ff.tar.zst "https://github.com/${GITHUB_REPOSITORY}/releases/download/deps-nyxov-ffmpeg-9.1-r3/$FF_TAR"
+          curl -fsSL -o /tmp/ff.tar.zst "https://github.com/${GITHUB_REPOSITORY}/releases/download/deps-nyxov-ffmpeg-9.1-r4/$FF_TAR"
           echo "$FF_SHA256  /tmp/ff.tar.zst" | sha256sum -c -
           mkdir -p "$FF"
           tar -C "$FF" --zstd -xf /tmp/ff.tar.zst
@@ -130,7 +130,7 @@ jobs:
     env:
       # Our FFmpeg bundle (ffmpeg.yml): bin\*.dll, lib\*.lib, include, licenses.
       FFMPEG_DIR: C:\ffmpeg
-      FFMPEG_ZIP: nyxov-ffmpeg-9.1-r3-windows-x86_64.zip
+      FFMPEG_ZIP: nyxov-ffmpeg-9.1-r4-windows-x86_64.zip
       FFMPEG_SHA256: 99C32E54916672168A4D4E7172E28829210ABCFC13B0328EC33E24C62277FE66
       LIBCLANG_PATH: C:\Program Files\LLVM\bin
       # The C runtime is linked in: a fresh Windows without the VC++
@@ -149,7 +149,7 @@ jobs:
         shell: pwsh
         run: |
           $zip = "$env:RUNNER_TEMP\ffmpeg.zip"
-          curl.exe -fsSL -o $zip "https://github.com/$env:GITHUB_REPOSITORY/releases/download/deps-nyxov-ffmpeg-9.1-r3/$env:FFMPEG_ZIP"
+          curl.exe -fsSL -o $zip "https://github.com/$env:GITHUB_REPOSITORY/releases/download/deps-nyxov-ffmpeg-9.1-r4/$env:FFMPEG_ZIP"
           if ($LASTEXITCODE -ne 0) { throw "FFmpeg download failed" }
           $got = (Get-FileHash -Algorithm SHA256 $zip).Hash
           if ($got -ne $env:FFMPEG_SHA256) { throw "FFmpeg zip hash mismatch: $got" }

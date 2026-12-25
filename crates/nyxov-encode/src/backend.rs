@@ -342,6 +342,10 @@ pub fn nvenc_options(
     // default queue holds about one output buffer per surface (~80 MB at
     // 1080p with bf 2) and adds ~200 ms of video lag before the replay ring.
     o.push(("delay", "0".into()));
+    // FFmpeg takes 12 surfaces with 2 B-frames, for two encoders at once. One
+    // group in work and one waiting are enough here: 37 MB less memory. Only
+    // our FFmpeg bundle obeys it with B-frames (tools/ffmpeg).
+    o.push(("surfaces", (2 * (b_frames + 1)).max(4).to_string()));
     o.push(("g", gop_frames(rec).to_string()));
     Ok(o)
 }
@@ -802,6 +806,7 @@ mod tests {
         assert_eq!(get(&o, "temporal-aq"), Some("1"));
         assert_eq!(get(&o, "bf"), Some("2"));
         assert_eq!(get(&o, "delay"), Some("0"));
+        assert_eq!(get(&o, "surfaces"), Some("6"));
         assert_eq!(get(&o, "g"), Some("120"));
         assert_eq!(get(&o, "multipass"), None);
     }

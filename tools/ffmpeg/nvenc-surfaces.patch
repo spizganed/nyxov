@@ -1,0 +1,13 @@
+--- a/libavcodec/nvenc.c
++++ b/libavcodec/nvenc.c
+@@ -993,6 +993,10 @@
+         }
+         ctx->nb_surfaces = FFMAX(nb_surfaces, ctx->nb_surfaces);
+     } else {
++        // Nyxov: a set value stays, down to what the B-frames need. The value
++        // above is for two encoders at once; each surface costs 6 MB at 1080p.
++        if (ctx->nb_surfaces > 0)
++            nb_surfaces = ctx->encode_config.frameIntervalP + 1;
+         if (ctx->encode_config.frameIntervalP > 1 && ctx->nb_surfaces < nb_surfaces && ctx->nb_surfaces > 0)
+         {
+             av_log(avctx, AV_LOG_WARNING,
