@@ -485,13 +485,24 @@ pub fn socket_path() -> PathBuf {
     socket_path_named("nyxov")
 }
 
+/// The socket of the Store package: in its own folder, or for a long user or
+/// package name in the user's folder. A socket path has at most 107 bytes.
+#[cfg(any(windows, test))]
+fn package_socket(folder: &Path, name: &str, home: Option<PathBuf>) -> PathBuf {
+    let path = folder.join(name).with_extension("sock");
+    match home {
+        Some(home) if path.as_os_str().len() > 107 => home.join(format!(".{name}.sock")),
+        _ => path,
+    }
+}
+
 /// `socket_path` for the app folder `name` (`legacy` uses the old `revry`).
 pub(crate) fn socket_path_named(name: &str) -> PathBuf {
     #[cfg(windows)]
     {
-        // A socket path has at most 108 bytes, so this one is short.
         if let Some(dir) = crate::store::folder() {
-            return dir.join(name).with_extension("sock");
+            let home = std::env::var_os("USERPROFILE").map(PathBuf::from);
+            return package_socket(&dir, name, home);
         }
         let base = std::env::var_os("LOCALAPPDATA")
             .filter(|dir| !dir.is_empty())
@@ -790,6 +801,28 @@ fn check_dir_owner(owner_uid: u32, expected_uid: u32, dir: &Path) -> io::Result<
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn a_long_package_folder_does_not_break_the_socket_path() {
+        let home = |user: &str| PathBuf::from("/Users").join(user);
+        let folder = |user: &str| {
+            let package = "12345spizganed.Nyxov_0887f190ew8fm";
+            home(user)
+                .join("AppData/Local/Packages")
+                .join(package)
+                .join("LocalState")
+        };
+        let short = package_socket(&folder("ann"), "nyxov", Some(home("ann")));
+        assert_eq!(short, folder("ann").join("nyxov.sock"));
+        // Two bytes for each letter.
+        let long = package_socket(
+            &folder("александрович"),
+            "nyxov",
+            Some(home("александрович")),
+        );
+        assert_eq!(long, home("александрович").join(".nyxov.sock"));
+        assert!(long.as_os_str().len() <= 107);
+    }
 
     #[test]
     fn round_trip() {

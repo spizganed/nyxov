@@ -450,39 +450,6 @@ fn delete_value(value: &str) -> std::io::Result<()> {
 }
 
 #[cfg(target_os = "windows")]
-pub fn is_enabled() -> bool {
-    use windows::Win32::System::Registry::{
-        HKEY, HKEY_CURRENT_USER, KEY_READ, RegCloseKey, RegOpenKeyExW, RegQueryValueExW,
-    };
-    use windows::core::PCWSTR;
-
-    let subkey = wide(RUN_KEY);
-    let name = wide(VALUE_NAME);
-    let mut key = HKEY::default();
-    // SAFETY: `subkey` is NUL-terminated and `key` is a valid out-pointer.
-    if unsafe {
-        RegOpenKeyExW(
-            HKEY_CURRENT_USER,
-            PCWSTR(subkey.as_ptr()),
-            Some(0),
-            KEY_READ,
-            &mut key,
-        )
-    }
-    .is_err()
-    {
-        return false;
-    }
-    // SAFETY: `name` is NUL-terminated UTF-16 and `key` is open.
-    let res = unsafe { RegQueryValueExW(key, PCWSTR(name.as_ptr()), None, None, None, None) };
-    // SAFETY: `key` was opened by `RegOpenKeyExW`.
-    unsafe {
-        let _ = RegCloseKey(key);
-    }
-    res.is_ok()
-}
-
-#[cfg(target_os = "windows")]
 /// Remove the 0.1.0 Run value. Logs a failure.
 pub fn apply_legacy() {
     if let Err(e) = disable_legacy() {
