@@ -202,7 +202,8 @@ impl Prefs {
                 Ok(mut prefs) => {
                     if prefs.look_version == 0 {
                         prefs.look_version = 1;
-                        if prefs.accent.eq_ignore_ascii_case("#38BDF8") {
+                        if (prefs.accent).eq_ignore_ascii_case(nyxov_core::i18n::OLD_DEFAULT_ACCENT)
+                        {
                             prefs.accent = Self::default().accent;
                         }
                     }

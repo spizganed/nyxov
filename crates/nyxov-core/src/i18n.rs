@@ -433,24 +433,31 @@ pub const DEFAULT_ACCENT: &str = "#E53935";
 /// The red of the logo.
 pub const BRAND_RED: u32 = 0xE53935;
 
+/// The default accent of 0.3.6 to 0.3.8. The app of these versions wrote it
+/// into `ui.toml` without a choice of the user.
+pub const OLD_DEFAULT_ACCENT: &str = "#38BDF8";
+
 /// The colour to tint the monochrome app icons with (`0xRRGGBB`): the
 /// `accent` of `ui.toml` while `tint_icons` is on (the default), else `None`.
 /// The default accent, a missing file or a bad value gives the red of the logo.
 pub fn ui_icon_tint() -> Option<u32> {
-    #[derive(Deserialize)]
+    icon_tint(&std::fs::read_to_string(crate::config::ui_path()).unwrap_or_default())
+}
+
+fn icon_tint(ui_toml: &str) -> Option<u32> {
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
     struct Ui {
         accent: Option<String>,
         tint_icons: Option<bool>,
+        look_version: u8,
     }
-    let ui = std::fs::read_to_string(crate::config::ui_path())
-        .ok()
-        .and_then(|text| toml::from_str::<Ui>(&text).ok());
-    let (accent, tint) = ui.map_or((None, None), |ui| (ui.accent, ui.tint_icons));
-    tint.unwrap_or(true).then(|| {
-        accent
-            .as_deref()
+    let ui = toml::from_str::<Ui>(ui_toml).unwrap_or_default();
+    ui.tint_icons.unwrap_or(true).then(|| {
+        (ui.accent.as_deref())
+            // The app shows red then, and writes it with its next change.
+            .filter(|a| ui.look_version > 0 || !a.eq_ignore_ascii_case(OLD_DEFAULT_ACCENT))
             .and_then(parse_hex_rgb)
-            .filter(|c| Some(*c) != parse_hex_rgb(DEFAULT_ACCENT))
             .unwrap_or(BRAND_RED)
     })
 }
@@ -468,6 +475,20 @@ pub fn parse_hex_rgb(text: &str) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tray_has_the_colour_of_the_app() {
+        assert_eq!(icon_tint(""), Some(BRAND_RED));
+        assert_eq!(icon_tint("accent = 'no colour'"), Some(BRAND_RED));
+        assert_eq!(icon_tint("accent = '#10B981'"), Some(0x10B981));
+        // The old default is red now, a chosen blue stays.
+        assert_eq!(icon_tint("accent = '#38bdf8'"), Some(BRAND_RED));
+        assert_eq!(
+            icon_tint("accent = '#38BDF8'\nlook_version = 1"),
+            Some(0x38BDF8)
+        );
+        assert_eq!(icon_tint("tint_icons = false"), None);
+    }
 
     #[test]
     fn code_round_trip() {
