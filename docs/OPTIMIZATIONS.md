@@ -117,7 +117,6 @@ Linux, 1080p60 H.264 in a window, CPU as a share of one core ([all numbers](BENC
 
 - **Player GPU path for VA-API on Linux** (DMA-BUF into Vulkan). It still copies through memory. On NVIDIA the same idea took full screen from 13.5 to 4.9 % (mpv about 3 %). (Not tested yet.)
 - **Replay buffer on an idle KDE desktop.** KWin CPU was 15 % with the daemon on ([table](BENCHMARKS.md#ui-window-cost-linux)). One run showed 3 % with it off and 7 W more power with it on, but the raw data was not kept. Treat both as (not tested yet) until a repeat. Next: measure at 30 and 60 fps and compare OBS. Capture at 30 fps is capped by `maxFramerate`.
-- **Windows WGC wait.** The capture polls for a new frame every 2 ms. I plan to wait for `FrameArrived` instead. Gain: (not measured yet).
 - **AMD and Intel GPUs.** The encode and capture paths exist. They are (not tested yet) on hardware.
 - **UI cost on Windows** and **fat LTO on Windows:** (not measured yet).
 
