@@ -852,7 +852,7 @@ fn probe_ffmpeg_cli(program: &Path) -> Option<FfmpegInfo> {
 }
 
 #[cfg(any(target_os = "windows", test))]
-fn find_bundled_ffmpeg_dlls(dir: &Path) -> Vec<String> {
+fn find_bundled_ffmpeg_dlls(dir: &Path, lib: &str) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -861,13 +861,27 @@ fn find_bundled_ffmpeg_dlls(dir: &Path) -> Vec<String> {
         .filter_map(|e| {
             let name = e.file_name().into_string().ok()?;
             let lower = name.to_ascii_lowercase();
-            let is_avcodec = lower == "avcodec.dll"
-                || (lower.starts_with("avcodec-") && lower.ends_with(".dll"));
-            (is_avcodec && e.path().is_file()).then_some(name)
+            let rest = lower.strip_prefix(lib)?.strip_suffix(".dll")?;
+            ((rest.is_empty() || rest.starts_with('-')) && e.path().is_file()).then_some(name)
         })
         .collect();
     found.sort();
     found
+}
+
+/// The FFmpeg version that the bundled libavutil reports.
+#[cfg(target_os = "windows")]
+fn bundled_ffmpeg_version(dir: &Path) -> Option<String> {
+    let dll = dir.join(find_bundled_ffmpeg_dlls(dir, "avutil").pop()?);
+    // SAFETY: our own FFmpeg DLL. `av_version_info` takes nothing and returns
+    // a static C string, copied before the library closes.
+    unsafe {
+        let lib = libloading::Library::new(dll).ok()?;
+        let info: libloading::Symbol<unsafe extern "C" fn() -> *const std::ffi::c_char> =
+            lib.get(b"av_version_info\0").ok()?;
+        let text = std::ffi::CStr::from_ptr(info());
+        Some(text.to_string_lossy().into_owned())
+    }
 }
 
 fn probe_ffmpeg() -> FfmpegInfo {
@@ -876,10 +890,19 @@ fn probe_ffmpeg() -> FfmpegInfo {
         let exe_dir = std::env::current_exe()
             .ok()
             .and_then(|p| p.parent().map(Path::to_path_buf));
-        let bundled = exe_dir
-            .as_deref()
-            .map(find_bundled_ffmpeg_dlls)
-            .unwrap_or_default();
+        // Nyxov runs with these. An `ffmpeg` in PATH is another program.
+        if let Some(ref dir) = exe_dir {
+            let bundled = find_bundled_ffmpeg_dlls(dir, "avcodec").join(", ");
+            if !bundled.is_empty() {
+                return FfmpegInfo {
+                    version: match bundled_ffmpeg_version(dir) {
+                        Some(v) => format!("{v} (bundled: {bundled})"),
+                        None => format!("bundled ({bundled})"),
+                    },
+                    encoders: None,
+                };
+            }
+        }
 
         let mut candidates: Vec<PathBuf> = Vec::new();
         if let Some(ref dir) = exe_dir {
@@ -895,19 +918,9 @@ fn probe_ffmpeg() -> FfmpegInfo {
         }
 
         for candidate in &candidates {
-            if let Some(mut info) = probe_ffmpeg_cli(candidate) {
-                if !bundled.is_empty() {
-                    info.version = format!("{} (bundled: {})", info.version, bundled.join(", "));
-                }
+            if let Some(info) = probe_ffmpeg_cli(candidate) {
                 return info;
             }
-        }
-
-        if !bundled.is_empty() {
-            return FfmpegInfo {
-                version: format!("bundled ({})", bundled.join(", ")),
-                encoders: None,
-            };
         }
 
         FfmpegInfo {
@@ -917,7 +930,6 @@ fn probe_ffmpeg() -> FfmpegInfo {
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let cli = probe_ffmpeg_cli(Path::new("ffmpeg"));
         let appdir = std::env::var("APPDIR")
             .ok()
             .filter(|d| d.len() > 1 && std::env::var_os("APPIMAGE").is_some());
@@ -932,14 +944,17 @@ fn probe_ffmpeg() -> FfmpegInfo {
             })
             .flatten()
             .unwrap_or_default();
-        let libs = ffmpeg_mismatch(&ldd, &sonames)
-            .or_else(|| bundled_line(&ldd))
-            .or_else(|| {
-                ffmpeg_libs_line(&sonames).map(|l| match in_image {
-                    true => format!("{l} (bundled in the AppImage)"),
-                    false => l,
-                })
-            });
+        let bundled = bundled_line(&ldd);
+        // Next to our own FFmpeg, an `ffmpeg` in PATH is another program.
+        let cli = (!in_image && bundled.is_none())
+            .then(|| probe_ffmpeg_cli(Path::new("ffmpeg")))
+            .flatten();
+        let libs = ffmpeg_mismatch(&ldd, &sonames).or(bundled).or_else(|| {
+            ffmpeg_libs_line(&sonames).map(|l| match in_image {
+                true => format!("{l} (bundled in the AppImage)"),
+                false => l,
+            })
+        });
         match (libs, cli) {
             (Some(l), Some(c)) => FfmpegInfo {
                 version: format!("{l}; ffmpeg CLI {}", c.version),
@@ -2631,10 +2646,12 @@ mod tests {
         std::fs::write(dir.path().join("avcodec-62.dll"), b"").unwrap();
         std::fs::write(dir.path().join("avformat-62.dll"), b"").unwrap();
         std::fs::write(dir.path().join("SDL3.dll"), b"").unwrap();
-        assert_eq!(find_bundled_ffmpeg_dlls(dir.path()), vec!["avcodec-62.dll"]);
+        let find = |lib| find_bundled_ffmpeg_dlls(dir.path(), lib);
+        assert_eq!(find("avcodec"), vec!["avcodec-62.dll"]);
+        assert!(find("avutil").is_empty());
 
         let empty = tempfile::tempdir().unwrap();
-        assert!(find_bundled_ffmpeg_dlls(empty.path()).is_empty());
+        assert!(find_bundled_ffmpeg_dlls(empty.path(), "avcodec").is_empty());
     }
 
     #[test]

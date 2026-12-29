@@ -5341,6 +5341,7 @@ dependencies = [
  "clap",
  "jiff 1.1.1",
  "libc",
+ "libloading",
  "nyxov-cloud",
  "nyxov-core",
  "nyxov-kms",

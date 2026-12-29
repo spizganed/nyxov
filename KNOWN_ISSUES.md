@@ -32,6 +32,7 @@ What does not work yet in the current version, and what you can do about it. Fou
 
 ## Windows
 
+- **`nyxov doctor` can name the wrong FFmpeg.** With another FFmpeg on your PC, 0.3.9 shows the version and encoders of that one. Nyxov itself records with its own FFmpeg 9.1. The next version fixes the report. On Linux the extra `ffmpeg CLI` part and the encoder line have the same problem.
 - **A game that outputs HDR itself can look too bright in a clip** (read from the source, not tested yet). The desktop and normal games are recorded with the right colours while HDR is on in Windows (tested).
 - **No notification after a save?** Windows hides them when they are off in Settings > System > Notifications, and can hide them while a game runs in full screen (Do not disturb). The save sound plays either way. How the notifications look is not tested yet.
 - **The microphone drifted out of sync by about 3.6 s in one test run.** I could not repeat it yet and am looking into it. If it happens to you, [send a report](FAQ.md#how-do-i-report-a-bug).
